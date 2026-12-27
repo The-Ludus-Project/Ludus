@@ -5,6 +5,8 @@
 // drawable view as documented, and that preview pixels equal the live path's pixels. Hosts
 // without a GPU adapter skip; this is not native Qt presentation evidence.
 #include "../../../tests/scenes/materials/normal_minification/sweep.h"
+#include "../../../tests/sdk_consumer/foliage_scene.h"
+#include "../../../tests/sdk_consumer/l0_scene.h"
 #include "../../../tests/sdk_consumer/scene_lifecycle.h"
 #include "editor_default_graph.h"
 #include "editor_renderer_static.h"
@@ -966,6 +968,76 @@ TEST_CASE("RG3b preview renders a cooked World through the editor camera", "[edi
     REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 2; }) == true);
     REQUIRE(preview.TryGetPresentedView(presented) == true);
     CHECK(presented.WorldToClip == moved.WorldToClip);
+    preview.Detach();
+}
+
+TEST_CASE("World extraction keeps the stand across camera changes and a rejected draft",
+          "[editor][render-graph][preview][foliage]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    RenderScene scene = MakeScene({0, 1, 0, 1});
+    PreviewMesh coarse = scene.Meshes[0];
+    coarse.Id = QStringLiteral("coarse");
+    coarse.Positions = {ludus::qa::L0_TRIANGLE, ludus::qa::L0_TRIANGLE + 3};
+    scene.Meshes[0].Positions = {ludus::qa::L0_QUAD, ludus::qa::L0_QUAD + 4};
+    scene.Meshes[0].Normals.append({0, 0, 1});
+    scene.Meshes[0].Indices = {0, 1, 2, 0, 2, 3};
+    scene.Meshes.append(coarse);
+    REQUIRE(ludus::qa::ExtractFoliageFixture(scene.Objects[0].Foliage) == rhi::RasterStatus::Ready);
+    scene.Objects[0].FoliageLodMesh = 1;
+    scene.Objects[0].FoliageLodPixels = ludus::qa::FOLIAGE_LOD_PIXELS;
+    renderer::ViewDescription camera;
+    camera.EnableLod = true;
+    camera.LodWidth = WIDTH;
+    camera.LodHeight = HEIGHT;
+    RenderGraphExtraction extracted;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(scene, camera, 1, extracted, error) == true);
+    REQUIRE(extracted.Items.size() == 1);
+    REQUIRE(extracted.Items.at(0).FoliageOrNull != nullptr);
+    scene.Objects[0].FoliageLodMesh = 2;
+    CHECK(MakeRenderGraphExtraction(scene, camera, 2, extracted, error) == false);
+    CHECK(error.contains(QStringLiteral("coarse mesh")) == true);
+    scene.Objects.clear();
+    CHECK(extracted.Items.at(0).FoliageOrNull->Get() != nullptr);
+    RenderGraphPreview preview(
+        {default_graph::INTERFACE_IDENTITY.GetData(), default_graph::INTERFACE_IDENTITY.GetSize()},
+        shaders::renderer_composite::Vertex(),
+        shaders::renderer_composite::Fragment());
+    preview.SetReferenceSize({WIDTH, HEIGHT});
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(extracted);
+    REQUIRE(preview.Load(GetDefaultRenderGraphRuntime()) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; }) == true);
+    const QImage visible = preview.GetImage();
+    REQUIRE(visible.isNull() == false);
+    CHECK(visible.pixelColor(WIDTH / 2, HEIGHT / 2).green() > visible.pixelColor(0, 0).green());
+    camera.FoliageDensity = 0;
+    preview.SetCamera(camera, 3);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 3; }) == true);
+    CHECK(preview.GetImage().pixelColor(WIDTH / 2, HEIGHT / 2).green() <
+          visible.pixelColor(WIDTH / 2, HEIGHT / 2).green());
+    camera.FoliageDensity = 1;
+    preview.SetCamera(camera, 4);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 4; }) == true);
+    CHECK(preview.GetImage() == visible);
+    camera.LodWidth = ludus::qa::FOLIAGE_COARSE_WIDTH;
+    preview.SetCamera(camera, 5);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 5; }) == true);
+    const QImage reduced = preview.GetImage();
+    CHECK(reduced.pixelColor(41, 28).green() < visible.pixelColor(41, 28).green());
+    camera.LodWidth = WIDTH;
+    preview.SetCamera(camera, 6);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 6; }) == true);
+    CHECK(preview.GetImage() == reduced);
+    camera.LodWidth = ludus::qa::FOLIAGE_FINE_WIDTH;
+    preview.SetCamera(camera, 7);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 7; }) == true);
+    CHECK(preview.GetImage() == visible);
     preview.Detach();
 }
 

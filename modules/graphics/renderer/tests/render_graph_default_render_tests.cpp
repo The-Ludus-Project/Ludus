@@ -5,6 +5,7 @@
 #include "../src/internal/raster_mesh_lights.h"
 #include "../src/internal/render_graph_metalfx.h"
 #include "../src/internal/render_graph_upscale.h"
+#include "foliage_fixture.h"
 #include "hair_card_coverage_fixture.h"
 #include "render_graph_readback_fixture.h"
 #include "render_graph_slang_parity.h"
@@ -101,6 +102,84 @@ void BuildConventionalEditorCamera(math::Vector3 eyeWorld,
     REQUIRE(math::TryNormalize(targetWorld - eyeWorld, outCamera.CameraForward) == math::MathStatus::Success);
 }
 } // namespace
+TEST_CASE("Default raster draws cooked roots with the individual draws' color and depth",
+          "[render-graph][foliage][gpu]")
+{
+    GraphGpuFixture fixture;
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(PollAtmosphereGraph(
+                fixture,
+                fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+    const StaticArray<math::Vector3, VERTEX_COUNT> normals{{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}}};
+    fixture.Meshes[0].Geometry.Normals = normals.GetData();
+    const uint32 materialIndex = 0;
+    fixture.Meshes[0].MaterialBindings = {&materialIndex, 1};
+    renderer::SceneShaderMaterial material;
+    material.Emission = {1, 0, 0};
+    material.ShouldRegisterRasterMeshLight = false;
+    StaticArray<uint8, TEXEL_BYTES> texel{{255, 255, 255, 255}};
+    material.ColorTexture = {texel.GetData(), texel.GetSize(), texel.GetSize(), 1, 1, rhi::RasterFormat::Rgba8Srgb};
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {&material, 1};
+    const SharedPtr<const renderer::FoliageStand> stand = MakeSeamStand();
+    renderer::RenderGraphItem batch = fixture.Items[0];
+    batch.FoliageOrNull = &stand;
+    constexpr usize ROOT_COUNT = 5;
+    StaticArray<renderer::RenderGraphItem, ROOT_COUNT> control{};
+    constexpr float32 CENTERS[]{-1, -0.5F, 0, 0.5F, 2};
+    for (usize index = 0; index < ROOT_COUNT; ++index)
+    {
+        control[index].SourceId = index + 1;
+        control[index].MeshToWorld.Translation.X = CENTERS[index];
+    }
+    rhi::TextureHandle texture;
+    rhi::TextureAspect aspect;
+    REQUIRE(fixture.Graph.GetExportAllocation(0, texture, aspect) == rhi::RasterStatus::Ready);
+    DepthDisplay display(fixture.Device);
+    uint64 revision = 0;
+    StaticArray<uint8, PIXEL_BYTES> depth{};
+    const auto draw = [&](BorrowedView<const renderer::RenderGraphItem> items) {
+        ++revision;
+        renderer::RenderGraphReport report;
+        REQUIRE(PollAtmosphereGraph(fixture,
+                                    fixture.Graph.Update({fixture.Meshes.GetData(), 1},
+                                                         items,
+                                                         {fixture.Cameras.GetData(), 1},
+                                                         revision,
+                                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                         report,
+                                                         &inputs,
+                                                         revision)) == rhi::RasterStatus::Ready);
+        ReadGraphColorFrame(fixture, 0);
+        display.Show(fixture.Surface, texture, depth);
+    };
+    fixture.Cameras[0].DirectLighting = true;
+    const usize center = GetPixel(WIDTH / 2, HEIGHT / 2);
+    for (const bool isMasked : {false, true})
+    {
+        material.IsAlphaMasked = isMasked;
+        material.AlphaCutoff = 0.5F;
+        draw({control.GetData(), control.GetSize()});
+        REQUIRE(fixture.Pixels[center] > 10);
+        REQUIRE(depth[center] != depth[0]);
+        const StaticArray<uint8, PIXEL_BYTES> expectedColor = fixture.Pixels;
+        const StaticArray<uint8, PIXEL_BYTES> expectedDepth = depth;
+        draw({&batch, 1});
+        REQUIRE(fixture.Pixels[center] > 10);
+        REQUIRE(depth[center] != depth[0]);
+        CHECK(fixture.Pixels == expectedColor);
+        CHECK(depth == expectedDepth);
+    }
+    texel[3] = 0;
+    draw({&batch, 1});
+    CHECK(fixture.Pixels[center] == fixture.Pixels[0]);
+    CHECK(depth[center] == depth[0]);
+}
+
 TEST_CASE("default clustered deferred matches forward material shading and preserves optional prepass pixels",
           "[render-graph][clustered-deferred][gpu]")
 {
@@ -1741,6 +1820,23 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
                                          revision));
     };
     const usize center = GetPixel(WIDTH / 2, HEIGHT / 2);
+    SECTION("a cooked caster outside the camera still shadows the receiver")
+    {
+        // Clip the camera to x in [-.1,.1]. The wall at x=.15 remains in the light frustum.
+        fixture.Cameras[0].WorldToClip.Columns[0].X = 10;
+        REQUIRE(update(SCENE_COUNT - 1) == rhi::RasterStatus::Ready);
+        render();
+        REQUIRE(fixture.Pixels[center] > 16);
+        REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+        render();
+        const uint8 shadow = fixture.Pixels[center];
+        REQUIRE(shadow <= 1);
+        const SharedPtr<const renderer::FoliageStand> stand = MakeSeamStand();
+        items[2].FoliageOrNull = &stand;
+        REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+        render();
+        CHECK(fixture.Pixels[center] == shadow);
+    }
     SECTION("mesh lights cast shadows from cached cube faces")
     {
         // Without the wall the receiver is lit; the shadow lookup must not darken it.
@@ -2021,6 +2117,10 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
         const bool hasMatchedShadow = measureShadow(HAIR_MASK_MID_ALPHA, HAIR_MASK_CUTOFF, true);
         const bool hasMismatchedShadow = measureShadow(HAIR_MASK_MID_ALPHA, HAIR_MASK_MISMATCHED_CUTOFF, false);
         CHECK(hasMatchedShadow != hasMismatchedShadow);
+        const SharedPtr<const renderer::FoliageStand> stand = MakeSeamStand();
+        items[2].FoliageOrNull = &stand;
+        CHECK(measureShadow(HAIR_MASK_MID_ALPHA, HAIR_MASK_CUTOFF, true) == hasMatchedShadow);
+        CHECK(measureShadow(HAIR_MASK_MID_ALPHA, HAIR_MASK_MISMATCHED_CUTOFF, false) == hasMismatchedShadow);
     }
     SECTION("every directional light up to the capacity keeps its own map")
     {

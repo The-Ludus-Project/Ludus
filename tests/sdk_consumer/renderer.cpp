@@ -1,6 +1,8 @@
+#include "foliage_scene.h"
 #include "l0_scene.h"
 #include "renderer_flat.h"
 #include "resource_mesh.h"
+#include <cstdlib>
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
@@ -32,6 +34,8 @@ core::UniquePtr<ludus::platform::Window> gWindow;
 EM_JS(void, Progress, (uint32 step, uint32 frames), { const n = document.querySelector("#status"); n.dataset.step = step; n.dataset.frames = frames; });
 EM_JS(int32, Selection, (), { const s = new URL(location.href).searchParams.get('backend'); return s === 'webgpu' ? 1 : s === 'webgl2' ? 2 : 0; });
 EM_JS(int32, Paused, (), { return globalThis.__qaPause ? 1 : 0; });
+EM_JS(int32, HasFoliage, (), { return new URL(location.href).searchParams.has('foliage') ? 1 : 0; });
+EM_JS(int32, IsCoarse, (), { return new URL(location.href).searchParams.has('coarse') ? 1 : 0; });
 EM_JS(int32, Reference, (), { return new URL(location.href).searchParams.has('reference') ? 1 : 0; });
 EM_JS(void, Report, (int32 state, uint32 frames, uint32 draws, uint32 culled, int32 backend), {
     const node = document.querySelector('#status');
@@ -52,9 +56,17 @@ int32 Paused() noexcept
 {
     return 0;
 }
+int32 HasFoliage() noexcept
+{
+    return std::getenv("LUDUS_TEST_FOLIAGE") != nullptr ? 1 : 0;
+}
+int32 IsCoarse() noexcept
+{
+    return std::getenv("LUDUS_TEST_FOLIAGE_COARSE") != nullptr ? 1 : 0;
+}
 int32 Reference() noexcept
 {
-    return 0;
+    return std::getenv("LUDUS_TEST_FOLIAGE_REFERENCE") != nullptr ? 1 : 0;
 }
 void Report(int32, uint32, uint32, uint32, int32) noexcept {}
 #endif
@@ -136,11 +148,41 @@ void Tick() noexcept
         {
             return;
         }
-        if (Accept(ludus::qa::BuildL0Scene(gRenderer, gQuad, gTriangle, Reference() != 0, gSnapshot, gView, gReport)) ==
-            false)
+        const rhi::RasterStatus prepared =
+            HasFoliage() != 0
+                ? ludus::qa::BuildFoliageScene(gRenderer,
+                                               gQuad,
+                                               gTriangle,
+                                               Reference() != 0,
+                                               IsCoarse() != 0,
+                                               gSnapshot,
+                                               gView,
+                                               gReport)
+                : ludus::qa::BuildL0Scene(gRenderer, gQuad, gTriangle, Reference() != 0, gSnapshot, gView, gReport);
+        if (Accept(prepared) == false)
         {
             Stop(true);
             return;
+        }
+        gStep = 3;
+    }
+    if (gStep == 3)
+    {
+        if (HasFoliage() != 0 && Reference() == 0)
+        {
+            if (Wait(gRenderer.GetStatus(gView)) == true)
+            {
+                return;
+            }
+            rr::PreparedView replacement;
+            const rhi::RasterStatus updated =
+                ludus::qa::PrepareFoliageTransition(gRenderer, gSnapshot, gView, IsCoarse() != 0, replacement, gReport);
+            if (Accept(updated) == false || gRenderer.Release(gView) != rhi::RasterStatus::Ready)
+            {
+                Stop(true);
+                return;
+            }
+            gView = replacement;
         }
         // Static view retains copied values/mesh versions after all source owners detach.
         if (gRenderer.Release(gSnapshot) != rhi::RasterStatus::Ready ||
@@ -150,7 +192,7 @@ void Tick() noexcept
             Stop(true);
             return;
         }
-        gStep = 3;
+        gStep = 4;
     }
     if (Wait(gRenderer.GetStatus(gView)))
     {

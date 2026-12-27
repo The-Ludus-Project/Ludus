@@ -1,6 +1,8 @@
 #include "../src/internal/environment_data.h"
+#include "../src/internal/foliage.h"
 #include "../src/internal/half_float.h"
 #include "../src/internal/reference_data.h"
+#include "foliage_fixture.h"
 #include "internal/lifecycle.h"
 #include "internal/resources.h"
 #include "reference_raster.h"
@@ -12,13 +14,16 @@
 #include <cstdio>
 #include <initializer_list>
 #include <limits>
+#include <ludus/content/foliage_pages/foliage_pages.h>
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/graphics/renderer/foliage.hpp>
 #include <ludus/graphics/renderer/overlays.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
@@ -28,6 +33,7 @@
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/raster.h>
 #include <ludus/graphics/rhi/render.h>
+#include <ludus/graphics/terrain/terrain_lod.h>
 #include <string_view>
 using namespace ludus::foundation;
 namespace rr = ludus::graphics::renderer;
@@ -157,6 +163,256 @@ struct Session
     }
 };
 } // namespace
+using RasterResult = rhi::RasterStatus;
+using rr::testing::MakeSeamStand;
+TEST_CASE("Cooked foliage shares one draw across a page seam and culls independently for shadows",
+          "[renderer][foliage]")
+{
+    Session session;
+    rr::SceneItem item = session.Item(33);
+    item.Foliage = MakeSeamStand();
+    rr::Snapshot snapshot;
+    REQUIRE(session.Renderer.CreateSnapshot(&item, 1, snapshot) == RasterResult::Ready);
+    item.Foliage = nullptr;
+    rr::ViewDescription camera;
+    rr::ViewReport report;
+    rr::FoliageKey keys[5]{};
+    report.DetailCapacity = 5;
+    report.FoliageKeysOrNull = keys;
+    rr::PreparedView view;
+    REQUIRE(session.Renderer.PrepareView(snapshot, camera, view, report) == RasterResult::Ready);
+    CHECK(report.Submitted == 5);
+    CHECK(report.Visible == 4);
+    CHECK(report.Draws == 1);
+    CHECK(report.InstanceBytes == 4 * 192);
+    for (int32 i = 0; i < 4; ++i)
+    {
+        CHECK(keys[i] == rr::FoliageKey{11, i - 2, 0, 1, 0});
+    }
+    rhi::SubmissionToken completion;
+    REQUIRE(session.Renderer.Submit(view, session.Surface, completion) == RasterResult::Ready);
+    CHECK(rhi::reference::Packet.InstanceCount == 4);
+    rr::PreparedView whole;
+    camera.ShouldSubmitWholePages = true;
+    REQUIRE(session.Renderer.PrepareView(snapshot, camera, whole, report) == RasterResult::Ready);
+    CHECK(report.Visible == 5);
+    CHECK(report.Draws == 1);
+    rr::PreparedView reference;
+    camera.Reference = true;
+    REQUIRE(session.Renderer.PrepareView(snapshot, camera, reference, report) == RasterResult::Ready);
+    CHECK(report.Draws == 5);
+    CHECK(report.Visible == 5);
+    rr::ViewDescription light;
+    light.ShadowCasters = true;
+    light.WorldToClip.Columns[3].X = -2;
+    light.FoliageDensity = 0;
+    rr::PreparedView shadow;
+    REQUIRE(session.Renderer.PrepareView(snapshot, light, shadow, report) == RasterResult::Ready);
+    CHECK(report.Visible == 1);
+    CHECK(keys[0].CellX == 4);
+    CHECK(report.CulledFoliagePages == 1);
+    rr::PreparedView rejected;
+    report.DetailCapacity = 1;
+    CHECK(session.Renderer.PrepareView(snapshot, {}, rejected, report) == RasterResult::CapacityExceeded);
+    CHECK(keys[0].CellX == 4);
+    CHECK(session.Renderer.GetStatus(view) == RasterResult::Ready);
+}
+
+TEST_CASE("Foliage hysteresis belongs to the accepted camera and failed uploads preserve it", "[renderer][foliage]")
+{
+    Session session;
+    rr::SceneItem item = session.Item(1);
+    item.Foliage = MakeSeamStand();
+    item.LodGeometry = item.Geometry;
+    item.LodPixels = 10;
+    rr::Snapshot snapshot;
+    REQUIRE(session.Renderer.CreateSnapshot(&item, 1, snapshot) == RasterResult::Ready);
+    rr::ViewDescription camera;
+    camera.EnableLod = true;
+    camera.LodWidth = 80;
+    camera.LodHeight = 80;
+    rr::ViewReport report;
+    rr::FoliageKey keys[5]{};
+    report.DetailCapacity = 5;
+    report.FoliageKeysOrNull = keys;
+    rr::PreparedView coarse;
+    REQUIRE(session.Renderer.PrepareView(snapshot, camera, coarse, report) == RasterResult::Ready);
+    CHECK(report.LodObjects == 4);
+    camera.LodWidth = 100;
+    camera.PreviousFoliageView = coarse;
+    rr::PreparedView held;
+    REQUIRE(session.Renderer.PrepareView(snapshot, camera, held, report) == RasterResult::Ready);
+    CHECK(report.LodObjects == 4);
+    camera.LodWidth = 120;
+    rr::PreparedView fine;
+    REQUIRE(session.Renderer.PrepareView(snapshot, camera, fine, report) == RasterResult::Ready);
+    CHECK(report.LodObjects == 0);
+    camera.FoliageDensity = 0;
+    rr::PreparedView empty;
+    REQUIRE(session.Renderer.PrepareView(snapshot, camera, empty, report) == RasterResult::Ready);
+    CHECK(report.Visible == 0);
+    camera.FoliageDensity = 1;
+    camera.ScheduledUpload = true;
+    rr::PreparedView pending;
+    REQUIRE(session.Renderer.PrepareView(snapshot, camera, pending, report) == RasterResult::Pending);
+    for (RasterResult& transfer : rhi::reference::Transfers[0])
+    {
+        transfer = RasterResult::Failed;
+    }
+    REQUIRE(rhi::PollLifetime(session.Device) == RasterResult::Ready);
+    CHECK(session.Renderer.GetStatus(pending) == RasterResult::Failed);
+    rr::PreparedView rejected;
+    camera.PreviousFoliageView = pending;
+    REQUIRE(session.Renderer.PrepareView(snapshot, camera, rejected, report) == RasterResult::Failed);
+    camera.PreviousFoliageView = coarse;
+    REQUIRE(session.Renderer.Release(coarse) == RasterResult::Ready);
+    rr::PreparedView stale;
+    CHECK(session.Renderer.PrepareView(snapshot, camera, stale, report) == RasterResult::InvalidHandle);
+    rhi::SubmissionToken completion;
+    REQUIRE(session.Renderer.Submit(held, session.Surface, completion) == RasterResult::Ready);
+    camera.PreviousFoliageView = held;
+    camera.ScheduledUpload = false;
+    camera.LodWidth = 100;
+    rr::PreparedView retry;
+    REQUIRE(session.Renderer.PrepareView(snapshot, camera, retry, report) == RasterResult::Ready);
+    CHECK(report.LodObjects == 4);
+    for (int32 i = 0; i < 4; ++i)
+    {
+        CHECK(keys[i] == rr::FoliageKey{11, i - 2, 0, 1, 0});
+    }
+    rhi::SubmissionToken retried;
+    CHECK(session.Renderer.Submit(retry, session.Surface, retried) == RasterResult::Ready);
+}
+
+TEST_CASE("Terrain cut refines to keep the cooked stand in contact", "[renderer][foliage]")
+{
+    namespace terrain = ludus::graphics::terrain;
+    using Result = terrain::TerrainRenderStatus;
+    constexpr uint32 CELLS = 4;
+    constexpr uint32 SIDE = CELLS + 1;
+    // The stand is in the trough at z=0. The coarsest cut passes half a metre above it.
+    StaticArray<terrain::TerrainVertex, SIDE * SIDE> vertices{};
+    for (uint32 z = 0; z < SIDE; ++z)
+    {
+        for (uint32 x = 0; x < SIDE; ++x)
+        {
+            vertices[z * SIDE + x].PositionAnchor = {static_cast<float32>(x) - 1,
+                                                     z == 2 ? 0.0F : 0.5F,
+                                                     static_cast<float32>(z) - 2};
+        }
+    }
+    terrain::TerrainLodPatch patch;
+    REQUIRE(terrain::TryMeasureTerrainLodPatch(CELLS, vertices, 0, patch) == Result::Success);
+    terrain::TerrainLodHierarchy terrainCut;
+    REQUIRE(terrainCut.TryBuild(1, {&patch, 1}) == Result::Success);
+    math::Matrix4 worldToClip = math::Matrix4::Identity();
+    worldToClip.Columns[0].X = 0.25F;
+    worldToClip.Columns[2].Z = 0.125F;
+    worldToClip.Columns[3].Z = 0.5F;
+    terrain::TerrainLodView view;
+    view.HeightPixels = 1;
+    const SharedPtr<const rr::FoliageStand> stand = MakeSeamStand();
+    const auto measureGap = [&]() {
+        REQUIRE(terrainCut.TrySelect(worldToClip, view) == Result::Success);
+        REQUIRE(terrainCut.GetDraws().GetSize() == 1);
+        const terrain::TerrainLodDraw& draw = terrainCut.GetDraws()[0];
+        const BorrowedView<const uint16> indices = terrainCut.GetIndices();
+        float32 gap = 0;
+        for (const rr::FoliageStand::Root& root : stand->Roots)
+        {
+            const math::Vector3 position = root.Transform.Translation;
+            bool hasContact = false;
+            for (usize i = draw.FirstIndex; i < draw.FirstIndex + draw.IndexCount; i += 3)
+            {
+                const math::Vector3 a = vertices[indices[i]].PositionAnchor;
+                const math::Vector3 b = vertices[indices[i + 1]].PositionAnchor - a;
+                const math::Vector3 c = vertices[indices[i + 2]].PositionAnchor - a;
+                const math::Vector3 point = position - a;
+                const float32 determinant = b.X * c.Z - b.Z * c.X;
+                REQUIRE(determinant != 0);
+                const float32 u = (point.X * c.Z - point.Z * c.X) / determinant;
+                const float32 v = (point.Z * b.X - point.X * b.Z) / determinant;
+                if (u >= 0 && v >= 0 && u + v <= 1)
+                {
+                    gap = math::Max(gap, math::Abs(point.Y - u * b.Y - v * c.Y));
+                    hasContact = true;
+                    break;
+                }
+            }
+            REQUIRE(hasContact == true);
+        }
+        return gap;
+    };
+    CHECK(measureGap() == 0.5F);
+    view.MaximumErrorMetres = 0.001;
+    CHECK(static_cast<float64>(measureGap()) <= view.MaximumErrorMetres);
+    view.MaximumRefinements = 0;
+    CHECK(terrainCut.TrySelect(worldToClip, view) == Result::CapacityExceeded);
+    CHECK(terrainCut.GetStatistics().ErrorMetres <= view.MaximumErrorMetres);
+}
+
+TEST_CASE("Foliage density is nested and view upload limits apply after thinning", "[renderer][foliage]")
+{
+    const SharedPtr<const rr::FoliageStand> stand = MakeSeamStand();
+    for (const bool isByteLimit : {false, true})
+    {
+        rr::Limits limits;
+        if (isByteLimit == true)
+        {
+            limits.FoliageUploadBytes = 4 * 192;
+        }
+        else
+        {
+            limits.FoliageInstances = 4;
+        }
+        Session session(true, limits);
+        rr::SceneItem item = session.Item(77);
+        item.Foliage = stand;
+        rr::Snapshot snapshot;
+        REQUIRE(session.Renderer.CreateSnapshot(&item, 1, snapshot) == RasterResult::Ready);
+        rr::ViewDescription camera;
+        camera.LodWidth = 100;
+        camera.LodHeight = 100;
+        rr::FoliageKey keys[5]{};
+        rr::ViewReport report;
+        report.FoliageKeysOrNull = keys;
+        report.DetailCapacity = 5;
+        uint32 previous = 0;
+        for (const float32 density : {0.125F, 0.25F, 0.5F, 1.0F})
+        {
+            camera.FoliageDensity = density;
+            rr::PreparedView view;
+            REQUIRE(session.Renderer.PrepareView(snapshot, camera, view, report) == RasterResult::Ready);
+            uint32 mask = 0;
+            for (usize i = 0; i < report.Visible; ++i)
+            {
+                REQUIRE(keys[i].CellX >= -2);
+                REQUIRE(keys[i].CellX <= 1);
+                mask |= 1U << static_cast<uint32>(keys[i].CellX + 2);
+            }
+            CHECK((previous & mask) == previous);
+            previous = mask;
+            REQUIRE(session.Renderer.Release(view) == RasterResult::Ready);
+            camera.FoliageDensity = 1;
+            camera.FoliageDensityPixels = 10 / density;
+            REQUIRE(session.Renderer.PrepareView(snapshot, camera, view, report) == RasterResult::Ready);
+            uint32 projected = 0;
+            for (usize i = 0; i < report.Visible; ++i)
+            {
+                projected |= 1U << static_cast<uint32>(keys[i].CellX + 2);
+            }
+            CHECK(projected == mask);
+            REQUIRE(session.Renderer.Release(view) == RasterResult::Ready);
+            camera.FoliageDensityPixels = 0;
+        }
+        CHECK(previous == 15);
+        camera.ShouldSubmitWholePages = true;
+        rr::PreparedView rejected;
+        CHECK(session.Renderer.PrepareView(snapshot, camera, rejected, report) == RasterResult::CapacityExceeded);
+        CHECK(report.Visible == 4);
+    }
+}
+
 TEST_CASE("Snapshots copy values and retain detached mesh incarnations through view and GPU leases", "[renderer]")
 {
     Session session;

@@ -1611,7 +1611,8 @@ struct RenderGraph::State final
             else
             {
                 ViewReport viewReport;
-                const ViewDescription view = MakeRasterPassView(candidate->Cameras[pass.Camera], Programs, pass);
+                ViewDescription view = MakeRasterPassView(candidate->Cameras[pass.Camera], Programs, pass);
+                view.PreviousFoliageView = Current->Views[i];
                 status =
                     GetContext(pass.Program).PrepareView(Current->Snapshots[i], view, candidate->Views[i], viewReport);
             }
@@ -4517,6 +4518,14 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     for (usize itemIndex = 0; itemIndex < items.GetSize(); ++itemIndex)
     {
         const RenderGraphItem& item = items[itemIndex];
+        if (item.FoliageOrNull != nullptr && (renderer::GetWorldFeatureSupport(state.Programs, WorldFeature::Foliage) !=
+                                                  WorldFeatureSupport::Supported ||
+                                              state.HasForwardProfile() == false ||
+                                              state.IsUsed[static_cast<usize>(format::Technique::RayTracing)] == true ||
+                                              state.HasVisibilityInputs == true))
+        {
+            return Status::Unsupported;
+        }
         if (item.SourceId == 0 || item.MeshIndex >= meshes.GetSize() || item.Uniforms.IsValid() == false)
         {
             return Status::InvalidDescription;
