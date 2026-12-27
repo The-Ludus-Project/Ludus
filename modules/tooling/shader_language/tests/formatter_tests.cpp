@@ -1,3 +1,8 @@
+#include <ludus/foundation/filesystem/filesystem.hpp>
+#include <ludus/tooling/shader_language/format_style.hpp>
+#include <ludus/tooling/shader_language/formatter.hpp>
+#include <ludus/tooling/shader_language/limits.hpp>
+
 #include "formatter_test_support.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,20 +16,52 @@ using ludus::tooling::shader_language::Status;
 using ludus::tooling::shader_language::test::FormatText;
 using ludus::tooling::shader_language::test::SpellTokens;
 
-/// Format `input`, require `expected`, and check that only whitespace changed and that the result
-/// is a fixed point.
+using namespace ludus::tooling::shader_language;
+using namespace ludus::foundation;
+
+/// Check spellings, the edits a document client applies, and a second pass with no edits.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): input then expected, as in CHECK.
-void RequireFormatted(std::string_view input, std::string_view expected)
+void RequireFormatted(std::string_view input, std::string_view expected, std::string_view limit = {})
 {
-    Status status = Status::InvalidRequest;
-    const std::string formatted = FormatText(input, status);
+    filesystem::Directory root;
+    FormatStyle style;
+    REQUIRE(ResolveFormatStyle(root, {}, ShaderDialect::Lusl, style) == Status::Ready);
+    if (limit.empty() == false)
+    {
+        StyleProperty setting;
+        REQUIRE(setting.Key.TryAssign("ColumnLimit") == StringStatus::Ok);
+        REQUIRE(setting.Value.TryAssign(limit) == StringStatus::Ok);
+        REQUIRE(style.Properties.TryAdd(setting) == true);
+    }
+    FormatResult result;
+    REQUIRE(FormatSource({input.data(), input.size()}, style, result) == Status::Ready);
+    const std::string formatted(result.Text.GetData(), result.Text.GetSize());
     INFO("input:\n" << input << "\nformatted:\n" << formatted);
-    REQUIRE(status == Status::Ready);
     CHECK(formatted == expected);
     CHECK(SpellTokens(formatted) == SpellTokens(input));
-    Status again = Status::InvalidRequest;
-    CHECK(FormatText(formatted, again) == formatted);
-    CHECK(again == Status::Ready);
+    std::string applied(input);
+    usize next = input.size();
+    for (usize i = result.Edits.GetSize(); i > 0; --i)
+    {
+        const FormatEdit& edit = result.Edits[i - 1];
+        REQUIRE(edit.Original.Offset + edit.Original.Size <= next);
+        next = edit.Original.Offset;
+        for (const FormatSpan& span : result.ProtectedSpans)
+        {
+            CHECK((next + edit.Original.Size <= span.Offset || next >= span.Offset + span.Size));
+        }
+        applied.replace(next, edit.Original.Size, formatted, edit.ReplacementOffset, edit.ReplacementSize);
+    }
+    CHECK(applied == formatted);
+    REQUIRE(FormatSource({formatted.data(), formatted.size()}, style, result) == Status::Ready);
+    CHECK(result.Edits.IsEmpty() == true);
+    CHECK(std::string_view(result.Text.GetData(), result.Text.GetSize()) == expected);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): input then expected, as in CHECK.
+void RequireAuthoredBreaks(std::string_view input, std::string_view expected)
+{
+    RequireFormatted(input, expected, "0");
 }
 
 constexpr std::string_view MESSY = R"(#pragma once
@@ -179,48 +216,50 @@ TEST_CASE("LUSL formatter spaces argument bindings", "[shader-language][formatte
 TEST_CASE("LUSL formatter aligns the equals signs of multiline bindings", "[shader-language][formatter]")
 {
     // The `=` characters line up, so the `<` of `<=>` stands one column before them.
-    RequireFormatted("void F()\n{\nFail(\nqueries<=>queries,\nreason=INVALID,\narea=>sensorArea);\n}\n",
-                     "void F()\n{\n    Fail(\n        queries <=> queries,\n        reason   = INVALID,\n"
-                     "        area     => sensorArea);\n}\n");
+    RequireAuthoredBreaks("void F()\n{\nFail(\nqueries<=>queries,\nreason=INVALID,\narea=>sensorArea);\n}\n",
+                          "void F()\n{\n    Fail(\n        queries <=> queries,\n        reason   = INVALID,\n"
+                          "        area     => sensorArea);\n}\n");
     // The first argument may follow the parenthesis.
-    RequireFormatted("Fail(queries <=> queries,\nreason = INVALID);\n",
-                     "Fail(queries <=> queries,\n     reason   = INVALID);\n");
+    RequireAuthoredBreaks("Fail(queries <=> queries,\nreason = INVALID);\n",
+                          "Fail(queries <=> queries,\n     reason   = INVALID);\n");
     // A call on one line, and a single binding, have nothing to align.
-    RequireFormatted("Fail(queries  <=>  queries, reason   = INVALID);\n",
-                     "Fail(queries <=> queries, reason = INVALID);\n");
-    RequireFormatted("Fail(\nqueries   <=> queries);\n", "Fail(\n    queries <=> queries);\n");
+    RequireAuthoredBreaks("Fail(queries  <=>  queries, reason   = INVALID);\n",
+                          "Fail(queries <=> queries, reason = INVALID);\n");
+    RequireAuthoredBreaks("Fail(\nqueries   <=> queries);\n", "Fail(\n    queries <=> queries);\n");
     // Arguments that share a line keep single spaces; those that start one are aligned.
-    RequireFormatted("Fail(\na = 1, bcd = 2,\nlonger => x);\n", "Fail(\n    a      = 1, bcd = 2,\n    longer => x);\n");
-    RequireFormatted("x = Pick<float32, 4>(\na = 1,\nlonger => y);\n",
-                     "x = Pick<float32, 4>(\n    a      = 1,\n    longer => y);\n");
+    RequireAuthoredBreaks("Fail(\na = 1, bcd = 2,\nlonger => x);\n",
+                          "Fail(\n    a      = 1, bcd = 2,\n    longer => x);\n");
+    RequireAuthoredBreaks("x = Pick<float32, 4>(\na = 1,\nlonger => y);\n",
+                          "x = Pick<float32, 4>(\n    a      = 1,\n    longer => y);\n");
 }
 
 TEST_CASE("LUSL formatter aligns bindings around comments, wrapped values and nested calls",
           "[shader-language][formatter]")
 {
-    RequireFormatted("Fail( // why\nqueries <=> queries, // state\n/* code */\nreason = INVALID, /* last */\n"
-                     "area => sensorArea);\n",
-                     "Fail( // why\n     queries <=> queries, // state\n     /* code */\n     reason   = INVALID, "
-                     "/* last */\n     area     => sensorArea);\n");
+    RequireAuthoredBreaks("Fail( // why\nqueries <=> queries, // state\n/* code */\nreason = INVALID, /* last */\n"
+                          "area => sensorArea);\n",
+                          "Fail( // why\n     queries <=> queries, // state\n     /* code */\n     reason   = INVALID, "
+                          "/* last */\n     area     => sensorArea);\n");
     // A nested call aligns on its own, and its continuation lines follow the padded value.
-    RequireFormatted("Outer(\nlongLabel = 1,\na = Inner(x = 1,\nlong => y),\nb = p +\nq);\n",
-                     "Outer(\n    longLabel = 1,\n    a         = Inner(x    = 1,\n                      long => y),\n"
-                     "    b         = p +\n    q);\n");
-    RequireFormatted("Fail(\na = 1,\n#if WIDE\nlonger = 2,\n#endif\nb => c);\n",
-                     "Fail(\n    a      = 1,\n#if WIDE\n    longer = 2,\n#endif\n    b      => c);\n");
+    RequireAuthoredBreaks(
+        "Outer(\nlongLabel = 1,\na = Inner(x = 1,\nlong => y),\nb = p +\nq);\n",
+        "Outer(\n    longLabel = 1,\n    a         = Inner(x    = 1,\n                      long => y),\n"
+        "    b         = p +\n    q);\n");
+    RequireAuthoredBreaks("Fail(\na = 1,\n#if WIDE\nlonger = 2,\n#endif\nb => c);\n",
+                          "Fail(\n    a      = 1,\n#if WIDE\n    longer = 2,\n#endif\n    b      => c);\n");
 }
 
 TEST_CASE("LUSL formatter leaves other equals signs and comparisons unaligned", "[shader-language][formatter]")
 {
-    RequireFormatted("Test(\na <= limit,\nlonger >= limit,\nb == c,\nPair<d, e>(f));\n",
-                     "Test(\n    a <= limit,\n    longer >= limit,\n    b == c,\n    Pair<d, e>(f));\n");
-    RequireFormatted("Test(\na = b <= limit,\nlonger = c >= limit);\n",
-                     "Test(\n    a      = b <= limit,\n    longer = c >= limit);\n");
-    RequireFormatted("for (i = 0,\nlonger = 1; i < 2; ++i)\nx = 1;\n",
-                     "for (i = 0,\n     longer = 1; i < 2; ++i)\n    x = 1;\n");
-    RequireFormatted("void F(in float32 a = 1,\nin float32 longer = 2);\n",
-                     "void F(in float32 a = 1,\n       in float32 longer = 2);\n");
-    RequireFormatted("a = 1;\nlonger = 2;\n", "a = 1;\nlonger = 2;\n");
+    RequireAuthoredBreaks("Test(\na <= limit,\nlonger >= limit,\nb == c,\nPair<d, e>(f));\n",
+                          "Test(\n    a <= limit,\n    longer >= limit,\n    b == c,\n    Pair<d, e>(f));\n");
+    RequireAuthoredBreaks("Test(\na = b <= limit,\nlonger = c >= limit);\n",
+                          "Test(\n    a      = b <= limit,\n    longer = c >= limit);\n");
+    RequireAuthoredBreaks("for (i = 0,\nlonger = 1; i < 2; ++i)\nx = 1;\n",
+                          "for (i = 0,\n     longer = 1; i < 2; ++i)\n    x = 1;\n");
+    RequireAuthoredBreaks("void F(in float32 a = 1,\nin float32 longer = 2);\n",
+                          "void F(in float32 a = 1,\n       in float32 longer = 2);\n");
+    RequireAuthoredBreaks("a = 1;\nlonger = 2;\n", "a = 1;\nlonger = 2;\n");
 }
 
 TEST_CASE("LUSL formatter puts a multiline initializer's brace on its own line", "[shader-language][formatter]")
@@ -241,7 +280,7 @@ TEST_CASE("LUSL formatter puts a multiline initializer's brace on its own line",
 TEST_CASE("LUSL formatter starts each enumerator on its own line", "[shader-language][formatter]")
 {
     constexpr std::string_view LAYOUT = "enum class Mode : uint32\n{\n    Off = 0,\n    On = 1,\n    Auto = "
-                                        "2,\n};\nuint32 x = Pick(1,\n                2);\n";
+                                        "2,\n};\nuint32 x = Pick(1, 2);\n";
     RequireFormatted("enum class Mode : uint32\n{\nOff = 0,\nOn = 1,\n    Auto = 2,\n};\nuint32 x = Pick(1,\n2);\n",
                      LAYOUT);
     RequireFormatted(LAYOUT, LAYOUT);
@@ -329,4 +368,126 @@ TEST_CASE("LUSL formatter rejects sources it cannot lex", "[shader-language][for
     CHECK(status == Status::InvalidRequest);
     CHECK(FormatText("x = \xff;", status).empty() == true);
     CHECK(status == Status::InvalidRequest);
+}
+
+TEST_CASE("LUSL calls compare assignment layouts at the SampleKnife boundary", "[shader-language][formatter]")
+{
+    constexpr std::string_view INPUT = R"(void F()
+{
+    const bool hasValidSensorFootprint = TryComputeSensorFootprint(
+        launch, float32x2(0), extent,
+        out visibleSensorMinWorld, out visibleSensorMaxWorld, out visibleSensorAreaWorld);
+}
+)";
+    constexpr std::string_view INLINE_LAYOUT = R"(void F()
+{
+    const bool hasValidSensorFootprint = TryComputeSensorFootprint(launch, float32x2(0), extent,
+                                                                   out visibleSensorMinWorld, out visibleSensorMaxWorld,
+                                                                   out visibleSensorAreaWorld);
+}
+)";
+    constexpr std::string_view SPLIT = R"(void F()
+{
+    const bool hasValidSensorFootprint =
+        TryComputeSensorFootprint(launch, float32x2(0), extent, out visibleSensorMinWorld, out visibleSensorMaxWorld,
+                                  out visibleSensorAreaWorld);
+}
+)";
+    RequireFormatted(INPUT, SPLIT, "119");
+    RequireFormatted(INPUT, INLINE_LAYOUT, "120");
+    RequireFormatted(INPUT, INLINE_LAYOUT, "121");
+    RequireFormatted(SPLIT, INLINE_LAYOUT);
+    RequireFormatted(INLINE_LAYOUT, SPLIT, "119");
+    Status status = Status::InvalidRequest;
+    CHECK(FormatText(INPUT, status) == INLINE_LAYOUT);
+}
+
+TEST_CASE("SampleKnife keeps directional labels and bindings in both branches", "[shader-language][formatter]")
+{
+    constexpr std::string_view INPUT = R"(void Test(){
+#if ACTIVE
+if(TryComputeSensorFootprint(
+launch=launch,lowerPixel=float32x2(0.0),upperPixel=extent,
+lowerWorld=>sensorLowerWorld,upperWorld=>sensorUpperWorld,areaWorld=>sensorAreaWorld)==false){
+return RejectSensorSample(queries<=>queries,reason=SCENE_FAILURE_INVALID_ARGUMENT);
+}
+#else
+Fallback(
+legacy, input); // attached
+#endif
+}
+)";
+    constexpr std::string_view EXPECTED = R"(void Test()
+{
+#if ACTIVE
+    if (TryComputeSensorFootprint(launch     = launch, lowerPixel = float32x2(0.0), upperPixel = extent,
+                                  lowerWorld => sensorLowerWorld, upperWorld => sensorUpperWorld,
+                                  areaWorld  => sensorAreaWorld) == false)
+    {
+        return RejectSensorSample(queries <=> queries, reason = SCENE_FAILURE_INVALID_ARGUMENT);
+    }
+#else
+    Fallback(legacy, input); // attached
+#endif
+}
+)";
+    RequireFormatted(INPUT, EXPECTED);
+}
+
+TEST_CASE("LUSL call packing wraps outside first and aligns only within the limit", "[shader-language][formatter]")
+{
+    RequireFormatted("Outer(\nalpha,Inner(x,y),beta);", "Outer(alpha, Inner(x, y), beta);\n");
+    RequireFormatted("Outer(alpha, Inner(x, y), beta);", "Outer(alpha,\n      Inner(x, y),\n      beta);\n", "24");
+    RequireFormatted(
+        "Outer(alpha, Inner(firstValue, secondValue, thirdValue), beta);",
+        "Outer(alpha,\n      Inner(firstValue,\n            secondValue,\n            thirdValue), beta);\n",
+        "32");
+    constexpr std::string_view MIXED = "Fail(queries<=>queries,reason=INVALID,area=>sensorArea);";
+    RequireFormatted(MIXED,
+                     "Fail(queries <=> queries,\n     reason   = INVALID,\n     area     => sensorArea);\n",
+                     "32");
+    RequireFormatted(MIXED, "Fail(\n    queries <=> queries,\n    reason = INVALID,\n    area => sensorArea);\n", "24");
+    RequireFormatted("F(\"e\u0301\", \"漢\", \"🙂\", longArgument, otherArgument);",
+                     "F(\"e\u0301\", \"漢\", \"🙂\", longArgument,\n  otherArgument);\n",
+                     "32");
+    RequireFormatted("Call(a, // first\nb,c);", "Call(a, // first\n     b, c);\n");
+    RequireFormatted("#if A\nF(\nx, y);\n#else\nG(x,\ny);\n#endif\n", "#if A\nF(x, y);\n#else\nG(x, y);\n#endif\n");
+    RequireFormatted("F(a,\n#if A\nb,\n#endif\nc);", "F(a,\n#if A\n  b,\n#endif\n  c);\n");
+}
+
+TEST_CASE("LUSL layout bounds indentation, tokens and depth", "[shader-language][formatter]")
+{
+    const std::string name(80, 'A');
+    const std::string atLimit(79, 'A');
+    const std::string argument(34, 'y');
+    RequireFormatted(atLimit + "(" + argument + ", " + argument + ");",
+                     atLimit + "(" + argument + ",\n" + std::string(80, ' ') + argument + ");\n");
+    RequireFormatted(name + "(" + argument + ", " + argument + ");",
+                     name + "(\n    " + argument + ", " + argument + ");\n");
+    const std::string value(50, 'x');
+    RequireFormatted(name + "(" + value + ", " + value + ");", name + "(\n    " + value + ", " + value + ");\n");
+    RequireFormatted("LongFunction(x, longIdentifier);", "LongFunction(\n    x, longIdentifier);\n", "24");
+    const std::string indivisible(4096, 'a');
+    RequireFormatted("Call(" + indivisible + ", b);", "Call(\n    " + indivisible + ",\n    b);\n");
+    std::string nested = "x";
+    for (usize i = 0; i < MAX_SYNTAX_DEPTH; ++i)
+    {
+        nested.insert(0, "F(");
+        nested += ')';
+    }
+    FormatResult result;
+    REQUIRE(FormatSource(nested, result) == Status::Ready);
+    const std::string formatted(result.Text.GetData(), result.Text.GetSize());
+    RequireFormatted(nested, formatted);
+    REQUIRE(FormatSource("// protected\nF(x, y);", result) == Status::Ready);
+    REQUIRE(result.ProtectedSpans.GetSize() == 1);
+    REQUIRE(result.Edits.IsEmpty() == false);
+    CHECK(FormatSource("F(" + nested + ")", result) == Status::Failed);
+    CHECK(result.Text.IsEmpty() == true);
+    CHECK(result.Edits.IsEmpty() == true);
+    CHECK(result.ProtectedSpans.IsEmpty() == true);
+    REQUIRE(result.Diagnostics.IsEmpty() == false);
+    CHECK(result.Diagnostics[0].Code == DiagnosticCode::SyntaxDepthLimit);
+    CHECK(FormatSource("F(/*", result) == Status::Failed);
+    CHECK(result.Edits.IsEmpty() == true);
 }
