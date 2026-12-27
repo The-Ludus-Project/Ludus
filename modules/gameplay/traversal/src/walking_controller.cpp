@@ -117,6 +117,57 @@ bool IsSupportFace(math::Vector3 firstWorld, math::Vector3 secondWorld, math::Ve
     return TryNormalize(faceWorld, unitWorld) == true && math::Abs(unitWorld.Y) >= MIN_WALKABLE_NORMAL_Y;
 }
 
+math::Vector3d RotateVector(math::Quaternion rotation, math::Vector3d vector) noexcept
+{
+    const float64 x = static_cast<float64>(rotation.X);
+    const float64 y = static_cast<float64>(rotation.Y);
+    const float64 z = static_cast<float64>(rotation.Z);
+    const float64 w = static_cast<float64>(rotation.W);
+    const math::Vector3d axis{x, y, z};
+    const math::Vector3d doubledCross = math::Cross(axis, vector) * 2.0;
+    return vector + doubledCross * w + math::Cross(axis, doubledCross);
+}
+
+bool TryNormalizeGroupPose(const ColliderGroupPose& pose,
+                           ColliderGroupPose& outPose,
+                           math::Quaternion& outInverseRotation) noexcept
+{
+    if (math::IsFinite(pose.TranslationWorld) == false || math::IsFinite(pose.Rotation) == false)
+    {
+        return false;
+    }
+    const float64 x = static_cast<float64>(pose.Rotation.X);
+    const float64 y = static_cast<float64>(pose.Rotation.Y);
+    const float64 z = static_cast<float64>(pose.Rotation.Z);
+    const float64 w = static_cast<float64>(pose.Rotation.W);
+    const float64 normSquared = x * x + y * y + z * z + w * w;
+    if (math::IsFinite(normSquared) == false ||
+        math::Abs(normSquared - 1.0) > collision::UNIT_QUATERNION_SQUARED_TOLERANCE)
+    {
+        return false;
+    }
+    const float64 inverseLength = 1.0 / math::Sqrt(normSquared);
+    const math::Quaternion unitRotation{static_cast<float32>(x * inverseLength),
+                                        static_cast<float32>(y * inverseLength),
+                                        static_cast<float32>(z * inverseLength),
+                                        static_cast<float32>(w * inverseLength)};
+    outPose.TranslationWorld = pose.TranslationWorld;
+    outPose.Rotation = unitRotation;
+    outInverseRotation = math::Conjugate(unitRotation);
+    return true;
+}
+
+bool HasGroupRotation(math::Quaternion rotation) noexcept
+{
+    return rotation.X != 0 || rotation.Y != 0 || rotation.Z != 0;
+}
+
+bool HasNonIdentityGroupPose(const ColliderGroupPose& pose) noexcept
+{
+    return pose.TranslationWorld.X != 0 || pose.TranslationWorld.Y != 0 || pose.TranslationWorld.Z != 0 ||
+           HasGroupRotation(pose.Rotation) == true;
+}
+
 /// Cook one partition. An empty or entirely degenerate partition stays uncooked.
 WalkingController::StartStatus CookPartition(BorrowedView<const math::Vector3> positionsWorld,
                                              BorrowedView<const uint32> indices,
@@ -448,25 +499,54 @@ bool WalkingController::HasLineOfSight(math::Vector3d targetWorld) const noexcep
     {
         return true;
     }
-    const collision::RaycastInput ray
-    {
-        .OriginMesh = eyeWorld,
-        .DirectionMesh = offsetWorld * (1 / distanceMetres),
-        .MaxDistanceMeters = distanceMetres - CONTACT_SKIN_METRES,
-    };
-    const auto hasClearSegment = [&ray](const collision::TriangleMesh& mesh) noexcept {
+    const math::Vector3d directionWorld = offsetWorld * (1 / distanceMetres);
+    const auto hasClearSegment = [](const collision::TriangleMesh& mesh, const collision::RaycastInput& ray) noexcept {
         collision::RaycastResult hit;
         return mesh.IsCooked() == false ||
                (mesh.RaycastClosest(ray, hit) == collision::Status::Success && hit.HasHit == false);
     };
     for (const ColliderSet& set : mColliders)
     {
-        if (set.IsEnabled == true && (hasClearSegment(set.Support) == false || hasClearSegment(set.Obstacle) == false))
+        if (set.IsEnabled == false)
+        {
+            continue;
+        }
+        const collision::RaycastInput ray =
+            set.HasNonIdentityPose == false
+                ? collision::RaycastInput
+                {
+                    .OriginMesh = eyeWorld,
+                    .DirectionMesh = directionWorld,
+                    .MaxDistanceMeters = distanceMetres - CONTACT_SKIN_METRES,
+                }
+                : collision::RaycastInput
+                {
+                    .OriginMesh = RotateVector(set.InverseRotation, eyeWorld - set.Pose.TranslationWorld),
+                    .DirectionMesh = RotateVector(set.InverseRotation, directionWorld),
+                    .MaxDistanceMeters = distanceMetres - CONTACT_SKIN_METRES,
+                };
+        if (hasClearSegment(set.Support, ray) == false || hasClearSegment(set.Obstacle, ray) == false)
         {
             return false;
         }
     }
     return true;
+}
+
+const WalkingController::ColliderSet* WalkingController::findGroupOrNull(uint32 group) const noexcept
+{
+    if (group == 0)
+    {
+        return nullptr;
+    }
+    for (const ColliderSet& set : mColliders)
+    {
+        if (set.Group == group)
+        {
+            return &set;
+        }
+    }
+    return nullptr;
 }
 
 bool WalkingController::hasGeometry() const noexcept
@@ -491,11 +571,105 @@ bool WalkingController::SetGroupEnabled(uint32 group, bool isEnabled) noexcept
         }
         const bool wasEnabled = set.IsEnabled;
         set.IsEnabled = isEnabled;
-        if (isEnabled == true && wasEnabled == false && mIsPlaced == true &&
-            castBody(mCenterWorld, {}, ComputeHalfExtent(getBodyDimensions())).IsPenetrating == true)
+        if (isEnabled == true && wasEnabled == false && mIsPlaced == true)
         {
-            set.IsEnabled = false;
+            Hit support;
+            Hit obstacle;
+            castSet(set, mCenterWorld, {}, ComputeHalfExtent(getBodyDimensions()), support, obstacle);
+            if (support.IsPenetrating == true || obstacle.IsPenetrating == true)
+            {
+                set.IsEnabled = false;
+                return false;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+bool WalkingController::CanSetGroupPose(uint32 group, const ColliderGroupPose& pose) const noexcept
+{
+    const ColliderSet* setOrNull = findGroupOrNull(group);
+    if (setOrNull == nullptr)
+    {
+        return false;
+    }
+    ColliderGroupPose normalizedPose;
+    math::Quaternion inverseRotation;
+    if (TryNormalizeGroupPose(pose, normalizedPose, inverseRotation) == false)
+    {
+        return false;
+    }
+    if (mIsPlaced == false || setOrNull->IsEnabled == false)
+    {
+        return true;
+    }
+    ColliderSet candidate;
+    candidate.Pose = normalizedPose;
+    candidate.InverseRotation = inverseRotation;
+    candidate.Group = setOrNull->Group;
+    candidate.IsEnabled = true;
+    candidate.HasNonIdentityPose = HasNonIdentityGroupPose(normalizedPose);
+    candidate.HasRotation = HasGroupRotation(normalizedPose.Rotation);
+    const math::Vector3d halfExtentMetres = ComputeHalfExtent(getBodyDimensions());
+    Hit support;
+    Hit obstacle;
+    if (candidate.HasNonIdentityPose == false)
+    {
+        support = castMesh(setOrNull->Support, mCenterWorld, {}, halfExtentMetres, true);
+        obstacle = castMesh(setOrNull->Obstacle, mCenterWorld, {}, halfExtentMetres, false);
+    }
+    else if (candidate.HasRotation == false)
+    {
+        const math::Vector3d centerGroup = mCenterWorld - candidate.Pose.TranslationWorld;
+        support = castMesh(setOrNull->Support, centerGroup, {}, halfExtentMetres, true);
+        obstacle = castMesh(setOrNull->Obstacle, centerGroup, {}, halfExtentMetres, false);
+    }
+    else
+    {
+        const math::Vector3d centerGroup =
+            RotateVector(candidate.InverseRotation, mCenterWorld - candidate.Pose.TranslationWorld);
+        support = castRotatedMesh(setOrNull->Support, candidate, centerGroup, {}, halfExtentMetres);
+        obstacle = castRotatedMesh(setOrNull->Obstacle, candidate, centerGroup, {}, halfExtentMetres);
+    }
+    return support.IsPenetrating == false && obstacle.IsPenetrating == false;
+}
+
+bool WalkingController::SetGroupPose(uint32 group, const ColliderGroupPose& pose) noexcept
+{
+    for (ColliderSet& set : mColliders)
+    {
+        if (group == 0 || set.Group != group)
+        {
+            continue;
+        }
+        ColliderGroupPose normalizedPose;
+        math::Quaternion inverseRotation;
+        if (TryNormalizeGroupPose(pose, normalizedPose, inverseRotation) == false)
+        {
             return false;
+        }
+        const ColliderGroupPose previousPose = set.Pose;
+        const math::Quaternion previousInverseRotation = set.InverseRotation;
+        const bool wasNonIdentityPose = set.HasNonIdentityPose;
+        const bool wasRotated = set.HasRotation;
+        set.Pose = normalizedPose;
+        set.InverseRotation = inverseRotation;
+        set.HasNonIdentityPose = HasNonIdentityGroupPose(normalizedPose);
+        set.HasRotation = HasGroupRotation(normalizedPose.Rotation);
+        if (mIsPlaced == true && set.IsEnabled == true)
+        {
+            Hit support;
+            Hit obstacle;
+            castSet(set, mCenterWorld, {}, ComputeHalfExtent(getBodyDimensions()), support, obstacle);
+            if (support.IsPenetrating == true || obstacle.IsPenetrating == true)
+            {
+                set.Pose = previousPose;
+                set.InverseRotation = previousInverseRotation;
+                set.HasNonIdentityPose = wasNonIdentityPose;
+                set.HasRotation = wasRotated;
+                return false;
+            }
         }
         return true;
     }
@@ -557,6 +731,96 @@ WalkingController::Hit WalkingController::castMesh(const collision::TriangleMesh
     return hit;
 }
 
+WalkingController::Hit WalkingController::castRotatedMesh(const collision::TriangleMesh& mesh,
+                                                          const ColliderSet& set,
+                                                          math::Vector3d centerGroup,
+                                                          math::Vector3d movementGroup,
+                                                          math::Vector3d halfExtentMetres) noexcept
+{
+    Hit hit;
+    if (mesh.IsCooked() == false)
+    {
+        return hit;
+    }
+    const collision::ConvexCastInput input
+    {
+        .Shape = collision::MakeBoxShape(halfExtentMetres),
+        .PositionMesh = centerGroup,
+        .OrientationMesh = set.InverseRotation,
+        .TranslationMesh = movementGroup,
+        .OverlapPolicy = collision::InitialOverlapPolicy::Report,
+    };
+    collision::ConvexCastResult result;
+    if (mesh.CastConvexClosest(input, result) != collision::Status::Success)
+    {
+        // A query the module cannot answer blocks like an overlap, so it can never let the player tunnel.
+        hit.HasContact = true;
+        hit.IsPenetrating = true;
+        hit.Fraction = 0;
+        return hit;
+    }
+    if (result.HasHit == false)
+    {
+        return hit;
+    }
+    hit.HasContact = true;
+    hit.IsPenetrating = result.HasStartedOverlapping;
+    hit.Fraction = result.Fraction;
+    if (result.HasNormal == true)
+    {
+        hit.NormalWorld = RotateVector(set.Pose.Rotation, result.NormalMesh);
+        hit.IsWalkable = hit.NormalWorld.Y >= MIN_WALKABLE_NORMAL_Y;
+    }
+    return hit;
+}
+
+void WalkingController::castSet(const ColliderSet& set,
+                                math::Vector3d centerWorld,
+                                math::Vector3d movementWorld,
+                                math::Vector3d halfExtentMetres,
+                                Hit& inoutSupport,
+                                Hit& inoutObstacle) noexcept
+{
+    if (set.HasNonIdentityPose == false)
+    {
+        inoutSupport =
+            chooseNearest(inoutSupport, castMesh(set.Support, centerWorld, movementWorld, halfExtentMetres, true));
+        inoutObstacle =
+            chooseNearest(inoutObstacle, castMesh(set.Obstacle, centerWorld, movementWorld, halfExtentMetres, false));
+        return;
+    }
+    if (set.HasRotation == false)
+    {
+        const math::Vector3d centerGroup = centerWorld - set.Pose.TranslationWorld;
+        inoutSupport =
+            chooseNearest(inoutSupport, castMesh(set.Support, centerGroup, movementWorld, halfExtentMetres, true));
+        inoutObstacle =
+            chooseNearest(inoutObstacle, castMesh(set.Obstacle, centerGroup, movementWorld, halfExtentMetres, false));
+        return;
+    }
+    const math::Vector3d centerGroup = RotateVector(set.InverseRotation, centerWorld - set.Pose.TranslationWorld);
+    const math::Vector3d movementGroup = RotateVector(set.InverseRotation, movementWorld);
+    const Hit firstHit = castRotatedMesh(set.Support, set, centerGroup, movementGroup, halfExtentMetres);
+    const Hit secondHit = castRotatedMesh(set.Obstacle, set, centerGroup, movementGroup, halfExtentMetres);
+    // Rotation can tilt a rest-obstacle into a walkable surface or a rest-support into a wall.
+    if (firstHit.IsWalkable == true)
+    {
+        inoutSupport = chooseNearest(inoutSupport, firstHit);
+    }
+    else
+    {
+        inoutObstacle = chooseNearest(inoutObstacle, firstHit);
+    }
+    if (secondHit.IsWalkable == true)
+    {
+        inoutSupport = chooseNearest(inoutSupport, secondHit);
+    }
+    else
+    {
+        inoutObstacle = chooseNearest(inoutObstacle, secondHit);
+    }
+}
+
 WalkingController::Hit WalkingController::cast(math::Vector3d centerWorld, math::Vector3d movementWorld) const noexcept
 {
     return castBody(centerWorld, movementWorld, ComputeHalfExtent(getBodyDimensions()));
@@ -572,9 +836,7 @@ WalkingController::Hit WalkingController::castBody(math::Vector3d centerWorld,
     {
         if (set.IsEnabled == true)
         {
-            support = chooseNearest(support, castMesh(set.Support, centerWorld, movementWorld, halfExtentMetres, true));
-            obstacle =
-                chooseNearest(obstacle, castMesh(set.Obstacle, centerWorld, movementWorld, halfExtentMetres, false));
+            castSet(set, centerWorld, movementWorld, halfExtentMetres, support, obstacle);
         }
     }
     if (support.HasContact == false || obstacle.IsPenetrating == true)

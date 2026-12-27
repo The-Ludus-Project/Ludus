@@ -1011,7 +1011,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 behaviorStage = world.Behavior.Interact(world.EyeWorld, inputStep, world.Scene);
             }
-            hasSequenceChange = world.Sequences.Stage(simulationSeconds, world.Scene);
+            hasSequenceChange = world.Sequences.Stage(simulationSeconds, world.Scene, world.Walk);
         }
         const bool hasInteractionLightChange = hasSwitchChange == true || behaviorStage.HasLightChange == true;
         const float64 utcDays = world.SkyClock.GetUtcDays(simulationSeconds);
@@ -1070,7 +1070,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             if (hasSequenceChange == true)
             {
-                world.Sequences.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
+                world.Sequences.Finish(updated == rhi::RasterStatus::Ready, world.Scene, world.Walk);
             }
             if (stagedPickupOrNull != nullptr)
             {

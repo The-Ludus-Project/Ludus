@@ -1,6 +1,8 @@
 #include "jump_fixture.h"
 #include "traversal_fixture.h"
 
+#include <ludus/foundation/math/quaternion.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/gameplay/traversal/walking_controller.h>
 #include <ludus/physics/collision/queries.h>
@@ -13,6 +15,7 @@
 
 using ludus::gameplay::traversal::AssistedStepContext;
 using ludus::gameplay::traversal::AssistedStepResult;
+using ludus::gameplay::traversal::ColliderGroupPose;
 using ludus::gameplay::traversal::JumpResult;
 using ludus::gameplay::traversal::StanceRequest;
 using ludus::gameplay::traversal::StanceResult;
@@ -515,4 +518,127 @@ TEST_CASE("Ledge grace admits a press through its last tick and restart discards
     const WalkingUpdate restarted = walk.Advance({}, jump::TICK_SECONDS);
     CHECK(restarted.Jump == JumpResult::None);
     CHECK(restarted.EyeWorld == jump::LEVEL_START_EYE_WORLD);
+}
+
+TEST_CASE("A collider group rotates around its hinge and blocks closing onto the player", "[first-person][sequence]")
+{
+    constexpr uint32 DOOR_GROUP = 11;
+    // A thin door leaf spanning X in [2, 2.1], Z in [-0.5, 0.5], Y in [0, 2.2], hinged at (2.05, 0, -0.5).
+    constexpr Vector3 LEAF_VERTICES[]{
+        {2.0F, 0.0F, -0.5F},
+        {2.1F, 0.0F, -0.5F},
+        {2.1F, 2.2F, -0.5F},
+        {2.0F, 2.2F, -0.5F},
+        {2.0F, 0.0F, 0.5F},
+        {2.1F, 0.0F, 0.5F},
+        {2.1F, 2.2F, 0.5F},
+        {2.0F, 2.2F, 0.5F},
+    };
+    constexpr uint32 LEAF_INDICES[]{
+        0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7, 1, 5, 6, 1, 6, 2, 3, 2, 6, 3, 6, 7,
+    };
+    const StaticColliderInstance instances[]{
+        MakeFloor(),
+        {LEAF_VERTICES, LEAF_INDICES, {}, DOOR_GROUP},
+    };
+    WalkingController controller;
+    REQUIRE(controller.Start({instances}, SPAWN_EYE_WORLD) == WalkingController::StartStatus::Ready);
+
+    const auto makeHingePose = [](float32 angleDegrees) {
+        ludus::foundation::math::Quaternion rotation;
+        REQUIRE(ludus::foundation::math::TryFromAxisAngle({0, 1, 0},
+                                                          ludus::foundation::math::DegreesToRadians(angleDegrees),
+                                                          rotation) == ludus::foundation::math::MathStatus::Success);
+        const Vector3 pivot{2.05F, 0.0F, -0.5F};
+        const Vector3 rotatedPivot = ludus::foundation::math::Rotate(rotation, pivot);
+        return ColliderGroupPose
+        {
+            .TranslationWorld = {static_cast<float64>(pivot.X - rotatedPivot.X),
+                                 static_cast<float64>(pivot.Y - rotatedPivot.Y),
+                                 static_cast<float64>(pivot.Z - rotatedPivot.Z)},
+            .Rotation = rotation,
+        };
+    };
+
+    // Permanent geometry, unknown groups, nonfinite translations and non-unit quaternions are rejected.
+    CHECK(controller.CanSetGroupPose(0, {}) == false);
+    CHECK(controller.SetGroupPose(0, {}) == false);
+    CHECK(controller.CanSetGroupPose(DOOR_GROUP + 1, {}) == false);
+    CHECK(controller.SetGroupPose(DOOR_GROUP + 1, {}) == false);
+    CHECK(controller.SetGroupPose(DOOR_GROUP,
+                                  { .TranslationWorld = {std::numeric_limits<float64>::quiet_NaN(), 0, 0} }) == false);
+    CHECK(controller.SetGroupPose(DOOR_GROUP, { .Rotation = {0, 2, 0, 1} }) == false);
+
+    // Closed door blocks both line of sight and walking through the opening.
+    const Vector3d acrossOpeningWorld{WALL_DISTANCE_METRES * 2, EYE_HEIGHT_METRES, 0};
+    CHECK(controller.HasLineOfSight(acrossOpeningWorld) == false);
+    Vector3d eyeWorld{};
+    for (usize frame = 0; frame < WALK_FRAME_COUNT; ++frame)
+    {
+        eyeWorld = controller.Advance(WALK_VELOCITY_WORLD, FRAME_SECONDS, false);
+    }
+    CHECK(eyeWorld.X < 2.0 - BODY_RADIUS_METRES + CONTACT_MARGIN_METRES);
+
+    // Swing +90 degrees around the hinge at (2.05, 0, -0.5): the leaf now lies along X in [2.05, 3.05], Z near -0.5.
+    const ColliderGroupPose openPose = makeHingePose(90.0F);
+    REQUIRE(controller.CanSetGroupPose(DOOR_GROUP, openPose) == true);
+    REQUIRE(controller.SetGroupPose(DOOR_GROUP, openPose) == true);
+    CHECK(controller.HasLineOfSight(acrossOpeningWorld) == true);
+
+    // Walk straight through the clear opening.
+    for (usize frame = 0; frame < WALK_FRAME_COUNT; ++frame)
+    {
+        eyeWorld = controller.Advance(WALK_VELOCITY_WORLD, FRAME_SECONDS, false);
+    }
+    CHECK(eyeWorld.X > 2.5);
+
+    // The open leaf now blocks a player walking toward Z = -0.5 from (2.6, eye, 0.2).
+    REQUIRE(controller.Place({2.6, EYE_HEIGHT_METRES, 0.2}) == WalkingController::StartStatus::Ready);
+    CHECK(controller.HasLineOfSight({2.6, EYE_HEIGHT_METRES, -1.2}) == false);
+    for (usize frame = 0; frame < WALK_FRAME_COUNT; ++frame)
+    {
+        eyeWorld = controller.Advance({0, 0, -3}, FRAME_SECONDS, false);
+    }
+    CHECK(eyeWorld.Z > -0.45 + BODY_RADIUS_METRES - CONTACT_MARGIN_METRES);
+
+    // Place the player inside the closed doorway: closing onto the player is rejected and keeps the open pose.
+    REQUIRE(controller.Place({2.05, EYE_HEIGHT_METRES, 0.0}) == WalkingController::StartStatus::Ready);
+    const ColliderGroupPose closedPose{};
+    CHECK(controller.CanSetGroupPose(DOOR_GROUP, closedPose) == false);
+    CHECK(controller.SetGroupPose(DOOR_GROUP, closedPose) == false);
+    CHECK(controller.HasLineOfSight(acrossOpeningWorld) == true);
+
+    // Once the player steps clear, closing succeeds and blocks the doorway again.
+    REQUIRE(controller.Place(SPAWN_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    REQUIRE(controller.CanSetGroupPose(DOOR_GROUP, closedPose) == true);
+    REQUIRE(controller.SetGroupPose(DOOR_GROUP, closedPose) == true);
+    CHECK(controller.HasLineOfSight(acrossOpeningWorld) == false);
+}
+
+TEST_CASE("A tilted collider group reclassifies walkable surfaces from world normals", "[first-person][sequence]")
+{
+    constexpr uint32 PANEL_GROUP = 12;
+    // Vertical wall panel at rest; pitching it by +90 degrees around X lays it flat as a walkable deck at Y = 1.
+    constexpr Vector3 PANEL_VERTICES[]{
+        {-1.0F, 0.0F, 0.0F},
+        {1.0F, 0.0F, 0.0F},
+        {1.0F, 2.0F, 0.0F},
+        {-1.0F, 2.0F, 0.0F},
+    };
+    constexpr uint32 PANEL_INDICES[]{0, 1, 2, 0, 2, 3};
+    const StaticColliderInstance instances[]{
+        MakeFloor(),
+        {PANEL_VERTICES, PANEL_INDICES, {}, PANEL_GROUP},
+    };
+    WalkingController controller;
+    REQUIRE(controller.Start({instances}, {0.0, EYE_HEIGHT_METRES + 1.2, 1.0}) ==
+            WalkingController::StartStatus::Ready);
+    ludus::foundation::math::Quaternion pitch;
+    REQUIRE(ludus::foundation::math::TryFromAxisAngle({1, 0, 0},
+                                                      ludus::foundation::math::DegreesToRadians(90.0F),
+                                                      pitch) == ludus::foundation::math::MathStatus::Success);
+    REQUIRE(controller.SetGroupPose(PANEL_GROUP, { .TranslationWorld = {0, 1, 0}, .Rotation = pitch }) == true);
+    float64 dropMetres = 0;
+    REQUIRE(controller.FindFloorBelow(dropMetres) == true);
+    CHECK(dropMetres == Catch::Approx(0.2).margin(CONTACT_MARGIN_METRES));
 }

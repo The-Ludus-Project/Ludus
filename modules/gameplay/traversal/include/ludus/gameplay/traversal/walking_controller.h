@@ -25,6 +25,15 @@ struct StaticColliderInstance final
     foundation::uint32 Group = 0;
 };
 
+/// Rigid placement mapping a collider group's cooked rest-world space into posed world space.
+struct ColliderGroupPose final
+{
+    /// World-space translation applied after Rotation, in metres.
+    foundation::math::Vector3d TranslationWorld{};
+    /// Unit rotation from the group's rest-world axes to posed world axes.
+    foundation::math::Quaternion Rotation = foundation::math::QuaternionIdentity();
+};
+
 /// Upright square-footprint collision box and camera offset, in metres.
 struct WalkingBodyDimensions final
 {
@@ -229,6 +238,19 @@ public:
     /// @return False, with collision unchanged, for an unknown group or when a surface of the group would overlap the
     /// placed body.
     [[nodiscard]] bool SetGroupEnabled(foundation::uint32 group, bool isEnabled) noexcept;
+    /// Test whether moving a collider group to a rigid pose leaves the placed body unobstructed.
+    /// @param group Nonzero StaticColliderInstance::Group of the cooked instances.
+    /// @param pose Rigid placement from the group's cooked rest-world space into posed world space.
+    /// @return False for an unknown group, invalid pose, or when the posed group would overlap the placed body.
+    [[nodiscard]] bool CanSetGroupPose(foundation::uint32 group, const ColliderGroupPose& pose) const noexcept;
+    /// Move a collider group to a rigid pose without cooking again. Pose, velocity and pending input continue, so an
+    /// animated door's collision follows its accepted render pose. Every group starts at the identity pose after Start
+    /// or Cook, and a later Place keeps the current pose.
+    /// @param group Nonzero StaticColliderInstance::Group of the cooked instances.
+    /// @param pose Rigid placement from the group's cooked rest-world space into posed world space.
+    /// @return False, with collision unchanged, for an unknown group, invalid pose, or when the posed group would
+    /// overlap the placed body.
+    [[nodiscard]] bool SetGroupPose(foundation::uint32 group, const ColliderGroupPose& pose) noexcept;
     /// Discard cooked collision, pose and pending input. Start again or Cook and Place to resume.
     void Reset() noexcept;
     /// Preview the assisted step from the accepted pose with the supplied current game eligibility.
@@ -265,8 +287,12 @@ private:
         physics::collision::TriangleMesh Support;
         /// Every other admitted triangle (walls, risers, steep slopes). Uncooked for none.
         physics::collision::TriangleMesh Obstacle;
+        ColliderGroupPose Pose{};
+        foundation::math::Quaternion InverseRotation = foundation::math::QuaternionIdentity();
         foundation::uint32 Group = 0;
         bool IsEnabled = true;
+        bool HasNonIdentityPose = false;
+        bool HasRotation = false;
     };
 
     /// @endcond
@@ -274,6 +300,7 @@ private:
     [[nodiscard]] StartStatus build(foundation::BorrowedView<const StaticColliderInstance> instances) noexcept;
     [[nodiscard]] static StartStatus cookSet(foundation::BorrowedView<const StaticColliderInstance> instances,
                                              ColliderSet& inoutSet) noexcept;
+    [[nodiscard]] const ColliderSet* findGroupOrNull(foundation::uint32 group) const noexcept;
     [[nodiscard]] bool hasGeometry() const noexcept;
     [[nodiscard]] static Hit chooseNearest(const Hit& first, const Hit& second) noexcept;
     [[nodiscard]] static Hit castMesh(const physics::collision::TriangleMesh& mesh,
@@ -281,6 +308,17 @@ private:
                                       foundation::math::Vector3d movementWorld,
                                       foundation::math::Vector3d halfExtentMetres,
                                       bool isSupportMesh) noexcept;
+    [[nodiscard]] static Hit castRotatedMesh(const physics::collision::TriangleMesh& mesh,
+                                             const ColliderSet& set,
+                                             foundation::math::Vector3d centerGroup,
+                                             foundation::math::Vector3d movementGroup,
+                                             foundation::math::Vector3d halfExtentMetres) noexcept;
+    static void castSet(const ColliderSet& set,
+                        foundation::math::Vector3d centerWorld,
+                        foundation::math::Vector3d movementWorld,
+                        foundation::math::Vector3d halfExtentMetres,
+                        Hit& inoutSupport,
+                        Hit& inoutObstacle) noexcept;
     [[nodiscard]] Hit cast(foundation::math::Vector3d centerWorld,
                            foundation::math::Vector3d movementWorld) const noexcept;
     [[nodiscard]] Hit castBody(foundation::math::Vector3d centerWorld,

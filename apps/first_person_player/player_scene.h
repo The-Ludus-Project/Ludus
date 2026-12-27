@@ -45,6 +45,12 @@ struct PlayerScene final : cooked_scene::CookedSceneInputs
     return static_cast<foundation::uint32>(sceneObject) + 1;
 }
 
+/// Collider group shared by every Static Collider inside one Interact Sequence assembly. Zero means no group.
+[[nodiscard]] LUDUS_INLINE foundation::uint32 GetSequenceColliderGroup(const PlayerSequenceBinding& binding) noexcept
+{
+    return binding.Objects.IsEmpty() == true ? 0 : GetDoorColliderGroup(binding.Objects[0]);
+}
+
 [[nodiscard]] gameplay::traversal::WalkingController::StartStatus
 StartWalking(const PlayableSnapshot& snapshot,
              const PlayerSpawn& spawn,

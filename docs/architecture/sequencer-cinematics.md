@@ -646,8 +646,13 @@ plays one enabled rotation track on the Play clock. The mesh pivots around
 its authored origin and its children follow. The clip plays once per
 session and holds the final pose. Play prepares and embeds the clip, so it
 reads no loose source asset at runtime. A stale or unsupported clip names
-the owning entity during preparation. Static collision retains its authored
-pose. Sound and screen fade use separate actions.
+the owning entity during preparation. Any **Static Collider** on the animated
+entity or its descendants moves rigidly with the accepted pose and yaw; if a
+candidate pose would overlap the player (for example while closing), both the
+render pose and collision pause together until the path clears. A pose rejected
+by Raster preserves both. Preparing a collider under a non-uniformly scaled or
+sheared parent fails with a repair naming the collider and its parent scale.
+Sound and screen fade use separate actions.
 
 Add a **Sequence** document tab with a time ruler, playhead, transport controls
 and rows grouped by bound object/camera. The World viewport remains the visual
