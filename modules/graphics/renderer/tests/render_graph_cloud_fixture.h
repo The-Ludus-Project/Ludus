@@ -265,7 +265,13 @@ inline constexpr float32 CLOUD_REGION_EYE_HEIGHT_METRES = CLOUD_BASE_METRES + CL
 inline constexpr usize CLOUD_FRONT_REGION = 1;
 inline constexpr usize CLOUD_BACK_REGION = 0;
 
-inline renderer::CloudLayerDescription MakeCloudRegions(float32 frontExtinction, float32 backExtinction)
+struct CloudRegionExtinction final
+{
+    float32 FrontPerMetre;
+    float32 BackPerMetre;
+};
+
+inline renderer::CloudLayerDescription MakeCloudRegions(CloudRegionExtinction extinction)
 {
     renderer::CloudLayerDescription clouds = MakeCloudLayer(0);
     clouds.SizeZMetres = 2 * CLOUD_REGION_HALF_DEPTH_METRES;
@@ -273,8 +279,8 @@ inline renderer::CloudLayerDescription MakeCloudRegions(float32 frontExtinction,
     clouds.TestField.IsEnabled = true;
     clouds.TestField.SplitNormalLocal = {0, 0, 1};
     clouds.TestField.SplitOffsetMetres = 0;
-    clouds.TestField.Regions[CLOUD_FRONT_REGION].ExtinctionPerMetre = frontExtinction;
-    clouds.TestField.Regions[CLOUD_BACK_REGION].ExtinctionPerMetre = backExtinction;
+    clouds.TestField.Regions[CLOUD_FRONT_REGION].ExtinctionPerMetre = extinction.FrontPerMetre;
+    clouds.TestField.Regions[CLOUD_BACK_REGION].ExtinctionPerMetre = extinction.BackPerMetre;
     return clouds;
 }
 

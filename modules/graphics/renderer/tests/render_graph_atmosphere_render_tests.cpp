@@ -1295,10 +1295,10 @@ struct CloudRegionsReference final
 /// sunlight: a dense midpoint rule of extinction * source * transmittance and of the optical depth. It does not
 /// split steps at the regions' plane, so it checks the shader's exact split rule rather than repeating it.
 CloudRegionsReference IntegrateCloudRegionsReference(const renderer::CloudLayerDescription& clouds,
+                                                     usize channel,
                                                      math::Vector3d eyeWorld,
                                                      math::Vector3d directionWorld,
-                                                     float64 maximumMetres,
-                                                     usize channel)
+                                                     float64 maximumMetres)
 {
     constexpr usize VIEW_STEPS = 65536;
     const float64 halfX = static_cast<float64>(clouds.SizeXMetres) * 0.5;
@@ -1347,7 +1347,8 @@ TEST_CASE("Cloud layer transmittance through two extinction regions is exp(-s1 d
                              CLOUD_REGION_HALF_DEPTH_METRES + CLOUD_REGION_GAP_METRES};
     constexpr float32 FRONT_EXTINCTION = 0.001F;
     constexpr float32 BACK_EXTINCTION = 0.0025F;
-    const renderer::CloudLayerDescription clouds = MakeCloudRegions(FRONT_EXTINCTION, BACK_EXTINCTION);
+    const renderer::CloudLayerDescription clouds =
+        MakeCloudRegions({ .FrontPerMetre = FRONT_EXTINCTION, .BackPerMetre = BACK_EXTINCTION });
     renderer::CloudLayerDescription empty = clouds;
     empty.Density = 0;
     constexpr float32 BACKDROP_EMISSION = 0.95F;
@@ -1395,10 +1396,10 @@ TEST_CASE("Cloud layer transmittance through two extinction regions is exp(-s1 d
                                               static_cast<float64>(BACK_EXTINCTION) * backZ / zCosine);
             const CloudRegionsReference reference = IntegrateCloudRegionsReference(
                 clouds,
+                0,
                 ToDouble(camera.CameraPosition),
                 ToDouble(view.DirectionWorld) * (1 / math::Length(ToDouble(view.DirectionWorld))),
-                static_cast<float64>(distance),
-                0);
+                static_cast<float64>(distance));
             // The reference's midpoint rule misplaces at most half a step of optical depth where the ray crosses
             // the plane: |s1 - s2| * step / 2, about 1e-5 with 65536 steps.
             CHECK(math::Abs(reference.Transmittance - expected) <= 1e-5);
@@ -1470,8 +1471,9 @@ TEST_CASE("Cloud layer composes two emitting regions front to back and keeps the
     constexpr float64 READBACK_STEP = 1.0 / 255;
 
     const auto makeOrder = [&](bool isAFront, bool hasSources) {
-        renderer::CloudLayerDescription clouds = isAFront == true ? MakeCloudRegions(A_EXTINCTION, B_EXTINCTION)
-                                                                  : MakeCloudRegions(B_EXTINCTION, A_EXTINCTION);
+        renderer::CloudLayerDescription clouds =
+            isAFront == true ? MakeCloudRegions({ .FrontPerMetre = A_EXTINCTION, .BackPerMetre = B_EXTINCTION })
+                             : MakeCloudRegions({ .FrontPerMetre = B_EXTINCTION, .BackPerMetre = A_EXTINCTION });
         if (hasSources == true)
         {
             clouds.TestField.Regions[CLOUD_FRONT_REGION].SourceRadiance = isAFront == true ? sourceA : sourceB;
@@ -1508,17 +1510,17 @@ TEST_CASE("Cloud layer composes two emitting regions front to back and keeps the
         {
             const float64 maximum = static_cast<float64>(BEHIND_METRES);
             const CloudRegionsReference front = IntegrateCloudRegionsReference(isolate(clouds, CLOUD_FRONT_REGION),
+                                                                               channel,
                                                                                eyeWorld,
                                                                                rayWorld,
-                                                                               maximum,
-                                                                               channel);
+                                                                               maximum);
             const CloudRegionsReference back = IntegrateCloudRegionsReference(isolate(clouds, CLOUD_BACK_REGION),
+                                                                              channel,
                                                                               eyeWorld,
                                                                               rayWorld,
-                                                                              maximum,
-                                                                              channel);
+                                                                              maximum);
             const CloudRegionsReference whole =
-                IntegrateCloudRegionsReference(clouds, eyeWorld, rayWorld, maximum, channel);
+                IntegrateCloudRegionsReference(clouds, channel, eyeWorld, rayWorld, maximum);
             REQUIRE(whole.IsHit == true);
             const float64 cloudRadiance = front.Radiance + front.Transmittance * back.Radiance;
             const float64 cloudTransmittance = front.Transmittance * back.Transmittance;
@@ -2127,8 +2129,15 @@ namespace
 // Independent binary64 evaluation of CloudLayerWeather's declared coverage map (docs/architecture/
 // world-environment.md#weather-driven-cloud-layer): lowbias32 lattice values, quintic-faded value noise in three
 // octaves, a logistic remap and the coverage threshold. It shares only the layout constants with the shaders.
-float64 HashCloudWeatherReference(int64 x, int64 z, uint32 octave, uint32 period)
+struct CloudWeatherCoordinates final
 {
+    float64 XCells;
+    float64 ZCells;
+};
+
+float64 HashCloudWeatherReference(int64 x, int64 z, uint32 octave)
+{
+    const uint32 period = static_cast<uint32>(LUDUS_CLOUD_WEATHER_NOISE_PERIOD) << octave;
     const uint32 mask = period - 1;
     constexpr uint32 HASH_X = 0x8da6b343U;
     constexpr uint32 HASH_Z = 0xd8163841U;
@@ -2144,9 +2153,10 @@ float64 HashCloudWeatherReference(int64 x, int64 z, uint32 octave, uint32 period
     return static_cast<float64>(value >> 8) * VALUE_SCALE;
 }
 
-float64 SampleCloudWeatherOctaveReference(float64 x, float64 z, uint32 octave)
+float64 SampleCloudWeatherOctaveReference(CloudWeatherCoordinates point, uint32 octave)
 {
-    const uint32 period = static_cast<uint32>(LUDUS_CLOUD_WEATHER_NOISE_PERIOD) << octave;
+    const float64 x = point.XCells;
+    const float64 z = point.ZCells;
     const float64 floorX = std::floor(x);
     const float64 floorZ = std::floor(z);
     const auto fade = [](float64 t) { return t * t * t * (t * (t * 6 - 15) + 10); };
@@ -2154,22 +2164,23 @@ float64 SampleCloudWeatherOctaveReference(float64 x, float64 z, uint32 octave)
     const float64 v = fade(z - floorZ);
     const int64 cellX = static_cast<int64>(floorX);
     const int64 cellZ = static_cast<int64>(floorZ);
-    const float64 lower = HashCloudWeatherReference(cellX, cellZ, octave, period) * (1 - u) +
-                          HashCloudWeatherReference(cellX + 1, cellZ, octave, period) * u;
-    const float64 upper = HashCloudWeatherReference(cellX, cellZ + 1, octave, period) * (1 - u) +
-                          HashCloudWeatherReference(cellX + 1, cellZ + 1, octave, period) * u;
+    const float64 lower = HashCloudWeatherReference(cellX, cellZ, octave) * (1 - u) +
+                          HashCloudWeatherReference(cellX + 1, cellZ, octave) * u;
+    const float64 upper = HashCloudWeatherReference(cellX, cellZ + 1, octave) * (1 - u) +
+                          HashCloudWeatherReference(cellX + 1, cellZ + 1, octave) * u;
     return lower * (1 - v) + upper * v;
 }
 
 /// Coverage density in [0, 1] at a layer point given in lattice cells after the displacement.
-float64 SampleCloudWeatherReference(float64 xCells, float64 zCells, float64 coverage)
+float64 SampleCloudWeatherReference(CloudWeatherCoordinates point, float64 coverage)
 {
     float64 sum = 0;
     float64 weights = 0;
     for (uint32 octave = 0; octave < LUDUS_CLOUD_WEATHER_OCTAVES; ++octave)
     {
         const float64 frequency = std::ldexp(1.0, static_cast<int>(octave));
-        sum += SampleCloudWeatherOctaveReference(xCells * frequency, zCells * frequency, octave) / frequency;
+        sum +=
+            SampleCloudWeatherOctaveReference({point.XCells * frequency, point.ZCells * frequency}, octave) / frequency;
         weights += 1 / frequency;
     }
     const float64 uniform = 1 / (1 + std::exp((0.5 - sum / weights) / LUDUS_CLOUD_WEATHER_LOGISTIC_SCALE));
@@ -2282,7 +2293,7 @@ TEST_CASE("Cloud layer weather reproduces clear sky and the homogeneous layer an
     {
         offsetCells = static_cast<float64>(i) * SEARCH_STEP_CELLS;
         // The map at the camera's column is sampled at -displacement.
-        density = SampleCloudWeatherReference(-offsetCells, 0, static_cast<float64>(PARTIAL_COVERAGE));
+        density = SampleCloudWeatherReference({-offsetCells, 0}, static_cast<float64>(PARTIAL_COVERAGE));
         if (density > MINIMUM_DENSITY && density < MAXIMUM_DENSITY)
         {
             break;
@@ -2604,8 +2615,8 @@ float64 ComputeCloudWeatherShadowReference(const renderer::CloudLayerDescription
     {
         const math::Vector3d samplePoint =
             pointWorld + sunWorld * (path.Near + (static_cast<float64>(sample) + 0.5) * step);
-        factor += SampleCloudWeatherReference((samplePoint.X - weather.DisplacementXMetres) / feature,
-                                              (samplePoint.Z - weather.DisplacementZMetres) / feature,
+        factor += SampleCloudWeatherReference({(samplePoint.X - weather.DisplacementXMetres) / feature,
+                                               (samplePoint.Z - weather.DisplacementZMetres) / feature},
                                               static_cast<float64>(weather.Coverage));
     }
     const float64 extinction = static_cast<float64>(clouds.Density) * static_cast<float64>(clouds.ExtinctionPerMetre);
