@@ -45,6 +45,8 @@ struct RestrictedBinding final
 struct EnvironmentPlan final
 {
     PackIdentifier Profile{};
+    PackIdentifier Recipe{};
+    uint64 Seed = 0;
     foundation::Array<PackContents> Packs;                                         ///< By pack ID.
     foundation::Array<foundation::Array<scene_cook::AssetClosureRecord>> Closures; ///< Reachable resources, per pack.
     foundation::Array<EnvironmentBinding> Bindings;                                ///< By name.
