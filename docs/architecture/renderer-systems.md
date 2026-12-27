@@ -6128,67 +6128,78 @@ combined-range budget rejection and resource cleanup. The
 `[scene-shader][opacity]` unit test verifies stable original identities and that GPU
 partitioning leaves the CPU BVH order unchanged.
 
-To benchmark the production preview path, run the paired harness:
+To benchmark the production preview path, choose a new output directory and
+an idle physical adapter with native inline ray queries and GPU timing.
 
 ```sh
 python3 scripts/python/benchmark_ray_opacity.py \
   --executable out/build/<native-build>/modules/graphics/renderer/ludus_renderer_render_tests \
-  --output out/opacity/paired --runs 3
+  --output out/opacity/paired --runs 4
 ```
 
-For each scene it alternates the original single nonopaque BLAS (CPU-BVH primitive
-order and original uniform traversal flags) and partitioned layouts within the
-same test executable and compiled shader.
-The original layout control exists only in test builds; production always partitions.
-`LUDUS_OPACITY_BASELINE=1` selects that control for a standalone `[opacity]` run.
-`LUDUS_OPACITY_SCENE` optionally selects `empty`, `opaque`, `masked` or `mixed`.
-The runner reports GPU medians and p95 side by side. In `comparison.json`, each
-layout has per-run and pooled medians for setup, GPU and wall time. GPU and wall
-time also have nearest-rank p95 in milliseconds. `run_p95_ms` takes the 38th
-smallest of each run’s 40 warm intervals. `p95_ms` ranks all warm intervals from
-that layout and scene together. Setup stays separate. The speedup ratio uses
-medians. Check the per-run spread and the unchanged controls before attributing
-a timing difference to opacity. The displayed and raw linear differences still
-need independent CPU-oracle validation.
+The runner first executes the ordinary 64×64 CPU-oracle and GPU-reference
+regression separately for both layouts. It requires a successful exit and a
+receipt from every preview and reference traversal. A skipped test cannot
+qualify a measurement. The timed runs use the same executable and compiled
+shader. A is the original single nonopaque BLAS in CPU-BVH primitive order
+with the original uniform traversal flags. B is the partitioned layout.
+Only test builds expose the A control. For standalone `[opacity]` tests,
+`LUDUS_OPACITY_BASELINE=1` selects A and `LUDUS_OPACITY_SCENE` selects
+`empty`, `opaque`, `masked` or `mixed`.
 
-The benchmark uses 512×512 pixels, depth two, seed one and 48 accumulated samples
-per scene; it discards the first eight timing samples. Each scene writes its final
-`.rgba` image, `.linear.bin` raw readback (two binary32 float4 records per pixel:
-mean RGB/sample count, then compensation/history tag), `.gpu.bin` device-clock frame intervals (binary64 nanoseconds),
-`.wall.bin` submit-to-completion intervals (uint64 nanoseconds), and `.setup.bin`
-CPU preparation interval (one uint64 nanosecond value). GPU intervals include the
-preview compute and output raster pass; they are not isolated traversal timings.
-Setup measures `BeginGpuPreview` through native readiness and is reported separately
-from warm frames; device/renderer/material-program enable-time prewarming precedes it. Retain the unchanged executable for an additional original-build
-comparison with `--baseline-executable <saved-unmodified-tests>`; that mode alternates
-whole-scene batches for legacy harness compatibility. The in-process layout control
-isolates partitioning from compiler changes. Each run records executable hashes.
-Benchmark mode omits the
-small CPU-oracle render; run the ordinary regression separately. GPU timings must
-be available; the harness never substitutes CPU time for missing GPU measurements.
+Use an even number of paired runs per scene. Odd runs execute a repeat of A,
+then A/B. Even runs execute B/A, then a repeat of A. The repeat lives in
+`control-N`, A in `before-N` and B in `after-N`. Keep the entire attempt,
+including the executable and `measurement.json`. The runner refuses to reuse
+a directory. After an interruption, choose a new path and keep the failed
+attempt for diagnosis.
 
-**Reviewing saved opacity measurements ([#4265](https://github.com/The-Ludus-Project/Ludus/issues/4265)).** The native producer checks the
-sample count before saving. Static review of the [offline comparison](../../scripts/python/compare_ray_opacity.py)
-found that it ignores this count and omits a scene's linear comparison if
-even one raw file is missing. Its [percentile fixture](../../scripts/python/test_compare_ray_opacity.py)
-uses zero-filled records, so two unsampled images can give zero linear
-error. The runner also accepts an existing output directory.
-A successful command alone does not establish fresh, complete evidence.
+Each benchmark scene uses 512×512 pixels, depth and roulette depth two,
+seed one and 48 samples. The first eight frames warm up the device.
+Each scene writes the following files.
 
-Use these acceptance checks for a new layout comparison.
+- `.rgba` holds the final RGBA8 image. Each `.linear.bin` pixel has two
+  binary32 float4 records (mean RGB and committed count, then compensation
+  and history tag). Every pixel needs finite RGB and exactly 48 samples.
+- `.gpu.bin` holds 40 binary64 device-clock intervals in nanoseconds for
+  preview compute and output raster together. `.wall.bin` holds 40 uint64
+  submit-to-completion intervals. `.setup.bin` holds one uint64 interval
+  from `BeginGpuPreview` to native readiness, after enable-time prewarming.
+  All intervals must be positive and finite. Missing GPU times fail the run.
+- The native receipts identify the invocation, scene, layout, actual workload,
+  backend, driver and adapter identity. The runner checks that all processes
+  used one adapter and records the executable and file hashes. The
+  [offline comparator](../../scripts/python/compare_ray_opacity.py) checks the
+  complete set again before reporting results. For example, to replay two
+  pairs from an attempt captured with `--runs 2`, run the following from the
+  repository root.
 
-1. Start in a new directory. Bind each scene, layout and run to its executable
-   hash and adapter. Require both current raw files, 48 samples at every pixel,
-   finite RGB and 40 finite positive GPU intervals per run. A missing file,
-   stale run, zero count or nonfinite interval invalidates the pair. Label
-   historical display-only comparisons separately.
-2. Run the 64×64 CPU and GPU reference checks above. Keep the paired linear
-   errors alongside the display differences. Stop if either reference fails,
-   even when both layouts produce identical display bytes.
-3. Compare both run orders on the same idle adapter and repeat the baseline
-   against itself. Report per-run medians and p95. Leave a speedup unresolved
-   if its direction reverses with order or its magnitude falls within the
-   variation of the repeated baseline or unchanged scenes.
+```sh
+python3 scripts/python/compare_ray_opacity.py \
+  --before out/opacity/two/before-1 out/opacity/two/before-2 \
+  --after out/opacity/two/after-1 out/opacity/two/after-2
+```
+
+**Interpreting the result ([#4265](https://github.com/The-Ludus-Project/Ludus/issues/4265)).**
+In `comparison.json`, inspect the per-pair quality deltas and the per-run and
+pooled medians for each layout and control. GPU and wall `run_p95_ms` use the
+38th smallest warm interval of each run. Their `p95_ms` ranks all warm frames
+for that scene and layout together. Setup has no frame percentile.
+
+The comparison requires identical display bytes and linear differences within
+0.001 plus 0.5% of the absolute baseline channel for every A/A and A/B pair.
+Quality failure returns a nonzero exit code. The predeclared minimum useful
+mixed-scene GPU ratio is 1.05. For both median and p95, every paired A/B
+ratio must exceed that minimum and the worst variation in either direction
+among A/A repeats and the unchanged empty and masked controls. If either order
+misses the threshold, retain the baseline. A completed experiment can therefore
+exit successfully with no speedup claim. Inspect the spread and repeat the
+study independently before changing a default.
+
+For historical RGBA8 captures, add `--legacy-display-only` to the comparator.
+The runner's `--baseline-executable <saved-unmodified-tests>` also selects this
+mode for older whole-scene executables. Both report only display differences.
+They cannot establish raw equivalence or a timing result.
 
 On 2026-10-26, an 8-core Apple M5 GPU on macOS 26.6, Clang 23.1.3 and the
 Development profile produced the following original-executable comparison. The
@@ -6992,7 +7003,10 @@ widths and signed rotation in the existing typed material record. The angle
 in turns rotates from the tangent toward the signed bitangent, so mirrored
 tangents reverse the rotation in world space. See the
 [glTF profile](../development/best-effort-scene-import.md#gltf-anisotropy)
-for admission and fallback behavior.
+for admission and fallback behavior. The
+[rectangular-light trial](../development/ltc-table.md#brushed-metal-under-a-rectangle)
+compares the paired RT1 response with area quadrature and explains why
+the raster resolve still uses an isotropic fit.
 
 The directional regression uses widths 0.25 and 0.7 and an equal-width
 control. It checks brush rotation, mirrored tangents, and invariance when
