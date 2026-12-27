@@ -869,7 +869,7 @@ remains a separate logging follow-up. Windows GPU crash analysis is tracked in
 
 #### Coverage decision
 
-Decision, December 23, 2026: the next target is **native crashes in a Linux
+Decision, December 23, 2026: the project selected **native crashes in a Linux
 x86-64 Release player**, scoped in
 [R7](https://github.com/The-Ludus-Project/Ludus/issues/4020). The named consumer is
 the World demo built from the installed Release SDK. Every other gap is deferred
@@ -878,7 +878,7 @@ until its trigger below occurs.
 | Product | macOS arm64 | Linux x86-64 | Windows x64 | Browser |
 | --- | --- | --- | --- | --- |
 | Editor, native crash | Qualified (R1–R3) | Deferred | Deferred | Deferred, as a page failure |
-| Standalone player, native crash | Qualified for the Development World demo (R5) | **Selected (R7)** | Deferred | Deferred, as a page failure |
+| Standalone player, native crash | Qualified for the Development World demo (R5) | [Qualified for the Release World demo (R7)](../development/diagnostics.md#linux-release-world-demo-crash-reporting) | Deferred | Deferred, as a page failure |
 | Hang | Deferred | Deferred | Deferred | Deferred |
 | GPU device loss | Development log, [#2926](https://github.com/The-Ludus-Project/Ludus/issues/2926) | Development log, [#2926](https://github.com/The-Ludus-Project/Ludus/issues/2926) | DRED log, then [#2004](https://github.com/The-Ludus-Project/Ludus/issues/2004) | Reported by the page |
 
@@ -890,9 +890,9 @@ description and the operating system's log.
 
 **Why Linux first.** A Linux Release build is the only native output with a
 [live upload path to players](../development/game-packaging-publishing.md), so its
-crashes happen on machines the developer cannot reach. It also keeps the least
-evidence: the Windows release helper retains a matching PDB, the macOS player
-retains a dSYM, and a Linux Release build has no line tables or symbol file. The
+crashes happen on machines the developer cannot reach. At selection it kept the least
+evidence. The Windows release helper retains a matching PDB, the macOS player
+retains a dSYM, and the original Linux Release build had no line tables or symbol file. The
 pinned Crashpad source, diagnostics manifest and consent model carry over from R5,
 and the project has the hardware.
 
@@ -906,7 +906,7 @@ what differs.
 
 | Gap and user workflow | Capture and symbols | Consent and retention | Smallest fixture | Trigger |
 | --- | --- | --- | --- | --- |
-| **Linux player crash.** A player runs a Release package and it disappears. | Crashpad handler with a minidump. The retained executable unwinds, and a separate symbol file with the same build ID resolves lines. | A system core-dump handler can also store a copy outside Ludus control. | World demo Release player with one known call chain | Selected |
+| **Linux player crash.** A player runs a Release package and it disappears. | Crashpad handler with a minidump. The retained executable unwinds, and a separate symbol file with the same build ID resolves lines. | A system core-dump handler can also store a copy outside Ludus control. | World demo Release player with one known call chain | Qualified in R7 |
 | **Linux Editor crash.** A contributor loses a session of a locally built Editor. | Today, a relaunch under `gdb` with the local Development build. Ubuntu's default crash handler kept no core dump for the unpackaged trial player. Later, the R7 capture path with the Editor's existing consent dialog. | The Editor's destination and report limits apply unchanged. | The existing `ludus_editor_crash_probe`, ported to Linux | R7 is complete, and someone receives a Linux Editor they did not build |
 | **Windows player or Editor crash.** A tester runs an extracted portable ZIP. | Crashpad's Windows handler. Windows Error Reporting local dumps are a manual alternative. The [release bundle](../development/game-packaging-publishing.md#windows-portable-release-distributions-d8) already retains PDBs matched by GUID and age. | Local dumps configured through Windows have their own folder and count limit. | The relocated application from the Windows Release distribution workflow | A named tester outside the project receives a Windows bundle |
 | **GPU fault on Windows.** Rendering stops with a removed device. | DRED today. [#2004](https://github.com/The-Ludus-Project/Ludus/issues/2004) decides whether Aftermath adds a diagnosis, using matching DXIL. | GPU dumps can contain shaders and resource data. Keep trial dumps local. | The `[d5b]` removal control and one physical fault | Owned by #2004 |
@@ -933,7 +933,7 @@ executable with uploads off.
 | Wrong-build and missing symbol files | Every player frame stayed unresolved, and the diagnostic named the required build ID. |
 | System libraries | An assertion stack starts inside libc. Without the reporter's exact libc image, unwinding stopped at the first frame. |
 | Signal stack | With Crashpad's default 8 KiB alternate stack, its client overflowed the stack and wrote no report. A 64 KiB stack installed first fixed this. |
-| Dependencies | The capture build needed libcurl and zlib, which the Release package policy rejects. The policy also rejects the unmodified player because of its Wayland client library. |
+| Dependencies | The capture build needed libcurl and zlib, which the original Release package policy rejected. It also rejected the unmodified player because of its Wayland client library. |
 | Spinning process | `generate_dump` recovered the chain only after the process allowed tracing. Under Ubuntu's default `ptrace` restriction, the request was refused. |
 
 The trial sets the minimum contract for R7:
@@ -948,8 +948,9 @@ The trial sets the minimum contract for R7:
   disassembly identical and grew the objects 1.26 times.
 - Install a 64 KiB signal stack before starting the handler.
 
-The fixture covered the main thread, local storage and one distribution. Worker
-threads, submission, relocation and a different libc remain R7 acceptance.
+The [R7 qualification](../development/diagnostics.md#linux-qualification-evidence)
+extends the trial to worker faults, submission, relocation, private engine
+symbols and the missing or mismatched libc case.
 
 Thanks to Théophile Bastian, Stephen Kell and Francesco Zappa Nardelli,
 [*Reliable and Fast DWARF-Based Stack Unwinding*](https://fzn.fr/projects/frdwarf/frdwarf-oopsla19.pdf),
