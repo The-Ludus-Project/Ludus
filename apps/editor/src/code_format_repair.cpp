@@ -8,9 +8,12 @@
 #include <QAction>
 #include <QList>
 #include <QMenu>
+#include <QPoint>
 #include <QPointer>
+#include <QString>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QWidget>
 
 namespace ludus::editor
 {
@@ -45,6 +48,22 @@ void ReplaceSelection(CodeDocumentController& inoutDocument, usize selectionInde
     }
     inoutDocument.RestoreSelectionSet({selections.constData(), static_cast<usize>(selections.size())});
 }
+
+/// Below the statement the repair would format, so its highlight stays visible, or below the caret.
+[[nodiscard]] QPoint FindMenuPosition(const CodeEditor& editor, const CodeFormatRepair& repair)
+{
+    const QPoint caret = editor.cursorRect().bottomLeft();
+    int32 end = 0;
+    if (repair.Statement.AnchorBytes >= repair.Statement.CaretBytes ||
+        GetCodeCursorPosition(repair.Capture.Text, repair.Statement.CaretBytes, end) == false)
+    {
+        return caret;
+    }
+    QTextCursor last(editor.document());
+    last.setPosition(end);
+    const int32 bottom = editor.cursorRect(last).bottom();
+    return bottom > caret.y() && bottom < editor.viewport()->height() ? QPoint(caret.x(), bottom) : caret;
+}
 } // namespace
 
 void ShowCodeFormatRepair(CodeEditor& inoutEditor,
@@ -54,9 +73,14 @@ void ShowCodeFormatRepair(CodeEditor& inoutEditor,
     QMenu* menu = new QMenu(&inoutEditor);
     menu->setObjectName(QStringLiteral("codeEditorFormatRepair"));
     menu->setAttribute(Qt::WA_DeleteOnClose);
-    QAction* reason = menu->addAction(repair.Reason);
-    reason->setObjectName(QStringLiteral("codeEditorFormatRepairReason"));
-    reason->setEnabled(false);
+    // One sentence per line keeps the cause and its repair readable on a narrow screen.
+    for (const QString& sentence :
+         QString(repair.Reason).replace(QStringLiteral(". "), QStringLiteral(".\n")).split(QLatin1Char('\n')))
+    {
+        QAction* reason = menu->addAction(QString(sentence).replace(QLatin1Char('&'), QStringLiteral("&&")));
+        reason->setObjectName(QStringLiteral("codeEditorFormatRepairReason"));
+        reason->setEnabled(false);
+    }
     menu->addSeparator();
 
     const QPointer<CodeDocumentController> document(&inoutDocument);
@@ -101,15 +125,15 @@ void ShowCodeFormatRepair(CodeEditor& inoutEditor,
     QObject::connect(whole, &QAction::triggered, editor, &CodeEditor::FormatRequested);
 
     QObject::connect(menu, &QMenu::aboutToHide, editor, [editor]() { editor->SetProposedRange({}); });
-    // Syntax colors also report a change, so compare the text revision.
-    const int32 revision = inoutEditor.document()->revision();
-    QObject::connect(inoutEditor.document(), &QTextDocument::contentsChanged, menu, [menu, editor, revision]() {
-        if (editor->document()->revision() != revision)
+    // Syntax colors arrive on their own and raise the document's revision too, so compare the text.
+    const QString text = inoutEditor.toPlainText();
+    QObject::connect(inoutEditor.document(), &QTextDocument::contentsChanged, menu, [menu, editor, text]() {
+        if (editor->toPlainText() != text)
         {
             menu->close();
         }
     });
-    menu->popup(inoutEditor.viewport()->mapToGlobal(inoutEditor.cursorRect().bottomLeft()));
+    menu->popup(inoutEditor.viewport()->mapToGlobal(FindMenuPosition(inoutEditor, repair)));
     for (QAction* action : menu->actions())
     {
         if (action->isEnabled() == true && action->isSeparator() == false)

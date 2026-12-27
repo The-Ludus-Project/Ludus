@@ -527,13 +527,22 @@ TEST_CASE("A selection that cuts a statement offers its repair where the user ac
     REQUIRE(menu != nullptr);
     CHECK(draft.GetText() == source.toUtf8());
     CHECK(draft.GetHost().CanUndo() == false);
-    QAction* reason = menu->findChild<QAction*>(QStringLiteral("codeEditorFormatRepairReason"));
+    QStringList reasons;
+    for (const QAction* reason : menu->findChildren<QAction*>(QStringLiteral("codeEditorFormatRepairReason")))
+    {
+        CHECK(reason->isEnabled() == false);
+        reasons.append(reason->text());
+    }
     QAction* statement = menu->findChild<QAction*>(QStringLiteral("codeEditorFormatStatement"));
     QAction* declaration = menu->findChild<QAction*>(QStringLiteral("codeEditorFormatDeclaration"));
-    REQUIRE(reason != nullptr);
     REQUIRE(statement != nullptr);
     REQUIRE(declaration != nullptr);
-    CHECK(view.Message == reason->text());
+    CHECK(reasons.size() == 2);
+    CHECK(view.Message == reasons.join(QLatin1Char(' ')));
+    // The menu opens below the statement, whose highlight stays in view.
+    QTextCursor end(view.Editor.document());
+    end.setPosition(static_cast<int32>(source.indexOf(QLatin1Char(';'))) + 1);
+    CHECK(view.Editor.viewport()->mapFromGlobal(menu->pos()).y() >= view.Editor.cursorRect(end).bottom());
     // The first repair is current, and its extent is highlighted before anything is chosen.
     CHECK(view.Editor.GetProposedRange().selectedText() == QStringLiteral("a=G(b,c);"));
     QTest::keyClick(menu, Qt::Key_Down);
@@ -581,6 +590,32 @@ TEST_CASE("A selection that cuts a statement offers its repair where the user ac
         CHECK(menu->isVisible() == false);
         CHECK(draft.GetText() == QByteArrayLiteral("// x\n") + source.toUtf8());
     }
+}
+
+TEST_CASE("The repair menu stays open while syntax colors arrive", "[editor][text][lusl][format-selection]")
+{
+    Draft draft(QStringLiteral("void F()\n{\n  a=G(b,c);\n}\n"));
+    View view(draft.GetHost());
+    view.Editor.show();
+    tests::SettleFocus(view.Editor);
+    const CodeSyntaxService* syntaxOrNull = view.Editor.document()->findChild<CodeSyntaxService*>();
+    REQUIRE(syntaxOrNull != nullptr);
+    // Syntax runs behind a debounce, so a selection formatted right after typing opens the menu first.
+    const int32 inner = static_cast<int32>(view.Editor.toPlainText().indexOf(QStringLiteral("(b")));
+    view.Select(inner, inner);
+    QTest::keyClicks(&view.Editor, QStringLiteral(" "));
+    view.Select(inner, inner + 3);
+    REQUIRE(syntaxOrNull->GetCurrentResultOrNull() == nullptr);
+    view.FormatSelection();
+    REQUIRE(view.FindRepairMenu() != nullptr);
+    const int32 revision = view.Editor.document()->revision();
+    REQUIRE(QTest::qWaitFor([&view, revision]() { return view.Editor.document()->revision() != revision; }) == true);
+    REQUIRE(QTest::qWaitFor([syntaxOrNull]() { return syntaxOrNull->GetCurrentResultOrNull() != nullptr; }) == true);
+    QCoreApplication::processEvents();
+    QMenu* menu = view.FindRepairMenu();
+    REQUIRE(menu != nullptr);
+    QTest::keyClick(menu, Qt::Key_Return);
+    CHECK(draft.GetText() == QByteArrayLiteral("void F()\n{\n    a = G(b, c);\n}\n"));
 }
 
 TEST_CASE("Carets without a statement and broken code explain themselves", "[editor][text][lusl][format-selection]")
