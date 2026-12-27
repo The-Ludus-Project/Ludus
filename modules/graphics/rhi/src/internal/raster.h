@@ -138,6 +138,7 @@ struct RasterShaderInfo final
     char TextureNames[RASTER_BINDINGS][64]{};
     foundation::uint32 TextureSamplers[RASTER_BINDINGS]{};
     bool ShouldPrepareAsynchronously = false;
+    bool ShouldUseMetalDefaultOptimization = false;
     GpuDebugName DebugName;
 };
 struct RasterViewSource final
