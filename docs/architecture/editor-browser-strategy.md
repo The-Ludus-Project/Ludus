@@ -152,8 +152,10 @@ and the [World edit qualification](../development/tools/web-browser-tests.md#ful
 types an edit while a folder write holds the editor suspended.
 Renames across mounts fail with `EXDEV`, which Qt turns into copies. Symbolic
 links cannot be created in a folder mount. The overrides reproduce Emscripten
-4.0.23's `__syscall_openat` and `__syscall_renameat` over the public FS API and
-rely on MEMFS node fields; re-verify them in a browser when
+7.0.5's `__syscall_openat` and `__syscall_renameat` over the public FS API,
+including the process umask on created files, and rely on MEMFS node fields:
+`contents` must always be a `Uint8Array`, so an unread or evicted file holds an
+empty array rather than `null`. Re-verify them in a browser when
 `config/web_toolchain.json` changes the Emscripten pin.
 `tools/web-browser-tests/host_folder_fs.mjs` checks the mount through a Qt-free
 Wasm harness; the editor acceptance test opens and saves a project through it.

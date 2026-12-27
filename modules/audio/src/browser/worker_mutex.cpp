@@ -1,7 +1,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <cerrno>
-#include <emscripten/threading_primitives.h>
+#include <emscripten/wasm_worker.h>
 #include <pthread.h>
 
 // std::mutex for the audio package's Wasm Workers build. libc++ implements
@@ -11,7 +11,8 @@
 // observation, logging, string tables) was unguarded between the owner page and
 // the decoder worker.
 //
-// Thanks to the Emscripten authors, threading_primitives.h, for the lock. It
+// Thanks to the Emscripten authors, wasm_worker.h and threading_primitives.h, for
+// the lock. wasm_worker.h declares it in 4.0.23 as well as in 7.0.5. It
 // spins: the page and the AudioWorklet may not block in Atomics.wait(), and every
 // guarded section is short. The render callback takes no lock.
 // https://github.com/emscripten-core/emscripten/blob/7.0.5/system/include/emscripten/threading_primitives.h
