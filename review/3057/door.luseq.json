@@ -1,0 +1,34 @@
+{
+  "format": "ludus.sequence",
+  "version": 1,
+  "sequence": "996ea6d4-1a08-45d5-b3a1-b948680e2195",
+  "world": {
+    "document": "",
+    "digest": "71181fd0616dbb7a551b4bc9f0e8ea0b974d17a2ead58e4963e4b19a3ebfe19f",
+    "path": "door.world.json"
+  },
+  "ticks_per_second": 705600000,
+  "playback": {"start": 0, "end": 1411200001},
+  "bindings": [
+    {
+      "id": 1,
+      "label": "",
+      "kind": "legacy-world-object",
+      "legacy_id": "d20084fe-fb38-4a4f-a3ef-0d5ced23dcae"
+    }
+  ],
+  "tracks": [
+    {
+      "id": 1,
+      "label": "",
+      "binding": 1,
+      "channel": "rotation",
+      "enabled": true,
+      "keys": [
+        {"tick": 0, "interpolation": "linear", "value": [0.0, 0.0, 0.0, 1.0]},
+        {"tick": 705600000, "interpolation": "linear", "value": [0.0, -0.48480960726737976, 0.0, 0.874619722366333]}
+      ]
+    }
+  ],
+  "camera_selection": []
+}
