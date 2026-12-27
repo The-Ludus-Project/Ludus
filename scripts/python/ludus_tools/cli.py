@@ -22,6 +22,9 @@ Commands:
     ludus project configure <project> [--profile <preset>] [--sdk <prefix>]
     ludus project build     <project> [--profile <preset>] [--sdk <prefix>]
     ludus project run       <project> [--profile <preset>] [--sdk <prefix>]
+    ludus project check     <project> --tools <checkout> [--profile <preset>]
+    ludus project repair    <project> --tools <checkout> [--profile <preset>]
+                                       [--sdk <prefix>] [--web-sdk <prefix> | --no-web]
     ludus project engine    <project> (--sdk <prefix> | --clear-override)
                                        [--profile <preset>]
     ludus project engine    <project> --status --tools <checkout> [--profile <preset>]
@@ -35,6 +38,7 @@ Commands:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json as _json
 import sys
 import os
@@ -196,15 +200,37 @@ def _format_bytes(count: int) -> str:
 # --- project commands --------------------------------------------------------
 
 
+def _engine_preparation(root: Path, profile: Optional[str]):
+    """Return the step that builds and installs the engine of the tooling checkout ``root``."""
+    from .creation_engine import prepare_creation_sdk
+    from .project_setup import run_preparation
+    return lambda prefix: prepare_creation_sdk(root, prefix, runner=run_preparation, profile=profile)
+
+
 def cmd_project_setup(args) -> int:
-    from .project_setup import check_project, repair_project
-    options = dict(tooling_root=Path(args.tools).resolve(), profile=args.profile, store=_store(args))
-    if args.cmd == "check":
-        message = check_project(Path(args.project), **options)
-    else:
-        message = repair_project(Path(args.project), sdk=Path(args.sdk) if args.sdk else None,
-                                 web_sdk=Path(args.web_sdk) if args.web_sdk else None,
-                                 disable_web=args.no_web, **options)
+    from .project_setup import check_project, describe_automatic_repair, repair_project, select_repair_sdk, supported_project
+    project = Path(args.project)
+    tools = Path(args.tools).resolve()
+    options = dict(tooling_root=tools, profile=args.profile, store=_store(args))
+    # Tool output and progress are not part of the versioned JSON result.
+    with contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
+        if args.cmd == "check":
+            try:
+                message = check_project(project, **options)
+            except ToolingError as exc:
+                repair = describe_automatic_repair(project, exc, store_option=args.store, **options)
+                if repair:
+                    exc.message = f"{exc.message}\n{repair}"
+                raise
+        else:
+            if args.sdk:
+                sdk = Path(args.sdk)
+            else:
+                _, descriptor, _ = supported_project(project, args.profile)
+                sdk = select_repair_sdk(project, prepare=_engine_preparation(tools, descriptor.preset), **options)
+                print(f"Selected engine: {sdk}")
+            message = repair_project(project, sdk=sdk, web_sdk=Path(args.web_sdk) if args.web_sdk else None,
+                                     disable_web=args.no_web, **options)
     _emit(args, {"setup": message})
     if not getattr(args, "json", False):
         print(message)
@@ -220,8 +246,7 @@ def cmd_project_create(args) -> int:
     from .ci_setup import validate_creation_ci
     validate_creation_ci(Path(args.destination), args.ci, args.tools_ref, args.platform)
     if args.tools and not args.engine:
-        from .creation_engine import select_creation_sdk, prepare_creation_sdk
-        from .project_setup import run_command
+        from .creation_engine import select_creation_sdk
         from .identity import load_prefix_manifest
         from .native import profile_for_identity
 
@@ -229,7 +254,7 @@ def cmd_project_create(args) -> int:
         profile = args.profile or (profile_for_identity(load_prefix_manifest(local_prefix)) if local_prefix else None)
         local_prefix = select_creation_sdk(root, explicit=local_prefix,
             profile=profile, store=store,
-            prepare=lambda prefix: prepare_creation_sdk(root, prefix, runner=run_command, profile=profile))
+            prepare=_engine_preparation(root, profile))
     if not args.engine and not local_prefix:
         raise ToolingError("InvalidProject", "create requires --engine <release> or --sdk <prefix>")
     verifier = None
