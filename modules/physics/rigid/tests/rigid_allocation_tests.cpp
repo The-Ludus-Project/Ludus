@@ -198,6 +198,50 @@ TEST_CASE("Rigid world initialization fails every allocation without installing 
     CHECK(world.GetPhase() == WorldPhase::Idle);
 }
 
+TEST_CASE("Failed contact growth keeps the admitted sizes and leaves the world usable", "[rigid][alloc]")
+{
+    collision::GeometryStore store;
+    REQUIRE(store.TryInitialize({ .MaxShapes = CAPACITY }) == collision::Status::Success);
+    constexpr ContactCapacity GROWTH
+    {
+        .Pairs = CAPACITY,
+        .Points = CONTACT_POINT_CAPACITY,
+        .Rows = CONTACT_POINT_CAPACITY * CONTACT_POINT_ROW_COUNT,
+        .Islands = CAPACITY,
+    };
+    for (int64 failure = 0;; ++failure)
+    {
+        RigidWorld world;
+        REQUIRE(world.TryGrowContactCapacity(GROWTH) == Status::InvalidPhase);
+        REQUIRE(world.TryInitialize(store,
+                                    {
+                                        .MaxBodies = CAPACITY,
+                                        .MaxColliders = CAPACITY,
+                                        .MaxPendingCommands = CAPACITY,
+                                        .MaxContactPairs = 1,
+                                        .MaxContactPoints = 1,
+                                        .MaxSolverRows = CONTACT_POINT_ROW_COUNT,
+                                        .MaxIslands = 1,
+                                    }) == Status::Success);
+        gFailAfter = failure;
+        const Status result = world.TryGrowContactCapacity(GROWTH);
+        gFailAfter = -1;
+        if (result == Status::Success)
+        {
+            CHECK(failure > 0);
+            break;
+        }
+        REQUIRE(result == Status::AllocationFailure);
+        CHECK(world.GetSettings().MaxContactPairs == 1);
+        CHECK(world.GetSettings().MaxContactPoints == 1);
+        CHECK(world.GetSettings().MaxSolverRows == CONTACT_POINT_ROW_COUNT);
+        CHECK(world.GetSettings().MaxIslands == 1);
+        REQUIRE(world.Step().Result == Status::Success);
+        REQUIRE(world.TryGrowContactCapacity(GROWTH) == Status::Success);
+        REQUIRE(world.Step().Result == Status::Success);
+    }
+}
+
 TEST_CASE("Bodies, commands, active ticks and export allocate nothing", "[rigid][alloc]")
 {
     collision::GeometryStore store;

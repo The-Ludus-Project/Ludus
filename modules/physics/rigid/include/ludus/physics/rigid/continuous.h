@@ -44,6 +44,22 @@ enum class SweepOutcome : uint8
     BudgetStop, ///< The pass budget ran out: the body was stopped at the last time proven clear.
 };
 
+/// @brief Return the unqualified SweepOutcome enumerator spelling for diagnostics.
+/// @return A string literal with static lifetime, or "Unknown" for an unrecognized value.
+[[nodiscard]] constexpr const char* GetSweepOutcomeName(SweepOutcome value) noexcept
+{
+    switch (value)
+    {
+        case SweepOutcome::Miss:
+            return "Miss";
+        case SweepOutcome::Hit:
+            return "Hit";
+        case SweepOutcome::BudgetStop:
+            return "BudgetStop";
+    }
+    return "Unknown";
+}
+
 /// @brief Tuning of continuous collision; part of replay configuration.
 struct ContinuousSettings final
 {
