@@ -202,6 +202,13 @@ from any folder. The app starts in the saved World without an Editor, SDK or
 project source tree. `build-info.json` records the SDK and target identities,
 World and start digests, and the exact runtime snapshot digest.
 
+**Review gap for bound graphs.** The player can come from an explicit
+Release SDK while graph helpers are resolved again from the project default.
+For [#4257](https://github.com/The-Ludus-Project/Ludus/issues/4257), verify the [SDK inputs used during the cook](project-sdk-workflow.md#match-configured-built-and-packaged-sdk-inputs)
+with different Development and Release revisions, then repeat with only
+the selected Release installation available. The final package digest
+alone cannot identify which helper generated a shader.
+
 For a repeatable local check, build the Behavior-enabled Release SDK with
 `-DLUDUS_COMPILED_LOG_LEVEL=2` so the fixture can confirm the player's rendered
 samples and script results. The fixture packages two saved bindings through

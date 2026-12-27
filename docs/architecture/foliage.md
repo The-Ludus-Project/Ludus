@@ -842,6 +842,32 @@ declared hardware.
 | [Conditional GPU visibility](https://github.com/The-Ludus-Project/Ludus/issues/1699) | Prototype only if CPU visibility or submission misses the budget. Compare same-scene visibility and LOD with bounded compaction, explicit overflow and direct fallback. Qualify compute-to-draw hazards and avoid synchronous count readback. Review indirect capabilities under [#1237](https://github.com/The-Ludus-Project/Ludus/issues/1237). |
 | [RT1 instanced reference](https://github.com/The-Ludus-Project/Ludus/issues/3027) | Traverse shared species-variant BLASes through per-placement `LUFOL` transforms in both the CPU oracle and `ReferenceTraversal::GpuCompute`. Verify parity against expanded triangles on a small control and memory/trace budgets on the 250,000-placement fixture in World and the installed SDK. |
 
+### Decision order for direct raster
+
+For [F1](https://github.com/The-Ludus-Project/Ludus/issues/1695), first freeze a small unbatched scene and its expected
+placement keys. Mark an interior bark pixel, an accepted and rejected leaf
+sample, a caster visible only in the light view and a root at the page
+seam. Verify that removing each contributor changes its intended probe.
+Two empty passes could otherwise agree in color, depth and picking. Retain
+the old page revision across a failed upload and a retry. Compare the
+visible and committed keys as well as the images.
+
+Then separate the decisions on the stress route.
+
+| Vary | Hold fixed | Decision |
+| --- | --- | --- |
+| Placement count | One species, authored LOD and view | Check unique mesh bytes stay constant. Attribute growth to placement storage, upload and pass counts. |
+| Density rank | Same cooked pages, eligible roots, fixed mesh LOD and retained count | Compare random and page-local ranks at the same poses. Require nested IDs and unchanged clearing and seam behavior before judging coverage. |
+| Mesh LOD | Same density and root identities | Measure crown loss and frame-to-frame jumps on approach and retreat, including a stationary control. |
+| Batching | Same eligible placements, per-pass visibility and measured quality | Compare the mixed-species pass costs against the direct baseline and the budgets above. |
+
+Set local coverage tolerances before evaluating the sweep. For each run
+record the camera track, resolution, adapter and per-pass work. Separate
+a measured submission bottleneck from masked overdraw. The former can
+justify the [visibility study](https://github.com/The-Ludus-Project/Ludus/issues/1699). The latter calls for a coverage
+or material experiment. Keep the direct path when neither cost misses its
+budget. Neither experiment blocks collecting the direct baseline.
+
 ## Reference decisions
 
 The local `references/game-dev-gems-toc.md` identified the material below.

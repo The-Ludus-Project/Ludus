@@ -8,9 +8,10 @@ Ludus composes explicit module owners into an application. Understanding which
 owner holds a resource, which provider it borrows, and when it can publish a
 change explains most startup, rendering and editing behavior.
 
-This section describes the source baseline on October 5, 2026. It complements
-[the workflow overview](../learn/architecture.md); the engineering documents
-retain detailed contracts, reference attribution and acceptance evidence.
+Start with the [workflow overview](../learn/architecture.md). Use each
+engineering document's revision and evidence to distinguish implemented
+behavior from planned work. For cross-system decisions, read the
+[production and research readiness review](../../architecture/production-research-readiness.md).
 
 ## Choose a subsystem
 
