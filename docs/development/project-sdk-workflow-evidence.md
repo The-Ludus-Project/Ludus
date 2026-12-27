@@ -709,6 +709,15 @@ Differences from the reference setup and gaps:
   so `check` prints a command only when a current engine already exists.
 - No published release SDK or real browser SDK was used; fixtures cover both.
 
+A second installed CLI run on Debian 13 used Clang 23.1.9, CMake 3.29.6,
+Ninja 1.11.1 and a minimal SDK fixture containing the checkout's compiled
+FoundationBase library. The generated game passed `version_query` after running
+the printed command from `/`. Repeating repair reused the same store entry.
+Moving the selected engine away again before each operation also exercised
+`update` and the Editor's `project_setup` adapter. Each adapter output line
+parsed as a JSON frame, including the refresh message. This run reused a
+prepared install. It did not exercise a full engine bootstrap.
+
 ## macOS project-tooling acceptance
 
 The macOS extension uses branch `codex/macos-project-tooling`, upstream Clang

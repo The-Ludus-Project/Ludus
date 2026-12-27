@@ -829,19 +829,27 @@ ludus project repair /path/to/MyGame --tools /path/to/Ludus
 ludus project repair /path/to/MyGame --tools /path/to/Ludus --sdk /path/to/sdk
 ```
 
-Without `--sdk`, `repair` and `update` select the engine as the Editor's
-**Automatic** choice does ([below](#when-the-projects-engine-is-older-than-the-editor)).
-They may build the engine of the `--tools` checkout first. That build has no
-time limit and prints its progress to stderr. `--profile` repairs another native
-profile and `--store` another SDK store; both apply to the whole operation.
+Without `--sdk`, `repair` and `update` use the Editor's
+[Automatic selection](#when-the-projects-engine-is-older-than-the-editor).
+They may build the engine from the `--tools` checkout first. That build prints
+progress to stderr and has no time limit. A project that uses a locked release
+continues to follow the lock. An incompatible external install requires an
+explicit replacement with `--sdk`.
 
-`check` never writes. When automatic repair can fix what it found, the message
-ends with **Repair it with:** and the complete command, including this
-operation's `--tools`, `--profile` and `--store`. It prints no command when
-repair would refuse, for example for an incompatible install you selected, a
-locked release that is not installed, or a checkout of another engine version.
-When a saved browser SDK no longer exists, choose a replacement with `--web-sdk`
-or clear the browser setup with `--no-web`; repair does not clear it for you.
+`check` is read-only. When it detects a missing engine that automatic repair can
+replace, copy the command after **Repair it with**. The command includes the
+effective SDK store, even when it came from the environment. To repair another
+profile, use the same profile for both commands. For example,
+
+```bash
+ludus --store /path/to/store project check /path/to/MyGame --tools /path/to/Ludus --profile linux-clang-debug
+ludus --store /path/to/store project repair /path/to/MyGame --tools /path/to/Ludus --profile linux-clang-debug
+```
+
+Repair keeps saved browser settings across retries. If the browser SDK has
+moved, select its new path with `--web-sdk` or clear browser setup explicitly
+with `--no-web`. The profile is verified only after preset discovery,
+configuration, build, tests and the final setup check all succeed.
 
 ### When the project's engine is older than the Editor
 
@@ -867,8 +875,8 @@ offers to move the CI pin in the same way: store entries it published, and
 older selections below `<checkout>/out/install` (or a broken selection inside `<checkout>/out`). It also replaces a selection whose
 folder no longer exists, for example after the checkout that held it was
 deleted: Check Setup reports *Engine install folder does not exist* and names
-this repair (`ludus project repair <project> --tools <checkout>`). The CLI never
-edits the CI pin; move it with
+this repair (`ludus project repair <project> --tools <checkout>`). To move the CI
+pin separately, use
 [`ludus project ci pin`](#update-a-project-to-a-new-engine-revision). Any other
 install you chose is never replaced silently: Check Setup reports it and **Use
 this editor's engine** is the explicit switch. In **Choose a different

@@ -117,21 +117,16 @@ with the installed CLI and, where indicated, the Editor.
 
 Track reference protection in [#4253](https://github.com/The-Ludus-Project/Ludus/issues/4253) and automatic selection in [#4255](https://github.com/The-Ludus-Project/Ludus/issues/4255).
 
-**Current gap.** With `ludus --store X project create` and an explicit SDK
-inside X, the fixture saved the correct local override but X listed no
-project using it. Dry-run prune proposed removing that entry. Creation can
-publish to X while `create.py` and `project_setup.py` use a default
-`SdkStore()` for references or resolution. Separately, the Editor calls
-`select_repair_sdk` for automatic repair. CLI repair without `--sdk` could
-resolve the same missing prefix that Check Setup just flagged.
+**Original failures.** Creation could publish an engine to the requested store
+but record project references in the default store. Separately, CLI repair
+without `--sdk` resolved the missing prefix that Check Setup had just flagged.
 
-**Automatic selection is implemented** (#4255). CLI `repair` and `update`
-without `--sdk` call `select_repair_sdk` with the requested profile and store,
-as the Editor does. `project check` prints the repair command to run, and omits
-it when automatic repair would refuse. A checkout that builds another engine
-version is rejected before its engine is built. The
-[acceptance record](../development/project-sdk-workflow-evidence.md#automatic-cli-repair-after-an-engine-moves-4255)
-lists what ran.
+CLI `repair` and `update` without `--sdk` now call the Editor's
+`select_repair_sdk` with the requested profile and effective store.
+A project using a locked release keeps resolving its digest on later runs.
+Only an explicit choice or a local engine selection creates an override.
+The [acceptance record](../development/project-sdk-workflow-evidence.md#automatic-cli-repair-after-an-engine-moves-4255)
+covers recovery after a checkout moves.
 
 **Decision.** Resolve the store once using `--store`, then
 `LUDUS_SDK_STORE`, then `XDG_DATA_HOME` or the platform default.

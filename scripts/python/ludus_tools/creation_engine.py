@@ -1,6 +1,6 @@
-"""Automatic engine selection for explicit, staged CLI/Editor creation.
+"""Automatic engine selection for explicit project creation and repair.
 
-Discovery reads only named locations; preparation runs only after Create.
+Discovery reads only named locations. Only explicit setup operations may prepare the engine.
 An explicit SDK/environment override is never silently replaced on failure.
 
 The tooling checkout builds and installs its engine below ``out/install``, but a
@@ -110,7 +110,7 @@ def checkout_engine_version(root: Path) -> str:
     return version.group(1)
 
 
-def _current_checkout_install(root: Path, profile: str, version: str, revision: str) -> Path | None:
+def _find_current_checkout_install(root: Path, profile: str, version: str, revision: str) -> Path | None:
     """An install below the checkout's ``out/install`` built from its current revision, if any."""
     if not revision:
         return None
@@ -131,7 +131,7 @@ def has_current_engine(root: Path, profile: str, store: SdkStore) -> bool:
     """True when ``select_creation_sdk`` can select this checkout's engine without building it. Read-only."""
     root = root.resolve()
     version, revision = checkout_engine_version(root), source_revision(root)
-    return (_current_checkout_install(root, profile, version, revision) is not None
+    return (_find_current_checkout_install(root, profile, version, revision) is not None
             or _current_store_sdk(store, root, profile, version, revision) is not None)
 
 
@@ -172,7 +172,7 @@ def select_creation_sdk(root: Path, *, explicit: Path | None = None,
                                               f"select a matching install with --sdk <install>.")
     revision = source_revision(root)
     store = store or SdkStore()
-    installed = _current_checkout_install(root, profile, version, revision)
+    installed = _find_current_checkout_install(root, profile, version, revision)
     if installed is not None:
         return publish_tooling_sdk(root, installed, store)
     published = _current_store_sdk(store, root, profile, version, revision)

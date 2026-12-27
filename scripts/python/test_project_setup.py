@@ -22,7 +22,7 @@ from ludus_tools import project_setup as setup
 from ludus_tools.lockfile import parse_local_settings_file
 from ludus_tools.sdkstore import ORIGIN_TOOLING, SdkStore
 from ludus_tools.toolchain import PINNED_LLVM_MAJOR, pinned_llvm_tool
-from test_ludus_tools import _isolate_sdk_store, _make_sdk_tar, _manifest_json, _write_sdk_prefix
+from test_ludus_tools import _add_cmake_package, _isolate_sdk_store, _make_sdk_tar, _manifest_json, _write_sdk_prefix
 
 
 def write_translator(root: Path, sdk: Path, *, binary: Path | None = None) -> Path:
@@ -232,7 +232,7 @@ class ProjectSetupTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "selectable build preset.*ludus-local-"):
             validate_project_presets(chosen, self.project, setup.environment(self.tools), self.profile)
 
-    def test_web_profiles_use_the_sdk_target_and_real_selectable_presets(self):
+    def prepare_web_sdk(self):
         web = _write_sdk_prefix(self.root / "web-sdk", _manifest_json(target_triple="wasm32-unknown-emscripten"))
         toolchain = self.tools / "out/host-tools/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake"
         toolchain.parent.mkdir(parents=True)
@@ -244,6 +244,10 @@ class ProjectSetupTests(unittest.TestCase):
             {"name": name + "-base", "hidden": True, "generator": "Ninja"}
             for name in ("web-emscripten-development", "web-emscripten-release")])
         setup.write_object(path, base)
+        return web
+
+    def test_web_profiles_use_the_sdk_target_and_real_selectable_presets(self):
+        web = self.prepare_web_sdk()
         setup.repair_project(self.project, tooling_root=self.tools, sdk=self.sdk, web_sdk=web, runner=self.runner)
         self.assertTrue(any("ludus-local-web-emscripten-release" in a and "--build" in a for a in self.calls))
         self.assertFalse(any("ludus-local-web-emscripten-release" in a and Path(a[0]).name == "ctest" for a in self.calls))
@@ -646,6 +650,38 @@ class AutomaticCliRepairTests(unittest.TestCase):
         self.assertEqual(self.revision, setup.load_prefix_manifest(prefix).source_revision)
         self.assertFalse(self.default.exists(), "an operation with --store B wrote to the default store")
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("ludus"),
+                         "CI installs the Linux host tools on PATH")
+    def test_installed_cli_repairs_a_generated_game_and_runs_ctest(self):
+        # Exercise the wheel from outside the checkout, without the in-process runner or preparation mocks.
+        environment = os.environ.copy()
+        environment.pop("PYTHONPATH", None)
+        environment.pop("LUDUS_SDK_PREFIX", None)
+
+        def run(*arguments, should_succeed=True):
+            result = subprocess.run(arguments, cwd=self.root, env=environment, capture_output=True, text=True)
+            self.assertEqual(should_succeed, result.returncode == 0, result.stdout + result.stderr)
+            return result
+
+        self.project = self.root / "My Game"
+        _add_cmake_package(self.owned)
+        current = self.install(self.tools / "out/install" / self.profile, self.revision)
+        _add_cmake_package(current)
+        command = ["ludus", "--store", self.store.root, "project"]
+        run(*command, "create", self.project, "--name", "Game", "--sdk", self.owned, "--tools", self.tools)
+        self.disposable.rename(self.root / "moved")
+        before = self.snapshot()
+        check = run(*command, "check", self.project, "--tools", self.tools, should_succeed=False)
+        self.assertEqual(before, self.snapshot())
+        self.assertIn("Repair it with: ", check.stderr)
+        repair = shlex.split(check.stderr.rpartition("Repair it with: ")[2])
+        for _ in range(2):
+            result = run(*repair)
+            self.assertIn("version_query", result.stdout)
+            self.assertIn("100% tests passed", result.stdout)
+            self.assert_selects_this_checkouts_engine()
+        run(*command, "check", self.project, "--tools", self.tools)
+
     def test_check_names_a_repair_that_recovers_a_moved_engine(self):
         self.select(self.owned)
         self.assertEqual(0, self.setup_command("repair", "--sdk", self.owned)[0])
@@ -689,9 +725,11 @@ class AutomaticCliRepairTests(unittest.TestCase):
                 patch("editor_tool.engine_setup_environment", return_value={}), \
                 patch("ludus_tools.creation_engine.prepare_creation_sdk", prepare), \
                 patch.dict(os.environ, {"LUDUS_SDK_STORE": str(self.store.root)}), \
-                contextlib.redirect_stdout(io.StringIO()):
+                contextlib.redirect_stdout(io.StringIO()) as stray_output:
             result = operation.execute()
         self.assertEqual("Ok", result.code, result.message)
+        self.assertEqual("", stray_output.getvalue())
+        self.assertTrue(any("Refreshing this editor's engine" in json.loads(frame).get("text", "") for frame in frames))
         self.assertEqual([self.profile], self.prepared)
         self.assert_selects_this_checkouts_engine()
         # The CLI accepts the setup that the Editor repaired, and repairs it without another build.
@@ -792,16 +830,25 @@ class AutomaticCliRepairTests(unittest.TestCase):
         path = self.project / "ludus.lock.json"
         lock = lockfile.parse_lock_file(path)
         lock.resolved, lock.engine_revision = True, release.identity.source_revision
-        lock.packages = [lockfile.PackageEntry(release.identity.target_triple, "Development",
+        lock.packages = [lockfile.PackageEntry("linux-x64", "Development",
                                                release.identity.sdk_variant, release.digest, 1)]
         path.write_bytes(lock.serialize())
         committed = path.read_bytes()
         code, result, _ = self.setup_command("repair")
         self.assertEqual(0, code, result)
-        self.assertEqual(str(release.prefix), self.selected(self.project))
+        self.assertIn(str(release.prefix), result["setup"])
+        self.assertIn("locked release", result["setup"])
+        self.assertFalse((self.project / ".ludus/local.json").exists())
+        self.assertEqual(0, self.setup_command("update")[0])
         self.assertEqual(([], committed), (self.prepared, path.read_bytes()))
+        # A missing folder for another platform must not trigger a Linux refresh.
+        settings = lockfile.LocalSettings()
+        settings.set_override("arm64-apple-darwin", "Development", str(self.root / "missing-mac"))
+        local = self.project / ".ludus/local.json"
+        local.write_bytes(settings.serialize())
+        self.assertEqual(0, self.setup_command("repair")[0])
+        self.assertEqual(settings.serialize(), local.read_bytes())
         # A locked release that is not installed is installed by its own command, never replaced.
-        (self.project / ".ludus/local.json").unlink()
         self.store.remove(release.digest, force=True)
         for action in ("check", "repair"):
             code, result, _ = self.setup_command(action)
@@ -809,6 +856,10 @@ class AutomaticCliRepairTests(unittest.TestCase):
             self.assertIn("ludus sdk install", result["error"]["message"])
             self.assertNotIn("Repair it with", result["error"]["message"])
         self.assertEqual(([], committed), (self.prepared, path.read_bytes()))
+        # An explicit replacement uses the same target key as the lock and project engine.
+        self.assertEqual(0, self.setup_command("repair", "--sdk", self.sdk)[0])
+        self.assertEqual(str(self.sdk), parse_local_settings_file(local).find("linux-x64", "Development").prefix)
+        self.assertEqual(committed, path.read_bytes())
 
     def test_custom_presets_editor_settings_and_ci_pins_are_kept(self):
         custom = {"name": "mine", "configurePreset": self.profile}
@@ -852,11 +903,47 @@ class AutomaticCliRepairTests(unittest.TestCase):
         self.prepared.clear()
         return self.repair_from_check()
 
+    def test_environment_store_is_retained_when_running_the_printed_command_elsewhere(self):
+        with patch.dict(os.environ, {"LUDUS_SDK_STORE": str(self.store.root)}):
+            code, result, _ = self.setup_command("check", store=None)
+        self.assertNotEqual(0, code)
+        command = shlex.split(result["error"]["message"].rpartition("Repair it with: ")[2])
+        self.assertEqual(["--store", str(self.store.root)], command[1:3])
+
+    def test_debug_repair_and_failed_reverification_keep_browser_setup(self):
+        web = ProjectSetupTests.prepare_web_sdk(self)
+        self.assertEqual(0, self.setup_command("repair", "--web-sdk", web)[0])
+        self.assertEqual(0, self.setup_command("repair", "--profile", self.debug)[0])
+        self.assertEqual(0, self.setup_command("check")[0])
+
+        # The last preset listing is part of verification. Failure invalidates
+        # only this profile's signature and must leave the web SDK for a retry.
+        original = self.runner
+        listings = []
+
+        def fail_final_check(argv, *, cwd, env):
+            if "--list-presets=test" in argv:
+                listings.append(argv)
+                if len(listings) == 2:
+                    raise ToolingError(BOOTSTRAP_STALE, "test preset disappeared")
+            return original(argv, cwd=cwd, env=env)
+
+        self.runner = fail_final_check
+        self.assertNotEqual(0, self.setup_command("update")[0])
+        self.runner = original
+        self.assertNotEqual(0, self.setup_command("check")[0])
+        self.assertEqual(0, self.setup_command("check", "--profile", self.debug)[0])
+        self.calls.clear()
+        self.assertEqual(0, self.setup_command("repair")[0])
+        self.assertTrue(any("--build" in call and "ludus-local-web-emscripten-release" in call for call in self.calls))
+        self.assertEqual(str(web), setup.read_object(self.project / ".ludus/setup.json")["web_sdk"])
+
     def test_a_missing_saved_browser_sdk_offers_both_choices(self):
         self.assertEqual(0, self.setup_command("repair", "--sdk", self.owned)[0])
         saved = setup.read_object(self.project / ".ludus/setup.json")
         missing = str(self.disposable / "out/install/web")
         setup.write_object(self.project / ".ludus/setup.json", dict(saved, web_sdk=missing))
+        self.assertIn("--no-web", self.setup_command("check")[1]["error"]["message"])
         shutil.rmtree(self.disposable)
         code, result, _ = self.setup_command("check")
         self.assertNotEqual(0, code)

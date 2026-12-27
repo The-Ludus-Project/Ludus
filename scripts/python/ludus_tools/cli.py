@@ -24,6 +24,7 @@ Commands:
     ludus project run       <project> [--profile <preset>] [--sdk <prefix>]
     ludus project check     <project> --tools <checkout> [--profile <preset>]
     ludus project repair    <project> --tools <checkout> [--profile <preset>]
+    ludus project update    <project> --tools <checkout> [--profile <preset>]
                                        [--sdk <prefix>] [--web-sdk <prefix> | --no-web]
     ludus project engine    <project> (--sdk <prefix> | --clear-override)
                                        [--profile <preset>]
@@ -200,7 +201,7 @@ def _format_bytes(count: int) -> str:
 # --- project commands --------------------------------------------------------
 
 
-def _engine_preparation(root: Path, profile: Optional[str]):
+def _make_engine_preparation(root: Path, profile: Optional[str]):
     """Return the step that builds and installs the engine of the tooling checkout ``root``."""
     from .creation_engine import prepare_creation_sdk
     from .project_setup import run_preparation
@@ -218,7 +219,7 @@ def cmd_project_setup(args) -> int:
             try:
                 message = check_project(project, **options)
             except ToolingError as exc:
-                repair = describe_automatic_repair(project, exc, store_option=args.store, **options)
+                repair = describe_automatic_repair(project, exc, **options)
                 if repair:
                     exc.message = f"{exc.message}\n{repair}"
                 raise
@@ -227,8 +228,9 @@ def cmd_project_setup(args) -> int:
                 sdk = Path(args.sdk)
             else:
                 _, descriptor, _ = supported_project(project, args.profile)
-                sdk = select_repair_sdk(project, prepare=_engine_preparation(tools, descriptor.preset), **options)
-                print(f"Selected engine: {sdk}")
+                sdk = select_repair_sdk(project, prepare=_make_engine_preparation(tools, descriptor.preset), **options)
+                if sdk is not None:
+                    print(f"Selected engine: {sdk}")
             message = repair_project(project, sdk=sdk, web_sdk=Path(args.web_sdk) if args.web_sdk else None,
                                      disable_web=args.no_web, **options)
     _emit(args, {"setup": message})
@@ -254,7 +256,7 @@ def cmd_project_create(args) -> int:
         profile = args.profile or (profile_for_identity(load_prefix_manifest(local_prefix)) if local_prefix else None)
         local_prefix = select_creation_sdk(root, explicit=local_prefix,
             profile=profile, store=store,
-            prepare=_engine_preparation(root, profile))
+            prepare=_make_engine_preparation(root, profile))
     if not args.engine and not local_prefix:
         raise ToolingError("InvalidProject", "create requires --engine <release> or --sdk <prefix>")
     verifier = None
