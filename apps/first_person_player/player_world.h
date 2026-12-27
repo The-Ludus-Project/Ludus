@@ -1,7 +1,7 @@
 #pragma once
 
-#include "player_ambience.h"
 #include "player_behavior.h"
+#include "player_flashlight.h"
 #include "player_pickup.h"
 #include "player_render_results.h"
 #include "player_renderer.h"
@@ -27,8 +27,10 @@ class PlayerWorld final
 public:
     [[nodiscard]] bool
     Prepare(std::string_view path, std::string_view spawnKey, bool shouldRunProjectBehavior) noexcept;
-    [[nodiscard]] bool
-    Open(graphics::rhi::DeviceHandle device, bool shouldVerifyFixture, PlayerRoute* routeOrNull) noexcept;
+    [[nodiscard]] bool Open(graphics::rhi::DeviceHandle device,
+                            bool shouldVerifyFixture,
+                            PlayerRoute* routeOrNull,
+                            FlashlightState previous = FlashlightState::Available) noexcept;
     [[nodiscard]] std::string_view GetIdentity() const noexcept;
     /// The World's project-relative path as the editor prepared it; empty for a snapshot without one.
     [[nodiscard]] std::string_view GetSource() const noexcept;
@@ -49,11 +51,11 @@ public:
     PlayerBehavior Behavior;
     PlayerSequences Sequences;
     PlayerSwitches Switches;
+    PlayerFlashlight Flashlight;
     PlayerPickups Pickups;
     PlayerRenderer Renderer;
     /// Scripts and callbacks of the World's bound graph. Reads Renderer's graph.
     PlayerRenderResults RenderLogic;
-    PlayerAmbience Ambience;
     gameplay::camera::CameraControlView Aim;
     foundation::math::Vector3d EyeWorld;
 

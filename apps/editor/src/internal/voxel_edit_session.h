@@ -4,6 +4,7 @@
 
 #include <ludus/content/voxel/voxel_edit.h>
 #include <ludus/content/voxel/voxel_grid.h>
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
@@ -51,12 +52,17 @@ inline constexpr foundation::usize MAX_VOXEL_UNDO_STEPS = 64;
 class VoxelEditSession final
 {
 public:
-    /// Decode a cooked LUVOX file from disk and build its initial chunk mesh cache.
-    /// On failure the previous session state is preserved and outError states the cause and fix.
+    /// Prepare a replacement completely before the caller commits it. Each accepted asset starts
+    /// above every revision ever requested by the previous session in this panel.
     [[nodiscard]] bool LoadFromAsset(const QString& entityKey,
                                      const QString& entityName,
                                      const QString& projectRelativePath,
                                      const QString& absolutePath,
+                                     foundation::uint64 initialRevision,
+                                     QString& outError);
+    [[nodiscard]] bool PrepareImport(const VoxelEditSession& current,
+                                     const QString& sourcePath,
+                                     foundation::uint32 cellSizeMicrometres,
                                      QString& outError);
 
     /// Import a `.vox` or `.luvox.json` file, cook deterministic LUVOX bytes and write them
@@ -77,15 +83,8 @@ public:
                                    bool shouldPublishImmediately = true,
                                    foundation::uint64* outRequestedRevisionOrNull = nullptr);
 
-    /// Undo the most recent edit on WorkingGrid and request an incremental chunk rebuild.
-    [[nodiscard]] bool Undo(QString& outError,
-                            bool shouldPublishImmediately = true,
-                            foundation::uint64* outRequestedRevisionOrNull = nullptr);
-
-    /// Redo the most recently undone edit on WorkingGrid and request an incremental chunk rebuild.
-    [[nodiscard]] bool Redo(QString& outError,
-                            bool shouldPublishImmediately = true,
-                            foundation::uint64* outRequestedRevisionOrNull = nullptr);
+    /// Replay the exact patches selected by World history. A rejected jump preserves the working cells.
+    [[nodiscard]] bool Replay(const QVector<foundation::uint64>& revisions, bool isUndo, QString& outError);
 
     /// Publish pending chunk updates for candidateRevision into PublishedCache and PublishedAsset.
     /// Returns false without changing the published revision if candidateRevision is stale, if
@@ -122,16 +121,6 @@ public:
     [[nodiscard]] LUDUS_INLINE bool IsDirty() const noexcept
     {
         return mIsOpen == true && mSavedRevision != mWorkingRevision;
-    }
-
-    [[nodiscard]] LUDUS_INLINE bool CanUndo() const noexcept
-    {
-        return mIsOpen == true && mUndoStack.isEmpty() == false;
-    }
-
-    [[nodiscard]] LUDUS_INLINE bool CanRedo() const noexcept
-    {
-        return mIsOpen == true && mRedoStack.isEmpty() == false;
     }
 
     [[nodiscard]] LUDUS_INLINE bool HasPendingRebuild() const noexcept
@@ -200,22 +189,20 @@ public:
         return mRevisionState.GetPublishedRevision();
     }
 
-    [[nodiscard]] LUDUS_INLINE foundation::usize GetUndoCount() const noexcept
-    {
-        return static_cast<foundation::usize>(mUndoStack.size());
-    }
-
-    [[nodiscard]] LUDUS_INLINE foundation::usize GetRedoCount() const noexcept
-    {
-        return static_cast<foundation::usize>(mRedoStack.size());
-    }
-
 private:
-    struct PendingPatch final
+    struct Edit final
     {
+        foundation::uint64 BeforeRevision;
         content::voxel::VoxelEditPatch Patch;
-        bool IsUndo = false;
     };
+
+    [[nodiscard]] bool loadBytes(const QString& entityKey,
+                                 const QString& entityName,
+                                 const QString& projectRelativePath,
+                                 const QString& absolutePath,
+                                 foundation::uint64 initialRevision,
+                                 const QByteArray& bytes,
+                                 QString& outError);
 
     [[nodiscard]] bool buildAssetFromGrid(const content::voxel::VoxelGrid& grid,
                                           foundation::SharedPtr<const graphics::renderer::VoxelAsset>& outAsset,
@@ -233,9 +220,9 @@ private:
     content::voxel::VoxelChunkMeshCache mPublishedCache;
     foundation::SharedPtr<const graphics::renderer::VoxelAsset> mPublishedAsset;
     content::voxel::VoxelMeshRevisionState mRevisionState;
-    QVector<content::voxel::VoxelEditPatch> mUndoStack;
-    QVector<content::voxel::VoxelEditPatch> mRedoStack;
-    QVector<PendingPatch> mPendingPatches;
+    QVector<Edit> mEdits;
+    QVector<content::voxel::VoxelEditPatch> mPendingPatches;
+    // Content identity moves back on Undo. Rebuild requests always advance, including on Undo.
     foundation::uint64 mWorkingRevision = 0;
     foundation::uint64 mSavedRevision = 0;
     content::voxel::VoxelEditReport mLastReport;

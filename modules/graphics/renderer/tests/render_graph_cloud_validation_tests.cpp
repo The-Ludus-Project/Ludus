@@ -48,8 +48,8 @@ float64 EvaluateCloudPhaseReference(float64 asymmetry, float64 cosine)
 
 float64 IntegrateIncidentSkyReference(float64 heightKilometres,
                                       math::Vector3d directionWorld,
-                                      math::Vector3d sunWorld,
                                       float64 asymmetry,
+                                      math::Vector3d sunWorld,
                                       usize channel)
 {
     // Independently integrate the clear atmosphere along each incident ray. The directions are the declared
@@ -324,8 +324,8 @@ TEST_CASE("Incident sky adds the expected cloud single scattering in daytime and
                 IntegrateIncidentSkyReference(static_cast<float64>(CLOUD_REGION_EYE_HEIGHT_METRES) /
                                                   CLOUD_METRES_PER_KILOMETRE,
                                               rayWorld,
-                                              ToDouble(sunWorld),
                                               static_cast<float64>(SKY_PHASE_ASYMMETRY),
+                                              ToDouble(sunWorld),
                                               channel);
             const float64 clearAir = ReadCloudProbe(clear, channel);
             const float64 transmitted = ReadCloudProbe(attenuated, channel);
@@ -352,8 +352,11 @@ renderer::CloudLayerDescription MakeCloudTraversalField(bool isSparse)
     constexpr float32 FOREGROUND_EXTINCTION_PER_METRE = 0.012F;
     constexpr float32 BACKGROUND_EXTINCTION_PER_METRE = 0.003F;
     constexpr float32 SPARSE_REAR_LENGTH_METRES = 100;
-    renderer::CloudLayerDescription clouds =
-        MakeCloudRegions(isSparse == true ? 0 : FOREGROUND_EXTINCTION_PER_METRE, BACKGROUND_EXTINCTION_PER_METRE);
+    renderer::CloudLayerDescription clouds = MakeCloudRegions(
+    {
+        .FrontPerMetre = isSparse == true ? 0 : FOREGROUND_EXTINCTION_PER_METRE,
+        .BackPerMetre = BACKGROUND_EXTINCTION_PER_METRE,
+    });
     if (isSparse == true)
     {
         clouds.TestField.SplitOffsetMetres = SPARSE_REAR_LENGTH_METRES - CLOUD_REGION_HALF_DEPTH_METRES;

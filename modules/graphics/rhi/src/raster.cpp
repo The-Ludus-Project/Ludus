@@ -477,9 +477,11 @@ void Dependencies(Record& record, RasterKind kind, bool retain) noexcept
         reference(RasterKind::Layout, record.Set.Layout);
     }
 }
-void Collect() noexcept
+// Retires what `completed`, a RasterCompleted() result, no longer needs. A caller that also reports
+// completion passes the value it reports, so a frame finishing in between cannot be reported as
+// outstanding after its resources were released.
+void Collect(uint64 completed) noexcept
 {
-    const auto completed = backend::RasterCompleted();
     for (usize kind = static_cast<usize>(RasterKind::RayGeometry); kind < KINDS; ++kind)
     {
         StorageTable<Record>& pool = GetRasterState().Records[kind];
@@ -542,6 +544,10 @@ void Collect() noexcept
             break;
         }
     }
+}
+void Collect() noexcept
+{
+    Collect(backend::RasterCompleted());
 }
 RasterStatus Reserve(RasterKind kind, usize& slot) noexcept
 {

@@ -125,18 +125,25 @@ bool IsDigestText(JsonValue value) noexcept
            text.find_first_not_of(HEX_DIGITS) == std::string_view::npos;
 }
 
-bool ReadAmbience(JsonValue value, PlayerAmbienceBinding& outBinding) noexcept
+bool ReadAmbience(JsonValue value, bool isSessionScoped, PlayerAmbienceBinding& outBinding) noexcept
 {
     float64 gain = 0;
     uint64 fade = 0;
-    if (value.Fields({"cue", "revision", "gain", "fadeMilliseconds"}) == false ||
-        value.Get("cue").String(outBinding.Cue) == false || content::ValidId(outBinding.Cue) == false ||
-        IsDigestText(value.Get("revision")) == false || value.Get("revision").String(outBinding.Revision) == false ||
-        value.Get("gain").Number(gain) == false || gain < 0 || gain > 1 ||
-        value.Get("fadeMilliseconds").Integer(fade) == false || fade > format::MAX_AMBIENCE_FADE_MILLISECONDS)
+    std::string_view scope;
+    const bool hasFields = isSessionScoped == true
+                               ? value.Fields({"cue", "revision", "gain", "fadeMilliseconds", "scope"}) == true &&
+                                     value.Get("scope").String(scope) == true &&
+                                     scope == format::PLAYABLE_AMBIENCE_SESSION
+                               : value.Fields({"cue", "revision", "gain", "fadeMilliseconds"});
+    if (hasFields == false || value.Get("cue").String(outBinding.Cue) == false ||
+        content::ValidId(outBinding.Cue) == false || IsDigestText(value.Get("revision")) == false ||
+        value.Get("revision").String(outBinding.Revision) == false || value.Get("gain").Number(gain) == false ||
+        gain < 0 || gain > 1 || value.Get("fadeMilliseconds").Integer(fade) == false ||
+        fade > format::MAX_AMBIENCE_FADE_MILLISECONDS)
     {
         return false;
     }
+    outBinding.IsSessionScoped = isSessionScoped;
     outBinding.Gain = static_cast<float32>(gain);
     outBinding.FadeMilliseconds = static_cast<uint32>(fade);
     return true;
@@ -285,8 +292,22 @@ bool ReadBehaviorBinding(JsonValue value, std::string_view entity, PlayerBehavio
     PlayerBehaviorBinding candidate;
     candidate.Entity = entity;
     const JsonValue door = value.Get(format::PLAYABLE_BEHAVIOR_DOOR);
+    const JsonValue flashlight = value.Get("flashlight");
+    if (flashlight.Valid() == true &&
+        (flashlight.Fields({"player", "pickup", "action", "offsetView", "startsOn"}) == false ||
+         flashlight.Get("player").String(candidate.Player) == false || candidate.Player.empty() == true ||
+         flashlight.Get("pickup").String(candidate.Pickup) == false ||
+         flashlight.Get("action").String(candidate.Action) == false ||
+         (candidate.Action != format::PLAYABLE_FLASHLIGHT_ACTION &&
+          candidate.Action != format::PLAYABLE_LANTERN_ACTION) ||
+         ReadVector(flashlight.Get("offsetView"), candidate.OffsetView) == false ||
+         flashlight.Get("startsOn").Boolean(candidate.ShouldStartOn) == false))
+    {
+        return false;
+    }
     const bool hasKnownFields =
-        door.Valid() == true
+        flashlight.Valid() == true ? value.Fields({"asset", "revision", "light", "position", "reach", "flashlight"})
+        : door.Valid() == true
             ? value.Fields({"asset", "revision", "light", "position", "reach", format::PLAYABLE_BEHAVIOR_DOOR.data()})
             : value.Fields({"asset", "revision", "light", "position", "reach"});
     if (hasKnownFields == false ||
@@ -736,6 +757,62 @@ bool ReadSequenceBinding(JsonValue value,
     return true;
 }
 
+bool ValidateFlashlight(const PlayableSnapshot& snapshot) noexcept
+{
+    const PlayerBehaviorBinding* ruleOrNull = nullptr;
+    for (const PlayerBehaviorBinding& binding : snapshot.Behaviors)
+    {
+        if (binding.Player.empty() == false)
+        {
+            if (ruleOrNull != nullptr)
+            {
+                return false;
+            }
+            ruleOrNull = &binding;
+        }
+    }
+    if (ruleOrNull == nullptr)
+    {
+        return true;
+    }
+    const uint64 lightId = ruleOrNull->LightSourceId;
+    for (const PlayerBehaviorBinding& binding : snapshot.Behaviors)
+    {
+        if (&binding != ruleOrNull && binding.LightSourceId == lightId)
+        {
+            return false;
+        }
+    }
+    for (const PlayerSwitchBinding& binding : snapshot.Switches)
+    {
+        if (binding.LightSourceId == lightId)
+        {
+            return false;
+        }
+    }
+    for (const PlayerLightFlicker& binding : snapshot.LightFlickers)
+    {
+        if (binding.SourceId == lightId)
+        {
+            return false;
+        }
+    }
+    for (const PlayerSpawn& spawn : snapshot.Spawns)
+    {
+        if (spawn.Entity == ruleOrNull->Player)
+        {
+            for (const resources::SceneLight& light : snapshot.Scene.Lights)
+            {
+                if (light.SourceId == lightId && light.Kind == resources::SceneLightKind::Spot)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapshot) noexcept
 {
     const bool hasFlickerFormat = version >= format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION;
@@ -841,7 +918,8 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
             return false;
         }
     }
-    return ResolveBehaviorDoors(objects, animatedObjects, inoutSnapshot.Behaviors) == true &&
+    return ValidateFlashlight(inoutSnapshot) == true &&
+           ResolveBehaviorDoors(objects, animatedObjects, inoutSnapshot.Behaviors) == true &&
            inoutSnapshot.Spawns.IsEmpty() == false;
 }
 
@@ -898,7 +976,8 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          version != format::PLAYABLE_WORLD_DAY_NIGHT_VERSION && version != format::PLAYABLE_WORLD_SWITCH_VERSION &&
          version != format::PLAYABLE_WORLD_AMBIENCE_VERSION &&
          version != format::PLAYABLE_WORLD_WEATHER_START_VERSION &&
-         version != format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION))
+         version != format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION &&
+         version != format::PLAYABLE_WORLD_SESSION_AMBIENCE_VERSION))
     {
         return;
     }
@@ -915,13 +994,16 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     const JsonValue sceneBytes = root.Get("sceneBytes");
     // From the ambience version on, every optional member is present and null when the World does not use it.
     const bool hasNullableMembers = version >= format::PLAYABLE_WORLD_AMBIENCE_VERSION;
-    const bool hasZones = version == format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION;
+    const bool isSessionScoped = version == format::PLAYABLE_WORLD_SESSION_AMBIENCE_VERSION;
+    const bool hasZoneMember = version >= format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION;
+    const bool hasZones =
+        hasZoneMember == true && (isSessionScoped == false || root.Get("ambienceZones").Null() == false);
     const JsonValue weatherStart = root.Get("weatherStart");
-    const bool hasWeatherStart =
-        version == format::PLAYABLE_WORLD_WEATHER_START_VERSION || (hasZones == true && weatherStart.Null() == false);
+    const bool hasWeatherStart = version == format::PLAYABLE_WORLD_WEATHER_START_VERSION ||
+                                 (hasZoneMember == true && weatherStart.Null() == false);
     const JsonValue ambience = root.Get("ambience");
-    const bool hasAmbience =
-        hasNullableMembers == true && (version == format::PLAYABLE_WORLD_AMBIENCE_VERSION || ambience.Null() == false);
+    const bool hasAmbience = hasNullableMembers == true && (version == format::PLAYABLE_WORLD_AMBIENCE_VERSION ||
+                                                            isSessionScoped == true || ambience.Null() == false);
     const bool hasLightingFormat =
         version == format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION ||
         (hasNullableMembers == true && sceneBytes.Null() == false) ||
@@ -939,7 +1021,7 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
         version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION ||
         (hasFlickerFormat == true && behaviorPackage.Valid() == true &&
          ((hasLightingFormat == false && hasNullableMembers == false) || behaviorPackage.Null() == false));
-    const bool hasManifestFields = hasZones == true             ? root.Fields({"version",
+    const bool hasManifestFields = hasZoneMember == true        ? root.Fields({"version",
                                                                                "renderer",
                                                                                "world",
                                                                                "source",
@@ -1033,7 +1115,8 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
                                                                                     "earthObserver",
                                                                                     "atmosphere",
                                                                                     "climate"}));
-    if (hasManifestFields == false || (hasAmbience == true && ReadAmbience(ambience, candidate.Ambience) == false) ||
+    if (hasManifestFields == false ||
+        (hasAmbience == true && ReadAmbience(ambience, isSessionScoped, candidate.Ambience) == false) ||
         (hasZones == true &&
          ReadAmbienceZones(root.Get("ambienceZones"), candidate.Ambience.Cue, candidate.AmbienceZones) == false))
     {

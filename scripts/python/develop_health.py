@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Admit only proven fixes into develop while its latest validated batch is red.
 
-The gate reads completed batch runs instead of state written by the coordinator,
+The gate reads running and completed jobs directly,
 so it takes effect on develop pull requests without waiting for a promotion.
 """
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -67,7 +68,6 @@ MAX_SCANNED_BATCH_RUNS = 120
 BATCH_RUNS_PAGE_SIZE = 40
 MAX_JOB_PAGES = batch_ci.MAX_JOB_PAGES
 MAX_EVIDENCE_RUNS = 20
-MAX_PULL_REQUEST_PAGES = 3
 
 
 class HealthError(RuntimeError):
@@ -123,6 +123,8 @@ class Health:
     run_id: int | None
     run_url: str
     failed_jobs: tuple[str, ...]
+    attempt: int = 1
+    changed_at: datetime | None = None
 
     @property
     def is_red(self) -> bool:
@@ -144,9 +146,12 @@ def split_batch_job(name: object) -> tuple[str, str] | None:
 
 def list_jobs(client, run_id: int) -> list[dict]:
     try:
-        return batch_ci.read_job_pages(client.get, run_id)
+        jobs = batch_ci.read_job_pages(client.get, run_id)
     except batch_ci.BatchError as error:
         raise HealthError(str(error)) from error
+    if any(not job["name"] or "conclusion" not in job for job in jobs):
+        raise HealthError(f"Run {run_id} returned incomplete job metadata.")
+    return jobs
 
 
 def classify_batch(run: dict, jobs: list[dict], *, evidence: batch_ci.BatchEvidence | None = None) -> Health | None:
@@ -162,15 +167,35 @@ def classify_batch(run: dict, jobs: list[dict], *, evidence: batch_ci.BatchEvide
     return None
 
 
+def record_transition(health: Health, run: dict, facts: batch_ci.BatchEvidence) -> Health:
+    """Use the latest rejection (or recovery), never the workflow dispatch time."""
+    if health.is_red:
+        times = [batch_ci.parse_time(job.get("completed_at")) for job in facts.failures]
+        # A retry can retain a failed job from an earlier attempt.
+        if run.get("run_attempt", 1) > 1:
+            times.append(batch_ci.parse_time(run.get("run_started_at")))
+        changed_at = max(times) if times and None not in times else None
+    else:
+        changed_at = batch_ci.parse_time(run.get("updated_at"))
+    return replace(health, attempt=run.get("run_attempt", 1), changed_at=changed_at)
+
+
+def read_batch_evidence(client, run: dict, jobs: list[dict]) -> batch_ci.BatchEvidence:
+    try:
+        return batch_ci.read_evidence(client.get, jobs, run_id=run["id"], attempt=run.get("run_attempt", 1),
+                                      conclusion=run.get("conclusion"))
+    except batch_ci.BatchError as error:
+        raise HealthError(str(error)) from error
+
+
 def read_batch(client, run: dict, jobs: list[dict] | None = None) -> Health | None:
     if jobs is None:
         jobs = list_jobs(client, run["id"])
-    try:
-        facts = batch_ci.read_evidence(client.get, jobs, run_id=run["id"], attempt=run.get("run_attempt", 1),
-                                       conclusion=run.get("conclusion"))
-    except batch_ci.BatchError as error:
-        raise HealthError(str(error)) from error
-    return classify_batch(run, jobs, evidence=facts)
+    if not jobs or any(job.get("conclusion") is None for job in jobs):
+        raise HealthError(f"Completed batch {run['id']} has missing job results.")
+    facts = read_batch_evidence(client, run, jobs)
+    health = classify_batch(run, jobs, evidence=facts)
+    return record_transition(health, run, facts) if health else None
 
 
 def validated_batches(client):
@@ -195,8 +220,10 @@ def validated_batches(client):
                                   "so develop's health is unknown.")
             return
         listed += len(runs)
-        for run in sorted((run for run in runs if isinstance(run, dict) and isinstance(run.get("id"), int)),
-                          key=lambda run: run["id"], reverse=True):
+        if any(not isinstance(run, dict) or not isinstance(run.get("id"), int)
+               or not run.get("conclusion") for run in runs):
+            raise HealthError("Incomplete completed batch metadata.")
+        for run in sorted(runs, key=lambda run: run["id"], reverse=True):
             scanned += 1
             health = read_batch(client, run)
             if health is not None:
@@ -215,12 +242,16 @@ def read_running_failure(client) -> Health | None:
     runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
     if not isinstance(runs, list):
         raise HealthError("The running batch listing is unavailable.")
-    for run in runs:
-        facts = batch_ci.read_evidence(client.get, list_jobs(client, run["id"]), run_id=run["id"],
-                                      attempt=run.get("run_attempt", 1))
-        failed = sorted({job["name"] for job in facts.failures})
-        if failed:
-            return Health(run["id"], str(run.get("html_url", "")), tuple(failed))
+    if (listing.get("total_count", len(runs)) > len(runs)
+            or any(not isinstance(run, dict) or not isinstance(run.get("id"), int) for run in runs)):
+        raise HealthError("Incomplete running batch metadata.")
+    for run in sorted(runs, key=lambda run: run["id"], reverse=True):
+        jobs = list_jobs(client, run["id"])
+        facts = read_batch_evidence(client, run, jobs)
+        if facts.failures:
+            failed = tuple(sorted({job["name"] for job in facts.failures}))
+            health = Health(run["id"], str(run.get("html_url", "")), failed)
+            return record_transition(health, run, facts)
     return None
 
 
@@ -292,15 +323,19 @@ def has_evidence(client, suite: str, job_name: str, head_sha: str) -> bool:
     """Whether the owning workflow's job, or its develop successor, succeeded on exactly this head commit."""
     workflow = SUITE_WORKFLOWS[suite]
     names = {job_name, PENDING_PROMOTION_SUCCESSORS.get((suite, job_name), job_name)}
-    listing = client.get(f"actions/workflows/{workflow}/runs?head_sha={head_sha}&per_page={MAX_EVIDENCE_RUNS}")
+    listing = client.get(f"actions/workflows/{workflow}/runs?event=workflow_dispatch"
+                         f"&head_sha={head_sha}&per_page={MAX_EVIDENCE_RUNS}")
     runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
     if not isinstance(runs, list):
         raise HealthError(f"The {workflow} run listing is unavailable.")
     for run in sorted((run for run in runs if isinstance(run, dict) and isinstance(run.get("id"), int)
                        and run.get("head_sha") == head_sha), key=lambda run: run["id"], reverse=True):
-        for job in list_jobs(client, run["id"]):
-            if job.get("name") in names and job.get("conclusion") == "success":
-                return True
+        # A later failed or unfinished proof supersedes an older success. A
+        # dispatch scoped to another job leaves this job skipped.
+        matches = [job for job in list_jobs(client, run["id"])
+                   if job["name"] in names and job["conclusion"] != "skipped"]
+        if matches:
+            return all(job["conclusion"] == "success" for job in matches)
     return False
 
 
@@ -372,54 +407,6 @@ def evaluate(client, health: Health, *, body: object, head_sha: str, branch: str
     return True, lines
 
 
-def rerun_gate(client, pull: dict) -> str:
-    number = pull.get("number")
-    head_sha = pull.get("head", {}).get("sha")
-    listing = client.get(f"actions/workflows/{GATE_WORKFLOW}/runs?event=pull_request"
-                         f"&head_sha={batch_ci.validate_sha(head_sha)}&per_page=20")
-    runs = [run for run in listing.get("workflow_runs", []) if isinstance(run, dict)
-            and isinstance(run.get("id"), int) and run.get("head_sha") == head_sha]
-    if not runs:
-        return f"#{number}: no {GATE_WORKFLOW} run for {head_sha}."
-    run = max(runs, key=lambda run: run["id"])
-    if run.get("status") != "completed":
-        return f"#{number}: run {run['id']} is still in progress; re-run {GATE_JOB} after it completes."
-    gates = [job for job in list_jobs(client, run["id"]) if job.get("name") == GATE_JOB]
-    if not gates or not isinstance(gates[0].get("id"), int):
-        return f"#{number}: run {run['id']} has no {GATE_JOB} job."
-    client.post(f"actions/jobs/{gates[0]['id']}/rerun")
-    return f"#{number}: re-running {GATE_JOB} (run {run['id']})."
-
-
-def reevaluate(client, trigger_run_id: int | None) -> list[str]:
-    """Re-run the gate on open develop PRs after a batch changes develop's health."""
-    if trigger_run_id is not None:
-        run = client.get(f"actions/runs/{int(trigger_run_id)}")
-        if run.get("path") != f".github/workflows/{BATCH_WORKFLOW}" or run.get("head_branch") != "main":
-            return [f"Run {trigger_run_id} is not a main batch run; nothing to re-evaluate."]
-        current = read_batch(client, run)
-        if current is None:
-            return [f"Batch {trigger_run_id} validated nothing; develop health is unchanged."]
-        previous = next((health for health in validated_batches(client)
-                         if health.run_id is not None and health.run_id < trigger_run_id), UNKNOWN_HEALTH)
-        if not current.is_red and not previous.is_red:
-            return [f"Batch {trigger_run_id} passed and develop was already green; nothing to re-evaluate."]
-    lines = []
-    for page in range(1, MAX_PULL_REQUEST_PAGES + 1):
-        pulls = client.get(f"pulls?state=open&base=develop&per_page=100&page={page}")
-        if not isinstance(pulls, list):
-            raise HealthError("The open pull request listing is unavailable.")
-        for pull in pulls:
-            if isinstance(pull, dict):
-                try:
-                    lines.append(rerun_gate(client, pull))
-                except (HealthError, batch_ci.BatchError) as error:
-                    lines.append(f"#{pull.get('number')}: {error}")
-        if len(pulls) < 100:
-            break
-    return lines or ["No open develop pull requests."]
-
-
 def write_summary(lines: list[str]) -> None:
     text = "\n\n".join(lines) + "\n"
     print(text, end="")
@@ -433,11 +420,12 @@ def run_gate(client) -> int:
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     pull_request = event.get("pull_request") if event_name == "pull_request" else None
     if not isinstance(pull_request, dict) or pull_request.get("base", {}).get("ref") != "develop":
-        write_summary(["Not a develop pull request; the develop health gate does not apply."])
-        return 0
+        raise HealthError("Missing develop pull request metadata.")
     head_sha = batch_ci.validate_sha(pull_request.get("head", {}).get("sha"))
     # Read the description live: a re-run keeps its original event payload.
     pull = client.get(f"pulls/{int(pull_request['number'])}")
+    if pull["head"]["sha"] != head_sha or pull["base"]["ref"] != "develop" or pull["state"] != "open":
+        raise HealthError("This event is stale. Check the current open develop PR head.")
     required, _, _ = ci_scope.classify(event_name, event, Path.cwd())
     is_open, lines = evaluate(client, read_health(client), body=pull.get("body"), head_sha=head_sha,
                               branch=str(pull_request.get("head", {}).get("ref", "<branch>")),
@@ -449,15 +437,17 @@ def run_gate(client) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("gate", "reevaluate"))
+    parser.add_argument("command", choices=("gate", "decide"))
     arguments = parser.parse_args()
     try:
         client = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"],
                         os.environ.get("GITHUB_API_URL", "https://api.github.com"))
+        result = run_gate(client)
         if arguments.command == "gate":
-            return run_gate(client)
-        trigger = os.environ.get("TRIGGER_RUN_ID", "")
-        write_summary(reevaluate(client, int(trigger) if trigger else None))
+            return result
+        # Separate a deliberate rejection from a failed read in the Jobs API.
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+            output.write(f"admitted={'true' if result == 0 else 'false'}\n")
         return 0
     except (HealthError, batch_ci.BatchError, KeyError, TypeError, ValueError, OSError) as error:
         print(f"Develop health: {error} Re-run this check.", file=sys.stderr)

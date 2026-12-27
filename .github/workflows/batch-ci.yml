@@ -193,9 +193,10 @@ jobs:
     if: needs.snapshot.outputs.should_run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    # Dispatch the health reader on changes from trusted main.
     permissions:
       contents: read
-      actions: read
+      actions: write
       checks: read
     outputs:
       should_stop: ${{ steps.watch.outputs.should_stop }}
@@ -212,7 +213,7 @@ jobs:
 
   stop:
     name: Cancel failed batch
-    # Develop health identifies a stopped batch by this job, so it counts as red.
+    # The runner retry excludes batches stopped after a confirmed failure.
     # Thanks to GitHub, "REST API endpoints for workflow runs", Cancel a workflow run:
     # https://docs.github.com/en/rest/actions/workflow-runs#cancel-a-workflow-run
     needs: watch

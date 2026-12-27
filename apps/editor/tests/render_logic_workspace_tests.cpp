@@ -179,7 +179,12 @@ struct LogicWorkspaceFixture final
         QMimeData data;
         data.setData(format, id.toUtf8());
         // Qt delivers a drop to the widget that accepted the drag when it entered.
+#    if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+        // Qt 6.12 deprecates the integer position, which is the only form in older Linux and Windows kits.
+        QDragEnterEvent enter(QPointF(position), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+#    else
         QDragEnterEvent enter(position, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+#    endif
         QApplication::sendEvent(&inoutViewport, &enter);
         CHECK(enter.isAccepted() == true);
         QDropEvent drop(QPointF(position), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);

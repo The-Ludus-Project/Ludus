@@ -784,6 +784,14 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& outError, const
                 return false;
             }
             components.append(terrainComponent);
+            QByteArray flashlightBytes;
+            QJsonObject flashlightComponent;
+            if (ReadBuiltInWorldAsset(QStringLiteral("flashlight.component.json"), flashlightBytes, error) == false ||
+                Decode(flashlightBytes, MAX_SCHEMA_BYTES, flashlightComponent, error) == false)
+            {
+                return false;
+            }
+            components.append(flashlightComponent);
             QByteArray apertureBytes;
             QJsonObject apertureComponent;
             if (ReadBuiltInWorldAsset(QStringLiteral("aperture.component.json"), apertureBytes, error) == false ||
@@ -837,6 +845,19 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& outError, const
             components.append(mediumComponent);
             components.append(atmosphereComponent);
             AppendGiProbeComponents(components);
+            const QJsonObject parentProperty{
+                {QStringLiteral("id"), QStringLiteral("entity")},
+                {QStringLiteral("label"), QStringLiteral("Parent")},
+                {QStringLiteral("type"), QStringLiteral("entity")},
+                {QStringLiteral("default"), QString()},
+                {QStringLiteral("unit"), QString()},
+                {QStringLiteral("help"), QStringLiteral("Choose a hinge in the World hierarchy.")}};
+            components.append(
+                QJsonObject{{QStringLiteral("id"), QString(WORLD_TRANSFORM_PARENT)},
+                            {QStringLiteral("label"), QStringLiteral("Transform Parent")},
+                            {QStringLiteral("help"), QStringLiteral("The Transform is local to this hinge.")},
+                            {QStringLiteral("required"), false},
+                            {QStringLiteral("properties"), QJsonArray{parentProperty}}});
             components.append(QJsonObject{
                 {QStringLiteral("id"), GetStaticColliderComponentId()},
                 {QStringLiteral("label"), QStringLiteral("Static Collider")},
@@ -1263,9 +1284,20 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         const QByteArray cue = binding.value(QStringLiteral("cue")).toString().toUtf8();
         const foundation::float64 gain = binding.value(QStringLiteral("gain")).toDouble(-1);
         const foundation::int64 fade = binding.value(QStringLiteral("fadeMilliseconds")).toInteger(-1);
+        const QJsonValue scope = binding.value(QStringLiteral("scope"));
+        if (scope.isUndefined() == false &&
+            scope.toString() != QLatin1StringView(content::scene_format::PLAYABLE_AMBIENCE_SESSION))
+        {
+            return Fail(
+                error,
+                QStringLiteral("Set ambience scope to \"session\" or remove scope to play only in this World."));
+        }
         if (HasBuiltInSchema() == false ||
-            Fields(binding, {QStringLiteral("cue"), QStringLiteral("gain"), QStringLiteral("fadeMilliseconds")}) ==
-                false ||
+            Fields(binding,
+                   {QStringLiteral("cue"),
+                    QStringLiteral("gain"),
+                    QStringLiteral("fadeMilliseconds"),
+                    QStringLiteral("scope")}) == false ||
             content::ValidId({cue.constData(), static_cast<foundation::usize>(cue.size())}) == false || gain < 0 ||
             gain > 1 || fade < 0 || fade > content::scene_format::MAX_AMBIENCE_FADE_MILLISECONDS)
         {
@@ -1472,6 +1504,10 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         {
             displayFixtureMeshes.insert(id);
         }
+    }
+    if (HasBuiltInSchema() == true && validateTransformParents(entities, GetKeyMember(hasUuidRecords), error) == false)
+    {
+        return false;
     }
     const QString terrainComponent = GetTerrainComponentId();
     const QString apertureComponent = GetApertureComponentId();
@@ -1729,14 +1765,15 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                 }
                 const auto type = p.value(QStringLiteral("type")).toString();
                 hasAuthoredNumberList = hasAuthoredNumberList == true || type == WORLD_NUMBER_LIST_TYPE;
-                // These built-in fields keep the authored identity so the Inspector can repair a missing light.
-                const bool canKeepMissingLight =
+                // Keep the authored identity so the Inspector can repair a missing target.
+                const bool canKeepMissingTarget =
                     HasBuiltInSchema() == true &&
-                    (IsWorldAtmosphereLightField(c.key(), property) == true ||
+                    (c.key() == QStringLiteral("flashlight") ||
+                     IsWorldAtmosphereLightField(c.key(), property) == true ||
                      (c.key() == QString::fromLatin1(content::scene_format::PLAYABLE_ON_INTERACT.data()) &&
                       property == QStringLiteral("light")));
                 if (v.toString().isEmpty() == false &&
-                    ((type == QStringLiteral("entity") && canKeepMissingLight == false &&
+                    ((type == QStringLiteral("entity") && canKeepMissingTarget == false &&
                       ids.contains(v.toString()) == false) ||
                      (type == QStringLiteral("asset") && assets.contains(v.toString()) == false)))
                 {

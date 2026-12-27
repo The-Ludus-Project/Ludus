@@ -394,7 +394,7 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   Batch 12: LUSL sources and headers, through the line directives that
   lowering writes; see the
   [M7 batch 12 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-12-target-code-for-lusl-sources-ce14-2026-12-07).
-  DXIL and GLSL remain.)*
+  [GLSL ES and DXIL](../../../docs/architecture/code-editor-decision-log.md#m7-glsl-es-and-dxil-target-code-ce14) use checked compiler line information.)*
 - [x] Add color swatches with the workbench picker, and numeric scrubbing as
   one undo group. *(Batch 5: swatches before Slang and LUSL color constructors
   assigned to a `Color`/`Colour` name, the picker and horizontal Alt+drag

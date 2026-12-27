@@ -3,10 +3,10 @@
 The program is compiled by render_graph_build.compile_program, the build's own stage compiler,
 from the same immutable draft snapshot that shader assistance captures, so the text is the
 artifact the build would produce for those inputs. Metal's line map is read from the
-artifact's own `#line` directives. WGSL and SPIR-V carry none, so the stage helper compiles
+artifact's own directives. For the other targets the stage helper compiles
 them once more with line information and checks it against the artifact
-(compile_graph_stage.write_line_map): WGSL keeps the artifact text and takes the map from a
-directive copy, and SPIR-V is shown as assembly with its `OpLine` instructions. Nothing is
+(compile_graph_stage.write_line_map): WGSL and GLSL ES keep the artifact text and take maps
+from directive copies. SPIR-V and DXIL use checked assembly. Nothing is
 inferred from symbol names.
 
 Thanks to the Slang contributors for the line directives and line information that Slang emits
@@ -15,6 +15,7 @@ https://docs.shader-slang.org/en/stable/external/slang/docs/command-line-slangc-
 and to the Khronos SPIR-V Specification, section 3.43.2 "Debug Instructions", for OpLine scope:
 https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html
 """
+import json
 from pathlib import Path
 import re
 import shutil
@@ -24,11 +25,9 @@ from . import render_graph_build as build
 from . import render_graph_language as language
 from .shader_context import select_program_context
 
-# Targets with a line map: Metal from its `#line` directives, WGSL and SPIR-V from the stage
-# helper's line information. DXIL is binary with no line information Slang can disassemble, and
-# GLSL is translated from SPIR-V by SPIRV-Cross and names files by number.
-MAPPED_TARGETS = ('metal', 'wgsl', 'spirv')
-LINE_SOURCES = {'wgsl': 'artifact.lines.wgsl', 'spirv': 'artifact.lines.spvasm'}
+MAPPED_TARGETS = ('metal', 'wgsl', 'spirv', 'glsl', 'dxil')
+LINE_SOURCES = {'wgsl': 'artifact.lines.wgsl', 'spirv': 'artifact.lines.spvasm',
+                'glsl': 'artifact.lines.essl', 'dxil': 'artifact.lines.dxil.json'}
 MAX_TARGET_TEXT_BYTES = build.MAX_BYTES
 TARGET_DIRECTORY_PREFIX = 'target-'
 WRAPPER = 'wrapper.slang'
@@ -62,7 +61,10 @@ class SourceFiles:
 
     def add(self, name):
         """The index of the file `name` (escapes decoded) names, adding it when it is new."""
-        path = Path(ESCAPE.sub(r'\1', name))
+        return self.add_path(ESCAPE.sub(r'\1', name))
+
+    def add_path(self, name):
+        path = Path(name)
         relative = None
         if path.is_absolute() is False:
             relative = path.as_posix()
@@ -85,13 +87,13 @@ class SourceFiles:
 
     def entry(self, index, number):
         """The map entry of 1-based line `number` of file `index`, or None past its end."""
-        if index is None:
+        if index is None or number < 1:
             return None
         name = self.files[index]['file']
         return [index, number] if name == '' or number <= self.editable.get(name, 0) else None
 
 
-def map_line_directives(text, source_root, editable, keep_directives=True, *, skip_blank_lines=False):
+def map_line_directives(text, source_root, editable, keep_directives=True, *, skip_blank_lines=False, explicit_only=False):
     """Map each line of generated `text` to the source line its `#line` directives name.
 
     `editable` maps package-relative source paths to their line counts. Returns (files, lines).
@@ -102,7 +104,8 @@ def map_line_directives(text, source_root, editable, keep_directives=True, *, sk
     include), and 'label' is the path as shown. A `#line N` without a name keeps the file.
     Without keep_directives, directive lines have no entry, so `lines` describes the text with
     its directives removed. With skip_blank_lines, blank lines still advance the source line
-    counter but do not participate in navigation.
+    counter but do not participate in navigation. For SPIRV-Cross, explicit_only maps only
+    the line following a directive, never an inferred source line for a generated brace.
     """
     sources = SourceFiles(source_root, editable)
     lines = []
@@ -118,6 +121,8 @@ def map_line_directives(text, source_root, editable, keep_directives=True, *, sk
                 lines.append(None)
             continue
         lines.append(None if skip_blank_lines and not line.strip() else sources.entry(current, number))
+        if explicit_only:
+            current = None
         number += 1
     return sources.files, lines
 
@@ -175,6 +180,55 @@ def map_spirv_lines(text, source_root, editable):
     return sources.files, lines
 
 
+def dxil_location(metadata, identity):
+    """Resolve the innermost source scope. An inlinedAt call site does not own the instruction."""
+    location = metadata.get(identity, '')
+    if not location.startswith('!DILocation('):
+        return None
+    line = re.search(r'\bline: (\d+)', location)
+    scope = re.search(r'\bscope: !(\d+)', location)
+    visited = set()
+    while line and scope and scope[1] not in visited:
+        visited.add(scope[1])
+        node = metadata.get(scope[1], '')
+        file = re.search(r'\bfile: !(\d+)', node)
+        if file:
+            node = metadata.get(file[1], '')
+        if node.startswith('!DIFile('):
+            filename = re.search(r'filename: "((?:[^"\\]|\\.)*)"', node)
+            if not filename:
+                return None
+            # LLVM strings escape bytes with two hex digits and backslashes with a pair.
+            path = re.sub(rb'\\([0-9A-Fa-f]{2}|\\)', lambda match: b'\\' if match[1] == b'\\'
+                          else bytes.fromhex(match[1].decode()), filename[1].encode())
+            return path.decode('utf-8', errors='replace').replace('\\', '/'), int(line[1])
+        scope = re.search(r'\bscope: !(\d+)', node)
+    return None
+
+
+def map_dxil_lines(text, information, source_root, editable):
+    """Attach explicit DXC locations to the corresponding rows of the plain disassembly."""
+    sources = SourceFiles(source_root, editable)
+    lines = [None] * len(text.split('\n'))
+    for index, identity in information['locations'].items():
+        location = dxil_location(information['metadata'], identity)
+        if location:
+            path, number = location
+            lines[int(index)] = sources.entry(sources.add_path(path), number)
+    build.require(any(lines), 'Source', 'dxil',
+                  'DXC emitted no usable source locations. Choose another Target Code profile.')
+    return sources.files, lines
+
+
+def target_profiles(value, target):
+    """Reject unsupported profiles before requesting tools they would need."""
+    profiles = [profile for profile in MAPPED_TARGETS if profile in value['profiles']]
+    build.require(target in profiles, 'Source', target,
+                  f'the package does not build {target}; choose {" or ".join(profiles) or "a target it builds"}, '
+                  f'or add {target} to the build manifest profiles')
+    return profiles
+
+
 def is_editable_source(snapshot, relative):
     """Only authored package files can be selected or opened in the source editor."""
     return relative in snapshot.files and relative not in snapshot.external and relative not in snapshot.generated
@@ -201,28 +255,21 @@ def add_language_closures(snapshot, programs, closures, helper):
 
 
 def export_target(manifest, output, source, *, helper, compiler, context=None, root=None, target='metal', cancel=None,
-                  validator=None):
+                  validator=None, spirv_cross=None, dxc=None):
     """Compile the program context that includes `source` to `target` code and map its lines.
 
     Inputs are an immutable draft snapshot (root) as for export_context; `output` is a
     separate owned temporary directory whose compile work directory is removed before
     returning. `source` is a Slang or LUSL source; a LUSL program compiles its lowered module,
-    whose line directives name the LUSL files. Metal, WGSL and SPIR-V are accepted, for a
-    target the package builds. Ray
-    programs, whose code is translated through SPIR-V or legalized after compilation, are
-    refused, and so are SPIR-V programs with shader debug information. SPIR-V needs the pinned
-    `validator`, as its builds do, and is returned as assembly.
+    whose line directives name the LUSL files.
+    Only profiles in the manifest are available. SPIR-V and GLSL need the validator,
+    GLSL also needs SPIRV-Cross, and DXIL needs the pinned Windows DXC libraries.
     """
-    build.require(target in MAPPED_TARGETS, 'Source', target,
-                  'the target code view shows Metal, WGSL and SPIR-V; other targets have no source line map')
     snapshot, value, schemas, programs, _, _, closures, _, _, _, _ = build.prepare_sources(
         manifest, helper, root=root, compiler=compiler, cancel=cancel, allow_resource_upgrades=True)
     build.require(is_editable_source(snapshot, source), 'Source', source,
                   'choose an authored package shader source in the build closure')
-    profiles = [profile for profile in MAPPED_TARGETS if profile in value['profiles']]
-    build.require(target in value['profiles'], 'Source', target,
-                  f'the package does not build {target}; choose {" or ".join(profiles) or "a target it builds"}, '
-                  f'or add {target} to the build manifest profiles')
+    profiles = target_profiles(value, target)
     closures = add_language_closures(snapshot, programs, dict(closures), Path(helper).resolve())
     candidates, selected = select_program_context(value, programs, closures, source, context)
     program = programs[selected]
@@ -230,11 +277,17 @@ def export_target(manifest, output, source, *, helper, compiler, context=None, r
     build.require(not (program.get('native_ray_pipeline') or program.get('native_ray_queries') or
                        program.get('software_ray_queries')), 'Source', selected,
                   'ray program target code is translated or legalized after compilation and has no source map')
-    build.require(target != 'spirv' or not program.get('shader_debug'), 'Source', selected,
-                  'SPIR-V with shader debug information has no line map; turn shader debug off to see its SPIR-V')
-    build.require(target != 'spirv' or validator, 'Tools', 'validator',
-                  'SPIR-V target code needs the pinned SPIR-V validator, as SPIR-V builds do; '
-                  'select the project shader tools or supply --validator')
+    build.require(target not in LINE_SOURCES or not program.get('shader_debug'), 'Source', selected,
+                  f'Turn shader debug off to map {target} target code.')
+    build.require(target not in ('spirv', 'glsl') or validator, 'Tools', 'validator',
+                  'Select project shader tools or supply the pinned SPIR-V validator with --validator.')
+    build.require(target != 'glsl' or spirv_cross, 'Tools', 'spirv-cross',
+                  'Select project shader tools or supply the pinned translator with --spirv-cross.')
+    if target == 'dxil':
+        from .shader_tools import REPAIR_MESSAGE
+        build.require(dxc and all((Path(dxc) / name).is_file() for name in ('dxcompiler.dll', 'dxil.dll')),
+                      'Tools', 'dxil', 'DXIL requires the pinned Windows DXC libraries. Supply --dxc-path or use '
+                      'project shader tools. ' + REPAIR_MESSAGE)
     output = Path(output).resolve()
     build.require(not snapshot.root.is_relative_to(output) and not output.is_relative_to(snapshot.root),
                   'Source', str(output), 'target output must be separate from source snapshot')
@@ -244,6 +297,10 @@ def export_target(manifest, output, source, *, helper, compiler, context=None, r
         tools = {'tool/slangc': Path(compiler).resolve()}
         if validator:
             tools['tool/spirv-val'] = Path(validator).resolve()
+        if spirv_cross:
+            tools['tool/spirv-cross'] = Path(spirv_cross).resolve()
+        if dxc:
+            tools['tool/dxcompiler.dll'] = (Path(dxc) / 'dxcompiler.dll').resolve()
         artifact, result = build.compile_program(program, schemas, closures[selected], snapshot, work,
                                                  Path(helper).resolve(), tools, target, cancel,
                                                  line_map=target in LINE_SOURCES)
@@ -258,12 +315,20 @@ def export_target(manifest, output, source, *, helper, compiler, context=None, r
         if target == 'spirv':
             text = read_text(LINE_SOURCES[target])
             files, lines = map_spirv_lines(text, work / 'source', editable)
-        elif target == 'wgsl':
+        elif target == 'dxil':
+            text = read_text('artifact.dxilasm')
+            files, lines = map_dxil_lines(text, json.loads(read_text(LINE_SOURCES[target])), work / 'source', editable)
+        elif target in ('wgsl', 'glsl'):
             text = read_text(result['artifact'])
             mapped = read_text(LINE_SOURCES[target])
-            files, mapped_lines = map_line_directives(mapped, work / 'source', editable, keep_directives=False)
-            visible = '\n'.join(line for line in mapped.split('\n') if LINE_DIRECTIVE.match(line.rstrip('\r')) is None)
-            lines = align_visible_lines(text, visible, mapped_lines)
+            files, mapped_lines = map_line_directives(mapped, work / 'source', editable, keep_directives=False,
+                                                       explicit_only=target == 'glsl')
+            if target == 'glsl':
+                # The stage checked every line, including blanks, against the artifact.
+                lines = mapped_lines
+            else:
+                visible = '\n'.join(line for line in mapped.split('\n') if LINE_DIRECTIVE.match(line.rstrip('\r')) is None)
+                lines = align_visible_lines(text, visible, mapped_lines)
         else:
             text = read_text(result['artifact'])
             files, lines = map_line_directives(text, work / 'source', editable, skip_blank_lines=is_lusl)

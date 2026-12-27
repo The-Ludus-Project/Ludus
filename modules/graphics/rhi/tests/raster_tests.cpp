@@ -2836,6 +2836,39 @@ TEST_CASE("R6 rejects invalid startup counts and budgets", "[rhi][r6][storage]")
     CHECK(ValidateDeviceDescription(description) == DeviceStatus::InvalidDescription);
 }
 
+TEST_CASE("A submission reported as Pending still retains its detached resources", "[rhi][r6][lifetime]")
+{
+    Session session;
+    Scene scene(session.Device);
+    const uint8 bytes[16]{};
+    BufferHandle buffer;
+    REQUIRE(CreateBuffer(session.Device, {BufferRole::Uniform, 16}, bytes, buffer) == RasterStatus::Ready);
+    BindingSetHandle set;
+    const RasterBindingResource resource{ .Buffer = buffer, .Size = 16 };
+    REQUIRE(CreateBindingSet(session.Device, scene.Layout, {&resource, 1}, set) == RasterStatus::Ready);
+    RasterDraw draw = scene.Draw();
+    draw.Bindings = set;
+    CommandBatch batch;
+    REQUIRE(BeginCommands(session.Device, batch) == RasterStatus::Ready);
+    REQUIRE(RecordDraw(session.Device, batch, draw) == RasterStatus::Ready);
+    REQUIRE(FinishCommands(session.Device, batch) == RasterStatus::Ready);
+    SubmissionToken completion;
+    REQUIRE(SubmitCommands(session.Device, session.Surface, batch, completion) == RasterStatus::Ready);
+    REQUIRE(Destroy(session.Device, set) == RasterStatus::Ready);
+    REQUIRE(Destroy(session.Device, buffer) == RasterStatus::Ready);
+
+    // The GPU finishes right after the status query samples its progress.
+    reference::ShouldCompleteAfterPoll = true;
+    REQUIRE(GetStatus(session.Device, completion) == RasterStatus::Pending);
+    StorageUsage usage;
+    REQUIRE(GetStorageUsage(session.Device, usage) == RasterStatus::Ready);
+    CHECK(usage.DetachedRecords == 2);
+
+    REQUIRE(GetStatus(session.Device, completion) == RasterStatus::Ready);
+    REQUIRE(GetStorageUsage(session.Device, usage) == RasterStatus::Ready);
+    CHECK(usage.DetachedRecords == 0);
+}
+
 TEST_CASE("R6 grown resource pages retire through GPU completion and device loss", "[rhi][r6][lifetime]")
 {
     StorageLimits limits;

@@ -62,13 +62,15 @@ public:
     /// @brief Capture the world between ticks, replacing an earlier capture.
     /// @return Success; InvalidPhase when the checkpoint is not reserved, the world is not the reserved one or is
     /// not Idle, or a collision read view is active; or CapacityExceeded when a shape cannot take another lease.
-    /// The earlier capture is kept on failure.
+    /// CapacityExceeded also means published contacts outgrew this reservation after TryGrowContactCapacity.
+    /// Reserve a new checkpoint for the larger world. The earlier capture is kept on failure.
     [[nodiscard]] Status TryCapture(const RigidWorld& world) noexcept;
 
     /// @brief Restore the captured state into the world it was captured from.
     ///
     /// Permitted while the world is Idle or Faulted: restoring a faulted world from its last complete checkpoint
-    /// returns it to Idle with the captured tick. The world's epoch advances past both states, so read views and
+    /// returns it to Idle with the captured tick. Restore keeps any increases from TryGrowContactCapacity.
+    /// The world's epoch advances past both states, so read views and
     /// epochs taken before the restore are not mistaken for current ones.
     /// @return Success; InvalidPhase when nothing is captured, the world is not the captured one, or a collision
     /// read view is active; or CapacityExceeded when a shape cannot take another lease. The world is unchanged on

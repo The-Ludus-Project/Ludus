@@ -22,14 +22,14 @@ def resolve_script_compiler(project, *, is_shipping, store=None):
 
 def resolve_build_tools(project, tooling_root, manifest, *, helper=None, compiler=None,
                         validator=None, spirv_cross=None, dxc=None, store=None, assistance_only=False,
-                        required_tools=()):
+                        target=None):
     """Resolve the current saved SDK and prepared tools for one immutable build.
 
     Explicit tool paths override detection for this operation. Project SDK
     precedence remains owned by resolve_project (local selection, locked store).
     Selection metadata is rechecked at the builder's cancellation checkpoints.
-    required_tools names tools ('validator', 'spirv_cross', 'dxc') to resolve in addition to
-    the package's own, as for an assistance-only operation that compiles one target.
+    Target Code requests just the selected profile's tools after checking that the package
+    builds it. Other assistance requests only need the compiler.
     """
     from .render_graph_build import HELPERS, document, read, validate_manifest
 
@@ -59,7 +59,12 @@ def resolve_build_tools(project, tooling_root, manifest, *, helper=None, compile
     cache = preset.get("cacheVariables", {})
     value = document(read(Path(manifest)), str(manifest))
     validate_manifest(value)
-    required = (set() if assistance_only else required_shader_tools(value)) | set(required_tools)
+    if target is not None:
+        from .shader_target import target_profiles
+        target_profiles(value, target)
+        required = required_shader_tools(value, target=target)
+    else:
+        required = set() if assistance_only else required_shader_tools(value)
 
     def configured_tool(key, fallback):
         name = cache.get(key)

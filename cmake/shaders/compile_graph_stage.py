@@ -13,7 +13,7 @@ import struct
 
 from compile_raster import (DuplicateRasterBinding, glsl_interface, glsl_varyings, raster_interface,
                             share_glsl_fetch_samplers, uniform_shape, wgsl_contract)
-from compile_shader import (compact_metal_indentation, entry, explain_unsupported_float64, reject_metal_float64,
+from compile_shader import (compact_metal_indentation, dxil_shader_hash, entry, explain_unsupported_float64, reject_metal_float64,
                             reject_metal_raster_double_float, relative_line_directives, restore_metal_noinline, run)
 
 
@@ -232,14 +232,14 @@ def verify_native_ray_metal(code, interface):
     return verify_ray_compute_metal(code, interface)
 
 
-# Line maps for the editor's Target Code view (code editor M7). Neither the WGSL nor the SPIR-V
-# artifact carries source lines, so --line-map compiles the stage once more with line
+# Line maps for the editor's Target Code view (code editor M7). The build omits line information
+# for these targets. --line-map compiles the stage again with line
 # information and checks that it describes the artifact. Thanks to the Slang contributors for
 # `-line-directive-mode standard` and `-g1` (Slang Command Line Options,
 # https://docs.shader-slang.org/en/stable/external/slang/docs/command-line-slangc-reference.html),
 # and to the Khronos SPIR-V Specification, section 3.43.2 "Debug Instructions" (OpLine scope),
 # https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html.
-LINE_MAP_TARGETS = ('wgsl', 'spirv')
+LINE_MAP_TARGETS = ('wgsl', 'spirv', 'glsl', 'dxil')
 LINE_DIRECTIVE = re.compile(r'^[ \t]*#[ \t]*line\b')
 # SPIR-V debug instructions that line information adds or renumbers: OpSourceContinued (2),
 # OpSource (3), OpSourceExtension (4), OpString (7), OpLine (8), OpNoLine (317) and
@@ -251,44 +251,196 @@ SPIRV_NUMBERED_ID = re.compile(r'%\d+\b')
 # A `;` comment outside string literals, which may contain `;` and escaped quotes.
 SPIRV_COMMENT = re.compile(r'^((?:[^";]|"(?:[^"\\]|\\.)*")*);.*$')
 SPIRV_HEADER_WORDS = 5
+SPIRV_ID_BOUND = 3
 SPIRV_OPCODE_MASK = 0xFFFF
 SPIRV_WORD_COUNT_SHIFT = 16
 SPIRV_WORD_BYTES = 4
 
 
 def spirv_instructions(text):
-    """The instructions of SPIR-V assembly `text` without comments, line information or numbered IDs.
+    """The instructions of SPIR-V assembly `text` without comments or line information.
 
-    Numbered IDs differ when line information is added; named IDs, opcodes and operands do not.
+    Canonicalize numbered IDs in first-use order so a debug compile may renumber them
+    but cannot change which earlier definition an instruction reads.
     """
+    numbers = {}
+
+    def canonical_id(match):
+        return numbers.setdefault(match[0], f'%{len(numbers)}')
+
     result = []
     for line in text.split('\n'):
         code = SPIRV_COMMENT.sub(r'\1', line).strip()
         match = SPIRV_INSTRUCTION.match(code)
         if match is None or match[1] in SPIRV_LINE_OPCODES:
             continue
-        result.append(SPIRV_NUMBERED_ID.sub('%', ' '.join(code.split())))
+        result.append(SPIRV_NUMBERED_ID.sub(canonical_id, ' '.join(code.split())))
     return result
 
 
-def count_spirv_instructions(module):
-    """The instructions of binary SPIR-V `module` that are not line information."""
+def spirv_binary(module):
+    """Yield the opcode and original words of each instruction in a bounded module."""
     if len(module) % SPIRV_WORD_BYTES != 0 or len(module) < SPIRV_HEADER_WORDS * SPIRV_WORD_BYTES:
         raise RuntimeError('RG1 SPIR-V module is truncated')
     words = struct.unpack('<%dI' % (len(module) // SPIRV_WORD_BYTES), module)
-    skipped = set(SPIRV_LINE_OPCODES.values())
-    index, count = SPIRV_HEADER_WORDS, 0
+    index = SPIRV_HEADER_WORDS
     while index < len(words):
         length = words[index] >> SPIRV_WORD_COUNT_SHIFT
         if length == 0 or index + length > len(words):
             raise RuntimeError('RG1 SPIR-V instruction length is invalid')
-        count += (words[index] & SPIRV_OPCODE_MASK) not in skipped
+        yield words[index] & SPIRV_OPCODE_MASK, words[index:index + length]
         index += length
-    return count
 
 
-def write_line_map(target, compile_variant, artifact, output, interface, stage):
-    """Write the artifact's line source beside it: `artifact.lines.wgsl` or `artifact.lines.spvasm`.
+def count_spirv_instructions(module):
+    """The instructions of binary SPIR-V that are not line information."""
+    skipped = set(SPIRV_LINE_OPCODES.values())
+    return sum(opcode not in skipped for opcode, _ in spirv_binary(module))
+
+
+def write_spirv_lines(compile_variant, artifact, output):
+    """Check Slang's two disassemblies against the build module before using OpLine."""
+    plain, lines = output / 'line-map-plain.spvasm', output / 'artifact.lines.spvasm'
+    compile_variant('spirv-asm', plain, [], None)
+    compile_variant('spirv-asm', lines, [], '-g1')
+    instructions = spirv_instructions(plain.read_text())
+    plain.unlink()
+    if spirv_instructions(lines.read_text()) != instructions or \
+            count_spirv_instructions(artifact.read_bytes()) != len(instructions):
+        raise RuntimeError('RG1 SPIR-V line information changed the instructions; no line map')
+    return lines
+
+
+def with_spirv_lines(module, assembly):
+    """Insert the verified assembly's debug records without changing the build's result IDs.
+
+    SPIRV-Cross uses result IDs in temporary names. Translating the -g1 binary directly
+    would rename them. Allocate fresh IDs only for filenames, above every build ID.
+    """
+    words_out = list(struct.unpack_from('<%dI' % SPIRV_HEADER_WORDS, module))
+    files = {}
+    records = {}
+    position = 0
+    for line in assembly.splitlines():
+        line = SPIRV_COMMENT.sub(r'\1', line).strip()
+        match = SPIRV_INSTRUCTION.match(line)
+        if not match:
+            continue
+        name = match[1]
+        if name not in SPIRV_LINE_OPCODES:
+            position += 1
+            continue
+        if name == 'OpString':
+            identity, _, _, literal = line.split(maxsplit=3)
+            files[identity] = words_out[SPIRV_ID_BOUND]
+            words_out[SPIRV_ID_BOUND] += 1
+            data = json.loads(literal).encode('utf-8') + b'\0'
+            data += b'\0' * (-len(data) % SPIRV_WORD_BYTES)
+            operands = (files[identity], *struct.unpack('<%dI' % (len(data) // SPIRV_WORD_BYTES), data))
+        elif name == 'OpLine':
+            _, identity, number, column = line.split()
+            operands = (files[identity], int(number), int(column))
+        elif name == 'OpNoLine':
+            operands = ()
+        else:
+            continue
+        instruction = ((1 + len(operands)) << SPIRV_WORD_COUNT_SHIFT) | SPIRV_LINE_OPCODES[name]
+        records.setdefault(position, []).extend((instruction, *operands))
+    position = 0
+    for opcode, words in spirv_binary(module):
+        if opcode not in SPIRV_LINE_OPCODES.values():
+            words_out.extend(records.pop(position, ()))
+            position += 1
+        words_out.extend(words)
+    if records:
+        raise RuntimeError('RG1 SPIR-V line records exceed the module. Choose another Target Code profile.')
+    return struct.pack('<%dI' % len(words_out), *words_out)
+
+
+GLSL_LINE_EXTENSION = '#extension GL_GOOGLE_cpp_style_line_directive : require'
+
+
+def translate_glsl(translator, module, destination, stage, *, with_lines=False):
+    """Use the build's ES translation and interface rewrites for both copies."""
+    options = ['--emit-line-directives'] if with_lines else []
+    run([translator, str(module), '--version', '300', '--es', '--fixup-clipspace', *options,
+         '--output', str(destination)])
+    cross = json.loads(run([translator, str(module), '--reflect']))
+    code, varyings = glsl_varyings(destination.read_text(), cross, stage)
+    return share_glsl_fetch_samplers(code, cross), cross, varyings
+
+
+def write_glsl_lines(compile_variant, artifact, output, stage, translator):
+    """SPIRV-Cross emits quoted filenames from OpLine and adds one extension for them."""
+    module = output / 'line-map.spv'
+    lines = output / 'artifact.lines.essl'
+    original = output / 'intermediate.spv'
+    assembly = write_spirv_lines(compile_variant, original, output)
+    module.write_bytes(with_spirv_lines(original.read_bytes(), assembly.read_text()))
+    code, _, _ = translate_glsl(translator, module, lines, stage, with_lines=True)
+    mapped = '\n'.join(line for line in code.split('\n') if line != GLSL_LINE_EXTENSION)
+    stripped = '\n'.join(line for line in mapped.split('\n') if not LINE_DIRECTIVE.match(line))
+    if stripped != artifact.read_text() or mapped == stripped:
+        raise RuntimeError('RG1 GLSL ES has no matching source directives. Choose another Target Code profile.')
+    lines.write_text(mapped)
+    return lines
+
+
+# Thanks to the Slang contributors, DXCDownstreamCompiler::convert, for the pinned DXC
+# disassembly path (https://github.com/shader-slang/slang/blob/v2026.1.2/source/compiler-core/slang-dxc-compiler.cpp).
+# DXC embeds the debug module for -Zi with -Qembed_debug. Thanks to Microsoft, DxcCompilerAdapter,
+# https://github.com/microsoft/DirectXShaderCompiler/blob/v1.9.2609/tools/clang/tools/dxcompiler/dxcompilerobj.cpp.
+DXIL_DEBUG_ATTACHMENT = re.compile(r',? !dbg !(\d+)\b')
+
+
+def dxil_instructions(text):
+    """Retain function boundaries, blocks, instructions and operands, including SSA IDs.
+
+    Skip only debug intrinsics, source attachments and DXC comments. A changed instruction,
+    even a renumbered operand, makes this mapping unsafe.
+    """
+    inside = False
+    for index, line in enumerate(text.split('\n')):
+        code = line.partition(';')[0].strip()
+        if code.startswith('define '):
+            inside = True
+        if not inside or not code or code.startswith('call void @llvm.dbg.'):
+            continue
+        match = DXIL_DEBUG_ATTACHMENT.search(code)
+        location = match[1] if match and not code.startswith('define ') else None
+        yield DXIL_DEBUG_ATTACHMENT.sub('', code), index, location
+        if code == '}':
+            inside = False
+
+
+def write_dxil_lines(compile_variant, artifact, output):
+    """Bind the plain listing to the signed container and transfer only checked instruction locations."""
+    plain = output / 'artifact.dxilasm'
+    debug = output / 'line-map.dxilasm'
+    compile_variant('dxil-asm', plain, [], None)
+    compile_variant('dxil-asm', debug, ['-Xdxc', '-Qembed_debug'], '-g1')
+    text = plain.read_text(encoding='utf-8').rstrip('\0')
+    annotated = debug.read_text(encoding='utf-8').rstrip('\0')
+    shader_hash = re.search(r'^;\s*shader hash:\s*([0-9a-fA-F]{32})\b', text, re.M)
+    if not shader_hash or bytes.fromhex(shader_hash[1]) != dxil_shader_hash(artifact.read_bytes()):
+        raise RuntimeError('RG1 DXIL assembly does not identify the build artifact. Check the pinned Windows DXC tools.')
+    original = list(dxil_instructions(text))
+    located = list(dxil_instructions(annotated))
+    if not original or [row[0] for row in original] != [row[0] for row in located]:
+        raise RuntimeError('RG1 DXIL debug instructions differ from the build. Choose another Target Code profile.')
+    locations = {index: location for (_, index, _), (_, _, location) in zip(original, located) if location}
+    if not locations:
+        raise RuntimeError('RG1 DXC emitted no instruction locations. Choose another Target Code profile.')
+    plain.write_text(text, encoding='utf-8')
+    lines = output / 'artifact.lines.dxil.json'
+    metadata = dict(re.findall(r'^!(\d+) = (?:distinct )?(!DI(?:File|Location|Subprogram|LexicalBlock(?:File)?)\(.*\))$',
+                               annotated, re.M))
+    lines.write_text(json.dumps({'locations': locations, 'metadata': metadata}))
+    return lines
+
+
+def write_line_map(target, compile_variant, artifact, output, interface, stage, *, translator=None):
+    """Write checked line information beside the artifact for the editor.
 
     compile_variant(slang_target, path, extra_options, debug_level) runs the stage's own slangc
     command with another target, output and options. WGSL is compiled again with `#line`
@@ -296,6 +448,10 @@ def write_line_map(target, compile_variant, artifact, output, interface, stage):
     the artifact's. SPIR-V is disassembled twice, without and with `-g1` line information; both
     must hold the same instructions, as many as the binary artifact.
     """
+    if target == 'glsl':
+        return write_glsl_lines(compile_variant, artifact, output, stage, translator)
+    if target == 'dxil':
+        return write_dxil_lines(compile_variant, artifact, output)
     if target == 'wgsl':
         lines = output / 'artifact.lines.wgsl'
         compile_variant('wgsl', lines, ['-line-directive-mode', 'standard'], None)
@@ -307,15 +463,7 @@ def write_line_map(target, compile_variant, artifact, output, interface, stage):
         if visible(stripped) != visible(artifact.read_text()):
             raise RuntimeError('RG1 WGSL with line directives differs from the artifact; no line map')
         return lines
-    plain, lines = output / 'line-map-plain.spvasm', output / 'artifact.lines.spvasm'
-    compile_variant('spirv-asm', plain, [], None)
-    compile_variant('spirv-asm', lines, [], '-g1')
-    instructions = spirv_instructions(plain.read_text())
-    plain.unlink()
-    if spirv_instructions(lines.read_text()) != instructions or \
-            count_spirv_instructions(artifact.read_bytes()) != len(instructions):
-        raise RuntimeError('RG1 SPIR-V line information changed the instructions; no line map')
-    return lines
+    return write_spirv_lines(compile_variant, artifact, output)
 
 
 def compile_graph_stage(args, lock):
@@ -377,7 +525,7 @@ def compile_graph_stage(args, lock):
     should_map_lines = getattr(args, 'line_map', False)
     if should_map_lines and (target not in LINE_MAP_TARGETS or translated_compute or native_pipeline or
                              should_emit_debug or getattr(args, 'worker_socket', None)):
-        raise RuntimeError('RG1 line maps cover WGSL and SPIR-V stages without ray translation or debug information')
+        raise RuntimeError('RG1 line maps require offline WGSL, SPIR-V, GLSL or DXIL stages without ray translation or shader debug')
 
     def compile_variant(variant_target, path, extra, variant_debug):
         variant_options = [variant_debug if option == debug_level and variant_debug else option for option in options]
@@ -468,10 +616,7 @@ def compile_graph_stage(args, lock):
         artifact.write_text(compact_metal_indentation(code))
         emitted = names[0]
     else:
-        run([args.spirv_cross, str(intermediate), '--version', '300', '--es', '--fixup-clipspace', '--output', str(artifact)])
-        cross = json.loads(run([args.spirv_cross, str(intermediate), '--reflect']))
-        code, varyings = glsl_varyings(artifact.read_text(), cross, stage)
-        code = share_glsl_fetch_samplers(code, cross)
+        code, cross, varyings = translate_glsl(args.spirv_cross, intermediate, artifact, stage)
         interface['blocks'], interface['textures'] = glsl_interface(code, interface, cross)
         link_types = {'float': 'Float32', 'vec2': 'Float2', 'vec3': 'Float3', 'vec4': 'Float4'}
         if any(ty not in link_types for _, ty in varyings):
@@ -481,7 +626,8 @@ def compile_graph_stage(args, lock):
         artifact.write_text(code)
         emitted = 'main'
     if should_map_lines:
-        write_line_map(target, compile_variant, artifact, output, interface, stage)
+        write_line_map(target, compile_variant, artifact, output, interface, stage,
+                       translator=getattr(args, "spirv_cross", None))
     # Result contains no machine-specific commands or temporary paths. Raw
     # reflection is used by the shared schema validator before publication.
     result = {'version': 1, 'target': target, 'stage': stage, 'source_entry': args.name,

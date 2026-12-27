@@ -23,6 +23,7 @@
 
 namespace ludus::editor
 {
+inline constexpr QLatin1StringView WORLD_TRANSFORM_PARENT{"transformParent"};
 struct WorldEnvironmentComparison;
 struct WorldEnvironmentState;
 inline constexpr QLatin1StringView WORLD_RASTER_SHADOWS{"rasterShadows"};
@@ -57,8 +58,14 @@ public:
     static constexpr foundation::int64 MAX_BYTES = MAX_ENTITIES * MAX_ENTITY_BYTES;
     /// Edits Undo can revert; the oldest is dropped when another is committed.
     static constexpr foundation::usize HISTORY_CAPACITY = 32;
-    /// Undo history of the World draft.
-    using History = DocumentHistory<QJsonObject, HISTORY_CAPACITY, QVector<WorldPropertyChange>>;
+    /// A property transaction or the revision of a grid edit in World history.
+    struct Change final
+    {
+        QVector<WorldPropertyChange> Properties;
+        /// Nonzero for a patch in the active voxel session. Never serialized into the World.
+        foundation::uint64 VoxelRevision = 0;
+    };
+    using History = DocumentHistory<QJsonObject, HISTORY_CAPACITY, Change>;
     /// Largest world schema accepted from a project or the built-in adapter.
     static constexpr foundation::int64 MAX_SCHEMA_BYTES = 65536;
     [[nodiscard]] bool LoadSchema(const QByteArray& bytes, QString& outError, const QString& projectRoot = {});
@@ -94,7 +101,11 @@ public:
     [[nodiscard]] bool Undo() noexcept;
     [[nodiscard]] bool Redo() noexcept;
     /// Stage and publish an entire history jump, including any field-value changes.
-    [[nodiscard]] bool JumpToHistory(foundation::usize cursor) noexcept;
+    /// A jump across grid edits requires the workspace to replay the returned revisions in order.
+    [[nodiscard]] bool JumpToHistory(foundation::usize cursor,
+                                     QVector<foundation::uint64>* outVoxelRevisionsOrNull = nullptr) noexcept;
+    [[nodiscard]] bool RecordVoxelEdit(foundation::uint64 revision) noexcept;
+    void DetachVoxelHistory() noexcept;
     /// Prepare on the owner thread, leaving the accepted World, draft edits and previous plan intact on failure.
     [[nodiscard]] bool PrepareProperties(const QVector<WorldPropertyEdit>& edits,
                                          PreparedWorldProperties& outPlan,
@@ -166,6 +177,18 @@ public:
                                        QString& outError,
                                        const QString& source,
                                        QString& outId);
+    /// Bind built-in primitives or hinges to a rigid hinge, or detach with an empty key.
+    /// Rebase the entire selection in one history entry, preserving World poses or rejecting the edit.
+    [[nodiscard]] bool SetTransformParent(const QStringList& keys, const QString& parent, QString& outError);
+    [[nodiscard]] bool CanParentTransform(const QJsonObject& entity) const;
+    [[nodiscard]] bool IsTransformHinge(const QJsonObject& entity) const;
+    /// Imported scene or built-in Transform parent key. Empty at the World root.
+    [[nodiscard]] QString GetHierarchyParent(const QJsonObject& entity) const;
+    /// Resolve an accepted transform-only hinge chain. An empty key gives identity.
+    [[nodiscard]] foundation::math::TransformTRS GetHingeToWorld(QString key) const;
+    /// Local gizmo and sequence placement for a scene slot, built-in primitive or hinge.
+    [[nodiscard]] QJsonObject GetObjectPlacement(const QJsonObject& entity) const;
+    [[nodiscard]] static QJsonArray MakeGizmoDegrees(foundation::math::Quaternion rotationMesh);
     /// Duplicate a group as one undo step, remapping references within the copied group.
     /// Failure preserves the document, history and outIds, including entropy/capacity failure.
     [[nodiscard]] bool DuplicateEntities(const foundation::identity::EntropySource& entropy,
@@ -322,6 +345,8 @@ public:
     ParseValue(const QJsonObject& property, const QString& text, QJsonValue& value, QString& error);
 
 private:
+    [[nodiscard]] bool
+    validateTransformParents(const QJsonArray& entities, const QString& keyMember, QString& outError) const;
     [[nodiscard]] bool commit(const QJsonObject& candidate, QString& outError, const char* name);
     [[nodiscard]] bool replaceEntity(const QJsonObject& entity, QString& outError, const char* name);
     [[nodiscard]] bool stageProperties(const QJsonObject& current,

@@ -85,6 +85,20 @@ The store records which projects select each entry (`references/`).
 engine for them first, or pass `--force`. Nothing removes store entries
 automatically.
 
+Each command resolves its store once, from `--store`, then `LUDUS_SDK_STORE`,
+then the user data directory, and uses it for the whole operation. `ludus --store
+<dir> project create` records the finished project in `<dir>`, and `check`,
+`repair`, `update` and `engine` read and update the same records when you pass the
+same `--store`. The Editor has no store option and uses `LUDUS_SDK_STORE` or the user
+data directory.
+
+When a store has no record for a project that uses one of its engines, **Check
+Setup** (`ludus project check`) warns and names the command that records it.
+Projects created with `--store` by earlier versions have this gap; `ludus --store
+<dir> project repair` closes it as well. Creation and `project engine` print the
+same warning when the store cannot be written: the project keeps its engine, but
+prune cannot see it until the command succeeds.
+
 ### Remove store entries no project uses
 
 Each new Editor engine revision publishes a new entry, and entries are never
@@ -105,8 +119,10 @@ which the store cannot see. Each kept entry is listed with its reason.
 **Repair Project Setup** or `ludus sdk install` again. A project recorded under
 a path it no longer has (it was moved or renamed) does not count as a user, so
 review the dry run first. Prune checks each entry's projects again right before
-removing it; avoid running it while a project setup or repair is selecting an
-engine.
+removing it, under the lock that project setup, repair and `project engine` hold
+while they select an engine. An overlapping selection is therefore either kept,
+or fails with `SdkNotFound` before the project changes; retry it to prepare the
+engine again.
 
 ## Create a project
 
@@ -361,6 +377,12 @@ CI installs the archive the manifest names before preparing the Ludus tooling:
 A later Homebrew or apt LLVM release therefore cannot break a project that uses a
 published SDK.
 
+The published Linux SDK is built with Wayland, so configuring a project against it
+needs `wayland-client` through `pkg-config`. Generated CI installs `libwayland-dev`
+and `pkg-config` before using that SDK. Install the same packages when you use a
+published SDK on your own Ubuntu machine. If a CI log says `wayland-client` was
+not found, [adopt the current generated workflow](#adopt-the-current-generated-workflow).
+
 On macOS, Ludus links Apple's system libc++, so the libc++ headers must follow
 the deployment target (macOS 14.0). Homebrew's headers do. The official archive's
 headers do not: they call functions that only newer system libraries export, such
@@ -398,6 +420,7 @@ workflow, generate a workflow into a scratch project with the same options and
 copy these steps into your workflow:
 
 - **Choose the Ludus SDK source**
+- **Install the published SDK's system packages** (Linux jobs only)
 - **Restore the pinned LLVM archive**
 - **Install the pinned LLVM**
 - **Install the published … SDK**

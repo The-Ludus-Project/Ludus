@@ -393,15 +393,15 @@ void AddWorldPropertyHistory(const WorldDocument& document, EditHistoryState& in
     const WorldDocument::History& history = document.GetHistory();
     for (foundation::usize index = 0; index < history.GetCount(); ++index)
     {
-        const QVector<WorldPropertyChange>* changesOrNull = history.GetChangeOrNull(index);
-        if (changesOrNull == nullptr)
+        const WorldDocument::Change* changeOrNull = history.GetChangeOrNull(index);
+        if (changeOrNull == nullptr || changeOrNull->VoxelRevision != 0)
         {
             continue;
         }
         QSet<QString> entities;
         QStringList fields;
         QStringList details;
-        for (const WorldPropertyChange& change : *changesOrNull)
+        for (const WorldPropertyChange& change : changeOrNull->Properties)
         {
             entities.insert(change.Address.Entity);
             fields.append(change.FieldName);

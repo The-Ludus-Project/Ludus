@@ -28,7 +28,7 @@ def has_world_bindings(root, relative_world):
             return False
         entities = json.loads(data).get('entities', [])
         return any(isinstance(entity, dict) and isinstance(entity.get('components'), dict)
-                   and 'interactBehavior' in entity['components'] for entity in entities)
+                   and ('interactBehavior' in entity['components'] or 'flashlight' in entity['components']) for entity in entities)
     except (OSError, ValueError, TypeError, AttributeError, RecursionError):
         return False
 

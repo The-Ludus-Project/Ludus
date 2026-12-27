@@ -3018,16 +3018,19 @@ endpoint.
 Start with Hillaire's transmittance and sky-view LUTs (§5.2–5.3). The
 transmittance table depends on the profile and quality. Its domain is rays
 that reach the top of the atmosphere. Test ground intersection before lookup.
-The sky-view table depends on that profile, observer altitude, solar zenith
-angle and quality. Store scattering for unit incident illuminance and multiply
-by source RGB at composition. Use a horizon-focused parameterization that
+The sky-view table depends on that profile, observer altitude, the zenith
+angle of each active light, cloud shade and quality. Store scattering for
+unit incident illuminance and multiply by source RGB at composition.
+Use a horizon-focused parameterization that
 keeps ground-hit and top-exit samples on separate filter domains. Camera
 rotation, viewport size and exposure reuse both tables. Pure camera motion
-that changes altitude or solar zenith updates the sky-view table. Reconstruct
-its basis from radial up and Sun direction with a stable pole convention.
-The Earth profile allocates a 256 × 64 RGBA16F transmittance table per deferred
-program and a 192 × 128 RGBA16F sky table per retained altitude and solar
-zenith. It integrates 96 and 80 quadrature steps respectively. Live and
+that changes altitude or a light's zenith angle updates the sky-view table.
+Reconstruct each basis from radial up and the light direction with a stable
+pole convention. The Earth profile allocates a 256 × 64 RGBA16F transmittance
+table per deferred program and a 192 × 128 RGBA16F sky region per light.
+[Moonlit air](world-environment.md#moonlight-through-the-air-and-clouds)
+adds the second region only at night, below the Sun's in the same texture.
+The two table types use 96 and 80 quadrature steps respectively. Live and
 candidate views share matching tables, and RHI's submitted texture state
 distinguishes a usable table from an abandoned frame. Orthographic views use
 the camera's centre altitude and parallel view rays. Builds configured without
@@ -3134,9 +3137,10 @@ light as a world-oriented environment. The diffuse and specular filters of
 Until then no resolve samples it, so frames are unchanged.
 
 **Contents.** A generation holds what `SampleAtmosphereEnvironment` returns for
-each direction: the sky-view table times the solar illuminance, composed with
-the [cloud layer's environment](world-environment.md#light-under-clouds). The
-solar disk, the Moon, stars and planets are not included. The authored Sun and
+each direction. It adds the solar and active lunar sky regions weighted by
+their illuminances, then composes the result with the
+[cloud layer's environment](world-environment.md#light-under-clouds).
+The solar and lunar disks, stars and planets are excluded. The authored Sun and
 Moon stay separate direct lights, and the sky draw keeps the visible disks. A
 World without an Atmosphere, or whose Atmosphere does not light the scene, holds
 no generation and keeps its existing environment path.
@@ -3150,7 +3154,10 @@ no generation and keeps its existing environment path.
   horizon, each half filtered on its own. The texels of a half's horizon row
   read the table at that row, so the horizon stays a filter boundary.
 - Texels hold radiance divided by the view's sky visibility irradiance scale,
-  which keeps a noon sky inside half-float range.
+  which keeps a noon sky inside half-float range. On moonlit nights the
+  scale uses the larger of peak lunar illuminance and 1/16384 of peak solar
+  illuminance. This preserves faint moonlight when the Sun below the horizon
+  still has its full boundary illuminance.
 
 `SampleAtmosphereLightingEnvironment` inverts the mapping. One generation is
 394,752 logical bytes, counting the RHI's private Depth32Float.
@@ -3158,12 +3165,12 @@ no generation and keeps its existing environment path.
 **Key.** A generation is keyed by every input its texels read
 (`AtmosphereEnvironmentKey`):
 
-- the observer's radial up and altitude;
-- the Sun's direction and the solar illuminance;
+- the observer's radial up and altitude
+- the direction and illuminance of each light that contributes to the sky
 - the cloud layer's up, base, top, extinction and phase asymmetry, its weather
-  coverage threshold, and whether it is a weather layer;
-- the camera's height clamped to the layer;
-- the format, version and table filtering.
+  coverage threshold, and whether it is a weather layer
+- the camera's height clamped to the layer
+- the format, version and table filtering
 
 The camera's orientation is not part of the key. Neither is the camera's
 position across the deck, nor the weather map's drift. Turning in place
@@ -3224,8 +3231,9 @@ Backends other than Metal are listed as gaps in the
 
 ### Reference capture of an Atmosphere
 
-RT1 receives the same distant lighting as the opaque raster resolve. When an
-Atmosphere lights the scene and the camera is inside its shell,
+RT1 shares the raster resolve's solar sky and transmitted direct lights.
+Its sky omits the raster sky's scattered moonlight. When an Atmosphere
+lights the scene and the camera is inside its shell,
 `ResolveAtmosphereEnvironment` evaluates the transmittance, multiple-scattering
 and sky-view tables on the CPU, at the camera's altitude and solar zenith, with
 the shader's parameterizations, quadrature and bilinear lookups in binary64. The

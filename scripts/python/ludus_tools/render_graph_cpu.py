@@ -66,6 +66,53 @@ HEX_DIGEST_PATTERN = re.compile(r'^[a-f0-9]{64}$')
 PORTABLE_BUILT_INS = frozenset(('Clear', 'Accumulate', 'ToneMap', 'Upscale', 'Antialias', 'Raster', 'RayTracing',
                                 'Present', 'Export'))
 
+# slangc compiles this kernel with the host C++ compiler it selects for `shader-sharedlib`; the exported
+# text records that compiler's own predefined macros. The library is read as bytes and never loaded.
+DOWNSTREAM_PROBE_ENTRY = 'ProbeMain'
+DOWNSTREAM_PROBE_SOURCE = '''RWStructuredBuffer<uint> Output;
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void ProbeMain()
+{
+    __requirePrelude(R"(
+#define LUDUS_PROBE_TEXT_(value) #value
+#define LUDUS_PROBE_TEXT(value) LUDUS_PROBE_TEXT_(value)
+#if defined(__clang__)
+#define LUDUS_PROBE_COMPILER "clang " LUDUS_PROBE_TEXT(__clang_major__) "." \\
+    LUDUS_PROBE_TEXT(__clang_minor__) "." LUDUS_PROBE_TEXT(__clang_patchlevel__)
+#elif defined(__GNUC__)
+#define LUDUS_PROBE_COMPILER "gcc " LUDUS_PROBE_TEXT(__GNUC__) "." \\
+    LUDUS_PROBE_TEXT(__GNUC_MINOR__) "." LUDUS_PROBE_TEXT(__GNUC_PATCHLEVEL__)
+#elif defined(_MSC_FULL_VER) && defined(_M_ARM64)
+#define LUDUS_PROBE_COMPILER "msvc " LUDUS_PROBE_TEXT(_MSC_FULL_VER) "." LUDUS_PROBE_TEXT(_MSC_BUILD) " arm64"
+#elif defined(_MSC_FULL_VER) && defined(_M_X64)
+#define LUDUS_PROBE_COMPILER "msvc " LUDUS_PROBE_TEXT(_MSC_FULL_VER) "." LUDUS_PROBE_TEXT(_MSC_BUILD) " x64"
+#else
+#error unrecognized host C++ compiler
+#endif
+#if defined(_MSC_VER)
+#define LUDUS_PROBE_EXPORT extern "C" __declspec(dllexport)
+#else
+#define LUDUS_PROBE_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
+LUDUS_PROBE_EXPORT const char LudusDownstreamCompiler[] = "ludus-downstream-compiler:" LUDUS_PROBE_COMPILER ";";
+)");
+    Output[0] = 1;
+}
+'''
+_DOWNSTREAM_PROBE_RECORD = re.compile(
+    rb'ludus-downstream-compiler:(?:(clang|gcc) ([0-9]+(?:\.[0-9]+)*)|(msvc) ([0-9.]+) (x64|arm64));')
+# Driver names slangc searches on PATH. Its g++ entry replaces an equal clang++ entry (Apple ships both).
+# Thanks to the Slang contributors, *slang-gcc-compiler-util.cpp* and *slang-downstream-compiler-util.cpp*, v2026.1.2
+# (https://github.com/shader-slang/slang/tree/v2026.1.2/source/compiler-core), for the `-v` identification and
+# selection rules. Ludus asks slangc for the result through the probe instead of repeating that selection.
+DOWNSTREAM_DRIVERS = ('g++', 'clang++')
+_DRIVER_VERSION = re.compile(r'^.*\b(clang|gcc|Apple LLVM) version ([0-9]+(?:\.[0-9]+)*).*$', re.M)
+_DRIVER_TARGET = re.compile(r'^Target: *(\S+)\s*$', re.M)
+DOWNSTREAM_REPAIR = ('install the C++ compiler this slangc uses and put it on PATH: g++ 9 or newer on Linux, the Xcode '
+                     'command line tools on macOS, or the Visual Studio C++ tools on Windows')
+
 # Scalar mappings between Slang CPU reflection JSON and fixed host byte widths.
 SCALAR_BYTES = {
     'bool': 1,
@@ -918,7 +965,7 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
 
 
 def stage_cache_key(*, program, used_schemas, closure_digests, settings_digest, wrapper_source, prelude_digest,
-                    host, tools, configuration, configuration_reads=None):
+                    host, tools, downstream_compiler, configuration, configuration_reads=None):
     """Build a deterministic cache identity covering every input that affects CPU codegen."""
     data = {
         'version': CPU_ARTIFACT_VERSION,
@@ -934,6 +981,7 @@ def stage_cache_key(*, program, used_schemas, closure_digests, settings_digest, 
         'prelude_digest': prelude_digest,
         'flags': {'fp_mode': host['fp_mode'], 'optimization': host['optimization']},
         'host_target': host_target_identity(host),
+        'downstream_compiler': downstream_compiler,
         'tools': {key: value for key, value in sorted(tools.items())
                   if key in ('tool/slangc', 'tool/luslc', 'generator/render_graph_build.py',
                              'generator/render_graph_cpu.py', 'generator/render_graph_language.py')
@@ -950,6 +998,72 @@ def _cpu_tool_identity(helper, compiler, *, luslc=None, hash_file=build.file_has
     paths['generator/render_graph_cpu.py'] = self_path
     hashes['generator/render_graph_cpu.py'] = hash_file(self_path)
     return hashes, paths
+
+
+def _read_driver_identity(executable):
+    """Return a compiler driver's family, version and target from its `-v` output, or None if unrecognized.
+
+    Install directories, configure options and the selected GCC installation are machine paths and are omitted.
+    """
+    try:
+        completed = subprocess.run([str(executable), '-v'], capture_output=True, text=True, errors='replace',
+                                   timeout=STAGE_TIMEOUT_SECONDS, check=False, env={**os.environ, 'LC_ALL': 'C'})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    version = _DRIVER_VERSION.search(completed.stderr)
+    target = _DRIVER_TARGET.search(completed.stderr)
+    if completed.returncode != 0 or version is None or target is None:
+        return None
+    return {
+        'family': 'gcc' if version[1] == 'gcc' else 'clang',
+        'version': version[2],
+        'description': version[0].strip(),
+        'target': target[1],
+    }
+
+
+def resolve_downstream_compiler(compiler, host, *, cancel=None):
+    """Identify the host C++ compiler that slangc runs to produce shared libraries.
+
+    slangc prefers the compiler family it was built with, so PATH order alone does not reveal its
+    choice. A probe library compiled by slangc names the family and version; the matching driver on
+    PATH then supplies its full version text and target. Returns the path-independent identity and
+    the driver path to watch for changes, or None for MSVC, which slangc locates without PATH.
+    """
+    where = 'host C++ compiler'
+    with tempfile.TemporaryDirectory(prefix='ludus-cpu-probe-') as directory:
+        source = Path(directory) / 'probe.slang'
+        library = Path(directory) / ('probe' + library_suffix(host['os']))
+        source.write_text(DOWNSTREAM_PROBE_SOURCE, encoding='utf-8')
+        build.checkpoint(cancel)
+        try:
+            completed = subprocess.run(
+                [str(compiler), str(source), '-stage', 'compute', '-entry', DOWNSTREAM_PROBE_ENTRY,
+                 '-target', host['target_format'], '-O0', '-o', str(library)],
+                capture_output=True, text=True, errors='replace', timeout=STAGE_TIMEOUT_SECONDS, check=False)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            _fail_cpu('Compiler', where, f'slangc failed to execute while resolving the host C++ compiler: {error}')
+        if completed.returncode != 0 or not library.is_file():
+            output_text = ((completed.stderr or '') + (completed.stdout or '')).strip()
+            _fail_cpu('Compiler', where, 'slangc could not build a probe library with a host C++ compiler '
+                      f'({output_text or f"slangc exited with {completed.returncode}"}); {DOWNSTREAM_REPAIR}')
+        record = _DOWNSTREAM_PROBE_RECORD.search(build.read(library, host['max_artifact_bytes']))
+    _require_cpu(record is not None, 'Compiler', where,
+                 f'the probe library does not identify the compiler that slangc ran; {DOWNSTREAM_REPAIR}')
+    if record[3] is not None:
+        version = record[4].decode('ascii')
+        return {'family': 'msvc', 'version': version, 'description': f'MSVC {version}',
+                'target': record[5].decode('ascii')}, None
+    family = record[1].decode('ascii')
+    version = record[2].decode('ascii')
+    for name in DOWNSTREAM_DRIVERS:
+        build.checkpoint(cancel)
+        executable = shutil.which(name)
+        identity = _read_driver_identity(executable) if executable is not None else None
+        if identity is not None and (identity['family'], identity['version']) == (family, version):
+            return identity, Path(executable)
+    _fail_cpu('Compiler', where, f'slangc compiled with {family} {version}, but no {" or ".join(DOWNSTREAM_DRIVERS)} '
+              f'on PATH reports that version; {DOWNSTREAM_REPAIR}')
 
 
 def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, snapshot, work, compiler,
@@ -1054,9 +1168,18 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
         name: tool_hashes[f'helper/{name}'] for name in build.HELPERS if f'helper/{name}' in tool_hashes
     })
 
+    downstream_compiler, downstream_path = resolve_downstream_compiler(compiler, resolved_host, cancel=cancel)
+    # Watch the driver with the other tools so a mid-build replacement discards this job's cache writes.
+    # Its file hash stays out of the package: the recorded identity is its version text and target.
+    watched_paths = dict(tool_paths)
+    watched_hashes = dict(tool_hashes)
+    if downstream_path is not None:
+        watched_paths['host/downstream-compiler'] = downstream_path
+        watched_hashes['host/downstream-compiler'] = hash_file(downstream_path)
+
     build.require(not snapshot.root.is_relative_to(output), 'Source', str(output), 'output must not contain source root')
     output.mkdir(parents=True, exist_ok=True)
-    with BuildTreeLock(output), build.cache_writes(tool_paths, tool_hashes, hash_file) as written_cache:
+    with BuildTreeLock(output), build.cache_writes(watched_paths, watched_hashes, hash_file) as written_cache:
         build.checkpoint(cancel)
         cache = output / 'cache'
         generations = output / 'generations'
@@ -1085,7 +1208,8 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
                     closure_digests=program_record['source_map']['closure'],
                     settings_digest=analysis['settings_digest'],
                     wrapper_source=wrapper_source, prelude_digest=prelude_digest,
-                    host=resolved_host, tools=tool_hashes, configuration=configuration,
+                    host=resolved_host, tools=tool_hashes, downstream_compiler=downstream_compiler,
+                    configuration=configuration,
                     configuration_reads=configuration_reads)
                 entries[pid] = key
                 if key in descriptors:
@@ -1116,6 +1240,7 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
                     'stage': program['stage'],
                     'entry': entry,
                     'workgroup_size': workgroup_size,
+                    'downstream_compiler': downstream_compiler,
                     'artifact': artifact_name,
                     'artifact_sha256': build.digest(build.read(artifacts / artifact_name, resolved_host['max_artifact_bytes'])),
                     'artifact_bytes': (artifacts / artifact_name).stat().st_size,
@@ -1193,6 +1318,7 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
                 'schemas': value['schemas'],
                 'provenance': {path: build.digest(data) for path, data in sorted(snapshot.files.items())},
                 'tools': tool_hashes,
+                'downstream_compiler': downstream_compiler,
                 'source_map': {
                     'build_manifest': manifest_label,
                     'root_graph': library.label(graph_path),
@@ -1215,7 +1341,7 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
 
             build.checkpoint(cancel)
             snapshot.verify()
-            build.require(all(hash_file(path) == tool_hashes[key] for key, path in tool_paths.items()),
+            build.require(all(hash_file(path) == watched_hashes[key] for key, path in watched_paths.items()),
                           'Stale', 'toolchain', 'toolchain changed during CPU build')
             generation = generations / generation_key
             if generation.exists():
@@ -1244,7 +1370,7 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
             build.atomic(output / 'build-report.json', build.encoded(report))
             build.checkpoint(cancel)
             snapshot.verify()
-            build.require(all(hash_file(path) == tool_hashes[key] for key, path in tool_paths.items()),
+            build.require(all(hash_file(path) == watched_hashes[key] for key, path in watched_paths.items()),
                           'Stale', 'toolchain', 'toolchain changed before CPU publication')
             build.atomic(output / 'current.json', build.encoded({
                 'version': CPU_ARTIFACT_VERSION,

@@ -8,9 +8,11 @@ Read [content resources](content-resources.md) for identity/loading/saving and
 [the Codex handoff](audio-content-codex-handoff.md) for an implementation prompt.
 The Audio Content sample delivers copied requests and services audio/content
 after delivery. Editor audition and startup sound use their own service loops.
-The planned World Demo adapter consumes the
-[presentation outbox](frame-update.md#presentation-and-rendering) after ticks,
-before image acquisition.
+On Linux and macOS, the [World Demo player](../examples/world-demo.md#gameplay-audio)
+(`ludus_world_demo`) delivers damage from the [presentation outbox](frame-update.md#presentation-and-rendering)
+after successful ticks and before image acquisition. Its optional gameplay owner
+uses the originating 60 Hz tick for admission and services the content loader
+(which services the mixer) once per frame callback, even during loading or pause.
 
 ## Quick workflow
 
@@ -240,7 +242,7 @@ resolved cue IDs and gain targets inspectable even when a voice cannot be
 admitted. A spatial zone does not acquire session ownership by spanning
 several streaming cells.
 
-A game-owned AudioPresentation adapter consumes the proposed persistent presentation
+A game-owned audio adapter consumes the persistent presentation
 outbox once per request, independently of image acquisition or render success.
 Resolve authored keys before warm playback. Requests contain numeric resource
 references, unique world/request identities, copied positions, owner identity and

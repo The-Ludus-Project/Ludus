@@ -35,6 +35,7 @@
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
+#include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/renderer/views.hpp>
 #include <ludus/graphics/rhi/device.h>
 
@@ -1294,10 +1295,10 @@ struct CloudRegionsReference final
 /// sunlight: a dense midpoint rule of extinction * source * transmittance and of the optical depth. It does not
 /// split steps at the regions' plane, so it checks the shader's exact split rule rather than repeating it.
 CloudRegionsReference IntegrateCloudRegionsReference(const renderer::CloudLayerDescription& clouds,
+                                                     usize channel,
                                                      math::Vector3d eyeWorld,
                                                      math::Vector3d directionWorld,
-                                                     float64 maximumMetres,
-                                                     usize channel)
+                                                     float64 maximumMetres)
 {
     constexpr usize VIEW_STEPS = 65536;
     const float64 halfX = static_cast<float64>(clouds.SizeXMetres) * 0.5;
@@ -1346,7 +1347,8 @@ TEST_CASE("Cloud layer transmittance through two extinction regions is exp(-s1 d
                              CLOUD_REGION_HALF_DEPTH_METRES + CLOUD_REGION_GAP_METRES};
     constexpr float32 FRONT_EXTINCTION = 0.001F;
     constexpr float32 BACK_EXTINCTION = 0.0025F;
-    const renderer::CloudLayerDescription clouds = MakeCloudRegions(FRONT_EXTINCTION, BACK_EXTINCTION);
+    const renderer::CloudLayerDescription clouds =
+        MakeCloudRegions({ .FrontPerMetre = FRONT_EXTINCTION, .BackPerMetre = BACK_EXTINCTION });
     renderer::CloudLayerDescription empty = clouds;
     empty.Density = 0;
     constexpr float32 BACKDROP_EMISSION = 0.95F;
@@ -1394,10 +1396,10 @@ TEST_CASE("Cloud layer transmittance through two extinction regions is exp(-s1 d
                                               static_cast<float64>(BACK_EXTINCTION) * backZ / zCosine);
             const CloudRegionsReference reference = IntegrateCloudRegionsReference(
                 clouds,
+                0,
                 ToDouble(camera.CameraPosition),
                 ToDouble(view.DirectionWorld) * (1 / math::Length(ToDouble(view.DirectionWorld))),
-                static_cast<float64>(distance),
-                0);
+                static_cast<float64>(distance));
             // The reference's midpoint rule misplaces at most half a step of optical depth where the ray crosses
             // the plane: |s1 - s2| * step / 2, about 1e-5 with 65536 steps.
             CHECK(math::Abs(reference.Transmittance - expected) <= 1e-5);
@@ -1469,8 +1471,9 @@ TEST_CASE("Cloud layer composes two emitting regions front to back and keeps the
     constexpr float64 READBACK_STEP = 1.0 / 255;
 
     const auto makeOrder = [&](bool isAFront, bool hasSources) {
-        renderer::CloudLayerDescription clouds = isAFront == true ? MakeCloudRegions(A_EXTINCTION, B_EXTINCTION)
-                                                                  : MakeCloudRegions(B_EXTINCTION, A_EXTINCTION);
+        renderer::CloudLayerDescription clouds =
+            isAFront == true ? MakeCloudRegions({ .FrontPerMetre = A_EXTINCTION, .BackPerMetre = B_EXTINCTION })
+                             : MakeCloudRegions({ .FrontPerMetre = B_EXTINCTION, .BackPerMetre = A_EXTINCTION });
         if (hasSources == true)
         {
             clouds.TestField.Regions[CLOUD_FRONT_REGION].SourceRadiance = isAFront == true ? sourceA : sourceB;
@@ -1507,17 +1510,17 @@ TEST_CASE("Cloud layer composes two emitting regions front to back and keeps the
         {
             const float64 maximum = static_cast<float64>(BEHIND_METRES);
             const CloudRegionsReference front = IntegrateCloudRegionsReference(isolate(clouds, CLOUD_FRONT_REGION),
+                                                                               channel,
                                                                                eyeWorld,
                                                                                rayWorld,
-                                                                               maximum,
-                                                                               channel);
+                                                                               maximum);
             const CloudRegionsReference back = IntegrateCloudRegionsReference(isolate(clouds, CLOUD_BACK_REGION),
+                                                                              channel,
                                                                               eyeWorld,
                                                                               rayWorld,
-                                                                              maximum,
-                                                                              channel);
+                                                                              maximum);
             const CloudRegionsReference whole =
-                IntegrateCloudRegionsReference(clouds, eyeWorld, rayWorld, maximum, channel);
+                IntegrateCloudRegionsReference(clouds, channel, eyeWorld, rayWorld, maximum);
             REQUIRE(whole.IsHit == true);
             const float64 cloudRadiance = front.Radiance + front.Transmittance * back.Radiance;
             const float64 cloudTransmittance = front.Transmittance * back.Transmittance;
@@ -1803,6 +1806,8 @@ renderer::ViewDescription MakeAtmosphereParityCamera(AtmosphereParityScene scene
             atmosphere.SolarIlluminance = {};
             atmosphere.DirectionToSunWorld = Normalize({1, -0.2F, 0});
             atmosphere.Celestial.IsEnabled = true;
+            atmosphere.MoonSourceId = 2;
+            atmosphere.LunarIlluminance = {1, 2, 4};
             atmosphere.Celestial.StarRadiance = 1;
             atmosphere.Celestial.MilkyWayRadiance = MILKY_WAY_RADIANCE;
             atmosphere.Celestial.GalacticNorthWorld = {1, 0, 0};
@@ -2124,8 +2129,15 @@ namespace
 // Independent binary64 evaluation of CloudLayerWeather's declared coverage map (docs/architecture/
 // world-environment.md#weather-driven-cloud-layer): lowbias32 lattice values, quintic-faded value noise in three
 // octaves, a logistic remap and the coverage threshold. It shares only the layout constants with the shaders.
-float64 HashCloudWeatherReference(int64 x, int64 z, uint32 octave, uint32 period)
+struct CloudWeatherCoordinates final
 {
+    float64 XCells;
+    float64 ZCells;
+};
+
+float64 HashCloudWeatherReference(int64 x, int64 z, uint32 octave)
+{
+    const uint32 period = static_cast<uint32>(LUDUS_CLOUD_WEATHER_NOISE_PERIOD) << octave;
     const uint32 mask = period - 1;
     constexpr uint32 HASH_X = 0x8da6b343U;
     constexpr uint32 HASH_Z = 0xd8163841U;
@@ -2141,9 +2153,10 @@ float64 HashCloudWeatherReference(int64 x, int64 z, uint32 octave, uint32 period
     return static_cast<float64>(value >> 8) * VALUE_SCALE;
 }
 
-float64 SampleCloudWeatherOctaveReference(float64 x, float64 z, uint32 octave)
+float64 SampleCloudWeatherOctaveReference(CloudWeatherCoordinates point, uint32 octave)
 {
-    const uint32 period = static_cast<uint32>(LUDUS_CLOUD_WEATHER_NOISE_PERIOD) << octave;
+    const float64 x = point.XCells;
+    const float64 z = point.ZCells;
     const float64 floorX = std::floor(x);
     const float64 floorZ = std::floor(z);
     const auto fade = [](float64 t) { return t * t * t * (t * (t * 6 - 15) + 10); };
@@ -2151,22 +2164,23 @@ float64 SampleCloudWeatherOctaveReference(float64 x, float64 z, uint32 octave)
     const float64 v = fade(z - floorZ);
     const int64 cellX = static_cast<int64>(floorX);
     const int64 cellZ = static_cast<int64>(floorZ);
-    const float64 lower = HashCloudWeatherReference(cellX, cellZ, octave, period) * (1 - u) +
-                          HashCloudWeatherReference(cellX + 1, cellZ, octave, period) * u;
-    const float64 upper = HashCloudWeatherReference(cellX, cellZ + 1, octave, period) * (1 - u) +
-                          HashCloudWeatherReference(cellX + 1, cellZ + 1, octave, period) * u;
+    const float64 lower = HashCloudWeatherReference(cellX, cellZ, octave) * (1 - u) +
+                          HashCloudWeatherReference(cellX + 1, cellZ, octave) * u;
+    const float64 upper = HashCloudWeatherReference(cellX, cellZ + 1, octave) * (1 - u) +
+                          HashCloudWeatherReference(cellX + 1, cellZ + 1, octave) * u;
     return lower * (1 - v) + upper * v;
 }
 
 /// Coverage density in [0, 1] at a layer point given in lattice cells after the displacement.
-float64 SampleCloudWeatherReference(float64 xCells, float64 zCells, float64 coverage)
+float64 SampleCloudWeatherReference(CloudWeatherCoordinates point, float64 coverage)
 {
     float64 sum = 0;
     float64 weights = 0;
     for (uint32 octave = 0; octave < LUDUS_CLOUD_WEATHER_OCTAVES; ++octave)
     {
         const float64 frequency = std::ldexp(1.0, static_cast<int>(octave));
-        sum += SampleCloudWeatherOctaveReference(xCells * frequency, zCells * frequency, octave) / frequency;
+        sum +=
+            SampleCloudWeatherOctaveReference({point.XCells * frequency, point.ZCells * frequency}, octave) / frequency;
         weights += 1 / frequency;
     }
     const float64 uniform = 1 / (1 + std::exp((0.5 - sum / weights) / LUDUS_CLOUD_WEATHER_LOGISTIC_SCALE));
@@ -2279,7 +2293,7 @@ TEST_CASE("Cloud layer weather reproduces clear sky and the homogeneous layer an
     {
         offsetCells = static_cast<float64>(i) * SEARCH_STEP_CELLS;
         // The map at the camera's column is sampled at -displacement.
-        density = SampleCloudWeatherReference(-offsetCells, 0, static_cast<float64>(PARTIAL_COVERAGE));
+        density = SampleCloudWeatherReference({-offsetCells, 0}, static_cast<float64>(PARTIAL_COVERAGE));
         if (density > MINIMUM_DENSITY && density < MAXIMUM_DENSITY)
         {
             break;
@@ -2601,8 +2615,8 @@ float64 ComputeCloudWeatherShadowReference(const renderer::CloudLayerDescription
     {
         const math::Vector3d samplePoint =
             pointWorld + sunWorld * (path.Near + (static_cast<float64>(sample) + 0.5) * step);
-        factor += SampleCloudWeatherReference((samplePoint.X - weather.DisplacementXMetres) / feature,
-                                              (samplePoint.Z - weather.DisplacementZMetres) / feature,
+        factor += SampleCloudWeatherReference({(samplePoint.X - weather.DisplacementXMetres) / feature,
+                                               (samplePoint.Z - weather.DisplacementZMetres) / feature},
                                               static_cast<float64>(weather.Coverage));
     }
     const float64 extinction = static_cast<float64>(clouds.Density) * static_cast<float64>(clouds.ExtinctionPerMetre);
@@ -3124,12 +3138,12 @@ TEST_CASE("Cloud layer and air dim the Atmosphere's Moon on surfaces as they dim
     constexpr usize GREEN = 1;
     // The frames without the Moon's direct light (sky only) and with the linked Moon under a layer.
     const auto drawAmbient = [&]() {
-        camera.Atmosphere.MoonSourceId = 0;
-        lights[0].Intensity = 0;
+        // Keep moonlit air and sky in both frames. Remove just the direct light from the input list.
+        camera.Atmosphere.MoonSourceId = lights[0].SourceId;
+        inputs.Lights = {&lights[1], 1};
         ++contentRevision;
         Array<uint8> ambient = draw();
-        lights[0].Intensity = LUNAR_ILLUMINANCE;
-        camera.Atmosphere.MoonSourceId = lights[0].SourceId;
+        inputs.Lights = {lights.GetData(), lights.GetSize()};
         ++contentRevision;
         return ambient;
     };
@@ -3177,7 +3191,8 @@ TEST_CASE("Cloud layer and air dim the Atmosphere's Moon on surfaces as they dim
         camera.Atmosphere.MoonSourceId = 0;
         ++contentRevision;
         const Array<uint8> unlinked = draw();
-        CHECK(unlinked[pixel + RED] > night.Clear[pixel + RED]);
+        // Unlinking also removes the lunar sky. Compare the direct contributions alone.
+        CHECK(unlinked[pixel + RED] > night.Clear[pixel + RED] - night.Ambient[pixel + RED]);
         camera.Atmosphere.MoonSourceId = lights[0].SourceId;
         ++contentRevision;
         // A 1 km light path at 1 / km: tau = 0.5 through the deck's thickness, over mu = 0.5.
@@ -3256,13 +3271,84 @@ TEST_CASE("Cloud layer and air dim the Atmosphere's Moon on surfaces as they dim
     }
 }
 
+TEST_CASE("Moonlight scatters in clear air, aerial perspective and diffuse skylight",
+          "[render-graph][atmosphere][moonlight][gpu][reference-compute]")
+{
+    // Isolate atmospheric light. No disk, clouds, stars, direct lights or solar illuminance.
+    CloudBackdropScene scene;
+    renderer::ViewDescription& camera = scene.GetCamera();
+    camera.CameraPosition = {0, CLOUD_CAMERA_HEIGHT_METRES, 0};
+    constexpr math::Vector3 RAY_WORLD{0, 0, -1};
+    SetCloudCamera(camera, RAY_WORLD, {0, 1, 0});
+    renderer::AtmosphereDescription& atmosphere = camera.Atmosphere;
+    atmosphere.DirectionToSunWorld = {0, -1, 0};
+    atmosphere.Celestial.DirectionToMoonWorld = {0, 0.6F, -0.8F};
+    constexpr uint64 MOON_SOURCE = 2;
+    constexpr math::Vector3 ILLUMINANCE{2, 3, 4};
+    atmosphere.LunarIlluminance = ILLUMINANCE;
+    constexpr float32 NEAR_METRES = 20;
+    constexpr float32 DISTANCE_METRES = 10000;
+    const usize pixel = GetPixel(WIDTH / 2, HEIGHT / 2);
+    scene.SetBackdrop(-RAY_WORLD, NEAR_METRES, {});
+    const StaticArray<uint8, PIXEL_BYTES> moonless = scene.Draw({});
+    atmosphere.MoonSourceId = MOON_SOURCE;
+    atmosphere.LunarIlluminance = {};
+    CHECK(scene.Draw({}) == moonless);
+    atmosphere.LunarIlluminance = ILLUMINANCE;
+    const StaticArray<uint8, PIXEL_BYTES> sky = scene.Draw({});
+
+    scene.SetBackdrop(RAY_WORLD, DISTANCE_METRES, {});
+    camera.LightingView = renderer::DeferredLightingView::AerialPerspective;
+    const StaticArray<uint8, PIXEL_BYTES> haze = scene.Draw({});
+    constexpr float64 HEIGHT_KILOMETRES = static_cast<float64>(CLOUD_CAMERA_HEIGHT_METRES) / CLOUD_METRES_PER_KILOMETRE;
+    constexpr float64 DISTANCE_KILOMETRES = static_cast<float64>(DISTANCE_METRES) / CLOUD_METRES_PER_KILOMETRE;
+    constexpr math::Vector3d MOON_WORLD{0, 0.6, -0.8};
+    constexpr usize CHANNELS = 3;
+    constexpr float64 READBACK_STEP = 1.0 / 255;
+    for (usize channel = 0; channel < CHANNELS; ++channel)
+    {
+        const float64 illuminance = GetCloudChannel(ILLUMINANCE, channel);
+        const float64 expectedSky =
+            illuminance * IntegrateEarthSky(HEIGHT_KILOMETRES, ToDouble(RAY_WORLD), MOON_WORLD, channel).Radiance;
+        const float64 expectedHaze =
+            illuminance * IntegrateEarthSkySegment({0, EARTH_GROUND_RADIUS_KILOMETRES + HEIGHT_KILOMETRES, 0},
+                                                   ToDouble(RAY_WORLD),
+                                                   MOON_WORLD,
+                                                   channel,
+                                                   DISTANCE_KILOMETRES)
+                              .Radiance;
+        CAPTURE(channel, expectedSky, expectedHaze, sky[pixel + channel], haze[pixel + channel]);
+        REQUIRE(expectedSky < 1);
+        REQUIRE(expectedHaze > 2 * READBACK_STEP);
+        // Allow the RGBA8 readback and interpolation of the half-precision tables, plus the shorter view march.
+        CHECK(math::Abs(sky[pixel + channel] * READBACK_STEP - expectedSky) <= READBACK_STEP + 0.03 * expectedSky);
+        CHECK(math::Abs(haze[pixel + channel] * READBACK_STEP - expectedHaze) <= READBACK_STEP + 0.03 * expectedHaze);
+        CHECK(moonless[pixel + channel] == 0);
+    }
+
+    // The diffuse view excludes direct light and haze. Turning the Moon off must invalidate the environment.
+    scene.Material.BaseColor = {1, 1, 1};
+    scene.SetBackdrop(RAY_WORLD, NEAR_METRES, {});
+    camera.LightingView = renderer::DeferredLightingView::SkyDiffuse;
+    constexpr usize BLUE = 2;
+    CHECK(scene.Draw({})[pixel + BLUE] > 0);
+    atmosphere.MoonSourceId = 0;
+    CHECK(scene.Draw({})[pixel + BLUE] == 0);
+
+    atmosphere.DirectionToSunWorld = {0, 1, 0};
+    atmosphere.SolarIlluminance = {1, 1, 1};
+    camera.LightingView = renderer::DeferredLightingView::Final;
+    const StaticArray<uint8, PIXEL_BYTES> day = scene.Draw({});
+    atmosphere.MoonSourceId = MOON_SOURCE;
+    CHECK(scene.Draw({}) == day);
+}
+
 TEST_CASE("Cloud layer scatters the Atmosphere's Moon at night as it scatters the Sun in the sky and before surfaces",
           "[render-graph][atmosphere][cloud-layer][gpu][reference-compute]")
 {
     // The Sun is at the nadir, so neither the air nor the layer sees it, and the Atmosphere's Moon stands where the
     // Sun of the composition test stands by day. The layer's moonlit radiance then follows the same independent
-    // reference with the Moon's direction and illuminance in place of the Sun's: the air in front of the layer
-    // only attenuates it.
+    // reference with the Moon's direction and illuminance in place of the Sun's for both air and cloud.
     CloudBackdropScene scene;
     renderer::ViewDescription& camera = scene.GetCamera();
     constexpr float32 DIAGONAL_COMPONENT = 0.70710678F;
@@ -3339,7 +3425,7 @@ TEST_CASE("Cloud layer scatters the Atmosphere's Moon at night as it scatters th
             REQUIRE(cloud.IsHit == true);
             const EarthSkyIntegral air = IntegrateEarthSkySegment(eyeKilometres,
                                                                   rayWorld,
-                                                                  ToDouble(nightSunWorld),
+                                                                  moonDirectionWorld,
                                                                   channel,
                                                                   cloud.EntryMetres / CLOUD_METRES_PER_KILOMETRE,
                                                                   AIR_STEPS,
@@ -3364,8 +3450,7 @@ TEST_CASE("Cloud layer scatters the Atmosphere's Moon at night as it scatters th
                     actual,
                     absoluteError,
                     moonless[pixel + channel]);
-            // The nadir Sun leaves the air in front of the layer dark.
-            CHECK(airRadiance < READBACK_STEP);
+            CHECK(airRadiance > 0);
             REQUIRE(expected < 1);
             // Half a code of rounding in each of the two readbacks, plus the shader's 32 view steps, the
             // transmittance table's interpolation and its 16-step air segment in front of the layer, as for the Sun.

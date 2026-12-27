@@ -842,6 +842,24 @@ void RenderGraphShaderAssistance::RequestTargetCode(const QString& target)
         return;
     }
     request.Arguments += {QStringLiteral("--target"), mRequestedTarget};
+    if (mSettings.ShouldOverrideTools == true)
+    {
+        // The manual settings override Slang and the helper, but only the project selects DXC.
+        if (target == QStringLiteral("dxil"))
+        {
+            request.Arguments +=
+                {QStringLiteral("--project"), mProject, QStringLiteral("--tooling-root"), mTooling.ToolingRoot};
+        }
+        if ((target == QStringLiteral("spirv") || target == QStringLiteral("glsl")) &&
+            mSettings.Tools.Validator.isEmpty() == false)
+        {
+            request.Arguments += {QStringLiteral("--validator"), mSettings.Tools.Validator};
+        }
+        if (target == QStringLiteral("glsl") && mSettings.Tools.SpirvCross.isEmpty() == false)
+        {
+            request.Arguments += {QStringLiteral("--spirv-cross"), mSettings.Tools.SpirvCross};
+        }
+    }
     mTargetMessage.clear();
     if (mTargetJob.IsActive() == true)
     {

@@ -675,6 +675,14 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
         refuse(error);
         return;
     }
+    QString flashlightField;
+    const QString flashlightOwner = FindFlashlightProblem(World_->Document(), flashlightField, error);
+    if (flashlightOwner.isEmpty() == false)
+    {
+        World_->RevealFlashlightField(flashlightOwner, flashlightField);
+        refuse(error);
+        return;
+    }
     const QString switchNeedingRepair = FindWorldSwitchProblem(World_->Document(), error);
     if (switchNeedingRepair.isEmpty() == false)
     {

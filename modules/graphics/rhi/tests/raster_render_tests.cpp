@@ -1,18 +1,24 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <ludus/foundation/base/config.h>
+#include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/foundation/time/timers.hpp>
 #include <ludus/graphics/rhi/adapter.h>
 #include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/gpu_scope.h>
+#include <ludus/graphics/rhi/graphics_capture.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/graphics/rhi/pipeline_preparation.h>
+#include <ludus/platform/base/window.h>
+#include <ludus/platform/native_window.h>
 #include <string_view>
 
 #include "cull.h"
@@ -41,14 +47,131 @@ ludus::foundation::BorrowedView<const uint8> RasterBytes(const T (&data)[N]) noe
 {
     return {reinterpret_cast<const uint8*>(data), sizeof(data)};
 }
-} // namespace
-static void CheckPortableRaster(bool shouldTestRecording)
+
+#if defined(LUDUS_PLATFORM_LINUX)
+constexpr uint32 CAPTURE_WIDTH = 96;
+constexpr uint32 CAPTURE_HEIGHT = 64;
+constexpr usize RGBA_BYTES_PER_PIXEL = 4;
+constexpr usize ROW_BYTES = CAPTURE_WIDTH * RGBA_BYTES_PER_PIXEL;
+using CapturePixels = StaticArray<uint8, ROW_BYTES * CAPTURE_HEIGHT>;
+
+void CheckAnnotationFrame(rhi::DeviceHandle device,
+                          rhi::SurfaceHandle surface,
+                          rhi::OrderedGraph& inoutGraph,
+                          bool shouldPresent)
 {
-    int32 mode = shouldTestRecording == true ? 7 : 0;
+    const char* destinationOrNull = std::getenv("LUDUS_RENDERDOC_CAPTURE_DIRECTORY");
+    rhi::GraphicsCaptureIdentity identity;
+    REQUIRE(rhi::SetFrameTarget(device,
+                                surface,
+                                {
+                                    .Width = CAPTURE_WIDTH,
+                                    .Height = CAPTURE_HEIGHT,
+                                    .ShouldPresentToSurface = shouldPresent,
+                                }) == rhi::DeviceStatus::Ready);
+    if (destinationOrNull != nullptr)
+    {
+        rhi::GraphicsCaptureRequest request;
+        request.Target.Role = rhi::GraphicsCaptureTargetRole::Standalone;
+        request.Destination = {destinationOrNull, std::strlen(destinationOrNull)};
+        REQUIRE(rhi::RequestGraphicsCapture(device, request, identity) == rhi::GraphicsCaptureError::None);
+    }
+
+    constexpr std::string_view VIEW = "Viewport/Scene";
+    constexpr std::string_view GRAPH = "Graph/G0Capture";
+    rhi::GpuScopeDescription view;
+    rhi::GpuScopeDescription graph;
+    REQUIRE(rhi::MakeGpuScope(1, {VIEW.data(), VIEW.size()}, view) == true);
+    REQUIRE(rhi::MakeGpuScope(2, {GRAPH.data(), GRAPH.size()}, graph) == true);
+    REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);
+    REQUIRE(rhi::BeginGpuScope(device, view) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::BeginGpuScope(device, graph) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::EncodeOrderedGraph(device, surface, inoutGraph) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::EndGpuScope(device) == rhi::RasterStatus::Ready);
+    // Leave the outer scope open deliberately. Submission must balance the native labels.
+    rhi::SubmissionToken completion;
+    REQUIRE(rhi::EndFrame(device, completion) == rhi::RasterStatus::Ready);
+    CHECK(rhi::EndGpuScope(device) == rhi::RasterStatus::InvalidState);
+    rhi::testing::RequireReady(device, completion);
+    if (destinationOrNull != nullptr)
+    {
+        rhi::GraphicsCaptureReport report;
+        REQUIRE(rhi::GetGraphicsCaptureReport(identity, report) == rhi::GraphicsCaptureError::None);
+        INFO(report.Diagnostic.GetData());
+        REQUIRE(report.State == rhi::GraphicsCaptureState::Complete);
+        REQUIRE(report.IsManifestPublished == true);
+        REQUIRE(report.CapturedFrame == report.RequestedFrame + 1);
+    }
+}
+
+void CheckWaylandAnnotations(rhi::DeviceHandle device,
+                             rhi::SurfaceHandle surface,
+                             const ludus::qa::OrderedFrameInputs& inputs)
+{
+    rhi::MeasurementAdapter adapter;
+    REQUIRE(rhi::GetMeasurementAdapter(device, adapter) == rhi::RasterStatus::Ready);
+    REQUIRE(adapter.SoftwareKnown == true);
+    REQUIRE(adapter.Software == false);
+    constexpr std::string_view UNIFORM = "G0/UniformBuffer";
+    constexpr std::string_view IMAGE = "G0/InputTexture";
+    constexpr std::string_view COLOR = "G0/OffscreenColor";
+    REQUIRE(rhi::SetDebugName(device, inputs.Tint, {UNIFORM.data(), UNIFORM.size()}) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::SetDebugName(device, inputs.Image, {IMAGE.data(), IMAGE.size()}) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::SetDebugName(device, inputs.Offscreen, {COLOR.data(), COLOR.size()}) == rhi::RasterStatus::Ready);
+    rhi::OrderedGraph graph;
+    rhi::GraphReport report;
+    constexpr uint32 LAYERS = 8;
+    // The eighth layer blends over the red texel at (12, 16). Reject two equally blank images.
+    constexpr usize RED_SAMPLE = 16 * ROW_BYTES + 12 * RGBA_BYTES_PER_PIXEL;
+    constexpr uint8 EXPECTED_RED = 191;
+    CapturePixels baseline;
+    CapturePixels merged;
+    for (const bool shouldPresent : {true, false})
+    {
+        for (const bool shouldMerge : {false, true})
+        {
+            CAPTURE(shouldPresent, shouldMerge);
+            REQUIRE(ludus::qa::BuildMergedFrame(device,
+                                                inputs,
+                                                graph,
+                                                report,
+                                                shouldMerge,
+                                                LAYERS,
+                                                false,
+                                                {},
+                                                {},
+                                                shouldPresent) == rhi::RasterStatus::Ready);
+            REQUIRE(report.MergedPasses == (shouldMerge == true ? LAYERS - 1 : 0));
+            CheckAnnotationFrame(device, surface, graph, shouldPresent);
+            rhi::ReadbackTicket ticket;
+            REQUIRE(rhi::RequestTextureReadback(device,
+                                                inputs.Offscreen,
+                                                {0, 0, 0, CAPTURE_WIDTH, CAPTURE_HEIGHT},
+                                                ROW_BYTES,
+                                                ticket) == rhi::RasterStatus::Pending);
+            rhi::testing::RequireReady(device, ticket);
+            CapturePixels& pixels = shouldMerge == true ? merged : baseline;
+            REQUIRE(rhi::CopyReadback(device, ticket, pixels.GetData(), pixels.GetSize()) == rhi::RasterStatus::Ready);
+            REQUIRE(rhi::Release(device, ticket) == rhi::RasterStatus::Ready);
+            CHECK(pixels[RED_SAMPLE] == EXPECTED_RED);
+        }
+        REQUIRE(std::memcmp(baseline.GetData(), merged.GetData(), baseline.GetSize()) == 0);
+    }
+    REQUIRE(ludus::qa::BuildOrderedFrame(device, inputs, graph, report, false) == rhi::RasterStatus::Ready);
+    REQUIRE(report.Culled[0] == true);
+    CheckAnnotationFrame(device, surface, graph, true);
+}
+#endif
+} // namespace
+
+static void CheckPortableRaster(bool shouldTestRecording, rhi::WindowInfo window = { .Width = 96, .Height = 64 })
+{
+    const bool isWayland = window.System == ludus::platform::WindowSystem::Wayland;
+    int32 mode = shouldTestRecording == true || isWayland == true ? 7 : 0;
     bool shouldWriteColor = true;
     bool shouldForceTiming = shouldTestRecording;
     bool shouldDiscardFinalDepth = false;
-    if (shouldTestRecording == false)
+    if (shouldTestRecording == false && isWayland == false)
     {
         SECTION("Linear RGBA8 sampling and depth") {}
         SECTION("Disabled color writes retain the frame clear")
@@ -112,7 +235,7 @@ static void CheckPortableRaster(bool shouldTestRecording)
     description.EnableGpuTiming = shouldForceTiming == true || std::getenv("LUDUS_RHI_GPU_TIMING") != nullptr;
     description.Required.PortableRaster = true;
     description.Required.Compute = computeMode;
-    const auto started = rhi::CreateDevice({}, { .Width = 96, .Height = 64 }, description, device, surface, &failure);
+    const rhi::DeviceStatus started = rhi::CreateDevice({}, window, description, device, surface, &failure);
 #if defined(LUDUS_TEST_METAL)
     if (started != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)
     {
@@ -276,6 +399,13 @@ static void CheckPortableRaster(bool shouldTestRecording)
                                              backgroundSet,
                                              compositeSet,
                                              false};
+#if defined(LUDUS_PLATFORM_LINUX)
+        if (isWayland == true)
+        {
+            CheckWaylandAnnotations(device, surface, inputs);
+            return;
+        }
+#endif
         rhi::ComputeDispatch dispatch;
         rhi::BufferHandle candidates, arguments;
         if (computeMode)
@@ -641,6 +771,20 @@ static void CheckPortableRaster(bool shouldTestRecording)
         CHECK(pixels[bottom + 3] == 255);
     }
 }
+
+#if defined(LUDUS_PLATFORM_LINUX)
+TEST_CASE("Wayland Vulkan presented and offscreen annotation captures", "[.gpu-annotations]")
+{
+    ludus::platform::WindowManager manager;
+    REQUIRE(manager.Initialize({}) == true);
+    UniquePtr<ludus::platform::Window> window;
+    REQUIRE(manager.CreateWindow({ .Name = "Ludus GPU annotations", .Width = CAPTURE_WIDTH, .Height = CAPTURE_HEIGHT },
+                                 window) == true);
+    const rhi::WindowInfo native = window->GetNativeWindowInfo();
+    REQUIRE(native.System == ludus::platform::WindowSystem::Wayland);
+    CheckPortableRaster(false, native);
+}
+#endif
 
 TEST_CASE("Portable indexed instances preserve texture origin, depth and detached binding snapshots",
           "[rhi][gpu][raster]")

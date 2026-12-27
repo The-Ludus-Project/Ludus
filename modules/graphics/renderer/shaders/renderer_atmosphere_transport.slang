@@ -16,6 +16,10 @@
 // The clear air's segment: IntegrateShadedAtmosphere without a cloud shade.
 // The sky table's azimuth coordinate of directionWorld: its angle from the Sun about upWorld over pi, zero when
 // either is vertical.
+// The optional lunar table follows both halves of the solar table in the same texture.
+// Each half retains its own closed filter domain, including both limits of the horizon.
+// Single scattering per unit lunar illuminance. Transmittance along the view ray is independent
+// of the light, so the caller keeps the solar segment's value even when the Sun is dark.
 #include "math.slang"
 #include "complex.slang"
 #include "double_float.slang"
@@ -55,7 +59,11 @@ int2 LudusRendererAtmosphereTransportWrap1(int2 a, int b)
     default:
         return a + b;
     }
+#endif
 }
+#if defined(LUDUS_ATMOSPHERE_SURFACE) && LUDUS_ATMOSPHERE_SURFACE != 0
+int LudusRendererAtmosphereTransportWrap2(int a, int b)
+#else
 void LudusRendererAtmosphereTransportWrap2(inout int target, int value)
 {
     __target_switch
@@ -67,7 +75,17 @@ void LudusRendererAtmosphereTransportWrap2(inout int target, int value)
         target = target + value;
         return;
     }
+}
+int LudusRendererAtmosphereTransportWrap3(int a, int b)
 #endif
+{
+    __target_switch
+    {
+    case metal:
+        return asint(asuint(a) + asuint(b));
+    default:
+        return a + b;
+    }
 }
 #line 22 "renderer_atmosphere_transport.lusl"
 static const float GROUND_RADIUS = 6360.0f;
@@ -319,15 +337,35 @@ float GetAtmosphereSkyAzimuth(float3 directionWorld, float3 upWorld, float3 sunW
     float horizontalProduct = length(horizontalWorld) * length(sunHorizontalWorld);
     return (horizontalProduct > DIRECTION_EPSILON) ? (acos(clamp(dot(horizontalWorld, sunHorizontalWorld) / horizontalProduct, (-1.0f), 1.0f)) / PI) : 0.0f;
 }
-#line 319 "renderer_atmosphere_transport.lusl"
-float3 SampleAtmosphereSky(Texture2D<float4> skyTable, float3 directionWorld, float3 upWorld, float3 sunWorld, float height)
+#line 321 "renderer_atmosphere_transport.lusl"
+static const int LUNAR_SKY_ROW = 128;
+#line 323 "renderer_atmosphere_transport.lusl"
+float3 SampleAtmosphereSkyRegion(Texture2D<float4> skyTable, float3 directionWorld, float3 upWorld, float3 lightWorld, float height, int firstRow)
 {
-#line 325 "renderer_atmosphere_transport.lusl"
+#line 330 "renderer_atmosphere_transport.lusl"
     float zenithCosine = clamp(dot(directionWorld, upWorld), (-1.0f), 1.0f);
     float horizon = ComputeHorizonCosine(height);
     bool isGroundHit = zenithCosine < horizon;
     float range = (isGroundHit == true) ? (horizon + 1.0f) : (1.0f - horizon);
     float ordinate = sqrt(saturate(abs(zenithCosine - horizon) / range));
-    return SampleAtmosphereRegion(skyTable, float2(GetAtmosphereSkyAzimuth(directionWorld, upWorld, sunWorld), ordinate), SKY_REGION_SIZE, (isGroundHit == true) ? 64 : 0);
+#if defined(LUDUS_ATMOSPHERE_SURFACE) && LUDUS_ATMOSPHERE_SURFACE != 0
+    return SampleAtmosphereRegion(skyTable, float2(GetAtmosphereSkyAzimuth(directionWorld, upWorld, lightWorld), ordinate), SKY_REGION_SIZE, LudusRendererAtmosphereTransportWrap2(firstRow, (isGroundHit == true) ? 64 : 0));
+#else
+    return SampleAtmosphereRegion(skyTable, float2(GetAtmosphereSkyAzimuth(directionWorld, upWorld, lightWorld), ordinate), SKY_REGION_SIZE, LudusRendererAtmosphereTransportWrap3(firstRow, (isGroundHit == true) ? 64 : 0));
+#endif
+}
+#line 341 "renderer_atmosphere_transport.lusl"
+float3 SampleAtmosphereSky(Texture2D<float4> skyTable, float3 directionWorld, float3 upWorld, float3 sunWorld, float height)
+{
+#line 347 "renderer_atmosphere_transport.lusl"
+    return SampleAtmosphereSkyRegion(skyTable, directionWorld, upWorld, sunWorld, height, 0);
+}
+#line 352 "renderer_atmosphere_transport.lusl"
+float3 IntegrateLunarAir(Texture2D<float4> transmittanceTable, float3 upWorld, float3 directionWorld, float3 moonWorld, float height, float zenithCosine, float distance, uint stepCount, AtmosphereCloudShade shade)
+{
+#line 362 "renderer_atmosphere_transport.lusl"
+    AtmosphereSegment segment = IntegrateShadedAtmosphere(transmittanceTable, transmittanceTable, height, zenithCosine, clamp(dot(upWorld, moonWorld), (-1.0f), 1.0f), clamp(dot(directionWorld, moonWorld), (-1.0f), 1.0f), distance, stepCount, false, shade);
+#line 372 "renderer_atmosphere_transport.lusl"
+    return segment.Radiance;
 }
 // clang-format on

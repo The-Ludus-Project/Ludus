@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 
 
 def main():
@@ -28,6 +29,12 @@ def main():
         (["--pacing-report", "--frames", "18446744073709551615"], "Cannot reserve the pacing trace"),
         (["--headless", "--pacing-report"], "--pacing-report needs --frames N to bound the run."),
     ]
+    if sys.platform in ("linux", "darwin"):
+        cases.extend([
+            (["--gameplay-audio"], "--gameplay-audio is missing its value. Use --gameplay-audio DIRECTORY."),
+            (["--gameplay-audio", ""], "Use --gameplay-audio DIRECTORY once"),
+            (["--gameplay-audio", "audio", "--room-cues", "scan"], "in a native window without --room-cues"),
+        ])
     failures = []
     for options, expected in cases:
         command = [arguments.player, *options]
