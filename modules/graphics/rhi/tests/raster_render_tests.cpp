@@ -51,7 +51,8 @@ ludus::foundation::BorrowedView<const uint8> RasterBytes(const T (&data)[N]) noe
 #if defined(LUDUS_PLATFORM_LINUX)
 constexpr uint32 CAPTURE_WIDTH = 96;
 constexpr uint32 CAPTURE_HEIGHT = 64;
-constexpr usize ROW_BYTES = CAPTURE_WIDTH * 4;
+constexpr usize RGBA_BYTES_PER_PIXEL = 4;
+constexpr usize ROW_BYTES = CAPTURE_WIDTH * RGBA_BYTES_PER_PIXEL;
 using CapturePixels = StaticArray<uint8, ROW_BYTES * CAPTURE_HEIGHT>;
 
 void CheckAnnotationFrame(rhi::DeviceHandle device,
@@ -120,8 +121,8 @@ void CheckWaylandAnnotations(rhi::DeviceHandle device,
     rhi::OrderedGraph graph;
     rhi::GraphReport report;
     constexpr uint32 LAYERS = 8;
-    // The eighth overlay blends over the red texel at (12, 16). Reject two equally blank images.
-    constexpr usize RED_SAMPLE = 16 * ROW_BYTES + 12 * 4;
+    // The eighth layer blends over the red texel at (12, 16). Reject two equally blank images.
+    constexpr usize RED_SAMPLE = 16 * ROW_BYTES + 12 * RGBA_BYTES_PER_PIXEL;
     constexpr uint8 EXPECTED_RED = 191;
     CapturePixels baseline;
     CapturePixels merged;
