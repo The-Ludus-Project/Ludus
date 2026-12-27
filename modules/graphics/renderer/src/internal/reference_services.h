@@ -171,6 +171,8 @@ constexpr uint32 HDR_POLARIMETRIC_FLAG = 131072;
 constexpr uint32 HDR_LIGHT_SUBPATHS_FLAG = 262144;
 /// LUHDR01 flags bit identifying ReferenceOpticalEdgeBoundary::Conducting; always set with HDR_OPTICAL_FLAG.
 constexpr uint32 HDR_CONDUCTING_EDGE_FLAG = 524288;
+/// LUHDR01 flags bit identifying ReferenceVisibleNormalProposal::SphericalCap.
+constexpr uint32 HDR_SPHERICAL_CAP_VNDF_FLAG = 1048576;
 constexpr usize HDR_SCENE_FINGERPRINT_OFFSET = 64;
 constexpr usize HDR_OPTICAL_WAVELENGTH_OFFSET = 92;
 
@@ -203,6 +205,10 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
     if (inoutJob.Description.MaterialProfile == ReferenceMaterialProfile::MultipleScatteringGgx)
     {
         uniform.Sampling[2] |= LUDUS_REFERENCE_MULTIPLE_SCATTERING_FLAG;
+    }
+    if (inoutJob.Description.VisibleNormalProposal == ReferenceVisibleNormalProposal::SphericalCap)
+    {
+        uniform.Sampling[2] |= LUDUS_REFERENCE_SPHERICAL_CAP_VNDF_FLAG;
     }
     if (inoutJob.Description.OpticalConnection == ReferenceOpticalConnection::UtdEdgeDiffraction)
     {
@@ -510,11 +516,11 @@ bool SameReferenceIntegral(const ReferenceJob& a,
         d.SecondaryDistance != b.SecondaryDistance || d.Environment != b.Environment ||
         a.EnvironmentOrNull != Access::GetEnvironment(b.EnvironmentTextureOrNull) || d.TextureMip != b.TextureMip ||
         d.Seed != b.Seed || d.CenterRays != b.CenterRays || d.LightSampling != b.LightSampling ||
-        d.MaterialProfile != b.MaterialProfile || d.OpticalWavelengthWorld != b.OpticalWavelengthWorld ||
-        d.OpticalConnection != b.OpticalConnection || d.OpticalSpectrum != b.OpticalSpectrum ||
-        d.OpticalPathSampling != b.OpticalPathSampling || d.OpticalLightSampling != b.OpticalLightSampling ||
-        d.OpticalPolarization != b.OpticalPolarization || d.HasOpticalAnalyzer != b.HasOpticalAnalyzer ||
-        d.HasOpticalLightPolarizer != b.HasOpticalLightPolarizer ||
+        d.MaterialProfile != b.MaterialProfile || d.VisibleNormalProposal != b.VisibleNormalProposal ||
+        d.OpticalWavelengthWorld != b.OpticalWavelengthWorld || d.OpticalConnection != b.OpticalConnection ||
+        d.OpticalSpectrum != b.OpticalSpectrum || d.OpticalPathSampling != b.OpticalPathSampling ||
+        d.OpticalLightSampling != b.OpticalLightSampling || d.OpticalPolarization != b.OpticalPolarization ||
+        d.HasOpticalAnalyzer != b.HasOpticalAnalyzer || d.HasOpticalLightPolarizer != b.HasOpticalLightPolarizer ||
         d.OpticalAnalyzerAxisWorld != b.OpticalAnalyzerAxisWorld ||
         d.OpticalLightPolarizerAxisWorld != b.OpticalLightPolarizerAxisWorld ||
         d.OpticalEdgeBoundary != b.OpticalEdgeBoundary ||
@@ -594,6 +600,11 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
     }
     if (d.MaterialProfile != ReferenceMaterialProfile::SingleScattering &&
         d.MaterialProfile != ReferenceMaterialProfile::MultipleScatteringGgx)
+    {
+        return Status::InvalidDescription;
+    }
+    if (d.VisibleNormalProposal != ReferenceVisibleNormalProposal::DiskWarp &&
+        d.VisibleNormalProposal != ReferenceVisibleNormalProposal::SphericalCap)
     {
         return Status::InvalidDescription;
     }
@@ -1994,6 +2005,7 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
     job->Info.Traversal = Reference->Options.Traversal;
     job->Info.LightSampling = description.LightSampling;
     job->Info.MaterialProfile = description.MaterialProfile;
+    job->Info.VisibleNormalProposal = description.VisibleNormalProposal;
     job->Info.SamplerVersion = internal::GetReferenceSamplerVersion(description.LightSampling);
     job->Info.Seed = description.Seed;
     job->Info.Width = description.Width;
@@ -2804,7 +2816,10 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
         (job.Description.OpticalPolarization == ReferenceOpticalPolarization::Polarimetric ? HDR_POLARIMETRIC_FLAG
                                                                                            : 0U) |
         (job.Description.OpticalEdgeBoundary == ReferenceOpticalEdgeBoundary::Conducting ? HDR_CONDUCTING_EDGE_FLAG
-                                                                                         : 0U);
+                                                                                         : 0U) |
+        (job.Description.VisibleNormalProposal == ReferenceVisibleNormalProposal::SphericalCap
+             ? HDR_SPHERICAL_CAP_VNDF_FLAG
+             : 0U);
     Put32(output + 44, flags);
     Put64(output + 48, job.Description.Seed);
     Put64(output + 56, job.Info.Revision);

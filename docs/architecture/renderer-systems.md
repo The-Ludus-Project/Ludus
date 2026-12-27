@@ -6959,6 +6959,85 @@ for tangent-frame Smith masking and the weak white furnace.
 See [Mehdi NS, *Introduction to the Jacobian and its use in graphics*, example 2](https://web.archive.org/web/20170911052112/https://mehdins.wordpress.com/2017/09/04/introduction-to-the-jacobian-and-its-use-in-graphics/)
 and [Walter et al., *Microfacet Models for Refraction through Rough Surfaces*, Eq. 14](https://www.graphics.cornell.edu/~bjw/microfacetbsdf.pdf).
 
+#### Disk-warp versus spherical-cap proposals (#3141)
+
+`ReferenceVisibleNormalProposal` selects between Heitz's projected-disk warp
+(`DiskWarp`, the default) and Dupuy and Benyoub's spherical-cap construction
+(`SphericalCap`, *Sampling Visible GGX Normals with Spherical Caps*,
+High-Performance Graphics 2023,
+<https://arxiv.org/abs/2306.05044>, Listing 1) for directional (anisotropic) GGX
+lobes in `CpuOracle` and `GpuCompute`. Both keep widths, BSDF evaluation,
+reflected-direction PDF, MIS weights, null-event retention, and the three fixed
+random dimensions (`sample.Y` for disk radius squared or cap height, `sample.Z`
+for the unit azimuth) unchanged. Isotropic GGX lobes are unaffected. The private
+RT1 kernel ABI advances to 25 (`LUDUS_REFERENCE_SPHERICAL_CAP_VNDF_FLAG`).
+
+An analytic normal-view control supplements the oblique and grazing
+weak-white-furnace checks. When the view aligns with the geometric normal, the
+visible-normal law reduces to Henrik Engstad's projected GGX density
+([*Elliptic Stretch*](https://engstad.github.io/elliptic-stretch.html)), whose
+closed-form upper-hemisphere acceptance fraction is
+`1 / sqrt((1 + alphaX²) * (1 + alphaY²))` with slope widths directly and
+rejected reflections retained in the denominator. Swapping widths leaves total
+mass invariant; oblique and frame-orientation probes remain required to detect
+swapped tangent axes.
+
+For elongated lobes such as `(0.05, 0.95)`, uniform cosine-azimuth quadrature
+on the reflected hemisphere exhibits a sharp ridge (sum error up to `0.007` at
+384 × 512). `IntegrateReflectionMassStretched` integrates the same binary64
+density over the stretched half-vector hemisphere `h = normalize(A h_s)` with
+`D(h) dω_h = (|A h_s| / π) dω_{h_s}`, keeping total-mass error below `6e-6`
+across every tested width pair and grazing angle.
+
+| Widths `(αx, αy)` | View | Analytic / quad upper | Null | CPU disk / cap | GPU disk / cap (128²) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `(0.25, 0.70)` | normal | `0.794772` | `0.205228` | `0.794861` / `0.794861` | `0.794434` / `0.794434` |
+| `(0.70, 0.25)` | normal | `0.794772` | `0.205228` | `0.794861` / `0.794861` | `0.794434` / `0.794434` |
+| `(0.49, 0.51)` | normal | `0.799962` | `0.200038` | `0.799683` / `0.799683` | `0.800537` / `0.800537` |
+| `(0.05, 0.95)` | normal | `0.724095` | `0.275905` | `0.724365` / `0.724365` | `0.723633` / `0.723633` |
+| `(0.05, 0.95)` | grazing along | `0.845449` | `0.154550` | `0.845337` / `0.845490` | `0.845337` / `0.845093` |
+| `(0.05, 0.95)` | grazing across | `0.988343` | `0.011657` | `0.988342` / `0.988342` | `0.988525` / `0.988281` |
+| `(0.70, 0.70)` | normal (iso) | `0.671141` | `0.328859` | `0.671875` / `0.671875` | `0.671875` / `0.671875` |
+| `(1.00, 1.00)` | normal (iso) | `0.500000` | `0.500000` | `0.500000` / `0.500000` | `0.500000` / `0.500000` |
+
+CPU values use 256 × 256 midpoint samples (`max |error| = 0.000734` over 30
+regimes). GPU values run directly through `material_scattering.slang` on Apple
+M5 Metal (`max |error| = 0.001017` for `DiskWarp`, `0.003590` for
+`SphericalCap` at `(1.00, 1.00)` oblique due to a midpoint stratum boundary).
+Paired RT1 captures (`16 × 16`, 64 spp, seeds 23, 59 and 97) agree within
+`0.001` between CPU and GPU and within `0.015` between the two proposals.
+
+`ludus_reference_benchmark` timed both proposals on the cooked Khronos
+`AnisotropyRotationTest.glb` scene (LUSCN v17, 6 objects, 13,876 triangles,
+depth 4) on Apple M5 (Metal 4, macOS 26.6):
+
+| Workload | `DiskWarp` median | `SphericalCap` median | Closest queries (disk / cap) |
+| --- | ---: | ---: | ---: |
+| GPU 256 × 256, 64 spp (5 runs) | 4.538 ms/dispatch (290.5 ms) | 4.902 ms/dispatch (313.8 ms) | 4,756,000 / 4,756,109 |
+| GPU 512 × 512, 32 spp (5 interleaved pairs) | 4.342 ms/dispatch (277.9 ms) | 5.279 ms/dispatch (337.9 ms) | 9,511,683 / 9,511,777 |
+| CPU 128 × 128, 16 spp (3 runs) | 622.3 ms | 794.0 ms | 297,173 / 297,311 |
+
+Normalized by the proposal-independent reduction pass, `SphericalCap` ran 3.8%
+slower at 256 × 256 (4.59× vs 4.42×) and 10.7% slower at 512 × 512 (1.66× vs
+1.50×) when selected through the runtime branch in the reference kernel.
+`DiskWarp` therefore remains the default proposal for directional GGX;
+`SphericalCap` stays available via `ReferenceVisibleNormalProposal::SphericalCap`
+for reproducible comparisons.
+
+Repeating the qualifying `DiskWarp` candidate through
+`tests/sdk_consumer/project_brdf_world/verify.py --anisotropy` on the same
+Khronos `AnisotropyRotationTest.glb` World and relocated macOS SDK (Apple M5,
+Metal 4, macOS 26.6) produced bit-identical Editor and relocated-SDK raw RGB
+outputs (`editorPixelError = 0.0` in all four view/light cases, tolerance
+`0.03`):
+
+| Traversal | Case | Editor vs SDK | SDK vs CPU RT1 | GPU RT1 vs CPU RT1 |
+| --- | --- | ---: | ---: | ---: |
+| `ComputeBvh` | `saved-first` / `saved-second` | `0.0` / `0.0` | `0.00360` / `0.00300` | `0.00298` / `0.00018` |
+| `ComputeBvh` | `oblique-first` / `oblique-second` | `0.0` / `0.0` | `0.00169` / `0.00234` | `0.00097` / `0.00307` |
+| `Default` (inline ray) | `saved-first` / `saved-second` | `0.0` / `0.0` | `0.00355` / `0.00285` | `0.00298` / `0.00018` |
+| `Default` (inline ray) | `oblique-first` / `oblique-second` | `0.0` / `0.0` | `0.00127` / `0.00268` | `0.00097` / `0.00307` |
+
 CPU/native-query reference transport evaluates the CPU implementation;
 GPU-compute reference transport evaluates the corresponding Slang implementation.
 The authored graph's standard BSDF helpers use the same model selection. Existing

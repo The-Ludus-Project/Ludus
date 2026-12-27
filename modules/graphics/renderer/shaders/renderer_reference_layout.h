@@ -5,7 +5,7 @@
 // preview layout (renderer_gpu_preview_layout.h) followed by a uint4 Band with
 // first row, exclusive end row and two reserved components. Strides count 16-byte words.
 // Update the kernel version when changing anything below.
-#define LUDUS_REFERENCE_KERNEL_VERSION 24
+#define LUDUS_REFERENCE_KERNEL_VERSION 25
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
 #define LUDUS_REFERENCE_SCENE_BINDING 1
@@ -59,6 +59,8 @@
 #define LUDUS_REFERENCE_LIGHT_SUBPATHS_FLAG 131072
 // Parameters Sampling.z flag selecting ReferenceOpticalEdgeBoundary::Conducting for the UTD connection operators.
 #define LUDUS_REFERENCE_CONDUCTING_EDGE_FLAG 262144
+// Parameters Sampling.z flag selecting ReferenceVisibleNormalProposal::SphericalCap for directional GGX.
+#define LUDUS_REFERENCE_SPHERICAL_CAP_VNDF_FLAG 524288
 #define LUDUS_REFERENCE_POLARIZATION_WORDS 6
 #define LUDUS_REFERENCE_POLARIZATION_ANALYZER_WORD 0
 #define LUDUS_REFERENCE_POLARIZATION_LIGHT_WORD 1

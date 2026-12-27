@@ -42,6 +42,20 @@ enum class ReferenceMaterialProfile : ludus::foundation::uint8
     /// fixed dimensions.
     MultipleScatteringGgx,
 };
+/// Proposal mapping for sampling the unbounded anisotropic visible-normal density of directional GGX lobes.
+/// Both mappings sample the same density with identical widths, BSDF evaluation, reflected-direction PDF, MIS weights
+/// and fixed random dimensions; below-surface reflections remain null events.
+/// Isotropic GGX lobes are unaffected. See issue #3141 and "Typed diffuse and conductor reference materials" in
+/// docs/architecture/renderer-systems.md.
+enum class ReferenceVisibleNormalProposal : ludus::foundation::uint8
+{
+    /// The default: projected-disk warp (Heitz, JCGT 7(4), 2018, sections 3-4 and Appendix B,
+    /// https://jcgt.org/published/0007/04/01/paper.pdf).
+    DiskWarp,
+    /// Spherical-cap sampling in the stretched configuration (Dupuy and Benyoub, High-Performance Graphics 2023,
+    /// https://arxiv.org/abs/2306.05044).
+    SphericalCap,
+};
 /// Field operator of an optical reference capture's light connections (positive OpticalWavelengthWorld). Finite lights
 /// connect over their light-to-receiver length; directional lights and the environment connect from a virtual source
 /// plane beyond the scene, as render-graph-authoring.md declares in "Distant and environment emission".
@@ -193,6 +207,9 @@ struct ReferenceBsdf final
     ludus::foundation::float32 WavelengthNanometers = 0;
     /// Declared reflection integral of the GGX lobes; values outside the enumeration are invalid input.
     ReferenceMaterialProfile Profile = ReferenceMaterialProfile::SingleScattering;
+    /// Proposal mapping for directional (anisotropic) GGX visible-normal sampling; values outside the enumeration are
+    /// invalid input.
+    ReferenceVisibleNormalProposal VisibleNormalProposal = ReferenceVisibleNormalProposal::DiskWarp;
     /// World-space surface tangent and handedness for unequal GGX widths. XYZ is projected onto the
     /// shading plane, and W is -1 for mirrored tangents or +1 for ordinary tangents. A zero or
     /// degenerate tangent uses the reference normal-derived basis. Other lobes ignore the tangent.
@@ -534,6 +551,10 @@ struct ReferenceCaptureDescription final
     /// Reflection integral of GGX lobes, applied by every traversal. Recorded in the integral key: changing it replaces
     /// the job and resets accumulation. Values outside the enumeration are rejected.
     ReferenceMaterialProfile MaterialProfile = ReferenceMaterialProfile::SingleScattering;
+    /// Proposal mapping for directional (anisotropic) GGX visible-normal sampling, applied by CpuOracle and
+    /// GpuCompute. Recorded in the integral key: changing it replaces the job and resets accumulation. Values outside
+    /// the enumeration are rejected.
+    ReferenceVisibleNormalProposal VisibleNormalProposal = ReferenceVisibleNormalProposal::DiskWarp;
     /// Field operator of the optical connections that a positive OpticalWavelengthWorld, declared next, enables.
     /// Recorded in the integral key: changing it replaces the job and resets accumulation. UtdEdgeDiffraction,
     /// FraunhoferEdgeDiffraction or UtdMultipleEdgeDiffraction with a zero wavelength, and values outside the
@@ -755,6 +776,8 @@ struct ReferenceCaptureInfo final
     ReferenceLightSampling LightSampling = ReferenceLightSampling::UniformArea;
     /// The capture's declared reflection integral of GGX lobes.
     ReferenceMaterialProfile MaterialProfile = ReferenceMaterialProfile::SingleScattering;
+    /// The capture's proposal mapping for directional (anisotropic) GGX visible-normal sampling.
+    ReferenceVisibleNormalProposal VisibleNormalProposal = ReferenceVisibleNormalProposal::DiskWarp;
     /// Original capture seed.
     ludus::foundation::uint64 Seed = 0;
     /// Nonwrapping accepted integral revision; changes reset every pixel's accumulation.

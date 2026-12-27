@@ -7742,6 +7742,204 @@ TEST_CASE("RT1 directional GGX matches brush rotation and null events in paired 
     }
 }
 
+TEST_CASE("RT1 disk-warp and spherical-cap proposals match normal-view control and paired grazing means",
+          "[renderer][gpu][reference-compute][materials][anisotropy]")
+{
+    struct Shutdown final
+    {
+        ~Shutdown()
+        {
+            rhi::Shutdown();
+        }
+    } shutdown;
+    PairedSessions sessions;
+    if (const char* skipReasonOrNull = StartPairedSessions(sessions); skipReasonOrNull != nullptr)
+    {
+        SKIP(skipReasonOrNull);
+    }
+    namespace oracle = ludus::renderer_tests;
+    constexpr float64 QUADRATURE_TOLERANCE = 0.002;
+    // 16 x 16 px * 64 spp = 16,384 proposals per seed; binomial SE <= 0.0039.
+    constexpr float64 RATE_TOLERANCE = 0.018;
+    constexpr float32 MATCHED_PIXEL_TOLERANCE = 0.001F;
+    // Both proposals estimate the same white-furnace integral over independent stratified coordinates.
+    constexpr float64 PROPOSAL_MEAN_TOLERANCE = 0.015;
+    constexpr uint32 INVALID_PROPOSAL_VALUE = 99;
+    const StaticArray<rr::ReferenceVisibleNormalProposal, 2> proposals{{
+        rr::ReferenceVisibleNormalProposal::DiskWarp,
+        rr::ReferenceVisibleNormalProposal::SphericalCap,
+    }};
+
+    // Reject invalid proposal enum explicitly.
+    {
+        rr::ReferenceCaptureDescription invalid = MakeTiltedCapture({0, 0, 1}, 0.01F, 1);
+        invalid.VisibleNormalProposal = static_cast<rr::ReferenceVisibleNormalProposal>(INVALID_PROPOSAL_VALUE);
+        rr::ReferenceCapture handle;
+        CHECK(sessions.Cpu.Renderer.BeginReferenceCapture(sessions.Cpu.Snapshot, invalid, handle) ==
+              S::InvalidDescription);
+        CHECK(sessions.Gpu.Renderer.BeginReferenceCapture(sessions.Gpu.Snapshot, invalid, handle) ==
+              S::InvalidDescription);
+    }
+
+    // Analytic normal-view control across width pairs, including swap invariance, nearly equal, elongated and
+    // isotropic.
+    const StaticArray<oracle::DistributionWidths, 6> widthPairs{{
+        {0.25, 0.7},
+        {0.7, 0.25},
+        {0.49, 0.51},
+        {0.05, 0.95},
+        {0.7, 0.7},
+        {1.0, 1.0},
+    }};
+    for (const oracle::DistributionWidths widths : widthPairs)
+    {
+        QuadItem plane = MakeConductorPlane(static_cast<float32>(widths.X), GOLD_ETA, GOLD_K);
+        plane.BitangentAlpha = static_cast<float32>(widths.Y);
+        plane.TangentWorld = {1, 0, 0, 1};
+        UsePlane(sessions, plane);
+        const float64 analyticAccepted = oracle::EvaluateAnalyticNormalViewAcceptance(widths);
+        const float64 analyticNull = 1 - analyticAccepted;
+        const oracle::ReflectionHemisphereMass mass = oracle::IntegrateReflectionMassStretched(widths, {0, 0, 1});
+        CHECK(math::Abs(mass.Upper + mass.Lower - 1) < QUADRATURE_TOLERANCE);
+        CHECK(math::Abs(mass.Upper - analyticAccepted) < QUADRATURE_TOLERANCE);
+        rr::ReferenceCaptureDescription capture = MakeTiltedCapture({0, 0, 1}, 0.01F, 16);
+        capture.MaxDepth = 2;
+        capture.RouletteDepth = 2;
+        capture.TargetSamples = 64;
+        capture.Environment = {1, 1, 1};
+        StaticArray<math::Vector3, 2> cpuMeans{};
+        StaticArray<math::Vector3, 2> gpuMeans{};
+        for (usize proposalIndex = 0; proposalIndex < proposals.GetSize(); ++proposalIndex)
+        {
+            capture.VisibleNormalProposal = proposals[proposalIndex];
+            for (const uint64 seed : {uint64{23}, uint64{59}, uint64{97}})
+            {
+                capture.Seed = seed;
+                Array<rr::ReferencePixel> cpuPixels;
+                Array<rr::ReferencePixel> gpuPixels;
+                rr::ReferenceCaptureInfo cpuInfo;
+                rr::ReferenceCaptureInfo gpuInfo;
+                Capture(sessions.Cpu, capture, sessions.Surface, cpuPixels, cpuInfo);
+                Capture(sessions.Gpu, capture, sessions.Surface, gpuPixels, gpuInfo);
+                CHECK(cpuInfo.InvalidContributions == 0);
+                CHECK(gpuInfo.InvalidContributions == 0);
+                CHECK(cpuInfo.VisibleNormalProposal == proposals[proposalIndex]);
+                CHECK(gpuInfo.VisibleNormalProposal == proposals[proposalIndex]);
+                const float64 totalProposals =
+                    static_cast<float64>(capture.Width * capture.Height * capture.TargetSamples);
+                const float64 cpuNull = static_cast<float64>(cpuInfo.NullBsdfSamples) / totalProposals;
+                const float64 gpuNull = static_cast<float64>(gpuInfo.NullBsdfSamples) / totalProposals;
+                const float64 cpuAccepted = 1 - cpuNull;
+                const float64 gpuAccepted = 1 - gpuNull;
+                CAPTURE(widths.X,
+                        widths.Y,
+                        proposalIndex,
+                        seed,
+                        cpuAccepted,
+                        gpuAccepted,
+                        cpuNull,
+                        gpuNull,
+                        analyticAccepted,
+                        analyticNull);
+                CHECK(math::Abs(cpuAccepted - analyticAccepted) <= RATE_TOLERANCE);
+                CHECK(math::Abs(gpuAccepted - analyticAccepted) <= RATE_TOLERANCE);
+                CHECK(math::Abs(cpuNull - analyticNull) <= RATE_TOLERANCE);
+                CHECK(math::Abs(gpuNull - analyticNull) <= RATE_TOLERANCE);
+                const Comparison comparison = Compare(cpuPixels, gpuPixels, capture.TargetSamples);
+                CHECK(comparison.MaximumRadiance <= MATCHED_PIXEL_TOLERANCE);
+                CHECK(comparison.MaximumDirect <= MATCHED_PIXEL_TOLERANCE);
+                CHECK(comparison.MaximumIndirect <= MATCHED_PIXEL_TOLERANCE);
+                cpuMeans[proposalIndex] = cpuMeans[proposalIndex] + MeasureImage(cpuPixels).Radiance * (1.0F / 3.0F);
+                gpuMeans[proposalIndex] = gpuMeans[proposalIndex] + MeasureImage(gpuPixels).Radiance * (1.0F / 3.0F);
+            }
+        }
+        CHECK(math::Distance(cpuMeans[0], cpuMeans[1]) <= static_cast<float32>(PROPOSAL_MEAN_TOLERANCE));
+        CHECK(math::Distance(gpuMeans[0], gpuMeans[1]) <= static_cast<float32>(PROPOSAL_MEAN_TOLERANCE));
+    }
+
+    // Grazing views along and across the brush for (0.25, 0.7), elongated (0.05, 0.95), nearly equal (0.49, 0.51) and
+    // isotropic (0.7, 0.7).
+    const StaticArray<oracle::DistributionWidths, 4> grazingWidths{{
+        {0.25, 0.7},
+        {0.05, 0.95},
+        {0.49, 0.51},
+        {0.7, 0.7},
+    }};
+    for (const oracle::DistributionWidths widths : grazingWidths)
+    {
+        QuadItem plane = MakeConductorPlane(static_cast<float32>(widths.X), GOLD_ETA, GOLD_K);
+        plane.BitangentAlpha = static_cast<float32>(widths.Y);
+        for (const bool isTurned : {false, true})
+        {
+            plane.TangentWorld = isTurned == true ? math::Vector4{0, -1, 0, 1} : math::Vector4{1, 0, 0, 1};
+            UsePlane(sessions, plane);
+            const math::Vector3 view = MakeTangentDirection(88.0);
+            const math::Vector3d viewBrush = isTurned == true
+                                                 ? math::Vector3d{float64(view.Y), -float64(view.X), float64(view.Z)}
+                                                 : math::Vector3d{float64(view.X), float64(view.Y), float64(view.Z)};
+            const oracle::ReflectionHemisphereMass mass =
+                oracle::IntegrateReflectionMassStretched(widths, oracle::NormalizeAnisotropyProbe(viewBrush));
+            CHECK(math::Abs(mass.Upper + mass.Lower - 1) < QUADRATURE_TOLERANCE);
+            rr::ReferenceCaptureDescription capture = MakeTiltedCapture(view, 0.01F, 16);
+            capture.MaxDepth = 2;
+            capture.RouletteDepth = 2;
+            capture.TargetSamples = 64;
+            capture.Environment = {1, 1, 1};
+            StaticArray<math::Vector3, 2> cpuMeans{};
+            StaticArray<math::Vector3, 2> gpuMeans{};
+            for (usize proposalIndex = 0; proposalIndex < proposals.GetSize(); ++proposalIndex)
+            {
+                capture.VisibleNormalProposal = proposals[proposalIndex];
+                for (const uint64 seed : {uint64{23}, uint64{59}, uint64{97}})
+                {
+                    capture.Seed = seed;
+                    Array<rr::ReferencePixel> cpuPixels;
+                    Array<rr::ReferencePixel> gpuPixels;
+                    rr::ReferenceCaptureInfo cpuInfo;
+                    rr::ReferenceCaptureInfo gpuInfo;
+                    Capture(sessions.Cpu, capture, sessions.Surface, cpuPixels, cpuInfo);
+                    Capture(sessions.Gpu, capture, sessions.Surface, gpuPixels, gpuInfo);
+                    CHECK(cpuInfo.InvalidContributions == 0);
+                    CHECK(gpuInfo.InvalidContributions == 0);
+                    CHECK(cpuInfo.VisibleNormalProposal == proposals[proposalIndex]);
+                    CHECK(gpuInfo.VisibleNormalProposal == proposals[proposalIndex]);
+                    const float64 totalProposals =
+                        static_cast<float64>(capture.Width * capture.Height * capture.TargetSamples);
+                    const float64 cpuNull = static_cast<float64>(cpuInfo.NullBsdfSamples) / totalProposals;
+                    const float64 gpuNull = static_cast<float64>(gpuInfo.NullBsdfSamples) / totalProposals;
+                    const float64 cpuAccepted = 1 - cpuNull;
+                    const float64 gpuAccepted = 1 - gpuNull;
+                    CAPTURE(widths.X,
+                            widths.Y,
+                            isTurned,
+                            proposalIndex,
+                            seed,
+                            cpuAccepted,
+                            gpuAccepted,
+                            cpuNull,
+                            gpuNull,
+                            mass.Upper,
+                            mass.Lower);
+                    CHECK(math::Abs(cpuAccepted - mass.Upper) <= RATE_TOLERANCE);
+                    CHECK(math::Abs(gpuAccepted - mass.Upper) <= RATE_TOLERANCE);
+                    CHECK(math::Abs(cpuNull - mass.Lower) <= RATE_TOLERANCE);
+                    CHECK(math::Abs(gpuNull - mass.Lower) <= RATE_TOLERANCE);
+                    const Comparison comparison = Compare(cpuPixels, gpuPixels, capture.TargetSamples);
+                    CHECK(comparison.MaximumRadiance <= MATCHED_PIXEL_TOLERANCE);
+                    CHECK(comparison.MaximumDirect <= MATCHED_PIXEL_TOLERANCE);
+                    CHECK(comparison.MaximumIndirect <= MATCHED_PIXEL_TOLERANCE);
+                    cpuMeans[proposalIndex] =
+                        cpuMeans[proposalIndex] + MeasureImage(cpuPixels).Radiance * (1.0F / 3.0F);
+                    gpuMeans[proposalIndex] =
+                        gpuMeans[proposalIndex] + MeasureImage(gpuPixels).Radiance * (1.0F / 3.0F);
+                }
+            }
+            CHECK(math::Distance(cpuMeans[0], cpuMeans[1]) <= static_cast<float32>(PROPOSAL_MEAN_TOLERANCE));
+            CHECK(math::Distance(gpuMeans[0], gpuMeans[1]) <= static_cast<float32>(PROPOSAL_MEAN_TOLERANCE));
+        }
+    }
+}
+
 TEST_CASE("RT1 scalar glTF metal rotates toward the signed bitangent",
           "[renderer][gpu][reference-compute][materials][anisotropy]")
 {
