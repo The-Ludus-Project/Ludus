@@ -303,6 +303,34 @@ trigger works as soon as this workflow is on `develop`; the completion trigger u
 `main`'s definition, so it starts after promotion. It adds no pull-request check, but
 batches run for more hours of the day and share the hosted runners with pull requests.
 
+#### Replay scheduled captures without starting a batch
+
+Run `python3 scripts/python/batch_replay.py` from the checkout. It prints JSON
+and needs no token, Git history or network access. Run
+`PYTHONPATH=scripts/python python3 -m unittest test_batch_replay` for the
+historical comparison and recovery cases. Neither command dispatches a
+workflow, writes the attempt marker or supplies validation evidence.
+
+For each capture, `baseline` compares the current starter's push decision
+with the coordinator's read-only capture guards just before the run takes
+the slot. A starter request and a successful capture are separate events.
+The report shows the preceding validation, failed jobs, declarations from
+later merges, outstanding jobs and failures that finished after the first
+matching repair merged. It also shows the oldest unpromoted PR, its wait
+in seconds and how many first-parent changes appeared in earlier captures.
+An unknown declaration history cannot justify delaying work.
+
+The `model` repeats that comparison without results from runs it would have
+deferred. It holds at most one eligible scheduled tick for the same
+unresolved jobs, with a two-hour expiry from the first hold. Another push
+cannot restart the clock. The next opportunity proceeds even before expiry.
+Any matching repair, including a partial one, preserves the fallback. Manual
+dispatch, stale workflow replacement, unchanged candidates and runner
+retries retain their existing guards. A delayed tick supplies no validation
+or attempt. The [20-capture comparison](../architecture/engineering-quality.md#scheduled-capture-replay)
+explains why this policy remains offline. For an urgent qualification,
+use the existing [manual procedure](#integrate-changes-and-promote-a-validated-batch).
+
 #### Follow-up workflows of an automatic batch
 
 Four workflows act on a completed batch: the

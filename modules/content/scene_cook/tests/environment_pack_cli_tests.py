@@ -10,6 +10,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -86,6 +87,72 @@ class EnvironmentPackCliTests(unittest.TestCase):
         self.assertEqual(installed.stdout, moved.stdout)
         self.assertEqual(hash_tree(first), hash_tree(second))
         self.assertEqual(resolved.stdout.split()[-1], installed.stdout.split()[-1])
+
+    def test_preset_reproduces_classification_and_offline_credits(self):
+        # Pin the actual shipped closure, then move only the project source to a second clean root.
+        project = self.make_project("source")
+        self.assertEqual(self.run_pack("install", project).returncode, 0)
+        lock_path = pathlib.Path("environment-packs/environment.lock.json")
+        pins = json.loads((project / lock_path).read_bytes())["packs"]
+        recipe = json.loads((self.packs / "ludus.meadow/recipes/meadow.biomerecipe.json").read_bytes())
+        recipe["constraints"] = [{
+            "id": "meadow_lock", "kind": "lock", "biome": "biome.meadow", "priority": 0,
+            "minimum_metres": [-1200.0, 300.0], "maximum_metres": [-1000.0, 500.0],
+        }]
+        seed = 2**64 - 1
+        preset = dict(SELECTION, pins=pins, recipe_source=json.dumps(recipe), seed=seed)
+        (project / "ludus.environment.json").write_text(json.dumps(preset), encoding="utf-8")
+        moved = self.make_project("destination", preset)
+        relocated = self.root / "offline"
+        shutil.copytree(self.library, relocated)
+        products = []
+        for root, library in ((project, self.library), (moved, relocated)):
+            installed = self.run_pack("install", root, library=library)
+            self.assertEqual(installed.returncode, 0, installed.stderr)
+            lock = json.loads((root / lock_path).read_bytes())
+            self.assertEqual(lock["seed"], seed)
+            self.assertEqual(lock["packs"], pins)
+            for directory in ("terrain", "terrain_hill"):
+                (root / directory).mkdir()
+            subprocess.run([require_environment("LUDUS_BIOME_CLI_FIXTURES"), str(root)], check=True, timeout=60)
+            result = subprocess.run(
+                [self.cook, "biome", "classify", str(root),
+                 "environment-packs/recipes/recipe.meadow.biomerecipe.json",
+                 "environment-packs/biomes/biome.meadow.biome.json", "--terrain", "terrain"],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("locked samples: 121", result.stdout)
+            products.append(result.stdout)
+        self.assertEqual(products[0], products[1])
+        self.assertEqual(hash_tree(project), hash_tree(moved))
+
+        # Use the release packager with neither library present.
+        shutil.rmtree(self.library)
+        shutil.rmtree(relocated)
+        sys.path.insert(0, str(self.packs.parents[3] / "scripts/python"))
+        self.addCleanup(sys.path.pop, 0)
+        from ludus_tools.environment_credits import stage_environment_credits
+
+        payload = self.root / "game"
+        self.assertTrue(stage_environment_credits(moved, payload))
+        credits = payload / "licenses/Environment"
+        self.assertEqual(hash_tree(credits), hash_tree(moved / "environment-packs/credits"))
+        self.assertIn("The Ludus Project", (credits / "CREDITS.txt").read_text(encoding="utf-8"))
+
+    def test_pins_reject_a_changed_dependency_without_writes(self):
+        project = self.make_project("pinned")
+        self.assertEqual(self.run_pack("install", project).returncode, 0)
+        lock = json.loads((project / "environment-packs/environment.lock.json").read_bytes())
+        source = project / "ludus.environment.json"
+        source.write_text(json.dumps(dict(SELECTION, pins=lock["packs"])), encoding="utf-8")
+        before = hash_tree(project)
+        manifest = self.library / "ludus.ground/environment.pack.json"
+        manifest.write_bytes(manifest.read_bytes() + b" ")
+        result = self.run_pack("install", project)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("pins[ludus.ground]", result.stderr)
+        self.assertEqual(hash_tree(project), before)
 
     def test_findings_name_the_binding_and_a_repair(self):
         selection = dict(SELECTION, profile="handheld-720p30")

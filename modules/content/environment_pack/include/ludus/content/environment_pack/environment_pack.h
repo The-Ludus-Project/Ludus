@@ -14,6 +14,7 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/fixed_array.hpp>
 #include <ludus/foundation/strings/static_string.hpp>
+#include <ludus/foundation/strings/string.hpp>
 
 #include <string_view>
 
@@ -32,6 +33,8 @@ inline constexpr std::string_view ENVIRONMENT_PROJECT_FILE = "ludus.environment.
 /// Name of the profile every current pack is qualified for; the World budget owner defines it.
 inline constexpr std::string_view DEFAULT_ENVIRONMENT_PROFILE = "native-desktop-1080p60";
 
+/// Most packs one library, resolution or preset holds.
+inline constexpr usize MAX_ENVIRONMENT_PACKS = 256;
 /// Largest manifest, library index or project source, in bytes.
 inline constexpr usize MAX_ENVIRONMENT_SOURCE_BYTES = usize{4} * 1024 * 1024;
 /// Largest credit notice text, in bytes.
@@ -179,9 +182,25 @@ struct EnvironmentPackManifest final
     foundation::Array<PackCredit> Credits;                ///< Provenance and terms of everything in the pack.
 };
 
+/// One exact release in a preset, including dependencies that the project does not directly select.
+struct EnvironmentPackPin final
+{
+    PackIdentifier Id{};          ///< Stable pack ID.
+    PackVersion Version{};        ///< Required release, independent of the declared minimum.
+    content::Digest PackDigest{}; ///< Digest of the release as computed by ResolveEnvironment.
+};
+
 /// @brief A project's authored pack selection and overrides. Paths are relative to the project root.
 struct EnvironmentProject final
 {
+    /// Exact closure of a shared preset. Empty for an ordinary selection or while previewing new versions.
+    foundation::Array<EnvironmentPackPin> Pins;
+    /// Optional customized classification recipe JSON. Replaces the selected pack recipe with the same ID.
+    foundation::String RecipeSource{};
+    /// Seed for generation from RecipeSource. Classification itself is deterministic and draws no random numbers.
+    uint64 Seed = 0;
+    /// Portable palette overrides in biome palette JSON. A local Palette takes precedence per slot.
+    foundation::String PaletteSource{};
     PackIdentifier Profile{};                 ///< Target profile every selected pack must support.
     foundation::Array<PackRequirement> Packs; ///< Selected packs; their dependencies resolve automatically.
     /// Optional .biomepalette.json whose bindings replace pack bindings of the same (biome, slot) with resources from
@@ -262,7 +281,8 @@ TryReadEnvironmentProject(std::string_view text, EnvironmentProject& outProject,
 /// @brief Write a project source as canonical JSON: sets ordered by ID, two-space indentation and a final newline.
 /// @param project Any project with valid identifiers and paths.
 /// @param outBytes Replaced on success; unchanged on failure.
-/// @return InvalidArgument for text that is not UTF-8; AllocationFailed when storage is unavailable.
+/// @return InvalidArgument for invalid UTF-8 or output larger than MAX_ENVIRONMENT_SOURCE_BYTES.
+/// Returns AllocationFailed when storage is unavailable.
 [[nodiscard]] PackStatus TryWriteEnvironmentProject(const EnvironmentProject& project,
                                                     foundation::Array<uint8>& outBytes) noexcept;
 } // namespace ludus::content::environment_pack

@@ -752,6 +752,7 @@ TEST_CASE("Melee uses the current component tip and post-Motion distance", "[wor
         REQUIRE(world.RunTick({ .Axis = {1, 0}, .IsPressed = true }) == Status::Success);
         const PlayerPose& pose = world.GetPlayerPose();
         REQUIRE(pose.Tick == 1);
+        REQUIRE(pose.Reach == pose.TipComponent.X);
         REQUIRE(pose.TipComponent.X == Catch::Approx(2 + 1.0 / 120));
         const EntityId guard = world.FindAuthored("guard-a");
         const uint32 expectedHealth = separation < 2.11F ? 1 : 2;
@@ -817,6 +818,7 @@ TEST_CASE("Paused step advances the player pose once and a failed evaluation pre
     REQUIRE(world.GetPlayerPose().Tick == committed.Tick);
     REQUIRE(world.GetPlayerPose().Playback.GetTimeSeconds() == committed.Playback.GetTimeSeconds());
     REQUIRE(world.GetPlayerPose().TipComponent == committed.TipComponent);
+    REQUIRE(world.GetPlayerPose().Reach == committed.Reach);
     REQUIRE(world.RunTick({}) == Status::InvalidPhase);
 }
 

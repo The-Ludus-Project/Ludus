@@ -24,6 +24,44 @@ try {
   assert.equal(browser.version(),pin.chromium_version);
   report.version = browser.version();
   if (process.env.LUDUS_RENDERER_L4_ONLY !== '1') {
+    const foliageImages = [];
+    for (const coarse of [false, true]) {
+      let foliageOracle;
+      for (const backend of ['webgpu', 'webgl2']) {
+        for (const reference of [false, true]) {
+          const page = await browser.newPage({viewport:{width:200,height:160},deviceScaleFactor:1});
+          const errors = [];
+          page.on('pageerror', error => errors.push(String(error)));
+          await page.goto(`http://127.0.0.1:${server.address().port}/renderer.html?foliage${coarse?'&coarse':''}&backend=${backend}${reference?'&reference':''}`);
+          await page.waitForFunction(() => ['rendering','failed'].includes(document.querySelector('#status').dataset.state));
+          const state = await page.locator('#status').evaluate(node => ({...node.dataset}));
+          assert.equal(state.state,'rendering',JSON.stringify({backend,state,errors}));
+          assert.equal(state.backend,backend);
+          assert.equal(state.draws,reference?'4':'1');
+          assert.equal(state.culled,reference?'0':'1');
+          const png = await page.locator('#canvas').screenshot();
+          const {data,width} = PNG.sync.read(png);
+          for (const x of [24,48,72]) assert.equal(data[(32*width+x)*4+1],255,'green cooked root');
+          assert.equal(data[(32*width+36)*4+1],0,'empty seam gap');
+          assert.equal(data[(28*width+41)*4+1],coarse?0:255,'LOD silhouette');
+          if (foliageOracle) assert.deepEqual(data,foliageOracle,'foliage direct and cross-backend comparison');
+          else foliageOracle = data;
+          await writeFile(resolve(output,`foliage-${coarse?'coarse':'fine'}-${backend}-${reference?'reference':'optimized'}.png`),png);
+          await page.evaluate(() => {globalThis.__qaPause = false;});
+          await page.waitForFunction(() => ['passed','failed'].includes(document.querySelector('#status').dataset.state));
+          const result = await page.locator('#status').evaluate(node => ({...node.dataset}));
+          assert.equal(result.state,'passed');
+          assert.deepEqual(errors,[]);
+          report.cases.push({phase:'foliage',coarse,reference,...result});
+          await page.close();
+        }
+      }
+      foliageImages.push(foliageOracle);
+    }
+    assert.notDeepEqual(foliageImages[0],foliageImages[1],'authored mesh LOD changes coverage');
+  }
+  if (process.env.LUDUS_RENDERER_FOLIAGE_ONLY !== '1') {
+  if (process.env.LUDUS_RENDERER_L4_ONLY !== '1') {
   for (const phase of [0,1,2]) {
   let oracle, resizedOracle;
   for (const scenario of ['webgpu','webgl2','auto','fallback']) {
@@ -223,6 +261,8 @@ try {
       for(let frame=0;frame<2;++frame) assert.deepEqual(variants[0][frame],variants[1][frame],'L4 direct reference pixels');
     }
   }
+  }
   await writeFile(resolve(output,'report.json'),JSON.stringify(report,null,2));
-  console.log('L0/L1/L2/L3/L4 renderer SDK: WebGPU/WebGL2/Auto/fallback match direct and cross-backend pixels over 120 frames, including split views, zero extent and resize');
+  if (process.env.LUDUS_RENDERER_FOLIAGE_ONLY === '1') console.log('Foliage renderer SDK pixel comparisons passed');
+  else console.log('L0/L1/L2/L3/L4 renderer SDK: WebGPU/WebGL2/Auto/fallback match direct and cross-backend pixels over 120 frames, including split views, zero extent and resize');
 } finally { await browser?.close(); server.close(); }
