@@ -40,7 +40,7 @@ addToLibrary({
     // Host-folder calls currently suspended; nested calls each count.
     suspensions: 0,
     isListening: false,
-    // Class of the element that holds each Qt window, its frame and contents (Qt 6.10 QWasmWindow).
+    // Class of the element that holds each Qt window, its frame and contents (Qt 6.11 QWasmWindow).
     qtWindowClass: 'qt-decorated-window',
 
     // Call when a host-folder call suspends the instance.

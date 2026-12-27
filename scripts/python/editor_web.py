@@ -28,62 +28,8 @@ TREE_SITTER_GRAMMAR_NOTICES = tuple(f"tree-sitter-{language}.txt" for language i
 PLAYER_PAYLOAD = tuple(f"players/{sample}/{name}" for sample in PLAYERS
                        for name in ("index.html", "player.js", "game.js", "game.wasm"))
 QT_SOURCE_CHANGES_NOTICE = "Qt-source-changes.diff"
-# Ludus's changes to the pinned Qt source, applied to the extracted archive before Qt is
-# built. Each replaces one exact, unique excerpt; the shipped notice carries their diff.
-QT_SOURCE_CHANGES = (
-    {
-        # Backport of qtbase commit 3a217d2592, "wasm: Make suspendresumecontrol event handling
-        # reentrant", by Even Oscar Andersen (The Qt Company), first released in Qt 6.11.0. Thanks
-        # to its author and reviewer. Qt 6.10.3 sends a snapshot count of the native event queue, but
-        # QEventDispatcherWasm::onWakeup() runs a nested processEvents() that can send the rest of
-        # that snapshot first. The outer loop then shifts undefined from the empty queue, and the
-        # JavaScript TypeError unwinds Qt's event loop: the editor stops processing events. Events
-        # queue behind each host-folder Asyncify suspension (browser/host_folder.js), so a
-        # project opened from disk makes such batches common. The 6.10.3 `return count;` that
-        # follows is kept and now returns the number of events sent, as Qt 6.11 does.
-        # https://code.qt.io/cgit/qt/qtbase.git/commit/?id=3a217d2592
-        "path": "src/corelib/platform/wasm/qwasmsuspendresumecontrol.cpp",
-        "original": "    int count = pendingEvents[\"length\"].as<int>();\n"
-                    "    if (count == 0)\n"
-                    "        return false;\n"
-                    "    while (count-- > 0) {\n"
-                    "        // Grab one event (handler and arg), and call it\n"
-                    "        emscripten::val event = pendingEvents.call<val>(\"shift\");\n"
-                    "        auto it = m_eventHandlers.find(event[\"index\"].as<int>());\n"
-                    "        Q_ASSERT(it != m_eventHandlers.end());\n"
-                    "        it->second(event[\"arg\"]);\n"
-                    "    }\n",
-        "replacement": "    if (pendingEvents[\"length\"].as<int>() == 0)\n"
-                       "        return 0;\n"
-                       "\n"
-                       "    int count = 0;\n"
-                       "    while (pendingEvents[\"length\"].as<int>() > 0) { // Make sure it is reentrant\n"
-                       "        // Grab one event (handler and arg), and call it\n"
-                       "        emscripten::val event = pendingEvents.call<val>(\"shift\");\n"
-                       "        auto it = m_eventHandlers.find(event[\"index\"].as<int>());\n"
-                       "        Q_ASSERT(it != m_eventHandlers.end());\n"
-                       "        it->second(event[\"arg\"]);\n"
-                       "        ++count;\n"
-                       "    }\n",
-    },
-    {
-        # Ludus change. A browser event that waited in the queue above while the instance was
-        # suspended is sent after its dispatch ended, when DOM Event.composedPath() returns an
-        # empty array. Qt 6.10.3 then reads className from undefined, and that JavaScript
-        # TypeError also unwinds Qt's event loop. Such an event is no longer a pointer-capture
-        # target, so it reports false, as Qt 6.11's comparison of composedPath()[0] with the
-        # window element does (qtbase 01d48cd89c).
-        # https://dom.spec.whatwg.org/#dom-event-composedpath
-        "path": "src/plugins/platforms/wasm/qwasmevent.cpp",
-        "original": "    emscripten::val path = webEvent.call<emscripten::val>(\"composedPath\");\n"
-                    "    QString topElementClassName = QString::fromEcmaString(path[0][\"className\"]);\n",
-        "replacement": "    emscripten::val path = webEvent.call<emscripten::val>(\"composedPath\");\n"
-                       "    // Ludus: an event sent after its dispatch ended has an empty path.\n"
-                       "    if (path[\"length\"].as<int>() == 0)\n"
-                       "        return false;\n"
-                       "    QString topElementClassName = QString::fromEcmaString(path[0][\"className\"]);\n",
-    },
-)
+# Qt 6.11.3 includes both Wasm event fixes. Keep the patch and notice path for rollback.
+QT_SOURCE_CHANGES = ()
 
 
 def run(argv, *, env=None, cwd=ROOT):
@@ -174,7 +120,7 @@ def qt_build(cmake, ninja, source, build, prefix, host, env):
     # builds permit the engine's pinned SDK, while binary Qt requires its SDK ABI.
     # Static, exception-free, single-threaded Qt plus Asyncify supports the current
     # workspace's modal dialogs without requiring cross-origin isolation headers.
-    # https://doc.qt.io/qt-6.10/wasm.html
+    # https://doc.qt.io/qt-6.11/wasm.html
     argv = [cmake, "-S", source, "-B", build, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}",
             f"-DCMAKE_TOOLCHAIN_FILE={ROOT / 'out/host-tools/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake'}",
             f"-DQT_HOST_PATH={host}", f"-DCMAKE_INSTALL_PREFIX={prefix}", "-DCMAKE_BUILD_TYPE=MinSizeRel",
@@ -185,6 +131,11 @@ def qt_build(cmake, ninja, source, build, prefix, host, env):
     run(argv, env=env)
     run([cmake, "--build", build, "--parallel", os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "2")], env=env)
     run([cmake, "--install", build], env=env)
+
+
+def qt_source_notice(qt_lock: dict) -> str:
+    changes = f"licenses/{QT_SOURCE_CHANGES_NOTICE}" if QT_SOURCE_CHANGES else "none"
+    return f"Qt source base: {qt_lock['qtbase_archive']}\nLudus changes to that Qt source: {changes}"
 
 
 def validate_package(site: Path):
@@ -204,7 +155,16 @@ def validate_package(site: Path):
         raise ValueError("Editor JavaScript does not name the staged wasm module.")
     if manifest.get("single_threaded") is not True:
         raise ValueError("Pages editor must not require shared memory.")
-    for name in ("Ludus.txt", "Qt-LGPL-3.0.txt", QT_SOURCE_CHANGES_NOTICE, "Emscripten.txt", "miniaudio.txt", "yyjson.txt", "tree-sitter.txt", *TREE_SITTER_GRAMMAR_NOTICES, "Luau.txt", "Luau-lua.txt", "emdawnwebgpu.txt", "webgpu-native.txt"):
+    qt_lock = json.loads((ROOT / "config/editor_web_toolchain.json").read_text())
+    if manifest.get("qt") != qt_lock or qt_source_notice(qt_lock) not in (site / "NOTICE.txt").read_text():
+        raise ValueError("Editor Qt source differs from the pin. Rerun scripts/build-web-editor --bootstrap.")
+    diff = site / "licenses" / QT_SOURCE_CHANGES_NOTICE
+    if QT_SOURCE_CHANGES:
+        if not diff.is_file() or not diff.stat().st_size:
+            raise ValueError("Missing editor license: " + QT_SOURCE_CHANGES_NOTICE)
+    elif diff.exists():
+        raise ValueError("Unexpected Qt source diff. Rerun scripts/build-web-editor to refresh the notices.")
+    for name in ("Ludus.txt", "Qt-LGPL-3.0.txt", "Emscripten.txt", "miniaudio.txt", "yyjson.txt", "tree-sitter.txt", *TREE_SITTER_GRAMMAR_NOTICES, "Luau.txt", "Luau-lua.txt", "emdawnwebgpu.txt", "webgpu-native.txt"):
         if not (site / "licenses" / name).is_file():
             raise ValueError("Missing editor license: " + name)
     print("Editor package: verified assets, hashes, single-threaded wasm memory and notices.")
@@ -235,7 +195,11 @@ def package(build: Path, source: Path, sdk: Path, qt_lock: dict, web_lock: dict)
     shutil.copyfile(source / "LICENSES/LGPL-3.0-only.txt", licenses / "Qt-LGPL-3.0.txt")
     for path in (source / "LICENSES").glob("*.txt"):
         shutil.copyfile(path, licenses / ("Qt-" + path.name))
-    (licenses / QT_SOURCE_CHANGES_NOTICE).write_text(describe_qt_source_changes(source), encoding="utf-8")
+    diff = licenses / QT_SOURCE_CHANGES_NOTICE
+    if QT_SOURCE_CHANGES:
+        diff.write_text(describe_qt_source_changes(source), encoding="utf-8")
+    else:
+        diff.unlink(missing_ok=True)
     third_party = source / "src/3rdparty"
     notices = set()
     for path in third_party.rglob("*"):
@@ -276,8 +240,7 @@ def package(build: Path, source: Path, sdk: Path, qt_lock: dict, web_lock: dict)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     notice = f"""Ludus Editor browser preview
 Ludus sources and rebuild instructions: https://github.com/The-Ludus-Project/Ludus/tree/{commit}
-Qt source base: {qt_lock['qtbase_archive']}
-Ludus changes to that Qt source: licenses/{QT_SOURCE_CHANGES_NOTICE}
+{qt_source_notice(qt_lock)}
 Qt is statically linked under LGPL-3.0; license texts and third-party notices
 are included in licenses/. Rebuild scripts compile Qt from source; users may
 modify or replace Qt and rebuild this open-source application.
@@ -313,12 +276,40 @@ def test_host_folder(sdk: Path, web_lock: dict) -> None:
     run([node, ROOT / HOST_FOLDER_TEST, harness], env=env)
 
 
+def prepare_qt_host(tools: Path, qt_lock: dict, existing: Path | None, bootstrap: bool) -> Path:
+    if existing:
+        return existing.resolve()
+    is_mac = platform.system() == "Darwin"
+    host = tools / "host" / qt_lock["qt"] / ("macos" if is_mac else "gcc_64")
+    if bootstrap and not (host / "lib/cmake/Qt6/Qt6Config.cmake").is_file():
+        installer = tools / "installer"
+        managed_venv.ensure(installer)
+        run([installer / "bin/python", "-m", "pip", "install", f"aqtinstall=={qt_lock['aqtinstall']}"])
+        os_name, arch = ("mac", "clang_64") if is_mac else ("linux", "linux_gcc_64")
+        archives = ["qtbase"] + (["icu"] if os_name == "linux" else [])
+        run([installer / "bin/python", "-m", "aqt", "install-qt", os_name, "desktop", qt_lock["qt"], arch,
+             "--archives", *archives, "-O", tools / "host"], cwd=tools)
+    return host
+
+
+def check_qt_host(host: Path, version: str) -> None:
+    for name in ("moc", "rcc", "uic"):
+        tool = host / "libexec" / name
+        if not tool.is_file():
+            raise ValueError(f"Missing {tool}. Run --bootstrap --test-qt-host or supply Qt {version} with --qt-host.")
+        result = subprocess.check_output([tool, "-v"], text=True, stderr=subprocess.STDOUT).strip()
+        if result != f"{name} {version}":
+            raise ValueError(f"{tool} reported {result!r}. Supply Qt {version} with --qt-host.")
+        print(result)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bootstrap", action="store_true", help="download pinned SDK, Qt source and Qt host tools")
     parser.add_argument("--rebuild-qt", action="store_true", help="rebuild Qt after local source modifications")
     parser.add_argument("--qt-host", type=Path, help="existing Qt host tools of the pinned Qt version")
     parser.add_argument("--check-package", action="store_true", help="verify an existing staged package without building")
+    parser.add_argument("--test-qt-host", action="store_true", help="check the pinned Qt host tools without building Wasm")
     parser.add_argument("--test-host-folder", action="store_true",
                         help="build and run the host-folder file-system checks (needs the pinned SDK)")
     args = parser.parse_args()
@@ -338,15 +329,18 @@ def main() -> int:
     web_lock = json.loads((ROOT / "config/web_toolchain.json").read_text())
     tools = ROOT / "out/editor-tools"
     tools.mkdir(parents=True, exist_ok=True)
+    host = prepare_qt_host(tools, qt_lock, args.qt_host, args.bootstrap)
+    if args.test_qt_host:
+        check_qt_host(host, qt_lock["qt"])
+        return 0
     native = json.loads((ROOT / "config/tool_versions.json").read_text())["managed"]
     host_tools = ROOT / "out/host-tools/venv"
     if args.bootstrap and (managed_venv.ensure(host_tools) or not (host_tools / "bin/cmake").is_file()):
         run([host_tools / "bin/python", "-m", "pip", "install", f"cmake=={native['cmake']}", f"ninja=={native['ninja']}"])
     cmake, ninja = host_tools / "bin/cmake", host_tools / "bin/ninja"
     sdk = ROOT / "out/host-tools/emsdk"
-    source = tools / "src/qtbase"
-    host = args.qt_host.resolve() if args.qt_host else tools / "host" / qt_lock["qt"] / ("macos" if platform.system() == "Darwin" else "gcc_64")
-    prefix, build = tools / "qt-wasm-static", tools / "qt-static-build"
+    source = tools / "src" / qt_lock["qt"] / "qtbase"
+    prefix, build = tools / "qt-wasm-static" / qt_lock["qt"], tools / "qt-static-build" / qt_lock["qt"]
     if args.bootstrap:
         prepare_sdk(web_lock, tools)
         if not (source / "CMakeLists.txt").is_file():
@@ -354,16 +348,8 @@ def main() -> int:
             download(qt_lock["qtbase_archive"], archive, qt_lock["qtbase_sha256"])
             extracted = tools / "qt-source"
             extract(archive, extracted)
-            source.parent.mkdir(exist_ok=True)
+            source.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(extracted / ("qtbase-everywhere-src-" + qt_lock["qt"])), source)
-        if not host.is_dir():
-            installer = tools / "installer"
-            managed_venv.ensure(installer)
-            run([installer / "bin/python", "-m", "pip", "install", f"aqtinstall=={qt_lock['aqtinstall']}"])
-            os_name, arch = ("mac", "clang_64") if platform.system() == "Darwin" else ("linux", "linux_gcc_64")
-            archives = ["qtbase"] + (["icu"] if os_name == "linux" else [])
-            run([installer / "bin/python", "-m", "aqt", "install-qt", os_name, "desktop", qt_lock["qt"], arch,
-                 "--archives", *archives, "-O", tools / "host"], cwd=tools)
     for path in (cmake, ninja, source / "CMakeLists.txt", host / "lib/cmake/Qt6/Qt6Config.cmake"):
         if not path.is_file():
             raise ValueError("Missing editor prerequisite; run scripts/build-web-editor --bootstrap: " + str(path))

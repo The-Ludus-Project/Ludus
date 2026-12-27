@@ -45,7 +45,7 @@ function pointer(type, classes, extra = {}) {
   };
 }
 
-// The elements Qt 6.10 puts between a clicked widget and its screen's shadow root.
+// The elements Qt 6.11 puts between a clicked widget and its screen's shadow root.
 const QT_WINDOW = ['qt-window-canvas', 'qt-window', 'qt-decorated-window'];
 
 function send({listeners}, event) {
