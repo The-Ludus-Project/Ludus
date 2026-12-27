@@ -962,7 +962,14 @@ class WorkflowContractTests(unittest.TestCase):
         job = workflow.split("\n  prune-caches:\n", 1)[1].split("\n\n  ", 1)[0]
         dependencies = re.search(r"needs: \[([^\]]+)\]", job)
         self.assertCountEqual(dependencies.group(1).split(", "), ["snapshot", "recovery", *batch_ci.VALIDATION_JOBS])
-        self.assertIn("    if: always() && needs.snapshot.outputs.should_run == 'true'\n", job)
+        # A cancelled batch prunes nothing: waiting for a runner would hold the promotion slot.
+        # The next batch's watcher prunes in its place, on the runner it already has.
+        self.assertIn("    if: ${{ !cancelled() && needs.snapshot.outputs.should_run == 'true' }}\n", job)
+        watch = split_jobs(workflow)["watch"]
+        prune = watch.split("      - name: Prune caches that a cancelled batch left\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("        continue-on-error: true\n", prune)
+        self.assertIn("run: python3 scripts/python/batch_ci.py prune-caches", prune)
+        self.assertLess(watch.index("prune-caches"), watch.index("batch_ci.py watch"))
         self.assertIn("    permissions:\n      contents: read\n      actions: write\n", job)
         self.assertNotIn("batch_sha", job)
         self.assertNotIn("environment:", job)
@@ -973,6 +980,46 @@ class WorkflowContractTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertNotIn("prune-caches", section)
                 self.assertNotIn("actions: write", section)
+
+    def test_a_cancelled_batch_queues_no_job_except_its_follow_ups(self):
+        # On 2026-12-27 the gate, pruning and follow-ups of batch 52074660303 each waited for a
+        # runner in turn and held the promotion slot for 45 minutes after the batch was stopped.
+        jobs = split_jobs((self.ROOT / ".github/workflows/batch-ci.yml").read_text())
+        for name, job in jobs.items():
+            condition = re.search(r"(?m)^    if: (.*(?:\n      .*)*)", job)
+            if name != "follow-ups" and condition is not None and "always()" in condition.group(1):
+                with self.subTest(job=name):
+                    self.assertIn("!cancelled()", condition.group(1))
+        called = {re.search(r"uses: \./\.github/workflows/(\S+)", jobs[name]).group(1) for name in batch_ci.SUITE_JOBS}
+        for workflow in sorted(called):
+            for name, job in split_jobs((self.ROOT / ".github/workflows" / workflow).read_text()).items():
+                condition = re.search(r"(?m)^    if: (.*)$", job.split("\n    steps:", 1)[0])
+                if condition is not None and "always()" in condition.group(1):
+                    with self.subTest(workflow=workflow, job=name):
+                        self.assertIn("(!inputs.batch_sha || !cancelled())", condition.group(1))
+
+    def test_only_a_promoted_commit_is_recorded_as_validated(self):
+        client = mock.Mock(repository="example/engine")
+        client.head.return_value = CANDIDATE
+        batch_ci.record_validation(client, CANDIDATE, 42)
+        path, method, data = client.request.call_args.args
+        self.assertEqual((path, method), (f"statuses/{CANDIDATE}", "POST"))
+        self.assertEqual((data["state"], data["context"]), ("success", batch_ci.VALIDATION_STATUS))
+        self.assertEqual(data["target_url"], "https://github.com/example/engine/actions/runs/42")
+        client.request.reset_mock()
+        for candidate in (BASE, "main", ""):
+            with self.subTest(candidate=candidate), self.assertRaises(batch_ci.BatchError):
+                batch_ci.record_validation(client, candidate, 42)
+        client.request.assert_not_called()
+
+    def test_promotion_records_the_validated_commit_without_depending_on_it(self):
+        promote = split_jobs((self.ROOT / ".github/workflows/batch-ci.yml").read_text())["promote"]
+        self.assertEqual(read_permissions(promote, "    "), {"contents": "read", "statuses": "write"})
+        record = promote.split("      - name: Record the validated commit for the nightly run\n", 1)[1]
+        self.assertIn("        continue-on-error: true\n", record)
+        self.assertIn("GH_TOKEN: ${{ github.token }}\n", record)
+        self.assertIn('batch_ci.py record-validation --candidate "$BATCH_CANDIDATE_SHA"', record)
+        self.assertLess(promote.index("batch_ci.py promote "), promote.index("batch_ci.py record-validation "))
 
     def test_promotion_requests_sdk_publication_without_holding_the_batch(self):
         workflow = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
