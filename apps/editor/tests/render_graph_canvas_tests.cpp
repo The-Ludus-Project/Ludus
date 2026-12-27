@@ -7,6 +7,7 @@
 #include "internal/code_navigation.h"
 #include "internal/code_references_window.h"
 #include "internal/error_list.h"
+#include "internal/render_graph_build_settings.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_canvas_feedback.h"
 #include "internal/render_graph_document.h"
@@ -2477,10 +2478,14 @@ is_header = source.endswith('.luslh')
 default_context = 'Color' if is_header else 'Geometry'
 context = option('--context', default_context)
 target = option('--target', 'missing')
+if target == 'glsl' and (option('--validator'), option('--spirv-cross')) != ('validator', 'translator'):
+    sys.exit('missing GLSL tool overrides')
+if target == 'dxil' and (not option('--project') or not option('--tooling-root') or option('--compiler') != 'compiler'):
+    sys.exit('missing project DXC selection or compiler override')
 if 'broken' in draft:
     print(json.dumps({'schema': 1, 'error': {'code': 'CompileFailed', 'message': 'bad shader'}}))
     sys.exit(1)
-if 'slow' in draft:
+if 'slow' in draft and target == 'metal':
     time.sleep(2)
 text = '\n'.join(['// ' + context + ' ' + target, 'source 1', 'source 2', 'color 1', 'wrapper', 'source 1 again'])
 include = 'main_shaders/shared.luslh' if source.endswith('.lusl') else 'main_shaders/color.slang'
@@ -2505,7 +2510,13 @@ print(json.dumps(payload))
     workspace.SetCodeEditorArea(codeArea);
     workspace.SetProject(project.path(), 1);
     REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
-    workspace.SetBuildTools(QStringLiteral("helper"), QStringLiteral("compiler"));
+    RenderGraphBuildSettings settings;
+    settings.ShouldOverrideTools = true;
+    settings.Tools.Helper = QStringLiteral("helper");
+    settings.Tools.Compiler = QStringLiteral("compiler");
+    settings.Tools.Validator = QStringLiteral("validator");
+    settings.Tools.SpirvCross = QStringLiteral("translator");
+    workspace.SetBuildSettings(settings);
     // Without the tool window there is nowhere to show target code.
     CHECK(workspace.ShowShaderTargetCode(geometryFile) == false);
 
@@ -2628,11 +2639,11 @@ print(json.dumps(payload))
 
     // The Target list compiles the same context to another target; until that result arrives,
     // the Metal code is not current for the chosen target, so it links nothing.
-    CHECK(window.SelectTarget(QStringLiteral("glsl")) == false);
+    CHECK(window.SelectTarget(QStringLiteral("unknown")) == false);
     CHECK(window.GetTarget() == QStringLiteral("metal"));
     QComboBox* targets = window.findChild<QComboBox*>(QStringLiteral("shaderTargetChoice"));
     REQUIRE(targets != nullptr);
-    REQUIRE(targets->count() == 3);
+    REQUIRE(targets->count() == 5);
     CHECK(targets->itemText(2) == QStringLiteral("SPIR-V assembly"));
     REQUIRE(window.SelectTarget(QStringLiteral("wgsl")) == true);
     CHECK(window.GetTarget() == QStringLiteral("wgsl"));
@@ -2644,6 +2655,23 @@ print(json.dumps(payload))
     CHECK(window.GetSummary().contains(QStringLiteral("WGSL")) == true);
     moveCaret(source, 0);
     CHECK(window.GetLinkedLines() == QList<int32>{1, 5});
+
+    for (const QString& target : {QStringLiteral("glsl"), QStringLiteral("dxil")})
+    {
+        const int32 index = targets->findData(target);
+        REQUIRE(index >= 0);
+        targets->setCurrentIndex(index);
+        REQUIRE(waitForCompile() == true);
+        REQUIRE(assistance->IsTargetCodeCurrent() == true);
+        CHECK(generated.toPlainText().startsWith(QStringLiteral("// Other ") + target) == true);
+        CHECK(window.GetSummary().contains(targets->currentText()) == true);
+        moveCaret(source, 1);
+        CHECK(window.GetLinkedLines() == QList<int32>{2});
+        moveCaret(generated, 5);
+        CHECK(source.textCursor().blockNumber() == 0);
+        REQUIRE(window.ActivateGeneratedLine(2) == true);
+        CHECK(source.textCursor().blockNumber() == 1);
+    }
 
     // A LUSL source offers Target Code too, and its lines link back to the LUSL source.
     REQUIRE(workspace.OpenGraphSource(luslFile) == true);

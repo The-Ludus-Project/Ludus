@@ -26,6 +26,8 @@ constexpr foundation::StaticArray<TargetChoice, RENDER_GRAPH_TARGET_COUNT> TARGE
     {QLatin1StringView("metal"), QLatin1StringView("Metal")},
     {QLatin1StringView("wgsl"), QLatin1StringView("WGSL")},
     {QLatin1StringView("spirv"), QLatin1StringView("SPIR-V assembly")},
+    {QLatin1StringView("glsl"), QLatin1StringView("GLSL ES")},
+    {QLatin1StringView("dxil"), QLatin1StringView("DXIL assembly")},
 }};
 } // namespace
 
