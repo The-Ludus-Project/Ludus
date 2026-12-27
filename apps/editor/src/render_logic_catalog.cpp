@@ -48,7 +48,9 @@ const QString CUSTOM = QStringLiteral("Custom");
                       : QStringLiteral("error(\"%1 is no longer an output\", ").arg(name);
         end = match.capturedEnd();
     }
-    return result + QStringView(text).sliced(end);
+    // Qt 6.4 appends a view but has no operator+ for one.
+    result += QStringView(text).sliced(end);
+    return result;
 }
 
 /// Code before the write of a reduction, which leaves its result in `total`.
