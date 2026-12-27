@@ -33,6 +33,7 @@ target_sources(
         BASE_DIRS
             include
         FILES
+            include/ludus/foundation/geometry/strand.hpp
             include/ludus/foundation/geometry/status.hpp
             include/ludus/foundation/geometry/path.hpp
             include/ludus/foundation/geometry/distance.hpp

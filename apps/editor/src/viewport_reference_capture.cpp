@@ -5,6 +5,7 @@
 #include "internal/preview_shader_set.h"
 #include "internal/preview_shading.h"
 #include "internal/render_scene.h"
+#include "internal/world_static_groom.h"
 
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -27,6 +28,7 @@
 #if defined(LUDUS_EDITOR_REFERENCE_COMPUTE)
 #    include "renderer_reference.h"
 #    include "renderer_reference_reduce.h"
+#    include "renderer_reference_strand.h"
 #endif
 #if defined(LUDUS_EDITOR_REFERENCE_NATIVE_QUERIES)
 #    include "ray_query.h"
@@ -370,7 +372,6 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
                                      const ViewportReferenceSettings& settings,
                                      QString& outError)
 {
-    Release();
     mError.clear();
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
     if (extent.width() <= 0 || extent.height() <= 0 || settings.LongSide < MINIMUM_REFERENCE_LONG_SIDE ||
@@ -382,7 +383,19 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
         outError = QStringLiteral("Reference capture settings are outside their admitted ranges.");
         return false;
     }
-    if (scene.Lit == false || scene.Definition == nullptr)
+    const bool hasGroom = scene.GroomOrNull != nullptr;
+    if (hasGroom == true &&
+        (scene.Objects.isEmpty() == false || scene.Voxels.isEmpty() == false || scene.AuthoredLights.Count != 0 ||
+         scene.Luminaires.Count != 0 || scene.Medium.IsPresent() == true || scene.Atmosphere.IsEnabled == true ||
+         scene.Definition != nullptr || view.InfiniteFar == true ||
+         settings.Traversal == renderer::ReferenceTraversal::NativeQueries))
+    {
+        outError = QStringLiteral("Static groom capture needs a groom-only World with its backlight. Select the "
+                                  "Static groom camera and CPU oracle or GPU compute. Remove other geometry, "
+                                  "lights, media and Atmosphere from the capture World.");
+        return false;
+    }
+    if (hasGroom == false && (scene.Lit == false || scene.Definition == nullptr))
     {
         outError = QStringLiteral("Reference capture needs a lit scene: add a light or an emissive surface.");
         return false;
@@ -433,6 +446,14 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
     {
         return false;
     }
+#    if defined(LUDUS_EDITOR_REFERENCE_COMPUTE)
+    if (hasGroom == true && settings.Traversal == renderer::ReferenceTraversal::GpuCompute)
+    {
+        setup.Options.HasStrandTrace = true;
+        setup.TraceShader = ludus::shaders::renderer_reference_strand::Compute();
+    }
+#    endif
+    Release();
     renderer::ReferenceCaptureDescription description;
     description.WorldToClip = view.WorldToClip;
     description.CameraPosition = view.CameraPosition;
@@ -443,7 +464,8 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
     description.Height = static_cast<uint32>(extent.height());
     description.TargetSamples = settings.Samples;
     description.MaxDepth = settings.MaxDepth;
-    description.RouletteDepth = math::Min(REFERENCE_ROULETTE_DEPTH, settings.MaxDepth);
+    description.RouletteDepth =
+        hasGroom == true ? settings.MaxDepth : math::Min(REFERENCE_ROULETTE_DEPTH, settings.MaxDepth);
     description.Seed = settings.Seed;
     description.CenterRays = settings.ShouldCenterRays;
     if (settings.Traversal != renderer::ReferenceTraversal::NativeQueries)
@@ -550,6 +572,17 @@ bool ViewportReferenceCapture::beginCapture() noexcept
         mDescription.EnvironmentTextureOrNull = &mAtmosphereEnvironment;
         mDescription.Environment = {};
     }
+    else if (generation.Source.GroomOrNull != nullptr)
+    {
+        const PreviewGroom& groom = *generation.Source.GroomOrNull;
+        mStrands.Spans = {groom.Spans.GetData(), groom.Spans.GetSize()};
+        mStrands.Absorption = groom.Settings.Absorption;
+        mStrands.BacklightDirectionWorld = {0, 0, -1};
+        mStrands.ShouldGroupByStrand = true;
+        mStrands.GeometryByteBudget -= groom.Spans.GetCapacity() * sizeof(renderer::ReferenceStrandSpan);
+        mDescription.Environment = groom.Settings.Backlight;
+        mDescription.StrandsOrNull = &mStrands;
+    }
     else if (generation.HasEnvironment == true)
     {
         mDescription.EnvironmentTextureOrNull = &generation.Environment;
@@ -635,6 +668,8 @@ ViewportReferencePhase ViewportReferenceCapture::Service(uint64 budgetNanosecond
     }
     if (mPhase == ViewportReferencePhase::Failed && mHasCapture == false)
     {
+        mDescription.StrandsOrNull = nullptr;
+        mStrands = {};
         mGeneration.Reset();
     }
 #else
@@ -651,6 +686,8 @@ void ViewportReferenceCapture::Release() noexcept
         static_cast<void>(mGeneration->Renderer.Release(mCapture));
     }
     mDescription.ProbeRays = {};
+    mDescription.StrandsOrNull = nullptr;
+    mStrands = {};
     mProbeRays = {};
     mHasCapture = false;
     mGeneration.Reset();
