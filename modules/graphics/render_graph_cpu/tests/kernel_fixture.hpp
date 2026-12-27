@@ -34,6 +34,14 @@ inline uint32 TakeTestFailures()
     return failures;
 }
 
+/// Workgroups of a dispatch or invocations of a group, along each axis.
+struct GroupExtent final
+{
+    uint32 X = 1;
+    uint32 Y = 1;
+    uint32 Z = 1;
+};
+
 /// Serializes the layout of a hand-written kernel in the builder's format.
 class LayoutWriter final
 {
@@ -47,11 +55,11 @@ public:
         std::memset(Header.LayoutDigest, 0x5A, IDENTITY_BYTES);
     }
 
-    LayoutWriter& SetGroupSize(uint32 x, uint32 y, uint32 z)
+    LayoutWriter& SetGroupSize(const GroupExtent& size)
     {
-        Header.GroupSize[0] = x;
-        Header.GroupSize[1] = y;
-        Header.GroupSize[2] = z;
+        Header.GroupSize[0] = size.X;
+        Header.GroupSize[1] = size.Y;
+        Header.GroupSize[2] = size.Z;
         return *this;
     }
 
@@ -163,13 +171,13 @@ private:
 
 /// Build a pass whose dispatch record matches its kernel.
 [[nodiscard]] inline CpuPass
-MakePass(const CpuKernel& kernel, BorrowedView<const CpuPassBinding> bindings, uint32 x, uint32 y = 1, uint32 z = 1)
+MakePass(const CpuKernel& kernel, BorrowedView<const CpuPassBinding> bindings, const GroupExtent& groups)
 {
     CpuPass pass;
     pass.KernelOrNull = &kernel;
-    pass.Dispatch.Groups.End[0] = x;
-    pass.Dispatch.Groups.End[1] = y;
-    pass.Dispatch.Groups.End[2] = z;
+    pass.Dispatch.Groups.End[0] = groups.X;
+    pass.Dispatch.Groups.End[1] = groups.Y;
+    pass.Dispatch.Groups.End[2] = groups.Z;
     pass.Dispatch.BindingCount = static_cast<uint32>(bindings.GetSize());
     std::memcpy(pass.Dispatch.LayoutDigest, kernel.GetHeader().LayoutDigest, IDENTITY_BYTES);
     pass.Bindings = bindings;

@@ -26,30 +26,37 @@ constexpr const char* LIBRARY_NAME = "stage.dylib";
 constexpr const char* LIBRARY_NAME = "stage.so";
 #endif
 
+/// One output directory of build_kernels.py and its exported entry function.
+struct CompiledProgram final
+{
+    const char* Name;
+    const char* Entry = "rgEntry";
+};
+
 /// Loads one compiled kernel and unloads it after the last use.
 class LoadedKernel final
 {
 public:
     CpuKernel Kernel;
 
-    explicit LoadedKernel(const char* name, const char* entry = "rgEntry")
+    explicit LoadedKernel(const CompiledProgram& program)
     {
         const char* directoryOrNull = std::getenv("LUDUS_CPU_KERNEL_DIRECTORY");
         REQUIRE(directoryOrNull != nullptr);
         char path[1024] = {};
-        REQUIRE(std::snprintf(path, sizeof(path), "%s/%s/layout.bin", directoryOrNull, name) <
+        REQUIRE(std::snprintf(path, sizeof(path), "%s/%s/layout.bin", directoryOrNull, program.Name) <
                 static_cast<int>(sizeof(path)));
         std::FILE* fileOrNull = std::fopen(path, "rb");
         REQUIRE(fileOrNull != nullptr);
         uint8 layout[8192] = {};
         const usize layoutBytes = std::fread(layout, 1, sizeof(layout), fileOrNull);
         REQUIRE(std::fclose(fileOrNull) == 0);
-        REQUIRE(std::snprintf(path, sizeof(path), "%s/%s/%s", directoryOrNull, name, LIBRARY_NAME) <
+        REQUIRE(std::snprintf(path, sizeof(path), "%s/%s/%s", directoryOrNull, program.Name, LIBRARY_NAME) <
                 static_cast<int>(sizeof(path)));
         mLibraryOrNull = dlopen(path, RTLD_NOW | RTLD_LOCAL);
         REQUIRE(mLibraryOrNull != nullptr);
         CpuKernelEntryPoints entryPoints;
-        entryPoints.MainOrNull = reinterpret_cast<CpuKernelFunction>(dlsym(mLibraryOrNull, entry));
+        entryPoints.MainOrNull = reinterpret_cast<CpuKernelFunction>(dlsym(mLibraryOrNull, program.Entry));
         entryPoints.TakeAccessFailuresOrNull =
             reinterpret_cast<CpuKernelFailureFunction>(dlsym(mLibraryOrNull, CPU_KERNEL_FAILURE_SYMBOL));
         REQUIRE(Kernel.Prepare({layout, layoutBytes}, entryPoints) == CpuGraphStatus::Success);
@@ -74,9 +81,9 @@ public:
         outBindings[index] = binding;
     }
 
-    [[nodiscard]] CpuPass MakePass(const CpuPassBinding (&bindings)[MAX_CPU_BINDINGS], uint32 x, uint32 y = 1) const
+    [[nodiscard]] CpuPass MakePass(const CpuPassBinding (&bindings)[MAX_CPU_BINDINGS], const GroupExtent& groups) const
     {
-        return tests::MakePass(Kernel, {bindings, Kernel.GetParameters().GetSize()}, x, y);
+        return tests::MakePass(Kernel, {bindings, Kernel.GetParameters().GetSize()}, groups);
     }
 
 private:
@@ -132,7 +139,7 @@ TEST_CASE("A compiled kernel handles partial groups and ordered passes", "[rende
     constexpr uint32 WIDTH = 37;
     constexpr uint32 HEIGHT = 11;
     constexpr uint32 VALUE_COUNT = WIDTH * HEIGHT * 4;
-    const LoadedKernel shade("shade_rows");
+    const LoadedKernel shade({"shade_rows"});
     CHECK(shade.Kernel.GetHeader().GroupSize[0] == 4);
     CHECK(shade.Kernel.GetHeader().GroupSize[1] == 2);
     Array<float32> colors;
@@ -169,7 +176,7 @@ TEST_CASE("A compiled kernel handles partial groups and ordered passes", "[rende
             shade.Bind(bindings[frame],
                        "resultColors",
                        { .Resource = result, .ReadVersion = frame, .WriteVersion = frame + 1 });
-            passes[frame] = shade.MakePass(bindings[frame], 10, 6);
+            passes[frame] = shade.MakePass(bindings[frame], {10, 6});
         }
         const CpuResourceVersion exports[] = {{result, 2}};
         REQUIRE(harness.Run(passes, exports) == CpuGraphStatus::Success);
@@ -193,7 +200,7 @@ TEST_CASE("Compiled atomics on every storage form lose no update", "[render-grap
 {
     constexpr uint32 GROUP_COUNT = 3000;
     constexpr uint32 INVOCATION_COUNT = GROUP_COUNT * 8;
-    const LoadedKernel count("count_atomics");
+    const LoadedKernel count({"count_atomics"});
     uint32 expectedSums[4] = {};
     uint32 expectedXor = 0;
     for (uint32 index = 0; index < INVOCATION_COUNT; ++index)
@@ -213,7 +220,7 @@ TEST_CASE("Compiled atomics on every storage form lose no update", "[render-grap
         count.Bind(bindings, "rawCounters", { .Resource = counters, .WriteVersion = 1 });
         count.Bind(bindings, "extrema", { .Resource = extrema.Resource, .ReadVersion = 1, .WriteVersion = 2 });
         count.Bind(bindings, "tickets", { .Resource = tickets, .WriteVersion = 1 });
-        const CpuPass pass = count.MakePass(bindings, GROUP_COUNT);
+        const CpuPass pass = count.MakePass(bindings, {GROUP_COUNT});
         const CpuResourceVersion exports[] = {{counters, 1}, {extrema.Resource, 2}, {tickets, 1}};
         REQUIRE(harness.Run({&pass, 1}, exports) == CpuGraphStatus::Success);
         CHECK(AreEqual(ReadVersion<uint32>(harness.Store, exports[0], 4), MakeWords(expectedSums)) == true);
@@ -227,7 +234,7 @@ TEST_CASE("Compiled atomics on every storage form lose no update", "[render-grap
 
 TEST_CASE("A compiled kernel samples, loads depth and writes a storage texture", "[render-graph-cpu][compiled]")
 {
-    const LoadedKernel resample("resample_image");
+    const LoadedKernel resample({"resample_image"});
     const float32 color[] = {0, 0, 0, 1, 1, 0, 0, 1};
     const float32 depth[] = {0, 0.25F, 0.5F, 1};
     Array<uint8> reference;
@@ -256,7 +263,7 @@ TEST_CASE("A compiled kernel samples, loads depth and writes a storage texture",
         resample.Bind(bindings, "sourceDepth", Read(depthVersion));
         resample.Bind(bindings, "linearClamp", { .Sampler = { .Filter = CpuSamplerFilter::Linear } });
         resample.Bind(bindings, "resultImage", { .Resource = resultTexture, .WriteVersion = 1 });
-        const CpuPass pass = resample.MakePass(bindings, 2);
+        const CpuPass pass = resample.MakePass(bindings, {2});
         const CpuResourceVersion exports[] = {{resultTexture, 1}};
         REQUIRE(harness.Run({&pass, 1}, exports) == CpuGraphStatus::Success);
         const Array<uint8> output = ReadVersion<uint8>(harness.Store, exports[0], 16);
@@ -278,7 +285,7 @@ TEST_CASE("A compiled kernel samples, loads depth and writes a storage texture",
 TEST_CASE("Compiled bounds checks fail the plan instead of reading past a buffer", "[render-graph-cpu][compiled]")
 {
     const bool isRaw = GENERATE(false, true);
-    const LoadedKernel overrun(isRaw == true ? "overrun_raw_buffer" : "overrun_buffer");
+    const LoadedKernel overrun({isRaw == true ? "overrun_raw_buffer" : "overrun_buffer"});
     // Only element 9, in group 2, indexes outside: one past the structured buffer, or a misaligned raw offset.
     uint32 words[16] = {};
     words[9] = isRaw == true ? 2 : 16;
@@ -291,21 +298,21 @@ TEST_CASE("Compiled bounds checks fail the plan instead of reading past a buffer
         CpuPassBinding bindings[MAX_CPU_BINDINGS];
         overrun.Bind(bindings, "sourceWords", Read(source));
         overrun.Bind(bindings, "resultWords", { .Resource = result, .WriteVersion = 1 });
-        const CpuPass pass = overrun.MakePass(bindings, 4);
+        const CpuPass pass = overrun.MakePass(bindings, {4});
         const CpuResourceVersion exports[] = {{result, 1}};
         CHECK(harness.Run({&pass, 1}, exports) == CpuGraphStatus::AccessViolation);
         CHECK(harness.Report.AccessFailureCount == 1);
         CHECK(harness.Report.FailedGroups.Start[0] == 0);
         CHECK(harness.Store.GetLatestVersion(result) == 0);
         // Five groups also write past the result.
-        const CpuPass tooWide = overrun.MakePass(bindings, 5);
+        const CpuPass tooWide = overrun.MakePass(bindings, {5});
         CHECK(harness.Run({&tooWide, 1}, exports) == CpuGraphStatus::AccessViolation);
     }
 }
 
 TEST_CASE("A program from the complete CPU package builder runs", "[render-graph-cpu][compiled][package]")
 {
-    const LoadedKernel color("package_color", "EvaluateStage");
+    const LoadedKernel color({"package_color", "EvaluateStage"});
     struct Varying final
     {
         float32 PositionClip[4];
@@ -321,20 +328,20 @@ TEST_CASE("A program from the complete CPU package builder runs", "[render-graph
     }
     const CpuResourceVersion input = WriteBuffer(harness.Store, varyings);
     const CpuResourceVersion constants = WriteBuffer(harness.Store, material);
-    const CpuResource result = MakeBuffer(harness.Store, 50 * 16);
+    const CpuResource result = MakeBuffer(harness.Store, usize{50} * 16);
     CpuPassBinding bindings[MAX_CPU_BINDINGS];
     color.Bind(bindings, "material", Read(constants));
     color.Bind(bindings, "inputValues", Read(input));
     color.Bind(bindings, "outputValues", { .Resource = result, .WriteVersion = 1 });
-    const CpuPass pass = color.MakePass(bindings, 50);
+    const CpuPass pass = color.MakePass(bindings, {50});
     const CpuResourceVersion exports[] = {{result, 1}};
     REQUIRE(harness.Run({&pass, 1}, exports) == CpuGraphStatus::Success);
     const Array<float32> output = ReadVersion<float32>(harness.Store, exports[0], 200);
     uint32 mismatchCount = 0;
     for (uint32 index = 0; index < 50; ++index)
     {
-        const bool isExpected = output[index * 4] == 0.5F && output[index * 4 + 1] == 1.0F &&
-                                output[index * 4 + 2] == 2.0F && output[index * 4 + 3] == 1.0F;
+        const bool isExpected = output[usize{index} * 4] == 0.5F && output[usize{index} * 4 + 1] == 1.0F &&
+                                output[usize{index} * 4 + 2] == 2.0F && output[usize{index} * 4 + 3] == 1.0F;
         mismatchCount += isExpected == true ? 0 : 1;
     }
     CHECK(mismatchCount == 0);

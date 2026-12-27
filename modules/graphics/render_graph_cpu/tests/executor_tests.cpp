@@ -75,7 +75,7 @@ void RunScale(void* range, void* /*entryParametersOrNull*/, void* globals)
 [[nodiscard]] LayoutWriter MakeScaleWriter()
 {
     LayoutWriter writer;
-    writer.SetGroupSize(SCALE_GROUP[0], SCALE_GROUP[1], SCALE_GROUP[2])
+    writer.SetGroupSize({SCALE_GROUP[0], SCALE_GROUP[1], SCALE_GROUP[2]})
         .AddBuffer("constants", CpuParameterKind::ConstantBuffer, CpuResourceAccess::Constant, sizeof(GridConstants))
         .AddBuffer("source", CpuParameterKind::StructuredBuffer, CpuResourceAccess::Read, sizeof(uint32))
         .AddBuffer("destination", CpuParameterKind::StructuredBuffer, CpuResourceAccess::ReadWrite, sizeof(uint32));
@@ -100,10 +100,10 @@ void RunCount(void* range, void* /*entryParametersOrNull*/, void* globals)
 [[nodiscard]] CpuKernel MakeCountKernel()
 {
     LayoutWriter writer;
-    writer.SetGroupSize(8, 1, 1).AddBuffer("counters",
-                                           CpuParameterKind::ByteAddressBuffer,
-                                           CpuResourceAccess::ReadWrite,
-                                           1);
+    writer.SetGroupSize({8, 1, 1}).AddBuffer("counters",
+                                             CpuParameterKind::ByteAddressBuffer,
+                                             CpuResourceAccess::ReadWrite,
+                                             1);
     return writer.MakeKernel(RunCount);
 }
 
@@ -162,7 +162,7 @@ struct GridFixture
 
     [[nodiscard]] CpuPass MakeScalePass(BorrowedView<const CpuPassBinding> bindings) const
     {
-        return MakePass(Scale, bindings, GROUPS[0], GROUPS[1], GROUPS[2]);
+        return MakePass(Scale, bindings, {GROUPS[0], GROUPS[1], GROUPS[2]});
     }
 };
 
@@ -211,8 +211,8 @@ TEST_CASE("Partial groups and ordered passes match for every worker count", "[re
                                          { .Passes = passes, .Exports = exports, .JobSystemOrNull = jobSystemOrNull },
                                          fixture.Report) == CpuGraphStatus::Success);
         CHECK(fixture.Report.CompletedPassCount == 3);
-        CHECK(fixture.Report.CompletedGroupCount == 3 * 36);
-        CHECK(fixture.Report.RangeCount == 3 * 18);
+        CHECK(fixture.Report.CompletedGroupCount == uint64{3} * 36);
+        CHECK(fixture.Report.RangeCount == uint64{3} * 18);
         CHECK(fixture.Report.MaxJobCount == workerCount + 1);
         const Array<uint32> doubled = ReadVersion<uint32>(fixture.Store, exports[0], GridFixture::ELEMENT_COUNT);
         const Array<uint32> output = ReadVersion<uint32>(fixture.Store, exports[1], GridFixture::ELEMENT_COUNT);
@@ -270,7 +270,7 @@ TEST_CASE("Atomic updates from racing groups lose nothing", "[render-graph-cpu][
     for (uint32 frame = 1; frame <= 16; ++frame)
     {
         const CpuPassBinding bindings[] = {Update(counters, 0, frame)};
-        const CpuPass pass = MakePass(kernel, bindings, GROUP_COUNT);
+        const CpuPass pass = MakePass(kernel, bindings, {GROUP_COUNT});
         const CpuResourceVersion exports[] = {{counters, frame}};
         CpuExecutionReport report;
         REQUIRE(executor.Execute(store,
@@ -541,7 +541,7 @@ TEST_CASE("Two writes of one resource in a pass are rejected", "[render-graph-cp
     const CpuKernel kernel = writer.MakeKernel(RunCount);
     GridFixture fixture;
     const CpuPassBinding bindings[] = {Update(fixture.Destination, 0, 1), Update(fixture.Destination, 0, 2)};
-    const CpuPass pass = MakePass(kernel, bindings, 1);
+    const CpuPass pass = MakePass(kernel, bindings, {1});
     CHECK(fixture.Executor.Execute(fixture.Store, { .Passes = {&pass, 1} }, fixture.Report) ==
           CpuGraphStatus::InvalidBinding);
     CHECK(fixture.Report.FailedPass == 0);
@@ -723,6 +723,8 @@ struct FreeObserver final
     {
         return ludus::foundation::GetSystemAllocationDomain().TryAllocate(byteCount, alignment);
     }
+    // AllocationDomain fixes this callback signature.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     static void Free(void* context, void* allocation, usize byteCount, usize alignment) noexcept
     {
         FreeObserver& self = *static_cast<FreeObserver*>(context);
@@ -764,7 +766,7 @@ TEST_CASE("Storage outlives the last completed use on every worker", "[render-gr
             .Resource = resources[(index + 1) % 2],
             .WriteVersion = index % 2 == 0 ? sourceVersion : sourceVersion + 1,
         };
-        passes[index] = MakePass(kernel, bindings[index], ELEMENT_COUNT);
+        passes[index] = MakePass(kernel, bindings[index], {ELEMENT_COUNT});
     }
     const CpuResourceVersion exports[] = {{resources[0], PASS_COUNT / 2 + 1}};
     CpuExecutionReport report;
@@ -773,7 +775,7 @@ TEST_CASE("Storage outlives the last completed use on every worker", "[render-gr
     CHECK(observer.EarlyFreeCount == 0);
     // Every intermediate version was freed, and at most the caller's version, one source and one output were live.
     CHECK(observer.FreeCount == PASS_COUNT - 1);
-    CHECK(store.GetSnapshot().PeakLiveBytes == 3 * ELEMENT_COUNT * sizeof(uint32));
+    CHECK(store.GetSnapshot().PeakLiveBytes == usize{3} * ELEMENT_COUNT * sizeof(uint32));
     const Array<uint32> output = ReadVersion<uint32>(store, exports[0], ELEMENT_COUNT);
     CHECK(output[ELEMENT_COUNT - 1] == values[ELEMENT_COUNT - 1] + PASS_COUNT);
 }
@@ -856,7 +858,7 @@ TEST_CASE("Version capacity is checked before the first kernel", "[render-graph-
     CpuPass passes[3];
     for (uint32 index = 0; index < 3; ++index)
     {
-        passes[index] = MakePass(kernel, {bindings + index, 1}, 1);
+        passes[index] = MakePass(kernel, {bindings + index, 1}, {1});
     }
     CpuExecutionReport report;
     CHECK(executor.Execute(store, { .Passes = passes }, report) == CpuGraphStatus::BudgetExceeded);

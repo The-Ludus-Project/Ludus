@@ -42,6 +42,8 @@ struct LimitedDomain final
         return ludus::foundation::GetSystemAllocationDomain().TryAllocate(byteCount, alignment);
     }
 
+    // AllocationDomain fixes this callback signature.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     static void Free(void* context, void* allocation, usize byteCount, usize alignment) noexcept
     {
         --static_cast<LimitedDomain*>(context)->LiveCount;
@@ -145,7 +147,7 @@ TEST_CASE("Resource handles and descriptions are validated", "[render-graph-cpu]
                     .LevelCount = 3,
                 },
                 byteExtent) == CpuGraphStatus::Success);
-    CHECK(byteExtent == (10 + 2 + 1) * 8);
+    CHECK(byteExtent == usize{10 + 2 + 1} * 8);
     REQUIRE(store.CreateTexture({ .Width = 4, .Height = 2, .LevelCount = 3 }, texture) == CpuGraphStatus::Success);
     CHECK(store.CreateBuffer(16, resource) == CpuGraphStatus::BudgetExceeded);
 }

@@ -29,7 +29,7 @@ void RunNothing(void* /*range*/, void* /*entryParametersOrNull*/, void* /*global
 TEST_CASE("A kernel layout decodes with named parameters", "[render-graph-cpu][kernel]")
 {
     LayoutWriter writer = MakeWriter();
-    writer.SetGroupSize(8, 4, 2);
+    writer.SetGroupSize({8, 4, 2});
     const CpuKernel kernel = writer.MakeKernel(RunNothing);
     CHECK(kernel.IsPrepared() == true);
     CHECK(kernel.GetHeader().GroupSize[1] == 4);

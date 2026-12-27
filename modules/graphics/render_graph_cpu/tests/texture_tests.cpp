@@ -30,7 +30,7 @@ struct Probe final
     uint32 Operation;
 };
 
-enum ProbeOperation : uint32
+enum ProbeOperation : uint8
 {
     PROBE_SAMPLE_LEVEL,
     PROBE_LOAD,
@@ -151,7 +151,7 @@ struct TextureFixture final
             { .Resource = probeVersion.Resource, .ReadVersion = probeVersion.Version },
             { .Resource = results, .WriteVersion = 1 },
         };
-        const CpuPass pass = MakePass(kernel, bindings, static_cast<uint32>(probes.GetSize()));
+        const CpuPass pass = MakePass(kernel, bindings, {static_cast<uint32>(probes.GetSize())});
         const CpuResourceVersion exports[] = {{results, 1}};
         const CpuGraphStatus status = Executor.Execute(Store, { .Passes = {&pass, 1}, .Exports = exports }, Report);
         if (status == CpuGraphStatus::Success)
@@ -293,8 +293,8 @@ TEST_CASE("Storage textures quantize to their format for every worker count", "[
                                         { .Resource = colorVersion.Resource, .ReadVersion = 1 }};
         const CpuPassBinding second[] = {{ .Resource = target, .ReadVersion = 1, .WriteVersion = 2 },
                                          { .Resource = colorVersion.Resource, .ReadVersion = 1 }};
-        const CpuPass passes[] = {MakePass(kernel, first, WIDTH + 1, HEIGHT + 1),
-                                  MakePass(kernel, second, WIDTH, HEIGHT)};
+        const CpuPass passes[] = {MakePass(kernel, first, {WIDTH + 1, HEIGHT + 1}),
+                                  MakePass(kernel, second, {WIDTH, HEIGHT})};
         const CpuResourceVersion exports[] = {{target, 2}};
         REQUIRE(fixture.Executor.Execute(fixture.Store,
                                          { .Passes = passes, .Exports = exports, .JobSystemOrNull = &jobs },
@@ -307,7 +307,7 @@ TEST_CASE("Storage textures quantize to their format for every worker count", "[
             reference = ReadVersion<uint8>(fixture.Store, exports[0], byteExtent);
             // The second row and the untouched second level.
             const usize texelBytes = GetCpuTexelBytes(format);
-            CHECK(output[WIDTH * HEIGHT * texelBytes] == 0);
+            CHECK(output[usize{WIDTH} * HEIGHT * texelBytes] == 0);
             if (format == CpuTextureFormat::Rgba8Unorm)
             {
                 // round(0.1 * 255) = 26, then round((26 / 255 + 0.1) * 255) = round(51.5) = 52.
@@ -372,16 +372,16 @@ TEST_CASE("Incompatible texture and sampler bindings are rejected", "[render-gra
     // Depth is sampled only.
     const CpuPassBinding toDepth[] = {{ .Resource = depth.Resource, .WriteVersion = 2 }, colorBinding};
     const CpuKernel anyFormat = writer.MakeKernel(RunPaint);
-    const CpuPass depthPass = MakePass(anyFormat, toDepth, 1);
+    const CpuPass depthPass = MakePass(anyFormat, toDepth, {1});
     CHECK(fixture.Executor.Execute(fixture.Store, { .Passes = {&depthPass, 1} }, fixture.Report) ==
           CpuGraphStatus::InvalidBinding);
     // The declared storage format must match.
     const CpuPassBinding toImage[] = {{ .Resource = image, .WriteVersion = 1 }, colorBinding};
     const CpuKernel halfFormat = declared.MakeKernel(RunPaint);
-    const CpuPass imagePass = MakePass(halfFormat, toImage, 1);
+    const CpuPass imagePass = MakePass(halfFormat, toImage, {1});
     CHECK(fixture.Executor.Execute(fixture.Store, { .Passes = {&imagePass, 1} }, fixture.Report) ==
           CpuGraphStatus::InvalidBinding);
-    const CpuPass goodPass = MakePass(anyFormat, toImage, 1);
+    const CpuPass goodPass = MakePass(anyFormat, toImage, {1});
     CHECK(fixture.Executor.Execute(fixture.Store, { .Passes = {&goodPass, 1} }, fixture.Report) ==
           CpuGraphStatus::Success);
 }
