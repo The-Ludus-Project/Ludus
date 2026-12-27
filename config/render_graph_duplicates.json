@@ -1,9 +1,0 @@
-{
-  "$comment": [
-    "Shader definitions that template render graphs still copy, checked by",
-    "scripts/python/render_graph_duplicates.py through source_policy.py. The list may only shrink:",
-    "move a definition to the engine and remove its entry in the same change",
-    "(docs/development/render-graph-authoring.md#reuse-engine-shader-functions)."
-  ],
-  "duplicates": []
-}

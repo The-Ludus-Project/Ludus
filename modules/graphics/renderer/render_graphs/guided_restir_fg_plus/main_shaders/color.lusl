@@ -1,6 +1,0 @@
-#include "graph_schemas.luslh"
-
-float32x4 ShadeColor(in RasterVarying value)
-{
-    return value.Color;
-}

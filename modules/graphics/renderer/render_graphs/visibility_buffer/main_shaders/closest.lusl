@@ -1,9 +1,0 @@
-#include "scene_payload.luslh"
-
-void ShadeClosest(in SceneContext scene,
-                  in SurfaceHit hit,
-                  inout RayQueryContext queries,
-                  inout ScenePayload payload)
-{
-    payload.Radiance = float32x3(1.0);
-}

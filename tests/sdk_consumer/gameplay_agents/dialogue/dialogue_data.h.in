@@ -1,3 +1,0 @@
-#pragma once
-
-inline constexpr char DIALOGUE_JSON[] = R"fixture(@dialogue_json@)fixture";
