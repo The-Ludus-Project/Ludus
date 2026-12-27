@@ -115,6 +115,7 @@ bool ExerciseInstalledLensTrack() noexcept
         SequenceOpticsKey{ .Tick = 2, .Value = 8 }, // ludus-style: magic-number f/8, two stops of two from f/2
     };
     SequenceCameraTrack track{ .BindingId = 1, .HasPhysicalSettings = true };
+    track.BaseSample.Lens = { .Projection = camera::CameraProjection::PerspectiveInfinite, .NearPlane = 0.5F };
     track.Physical.Lens.Authority = camera::CameraFieldOfViewAuthority::FocalLength;
     track.Physical.Lens.VerticalFov = 0;
     track.Physical.Lens.FocalLengthMillimetres = 50; // ludus-style: magic-number a 50 mm lens
