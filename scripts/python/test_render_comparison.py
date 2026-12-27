@@ -66,7 +66,7 @@ def is_neutral(rgb):
     return rgb[0] == rgb[1] == rgb[2]
 
 
-def make_capture(path, pixels, *, graph=False, partial=False, failed=False, width=None, flags=0):
+def make_capture(path, pixels, *, graph=False, partial=False, failed=False, width=None, flags=0, texture_mip=0):
     width = width or len(pixels)
     height = len(pixels) // width
     header = bytearray(256)
@@ -78,6 +78,7 @@ def make_capture(path, pixels, *, graph=False, partial=False, failed=False, widt
         header[:8] = b'LUHDR01\0'
         struct.pack_into('<10I', header, 8, 1, 1, 1, 256, width, height, 1, 3, 2,
                          (flags or 3) | (32 if partial else 0))
+        struct.pack_into('<I', header, 84, texture_mip)
         struct.pack_into('<f', header, 92, 550e-9 if flags & 256 else 0)
     path.write_bytes(header + b''.join(struct.pack('<fffI', *pixel) for pixel in pixels))
 
@@ -144,6 +145,19 @@ class RenderComparisonTests(unittest.TestCase):
                 self.assertEqual(report['warnings'], report['regression']['failures'])
                 if cause is not None:
                     self.assertIn(cause, report['warnings'][0])
+
+    def test_regression_check_rejects_another_texture_mip(self):
+        # Neither the flags nor the scene digest records the mip that the capture sampled.
+        pixels = [(1, 2, 3, 1)]
+        baseline = self.root / 'baseline.luhdr'
+        candidate = self.root / 'candidate.luhdr'
+        make_capture(baseline, pixels, texture_mip=2)
+        for mip, status in ((2, 0), (3, 1)):
+            self.output.unlink(missing_ok=True)
+            make_capture(candidate, pixels, texture_mip=mip)
+            result = self.compare(baseline, candidate, '--max-rmse', '0', check=False)
+            self.assertEqual(result.returncode, status)
+            self.assertEqual('texture_mip (2 and 3)' in result.stdout, status == 1)
 
     def test_display_comparison_composites_alpha_and_reads_embedded_profile(self):
         from PIL import Image, ImageCms

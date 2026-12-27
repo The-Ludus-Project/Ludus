@@ -26,7 +26,12 @@ namespace
 {
 constexpr uint32 WIDTH = 4;
 constexpr uint32 HEIGHT = 3;
-constexpr uint32 TARGET_SAMPLES = 2;
+/// Not a power of two, so that a mean rounds and the file must round it as CopyReferencePixels does.
+constexpr uint32 TARGET_SAMPLES = 3;
+constexpr uint32 ROULETTE_DEPTH = 2;
+/// Needs all 64 bits of its field.
+constexpr uint64 SEED = 0xFEDCBA9876543210;
+constexpr float32 SECONDARY_DISTANCE_WORLD = 100;
 constexpr float32 WAVELENGTH_WORLD = 5.5e-7F;
 constexpr uint64 RECEIVER_ID = 1;
 constexpr uint64 EMITTER_ID = 2;
@@ -96,6 +101,9 @@ struct HdrFixture final
         description.Height = HEIGHT;
         description.TargetSamples = TARGET_SAMPLES;
         description.MaxDepth = 2;
+        description.RouletteDepth = ROULETTE_DEPTH;
+        description.Seed = SEED;
+        description.SecondaryDistance = SECONDARY_DISTANCE_WORLD;
         description.Environment = {2, 3, 4};
         description.MediumOrNull = hasMedium == true ? &Medium : nullptr;
         return description;

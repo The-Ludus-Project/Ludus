@@ -1,6 +1,7 @@
 """Independent regressions for fixed ray bindings and raw reference export boundaries."""
 import importlib.util
 from importlib.machinery import SourceFileLoader
+import json
 from pathlib import Path
 import re
 import struct
@@ -17,6 +18,7 @@ spec = importlib.util.spec_from_loader(loader.name, loader)
 hdr = importlib.util.module_from_spec(spec)
 loader.exec_module(hdr)
 import capture_hdr  # noqa: E402  (reference-hdr adds scripts/python to the path)
+import check_reference_hdr  # noqa: E402
 
 FORMAT_OWNER = ROOT / 'modules/graphics/renderer/src/internal/reference_hdr_format.h'
 
@@ -187,6 +189,54 @@ class ReferenceFlagTests(unittest.TestCase):
         self.reject('infinite_far requires reverse_depth', self.CPU | 16)
         self.reject('infinite_far cannot be combined with orthographic', self.CPU | 4 | 8 | 16)
         self.reject('resampled_light cannot be combined with optical', self.CPU | 128 | 256, sampler=2)
+
+
+class ReferenceRoundTripCheckTests(unittest.TestCase):
+    """check_reference_hdr.py must fail on a lost setting and on a coverage gap, not only on a decoder error."""
+
+    def write_request(self, directory, **settings):
+        path = Path(directory) / 'request.json'
+        path.write_text(json.dumps(dict(settings, float32_bits=dict(optical_wavelength_world=[
+            struct.unpack('<I', struct.pack('<f', 550e-9))[0]]))), encoding='utf-8')
+        return path
+
+    def test_requested_settings_are_compared_exactly(self):
+        data = ReferenceFlagTests().make(64 | 32 | 256 | 32768)
+        metadata, _ = hdr.decode(data)
+        with tempfile.TemporaryDirectory() as directory:
+            accepted = dict(optical_polarization='scalar', seed=0, optical_connection='utd_multiple_edge_diffraction')
+            check_reference_hdr.check_settings(
+                'accepted', metadata, check_reference_hdr.read_request(self.write_request(directory, **accepted)))
+            for changed in (dict(seed=1), dict(optical_connection='angular_spectrum')):
+                expected = check_reference_hdr.read_request(self.write_request(directory, **dict(accepted, **changed)))
+                with self.assertRaisesRegex(RuntimeError, next(iter(changed))):
+                    check_reference_hdr.check_settings('changed', metadata, expected)
+        # The neighbouring float32 is another wavelength.
+        struct.pack_into('<I', data, 92, struct.unpack_from('<I', data, 92)[0] + 1)
+        with tempfile.TemporaryDirectory() as directory:
+            expected = check_reference_hdr.read_request(self.write_request(directory, **accepted))
+        with self.assertRaisesRegex(RuntimeError, 'optical_wavelength_world'):
+            check_reference_hdr.check_settings('nudged', hdr.decode(data)[0], expected)
+
+    def test_pairs_join_complete_files_of_one_request(self):
+        names = ('a.1.cpu_oracle', 'a.1.gpu_compute', 'a.1.partial.cpu_oracle', 'a.1.partial.gpu_compute',
+                 'a.2.cpu_oracle', 'b.1.cpu_oracle', 'b.1.gpu_compute')
+        captures = [Path(f'{name}.luhdr') for name in names]
+        pairs = check_reference_hdr.pair_traversals(captures, ['a*'])
+        self.assertEqual(pairs, [(captures[0], captures[1])])
+        self.assertEqual(len(check_reference_hdr.pair_traversals(captures, ['a*', 'b*'])), 2)
+
+    def test_missing_gpu_settings_are_named(self):
+        optical = 64 | 32 | 256
+        flags = [64 | 32, optical | 512, optical | 2048 | 524288, optical | 4096, optical | 32768 | 65536,
+                 optical | 8192 | 16384, optical | 262144, optical | 131072]
+        compared = [hdr.decode(ReferenceFlagTests().make(value))[0] for value in flags]
+        self.assertEqual(check_reference_hdr.find_missing_settings(compared), [])
+        self.assertEqual(check_reference_hdr.find_missing_settings(compared[1:]), ['optical_connection=None'])
+        self.assertEqual(check_reference_hdr.find_missing_settings(compared[:1] + compared[2:]),
+                         ['optical_medium=True'])
+        self.assertEqual(check_reference_hdr.find_missing_settings(compared[:-1]),
+                         ['optical_polarization=polarimetric'])
 
 
 class ReferenceExportTests(unittest.TestCase):

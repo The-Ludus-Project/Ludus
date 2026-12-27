@@ -155,6 +155,16 @@ struct ReferenceAccumulator final
     ReferenceSum Emission, Direct, Indirect;
     uint32 Samples = 0;
 };
+/// Means of the committed sums, zero without samples. The radiance adds the scaled components: scaling their sum
+/// instead rounds differently when the count is not a power of two.
+[[nodiscard]] inline ReferencePixel ComputeReferencePixel(const ReferenceAccumulator& accumulator) noexcept
+{
+    const float32 weight = accumulator.Samples == 0 ? 0.0F : 1 / static_cast<float32>(accumulator.Samples);
+    const math::Vector3 emission = accumulator.Emission.Value * weight;
+    const math::Vector3 direct = accumulator.Direct.Value * weight;
+    const math::Vector3 indirect = accumulator.Indirect.Value * weight;
+    return {emission + direct + indirect, emission, direct, indirect, accumulator.Samples};
+}
 /// Most visibility queries the single-scattering event of one segment through a medium issues: its light sample and,
 /// under SeparateDirectional, its directional light sample.
 inline constexpr usize REFERENCE_MEDIUM_SHADOWS_PER_EVENT = 2;

@@ -4,13 +4,16 @@ The renderer tests write NAME.luhdr with NAME.pixels (the CopyReferencePixels me
 requested settings) when LUDUS_REFERENCE_HDR_DIRECTORY names a directory.
 
   check_reference_hdr.py reference-hdr --test-binary ludus_renderer_tests [--filter "[reference-hdr]"]
-  check_reference_hdr.py compare-render --directory captures [--max-rmse 0.001]
+  check_reference_hdr.py compare-render --directory captures --max-rmse 0.001 [--pairs "GPU-compute_raw_AOVs*"]
+      [--require-gpu-settings]
 
-With --max-rmse, compare-render also compares the cpu_oracle and gpu_compute files of each request after checking
-that both keep the same settings.
+With --max-rmse, compare-render also compares the complete cpu_oracle and gpu_compute files of each request that
+--pairs selects, and refuses pairs whose settings differ. --require-gpu-settings fails when those pairs miss a value
+of an optical setting, an optical medium or a geometric capture, so a skipped case cannot pass unnoticed.
 """
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
+import fnmatch
 import importlib.util
 from importlib.machinery import SourceFileLoader
 import io
@@ -23,11 +26,14 @@ import sys
 import tempfile
 from unittest import mock
 
+from capture_hdr import OPTICAL_SETTINGS
+
 SCRIPTS = Path(__file__).resolve().parents[1]
 RECORD = struct.Struct('<fffI')
 SKIPPED = 77  # The CTest SKIP_RETURN_CODE of the compare-render check.
 CPU_SUFFIX = '.cpu_oracle'
 GPU_SUFFIX = '.gpu_compute'
+PARTIAL_SUFFIX = '.partial'  # Precedes the traversal in the name of an unfinished capture.
 
 
 def load_tool(name):
@@ -56,8 +62,20 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def read_request(path):
+    """Read the requested settings, with each float32 decoded from its bit pattern and listed by component."""
+    expected = json.loads(path.read_text(encoding='utf-8'))
+    for name, patterns in expected.pop('float32_bits').items():
+        expected[name] = list(struct.unpack(f'<{len(patterns)}f', struct.pack(f'<{len(patterns)}I', *patterns)))
+    return expected
+
+
 def check_settings(name, metadata, expected):
-    reported = dict(metadata, has_medium=metadata['medium'] is not None)
+    medium = metadata['medium']
+    reported = dict(metadata, has_medium=medium is not None,
+                    **{f'medium_{key}': value for key, value in (medium or {}).items()})
+    for scalar in ('optical_wavelength_world', 'secondary_distance'):
+        reported[scalar] = [reported[scalar]]
     different = {key: (value, reported[key]) for key, value in expected.items() if reported[key] != value}
     require(not different, f'{name}: requested and reported settings differ: {different}')
     is_polarimetric = expected['optical_polarization'] == 'polarimetric'
@@ -98,17 +116,38 @@ def check_comparison(tool, capture, records, expected, scratch):
     require((status == 0) == can_pass, f'{capture.name}: unexpected regression result {report["regression"]}')
 
 
-def compare_traversals(tool, directory, maximum_rmse, scratch):
-    """Compare each CPU file with its GPU file. A polarimetric pair is measured but never reported as parity."""
-    pairs = [(path, path.with_name(path.name.replace(CPU_SUFFIX, GPU_SUFFIX)))
-             for path in sorted(directory.glob(f'*{CPU_SUFFIX}.luhdr'))]
-    pairs = [(cpu, gpu) for cpu, gpu in pairs if gpu.exists()]
-    require(pairs, f'{directory}: no request has both a CPU-oracle and a GPU-compute capture')
+def pair_traversals(captures, patterns):
+    """Pair the complete CPU and GPU files of each selected request."""
+    pairs = [(path, path.with_name(path.name.replace(CPU_SUFFIX, GPU_SUFFIX))) for path in captures
+             if path.stem.endswith(CPU_SUFFIX) and not path.stem.endswith(PARTIAL_SUFFIX + CPU_SUFFIX)
+             and any(fnmatch.fnmatchcase(path.name, pattern) for pattern in patterns)]
+    return [(cpu, gpu) for cpu, gpu in pairs if gpu in captures]
+
+
+def find_missing_settings(compared):
+    """List the optical setting values, optical media and geometric captures that no compared pair covers."""
+    wanted = {(setting, value) for setting, (default, values) in OPTICAL_SETTINGS.items()
+              for value in (default, *values.values())}
+    wanted |= {('optical_medium', True), ('optical_connection', None)}
+    covered = {(setting, metadata[setting]) for metadata in compared for setting in OPTICAL_SETTINGS}
+    covered |= {('optical_medium', metadata['medium'] is not None) for metadata in compared
+                if metadata['optical_connection'] is not None}
+    return sorted(f'{setting}={value}' for setting, value in wanted - covered)
+
+
+def compare_traversals(tool, pairs, maximum_rmse, scratch):
+    """Compare each CPU file with its GPU file and return the GPU metadata.
+
+    A polarimetric pair is measured but never reported as parity.
+    """
+    require(pairs, 'No selected request has both a CPU-oracle and a GPU-compute capture')
+    compared = []
     failures = []
     for index, (cpu, gpu) in enumerate(pairs):
         _, output = run_tool(tool, cpu, gpu, '--max-rmse', maximum_rmse, '-o', scratch / f'pair-{index}.html')
         report = json.loads(output)
-        metadata = report['baseline']
+        metadata = report['candidate']
+        compared.append(metadata)
         result = 'parity' if report['regression']['passed'] else 'no parity'
         print(f"{cpu.name}: {metadata['optical_connection'] or 'geometric'}, RMSE {report['metrics']['rmse']:.3g}, "
               f"{result} {report['regression']['failures'] or ''}")
@@ -116,7 +155,7 @@ def compare_traversals(tool, directory, maximum_rmse, scratch):
         if report['regression']['passed'] is is_unrecorded or report['metrics']['rmse'] > maximum_rmse:
             failures.append(cpu.name)
     require(not failures, f'Traversal comparison failed for {failures}')
-    return len(pairs)
+    return compared
 
 
 def main():
@@ -126,10 +165,16 @@ def main():
     source.add_argument('--test-binary', type=Path, help='renderer test executable that writes the captures')
     source.add_argument('--directory', type=Path, help='captures written by an earlier test run')
     parser.add_argument('--filter', default='[reference-hdr]', help='Catch2 test filter for --test-binary')
+    parser.add_argument('--pairs', nargs='+', default=['*'],
+                        help='globs that select the CPU/GPU pairs by file name, which starts with the test name')
+    parser.add_argument('--require-gpu-settings', action='store_true',
+                        help='with --max-rmse: fail unless the pairs cover every optical setting')
     parser.add_argument('--max-rmse', type=float, help='compare-render only: tolerance between the two traversals')
     arguments = parser.parse_args()
     if arguments.max_rmse is not None and arguments.tool != 'compare-render':
         parser.error('--max-rmse needs compare-render')
+    if arguments.require_gpu_settings and arguments.max_rmse is None:
+        parser.error('--require-gpu-settings needs --max-rmse')
     if arguments.tool == 'compare-render' and any(importlib.util.find_spec(name) is None for name in ('numpy', 'PIL')):
         print('compare-render needs numpy and Pillow. Install both to run this check.')
         return SKIPPED
@@ -147,11 +192,15 @@ def main():
             scratch = Path(temporary) / str(index)
             scratch.mkdir()
             check(tool, capture, capture.with_suffix('.pixels').read_bytes(),
-                  json.loads(capture.with_suffix('.json').read_text(encoding='utf-8')), scratch)
+                  read_request(capture.with_suffix('.json')), scratch)
         print(f'{arguments.tool}: {len(captures)} captures keep their settings, means and counts')
         if arguments.max_rmse is not None:
-            pairs = compare_traversals(tool, directory, arguments.max_rmse, Path(temporary))
-            print(f'{pairs} CPU/GPU pairs compared')
+            pairs = pair_traversals(captures, arguments.pairs)
+            compared = compare_traversals(tool, pairs, arguments.max_rmse, Path(temporary))
+            print(f'{len(compared)} CPU/GPU pairs compared')
+            if arguments.require_gpu_settings:
+                missing = find_missing_settings(compared)
+                require(not missing, f'No CPU/GPU pair covers {", ".join(missing)}')
     return 0
 
 

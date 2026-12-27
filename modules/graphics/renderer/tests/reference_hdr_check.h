@@ -6,14 +6,20 @@
 
 #include <test_files.hpp>
 
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/hash/hash.hpp>
+#include <ludus/foundation/math/matrix.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -25,6 +31,7 @@ using namespace ludus::foundation;
 inline constexpr usize HDR_HEADER_BYTES = 256;
 inline constexpr usize HDR_PIXEL_BYTES = 3 * sizeof(float32) + sizeof(uint32);
 inline constexpr usize HDR_FLAGS_OFFSET = 44;
+inline constexpr usize HDR_MATRIX_VALUES = 16;
 
 // The names the offline tools report, taken from the request rather than from the flags word under test.
 [[nodiscard]] inline const char* GetSettingName(ReferenceTraversal value) noexcept
@@ -91,17 +98,87 @@ inline constexpr usize HDR_FLAGS_OFFSET = 44;
     return value == ReferenceOpticalEdgeBoundary::Conducting ? "conducting" : "absorbing";
 }
 
-/// JSON object of the settings that capture_hdr.py must report for this capture.
-[[nodiscard]] inline std::string MakeSettingsText(const ReferenceCaptureDescription& description,
-                                                  const ReferenceCaptureInfo& info)
+[[nodiscard]] inline const char* GetSettingName(ReferenceLightSampling value) noexcept
+{
+    switch (value)
+    {
+        case ReferenceLightSampling::UniformArea:
+            return "uniform_area";
+        case ReferenceLightSampling::ResampledProjectedSolidAngle:
+            return "resampled_projected_solid_angle";
+        case ReferenceLightSampling::ResampledFormFactor:
+            return "resampled_form_factor";
+        case ReferenceLightSampling::SeparateDirectional:
+            return "separate_directional";
+    }
+    return "unknown";
+}
+
+[[nodiscard]] inline const char* GetSettingName(ReferenceMaterialProfile value) noexcept
+{
+    return value == ReferenceMaterialProfile::MultipleScatteringGgx ? "multiple_scattering_ggx" : "single_scattering";
+}
+
+/// Characters of a test name that a capture file keeps; every other one becomes an underscore.
+[[nodiscard]] inline std::string MakeFileStem(const std::string& text)
+{
+    std::string stem = text;
+    for (char& character : stem)
+    {
+        const bool isKept = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
+                            (character >= '0' && character <= '9') || character == '-';
+        character = isKept == true ? character : '_';
+    }
+    return stem;
+}
+
+/// JSON array of the bit patterns of `values`, which the check compares exactly.
+[[nodiscard]] inline std::string MakeBitsText(BorrowedView<const float32> values)
+{
+    std::string text = "[";
+    for (usize i = 0; i < values.GetSize(); ++i)
+    {
+        text += (i == 0 ? "" : ", ") + std::to_string(std::bit_cast<uint32>(values[i]));
+    }
+    return text + "]";
+}
+
+/// MakeBitsText of the vector's components.
+[[nodiscard]] inline std::string MakeBitsText(math::Vector3 value)
+{
+    const StaticArray<float32, 3> components{value.X, value.Y, value.Z};
+    return MakeBitsText({components.GetData(), components.GetSize()});
+}
+
+/// JSON members of the requested settings that capture_hdr.py must report. Every float32 keeps its bit pattern.
+[[nodiscard]] inline std::string MakeRequestText(const ReferenceCaptureDescription& description)
 {
     const bool isOptical = description.OpticalWavelengthWorld > 0;
     const auto quote = [](const char* text) { return std::string("\"") + text + "\""; };
     const auto optical = [&](const char* text) { return isOptical == true ? quote(text) : std::string("null"); };
     const auto boolean = [](bool isSet) { return std::string(isSet == true ? "true" : "false"); };
-    return "{\"traversal\": " + quote(GetSettingName(info.Traversal)) +
-           ", \"partial\": " + boolean(info.Complete == false) +
-           ", \"center_rays\": " + boolean(description.CenterRays) +
+    StaticArray<float32, HDR_MATRIX_VALUES> worldToClip{};
+    usize matrixValue = 0;
+    for (const math::Vector4& column : description.WorldToClip.Columns)
+    {
+        for (const float32 value : {column.X, column.Y, column.Z, column.W})
+        {
+            worldToClip[matrixValue++] = value;
+        }
+    }
+    std::string medium;
+    std::string mediumBits;
+    if (description.MediumOrNull != nullptr)
+    {
+        const ReferenceMediumDescription& requested = *description.MediumOrNull;
+        const usize triangles = requested.BoundaryCornersWorld.GetSize() / REFERENCE_MEDIUM_TRIANGLE_CORNERS;
+        medium = ", \"medium_phase\": " +
+                 quote(requested.Phase == ReferenceMediumPhase::Rayleigh ? "rayleigh" : "isotropic") +
+                 ", \"medium_boundary_triangles\": " + std::to_string(triangles);
+        mediumBits = ", \"medium_absorption_per_world\": " + MakeBitsText(requested.AbsorptionPerWorld) +
+                     ", \"medium_scattering_per_world\": " + MakeBitsText(requested.ScatteringPerWorld);
+    }
+    return "\"center_rays\": " + boolean(description.CenterRays) +
            ", \"orthographic\": " + boolean(description.OrthographicCamera) +
            ", \"reverse_depth\": " + boolean(description.ReverseZ) +
            ", \"infinite_far\": " + boolean(description.InfiniteFar) +
@@ -111,7 +188,59 @@ inline constexpr usize HDR_FLAGS_OFFSET = 44;
            ", \"optical_path_sampling\": " + optical(GetSettingName(description.OpticalPathSampling)) +
            ", \"optical_light_sampling\": " + optical(GetSettingName(description.OpticalLightSampling)) +
            ", \"optical_polarization\": " + optical(GetSettingName(description.OpticalPolarization)) +
-           ", \"optical_edge_boundary\": " + optical(GetSettingName(description.OpticalEdgeBoundary)) + "}\n";
+           ", \"optical_edge_boundary\": " + optical(GetSettingName(description.OpticalEdgeBoundary)) +
+           ", \"light_sampling\": " + quote(GetSettingName(description.LightSampling)) +
+           ", \"material_profile\": " + quote(GetSettingName(description.MaterialProfile)) +
+           ", \"width\": " + std::to_string(description.Width) + ", \"height\": " + std::to_string(description.Height) +
+           ", \"target_samples\": " + std::to_string(description.TargetSamples) +
+           ", \"max_depth\": " + std::to_string(description.MaxDepth) +
+           ", \"roulette_depth\": " + std::to_string(description.RouletteDepth) +
+           ", \"seed\": " + std::to_string(description.Seed) +
+           ", \"texture_mip\": " + std::to_string(description.TextureMip) +
+           ", \"light_count\": " + std::to_string(description.LightCount) + medium + ", \"float32_bits\": {" +
+           "\"optical_wavelength_world\": " + MakeBitsText({&description.OpticalWavelengthWorld, 1}) +
+           ", \"secondary_distance\": " + MakeBitsText({&description.SecondaryDistance, 1}) +
+           ", \"camera_position\": " + MakeBitsText(description.CameraPosition) +
+           ", \"environment\": " + MakeBitsText(description.Environment) +
+           ", \"world_to_clip\": " + MakeBitsText({worldToClip.GetData(), worldToClip.GetSize()}) + mediumBits + "}";
+}
+
+/// JSON object of the settings that capture_hdr.py must report for this capture.
+[[nodiscard]] inline std::string MakeSettingsText(const ReferenceCaptureDescription& description,
+                                                  const ReferenceCaptureInfo& info)
+{
+    return std::string("{\"traversal\": \"") + GetSettingName(info.Traversal) +
+           "\", \"partial\": " + (info.Complete == true ? "false, " : "true, ") + MakeRequestText(description) + "}\n";
+}
+
+/// File name of a request, shared by its two traversals: the test, the scene digest and a digest of every requested
+/// setting. The last one covers the polarization settings, which neither the file nor the scene digest records.
+[[nodiscard]] inline std::string MakeRequestName(const std::string& testName,
+                                                 const ReferenceCaptureDescription& description,
+                                                 const ReferenceCaptureInfo& info)
+{
+    const StaticArray<float32, 5> scalars{description.OpticalAnalyzerEllipticity,
+                                          description.OpticalLightPolarizerEllipticity,
+                                          description.OpticalPlateOrdinaryIndex,
+                                          description.OpticalPlateExtraordinaryIndex,
+                                          description.OpticalPlateThicknessWorld};
+    std::string request = MakeRequestText(description);
+    for (const bool isSet :
+         {description.HasOpticalAnalyzer, description.HasOpticalLightPolarizer, description.HasOpticalPlate})
+    {
+        request += isSet == true ? '1' : '0';
+    }
+    for (const math::Vector3 axis : {description.OpticalAnalyzerAxisWorld,
+                                     description.OpticalLightPolarizerAxisWorld,
+                                     description.OpticalPlateNormalWorld,
+                                     description.OpticalPlateAxisWorld})
+    {
+        request += MakeBitsText(axis);
+    }
+    request += MakeBitsText({scalars.GetData(), scalars.GetSize()});
+    const Fingerprint128 digest =
+        StableFingerprint128({reinterpret_cast<const uint8*>(request.data()), request.size()});
+    return MakeFileStem(testName) + "." + std::to_string(info.SceneFingerprintLow) + "-" + std::to_string(digest.Low);
 }
 
 /// Encode a capture and require its flags and pixel records to match the request and CopyReferencePixels.
@@ -164,5 +293,23 @@ inline void CheckReferenceHdr(const Renderer& renderer,
     REQUIRE(ludus::test_support::WriteFile(path + ".pixels", {records.GetData(), records.GetSize()}) == true);
     REQUIRE(ludus::test_support::WriteFile(path + ".json",
                                            {reinterpret_cast<const uint8*>(settings.data()), settings.size()}) == true);
+}
+
+/// CheckReferenceHdr for a finished capture as an unfinished one: raise its target by a sample, which keeps every
+/// committed sample and leaves the capture incomplete. `name` must differ from the complete file's.
+inline void CheckExtendedReferenceHdr(Renderer& inoutRenderer,
+                                      Snapshot snapshot,
+                                      ReferenceCapture capture,
+                                      const ReferenceCaptureDescription& description,
+                                      const std::string& name)
+{
+    ReferenceCaptureDescription extended = description;
+    ++extended.TargetSamples;
+    REQUIRE(inoutRenderer.UpdateReferenceCapture(capture, snapshot, extended) == rhi::RasterStatus::Pending);
+    ReferenceCaptureInfo info;
+    REQUIRE(inoutRenderer.GetReferenceCaptureInfo(capture, info) == rhi::RasterStatus::Ready);
+    REQUIRE(info.Complete == false);
+    REQUIRE(info.MinimumSamples == description.TargetSamples);
+    CheckReferenceHdr(inoutRenderer, capture, extended, name);
 }
 } // namespace ludus::graphics::renderer::test

@@ -4542,7 +4542,8 @@ ctest --preset macos-clang-development -R 'RT1 white furnace sphere' --verbose
 ### Raw capture and installed SDK
 
 `CopyReferencePixels` copies raw linear means and committed counts without
-exposure/tonemapping. `CopyReferencePixelRange` copies a run of the same pixels, so an
+exposure/tonemapping. Its `Radiance` is the sum of the emission, direct and indirect
+means, and a capture file stores the same bits. `CopyReferencePixelRange` copies a run of the same pixels, so an
 interactive caller can spread a large image over several frames, as the
 [Editor's Reference window](render-graph-frame-capture.md#rt1-display-refresh) does.
 [`EncodeReferenceHdr`](../../modules/graphics/renderer/src/internal/reference_services.h)
@@ -4623,19 +4624,30 @@ file. Compare the capture requests as well.
 **Offline round trip.** The CTests `ludus_reference_hdr_reference-hdr` and
 `ludus_reference_hdr_compare-render` capture every admitted optical
 combination with the CPU oracle, partial and complete, and feed the native files
-to each tool. They require the requested settings, and the means and counts of
-`CopyReferencePixels`. The comparison check needs numpy and Pillow and
-is skipped without them. The [reference parity cases](#gpu-compute-reference) make the
-same native flag and pixel checks on both traversals. To pass their files
-through the tools and compare each CPU/GPU pair, name an existing directory:
+to each tool. They require every requested setting that the file records, with
+exact FP32 values, and the means and counts of `CopyReferencePixels`. The
+comparison check needs numpy and Pillow and is skipped without them.
+
+The [reference parity cases](#gpu-compute-reference) make the same native checks on
+CPU-oracle and GPU-compute captures, complete and partial. The
+**macOS GPU reference oracle** batch job
+([`macos_reference.py`](../../scripts/ci/macos_reference.py)) saves those files,
+decodes them with both tools and compares each CPU/Metal pair. It fails when the
+pairs miss an optical setting, an optical medium or a geometric capture. To repeat
+the check on another backend, name an existing directory:
 
 ```sh
 mkdir -p out/reference-hdr
 LUDUS_REFERENCE_HDR_DIRECTORY=$PWD/out/reference-hdr \
-  out/build/linux-clang-development/modules/graphics/renderer/ludus_renderer_render_tests "GPU-compute raw AOVs*"
+  out/build/linux-clang-development/modules/graphics/renderer/ludus_renderer_render_tests \
+  "GPU-compute raw AOVs*","*medium events*"
 python scripts/python/check_reference_hdr.py reference-hdr --directory out/reference-hdr
-python scripts/python/check_reference_hdr.py compare-render --directory out/reference-hdr --max-rmse 0.001
+python scripts/python/check_reference_hdr.py compare-render --directory out/reference-hdr \
+  --max-rmse 0.001 --require-gpu-settings
 ```
+
+A polarimetric pair is measured, but `compare-render` never reports it as parity
+because the files omit its analyzer, light polarizer and plate.
 
 #### Advisory RT1 receiver bias trial
 

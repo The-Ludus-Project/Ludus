@@ -53,6 +53,7 @@
 #include <ludus/graphics/rhi/rhi.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/interfaces/catch_interfaces_capture.hpp>
 
 #include <bit>
 #include <cmath>
@@ -652,17 +653,16 @@ void Capture(Session& inoutSession,
     REQUIRE(outPixels.TryResize(usize(description.Width) * description.Height) == true);
     REQUIRE(inoutSession.Renderer.CopyReferencePixels(capture, outPixels.GetData(), outPixels.GetSize()) == S::Ready);
     REQUIRE(inoutSession.Renderer.GetReferenceCaptureInfo(capture, outInfo) == S::Ready);
-    // The two traversals of one request share a name apart from the traversal, which check_reference_hdr.py pairs.
-    const uint32 settings = rr::internal::ComputeReferenceHdrFlags(description,
-                                                                   rr::ReferenceTraversal::NativeQueries,
-                                                                   true,
-                                                                   description.MediumOrNull != nullptr);
-    const std::string name = std::to_string(outInfo.SceneFingerprintLow) + "-" + std::to_string(settings) + "-" +
-                             std::to_string(description.Seed) + "-" + std::to_string(description.Width) + "x" +
-                             std::to_string(description.Height) + "-" + std::to_string(description.TargetSamples) +
-                             "-" + std::to_string(description.MaxDepth) + "." +
-                             rr::test::GetSettingName(outInfo.Traversal);
-    rr::test::CheckReferenceHdr(inoutSession.Renderer, capture, description, name);
+    // check_reference_hdr.py pairs the two traversals of one request by name and selects cases by the test's name.
+    const std::string name =
+        rr::test::MakeRequestName(Catch::getResultCapture().getCurrentTestName(), description, outInfo);
+    const std::string traversal = std::string(".") + rr::test::GetSettingName(outInfo.Traversal);
+    rr::test::CheckReferenceHdr(inoutSession.Renderer, capture, description, name + traversal);
+    rr::test::CheckExtendedReferenceHdr(inoutSession.Renderer,
+                                        inoutSession.Snapshot,
+                                        capture,
+                                        description,
+                                        name + ".partial" + traversal);
     REQUIRE(inoutSession.Renderer.Release(capture) == S::Ready);
 }
 struct Comparison final

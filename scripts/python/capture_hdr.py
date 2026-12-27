@@ -56,7 +56,7 @@ OPTICAL_SETTINGS = {
 # depth only select an estimator of it; the scene fingerprint and camera are compared separately.
 INTEGRAL_SETTINGS = ('optical_wavelength_world', 'optical_connection', 'optical_spectrum', 'optical_polarization',
                      'optical_edge_boundary', 'medium', 'material_profile', 'max_depth', 'secondary_distance',
-                     'center_rays')
+                     'center_rays', 'texture_mip')
 # Polarimetric capture settings that change the image and have no header field.
 UNRECORDED_POLARIMETRIC_SETTINGS = ('optical_analyzer', 'optical_light_polarizer', 'optical_plate')
 
