@@ -25,7 +25,10 @@ target_sources(
         src/surface.cpp
         src/tessellation.cpp
         src/convex_polygon.cpp
+        src/planar_arrangement.cpp
+        src/planar_contour.cpp
         src/planar_csg.cpp
+        src/planar_expression.cpp
         src/point_search.cpp
     PUBLIC
         FILE_SET public_headers
@@ -43,6 +46,7 @@ target_sources(
             include/ludus/foundation/geometry/surface.hpp
             include/ludus/foundation/geometry/tessellation.hpp
             include/ludus/foundation/geometry/convex_polygon.hpp
+            include/ludus/foundation/geometry/planar_contour.hpp
             include/ludus/foundation/geometry/planar_csg.hpp
             include/ludus/foundation/geometry/point_search.hpp
             include/ludus/foundation/geometry/detail/point_search_layout.h
@@ -92,6 +96,7 @@ if(LUDUS_BUILD_TESTS)
             tests/surface_tests.cpp
             tests/tessellation_tests.cpp
             tests/convex_polygon_tests.cpp
+            tests/planar_contour_tests.cpp
             tests/planar_csg_tests.cpp
             tests/point_search_tests.cpp
     )
