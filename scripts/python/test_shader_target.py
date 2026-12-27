@@ -23,7 +23,7 @@ from ludus_tools.shader_tools import REPAIR_MESSAGE
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'cmake/shaders'))
-from compile_graph_stage import count_spirv_instructions, spirv_instructions, write_line_map  # noqa: E402
+from compile_graph_stage import count_spirv_instructions, dxil_instructions, spirv_instructions, write_line_map  # noqa: E402
 
 SPIRV_MAGIC = 0x07230203
 SPIRV_HEADER = (SPIRV_MAGIC, 0x00010300, 0, 8, 0)
@@ -237,27 +237,79 @@ class StageLineMapTests(unittest.TestCase):
         debug = ('define void @rgEntry() !dbg !1 {\n  call void @llvm.dbg.value(metadata float %x), !dbg !4\n'
                  '  %1 = fmul float %x, %y, !dbg !4 ; line:3 col:8\n  ret void\n}\n'
                  '!1 = distinct !DISubprogram(name: "helper", file: !2, line: 1)\n'
-                 '!2 = !DIFile(filename: "main_shaders\\5Ccolor.lusl", directory: "")\n'
+                 '!2 = !DIFile(filename: "hlsl.hlsl", directory: "")\n'
                  '!3 = !DILexicalBlock(scope: !1)\n'
                  '!4 = !DILocation(line: 3, column: 8, scope: !3, inlinedAt: !5)\n'
-                 '!5 = !DILocation(line: 4, column: 2, scope: !1)\n')
+                 '!5 = !DILocation(line: 4, column: 2, scope: !1)\n'
+                 '!dx.source.contents = !{!6}\n'
+                 # DXC locations are physical HLSL lines; the embedded directive names the source line.
+                 '!6 = !{!"hlsl.hlsl", !"// \\22header\\22 \\\\\\0A#line 2 '
+                 '\\22main_shaders/color.lusl\\22\\0Areturn x * y;\\0A}\\0A"}\n')
         compile_variant, calls = self.compile_variants([plain, debug])
         path = write_line_map('dxil', compile_variant, artifact, self.output, self.interface, 'fragment')
-        self.assertEqual(['dxil-asm', 'dxil-asm'], [call[0] for call in calls])
+        self.assertEqual([('dxil-asm', 'artifact.dxilasm', [], None),
+                          ('dxil-asm', 'line-map.dxilasm', ['-Xdxc', '-Zi', '-Xdxc', '-Qembed_debug'], None)], calls)
         self.assertEqual(plain, (self.output / 'artifact.dxilasm').read_text())
         information = json.loads(path.read_text())
         source = 'main_shaders/color.lusl'
         files, lines = map_dxil_lines(plain, information, self.output, {source: 4})
         self.assertEqual(source, files[0]['file'])
-        self.assertEqual([None, None, [0, 3], None, None, None], lines)
+        self.assertEqual([None, None, [0, 2], None, None, None], lines)
+        for name, text in (('other.hlsl', information['source']['text']), ('hlsl.hlsl', 'return x * y;')):
+            with self.assertRaisesRegex(ToolingError, 'no usable source'):
+                map_dxil_lines(plain, {**information, 'source': {'name': name, 'text': text}}, self.output, {source: 4})
         information['metadata']['3'] = '!DILexicalBlock(scope: !3)'
         with self.assertRaisesRegex(ToolingError, 'no usable source'):
             map_dxil_lines(plain, information, self.output, {source: 4})
         for original, changed in ((plain, debug.replace('%y', '%x')), (plain, debug.replace('fmul', 'fadd')),
-                                  (plain.replace(digest.hex(), 'a' * 32), debug), (plain, plain)):
+                                  (plain.replace(digest.hex(), 'a' * 32), debug), (plain, plain),
+                                  (plain, debug.replace('!dx.source.contents', '!dx.source.other'))):
             compile_variant, _ = self.compile_variants([original, changed])
             with self.assertRaises(RuntimeError):
                 write_line_map('dxil', compile_variant, artifact, self.output, self.interface, 'fragment')
+
+    def test_dxil_values_match_by_definition_when_only_the_debug_module_names_them(self):
+        plain = '\n'.join((
+            'define internal float @Gain(float, i32* nocapture) #0 {',
+            '  %3 = load i32, i32* %1, align 4',
+            '  %4 = icmp eq i32 %3, 0',
+            '  br i1 %4, label %5, label %7',
+            '',
+            '; <label>:5                                       ; preds = %2',
+            '  %6 = fmul fast float %0, 2.000000e+00',
+            '  br label %7',
+            '',
+            '; <label>:7                                       ; preds = %5, %2',
+            '  %8 = phi float [ %6, %5 ], [ %0, %2 ]',
+            '  ret float %8',
+            '}'))
+        debug = '\n'.join((
+            'define internal float @Gain(float %value, i32* nocapture %mode) #0 !dbg !1 {',
+            'entry:',
+            '  call void @llvm.dbg.value(metadata float %value, i64 0, metadata !2, metadata !3), !dbg !4',
+            '  %0 = load i32, i32* %mode, align 4, !dbg !4, !tbaa !9 ; line:3 col:8',
+            '  %cmp = icmp eq i32 %0, 0, !dbg !5 ; line:3 col:13',
+            '  br i1 %cmp, label %"\\01?Scale@@YAMM@Z.exit", label %if.end, !dbg !5 ; line:3 col:8',
+            '',
+            '"\\01?Scale@@YAMM@Z.exit":                          ; preds = %entry',
+            '  %.i0 = fmul fast float %value, 2.000000e+00, !dbg !6 ; line:4 col:8',
+            '  br label %if.end',
+            '',
+            'if.end:                                           ; preds = %entry',
+            '  %result.0 = phi float [ %.i0, %"\\01?Scale@@YAMM@Z.exit" ], [ %value, %entry ]',
+            '  ret float %result.0, !dbg !7 ; line:5 col:2',
+            '}'))
+        original = list(dxil_instructions(plain))
+        located = list(dxil_instructions(debug))
+        self.assertEqual([row[0] for row in original], [row[0] for row in located])
+        self.assertEqual(['%#3 = load i32, i32* %#1, align 4', '4'], [located[1][0], located[1][2]])
+        self.assertEqual([0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 12], [row[1] for row in original])
+        for before, after in (('float %value, 2.0', 'float %.i0, 2.0'), ('[ %value, %entry ]', '[ %.i0, %entry ]'),
+                              ('label %if.end, !dbg', 'label %entry, !dbg'), ('i32 %0, 0', 'i32 %0, 1')):
+            with self.subTest(after=after):
+                self.assertIn(before, debug)
+                changed = [row[0] for row in dxil_instructions(debug.replace(before, after))]
+                self.assertNotEqual([row[0] for row in original], changed)
 
     def test_wgsl_with_directives_must_match_the_artifact_apart_from_blank_lines(self):
         artifact = self.output / 'artifact.wgsl'

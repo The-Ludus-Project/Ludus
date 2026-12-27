@@ -1125,7 +1125,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     mWorldFeatureDetail->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     mWorldFeatureDetail->setProperty("visualRole", QStringLiteral("secondary"));
     mWorldFeatureDetail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    connect(mWorldFeatures, &QTableWidget::currentCellChanged, this, [this]() { refreshWorldFeatureDetail(); });
+    connect(mWorldFeatures, &QTableWidget::currentCellChanged, this, &RendererWorkspace::refreshWorldFeatureDetail);
     previewLayout->addWidget(worldFeaturesHeading);
     previewLayout->addWidget(mWorldFeatures);
     previewLayout->addWidget(mWorldFeatureDetail);
@@ -1429,7 +1429,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         mSelectedNode = current->data(0, NODE_ROLE).toString();
         syncTreeSelection();
     });
-    connect(mTree, &QTreeWidget::itemDoubleClicked, this, [this]() { activateSelectedNode(); });
+    connect(mTree, &QTreeWidget::itemDoubleClicked, this, &RendererWorkspace::activateSelectedNode);
     setupResourceInspection();
     connect(mCanvas, &RenderGraphCanvas::InterfaceEditRequested, this, &RendererWorkspace::editConfigurationInterface);
     connect(mCanvas, &RenderGraphCanvas::NodeDetailsRequested, this, [this](const QString& node) {
@@ -1896,7 +1896,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         mHasPendingSourceChange = true;
         refreshWatchedSources();
     });
-    connect(this, &RendererWorkspace::JobFinished, this, [this]() { refreshWatchedSources(); });
+    connect(this, &RendererWorkspace::JobFinished, this, &RendererWorkspace::refreshWatchedSources);
     connect(this, &RendererWorkspace::DocumentChanged, this, [this]() {
         mSourceWatch.SetDocument(mDocument, mProjectRoot);
         updateCanvasDiagnostics();
@@ -1909,7 +1909,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
             Q_EMIT DocumentChanged();
         }
     });
-    connect(mViews, &QTabWidget::currentChanged, this, [this]() { updateChromeVisibility(); });
+    connect(mViews, &QTabWidget::currentChanged, this, &RendererWorkspace::updateChromeVisibility);
     connect(&mCanvas->GetHistory(), &RenderGraphHistory::Changed, this, &RendererWorkspace::refreshScriptNotes);
     renderStatus();
     renderPreview();
@@ -4329,25 +4329,25 @@ void RendererWorkspace::renderInspector()
 void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inoutParent)
 {
     QJsonObject node = selectedNode();
-    if (node.value(QStringLiteral("kind")) == QStringLiteral("ToneMap") &&
-        node.contains(QStringLiteral("curve")) == false)
+    const QString nodeKind = node.value(QLatin1StringView("kind")).toString();
+    if (nodeKind == QLatin1StringView("ToneMap") && node.contains(QStringLiteral("curve")) == false)
     {
         node.insert(QStringLiteral("curve"), QStringLiteral("Reinhard"));
     }
-    if (node.value(QStringLiteral("kind")) == QStringLiteral("Upscale") &&
+    if (nodeKind == QLatin1StringView("Upscale") &&
         node.value(QStringLiteral("algorithm")) == QStringLiteral("metalfx-spatial") &&
         node.contains(QStringLiteral("color_processing")) == false)
     {
         node.insert(QStringLiteral("color_processing"), QStringLiteral("Linear"));
     }
     populateNodeNameFields(outFields, inoutParent);
-    outFields.addRow(QStringLiteral("Kind"), new QLabel(node.value(QStringLiteral("kind")).toString(), &inoutParent));
-    if (CanDisableRenderGraphNode(node.value(QStringLiteral("kind")).toString()) == true)
+    outFields.addRow(QStringLiteral("Kind"), new QLabel(nodeKind, &inoutParent));
+    if (CanDisableRenderGraphNode(nodeKind) == true)
     {
         QCheckBox* enabled = new QCheckBox(&inoutParent);
         enabled->setObjectName(QStringLiteral("renderGraphField_enabled"));
         enabled->setChecked(IsRenderGraphNodeEnabled(node));
-        enabled->setToolTip(DescribeDisabledNode(node.value(QStringLiteral("kind")).toString()));
+        enabled->setToolTip(DescribeDisabledNode(nodeKind));
         connect(enabled, &QCheckBox::toggled, this, &RendererWorkspace::setSelectedNodeEnabled);
         outFields.addRow(QStringLiteral("Enabled"), enabled);
         if (enabled->isChecked() == false)
@@ -4360,7 +4360,7 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
             outFields.addRow(explanation);
         }
     }
-    if (node.value(QStringLiteral("kind")) == QStringLiteral("Switch"))
+    if (nodeKind == QLatin1StringView("Switch"))
     {
         const SwitchChoices choices = DescribeSwitchInputs(node, selectedConfiguration());
         QComboBox* selected = new QComboBox(&inoutParent);
@@ -4393,27 +4393,25 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
         }
         return;
     }
-    if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Buffer") &&
-        node.contains(QStringLiteral("bytes_per_pixel")) == false)
+    if (nodeKind == QLatin1StringView("Buffer") && node.contains(QStringLiteral("bytes_per_pixel")) == false)
     {
         populateBufferSizing(node, outFields, inoutParent);
     }
-    if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Upscale"))
+    if (nodeKind == QLatin1StringView("Upscale"))
     {
         QLabel* availability = new QLabel(GetUpscaleAvailabilityMessage(node), &inoutParent);
         availability->setObjectName(QStringLiteral("renderGraphUpscaleAvailability"));
         availability->setWordWrap(true);
         outFields.addRow(availability);
     }
-    if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Denoise") &&
-        GetDenoiseUnavailableMessage().isEmpty() == false)
+    if (nodeKind == QLatin1StringView("Denoise") && GetDenoiseUnavailableMessage().isEmpty() == false)
     {
         QLabel* availability = new QLabel(GetDenoiseUnavailableMessage(), &inoutParent);
         availability->setObjectName(QStringLiteral("renderGraphDenoiseAvailability"));
         availability->setWordWrap(true);
         outFields.addRow(availability);
     }
-    if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Scene"))
+    if (nodeKind == QLatin1StringView("Scene"))
     {
         populateSceneDomains(node, outFields, inoutParent);
     }
@@ -4429,7 +4427,8 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
         connect(expand, &QCheckBox::clicked, this, &RendererWorkspace::expandSceneBundle);
         outFields.addRow(QStringLiteral("Scene bundle"), expand);
     }
-    if (IsPipelineNode(node.value(QStringLiteral("kind")).toString()) == true)
+    const bool isPipeline = IsPipelineNode(nodeKind);
+    if (isPipeline == true)
     {
         RenderGraphPipelineEditor* editor = new RenderGraphPipelineEditor(node, &inoutParent);
         if (UsesRayLaunch(node) == true)
@@ -4568,12 +4567,11 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
         editor->ShowParts();
         outFields.addRow(editor);
     }
-    if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Subgraph"))
+    if (nodeKind == QLatin1StringView("Subgraph"))
     {
         outFields.addRow(QStringLiteral("Public Options"), createNodeOptionsEditor(inoutParent));
     }
-    if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("ComputePipeline") &&
-        IsSceneComputeNode(node) == false)
+    if (nodeKind == QLatin1StringView("ComputePipeline") && IsSceneComputeNode(node) == false)
     {
         QPushButton* trace = new QPushButton(QStringLiteral("Add Scene and View Inputs"), &inoutParent);
         trace->setObjectName(QStringLiteral("renderGraphAddSceneInputs"));
@@ -4581,7 +4579,7 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
         connect(trace, &QPushButton::clicked, this, &RendererWorkspace::makeSceneCompute);
         outFields.addRow(trace);
     }
-    if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("RayTracingPipeline") &&
+    if (nodeKind == QLatin1StringView("RayTracingPipeline") &&
         HasSceneRayInterface(QJsonDocument::fromJson(mDocument.GetDraft(manifestFile())).object()) == false)
     {
         QPushButton* enable = new QPushButton(QStringLiteral("Enable Scene Materials"), &inoutParent);
@@ -4592,7 +4590,7 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
         connect(enable, &QPushButton::clicked, this, &RendererWorkspace::enableSceneMaterials);
         outFields.addRow(enable);
     }
-    if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Raster"))
+    if (nodeKind == QLatin1StringView("Raster"))
     {
         QPushButton* migrate = new QPushButton(QStringLiteral("Convert to Graphics Pipeline"), &inoutParent);
         migrate->setObjectName(QStringLiteral("renderGraphMigratePipeline"));
@@ -4615,16 +4613,12 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
         if (name == QStringLiteral("id") || name == QStringLiteral("kind") || name == QStringLiteral("enabled") ||
             name == QStringLiteral("overrides") || name == QStringLiteral("options") ||
             name == QStringLiteral("shader_struct") ||
-            (name == QLatin1String(RENDER_GRAPH_SCENE_DOMAINS_FIELD) &&
-             node.value(QStringLiteral("kind")).toString() == QStringLiteral("Scene")) ||
-            (name == QStringLiteral("scale") &&
-             node.value(QStringLiteral("kind")).toString() == QStringLiteral("RenderSize")) ||
-            IsPipelineNode(node.value(QStringLiteral("kind")).toString()) == true)
+            (name == QLatin1String(RENDER_GRAPH_SCENE_DOMAINS_FIELD) && nodeKind == QLatin1StringView("Scene")) ||
+            (name == QStringLiteral("scale") && nodeKind == QLatin1StringView("RenderSize")) || isPipeline == true)
         {
             continue;
         }
-        const bool isAntialiasingMode =
-            node.value(QStringLiteral("kind")) == QStringLiteral("Antialias") && name == QStringLiteral("mode");
+        const bool isAntialiasingMode = nodeKind == QLatin1StringView("Antialias") && name == QStringLiteral("mode");
         QStringList choices =
             isAntialiasingMode == true
                 ? QStringList{QStringLiteral("Off"), QStringLiteral("Fast"), QStringLiteral("Balanced")}
@@ -4653,8 +4647,7 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                                                              : name,
                              combo);
         }
-        else if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Accumulate") &&
-                 name == QStringLiteral("samples"))
+        else if (nodeKind == QLatin1StringView("Accumulate") && name == QStringLiteral("samples"))
         {
             QSpinBox* samples = new QSpinBox(&inoutParent);
             samples->setObjectName(QStringLiteral("renderGraphField_samples"));
@@ -4668,8 +4661,7 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
             });
             outFields.addRow(QStringLiteral("Sample limit"), samples);
         }
-        else if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("ToneMap") &&
-                 name == QStringLiteral("exposure"))
+        else if (nodeKind == QLatin1StringView("ToneMap") && name == QStringLiteral("exposure"))
         {
             QDoubleSpinBox* exposure = new QDoubleSpinBox(&inoutParent);
             exposure->setObjectName(QStringLiteral("renderGraphField_exposure"));
@@ -4695,8 +4687,7 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
             });
             outFields.addRow(name, check);
         }
-        else if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("StructuredBuffer") &&
-                 name == QStringLiteral("count"))
+        else if (nodeKind == QLatin1StringView("StructuredBuffer") && name == QStringLiteral("count"))
         {
             const QString value = field.value().isString() == true ? field.value().toString()
                                                                    : QString::number(field.value().toInteger());
@@ -4726,8 +4717,8 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
             rowLayout->setContentsMargins(0, 0, 0, 0);
             QComboBox* mode = new QComboBox(row);
             mode->setObjectName(QStringLiteral("renderGraphExtentMode"));
-            const bool isSizeNode = node.value(QStringLiteral("kind")).toString() == QStringLiteral("RenderSize");
-            const bool isOutputSize = node.value(QStringLiteral("kind")).toString() == QStringLiteral("OutputSize");
+            const bool isSizeNode = nodeKind == QLatin1StringView("RenderSize");
+            const bool isOutputSize = nodeKind == QLatin1StringView("OutputSize");
             const QString source = isOutputSize == true ? QStringLiteral("Viewport")
                                    : isSizeNode == true ? QStringLiteral("Texture")
                                                         : QStringLiteral("RenderSize");

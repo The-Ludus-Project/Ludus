@@ -185,3 +185,4 @@ apps/editor/src/render_callback_preview.cpp
 apps/editor/src/render_callback_worker.cpp
 apps/editor/tests/render_callback_journey_tests.cpp
 apps/editor/tests/render_callback_tests.cpp
+modules/graphics/render_graph_cpu

@@ -1068,7 +1068,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     hasFlashlightChange = behaviorStage.HasLightChange;
                 }
             }
-            hasSequenceChange = world.Sequences.Stage(simulationSeconds, world.Scene);
+            hasSequenceChange = world.Sequences.Stage(simulationSeconds, world.Scene, world.Walk);
         }
         const bool hasInteractionLightChange =
             hasSwitchChange == true || behaviorStage.HasLightChange == true || hasFlashlightChange == true;
@@ -1132,7 +1132,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             if (hasSequenceChange == true)
             {
-                world.Sequences.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
+                world.Sequences.Finish(updated == rhi::RasterStatus::Ready, world.Scene, world.Walk);
             }
             if (stagedPickupOrNull != nullptr)
             {

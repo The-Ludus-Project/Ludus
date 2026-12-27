@@ -113,6 +113,16 @@ def reconcile(client, changed_at: datetime | None, *, should_write: bool, sleep=
     return 1 if missed else 0
 
 
+def replaced_rejection(client, run: dict) -> bool:
+    """A cancelled rerun can replace an earlier rejection in the latest job listing."""
+    if run.get("conclusion") != "cancelled" or run["run_attempt"] <= 1:
+        return False
+    previous = run["run_attempt"] - 1
+    jobs = batch_ci.read_job_pages(client.get, run["id"], attempt=previous)
+    facts = batch_ci.read_evidence(client.get, jobs, run_id=run["id"], attempt=previous)
+    return bool(facts.failures)
+
+
 def reevaluate(client, trigger: int | None, attempt: int | None, *, should_write: bool, sleep=time.sleep) -> int:
     if trigger is None and should_write:
         return reconcile(client, None, should_write=True, sleep=sleep)
@@ -124,10 +134,7 @@ def reevaluate(client, trigger: int | None, attempt: int | None, *, should_write
             return 0
     health = read_health(client)
     if trigger is not None and health.run_id != trigger:
-        # A manual cancellation can withdraw a rejection the watcher already
-        # announced. Restore the preceding decision even if it was green.
-        if (run.get("conclusion") == "cancelled" and (health.run_id is None or health.run_id < trigger)
-                and batch_ci.stopping_suite_jobs(list_jobs(client, trigger))):
+        if (health.run_id is None or health.run_id < trigger) and replaced_rejection(client, run):
             changed_at = batch_ci.parse_time(run.get("updated_at"))
             if changed_at is None:
                 raise HealthError("Missing cancellation time. Check open heads manually.")

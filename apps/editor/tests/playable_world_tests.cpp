@@ -19,6 +19,7 @@
 
 #include <ludus/content/scene_format/cooked_world_lighting.h>
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/content/sequence_content/sequence_content.h>
 #include <ludus/gameplay/weather/cloud_deck.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 
@@ -1428,5 +1429,170 @@ TEST_CASE("Switch rules cook addressed light bindings and preserve an accepted s
     CHECK(snapshot.Earth.DayLengthSeconds == format::DEFAULT_PLAYABLE_DAY_SECONDS);
     REQUIRE(snapshot.Switches.GetSize() == 2);
     CHECK(snapshot.Switches[1].LightSourceId == ComputeEntitySourceId(replacement));
+}
+
+TEST_CASE("Interact Sequence validates moving Static Collider parent scale and preserves prior snapshot",
+          "[world][playable-world][sequence]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QString root = temporary.filePath("project"_L1);
+    const QString source = temporary.filePath("source"_L1);
+    QString error;
+    REQUIRE(CopyTree(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/content/scene_cook/tests/fixtures/gltf/maps"),
+                     source) == true);
+    REQUIRE(PrepareImportedLevel(root, QStringLiteral("scenes/frame.lulevel"), source, error, "scene.gltf") == true);
+    REQUIRE(PrepareImportedLevel(root, QStringLiteral("scenes/door.lulevel"), source, error, "scene.gltf") == true);
+    const QJsonObject frameLevel =
+        QJsonDocument::fromJson(ReadBytes(QDir(root).filePath("scenes/frame.lulevel"_L1))).object();
+    const QJsonObject doorLevel =
+        QJsonDocument::fromJson(ReadBytes(QDir(root).filePath("scenes/door.lulevel"_L1))).object();
+    const QString frame = frameLevel.value("objects"_L1).toArray().first().toObject().value("id"_L1).toString();
+    const QString door = doorLevel.value("objects"_L1).toArray().first().toObject().value("id"_L1).toString();
+    REQUIRE(frame.isEmpty() == false);
+    REQUIRE(door.isEmpty() == false);
+    REQUIRE(frame != door);
+
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset("world.schema.json"_L1, schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    REQUIRE(world.ImportScene(frameLevel, error) == true);
+    REQUIRE(world.ImportScene(doorLevel, error) == true);
+
+    const foundation::identity::EntropySource entropy = platform::GetSystemEntropySource();
+    QString spawn;
+    REQUIRE(CreateWorldObject(world, entropy, "First Person Player"_L1, spawn, error) == true);
+    REQUIRE(world.Attach(frame, error, GetStaticColliderComponentId()) == true);
+    REQUIRE(world.Attach(door, error, GetStaticColliderComponentId()) == true);
+
+    const QString sequenceComponent = QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_SEQUENCE.data());
+    REQUIRE(world.Attach(door, error, sequenceComponent) == true);
+    const QJsonObject authoredDoor = world.Entity(door);
+    QJsonObject doorComponents = authoredDoor.value("components"_L1).toObject();
+    QJsonObject sequenceSettings = doorComponents.value(sequenceComponent).toObject();
+    sequenceSettings.insert("clip"_L1, "door.luseq.json"_L1);
+    sequenceSettings.insert("reach"_L1, 3.0);
+    doorComponents.insert(sequenceComponent, sequenceSettings);
+    QJsonObject doorPlacement = world.ScenePlacement(authoredDoor);
+    doorPlacement.insert("parent"_L1, frame);
+    doorPlacement.insert("scale"_L1, QJsonArray{0.9, 2.1, 0.1});
+    REQUIRE(world.Edit(door, doorComponents, authoredDoor.value("name"_L1).toString(), error, &doorPlacement) == true);
+
+    const auto setFrameScale = [&](const QJsonArray& scale) {
+        const QJsonObject authoredFrame = world.Entity(frame);
+        QJsonObject framePlacement = world.ScenePlacement(authoredFrame);
+        framePlacement.insert("scale"_L1, scale);
+        REQUIRE(world.Edit(frame,
+                           authoredFrame.value("components"_L1).toObject(),
+                           authoredFrame.value("name"_L1).toString(),
+                           error,
+                           &framePlacement) == true);
+    };
+
+    const QString worldPath = QDir(root).filePath("sequence-door.world.json"_L1);
+    const auto saveAndWriteClip = [&] {
+        const QByteArray worldBytes = QJsonDocument(world.Draft()).toJson(QJsonDocument::Compact);
+        QFile worldFile(worldPath);
+        REQUIRE(worldFile.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+        REQUIRE(worldFile.write(worldBytes) == worldBytes.size());
+        worldFile.close();
+
+        content::sequence_content::SequenceDocument clip;
+        const QByteArray worldIdBytes = world.Draft().value("document"_L1).toString().toLatin1();
+        const QByteArray doorIdBytes = door.toLatin1();
+        constexpr std::string_view ASSET = "9f18c72e-0b44-4a91-8b76-2d33110055aa";
+        REQUIRE(foundation::identity::TryParseUuid(ASSET.data(),
+                                                   ASSET.size(),
+                                                   foundation::identity::UuidPolicy::RequireVersion4,
+                                                   clip.Sequence.Value) == foundation::identity::UuidStatus::Success);
+        if (world.HasUuidRecords() == true)
+        {
+            REQUIRE(foundation::identity::TryParseUuid(worldIdBytes.constData(),
+                                                       static_cast<foundation::usize>(worldIdBytes.size()),
+                                                       foundation::identity::UuidPolicy::RequireVersion4,
+                                                       clip.World.Document.Value) ==
+                    foundation::identity::UuidStatus::Success);
+        }
+        const QByteArray digest = QCryptographicHash::hash(worldBytes, QCryptographicHash::Sha256);
+        for (qsizetype i = 0; i < digest.size(); ++i)
+        {
+            clip.World.ContentDigest[static_cast<foundation::usize>(i)] = static_cast<foundation::uint8>(digest.at(i));
+        }
+        clip.World.HasContentDigest = true;
+        clip.TicksPerSecond = gameplay::sequencer::FLICKS_PER_SECOND;
+        clip.PlaybackEndTick = gameplay::sequencer::FLICKS_PER_SECOND + 1;
+        content::sequence_content::SequenceBindingRecord binding;
+        binding.BindingId = 1;
+        if (world.HasUuidRecords() == true)
+        {
+            binding.Kind = gameplay::sequencer::SequenceBindingKind::WorldObject;
+            REQUIRE(foundation::identity::TryParseUuid(doorIdBytes.constData(),
+                                                       static_cast<foundation::usize>(doorIdBytes.size()),
+                                                       foundation::identity::UuidPolicy::RequireVersion4,
+                                                       binding.Object.Value) ==
+                    foundation::identity::UuidStatus::Success);
+        }
+        else
+        {
+            binding.Kind = gameplay::sequencer::SequenceBindingKind::LegacyWorldObject;
+            REQUIRE(binding.LegacyKey.Set(door.toStdString()) == true);
+        }
+        REQUIRE(clip.Bindings.TryAdd(binding) == true);
+        content::sequence_content::SequenceContentError sequenceError;
+        REQUIRE(content::sequence_content::TryAddSequenceObjectRotationTrack(1, 1, {}, clip, sequenceError) ==
+                content::sequence_content::SequenceContentStatus::Success);
+        foundation::math::Quaternion openRotation;
+        REQUIRE(foundation::math::TryFromAxisAngle({0, 1, 0},
+                                                   foundation::math::DegreesToRadians(90.0F),
+                                                   openRotation) == foundation::math::MathStatus::Success);
+        REQUIRE(content::sequence_content::TrySetSequenceObjectRotationKey(
+                    1,
+                    {gameplay::sequencer::FLICKS_PER_SECOND, openRotation},
+                    clip,
+                    sequenceError) == content::sequence_content::SequenceContentStatus::Success);
+        content::Bytes encoded;
+        REQUIRE(content::sequence_content::TryWriteSequenceSource(clip, encoded, sequenceError) ==
+                content::sequence_content::SequenceContentStatus::Success);
+        QFile clipFile(QDir(root).filePath("door.luseq.json"_L1));
+        REQUIRE(clipFile.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+        REQUIRE(clipFile.write(reinterpret_cast<const char*>(encoded.Data().data()),
+                               static_cast<qint64>(encoded.Data().size())) ==
+                static_cast<qint64>(encoded.Data().size()));
+        clipFile.close();
+    };
+
+    const QString output = QDir(root).filePath("sequence-door.luplay"_L1);
+    const auto prepare = [&] {
+        return PreparePlayableWorld(root, "sequence-door.world.json"_L1, world, "raster"_L1, output, nullptr, error);
+    };
+
+    // A scaled door leaf with Static Collider under a uniformly scaled parent prepares cleanly.
+    setFrameScale(QJsonArray{1, 1, 1});
+    saveAndWriteClip();
+    const bool isPrepared = prepare();
+    INFO(error.toStdString());
+    REQUIRE(isPrepared == true);
+    const QByteArray accepted = ReadBytes(output);
+    first_person::PlayableSnapshot snapshot;
+    REQUIRE(Decode(accepted, snapshot) == true);
+    REQUIRE(snapshot.Sequences.GetSize() == 1);
+    CHECK(snapshot.ColliderObjects.IsEmpty() == false);
+
+    // Non-uniformly scaling the parent rejects the moving collider with a clear repair and keeps the snapshot.
+    setFrameScale(QJsonArray{2, 1, 1});
+    saveAndWriteClip();
+    CHECK(prepare() == false);
+    CHECK(error.contains("non-uniformly scaled or sheared parent"_L1) == true);
+    CHECK(error.contains("uniform values"_L1) == true);
+    CHECK(ReadBytes(output) == accepted);
+
+    // Removing Static Collider from the leaf allows the visual-only sequence under the same parent.
+    REQUIRE(world.Detach(door, error, GetStaticColliderComponentId()) == true);
+    saveAndWriteClip();
+    const bool isVisualOnlyPrepared = prepare();
+    INFO(error.toStdString());
+    REQUIRE(isVisualOnlyPrepared == true);
 }
 } // namespace ludus::editor::tests

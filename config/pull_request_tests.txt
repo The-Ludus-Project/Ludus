@@ -83,6 +83,7 @@ ludus_geometry_content_tests
 ludus_geometry_format_tests
 ludus_graphics_text_tests
 ludus_human_hair_tests
+ludus_human_population_tests
 ludus_input_alloc_tests
 ludus_input_tests
 ludus_link_session_tests
@@ -131,6 +132,7 @@ ludus_reflection_tests
 ludus_render_callback_worker_tests
 ludus_render_callbacks_tests
 ludus_render_graph_bindings
+ludus_render_graph_cpu_tests
 ludus_render_graph_pipeline_tests
 ludus_render_script_staging_tests
 ludus_render_variables_tests

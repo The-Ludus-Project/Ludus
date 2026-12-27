@@ -354,11 +354,42 @@ the [runner retry](#retry-jobs-that-found-no-runner) and the replacement of a st
 dispatch as the same bot actor, as did the develop wake retired on 2026-11-13, so the
 actor alone cannot distinguish them.
 
-Replay the three historical runs and the rerun fixtures with
-`PYTHONPATH=scripts/python python3 -m unittest test_batch_outcome`. After the
-reporting workflow reaches `main`, compare the next promoted and rejected
-attempts with their Actions job timelines, including documentation publication
-on promotion and the watcher and cancellation logs on rejection.
+The outcome, Develop health, starter, watcher and runner retry share the job
+evidence in `batch_ci.py`. An independent failure or a GitHub execution timeout
+on a started step rejects the candidate even if another job lost its runner.
+A cancellation alone does not identify who stopped the run. The report confirms
+a coordinator stop only from its cancellation request. An aggregate failure
+alone yields **Unknown**. Refresh the listing before acting. Incomplete or
+conflicting evidence blocks a health read and prevents automatic retry.
+**Incomplete validation** with confirmed acquisition loss preserves previous
+health. Check [runner retry](#retry-jobs-that-found-no-runner) before dispatching.
+Only the coordinator's required workflow results, ancestry checks and explicit
+lease can advance `main`. The report runs separately with read permissions.
+
+Download the **batch-outcome** artifact for the version 1 JSON record. The
+summary covers the requested attempt and up to five earlier attempts in that
+run. It lists omitted attempts, unknown captures and missing runtime counts.
+The JSON links job copies to their original attempt using name and completion
+time within the run. Copies add zero runtime. Missing times stay unknown.
+To combine overlapping reports from several runs, extract each into its own
+directory and run
+
+```bash
+python3 scripts/python/batch_telemetry.py reports/*/batch-outcome.json
+```
+
+The totals count each repository, run and attempt once. Candidates group by
+repository, captured base and candidate SHA. Each keeps the first actionable
+job and latest validation, promotion and documentation publication results.
+A promoted candidate stays promoted through a publication retry. First-parent
+commits above the base count once across candidates. Carried changes are those
+seen in more than one candidate. Missing history or more than 100 changes
+makes that change set unknown. The counts describe the supplied reports only.
+
+Replay the historical captures and recovery cases offline with
+`PYTHONPATH=scripts/python python3 -m unittest test_batch_outcome test_batch_evidence`.
+The [comparison review](../architecture/engineering-quality.md#one-interpretation-of-batch-evidence)
+explains the observed differences.
 
 ### Stop a failed batch early
 
@@ -656,9 +687,13 @@ in this repository, since fork dispatches do not run here.
 
 Once the workflow definitions reach `main`, **Watch for failed suites** dispatches
 `develop-health.yml` on the first independent failure and on a changed set.
-The watcher coalesces sorted names within a run attempt. A cancellation on a
-runner also wakes the reader to check for an execution timeout. The existing
-completion signal reconciles missed updates and recovery. A dispatch failure
+The watcher coalesces sorted names within a run attempt. A cancelled job
+triggers a refresh when its annotation confirms an execution timeout. An
+aggregate failure or a lost runner alone leaves the previous decision intact.
+Cancelling a run preserves independent failures already recorded in that attempt.
+If a cancelled rerun replaces a rejection and establishes no decision, the reader
+restores the preceding batch's health. The existing completion signal reconciles
+missed updates and recovery. A dispatch failure
 warns and retries on the next poll without changing validation or promotion.
 
 Only trusted `main` runs the writer. It reads the current batch and open PR heads

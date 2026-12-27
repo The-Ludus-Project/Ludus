@@ -197,6 +197,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      checks: read
     outputs:
       should_stop: ${{ steps.watch.outputs.should_stop }}
     steps:
@@ -212,7 +213,7 @@ jobs:
 
   stop:
     name: Cancel failed batch
-    # Develop health identifies a stopped batch by this job, so it counts as red.
+    # The runner retry excludes batches stopped after a confirmed failure.
     # Thanks to GitHub, "REST API endpoints for workflow runs", Cancel a workflow run:
     # https://docs.github.com/en/rest/actions/workflow-runs#cancel-a-workflow-run
     needs: watch

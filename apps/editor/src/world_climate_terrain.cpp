@@ -1,7 +1,7 @@
 // Reads a World terrain entity as the EG0 height, exposure and drainage fields of climate and habitat generation.
 #include "internal/world_climate_terrain.h"
 
-#include "internal/render_scene.h"
+#include "internal/preview_geometry.h"
 #include "internal/world_document.h"
 #include "internal/world_terrain.h"
 

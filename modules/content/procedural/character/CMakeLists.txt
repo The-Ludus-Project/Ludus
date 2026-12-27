@@ -15,6 +15,9 @@ add_library(ludus_procedural_character STATIC
     src/human_mesh.cpp
     src/human_motion.cpp
     src/human_motion_evaluation.cpp
+    src/human_population.cpp
+    src/human_population_assignment.cpp
+    src/human_population_bytes.cpp
     src/human_rig.cpp
     src/human_rig_bytes.cpp
     src/human_rig_evaluation.cpp
@@ -30,6 +33,7 @@ target_sources(ludus_procedural_character PUBLIC FILE_SET public_headers TYPE HE
         include/ludus/content/procedural/character/human_family.h
         include/ludus/content/procedural/character/human_hair.h
         include/ludus/content/procedural/character/human_motion.h
+        include/ludus/content/procedural/character/human_population.h
         include/ludus/content/procedural/character/human_rig.h)
 target_link_libraries(ludus_procedural_character
     PUBLIC Ludus::ProceduralCore Ludus::Animation Ludus::FoundationMath
@@ -77,16 +81,26 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(ludus_human_hair_current PROPERTIES
         LABELS "unit;content;procedural;generated-source" TIMEOUT 120)
     find_package(Catch2 3 REQUIRED CONFIG)
-    add_executable(ludus_procedural_character_tests tests/human_appearance_tests.cpp tests/human_body_tests.cpp tests/human_face_tests.cpp tests/human_family_tests.cpp tests/human_hair_tests.cpp tests/human_motion_tests.cpp tests/human_rig_tests.cpp)
+    add_executable(ludus_procedural_character_tests
+        tests/human_appearance_tests.cpp
+        tests/human_body_tests.cpp
+        tests/human_face_tests.cpp
+        tests/human_family_tests.cpp
+        tests/human_hair_tests.cpp
+        tests/human_motion_tests.cpp
+        tests/human_population_tests.cpp
+        tests/human_rig_tests.cpp)
     target_link_libraries(ludus_procedural_character_tests PRIVATE Ludus::ProceduralCharacter Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_procedural_character_tests)
     ludus_enable_test_exceptions(ludus_procedural_character_tests)
-    # The hair cases measure thousands of cards per cook, so they run under their own deadline.
-    add_test(NAME ludus_procedural_character_tests COMMAND ludus_procedural_character_tests "~[hair]"
+    # Population replay cooks several complete rosters. Give it and hair their own deadlines.
+    add_test(NAME ludus_procedural_character_tests COMMAND ludus_procedural_character_tests "~[hair]~[population]"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human")
     add_test(NAME ludus_human_hair_tests COMMAND ludus_procedural_character_tests "[hair]"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human")
-    set_tests_properties(ludus_procedural_character_tests PROPERTIES
+    add_test(NAME ludus_human_population_tests COMMAND ludus_procedural_character_tests "[population]"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human")
+    set_tests_properties(ludus_procedural_character_tests ludus_human_population_tests PROPERTIES
         LABELS "unit;content;procedural" TIMEOUT 120)
     # ASan and UBSan run the hair cases about 10 times slower: 13 s became 131-213 s on a laptop
     # whose development run takes almost twice as long as the pull request runner's (7 s).

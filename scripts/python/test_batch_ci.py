@@ -689,6 +689,31 @@ class WatchTests(unittest.TestCase):
         client.request.assert_called_once_with("actions/workflows/develop-health.yml/dispatches", "POST", {
             "ref": "main", "inputs": {"run_id": "42", "run_attempt": "2", "running": "true"}})
 
+    def test_watcher_refreshes_only_for_a_confirmed_timeout_in_this_attempt(self):
+        cancelled = watched_job("native / Editor", conclusion="cancelled", completed=START)
+        cancelled.update(id=41, run_attempt=2, runner_name="hosted",
+                         steps=[{"started_at": START.isoformat(), "conclusion": "cancelled"}])
+        gate = watched_job("native / Ubuntu Clang", conclusion="failure", completed=START)
+        end = watched_job(batch_ci.COMPLETION_JOB, "queued")
+        annotations = [[], [{"annotation_level": "failure",
+                             "message": "The job has exceeded the maximum execution time of 1m0s"}]]
+        listings = [[cancelled, gate], [cancelled, gate, end]]
+
+        def read(path):
+            if path.startswith("check-runs/"):
+                return annotations.pop(0)
+            if "/attempts/1/" in path:
+                return {"total_count": 1, "jobs": [dict(cancelled, run_attempt=1, conclusion="success")]}
+            jobs = listings.pop(0)
+            return {"total_count": len(jobs), "jobs": jobs}
+
+        client = mock.Mock()
+        client.request.side_effect = read
+        with mock.patch("batch_ci.signal_health") as signal:
+            result = batch_ci.watch(client, 42, attempt=2, sleep=lambda seconds: None)
+        self.assertEqual(result, (False, ["native / Editor"]))
+        signal.assert_called_once_with(client, 42, 2)
+
     def test_watch_polls_until_the_grace_period_after_a_failure(self):
         running = [watched_job("native / ASan and UBSan (1/4)", "in_progress")]
         failed = [*running, watched_job("native / Build-time budget", conclusion="failure",
@@ -769,7 +794,9 @@ class WatchTests(unittest.TestCase):
             def request(self, path):
                 return {"total_count": self.total, "jobs": [{"name": "native / x"}] * self.per_page}
 
-        self.assertEqual(len(batch_ci.list_run_jobs(Client(150, 100), 1)), 200)
+        self.assertEqual(len(batch_ci.list_run_jobs(Client(200, 100), 1)), 200)
+        with self.assertRaises(batch_ci.BatchError):
+            batch_ci.list_run_jobs(Client(150, 100), 1)
         with self.assertRaises(batch_ci.BatchError):
             batch_ci.list_run_jobs(Client(10_000, 100), 1)
 
@@ -904,6 +931,8 @@ class WorkflowContractTests(unittest.TestCase):
     def test_failed_batch_is_stopped_by_trusted_code_outside_promotion(self):
         workflow = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
         watch = workflow.split("\n  watch:\n", 1)[1].split("\n\n  ", 1)[0]
+        self.assertIn("checks: read", watch)
+        self.assertIn("actions: write", watch)
         self.assertIn("    needs: snapshot\n", watch)
         self.assertIn("    if: needs.snapshot.outputs.should_run == 'true'\n", watch)
         self.assertIn("    name: Watch for failed suites\n", watch)
@@ -1170,7 +1199,7 @@ class RetryClient:
             return {"total_count": len(jobs), "jobs": jobs}
         match = re.fullmatch(r"check-runs/(\d+)/annotations\?per_page=50", path)
         if match is not None:
-            return [{"message": message} for message in self.annotations.get(int(match.group(1)), [])]
+            return [{"message": message, "annotation_level": "failure"} for message in self.annotations.get(int(match.group(1)), [])]
         raise AssertionError(path)
 
 
@@ -1210,7 +1239,8 @@ class RunnerRetryTests(unittest.TestCase):
         self.assertEqual(lines[-1], "No job was cancelled for lack of a runner.")
         # The newer-batch check directly precedes the request, after the delay.
         rerun_index = client.requests.index(("POST", "actions/jobs/7/rerun"))
-        self.assertTrue(client.requests[rerun_index - 1][1].startswith("actions/workflows/"))
+        self.assertTrue(client.requests[rerun_index - 2][1].startswith("actions/workflows/"))
+        self.assertEqual(client.requests[rerun_index - 1], ("GET", "actions/runs/42"))
 
     def test_a_batch_that_starts_during_the_delay_supersedes_the_retry(self):
         newer = {"id": 50, "status": "in_progress", "jobs": [batch_job(52, "native / changes", status="queued")]}
@@ -1235,6 +1265,16 @@ class RunnerRetryTests(unittest.TestCase):
                 batch_job(first_id, self.ASAN, "cancelled", runner="", completed_at=asan_at),
                 batch_job(first_id + 1, self.WIKI, "cancelled", runner="", completed_at=wiki_at),
                 batch_job(4, "native / Ubuntu Clang", "failure")]
+
+    def test_recheck_attempt_after_the_retry_delay(self):
+        client = RetryClient([self.expired_attempt(), self.passed_attempt()], annotations={7: [UNACQUIRED]})
+
+        def supersede(_seconds):
+            client.attempt = 2
+
+        _, lines = batch_ci.retry_unacquired(client, 42, clock=lambda: START, sleep=supersede)
+        self.assertIn("superseded", lines[-1])
+        self.assertEqual(client.reruns, [])
 
     def test_every_unacquired_job_is_rerun_in_one_round(self):
         passed = [batch_job(20, self.ASAN), batch_job(21, self.WIKI), batch_job(22, "native / Ubuntu Clang")]
@@ -1419,7 +1459,7 @@ class AwaitedRetryTests(unittest.TestCase):
                 return {"total_count": len(jobs), "jobs": jobs}
             match = re.fullmatch(r"check-runs/(\d+)/annotations.*", path)
             self.assertIsNotNone(match, path)
-            return [{"message": message} for message in annotations.get(int(match.group(1)), [])]
+            return [{"message": message, "annotation_level": "failure"} for message in annotations.get(int(match.group(1)), [])]
 
         return batch_ci.run_awaiting_retry(mock.Mock(request=request), 90, now=START)
 
@@ -1491,7 +1531,7 @@ class HeldBatchTests(unittest.TestCase):
                 return {"total_count": len(listed), "jobs": listed}
             match = re.fullmatch(r"check-runs/(\d+)/annotations.*", path)
             self.assertIsNotNone(match, path)
-            return [{"message": message} for message in notices.get(int(match.group(1)), [])]
+            return [{"message": message, "annotation_level": "failure"} for message in notices.get(int(match.group(1)), [])]
 
         return mock.Mock(request=request, requests=requests)
 

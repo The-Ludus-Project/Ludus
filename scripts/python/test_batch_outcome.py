@@ -41,6 +41,10 @@ class ReplayClient:
             if path == f"{prefix}/jobs?per_page=100&page=1":
                 jobs = fixture["jobs"]
                 return {"total_count": len(jobs), "jobs": jobs}
+        if path.startswith("check-runs/"):
+            return []
+        if path.startswith("git/commits/"):
+            raise batch_ci.BatchError("History unavailable")
         if path.startswith("commits/"):
             sha = path.removeprefix("commits/")
             for fixture in self.attempts.values():
@@ -190,7 +194,7 @@ class WatchTelemetryTests(unittest.TestCase):
         output = StringIO()
         with (patch.object(batch_ci, "list_run_jobs", return_value=jobs),
               patch.object(batch_ci, "has_waiting_batch", return_value=True), redirect_stdout(output)):
-            self.assertEqual(batch_ci.watch(None, 1, clock=lambda: now, sleep=advance,
+            self.assertEqual(batch_ci.watch(Mock(), 1, clock=lambda: now, sleep=advance,
                                             grace_seconds=120), (True, ["native / ASan"]))
         self.assertEqual(output.getvalue().splitlines(), [
             "Batch report observed failure 101 at 2026-11-12T00:00:00+00:00",
