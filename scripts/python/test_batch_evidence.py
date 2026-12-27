@@ -97,6 +97,33 @@ class ComparisonTests(unittest.TestCase):
             self.assertIn(str(outcome.find_job(first["jobs"], outcome.CAPTURE)["id"]), capture["origin_url"])
             self.assertNotIn("Validate frozen", json.dumps(data))
 
+    def test_rerun_preserves_interruption_after_suites_passed(self):
+        first = load_fixture(PROMOTED)
+        first["run"]["conclusion"] = "cancelled"
+        for job in first["jobs"]:
+            if job["name"] in {outcome.PROMOTE, outcome.PUBLISH}:
+                job["conclusion"] = "cancelled"
+        second = load_fixture(PROMOTED)
+        second["run"]["run_attempt"] = 2
+        second["jobs"] = [dict(job, run_attempt=2) for job in second["jobs"]]
+        client = ReplayClient(first, second)
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+                outcome, "read_job_log", side_effect=lambda _, job_id: client.logs.get(job_id, "")):
+            path = Path(directory) / "record.json"
+            outcome.collect_report(client, PROMOTED, 1, record_path=path)
+            original = json.loads(path.read_text())["records"][0]
+            outcome.collect_report(client, PROMOTED, 2, record_path=path)
+            records = json.loads(path.read_text())["records"]
+            self.assertEqual(original["validation"], "interrupted")
+            self.assertEqual(records[0], original)
+            self.assertEqual(records[1]["validation"], "passed")
+            # A stale response cannot supply the earlier conclusion or capture.
+            first["run"]["run_attempt"] = 2
+            outcome.collect_report(client, PROMOTED, 2, record_path=path)
+            missing = json.loads(path.read_text())["records"][0]
+            self.assertEqual(missing["validation"], "unknown")
+            self.assertIsNone(missing["candidate"])
+
     def test_overlapping_reports_retain_first_failure_and_count_carried_changes_once(self):
         first = dict(repository=REPOSITORY, run_id=10, attempt=1, base="a", candidate="b", jobs=[],
                      validation="rejected", first_actionable_job={"id": 7}, changes=["b"],

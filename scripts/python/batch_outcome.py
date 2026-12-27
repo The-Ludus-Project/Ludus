@@ -313,24 +313,29 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
     return "\n".join(lines) + "\n"
 
 
-def collect_report(client: GitHub, run_id: int, attempt: int, *, record_path: Path | None = None) -> str:
-    run_path = f"actions/runs/{run_id}"
-    run = client.request(f"{run_path}/attempts/{attempt}")
-    if (run.get("id") != run_id or run.get("run_attempt") != attempt
-            or run.get("status") != "completed" or run.get("head_branch") != "main"
-            or run.get("path") != ".github/workflows/batch-ci.yml"
+def read_attempt(client: GitHub, run_id: int, attempt: int) -> dict:
+    run = client.request(f"actions/runs/{run_id}/attempts/{attempt}")
+    if (not isinstance(run, dict) or run.get("id") != run_id or run.get("run_attempt") != attempt
+            or run.get("status") != "completed" or not run.get("conclusion")
+            or run.get("head_branch") != "main" or run.get("path") != ".github/workflows/batch-ci.yml"
             or (run.get("head_repository") or {}).get("full_name") != client.repository):
         raise BatchError("Expected a completed main coordinator attempt in this repository.")
+    return run
 
+
+def collect_report(client: GitHub, run_id: int, attempt: int, *, record_path: Path | None = None) -> str:
+    run_path = f"actions/runs/{run_id}"
+    run = read_attempt(client, run_id, attempt)
     url = f"https://github.com/{client.repository}/actions/runs/{run_id}"
     records = []
     origins, copied, logs, changes = {}, {}, {}, {}
     prior_capture, prior_promotion = {}, {}
     first = max(1, attempt - MAX_PRIOR_ATTEMPTS)
     for number in range(first, attempt + 1):
-        listing = load_optional(lambda: list_run_jobs(client, run_id, attempt=number))
+        metadata = run if number == attempt else load_optional(read_attempt, client, run_id, number, default={})
+        listing = load_optional(lambda: list_run_jobs(client, run_id, attempt=number)) if metadata else None
         jobs = [job for job in listing or [] if job.get("run_attempt", number) == number]
-        conclusion = run.get("conclusion") if number == attempt else None
+        conclusion = metadata.get("conclusion")
         facts = load_optional(lambda: read_evidence(client.request, jobs, attempt=number, copied=copied,
                                                     conclusion=conclusion))
         unavailable = listing is None or facts is None
@@ -366,7 +371,8 @@ def collect_report(client: GitHub, run_id: int, attempt: int, *, record_path: Pa
         elif not skip and validation == "unvalidated" and candidate and ran(publication) and prior_promotion:
             validation = "passed"
         failure = telemetry.first_failure(facts)
-        row = dict(repository=client.repository, run_id=run_id, attempt=number, workflow_sha=run.get("head_sha"),
+        row = dict(repository=client.repository, run_id=run_id, attempt=number, workflow_sha=metadata.get("head_sha"),
+                   conclusion=conclusion,
                    url=f"{url}/attempts/{number}", candidate=candidate, base=base, changes=changes.get((base, candidate)),
                    capture_attempt=capture.get("run_attempt"), validation=validation,
                    promotion=promotion.get("conclusion") or UNKNOWN,
