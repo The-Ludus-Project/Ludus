@@ -203,11 +203,14 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
                          if message == f"- {first_failure.get('name')}"), None)
 
     no_batch = bool(skip_reason or ran(find_job(jobs, NO_VALIDATION)))
-    promoted = promotion.get("conclusion") == "success"
+    promoted = promotion.get("conclusion") == "success" and not inherited_promotion
     cancelled = run.get("conclusion") == "cancelled"
     # One job that found no runner also concludes a batch that ran to its end as cancelled.
     was_cut_short = cancelled and not has_run_to_end(jobs)
-    if promoted:
+    if inherited_promotion:
+        outcome = "Previously promoted"
+        reason = f"Actions reused the successful promotion from attempt {inherited_promotion['run_attempt']}."
+    elif promoted:
         outcome, reason = "Promoted", "The trusted promotion job succeeded."
     elif no_batch:
         outcome = "Stale no-op" if (skip_reason or "").startswith("main advanced") else "No validation"
@@ -217,13 +220,12 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
         reason = ("A required job failed and the coordinator requested an early stop." if cancel_at else
                   "A required job failed. The cancellation request is unknown." if was_cut_short else
                   "A required job failed.")
-    elif inherited_promotion and ran(publish) and not ran(promotion):
-        outcome = "Previously promoted"
-        reason = f"This attempt retried publication after promotion in attempt {inherited_promotion['run_attempt']}."
     elif validation == "capacity":
         outcome, reason = "Incomplete validation", "Hosted runner unavailable. Check the bounded runner retry."
     elif validation == UNKNOWN:
         outcome, reason = "Unknown", "Refresh the job and annotation listings before deciding how to recover."
+    elif promotion in evidence.unacquired:
+        outcome, reason = "Promotion incomplete", "Promotion found no hosted runner. Check the bounded runner retry."
     elif validation == "interrupted" or cancelled:
         outcome, reason = "Cancelled", "No coordinator rejection or stale decision was established."
     elif ran(promotion):
@@ -241,6 +243,7 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
     publication = publish.get("conclusion") or UNKNOWN
     if publication == UNKNOWN and no_batch:
         publication = "not run"
+    promotion_result = "reused" if inherited_promotion else promotion.get("conclusion") or UNKNOWN
     lines = [
         "# Develop-to-main batch outcome",
         f"[Coordinator run {run_id}, attempt {attempt}]({attempt_url})",
@@ -252,7 +255,7 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
         f"- Candidate: `{candidate}`" if candidate else
         ("- Candidate: none captured" if no_batch else "- Candidate: unknown"),
         f"- Base: `{base}`" if base else "- Base: unknown",
-        f"- Validation: {validation}. Promotion: {markdown(promotion.get('conclusion') or UNKNOWN)}.",
+        f"- Validation: {validation}. Promotion: {markdown(promotion_result)}.",
         f"- Promotion step completion: {show_time(promoted_at)}.",
         f"- Documentation publication: {markdown(publication)}.",
         "",
@@ -354,7 +357,8 @@ def collect_report(client: GitHub, run_id: int, attempt: int, *, record_path: Pa
                 # A copied capture has a fresh id but no log of its own.
                 logs[capture["id"]] = logs.get(prior_capture["id"], "")
             capture = dict(capture, run_attempt=origin)
-        elif any(ran(job) for job in jobs if is_suite_job(job["name"]) or job["name"] in {PROMOTE, PUBLISH}):
+        elif any(ran(job) or job in facts.unacquired for job in jobs
+                 if is_suite_job(job["name"]) or job["name"] in {PROMOTE, PUBLISH}):
             capture = prior_capture
         candidate, base, skip = capture_evidence(logs.get(capture.get("id"), ""))
         if not listing:
@@ -363,19 +367,29 @@ def collect_report(client: GitHub, run_id: int, attempt: int, *, record_path: Pa
             changes[base, candidate] = load_optional(telemetry.first_parent_changes, client.request, base, candidate)
         promotion = find_job(jobs, PROMOTE)
         publication = find_job(jobs, PUBLISH)
+        # Partial reruns can either omit a successful promotion or copy it
+        # under a new job id. Count only the attempt that performed the push.
+        reused_promotion = {}
+        if promotion.get("conclusion") == "success":
+            origin = find_job(entries, PROMOTE)["origin_attempt"]
+            if origin != number:
+                reused_promotion = dict(promotion, run_attempt=origin)
+        elif not promotion and (ran(publication) or publication in facts.unacquired):
+            reused_promotion = prior_promotion
+        promotion_result = "reused" if reused_promotion else promotion.get("conclusion") or UNKNOWN
         validation = facts.validation
         if unavailable and not facts.failures:
             validation = UNKNOWN
         elif not jobs and conclusion != "cancelled":
             validation = UNKNOWN
-        elif not skip and validation == "unvalidated" and candidate and ran(publication) and prior_promotion:
+        elif not skip and validation == "unvalidated" and candidate and reused_promotion:
             validation = "passed"
         failure = telemetry.first_failure(facts)
         row = dict(repository=client.repository, run_id=run_id, attempt=number, workflow_sha=metadata.get("head_sha"),
                    conclusion=conclusion,
                    url=f"{url}/attempts/{number}", candidate=candidate, base=base, changes=changes.get((base, candidate)),
                    capture_attempt=capture.get("run_attempt"), validation=validation,
-                   promotion=promotion.get("conclusion") or UNKNOWN,
+                   promotion=promotion_result,
                    publication=publication.get("conclusion") or UNKNOWN,
                    reason=skip or validation, jobs=entries,
                    first_actionable_job=find_job(entries, failure.get("name")) or None)
@@ -384,8 +398,8 @@ def collect_report(client: GitHub, run_id: int, attempt: int, *, record_path: Pa
         if number != attempt:
             if capture.get("conclusion") == "success":
                 prior_capture = capture
-            if promotion.get("conclusion") == "success":
-                prior_promotion = promotion
+            if promotion_result == "success":
+                prior_promotion = dict(promotion, run_attempt=number)
 
     for name in (WATCH, STOP_JOB):
         job = find_job(jobs, name)
@@ -401,7 +415,7 @@ def collect_report(client: GitHub, run_id: int, attempt: int, *, record_path: Pa
             artifacts.extend(items)
             if len(items) < 100:
                 break
-    report = render_report(client.repository, run, jobs, logs, committed_at, artifacts, capture, prior_promotion,
+    report = render_report(client.repository, run, jobs, logs, committed_at, artifacts, capture, reused_promotion,
                            evidence=facts, validation=validation)
     totals = telemetry.summarize(records)
     if record_path:

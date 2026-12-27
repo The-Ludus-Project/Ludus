@@ -186,6 +186,45 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(repeated.failures, (copies[1],))
         self.assertEqual(repeated.unacquired, (copies[0],))
 
+    def test_delivery_runner_loss_preserves_validation_and_retry_scope(self):
+        for name in (outcome.PROMOTE, outcome.PUBLISH):
+            with self.subTest(job=name):
+                fixture = load_fixture(PROMOTED)
+                run = dict(fixture["run"], conclusion="cancelled")
+                jobs = fixture["jobs"]
+                lost = outcome.find_job(jobs, name)
+                lost.update(conclusion="cancelled", runner_name="", runner_id=0, steps=[])
+                if name == outcome.PROMOTE:
+                    outcome.find_job(jobs, outcome.PUBLISH).update(conclusion="skipped", steps=[])
+                client = Mock()
+                client.request.return_value = [self.annotation]
+                facts = ci.read_evidence(client.request, jobs, conclusion=run["conclusion"])
+                self.assertEqual(facts.validation, "passed")
+                self.assertFalse(develop_health.classify_batch(run, jobs, evidence=facts).is_red)
+                self.assertEqual(ci.retry_candidates(client, jobs)[0], [lost])
+                report = outcome.render_report(REPOSITORY, run, jobs, {}, None, [], {}, {}, evidence=facts)
+                self.assertIn("**Promotion incomplete**" if name == outcome.PROMOTE else "**Promoted**", report)
+                self.assertIn("Validation: passed", report)
+                self.assertIn("## Jobs without a hosted runner", report)
+
+    def test_publication_retry_does_not_count_a_copied_promotion_twice(self):
+        first = load_fixture(PROMOTED)
+        second = load_fixture(PROMOTED)
+        second["run"].update(run_attempt=2, conclusion="failure")
+        for job in second["jobs"]:
+            job.update(id=job["id"] + 1, run_attempt=2)
+        outcome.find_job(second["jobs"], outcome.PUBLISH)["conclusion"] = "failure"
+        client = ReplayClient(first, second)
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+                outcome, "read_job_log", side_effect=lambda _, job_id: client.logs.get(job_id, "")):
+            path = Path(directory) / "record.json"
+            report = outcome.collect_report(client, PROMOTED, 2, record_path=path)
+            totals = json.loads(path.read_text())["totals"]
+        self.assertIn("**Previously promoted**", report)
+        self.assertEqual(totals["attempts"]["promotion"], {"success": 1, "reused": 1})
+        self.assertEqual(totals["candidates"]["promotion"], {"success": 1})
+        self.assertEqual(totals["candidates"]["publication"], {"failure": 1})
+
     def test_missing_report_never_enters_promotion_or_admission(self):
         client = ReplayClient(load_fixture(PROMOTED))
         read = client.request

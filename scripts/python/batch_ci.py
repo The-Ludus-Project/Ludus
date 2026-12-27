@@ -619,7 +619,9 @@ class BatchEvidence:
             return "interrupted"
         if self.aggregates and not any(job["name"].startswith("native / ") for job in self.unacquired):
             return "unknown"
-        if self.unacquired:
+        # Delivery and housekeeping jobs may need a runner retry too, but they
+        # cannot change the validation result of suites that already ran.
+        if any(is_suite_job(job["name"]) for job in self.unacquired):
             return "capacity"
         return "passed" if self.passed else "unvalidated"
 
@@ -671,7 +673,11 @@ def classify_evidence(jobs: list[dict], annotations: dict[int, list[dict]] | Non
             passed = True
         elif suite and result != "skipped":
             unknown.append(job)
-    cut_short = conclusion == "cancelled" and not has_run_to_end(jobs) and (passed or bool(lost) or bool(aggregates))
+    # A confirmed promotion acquisition loss explains a cancelled promotion
+    # after the suites completed. An ordinary cancellation does not.
+    promotion_lost = any(job["name"] == PROMOTION_JOB for job in lost)
+    cut_short = (conclusion == "cancelled" and not has_run_to_end(jobs) and not promotion_lost
+                 and (passed or bool(aggregates) or any(is_suite_job(job["name"]) for job in lost)))
     return BatchEvidence(tuple(failures), tuple(aggregates), tuple(lost), tuple(interrupted),
                          tuple(unknown), passed, stop_job_active, cut_short)
 
@@ -729,7 +735,7 @@ def retry_candidates(client: GitHub, jobs: list[dict], *, run_id: int | None = N
         return [], "Jobs failed for reasons other than runner capacity: " + ", ".join(failed) + "."
     if not evidence.unacquired:
         return [], "No job was cancelled for lack of a runner."
-    if evidence.validation != "capacity" or any(
+    if evidence.validation in {"unknown", "interrupted"} or any(
             job.get("conclusion") == "cancelled" and job not in evidence.unacquired for job in jobs):
         return [], "Conflicting or interrupted jobs. Inspect the attempt before retrying."
     return sorted(evidence.unacquired, key=lambda job: job["id"]), ""
