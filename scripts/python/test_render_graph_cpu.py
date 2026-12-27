@@ -72,6 +72,20 @@ def _find_luslc():
     return None
 
 
+def _coverage_parameter(offset, pointer_bytes):
+    """Reflect the per-fragment word that the raster wrapper clears after `discard`."""
+    return {
+        'name': 'coverageValues',
+        'binding': {'kind': 'uniform', 'offset': offset, 'size': pointer_bytes * 2, 'elementStride': 0},
+        'type': {
+            'kind': 'resource',
+            'baseShape': 'structuredBuffer',
+            'access': 'readWrite',
+            'resultType': {'kind': 'scalar', 'scalarType': 'uint32'},
+        },
+    }
+
+
 def _make_fake_reflection(entry, workgroup_size, *, parameters=None, stage='compute', pointer_bytes=8):
     if parameters is None:
         parameters = [
@@ -171,6 +185,7 @@ def _material_reflection(pointer_bytes=8):
                 'resultType': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}},
             },
         },
+        _coverage_parameter(pointer_bytes * 5, pointer_bytes),
     ])
 
 
@@ -244,16 +259,7 @@ def _depth_reflection(pointer_bytes=8):
                 },
             },
         },
-        {
-            'name': 'outputValues',
-            'binding': {'kind': 'uniform', 'offset': pointer_bytes * 2, 'size': pointer_bytes * 2, 'elementStride': 0},
-            'type': {
-                'kind': 'resource',
-                'baseShape': 'structuredBuffer',
-                'access': 'readWrite',
-                'resultType': {'kind': 'scalar', 'scalarType': 'uint32'},
-            },
-        },
+        _coverage_parameter(pointer_bytes * 2, pointer_bytes),
     ])
 
 
@@ -267,6 +273,7 @@ class CpuArtifactContractTests(unittest.TestCase):
             ('CPU_GROUP_RANGE_DIMENSIONS', cpu.CPU_GROUP_RANGE_DIMENSIONS),
             ('MAX_CPU_BINDINGS', cpu.MAX_CPU_BINDINGS),
             ('CPU_LAYOUT_VERSION', cpu.CPU_LAYOUT_VERSION),
+            ('MAX_CPU_STAGE_LOCATIONS', cpu.MAX_CPU_STAGE_LOCATIONS),
             ('MAX_CPU_GLOBAL_BYTES', cpu.MAX_CPU_GLOBAL_BYTES),
         ):
             match = re.search(rf'inline constexpr foundation::uint32 {name}\s*=\s*(\d+);', text)
@@ -278,11 +285,15 @@ class CpuArtifactContractTests(unittest.TestCase):
         self.assertIn(f'CPU_KERNEL_FAILURE_SYMBOL = "{cpu.CPU_KERNEL_FAILURE_SYMBOL}";', text)
         for name, expected in (('CPU_PARAMETER_NAME_BYTES', cpu.CPU_PARAMETER_NAME_BYTES),
                                ('CPU_LAYOUT_HEADER_BYTES', cpu._LAYOUT_HEADER.size),
-                               ('CPU_PARAMETER_RECORD_BYTES', cpu._PARAMETER_RECORD.size)):
+                               ('CPU_PARAMETER_RECORD_BYTES', cpu._PARAMETER_RECORD.size),
+                               ('CPU_STAGE_FIELD_RECORD_BYTES', cpu._STAGE_FIELD_RECORD.size)):
             self.assertRegex(text, rf'inline constexpr foundation::usize {name} = {expected};')
         for enumeration, values in (('CpuParameterKind', cpu.CPU_PARAMETER_KINDS),
                                     ('CpuResourceAccess', {'Read': 0, 'ReadWrite': 1, 'Constant': 2}),
-                                    ('CpuComponentType', {'None': 0, 'Float32': 1, 'Uint32': 2})):
+                                    ('CpuComponentType', {'None': 0, 'Float32': 1, 'Uint32': 2}),
+                                    ('CpuStage', {'Compute': 0, 'Vertex': 1, 'Fragment': 2}),
+                                    ('CpuStageDirection', {'Input': 0, 'Output': 1}),
+                                    ('CpuInterpolation', cpu.CPU_INTERPOLATIONS)):
             body = re.search(rf'enum class {enumeration} : foundation::uint32\s*\{{(.*?)\}};', text, re.S)[1]
             self.assertEqual({key: int(value) for key, value in re.findall(r'^\s*(\w+) = (\d+),', body, re.M)}, values)
         guard = re.search(r'CPU_BUFFER_GUARD_BYTES = (\d+);', text)[1]
@@ -337,8 +348,9 @@ class CpuReflectionTests(unittest.TestCase):
         data = cpu.encode_cpu_layout(layout, digest)
         self.assertEqual(len(data), cpu.CPU_LAYOUT_HEADER_BYTES + 5 * cpu.CPU_PARAMETER_RECORD_BYTES)
         header = cpu._LAYOUT_HEADER.unpack_from(data)
-        self.assertEqual(header[:10], (cpu.CPU_LAYOUT_MAGIC, 1, cpu.CPU_ADAPTER_VERSION, 8, 5, 48, 8, 8, 1, 0))
-        self.assertEqual(header[10].hex(), digest)
+        self.assertEqual(header[:11], (cpu.CPU_LAYOUT_MAGIC, cpu.CPU_LAYOUT_VERSION, cpu.CPU_ADAPTER_VERSION,
+                                       8, 5, 48, 8, 8, 1, 0, 0))
+        self.assertEqual(header[11].hex(), digest)
         records = list(cpu._PARAMETER_RECORD.iter_unpack(data[cpu.CPU_LAYOUT_HEADER_BYTES:]))
         self.assertEqual([record[:8] for record in records], [
             (0, 2, 0, 8, 88, 0, 0, 0), (2, 1, 8, 16, 1, 0, 0, 0), (3, 0, 24, 8, 0, 1, 4, 0),
@@ -474,10 +486,16 @@ class CpuArtifactBuildTests(unittest.TestCase):
             # Each program records its own constants, not those of whichever program compiled last.
             self.assertEqual(item['bindings'], manifest_programs[item['id']].get('bindings', []))
             stage = generation / 'programs' / item['key']
-            self.assertEqual((stage / cpu.LAYOUT_FILE_NAME).read_bytes()[40:72].hex(), item['layout_digest'])
+            self.assertEqual((stage / cpu.LAYOUT_FILE_NAME).read_bytes()[44:76].hex(), item['layout_digest'])
             self.assertIn('source_map', item)
             self.assertIn('requirements', item)
             self.assertIn('layout_digest', item)
+        raster = next(item for item in plan['passes'] if item['kind'] == 'Raster')['raster']
+        self.assertEqual(raster['recipes'], [{
+            'id': 'Default', 'color': 'RGBA8Unorm', 'depth': 'Depth32Float', 'samples': 1, 'topology': 'TriangleList',
+            'cull': 'None', 'front': 'CounterClockwise', 'depth_compare': 'Less', 'depth_write': True,
+            'blend': 'Opaque'}])
+        self.assertEqual(raster['attachments']['depth']['load'], 'Clear')
         for pass_item in plan['passes']:
             self.assertIn('artifact_keys', pass_item)
             self.assertIn('requirements', pass_item)
@@ -638,6 +656,9 @@ class CpuArtifactBuildTests(unittest.TestCase):
             ('group_barriers', 'GroupMemoryBarrierWithGroupSync();'),
             ('group_atomics', 'InterlockedAdd(sharedCounter, 1u);'),
             ('derivatives', 'float dx = ddx(value.Color.x);'),
+            ('derivatives', 'float width = fwidth_fine(value.Color.x);'),
+            ('derivatives', 'float4 texel = image.Sample(linearClamp, value.Color.xy);'),
+            ('derivatives', 'float4 texel = image.SampleBias (linearClamp, value.Color.xy, 1);'),
         )
         for expected_feature, snippet in cases:
             with self.subTest(feature=expected_feature):
@@ -652,6 +673,27 @@ class CpuArtifactBuildTests(unittest.TestCase):
                 self.assertEqual(caught.exception.diagnostics[0]['missing_requirement'], expected_feature)
                 self.assertIn('color.slang', caught.exception.message)
                 self.assertIn('Repair:', caught.exception.message)
+
+    def test_explicit_levels_and_authored_sample_methods_are_not_derivatives(self):
+        def scan(source):
+            snapshot = type('Snapshot', (), {'files': {'color.slang': source.encode('utf-8')}})()
+            return cpu._scan_reachable_requirements(['Shade'], ['color.slang'], snapshot, stage='fragment')
+        for call in ('image.SampleLevel(s, uv, 0)', 'image.SampleGrad(s, uv, dx, dy)', 'Sample(uv)'):
+            with self.subTest(call):
+                self.assertFalse(scan(f'float4 Shade(V v)\n{{\n return {call};\n}}\n')['derivatives'])
+        self.assertFalse(scan('struct Lobe\n{\nfloat4 Sample(float2 u)\n{\n return u.xyxy;\n}\n};\n'
+                              'float4 Shade(V v)\n{\n Lobe lobe;\n return lobe.Sample(v.Uv);\n}\n')['derivatives'])
+        self.assertTrue(scan('float4 Shade(V v)\n{\n return image.Sample(s, v.Uv);\n}\n')['derivatives'])
+
+    def test_forward_scene_programs_name_the_missing_interface(self):
+        plan = {'configuration': 'Default', 'asset': 'main.lurender.json', 'passes': [
+            {'id': 'Main/forward', 'kind': 'Raster', 'technique': 'Forward', 'source': 'library.lurender.json'}]}
+        programs = {'Vertex': {'id': 'Vertex', 'stage': 'vertex', 'forward_wrapper': '', 'function': 'rgEntry'}}
+        analysis = cpu.analyze_plan(plan, programs, {'Forward': {'vertex': 'Vertex'}}, {}, {'Vertex': ()}, None,
+                                    host=self.host)
+        self.assertEqual([item['missing_requirement'] for item in analysis['violations']], ['forward_scene_interface'])
+        self.assertEqual(analysis['violations'][0]['node'], 'Main/forward')
+        self.assertIn('GPU target', analysis['violations'][0]['repair'])
 
     def test_compute_admits_shared_atomics_and_respects_host_limits(self):
         snapshot = build.Snapshot(self.package_root)
@@ -793,7 +835,8 @@ class CpuArtifactBuildTests(unittest.TestCase):
             'Material': {'id': 'Material', 'role': 'Uniform', 'fields': [
                 {'id': 'Tint', 'type': 'Float3'}, {'id': 'Gain', 'type': 'Float32'}]},
             'RasterVarying': {'id': 'RasterVarying', 'role': 'Varying', 'fields': [
-                {'id': 'PositionClip', 'type': 'Float4'}, {'id': 'Color', 'type': 'Float4'}]},
+                {'id': 'PositionClip', 'type': 'Float4', 'semantic': 'SV_Position', 'location': 0},
+                {'id': 'Color', 'type': 'Float4', 'semantic': 'COLOR0', 'location': 3, 'interpolation': 'Flat'}]},
         }
         program = {
             'id': 'Color', 'stage': 'fragment', 'input': 'RasterVarying', 'output': 'Color',
@@ -804,6 +847,26 @@ class CpuArtifactBuildTests(unittest.TestCase):
             schemas=schemas, program=program, host=self.host)
         self.assertEqual(len(digest), 64)
         self.assertEqual(layout['parameters'][0]['access'], 'constant')
+        self.assertEqual([item['kind'] for item in layout['parameters']],
+                         ['ConstantBuffer', 'StageInput', 'StageOutput', 'StageCoverage'])
+        data = cpu.encode_cpu_layout(layout, digest)
+        self.assertEqual(cpu._LAYOUT_HEADER.unpack_from(data)[9:11], (2, 2))
+        self.assertEqual(list(cpu._STAGE_FIELD_RECORD.iter_unpack(data[-2 * cpu.CPU_STAGE_FIELD_RECORD_BYTES:])),
+                         [(0, 3, 0, 0, 4), (0, 2, 3, 16, 4)])
+
+        # A fragment kernel without its coverage result, and one that writes a storage resource.
+        no_coverage = _material_reflection()
+        no_coverage['parameters'].pop()
+        no_coverage['entryPoints'][0]['bindings'].pop()
+        with self.assertRaisesRegex(ToolingError, 'stage buffers do not match'):
+            cpu.verify_host_reflection(no_coverage, entry='EvaluateStage', workgroup_size=[1, 1, 1],
+                                       schemas=schemas, program=program, host=self.host)
+        writes_storage = _material_reflection()
+        writes_storage['parameters'][-1]['name'] = 'counters'
+        writes_storage['entryPoints'][0]['bindings'][-1]['name'] = 'counters'
+        with self.assertRaisesRegex(ToolingError, 'fragment stage cannot write a storage resource'):
+            cpu.verify_host_reflection(writes_storage, entry='EvaluateStage', workgroup_size=[1, 1, 1],
+                                       schemas=schemas, program=program, host=self.host)
 
         # Wrong field offset.
         bad_offset = _material_reflection()
@@ -1192,6 +1255,22 @@ void rgEntry(uint lane : SV_GroupIndex) { Exchange(lane); }
             cpu._compile_cpu_stage(program, source, 'rgEntry', [8, 1, 1], (), None, self.root / 'stage',
                                    self.slangc, self.host, None, self.helper / cpu.KERNEL_PRELUDE_NAME)
         self.assertEqual(caught.exception.code, 'RenderGraphCpuAdmission')
+        self.assertFalse(list((self.root / 'stage/artifact').glob('stage.*')))
+
+    def test_hidden_implicit_level_is_rejected_from_the_emitted_code(self):
+        source = cpu.cpu_atomic_source() + '''
+#define FETCH(image, state, uv) image.Sample(state, uv)
+Texture2D<float4> image;
+SamplerState state;
+RWStructuredBuffer<float4> outputValues;
+[numthreads(1, 1, 1)]
+void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = FETCH(image, state, float2(0.5)); }
+'''
+        program = {'id': 'Hidden', 'stage': 'fragment', 'source': 'hidden.slang'}
+        with self.assertRaisesRegex(ToolingError, 'Sample selects its level from derivatives') as caught:
+            cpu._compile_cpu_stage(program, source, 'EvaluateStage', [1, 1, 1], (), None, self.root / 'stage',
+                                   self.slangc, self.host, None, self.helper / cpu.KERNEL_PRELUDE_NAME)
+        self.assertEqual(caught.exception.code, 'RenderGraphCpuDerivatives')
         self.assertFalse(list((self.root / 'stage/artifact').glob('stage.*')))
 
     def test_real_bound_slang_and_lusl_build_without_gpu_compilation(self):

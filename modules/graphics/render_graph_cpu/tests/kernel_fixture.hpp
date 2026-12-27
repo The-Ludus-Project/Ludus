@@ -48,6 +48,7 @@ class LayoutWriter final
 public:
     CpuLayoutHeader Header;
     Array<CpuParameterRecord> Parameters;
+    Array<CpuStageFieldRecord> Fields;
 
     LayoutWriter()
     {
@@ -90,6 +91,19 @@ public:
         return add(name, record);
     }
 
+    LayoutWriter& SetStage(CpuStage stage)
+    {
+        Header.Stage = stage;
+        return *this;
+    }
+
+    LayoutWriter& AddField(const CpuStageFieldRecord& field)
+    {
+        REQUIRE(Fields.TryAdd(field) == true);
+        ++Header.FieldCount;
+        return *this;
+    }
+
     LayoutWriter& AddSampler(const char* name)
     {
         CpuParameterRecord record;
@@ -110,7 +124,8 @@ public:
                                       Header.GroupSize[0],
                                       Header.GroupSize[1],
                                       Header.GroupSize[2],
-                                      Header.Reserved};
+                                      static_cast<uint32>(Header.Stage),
+                                      Header.FieldCount};
         appendWords(bytes, headerWords);
         appendBytes(bytes, Header.LayoutDigest);
         for (const CpuParameterRecord& record : Parameters)
@@ -125,6 +140,15 @@ public:
                                     static_cast<uint32>(record.Format)};
             appendWords(bytes, words);
             appendBytes(bytes, record.Name);
+        }
+        for (const CpuStageFieldRecord& field : Fields)
+        {
+            const uint32 words[] = {static_cast<uint32>(field.Direction),
+                                    static_cast<uint32>(field.Interpolation),
+                                    field.Location,
+                                    field.ByteOffset,
+                                    field.ComponentCount};
+            appendWords(bytes, words);
         }
         return bytes;
     }

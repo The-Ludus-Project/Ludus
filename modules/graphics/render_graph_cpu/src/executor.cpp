@@ -6,6 +6,7 @@
 #include "internal/dispatch.hpp"
 #include "internal/kernel_bindings.hpp"
 #include "internal/parallel.hpp"
+#include "internal/raster_pass.hpp"
 #include "internal/store_access.hpp"
 
 #include <cstring>
@@ -45,6 +46,12 @@ constexpr uint64 INVOCATION_LIMIT = uint64{static_cast<uint32>(-1)} + 1U;
                                       const CpuExecutorLimits& limits,
                                       CpuExecutionReport& inoutReport) noexcept
 {
+    if (pass.RasterOrNull != nullptr)
+    {
+        return pass.KernelOrNull != nullptr || pass.Bindings.GetSize() != 0
+                   ? CpuGraphStatus::InvalidArgument
+                   : internal::PlanRasterPass(inoutStore, *pass.RasterOrNull, limits.MaxPrimitivesPerPass, inoutReport);
+    }
     if (pass.KernelOrNull == nullptr || pass.Bindings.IsValid() == false)
     {
         return CpuGraphStatus::InvalidArgument;
@@ -58,7 +65,8 @@ constexpr uint64 INVOCATION_LIMIT = uint64{static_cast<uint32>(-1)} + 1U;
     {
         return CpuGraphStatus::InvalidDispatch;
     }
-    if (std::memcmp(pass.Dispatch.LayoutDigest, kernel.GetHeader().LayoutDigest, IDENTITY_BYTES) != 0)
+    if (kernel.GetHeader().Stage != CpuStage::Compute ||
+        std::memcmp(pass.Dispatch.LayoutDigest, kernel.GetHeader().LayoutDigest, IDENTITY_BYTES) != 0)
     {
         return CpuGraphStatus::IncompatibleKernel;
     }
@@ -112,7 +120,7 @@ CpuGraphStatus CpuGraphExecutor::Initialize(const CpuExecutorLimits& limits) noe
         return CpuGraphStatus::AlreadyInitialized;
     }
     if (limits.MaxPasses == 0 || limits.MaxPasses > MAX_CPU_PASSES || limits.MaxGroupsPerPass == 0 ||
-        limits.GroupsPerRange == 0)
+        limits.GroupsPerRange == 0 || limits.MaxPrimitivesPerPass == 0)
     {
         return CpuGraphStatus::InvalidArgument;
     }
@@ -172,6 +180,20 @@ CpuGraphStatus CpuGraphExecutor::executePass(CpuResourceStore& inoutStore,
                                              const CpuPlan& plan,
                                              const CpuPass& pass,
                                              CpuExecutionReport& inoutReport) noexcept
+{
+    return pass.RasterOrNull == nullptr ? executeDispatch(inoutStore, plan, pass, inoutReport)
+                                        : internal::RunRasterPass(inoutStore,
+                                                                  *pass.RasterOrNull,
+                                                                  plan.Cancellation,
+                                                                  mJobGraph,
+                                                                  plan.JobSystemOrNull,
+                                                                  inoutReport);
+}
+
+CpuGraphStatus CpuGraphExecutor::executeDispatch(CpuResourceStore& inoutStore,
+                                                 const CpuPlan& plan,
+                                                 const CpuPass& pass,
+                                                 CpuExecutionReport& inoutReport) noexcept
 {
     const CpuKernel& kernel = *pass.KernelOrNull;
     internal::BoundKernel bound(inoutStore);

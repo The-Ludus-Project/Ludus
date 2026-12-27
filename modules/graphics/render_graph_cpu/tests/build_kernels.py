@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Compile the Slang kernels that ludus_render_graph_cpu_compiled_tests loads and runs.
+"""Compile the kernels that the CPU render-graph tests load and run.
 
-The focused kernels below use the CPU builder's own compile, reflection and layout steps. The bound package goes
-through the complete builder, so the C++ executor also runs a kernel that a render-graph author would ship.
+By default this writes the kernels of ludus_render_graph_cpu_compiled_tests. The focused compute kernels below use
+the CPU builder's own compile, reflection and layout steps. The bound package goes through the complete builder, so
+the C++ executor also rasterizes stages that a render-graph author would ship. --package builds the programs of one
+render-graph package instead, for the CPU/GPU raster comparison.
 """
 import argparse
 import json
@@ -13,6 +15,15 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[4]
 BOUND_PACKAGE = ROOT / 'tests/sdk_consumer/rg2/bound'
+
+# Replaces the bound package's fragment program: the same material, with discarded fragments.
+MASKED_COLOR = '''float4 PSMain(RasterVarying value)
+{
+    if (value.Color.r > 0.5)
+        discard;
+    return float4(material.Tint * material.Gain, 1);
+}
+'''
 
 # Each source is one kernel library named after its key.
 KERNELS = {
@@ -160,16 +171,26 @@ def build_focused_kernels(cpu, output, compiler, prelude):
             (kernel / cpu.LAYOUT_FILE_NAME).write_bytes(cpu.encode_cpu_layout(layout, digest))
 
 
-def build_package_kernel(cpu, output, compiler, helper):
+def build_package_kernels(cpu, manifest, output, prefix, tools):
+    """Build a package with the complete CPU builder and copy each program to <prefix><program id>."""
     with tempfile.TemporaryDirectory(dir=output) as work:
-        package = Path(work) / 'bound'
-        shutil.copytree(BOUND_PACKAGE, package)
-        manifest = package / 'main.lushader.json'
-        manifest.write_text((package / 'main.lushader.json.in').read_text(encoding='utf-8').replace(
-            '@RG2_TEST_PROFILES@', '["wgsl"]'), encoding='utf-8')
-        report = cpu.build_cpu_package(manifest, Path(work) / 'package', helper=helper, compiler=compiler)
-        program = Path(report['package']) / 'programs' / report['artifact_keys']['Color']
-        shutil.copytree(program, output / 'package_color')
+        report = cpu.build_cpu_package(manifest, Path(work) / 'package', **tools)
+        for program, key in report['artifact_keys'].items():
+            shutil.copytree(Path(report['package']) / 'programs' / key, output / f'{prefix}{program}')
+
+
+def build_bound_kernels(cpu, output, tools):
+    """Build the bound package as authored, and once with a fragment program that discards."""
+    for prefix, color_source in (('bound_', None), ('masked_', MASKED_COLOR)):
+        with tempfile.TemporaryDirectory(dir=output) as work:
+            package = Path(work) / 'bound'
+            shutil.copytree(BOUND_PACKAGE, package)
+            manifest = package / 'main.lushader.json'
+            manifest.write_text((package / 'main.lushader.json.in').read_text(encoding='utf-8').replace(
+                '@RG2_TEST_PROFILES@', '["wgsl"]'), encoding='utf-8')
+            if color_source is not None:
+                (package / 'main_shaders/color.slang').write_text(color_source, encoding='utf-8')
+            build_package_kernels(cpu, manifest, output, prefix, tools)
 
 
 def main():
@@ -177,15 +198,22 @@ def main():
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--helper', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--luslc', type=Path, help='LUSL compiler for a package with LUSL sources')
+    parser.add_argument('--package', type=Path,
+                        help='build only the programs of this package manifest, each into its program ID')
     options = parser.parse_args()
     sys.path.insert(0, str(ROOT / 'scripts/python'))
     from ludus_tools import render_graph_cpu
     if options.output.exists():
         shutil.rmtree(options.output)
     options.output.mkdir(parents=True)
+    tools = {'helper': options.helper, 'compiler': options.compiler, 'luslc': options.luslc}
+    if options.package is not None:
+        build_package_kernels(render_graph_cpu, options.package, options.output, '', tools)
+        return
     build_focused_kernels(render_graph_cpu, options.output, options.compiler,
                           options.helper / render_graph_cpu.KERNEL_PRELUDE_NAME)
-    build_package_kernel(render_graph_cpu, options.output, options.compiler, options.helper)
+    build_bound_kernels(render_graph_cpu, options.output, tools)
 
 
 if __name__ == '__main__':

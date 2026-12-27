@@ -36,27 +36,40 @@ from .buildlock import BuildTreeLock
 from .errors import ToolingError
 
 # Mirrors modules/content/render_graph_format/include/ludus/content/render_graph_format/cpu_artifact.h.
-CPU_ARTIFACT_VERSION = 2
-CPU_ADAPTER_VERSION = 3
+CPU_ARTIFACT_VERSION = 3
+CPU_ADAPTER_VERSION = 4
 CPU_DISPATCH_VERSION = 1
 CPU_GROUP_RANGE_DIMENSIONS = 3
 MAX_CPU_BINDINGS = 32
 MAX_CPU_ARTIFACT_BYTES = build.MAX_ARTIFACT_BYTES
 CPU_LAYOUT_MAGIC = 0x4C4B434C
-CPU_LAYOUT_VERSION = 1
+CPU_LAYOUT_VERSION = 2
 CPU_PARAMETER_NAME_BYTES = 64
-CPU_LAYOUT_HEADER_BYTES = 72
+CPU_LAYOUT_HEADER_BYTES = 76
 CPU_PARAMETER_RECORD_BYTES = 96
+CPU_STAGE_FIELD_RECORD_BYTES = 20
+MAX_CPU_STAGE_LOCATIONS = 16
 MAX_CPU_GLOBAL_BYTES = 512
 CPU_KERNEL_FAILURE_SYMBOL = 'LudusCpuTakeAccessFailures'
-# CpuParameterKind, CpuResourceAccess, CpuComponentType and CpuTextureFormat values of that header.
+# CpuParameterKind, CpuResourceAccess, CpuComponentType, CpuTextureFormat, CpuStage and CpuInterpolation values of
+# that header.
 CPU_PARAMETER_KINDS = {'ConstantBuffer': 0, 'StructuredBuffer': 1, 'ByteAddressBuffer': 2, 'Texture2D': 3,
-                       'StorageTexture2D': 4, 'Sampler': 5}
+                       'StorageTexture2D': 4, 'Sampler': 5, 'StageInput': 6, 'StageOutput': 7, 'StageCoverage': 8}
 CPU_RESOURCE_ACCESSES = {'read': 0, 'readWrite': 1, 'constant': 2}
 CPU_COMPONENT_TYPES = {None: 0, 'float32': 1, 'uint32': 2}
 CPU_TEXTURE_FORMATS = {None: 0, 'rgba8': 1, 'rgba16f': 2, 'rgba32f': 3, 'r32f': 4, 'r32ui': 5, 'rgba32ui': 6}
-_LAYOUT_HEADER = struct.Struct('<10I32s')
+CPU_STAGES = {'compute': 0, 'vertex': 1, 'fragment': 2}
+CPU_STAGE_DIRECTIONS = {'input': 0, 'output': 1}
+CPU_INTERPOLATIONS = {'None': 0, 'Perspective': 1, 'Flat': 2, 'Position': 3}
+# Globals that the raster wrappers declare. The raster executor owns them, so a render graph never binds them.
+STAGE_INPUT_NAME = 'inputValues'
+STAGE_OUTPUT_NAME = 'outputValues'
+STAGE_COVERAGE_NAME = 'coverageValues'
+STAGE_BUFFERS = {STAGE_INPUT_NAME: ('StageInput', 'read'), STAGE_OUTPUT_NAME: ('StageOutput', 'readWrite'),
+                 STAGE_COVERAGE_NAME: ('StageCoverage', 'readWrite')}
+_LAYOUT_HEADER = struct.Struct('<11I32s')
 _PARAMETER_RECORD = struct.Struct(f'<8I{CPU_PARAMETER_NAME_BYTES}s')
+_STAGE_FIELD_RECORD = struct.Struct('<5I')
 LAYOUT_FILE_NAME = 'layout.bin'
 # Force-included before Slang's generated C++; it checks every buffer and array index.
 KERNEL_PRELUDE_NAME = 'cpu_kernel_prelude.h'
@@ -69,6 +82,7 @@ DEFAULT_OPTIMIZATION = '2'
 SUPPORTED_FP_MODES = ('precise', 'default', 'fast')
 SUPPORTED_OPTIMIZATIONS = ('0', '1', '2', '3')
 EVALUATE_STAGE_ENTRY = 'EvaluateStage'
+DISCARD_STATEMENT = 'ludusCpuIsDiscarded = true'
 DEFAULT_MAX_TEXTURE_EXTENT = 16384
 DEFAULT_MAX_STORAGE_BYTES = ray.MAX_BUFFER_BYTES
 DEFAULT_MAX_WORKGROUP_SIZE = (64, 64, 1)
@@ -180,7 +194,13 @@ _ATOMIC_STORAGE_TOKEN = re.compile(r'\bAtomic\s*<')
 _GROUP_SHARED_DECLARATION = re.compile(r'\bgroupshared\s+([^;=\[]*?)\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^;]*?\]\s*)*[;=]')
 _ATOMIC_BUFFER_DECLARATION = re.compile(
     r'\bRWStructuredBuffer\s*<\s*Atomic\s*<[^<>]*>\s*>\s*([A-Za-z_][A-Za-z0-9_]*)')
-_DERIVATIVE_TOKEN = re.compile(r'\b(?:ddx|ddy|ddx_coarse|ddx_fine|ddy_coarse|ddy_fine|fwidth)\b')
+_DERIVATIVE_TOKEN = re.compile(r'\b(?:ddx|ddy|ddx_coarse|ddx_fine|ddy_coarse|ddy_fine|fwidth|fwidth_coarse|'
+                               r'fwidth_fine)\b')
+# These methods select a level from quad derivatives. SampleLevel, SampleGrad and SampleCmpLevelZero name theirs.
+_IMPLICIT_LEVEL_TOKEN = re.compile(r'(?<=\.)(?:Sample|SampleBias|SampleCmp|CalculateLevelOfDetail|'
+                                   r'CalculateLevelOfDetailUnclamped)(?=\s*\()')
+# The same methods in Slang's emitted C++, which spells a call of an authored method differently.
+_IMPLICIT_LEVEL_CALL = re.compile(r'[.>](Sample|SampleBias|SampleCmp)\(')
 _IDENTIFIER_TOKEN = re.compile(r'\b[A-Za-z_][A-Za-z0-9_]*\b')
 _FUNCTION_HEAD = re.compile(
     r'(?:^|[;\n}])\s*(?:\[[^\]]*\]\s*)*(?:static\s+|inline\s+|export\s+|noinline\s+)*'
@@ -439,6 +459,10 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
         record('storage_atomics', source, base_line, snippet, _ATOMIC_TOKEN)
         if stage == 'fragment':
             record('derivatives', source, base_line, snippet, _DERIVATIVE_TOKEN)
+            # `proposal.Sample(...)` can also call an authored method. _compile_cpu_stage checks what was emitted.
+            method = _IMPLICIT_LEVEL_TOKEN.search(snippet)
+            if method is not None and method[0] not in functions:
+                record('derivatives', source, base_line, snippet, _IMPLICIT_LEVEL_TOKEN)
         for identifier in set(_IDENTIFIER_TOKEN.findall(snippet)):
             if identifier in global_storage:
                 reachable_storage[identifier] = global_storage[identifier]
@@ -748,6 +772,12 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
         # Check each reachable program referenced by this pass.
         for pid in pass_programs:
             program = programs[pid]
+            if 'forward_wrapper' in program:
+                violations.append(_make_violation(
+                    configuration, node_id, source, 'forward_scene_interface', True, False,
+                    'use a raster technique whose vertex and fragment programs declare schemas, or select a GPU target; '
+                    'the CPU executor does not provide the forward scene, light and shadow bindings', program=pid))
+                continue
             if pid not in program_records:
                 closure = closures[pid]
                 entry_names = _program_entry_names(program)
@@ -804,16 +834,21 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                 violations, configuration=configuration, node=node_id, program_id=pid, source=record['source'],
                 requirements={**reqs, 'evidence': record['evidence']}, host=host, feature='derivatives',
                 label='derivatives',
-                repair='remove ddx/ddy/fwidth calls from fragment stages or select a GPU target until 2x2 quad dispatch is supported')
+                repair='remove ddx/ddy/fwidth from fragment stages, replace Sample and SampleBias with SampleLevel, or '
+                       'select a GPU target; the CPU rasterizer does not evaluate 2x2 quads')
 
-        pass_records.append({
+        record = {
             'node': node_id,
             'kind': kind,
             'technique': technique_id,
             'source': source,
             'programs': pass_programs,
             'requirements': pass_requirements,
-        })
+        }
+        if kind == 'Raster' and technique is not None and 'attachments' in operation:
+            # Fixed-function state that the host reproduces in CpuRasterPass: the recipes that the GPU package uses.
+            record['raster'] = {'recipes': technique['recipes'], 'attachments': operation['attachments']}
+        pass_records.append(record)
 
     return {
         'configuration': configuration,
@@ -902,35 +937,35 @@ def cpu_stage_wrapper(program, schemas):
     stage = program['stage']
     if stage == 'compute':
         return base_source, 'rgEntry', _program_workgroup_size(program)
+    inputs = f"StructuredBuffer<{program['input']}> {STAGE_INPUT_NAME};"
     if stage == 'vertex':
         return (base_source + f"""
-StructuredBuffer<{program['input']}> inputValues;
-RWStructuredBuffer<{program['output']}> outputValues;
+{inputs}
+RWStructuredBuffer<{program['output']}> {STAGE_OUTPUT_NAME};
 [numthreads(1, 1, 1)]
 void {EVALUATE_STAGE_ENTRY}(uint3 index : SV_DispatchThreadID)
 {{
-    outputValues[index.x] = rgEntry(inputValues[index.x]);
+    {STAGE_OUTPUT_NAME}[index.x] = rgEntry({STAGE_INPUT_NAME}[index.x]);
 }}
 """, EVALUATE_STAGE_ENTRY, [1, 1, 1])
-    if stage == 'fragment' and program['output'] == 'Color':
-        return (base_source + f"""
-StructuredBuffer<{program['input']}> inputValues;
-RWStructuredBuffer<float4> outputValues;
+    if stage == 'fragment' and program['output'] in ('Color', 'Depth'):
+        # A compute kernel has no `discard`. Record it and keep running, as a GPU helper lane does after a demotion.
+        # The host then drops the fragment's color and depth. Raster programs cannot write any other resource.
+        discard = f"""static bool ludusCpuIsDiscarded;
+#define discard {DISCARD_STATEMENT}
+"""
+        has_color = program['output'] == 'Color'
+        outputs = f'RWStructuredBuffer<float4> {STAGE_OUTPUT_NAME};\n' if has_color else ''
+        result = f'{STAGE_OUTPUT_NAME}[index.x] = ' if has_color else ''
+        return (discard + base_source + f"""
+{inputs}
+{outputs}RWStructuredBuffer<uint> {STAGE_COVERAGE_NAME};
 [numthreads(1, 1, 1)]
 void {EVALUATE_STAGE_ENTRY}(uint3 index : SV_DispatchThreadID)
 {{
-    outputValues[index.x] = rgEntry(inputValues[index.x]);
-}}
-""", EVALUATE_STAGE_ENTRY, [1, 1, 1])
-    if stage == 'fragment' and program['output'] == 'Depth':
-        return (base_source + f"""
-StructuredBuffer<{program['input']}> inputValues;
-RWStructuredBuffer<uint> outputValues;
-[numthreads(1, 1, 1)]
-void {EVALUATE_STAGE_ENTRY}(uint3 index : SV_DispatchThreadID)
-{{
-    rgEntry(inputValues[index.x]);
-    outputValues[index.x] = 1u;
+    ludusCpuIsDiscarded = false;
+    {result}rgEntry({STAGE_INPUT_NAME}[index.x]);
+    {STAGE_COVERAGE_NAME}[index.x] = ludusCpuIsDiscarded ? 0u : 1u;
 }}
 """, EVALUATE_STAGE_ENTRY, [1, 1, 1])
     _fail_cpu('UnsupportedStage', program['id'],
@@ -1060,14 +1095,40 @@ def encode_cpu_layout(layout, layout_digest):
     parameters = layout['parameters']
     data = _LAYOUT_HEADER.pack(
         CPU_LAYOUT_MAGIC, CPU_LAYOUT_VERSION, CPU_ADAPTER_VERSION, layout['pointer_bytes'], len(parameters),
-        layout['global_bytes'], *layout['workgroup_size'], 0, bytes.fromhex(layout_digest))
+        layout['global_bytes'], *layout['workgroup_size'], CPU_STAGES[layout['stage']], len(layout['fields']),
+        bytes.fromhex(layout_digest))
     for parameter in parameters:
         texel = parameter.get('texel', {})
         data += _PARAMETER_RECORD.pack(
             CPU_PARAMETER_KINDS[parameter['kind']], CPU_RESOURCE_ACCESSES[parameter['access']], parameter['offset'],
             parameter['size'], parameter['stride'], CPU_COMPONENT_TYPES[texel.get('component')], texel.get('count', 0),
             CPU_TEXTURE_FORMATS[texel.get('format')], parameter['name'].encode('utf-8'))
+    for field in layout['fields']:
+        data += _STAGE_FIELD_RECORD.pack(CPU_STAGE_DIRECTIONS[field['direction']],
+                                         CPU_INTERPOLATIONS[field['interpolation']], field['location'],
+                                         field['offset'], field['components'])
     return data
+
+
+def _describe_stage_fields(direction, schema, element, where):
+    """Locate one stage element's schema fields in its verified host layout."""
+    offsets = {field['name']: field['offset'] for field in element['fields']}
+    fields = []
+    for item in schema['fields']:
+        scalar, count = SCHEMA_SCALARS[item['type']]
+        _require_cpu(scalar == 'float32', 'Reflection', f"{where}.{item['id']}",
+                     f"stage field type '{item['type']}' is not a float32 scalar or vector")
+        is_position = item['semantic'] == 'SV_Position'
+        if is_position:
+            interpolation = 'Position'
+        elif schema['role'] == 'Vertex':
+            interpolation = 'None'
+        else:
+            interpolation = item.get('interpolation', 'Perspective')
+        fields.append({'name': item['id'], 'direction': direction, 'interpolation': interpolation,
+                       'location': 0 if is_position else item['location'], 'offset': offsets[item['id']],
+                       'components': count})
+    return fields
 
 
 def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, program, host):
@@ -1103,6 +1164,8 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
     occupied_globals = []
     seen_names = set()
     normalized_parameters = []
+    stage = program['stage']
+    stage_fields = []
 
     for parameter in parameters:
         name = parameter.get('name')
@@ -1140,11 +1203,23 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
             access = kind_info.get('access', 'read')
             _require_cpu(access in ('read', 'readWrite'), 'Reflection', param_where, f"unsupported access '{access}'")
             element_layout = _expected_type_layout(kind_info.get('resultType'), param_where)
-            if name == 'inputValues' and program['input'] in schemas:
-                _check_schema_matches_struct(element_layout, schemas[program['input']], param_where)
-            elif name == 'outputValues' and program['stage'] == 'vertex' and program['output'] in schemas:
-                _check_schema_matches_struct(element_layout, schemas[program['output']], param_where)
             parameter_kind = 'StructuredBuffer'
+            if stage != 'compute' and name in STAGE_BUFFERS:
+                parameter_kind, expected_access = STAGE_BUFFERS[name]
+                _require_cpu(access == expected_access, 'Reflection', param_where,
+                             f"stage buffer access '{access}' does not match '{expected_access}'")
+                direction, schema_name = (('input', program['input']) if name == STAGE_INPUT_NAME else
+                                          ('output', program['output']))
+                if name == STAGE_COVERAGE_NAME:
+                    _require_cpu(element_layout['kind'] == 'scalar' and element_layout['scalarType'] == 'uint32',
+                                 'Reflection', param_where, 'fragment coverage must be one uint')
+                elif direction == 'output' and stage == 'fragment':
+                    _require_cpu(element_layout['kind'] == 'vector' and element_layout['elementCount'] == 4 and
+                                 element_layout['elementType'] == 'float32',
+                                 'Reflection', param_where, 'fragment color must be one float4')
+                else:
+                    _check_schema_matches_struct(element_layout, schemas[schema_name], param_where)
+                    stage_fields += _describe_stage_fields(direction, schemas[schema_name], element_layout, param_where)
             normalized_type = element_layout
         elif kind == 'resource' and shape == 'byteAddressBuffer':
             _require_cpu(type(offset) is int and offset >= 0 and offset % host['pointer_bytes'] == 0 and
@@ -1180,6 +1255,8 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
             normalized_type = None
         else:
             _fail_cpu('Reflection', param_where, f"unsupported global resource shape '{kind_info}'")
+        _require_cpu(stage == 'compute' or access != 'readWrite' or name in STAGE_BUFFERS, 'Reflection', param_where,
+                     f'a {stage} stage cannot write a storage resource on the CPU; write it from a compute pass')
         end = offset + size
         _require_cpu(all(end <= start or offset >= prior_end for start, prior_end in occupied_globals),
                      'Reflection', param_where, 'global parameter bindings overlap')
@@ -1193,8 +1270,21 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
             record['texel'] = texel
         normalized_parameters.append(record)
 
+    if stage != 'compute':
+        expected_buffers = {STAGE_INPUT_NAME}
+        if stage == 'vertex' or program['output'] == 'Color':
+            expected_buffers.add(STAGE_OUTPUT_NAME)
+        if stage == 'fragment':
+            expected_buffers.add(STAGE_COVERAGE_NAME)
+        _require_cpu(expected_buffers == seen_names & set(STAGE_BUFFERS), 'Reflection', where,
+                     f'{stage} stage buffers do not match {sorted(expected_buffers)}')
+        # Inputs come first in the serialized field list.
+        stage_fields.sort(key=lambda field: CPU_STAGE_DIRECTIONS[field['direction']])
+
     layout = {
         'adapter_version': CPU_ADAPTER_VERSION,
+        'stage': stage,
+        'fields': stage_fields,
         'pointer_bytes': host['pointer_bytes'],
         'entry': entry,
         'workgroup_size': list(workgroup_size),
@@ -1472,7 +1562,15 @@ def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, 
                    '-reflection-json', str(reflection_path), '-depfile', str(depfile_path)])
     build.verify_shader_dependencies(depfile_path, closure, source_dir, wrapper_path, program['id'])
     depfile_path.unlink()
-    code, phased = _lower_cpu_group(cpp_path.read_text(encoding='utf-8'), entry, workgroup_size, program['id'], host)
+    emitted = cpp_path.read_text(encoding='utf-8')
+    if program['stage'] != 'compute':
+        # The source scan is lexical. A macro can still hide a call that selects its level from quad derivatives.
+        implicit = _IMPLICIT_LEVEL_CALL.search(emitted)
+        _require_cpu(implicit is None, 'Derivatives', program['id'],
+                     f"{implicit[1] if implicit else ''} selects its level from derivatives, which the CPU rasterizer "
+                     'does not evaluate; use SampleLevel or select a GPU target',
+                     location={'source': _program_source_label(program)})
+    code, phased = _lower_cpu_group(emitted, entry, workgroup_size, program['id'], host)
     cpp_path.write_text(_adapt_cpu_range(code, entry, program['id']), encoding='utf-8')
     flags = _prelude_arguments(prelude, host)
     if phased:

@@ -118,6 +118,10 @@ CpuGraphStatus PlanKernelReads(CpuResourceStore& inoutStore,
     uint32 index = 0;
     for (const CpuParameterRecord& parameter : kernel.GetParameters())
     {
+        if (IsCpuStageBuffer(parameter.Kind) == true)
+        {
+            continue;
+        }
         if (index == bindings.GetSize())
         {
             return CpuGraphStatus::InvalidBinding;
@@ -229,6 +233,10 @@ CpuGraphStatus BoundKernel::Bind(const CpuKernel& kernel,
     uint32 index = 0;
     for (const CpuParameterRecord& parameter : kernel.GetParameters())
     {
+        if (IsCpuStageBuffer(parameter.Kind) == true)
+        {
+            continue;
+        }
         const CpuGraphStatus status = bindParameter(parameter, bindings[index], index);
         if (status != CpuGraphStatus::Success)
         {
@@ -245,6 +253,10 @@ void BoundKernel::StoreTextures(const CpuKernel& kernel, BorrowedView<const CpuP
     uint32 index = 0;
     for (const CpuParameterRecord& parameter : kernel.GetParameters())
     {
+        if (IsCpuStageBuffer(parameter.Kind) == true)
+        {
+            continue;
+        }
         if (mScratch[index] != NO_SCRATCH)
         {
             const CpuPassBinding& binding = bindings[index];

@@ -1,15 +1,11 @@
 // Runs kernels that slangc compiled through the CPU builder (build_kernels.py). CTest builds them first and names their
 // directory in LUDUS_CPU_KERNEL_DIRECTORY.
-#include "kernel_fixture.hpp"
+#include "loaded_kernel.hpp"
 
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/threading/jobs.hpp>
 
 #include <catch2/generators/catch_generators.hpp>
-
-#include <cstdio>
-#include <cstdlib>
-#include <dlfcn.h>
 
 namespace
 {
@@ -20,76 +16,6 @@ using ludus::foundation::threading::JobSystem;
 namespace math = ludus::foundation::math;
 
 constexpr uint32 WORKER_COUNTS[] = {0, 1, 7};
-#if defined(__APPLE__)
-constexpr const char* LIBRARY_NAME = "stage.dylib";
-#else
-constexpr const char* LIBRARY_NAME = "stage.so";
-#endif
-
-/// One output directory of build_kernels.py and its exported entry function.
-struct CompiledProgram final
-{
-    const char* Name;
-    const char* Entry = "rgEntry";
-};
-
-/// Loads one compiled kernel and unloads it after the last use.
-class LoadedKernel final
-{
-public:
-    CpuKernel Kernel;
-
-    explicit LoadedKernel(const CompiledProgram& program)
-    {
-        const char* directoryOrNull = std::getenv("LUDUS_CPU_KERNEL_DIRECTORY");
-        REQUIRE(directoryOrNull != nullptr);
-        char path[1024] = {};
-        REQUIRE(std::snprintf(path, sizeof(path), "%s/%s/layout.bin", directoryOrNull, program.Name) <
-                static_cast<int>(sizeof(path)));
-        std::FILE* fileOrNull = std::fopen(path, "rb");
-        REQUIRE(fileOrNull != nullptr);
-        uint8 layout[8192] = {};
-        const usize layoutBytes = std::fread(layout, 1, sizeof(layout), fileOrNull);
-        REQUIRE(std::fclose(fileOrNull) == 0);
-        REQUIRE(std::snprintf(path, sizeof(path), "%s/%s/%s", directoryOrNull, program.Name, LIBRARY_NAME) <
-                static_cast<int>(sizeof(path)));
-        mLibraryOrNull = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-        REQUIRE(mLibraryOrNull != nullptr);
-        CpuKernelEntryPoints entryPoints;
-        entryPoints.MainOrNull = reinterpret_cast<CpuKernelFunction>(dlsym(mLibraryOrNull, program.Entry));
-        entryPoints.TakeAccessFailuresOrNull =
-            reinterpret_cast<CpuKernelFailureFunction>(dlsym(mLibraryOrNull, CPU_KERNEL_FAILURE_SYMBOL));
-        REQUIRE(Kernel.Prepare({layout, layoutBytes}, entryPoints) == CpuGraphStatus::Success);
-    }
-    LoadedKernel(const LoadedKernel&) = delete;
-    LoadedKernel& operator=(const LoadedKernel&) = delete;
-    LoadedKernel(LoadedKernel&&) = delete;
-    LoadedKernel& operator=(LoadedKernel&&) = delete;
-    ~LoadedKernel()
-    {
-        if (mLibraryOrNull != nullptr)
-        {
-            dlclose(mLibraryOrNull);
-        }
-    }
-
-    /// Place a binding at its reflected position, so a test does not depend on declaration order.
-    void Bind(CpuPassBinding (&outBindings)[MAX_CPU_BINDINGS], const char* name, const CpuPassBinding& binding) const
-    {
-        uint32 index = 0;
-        REQUIRE(Kernel.FindParameter(name, index) == true);
-        outBindings[index] = binding;
-    }
-
-    [[nodiscard]] CpuPass MakePass(const CpuPassBinding (&bindings)[MAX_CPU_BINDINGS], const GroupExtent& groups) const
-    {
-        return tests::MakePass(Kernel, {bindings, Kernel.GetParameters().GetSize()}, groups);
-    }
-
-private:
-    void* mLibraryOrNull = nullptr;
-};
-
 struct Harness final
 {
     CpuResourceStore Store;
@@ -363,39 +289,118 @@ TEST_CASE("Compiled bounds checks fail the plan instead of reading past a buffer
     }
 }
 
-TEST_CASE("A program from the complete CPU package builder runs", "[render-graph-cpu][compiled][package]")
+TEST_CASE("Authored stages from the complete CPU package builder rasterize", "[render-graph-cpu][compiled][package]")
 {
-    const LoadedKernel color({"package_color", "EvaluateStage"});
-    struct Varying final
+    constexpr uint32 EXTENT = 80;
+    const LoadedKernel vertex({"bound_Geometry", "EvaluateStage"});
+    const LoadedKernel color({"bound_Color", "EvaluateStage"});
+    const LoadedKernel masked({"masked_Color", "EvaluateStage"});
+    const LoadedKernel resample({"resample_image"});
+    CHECK(vertex.Kernel.GetHeader().Stage == CpuStage::Vertex);
+    CHECK(color.Kernel.GetHeader().Stage == CpuStage::Fragment);
+    // PositionMesh, then the rows of a clip transform with W 2, and a color whose red runs from 0 to 1.
+    struct Vertex final
     {
-        float32 PositionClip[4];
+        float32 PositionMesh[3];
         float32 Color[4];
     };
-    Harness harness(3);
-    Array<Varying> varyings;
-    REQUIRE(varyings.TryResize(50) == true);
+    Array<Vertex> vertices;
+    for (const Vertex& corner : {Vertex{{-1, 1, 0.5F}, {0, 0.25F, 0.5F, 1}},
+                                 Vertex{{-1, -1, 0.5F}, {0, 0.25F, 0.5F, 1}},
+                                 Vertex{{1, -1, 0.5F}, {1, 0.25F, 0.5F, 1}},
+                                 Vertex{{1, 1, 0.5F}, {1, 0.25F, 0.5F, 1}}})
+    {
+        REQUIRE(vertices.TryAdd(corner) == true);
+    }
+    const uint32 indexValues[] = {0, 1, 2, 0, 2, 3};
+    Array<float32> rows;
+    for (const float32 value :
+         {2.0F, 0.0F, 0.0F, 0.0F, 0.0F, 2.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 2.0F})
+    {
+        REQUIRE(rows.TryAdd(value) == true);
+    }
     Array<float32> material;
-    for (const float32 value : {0.25F, 0.5F, 1.0F, 2.0F})
+    for (const float32 value : {0.25F, 0.5F, 1.0F, 0.5F})
     {
         REQUIRE(material.TryAdd(value) == true);
     }
-    const CpuResourceVersion input = WriteBuffer(harness.Store, varyings);
-    const CpuResourceVersion constants = WriteBuffer(harness.Store, material);
-    const CpuResource result = MakeBuffer(harness.Store, usize{50} * 16);
-    CpuPassBinding bindings[MAX_CPU_BINDINGS];
-    color.Bind(bindings, "material", Read(constants));
-    color.Bind(bindings, "inputValues", Read(input));
-    color.Bind(bindings, "outputValues", { .Resource = result, .WriteVersion = 1 });
-    const CpuPass pass = color.MakePass(bindings, {50});
-    const CpuResourceVersion exports[] = {{result, 1}};
-    REQUIRE(harness.Run({&pass, 1}, exports) == CpuGraphStatus::Success);
-    const Array<float32> output = ReadVersion<float32>(harness.Store, exports[0], 200);
-    uint32 mismatchCount = 0;
-    for (uint32 index = 0; index < 50; ++index)
+    const CpuVertexAttribute attributes[] = {{ .Location = 0, .Stream = 0, .ByteOffset = 0, .ComponentCount = 3 },
+                                             { .Location = 1, .Stream = 1, .ByteOffset = 0, .ComponentCount = 4 },
+                                             { .Location = 2, .Stream = 1, .ByteOffset = 16, .ComponentCount = 4 },
+                                             { .Location = 3, .Stream = 1, .ByteOffset = 32, .ComponentCount = 4 },
+                                             { .Location = 4, .Stream = 1, .ByteOffset = 48, .ComponentCount = 4 },
+                                             { .Location = 5, .Stream = 0, .ByteOffset = 12, .ComponentCount = 4 }};
+    for (const uint32 workerCount : WORKER_COUNTS)
     {
-        const bool isExpected = output[usize{index} * 4] == 0.5F && output[usize{index} * 4 + 1] == 1.0F &&
-                                output[usize{index} * 4 + 2] == 2.0F && output[usize{index} * 4 + 3] == 1.0F;
-        mismatchCount += isExpected == true ? 0 : 1;
+        CAPTURE(workerCount);
+        Harness harness(workerCount);
+        const CpuResourceVersion vertexBuffer = WriteBuffer(harness.Store, vertices);
+        const CpuResourceVersion rowBuffer = WriteBuffer(harness.Store, rows);
+        const CpuResourceVersion indexBuffer = WriteBuffer(harness.Store, MakeWords(indexValues));
+        const CpuPassBinding constants[] = {Read(WriteBuffer(harness.Store, material))};
+        const CpuVertexStream streams[] = {
+            { .Resource = vertexBuffer.Resource, .ReadVersion = 1, .Stride = sizeof(Vertex) },
+            { .Resource = rowBuffer.Resource, .ReadVersion = 1, .Stride = 64, .IsPerInstance = true }};
+        CpuColorAttachment target;
+        CpuRasterPass raster;
+        CpuResource result;
+        REQUIRE(harness.Store.CreateTexture({ .Width = EXTENT, .Height = EXTENT }, target.Resource) ==
+                CpuGraphStatus::Success);
+        REQUIRE(
+            harness.Store.CreateTexture({ .Format = CpuTextureFormat::Depth32Float, .Width = EXTENT, .Height = EXTENT },
+                                        raster.Depth.Resource) == CpuGraphStatus::Success);
+        REQUIRE(harness.Store.CreateTexture({ .Width = EXTENT, .Height = EXTENT }, result) == CpuGraphStatus::Success);
+        target.WriteVersion = 1;
+        raster.ColorOrNull = &target;
+        raster.Depth.WriteVersion = 1;
+        raster.Viewport = { .Width = EXTENT, .Height = EXTENT };
+        CpuRasterDraw draws[] = {
+        {
+            .VertexOrNull = &vertex.Kernel,
+            .FragmentOrNull = &masked.Kernel,
+            .FragmentBindings = constants,
+            .Streams = streams,
+            .Attributes = attributes,
+            .Indices = { .Resource = indexBuffer.Resource, .ReadVersion = 1 },
+            .VertexCount = 6,
+        }};
+        raster.Draws = draws;
+        // A compute pass of the same plan reads both attachments.
+        CpuPassBinding bindings[MAX_CPU_BINDINGS];
+        resample.Bind(bindings, "sourceImage", { .Resource = target.Resource, .ReadVersion = 1 });
+        resample.Bind(bindings, "sourceDepth", { .Resource = raster.Depth.Resource, .ReadVersion = 1 });
+        resample.Bind(bindings, "linearClamp", {});
+        resample.Bind(bindings, "resultImage", { .Resource = result, .WriteVersion = 1 });
+        CpuPass passes[2];
+        passes[0].RasterOrNull = &raster;
+        passes[1] = resample.MakePass(bindings, {EXTENT / 2, EXTENT / 2});
+        const CpuResourceVersion exports[] = {{result, 1}};
+        REQUIRE(harness.Run(passes, exports) == CpuGraphStatus::Success);
+        CHECK(harness.Report.CompletedPassCount == 2);
+        CHECK(harness.Report.FragmentCount == uint64{EXTENT} * EXTENT);
+        const Array<uint8> output = ReadVersion<uint8>(harness.Store, exports[0], usize{EXTENT} * EXTENT * 4);
+        uint32 mismatchCount = 0;
+        for (uint32 pixel = 0; pixel < EXTENT * EXTENT; ++pixel)
+        {
+            // The masked program discards where red exceeds one half: the right half keeps the clear values.
+            const bool isKept = pixel % EXTENT < EXTENT / 2;
+            const uint8 expected[] = {static_cast<uint8>(isKept == true ? 32 : 0),
+                                      static_cast<uint8>(isKept == true ? 64 : 0),
+                                      static_cast<uint8>(isKept == true ? 128 : 0),
+                                      static_cast<uint8>(isKept == true ? 64 : 255)};
+            mismatchCount += std::memcmp(&output[usize{pixel} * 4], expected, sizeof(expected)) == 0 ? 0U : 1U;
+        }
+        CHECK(mismatchCount == 0);
+
+        // The unmasked program covers every pixel.
+        draws[0].FragmentOrNull = &color.Kernel;
+        target.WriteVersion = 2;
+        raster.Depth.WriteVersion = 2;
+        const CpuResourceVersion colorExport[] = {{target.Resource, 2}};
+        REQUIRE(harness.Run({passes, 1}, colorExport) == CpuGraphStatus::Success);
+        const Array<uint8> colors = ReadVersion<uint8>(harness.Store, colorExport[0], usize{EXTENT} * EXTENT * 4);
+        const uint8 expected[] = {32, 64, 128, 255};
+        CHECK(std::memcmp(&colors[0], expected, sizeof(expected)) == 0);
+        CHECK(std::memcmp(&colors[colors.GetSize() - 4], expected, sizeof(expected)) == 0);
     }
-    CHECK(mismatchCount == 0);
 }
