@@ -410,7 +410,7 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_fft_reference.cpp
         tests/polygonal_light_sampling_oracle.cpp tests/shadow_occlusion_oracle.cpp
         tests/steinberg_physical_optics_oracle.cpp tests/scene_query_oracle.cpp
-        tests/mixed_query_oracle.cpp)
+        tests/mixed_query_oracle.cpp tests/anisotropic_ltc_trial.cpp)
     target_link_libraries(ludus_renderer_test_oracles PUBLIC Ludus::GraphicsRenderer Ludus::FoundationContainers
         Ludus::FoundationMath PRIVATE Catch2::Catch2)
     target_include_directories(ludus_renderer_test_oracles PUBLIC "${PROJECT_SOURCE_DIR}/tests/sdk_consumer"
@@ -529,7 +529,7 @@ if(LUDUS_BUILD_TESTS)
     add_executable(ludus_reference_material_tests tests/reference_material_tests.cpp
         tests/reference_multiple_scattering_tests.cpp tests/raster_ggx_trial_tests.cpp
         tests/hair_card_tests.cpp tests/skin_diffusion_tests.cpp)
-    target_link_libraries(ludus_reference_material_tests PRIVATE Ludus::GraphicsRenderer Catch2::Catch2WithMain)
+    target_link_libraries(ludus_reference_material_tests PRIVATE ludus_renderer_test_oracles Ludus::GraphicsRenderer Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_reference_material_tests)
     ludus_enable_test_exceptions(ludus_reference_material_tests)
     add_test(NAME ludus_reference_material_tests COMMAND ludus_reference_material_tests)
@@ -694,6 +694,15 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
             "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
             "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
             DEPENDS shaders/ggx_albedo_table.slang shaders/ggx_albedo_table_layout.h)
+    endforeach()
+    foreach(variant IN ITEMS 0 1)
+        ludus_compile_shader(TARGET ludus_reference_material_tests NAME "brush_ltc_${variant}"
+            SOURCE tests/anisotropic_ltc_trial.lusl VERTEX VertexMain FRAGMENT FragmentMain RASTER FRAGMENT_STORAGE
+            DEFINES LUDUS_LTC_TABLE_BINDING=0 "LUDUS_BRUSH_FIT=${variant}"
+            INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+            "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
+            DEPENDS shaders/ltc_table.slang shaders/ltc_table_layout.h
+            "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/projected_solid_angle.slang")
     endforeach()
     # The four-pass authored wave graph spends more than 120 s in cold lavapipe LLVM compilation.
     set(renderer_test_scene_cold_gpu_timeout_seconds 300)

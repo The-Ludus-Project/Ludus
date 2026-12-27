@@ -3,9 +3,9 @@
 The renderer owns a table of linearly transformed cosines (LTCs) fitted to its
 specular BSDF. The [many-area-light resampling estimator](../architecture/many-area-light-sampling-reference-review.md#ownership)
 and the polygonal-light LTC templates share it. Each uses the table to guide
-specular sampling of an emissive polygon and to weight lights. The BSDF itself
-is always evaluated exactly, so an inaccurate fit costs variance, not
-correctness.
+specular sampling of an emissive polygon and to weight lights. These estimators evaluate
+the BSDF exactly, so fit error affects variance. The deferred raster resolve
+uses the integral directly, as measured in the [brushed-metal trial](#brushed-metal-under-a-rectangle).
 
 The table, its fitter and their provenance belong to the RIS/many-area-light
 workstream, as decided on October 27, 2026. The polygonal-light templates reuse
@@ -196,6 +196,159 @@ A paired CPU/GPU profile needs matched sampling and PDFs for MIS. The
 [raster trial](../architecture/renderer-systems.md#raster-ggx-compensation-trial)
 compares punctual, polygonal and environment lighting separately and records
 where reusing the cosine integral for the added lobe exceeds the error budget.
+
+## Brushed metal under a rectangle
+
+**Keep the raster material boundary unchanged.** In the
+[#3140 trial](https://github.com/The-Ludus-Project/Ludus/issues/3140), a small
+anisotropic fit recovered the direction of the highlight. At a 75° view it
+overestimated the mirrored brush's response by 68%. The trial required at
+most 5% relative error for each rectangle integral, 5° axis error and 0.25 ms
+additional p95 GPU frame time. Averaging the four rotations at 75° hides the
+problem, giving 0.00892 versus 0.00883 from area quadrature.
+
+The default deferred resolve uses the fitted integral as lighting, so shape
+error changes the mean. A proposal used with the exact BSDF and the correct
+PDF affects variance instead. The trial changes neither sampling nor RT1.
+The Editor and packaged games retain the isotropic raster approximation.
+Use [directional reference transport](../architecture/renderer-systems.md#typed-diffuse-and-conductor-reference-materials)
+to judge brushed surfaces. Revisit raster admission if a fit passes the
+held-out tail and grazing checks, then qualify authored tangent transport
+and the other light families separately.
+
+### Trial fit and holdouts
+
+The fixture is the white, scalar metallic receiver of the RT1 rectangular
+emitter test. In metres in its tangent frame, the receiver spans ±2 at
+z = 0 and the unit-radiance panel spans x = 0.5–0.9, y = ±0.2 at z = 1.
+The view tilts toward +y. The shipped lookup uses roughness 0.5 and white
+F0. The unequal widths are 0.7 and 0.25. The equal-width control uses
+0.25 on both axes and always takes the shipped lookup.
+
+Thanks to Aakash KT, Eric Heitz, Jonathan Dupuy and P. J. Narayanan,
+[*Bringing Linearly Transformed Cosines to Anisotropic GGX*, I3D 2022,
+Eqs. 2, 7 and 8](https://arxiv.org/abs/2203.11904), for separating the
+directional fit from the polygon integral. Stephen McAuley's
+[I3D 2019 keynote, slides 142–144](https://i3dsymposium.org/2019/keynotes/I3D2019_keynote_StephenMcAuley.pdf#page=143)
+motivated keeping the refit reproducible.
+
+Trial v1 in `modules/graphics/renderer/tests/anisotropic_ltc_trial.cpp`
+restricts the model to this width pair, F0 and view meridian. It fits an
+upper triangular inverse with rows `(a,c,d)`, `(0,b,e)`, `(0,0,1)`.
+The last row keeps the horizon fixed. The fit uses a 32 × 64 midpoint grid
+in cosine and azimuth, integrates the white correlated-Smith GGX norm,
+then minimizes squared error against the cosine-weighted lobe. Coordinate
+search starts at identity, tries both signs at step 0.5 and halves the step
+on no improvement. It stops after 120 sweeps or below 1e-5. The diagonal
+lies in [0.05, 8] and the remaining fitted coefficients in [−8, 8].
+
+The 5 × 4 grid spans view 0–80° in 20° steps and brush 0–90° in 30° steps.
+Each cell packs the five coefficients and norm into two float4s. That adds
+640 bytes to the shipped 3,407,872 bytes. Bilinear interpolation acts on the
+inverse at fixed widths. Mirroring negates c and d. The rectangle never
+enters the fit. Both the 45° brush and the 75° view are held out.
+On a separate 128 × 256 upper-hemisphere grid, the worst relative L1
+directional error over the unequal-width probes fell from 116.13% to
+41.04%, both at the grazing diagonals. This measures radiance density
+including the norm, divided by the exact lobe's integrated response.
+
+### Linear response and orientation
+
+The area oracle integrates the independent binary64 BRDF with both
+cosines and inverse squared distance. Going from 96² to 192² cells changed
+each result by less than 0.01%. Each RT1 result averages the red channel
+of 16 × 16 raw center-ray pixels in a 0.2 mm orthographic window at
+32 samples per pixel, depth two, seed 1397. CPU and Metal GPU means differed
+by less than 3e-9 and were within 0.71% of the area oracle. The two RT1
+paths agree at the precision shown.
+
+| View | Brush | Area | RT1 CPU / GPU | Shipped LTC | Trial |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 0° | 0° | 0.029843 | 0.029824 | 0.022268 | 0.030310 |
+| 0° | 45° | 0.014113 | 0.014013 | 0.022268 | 0.015010 |
+| 0° | 90° | 0.007931 | 0.007904 | 0.022268 | 0.007964 |
+| 0° | mirrored 45° | 0.014113 | 0.014127 | 0.022268 | 0.015010 |
+| 0° | equal widths | 0.021546 | 0.021487 | 0.022268 | 0.022268 |
+| 45° | 0° | 0.004622 | 0.004636 | 0.006471 | 0.006871 |
+| 45° | 45° | 0.028806 | 0.028846 | 0.006471 | 0.024773 |
+| 45° | 90° | 0.007539 | 0.007512 | 0.006471 | 0.006871 |
+| 45° | mirrored 45° | 0.002332 | 0.002332 | 0.006471 | 0.003624 |
+| 45° | equal widths | 0.006798 | 0.006802 | 0.006471 | 0.006471 |
+| 75° | 0° | 0.002681 | 0.002686 | 0.002381 | 0.003995 |
+| 75° | 45° | 0.023589 | 0.023666 | 0.002381 | 0.023088 |
+| 75° | 90° | 0.007624 | 0.007591 | 0.002381 | 0.006188 |
+| 75° | mirrored 45° | 0.001431 | 0.001430 | 0.002381 | 0.002405 |
+| 75° | equal widths | 0.004861 | 0.004862 | 0.002381 | 0.002381 |
+
+The orientation metric is the phase of the second harmonic of the brush
+sweep, `atan2(I45 − I−45, I0 − I90) / 2`, modulo 180°. The shipped lookup
+has no brush contrast and therefore no axis. For views 0°, 45°, 75°, the
+area axes were 0°, 48.14°, 51.29°. Both RT1 paths gave −0.15°, 48.10°,
+51.22° and the trial gave 0°, 45.00°, 48.03°.
+
+### Metal cost and interface error
+
+The Apple M5 test on macOS 26.6 draws a 1920 × 1080 offscreen triangle
+with one equal-width and four directional stripes per view. Both shaders
+read the same 3,408,800-byte buffer including probe inputs. Each pixel
+evaluates the lookup and four transformed spherical edges. Readback
+checks positive corner heights and encodes the linear integral in two
+UNORM8 channels. Across all 30 stripe results, GPU versus CPU LTC error
+was below 0.000007 absolute. This includes the raster edge approximation
+and quantization. The times cover the entire trial frame and its raster
+pass, excluding readback, scene extraction, G-buffer generation and shadows.
+Each run alternates draw order for eight warmup and 64 measured pairs.
+
+Three consecutive runs on a busy machine gave the following p95 GPU
+times in milliseconds. The second run exceeded the frame budget even
+though its raster pass was slightly faster. These results establish
+neither a speedup nor reliable headroom for the trial.
+
+| Run | Shipped raster | Trial raster | Shipped frame | Trial frame | Frame change |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1.625 | 1.482 | 1.789 | 1.757 | −0.032 |
+| 2 | 1.619 | 1.524 | 1.994 | 6.432 | +4.438 |
+| 3 | 1.453 | 1.694 | 2.074 | 1.890 | −0.184 |
+
+Setup wall times in milliseconds include waiting for resources. The test
+refits the table once per run. Packing, uploading and vertex setup are
+shared. It creates the shipped pipeline first, so the second pipeline
+can benefit from warm caches.
+
+| Run | CPU fit | Pack | Upload | Vertex | Shipped pipeline | Trial pipeline |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 805.68 | 91.41 | 27.38 | 80.46 | 78.58 | 3.86 |
+| 2 | 595.17 | 60.89 | 259.79 | 163.71 | 49.07 | 10.78 |
+| 3 | 492.26 | 194.50 | 4.34 | 779.49 | 769.10 | 32.16 |
+
+### Saved World and installed SDK control
+
+The saved World uses the equivalent ordinary metal at roughness 0.5.
+The Editor reloads it, assembles the scene and exports the camera for
+the relocated mesh-light SDK app. Both render the linear clustered
+deferred graph with a 32× brighter panel to resolve the dim tail in
+RGBA8. At 0°, 45° and 75° the frames agreed byte for byte. The center
+channels were 182, 53 and 19, within one code of the frozen CPU table
+predictions. For unit radiance those predictions were 0.022268, 0.006471
+and 0.002381. The corresponding area integrals were 0.021546, 0.006798
+and 0.004861. The shared grazing error remains visible in this comparison.
+
+![Linear World control at 0, 45 and 75 degrees from left to right](images/ltc-metal-limit.png)
+
+To repeat on Metal, use the [mesh-light SDK consumer](render-graph-authoring.md#mesh-light-shadows)
+and a fresh output directory. The numerical tests print their rows with
+Catch2's `-s` option.
+
+```sh
+build=out/build/macos-clang-development
+renderer="$build/modules/graphics/renderer"
+"$renderer/ludus_reference_material_tests" '[ltc][anisotropy]' -s
+"$renderer/ludus_reference_material_tests" '[.brush-ltc-gpu]' -s
+"$renderer/ludus_renderer_render_tests" 'RT1 scalar anisotropy under a rectangular emitter*' -s
+graph="$renderer/ludus-graphs/ludus_renderer_render_tests/rg2_clustered_Default/rg2_clustered_Default.lurgrt"
+python3 tests/sdk_consumer/mesh_shadow/ltc_limit.py out/ltc-worlds "$graph" \
+  --editor "$build/apps/editor/ludus_editor_tests" --sdk out/renderer-sdk/mesh-shadow/ludus_sdk_mesh_shadow
+```
 
 ## Regenerate the table
 
