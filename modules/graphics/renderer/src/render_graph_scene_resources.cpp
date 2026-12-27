@@ -1774,7 +1774,7 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
             drawing.Transform = item.MeshToWorld;
             if (item.FoliageOrNull != nullptr)
             {
-                drawing.Foliage = *item.FoliageOrNull;
+                drawing.FoliageOrNull = *item.FoliageOrNull;
                 drawing.LodGeometry = coarse;
                 drawing.LodPixels = item.FoliageLodPixels;
             }
@@ -1804,7 +1804,8 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                 description.ProbeVolume.IrradianceScale = probeVolume.IrradianceScale;
                 ++candidate.ProbeReceiverDraws;
             }
-            const usize repetitions = drawing.Foliage.Get() != nullptr ? drawing.Foliage->Roots.GetSize() : 1;
+            const usize repetitions =
+                drawing.FoliageOrNull.Get() != nullptr ? drawing.FoliageOrNull->Roots.GetSize() : 1;
             casterTriangles += uint64{geometry.IndexCount / TRIANGLE_CORNER_COUNT} * repetitions;
             static_cast<void>(candidate.Items.TryAdd(drawing));
             static_cast<void>(candidate.Descriptions.TryAdd(description));

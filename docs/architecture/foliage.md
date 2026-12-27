@@ -563,7 +563,7 @@ visibility-buffer graphs reject the stand. Dynamic diffuse probes also
 return `Unsupported` because their geometry builder cannot yet expand the
 placement transforms. Turn off dynamic probes before submitting the stand. Query
 `GetWorldFeatureSupport(programs, WorldFeature::Foliage)` before submitting.
-A lower-level player sets `SceneItem::Foliage` and uses `CreateSnapshot`
+A lower-level player sets `SceneItem::FoliageOrNull` and uses `CreateSnapshot`
 and `PrepareView` on the portable raster profile.
 
 Set `EnableLod`, `LodWidth` and `LodHeight` from the physical viewport.

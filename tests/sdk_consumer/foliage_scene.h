@@ -86,7 +86,7 @@ inline graphics::rhi::RasterStatus BuildFoliageScene(graphics::renderer::Rendere
         items[0].Transform = {};
         items[0].LodGeometry = coarseMesh;
         items[0].LodPixels = FOLIAGE_LOD_PIXELS;
-        const Status extracted = ExtractFoliageFixture(items[0].Foliage);
+        const Status extracted = ExtractFoliageFixture(items[0].FoliageOrNull);
         if (extracted != Status::Ready)
         {
             return extracted;

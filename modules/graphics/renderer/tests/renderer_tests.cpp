@@ -170,10 +170,10 @@ TEST_CASE("Cooked foliage shares one draw across a page seam and culls independe
 {
     Session session;
     rr::SceneItem item = session.Item(33);
-    item.Foliage = MakeSeamStand();
+    item.FoliageOrNull = MakeSeamStand();
     rr::Snapshot snapshot;
     REQUIRE(session.Renderer.CreateSnapshot(&item, 1, snapshot) == RasterResult::Ready);
-    item.Foliage = nullptr;
+    item.FoliageOrNull = nullptr;
     rr::ViewDescription camera;
     rr::ViewReport report;
     rr::FoliageKey keys[5]{};
@@ -184,7 +184,7 @@ TEST_CASE("Cooked foliage shares one draw across a page seam and culls independe
     CHECK(report.Submitted == 5);
     CHECK(report.Visible == 4);
     CHECK(report.Draws == 1);
-    CHECK(report.InstanceBytes == 4 * 192);
+    CHECK(report.InstanceBytes == usize{4} * 192);
     for (int32 i = 0; i < 4; ++i)
     {
         CHECK(keys[i] == rr::FoliageKey{11, i - 2, 0, 1, 0});
@@ -222,7 +222,7 @@ TEST_CASE("Foliage hysteresis belongs to the accepted camera and failed uploads 
 {
     Session session;
     rr::SceneItem item = session.Item(1);
-    item.Foliage = MakeSeamStand();
+    item.FoliageOrNull = MakeSeamStand();
     item.LodGeometry = item.Geometry;
     item.LodPixels = 10;
     rr::Snapshot snapshot;
@@ -291,7 +291,7 @@ TEST_CASE("Terrain cut refines to keep the cooked stand in contact", "[renderer]
     constexpr uint32 CELLS = 4;
     constexpr uint32 SIDE = CELLS + 1;
     // The stand is in the trough at z=0. The coarsest cut passes half a metre above it.
-    StaticArray<terrain::TerrainVertex, SIDE * SIDE> vertices{};
+    StaticArray<terrain::TerrainVertex, static_cast<usize>(SIDE) * SIDE> vertices{};
     for (uint32 z = 0; z < SIDE; ++z)
     {
         for (uint32 x = 0; x < SIDE; ++x)
@@ -359,7 +359,7 @@ TEST_CASE("Foliage density is nested and view upload limits apply after thinning
         rr::Limits limits;
         if (isByteLimit == true)
         {
-            limits.FoliageUploadBytes = 4 * 192;
+            limits.FoliageUploadBytes = usize{4} * 192;
         }
         else
         {
@@ -367,7 +367,7 @@ TEST_CASE("Foliage density is nested and view upload limits apply after thinning
         }
         Session session(true, limits);
         rr::SceneItem item = session.Item(77);
-        item.Foliage = stand;
+        item.FoliageOrNull = stand;
         rr::Snapshot snapshot;
         REQUIRE(session.Renderer.CreateSnapshot(&item, 1, snapshot) == RasterResult::Ready);
         rr::ViewDescription camera;

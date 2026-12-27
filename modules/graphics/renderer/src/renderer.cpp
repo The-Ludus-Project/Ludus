@@ -952,9 +952,8 @@ struct Renderer::State final
                          const SnapshotRecord& snapshot,
                          const ViewDescription& description,
                          const math::Frustum& frustum,
-                         math::Vector3 cameraForward,
                          float32 debugDepthOffset,
-                         usize ordinaryCount,
+                         math::Vector3 cameraForward,
                          usize opaqueCount,
                          ViewRecord& inoutView,
                          ViewReport& inoutReport) noexcept;
@@ -1218,7 +1217,7 @@ struct Renderer::State final
                     continue;
                 }
                 if (x.MeshSlot != y.MeshSlot || x.Input.Transform != y.Input.Transform ||
-                    x.Input.Foliage.Get() != y.Input.Foliage.Get())
+                    x.Input.FoliageOrNull.Get() != y.Input.FoliageOrNull.Get())
                 {
                     return false;
                 }
@@ -1293,7 +1292,7 @@ struct Renderer::State final
         {
             for (usize i = 0; i < scene.Count; ++i)
             {
-                scene.Items[i].Input.Foliage = nullptr;
+                scene.Items[i].Input.FoliageOrNull = nullptr;
                 const auto coarse = scene.Items[i].Input.LodGeometry;
                 if (Access::Owner(coarse) != 0)
                 {
@@ -4490,7 +4489,7 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
             }
         }
         auto& destination = snapshot.Items[i];
-        if (item.Foliage.Get() != nullptr)
+        if (item.FoliageOrNull.Get() != nullptr)
         {
             if (item.Transform != math::Affine3::Identity() || item.Pass != Layer::Opaque ||
                 mState->HasVisibilityInputs == true || mState->IsTransparent == true ||
@@ -4499,7 +4498,7 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
             {
                 return Status::Unsupported;
             }
-            if (TryAdd(snapshot.RootCount, item.Foliage->Roots.GetSize(), snapshot.RootCount) == false ||
+            if (TryAdd(snapshot.RootCount, item.FoliageOrNull->Roots.GetSize(), snapshot.RootCount) == false ||
                 snapshot.RootCount > static_cast<usize>(~uint32{0}) - count)
             {
                 return Status::CapacityExceeded;
@@ -4508,7 +4507,7 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
         }
         destination.Input = item;
         // Retain only after the whole snapshot validates.
-        destination.Input.Foliage = nullptr;
+        destination.Input.FoliageOrNull = nullptr;
         destination.MeshSlot = Access::Slot(item.Geometry);
         destination.MaterialSlot = materialSlot;
         destination.UniformSlot = uniformSlot;
@@ -4552,9 +4551,9 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
     }
     for (usize i = 0; i < count; ++i)
     {
-        snapshot.Items[i].Input.Foliage = items[i].Foliage;
+        snapshot.Items[i].Input.FoliageOrNull = items[i].FoliageOrNull;
         const State::Item& item = snapshot.Items[i];
-        if (item.Input.Pass == Layer::Opaque && item.Input.Foliage.Get() == nullptr)
+        if (item.Input.Pass == Layer::Opaque && item.Input.FoliageOrNull.Get() == nullptr)
         {
             const auto group = i / 16;
             auto& b = snapshot.Groups[group];
@@ -4715,9 +4714,8 @@ Status Renderer::State::AppendFoliage(Snapshot handle,
                                       const SnapshotRecord& snapshot,
                                       const ViewDescription& description,
                                       const math::Frustum& frustum,
-                                      math::Vector3 cameraForward,
                                       float32 debugDepthOffset,
-                                      usize ordinaryCount,
+                                      math::Vector3 cameraForward,
                                       usize opaqueCount,
                                       ViewRecord& inoutView,
                                       ViewReport& inoutReport) noexcept
@@ -4762,11 +4760,11 @@ Status Renderer::State::AppendFoliage(Snapshot handle,
     for (usize index = 0; index < snapshot.Count; ++index)
     {
         const Item& item = snapshot.Items[index];
-        if (item.Input.Foliage.Get() == nullptr)
+        if (item.Input.FoliageOrNull.Get() == nullptr)
         {
             continue;
         }
-        const FoliageStand& stand = *item.Input.Foliage;
+        const FoliageStand& stand = *item.Input.FoliageOrNull;
         const usize size = stand.Roots.GetSize();
         const BorrowedView<const FoliageChoice> previous =
             previousOrNull == nullptr
@@ -4792,6 +4790,7 @@ Status Renderer::State::AppendFoliage(Snapshot handle,
         inoutReport.LodObjects += static_cast<uint32>(selection.Coarse);
         inoutReport.CulledFoliagePages += selection.CulledPages;
     }
+    const usize ordinaryCount = inoutReport.Visible;
     const usize total = ordinaryCount + submitted;
     if (submitted > Capacities.FoliageInstances || submitted > Capacities.FoliageUploadBytes / sizeof(Instance) ||
         packets > inoutView.Packets.GetSize() - inoutView.DrawCount ||
@@ -4829,11 +4828,11 @@ Status Renderer::State::AppendFoliage(Snapshot handle,
     {
         const Item& item = snapshot.Items[index];
         const SceneItem& source = item.Input;
-        if (source.Foliage.Get() == nullptr)
+        if (source.FoliageOrNull.Get() == nullptr)
         {
             continue;
         }
-        const FoliageStand& stand = *source.Foliage;
+        const FoliageStand& stand = *source.FoliageOrNull;
         const FoliageChoice levels[]{FoliageChoice::Fine, FoliageChoice::Coarse};
         for (const FoliageChoice level : levels)
         {
@@ -5040,7 +5039,7 @@ Status Renderer::PrepareView(Snapshot handle,
             const auto& item = snapshot->Items[i];
             const bool isWaterCaster =
                 item.MaterialSlot != NO_MATERIAL && mState->Materials[item.MaterialSlot].IsRasterWater == true;
-            if (item.Input.Foliage.Get() != nullptr || item.Input.Pass != pass ||
+            if (item.Input.FoliageOrNull.Get() != nullptr || item.Input.Pass != pass ||
                 (description.ShadowCasters == true && (pass == Layer::Overlay || isWaterCaster == true)))
             {
                 continue;
@@ -5301,9 +5300,8 @@ Status Renderer::PrepareView(Snapshot handle,
                                        *snapshot,
                                        description,
                                        frustum,
-                                       cameraForward,
                                        debugDepthOffset,
-                                       ordinaryCount,
+                                       cameraForward,
                                        opaqueCount,
                                        view,
                                        result);
@@ -5422,8 +5420,8 @@ Status Renderer::PrepareView(Snapshot handle,
             FoliageKey key;
             if (isRoot == true)
             {
-                const FoliageStand::Root& root = source.Foliage->Roots[mState->Order[i - opaqueCount].Placement];
-                key = {source.Foliage->Domain, root.CellX, root.CellZ, root.Layer, root.Slot};
+                const FoliageStand::Root& root = source.FoliageOrNull->Roots[mState->Order[i - opaqueCount].Placement];
+                key = {source.FoliageOrNull->Domain, root.CellX, root.CellZ, root.Layer, root.Slot};
             }
             result.FoliageKeysOrNull[i] = key;
         }
@@ -6768,7 +6766,7 @@ Status Renderer::prepareDeferredShadows(Snapshot snapshot,
                         // Column 2 of the transpose: the projection's clip z row.
                         instance.Eye = math::Transpose(worldToClip).Columns[2];
                     }
-                    if (item.Input.Foliage.Get() != nullptr)
+                    if (item.Input.FoliageOrNull.Get() != nullptr)
                     {
                         if (faceRoots >= s.Capacities.FoliageInstances ||
                             atlasRoots >= s.Capacities.FoliageUploadBytes / sizeof(Instance))
@@ -6799,7 +6797,7 @@ Status Renderer::prepareDeferredShadows(Snapshot snapshot,
                     }
                     return Status::Ready;
                 };
-                if (item.Input.Foliage.Get() == nullptr)
+                if (item.Input.FoliageOrNull.Get() == nullptr)
                 {
                     const Status appended = appendCaster(item.Input.Transform, item.Bounds);
                     if (appended != Status::Ready)
@@ -6808,7 +6806,7 @@ Status Renderer::prepareDeferredShadows(Snapshot snapshot,
                     }
                     continue;
                 }
-                const FoliageStand& stand = *item.Input.Foliage;
+                const FoliageStand& stand = *item.Input.FoliageOrNull;
                 const float32 radius = internal::GetFoliageRadius(item.Bounds);
                 for (const FoliageStand::Run& run : stand.Runs)
                 {

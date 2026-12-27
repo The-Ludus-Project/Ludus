@@ -37,7 +37,7 @@ math::Affine3 MakeTransform(const FoliagePlacement& placement, math::Vector3 pos
     const float32 factor = 1 / (1 + y);
     const math::Vector3 right{1 - x * x * factor, -x, -x * z * factor};
     const math::Vector3 forward{-x * z * factor, -z, 1 - z * z * factor};
-    const float32 yaw = placement.Yaw * (math::kTauF / format::YAW_UNITS_PER_TURN);
+    const float32 yaw = static_cast<float32>(placement.Yaw) * (math::kTauF / format::YAW_UNITS_PER_TURN);
     const float32 sine = math::Sin(yaw) * scale;
     const float32 cosine = math::Cos(yaw) * scale;
     return {{right * cosine - forward * sine, math::Vector3{x, y, z} * scale, forward * cosine + right * sine},

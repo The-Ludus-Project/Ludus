@@ -72,7 +72,7 @@ SharedPtr<const rr::FoliageStand> CookGrass(Array<uint8>& outBytes)
     {
         .SpeciesKey = fixture.Species[golden::GRASS_SPECIES].Key,
         .SampleMetres = golden::SPACING_METRES,
-        .MaximumBytes = 1024 * 1024,
+        .MaximumBytes = usize{1024} * 1024,
         .MaximumPages = 16,
         .IsCosmetic = true,
     };
@@ -177,8 +177,8 @@ usize GetKeyIndex(const rr::FoliageKey& key)
 // Ignore sky, holes and parts of the stand newly revealed at the viewport edge.
 uint32 MeasureCommonTerrainJump(const math::Matrix4& worldToClip,
                                 math::Vector3 eye,
-                                const math::Matrix4& priorWorldToClip,
                                 const Array<uint8>& pixels,
+                                const math::Matrix4& priorWorldToClip,
                                 const Array<uint8>& priorPixels)
 {
     math::Matrix4 clipToWorld;
@@ -213,8 +213,8 @@ uint32 MeasureCommonTerrainJump(const math::Matrix4& worldToClip,
             {
                 continue;
             }
-            const usize oldX = static_cast<usize>((1 + prior.X / prior.W) * (WIDTH / 2));
-            const usize oldY = static_cast<usize>((1 - prior.Y / prior.W) * (HEIGHT / 2));
+            const usize oldX = static_cast<usize>((1 + prior.X / prior.W) * (WIDTH * 0.5F));
+            const usize oldY = static_cast<usize>((1 - prior.Y / prior.W) * (HEIGHT * 0.5F));
             if (oldX < WIDTH && oldY < HEIGHT)
             {
                 const usize region = x * REGIONS / WIDTH;
@@ -259,7 +259,7 @@ uint32 RunGrassSweep(rr::Renderer& inoutRenderer,
         column.Z = column.W - column.Z;
     }
     Array<uint8> pixels;
-    REQUIRE(pixels.TryResize(WIDTH * HEIGHT * 4) == true);
+    REQUIRE(pixels.TryResize(static_cast<usize>(WIDTH) * HEIGHT * 4) == true);
     Array<rr::FoliageKey> keys;
     REQUIRE(keys.TryResize(CAPACITY) == true);
     rr::ViewReport report;
@@ -396,7 +396,7 @@ uint32 RunGrassSweep(rr::Renderer& inoutRenderer,
         {
             terrainJump =
                 math::Max(terrainJump,
-                          MeasureCommonTerrainJump(view.WorldToClip, eye, priorWorldToClip, pixels, priorPixels));
+                          MeasureCommonTerrainJump(view.WorldToClip, eye, pixels, priorWorldToClip, priorPixels));
             for (usize i = 0; i < CAPACITY; ++i)
             {
                 changes += frame.Visible[i] != previous.Visible[i] ? 1U : 0U;
@@ -500,8 +500,8 @@ TEST_CASE("Grass density and authored LOD across a cooked clearing and seam", "[
     REQUIRE(original.TryAddRange(bytes.AsView()) == true);
     for (const RankMethod method : {RankMethod::Random, RankMethod::Spread, RankMethod::Unwrapped})
     {
-        grass.Foliage = rr::testing::MakeRankedStand(*source, method);
-        MeasureSpread(*grass.Foliage, method);
+        grass.FoliageOrNull = rr::testing::MakeRankedStand(*source, method);
+        MeasureSpread(*grass.FoliageOrNull, method);
         for (const bool isGrazing : {false, true})
         {
             Sweep control{};

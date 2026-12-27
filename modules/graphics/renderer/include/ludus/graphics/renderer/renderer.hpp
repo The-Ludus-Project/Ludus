@@ -287,7 +287,7 @@ struct SceneItem final
     /// Lower values draw first in a transparent render graph pass. Ignored by ordinary surface and overlay draws.
     ludus::foundation::int32 SortLayer = 0;
     /// Optional shared World roots. Transform is then identity and Geometry denotes one mesh part.
-    foundation::SharedPtr<const FoliageStand> Foliage{};
+    foundation::SharedPtr<const FoliageStand> FoliageOrNull = nullptr;
 };
 /// Lighting term the clustered deferred resolve draws in place of its final colour, to see where each part of the
 /// lighting comes from (render-graph-authoring.md, "Lighting views"). Radiance views keep the pass's ToneMap

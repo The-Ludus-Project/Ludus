@@ -200,7 +200,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         item.SourceId = static_cast<uint64>(i) + 1;
         item.MeshIndex = static_cast<uint32>(object.Mesh);
         item.MeshToWorld = object.Transform;
-        if (object.Foliage.Get() != nullptr)
+        if (object.FoliageOrNull.Get() != nullptr)
         {
             if (object.Transform != math::Affine3::Identity() || math::IsFinite(object.FoliageLodPixels) == false ||
                 object.FoliageLodPixels < 0 ||
@@ -212,7 +212,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
                 return false;
             }
             // Borrow the owner from the retained scene copy, never from the caller's draft.
-            item.FoliageOrNull = &object.Foliage;
+            item.FoliageOrNull = &object.FoliageOrNull;
             item.FoliageLodMesh = object.FoliageLodMesh;
             item.FoliageLodPixels = object.FoliageLodPixels;
         }

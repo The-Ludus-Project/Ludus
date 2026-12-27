@@ -34,9 +34,10 @@ using Status = rhi::RasterStatus;
 void RunGroundRoute(rr::Renderer& inoutRenderer,
                     rhi::DeviceHandle device,
                     rhi::SurfaceHandle surface,
-                    rr::SceneItem& inoutBark,
-                    rr::SceneItem& inoutLeaves)
+                    rr::SceneItem (&inoutItems)[2])
 {
+    rr::SceneItem& barkItem = inoutItems[0];
+    rr::SceneItem& leafItem = inoutItems[1];
     REQUIRE(inoutRenderer.InitializeViews(ludus::shaders::renderer_composite::Vertex(),
                                           ludus::shaders::renderer_composite::Fragment()) == Status::Ready);
     // A flat terrain cut around a 16 m hole at (-32,-32).
@@ -79,19 +80,19 @@ void RunGroundRoute(rr::Renderer& inoutRenderer,
     const uint8 maskBytes[]{0, 255, 0, 0, 0, 255, 0, 255};
     rhi::TextureHandle mask;
     REQUIRE(rhi::CreateTexture(device, {2, 1, rhi::RasterFormat::Rgba8Unorm}, {maskBytes, 8}, mask) == Status::Ready);
-    const Status created = inoutRenderer.CreateMaterial(program, ludus::qa::L3Material(4, mask), inoutLeaves.Surface);
-    wait(created, inoutLeaves.Surface);
-    inoutBark.Material.Color = {1, 0, 0, 1};
-    inoutLeaves.LodPixels = 8;
+    const Status created = inoutRenderer.CreateMaterial(program, ludus::qa::L3Material(4, mask), leafItem.Surface);
+    wait(created, leafItem.Surface);
+    barkItem.Material.Color = {1, 0, 0, 1};
+    leafItem.LodPixels = 8;
     constexpr usize LAYERS = 3;
     rr::Snapshot snapshots[LAYERS];
     REQUIRE(inoutRenderer.CreateSnapshot(&ground, 1, snapshots[0]) == Status::Ready);
-    REQUIRE(inoutRenderer.CreateSnapshot(&inoutBark, 1, snapshots[1]) == Status::Ready);
-    REQUIRE(inoutRenderer.CreateSnapshot(&inoutLeaves, 1, snapshots[2]) == Status::Ready);
+    REQUIRE(inoutRenderer.CreateSnapshot(&barkItem, 1, snapshots[1]) == Status::Ready);
+    REQUIRE(inoutRenderer.CreateSnapshot(&leafItem, 1, snapshots[2]) == Status::Ready);
     constexpr uint32 WIDTH = 1920;
     constexpr uint32 HEIGHT = 1080;
     Array<uint8> pixels;
-    REQUIRE(pixels.TryResize(WIDTH * HEIGHT * 4) == true);
+    REQUIRE(pixels.TryResize(static_cast<usize>(WIDTH) * HEIGHT * 4) == true);
     math::Matrix4 projection;
     REQUIRE(math::TryPerspectiveReverseZ(1.0F, static_cast<float32>(WIDTH) / HEIGHT, 0.1F, 350, projection) ==
             math::MathStatus::Success);
@@ -288,6 +289,7 @@ TEST_CASE("Direct foliage scales to 250000 placements without replicating geomet
     constexpr uint32 PAGE_COUNT = 64;
     constexpr int32 SIDE = 64;
     constexpr int32 CELL_SIZE = 128;
+    constexpr int64 PAGE_WIDTH = static_cast<int64>(SIDE) * CELL_SIZE;
     constexpr pages::FoliageLayer LAYERS[]{{1, 1, CELL_SIZE}};
     constexpr pages::FoliageSpecies SPECIES[]{{7, 1, 1}, {8, 1, 1}};
     const bool isMixed = route != 0;
@@ -303,12 +305,9 @@ TEST_CASE("Direct foliage scales to 250000 placements without replicating geomet
             page.PageX = column;
             page.PageZ = row;
             page.FirstPlacement = static_cast<uint32>(roots.GetSize());
-            page.Bounds = {column * SIDE * CELL_SIZE,
-                           row * SIDE * CELL_SIZE,
-                           (column + 1) * SIDE * CELL_SIZE,
-                           (row + 1) * SIDE * CELL_SIZE,
-                           0,
-                           0};
+            const int64 minimumX = column * PAGE_WIDTH;
+            const int64 minimumZ = row * PAGE_WIDTH;
+            page.Bounds = {minimumX, minimumZ, minimumX + PAGE_WIDTH, minimumZ + PAGE_WIDTH, 0, 0};
             for (int32 z = math::Max(row * SIDE, -halfWidth); z < math::Min((row + 1) * SIDE, halfWidth); ++z)
             {
                 for (int32 x = math::Max(column * SIDE, -halfWidth); x < math::Min((column + 1) * SIDE, halfWidth); ++x)
@@ -368,7 +367,7 @@ TEST_CASE("Direct foliage scales to 250000 placements without replicating geomet
                                 ludus::shaders::renderer_flat::Fragment()) == rhi::RasterStatus::Ready);
     using RasterResult = rhi::RasterStatus;
     Array<uint8> pixels;
-    REQUIRE(pixels.TryResize(1920 * 1080 * 4) == true);
+    REQUIRE(pixels.TryResize(usize{1920} * 1080 * 4) == true);
     Array<uint8> control;
     REQUIRE(control.TryResize(pixels.GetSize()) == true);
     const auto measureStorage = [&]() {
@@ -401,13 +400,13 @@ TEST_CASE("Direct foliage scales to 250000 placements without replicating geomet
         items[part].Geometry = fine;
         items[part].SourceId = part + 1;
         items[part].Material.Color = {0, 1, 0, 1};
-        items[part].Foliage = rr::testing::MakeFoliageStand(scene,
-                                                            {
-                                                                .SpeciesKey = SPECIES[part].Key,
-                                                                .MaximumBytes = 32000000,
-                                                                .MaximumPages = PAGE_COUNT,
-                                                                .IsCosmetic = true,
-                                                            });
+        items[part].FoliageOrNull = rr::testing::MakeFoliageStand(scene,
+                                                                  {
+                                                                      .SpeciesKey = SPECIES[part].Key,
+                                                                      .MaximumBytes = 32000000,
+                                                                      .MaximumPages = PAGE_COUNT,
+                                                                      .IsCosmetic = true,
+                                                                  });
     }
     if (isGround == true)
     {
@@ -418,7 +417,7 @@ TEST_CASE("Direct foliage scales to 250000 placements without replicating geomet
         REQUIRE(renderer.CreateMesh({leaves, 4, corners, 6, uv}, items[1].Geometry) == RasterResult::Ready);
         REQUIRE(renderer.CreateMesh({blade, 3, corners, 3, uv}, items[1].LodGeometry) == RasterResult::Ready);
         items[0].Geometry = items[1].LodGeometry;
-        RunGroundRoute(renderer, device, surface, items[0], items[1]);
+        RunGroundRoute(renderer, device, surface, items);
         // Edit four pages while retaining the previous snapshot. F1 replaces the whole stand.
         rr::Snapshot retained;
         REQUIRE(renderer.CreateSnapshot(items, parts, retained) == RasterResult::Ready);
@@ -441,7 +440,7 @@ TEST_CASE("Direct foliage scales to 250000 placements without replicating geomet
                                                   .MaximumPages = PAGE_COUNT,
                                                   .IsCosmetic = true,
                                               });
-            const rr::FoliageStand& old = *items[part].Foliage;
+            const rr::FoliageStand& old = *items[part].FoliageOrNull;
             REQUIRE(revised->Roots.GetSize() == old.Roots.GetSize());
             usize modified = 0;
             for (usize i = 0; i < old.Roots.GetSize(); ++i)
@@ -454,7 +453,7 @@ TEST_CASE("Direct foliage scales to 250000 placements without replicating geomet
             }
             REQUIRE(modified > 0);
             REQUIRE(modified < old.Roots.GetSize());
-            items[part].Foliage = revised;
+            items[part].FoliageOrNull = revised;
         }
         rr::Snapshot candidate;
         REQUIRE(renderer.CreateSnapshot(items, parts, candidate) == RasterResult::Ready);
@@ -467,7 +466,7 @@ TEST_CASE("Direct foliage scales to 250000 placements without replicating geomet
     REQUIRE(renderer.CreateSnapshot(items, parts, snapshot) == RasterResult::Ready);
     if (isMixed == false)
     {
-        rr::testing::MeasureRankCost(*items[0].Foliage);
+        rr::testing::MeasureRankCost(*items[0].FoliageOrNull);
     }
     CHECK(measureStorage().ResourceBytes == initialBytes + meshBytes);
     rr::ViewDescription camera;
@@ -533,7 +532,7 @@ TEST_CASE("Direct foliage scales to 250000 placements without replicating geomet
             }
             CHECK(report.Submitted == COUNT);
             CHECK(report.Draws == parts);
-            CHECK(report.InstanceBytes == report.Visible * 192);
+            CHECK(report.InstanceBytes == static_cast<usize>(report.Visible) * 192);
             if (isEdge == false)
             {
                 CHECK(report.Visible == COUNT);
@@ -618,7 +617,7 @@ TEST_CASE("Masked foliage picks the same placement as individual draws on either
     rr::Mesh mesh;
     REQUIRE(renderer.CreateMesh({positions, VERTICES, indices, 6, uv}, mesh) == Status::Ready);
     constexpr usize COUNT = 5;
-    constexpr usize BYTES = 96 * 64 * 4;
+    constexpr usize BYTES = usize{96} * 64 * 4;
     StaticArray<uint8, BYTES> control{};
     for (const bool isReference : {true, false})
     {
@@ -633,7 +632,7 @@ TEST_CASE("Masked foliage picks the same placement as individual draws on either
         }
         if (isReference == false)
         {
-            items[0].Foliage = rr::testing::MakeSeamStand();
+            items[0].FoliageOrNull = rr::testing::MakeSeamStand();
             items[0].Transform = {};
         }
         rr::Snapshot snapshot;
@@ -655,12 +654,14 @@ TEST_CASE("Masked foliage picks the same placement as individual draws on either
         REQUIRE(rhi::backend::ReadHeadlessPixels({pixels.GetData(), BYTES}) == true);
         for (usize i = 0; i < 4; ++i)
         {
-            const usize center = (32 * 96 + i * 24) * 4;
-            const uint8 pick = pixels[center + 4 * 4];
+            constexpr usize ROW = 32;
+            constexpr usize PROBE_OFFSET = usize{4} * 4;
+            const usize center = (ROW * 96 + i * 24) * 4;
+            const uint8 pick = pixels[center + PROBE_OFFSET];
             REQUIRE(pick == i + 1);
             if (i > 0)
             {
-                CHECK(pixels[center - 4 * 4] == 0);
+                CHECK(pixels[center - PROBE_OFFSET] == 0);
             }
             if (isReference == false)
             {

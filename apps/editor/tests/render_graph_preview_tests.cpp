@@ -987,7 +987,7 @@ TEST_CASE("World extraction keeps the stand across camera changes and a rejected
     scene.Meshes[0].Normals.append({0, 0, 1});
     scene.Meshes[0].Indices = {0, 1, 2, 0, 2, 3};
     scene.Meshes.append(coarse);
-    REQUIRE(ludus::qa::ExtractFoliageFixture(scene.Objects[0].Foliage) == rhi::RasterStatus::Ready);
+    REQUIRE(ludus::qa::ExtractFoliageFixture(scene.Objects[0].FoliageOrNull) == rhi::RasterStatus::Ready);
     scene.Objects[0].FoliageLodMesh = 1;
     scene.Objects[0].FoliageLodPixels = ludus::qa::FOLIAGE_LOD_PIXELS;
     renderer::ViewDescription camera;
