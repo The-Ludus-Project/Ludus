@@ -1,6 +1,8 @@
 // Two timed clean-project journeys of issue 3919 on a real device, without handwritten code: an exposure that follows a
 // World light, and the sum of a rendered sensor. Every step goes through the forms, menus and keys an author uses, with
 // Properties hidden in Rendering. The provider is the real Luau worker when LUDUS_RENDER_SCRIPT_WORKER names it.
+// LUDUS_SETUP_TEST_SDK=<prefix> creates the project against that installed SDK, whose shader helper then builds the
+// graph.
 #include "internal/code_editor.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_graph_canvas.h"
@@ -25,6 +27,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QProcess>
 #include <QPushButton>
 #include <QScopedPointer>
 #include <QTabBar>
@@ -119,8 +122,36 @@ void Compose(QLineEdit& inoutEdit, const QString& text)
     CHECK(inoutEdit.text() == text);
 }
 
+/// Create a project that selects the installed `sdk`, with its setup, first build and tests verified.
+void CreateInstalledProject(const ToolingPaths& tooling, const QString& sdk, const QString& destination)
+{
+    QProcess process;
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("PYTHONPATH"),
+                       QDir(tooling.ToolingRoot).filePath(QStringLiteral("scripts/python")));
+    process.setProcessEnvironment(environment);
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    process.start(tooling.PythonPath,
+                  {QStringLiteral("-m"),
+                   QStringLiteral("ludus_tools"),
+                   QStringLiteral("project"),
+                   QStringLiteral("create"),
+                   destination,
+                   QStringLiteral("--name"),
+                   QStringLiteral("JourneyGame"),
+                   QStringLiteral("--sdk"),
+                   sdk,
+                   QStringLiteral("--tools"),
+                   tooling.ToolingRoot});
+    const bool isFinished = process.waitForFinished(static_cast<int>(JOURNEY_WAIT_MILLISECONDS));
+    INFO(process.readAll().toStdString());
+    REQUIRE(isFinished == true);
+    REQUIRE(process.exitCode() == 0);
+}
+
 struct Journey final
 {
+    QString Sdk = qEnvironmentVariable("LUDUS_SETUP_TEST_SDK");
     QScopedPointer<StandInProvider> StandInOrNull;
     ToolingPaths Tooling;
     QTemporaryDir Folder;
@@ -140,6 +171,12 @@ struct Journey final
             Tooling = StandInOrNull->GetTooling();
         }
         std::fprintf(stdout, "Provider: %s\n", StandInOrNull.isNull() == true ? "Luau worker" : "stand-in");
+        if (Sdk.isEmpty() == false)
+        {
+            Project.setPath(Project.filePath(QStringLiteral("JourneyGame")));
+            CreateInstalledProject(GetRealTooling(), Sdk, Project.path());
+        }
+        std::fprintf(stdout, "Shader helper: %s\n", Sdk.isEmpty() == true ? "build tree" : "installed SDK");
         for (const QString& name : AUTHORING_FILES)
         {
             WriteFixture(
@@ -152,9 +189,12 @@ struct Journey final
         RendererWorkspace* renderer = Renderer.get();
         WorldWorkspace* world = World.get();
         renderer->SetProject(Project.path(), 1);
-        renderer->SetBuildTools(QDir(QFileInfo(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)).absolutePath())
-                                    .filePath(QStringLiteral("helper")),
-                                QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/out/shader-tools/slang/bin/slangc"));
+        if (Sdk.isEmpty() == true)
+        {
+            renderer->SetBuildTools(QDir(QFileInfo(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)).absolutePath())
+                                        .filePath(QStringLiteral("helper")),
+                                    QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/out/shader-tools/slang/bin/slangc"));
+        }
         world->UseProjectGraph(*renderer);
         QObject::connect(world, &WorldWorkspace::RenderPreviewChanged, renderer, [renderer, world]() {
             renderer->SetPreviewSource(&world->GetRenderPreview());
@@ -269,6 +309,8 @@ struct Journey final
         REQUIRE(World->Open(Project.filePath(LIT_WORLD)) == true);
         World->ResumePreview();
         WaitForGraph();
+        // An installed project resolved its shader tools from its own SDK selection.
+        CHECK(QFileInfo(Renderer->GetResolvedSdk()).canonicalFilePath() == QFileInfo(Sdk).canonicalFilePath());
         Find<QWidget>(*Renderer, "renderGraphProperties").hide();
         for (const QJsonObject& entity : GetRenderLogicEntities(World->Document().Draft()))
         {
@@ -481,6 +523,9 @@ TEST_CASE("Clean project: an exposure follows a World light without handwritten 
     REQUIRE(journey.Settle() == true);
     CHECK(journey.JobCount == builds);
     CHECK(journey.GetGraph().GetPresentedGeneration() == generation);
+    std::fprintf(stdout,
+                 "Shader builds for a label and a body edit: %d\n",
+                 static_cast<int>(journey.JobCount - builds));
 
     // 6. A body that does not compile, and a failed shader build, keep the accepted value.
     type("--!strict\nlocal broken = \n");
@@ -546,6 +591,11 @@ TEST_CASE("Clean project: an exposure follows a World light without handwritten 
     REQUIRE(journey.WaitFor([&idle]() { return idle.elapsed() >= 2 * QUIET_MILLISECONDS; }) == true);
     CHECK(logic.GetEvaluationCount() == evaluations);
     CHECK(journey.GetGraph().GetDisplayFrames().GetLatestSerial() == frame);
+    std::fprintf(stdout,
+                 "Idle for %lld ms: %llu events, %llu frames\n",
+                 static_cast<long long>(idle.elapsed()),
+                 static_cast<unsigned long long>(logic.GetEvaluationCount() - evaluations),
+                 static_cast<unsigned long long>(journey.GetGraph().GetDisplayFrames().GetLatestSerial() - frame));
     journey.Mark("Journey complete");
 }
 
