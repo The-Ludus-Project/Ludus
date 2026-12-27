@@ -31,14 +31,14 @@ struct Target
     float64 Cosine;
     float64 Sine;
 
-    LUDUS_INLINE math::Vector3d TransformToBrush(math::Vector3d directionTangent) const
+    [[nodiscard]] LUDUS_INLINE math::Vector3d TransformToBrush(math::Vector3d directionTangent) const
     {
         return {Cosine * directionTangent.X + Sine * directionTangent.Y,
                 Cosine * directionTangent.Y - Sine * directionTangent.X,
                 directionTangent.Z};
     }
 
-    LUDUS_INLINE float64 Evaluate(math::Vector3d lightTangent) const
+    [[nodiscard]] LUDUS_INLINE float64 Evaluate(math::Vector3d lightTangent) const
     {
         return EvaluateWhiteDirectionalBrdf(Widths, TransformToBrush(View), TransformToBrush(lightTangent)) *
                lightTangent.Z;

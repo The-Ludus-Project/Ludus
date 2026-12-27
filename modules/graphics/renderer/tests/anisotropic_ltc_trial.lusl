@@ -86,10 +86,10 @@ float32x4 FragmentMain(in TrialVarying input)
     float32x3 b = TransformCorner(lobe, bounds.y, -bounds.z);
     float32x3 c = TransformCorner(lobe, bounds.y, bounds.z);
     float32x3 d = TransformCorner(lobe, bounds.x, bounds.z);
-    float32 integral = ComputeRasterProjectedSolidAngleEdge(a,b) + ComputeRasterProjectedSolidAngleEdge(b,c) +
-                       ComputeRasterProjectedSolidAngleEdge(c,d) + ComputeRasterProjectedSolidAngleEdge(d,a);
+    float32 integral = ComputeRasterProjectedSolidAngleEdge(a, b) + ComputeRasterProjectedSolidAngleEdge(b, c) +
+        ComputeRasterProjectedSolidAngleEdge(c, d) + ComputeRasterProjectedSolidAngleEdge(d, a);
     float32 value = lobe.Norm * abs(integral) * 0.5 * INV_PI;
     // Two UNORM8 digits preserve dim tails. Alpha flags a violated no-clipping precondition.
     float32 scaled = value * layout.z;
-    return float32x4(floor(scaled) / layout.z, frac(scaled), 0, min(min(a.z,b.z),min(c.z,d.z)) > 0 ? 1 : 0);
+    return float32x4(floor(scaled) / layout.z, frac(scaled), 0, min(min(a.z, b.z), min(c.z, d.z)) > 0 ? 1 : 0);
 }
