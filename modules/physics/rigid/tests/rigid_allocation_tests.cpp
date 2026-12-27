@@ -206,7 +206,7 @@ TEST_CASE("Failed contact growth keeps the admitted sizes and leaves the world u
     {
         .Pairs = CAPACITY,
         .Points = CONTACT_POINT_CAPACITY,
-        .Rows = CONTACT_POINT_CAPACITY * CONTACT_POINT_ROW_COUNT,
+        .Rows = static_cast<usize>(CONTACT_POINT_CAPACITY) * CONTACT_POINT_ROW_COUNT,
         .Islands = CAPACITY,
     };
     for (int64 failure = 0;; ++failure)

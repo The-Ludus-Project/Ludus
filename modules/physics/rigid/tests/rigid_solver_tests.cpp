@@ -954,7 +954,7 @@ TEST_CASE("Grow all contact tables once and retry with the same handles and warm
     REQUIRE(failed.ExhaustedTable == ContactTable::Pairs);
     const ContactDiagnostics& contacts = world.GetContactDiagnostics();
     REQUIRE(contacts.PairCount == 2);
-    REQUIRE(contacts.PointCount == 2 * POINTS);
+    REQUIRE(contacts.PointCount == 2 * static_cast<usize>(POINTS));
     const ContactCapacity needed
     {
         .Pairs = contacts.PairCount,
