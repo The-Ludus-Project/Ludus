@@ -2627,6 +2627,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         endforeach()
     endfunction()
     set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]~[property-transactions]~[shared-renderable]~[wave-fft-capture]")
+    string(APPEND editor_shard_filter "~[scene-publication]")
+    add_test(NAME ludus_editor_scene_publication COMMAND ludus_editor_tests "[scene-publication]")
+    set_tests_properties(ludus_editor_scene_publication PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_property_transactions COMMAND ludus_editor_tests "[property-transactions]")
     # The quick PR suite runs these widget fixtures without shared resources.
     set_tests_properties(ludus_editor_world_property_transactions PROPERTIES LABELS "unit;editor"

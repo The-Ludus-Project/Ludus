@@ -169,7 +169,8 @@ LoadDocument(std::string_view path, usize maximumBytes, Document& outDocument, F
                                 std::span<const uint8> data,
                                 PublishMode mode,
                                 const Cancellation* cancelOrNull,
-                                Failure& inoutFailure) noexcept;
+                                Failure& inoutFailure,
+                                EditorSceneReceipt* outReceiptOrNull = nullptr) noexcept;
 /// catalog(root).
 [[nodiscard]] bool ReadCatalogDocument(std::string_view root, Document& outCatalog, Failure& inoutFailure) noexcept;
 /// _artifact_key(kind, content, dependencies, dependency_keys, build).
