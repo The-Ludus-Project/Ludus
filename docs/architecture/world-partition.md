@@ -275,6 +275,37 @@ mesh bytes and separately report reserved hierarchy and view storage.
 This fixture measures the handoff. It does not qualify the
 [landscape traversal budgets](world-budgets.md).
 
+#### Eight-tree Vulkan comparison
+
+The physical Intel UHD Graphics 620 run used a 2 px target, 10% hysteresis
+and 12.5 mm maximum authored deviation. All nine runs produced identical
+readbacks. Compare full meshes on the left with cluster selection on the
+right. The top pair is at 1 m, the bottom pair at 2.5 m. Inspect the tips of
+the branches and the spacing of all eight trunks.
+
+![Matched near and far views of eight fir trees, full meshes beside cluster selection](../assets/renderer/static-cluster-grove.png)
+
+| Distance | Draws, full / clustered | Maximum projected bound | Changed pixels of 204,800 | Frame time, full / clustered |
+| --- | --- | --- | --- | --- |
+| 1 m | 8 / 8 | 0 px | 0 | 0.215 / 0.241 ms |
+| 2.5 m | 8 / 1 | 1.4304 px | 165 | 0.284 / 0.235 ms |
+
+Each frame time is the median of nine runs of 15 measured frames after
+one warmup per camera and variant. It includes snapshot creation or replacement,
+view preparation, drawing, test assertions and waiting for completion. Individual
+runs varied enough that the timing difference does not establish a speedup.
+At 2 m on approach the coarse group held. On retreat only the inner cells
+merged, giving four full draws and one instanced draw. Both views retained
+their accepted coverage through pending and failed replacements.
+
+Both variants use the same cell cook (median 74.154 µs). The hierarchy
+added 2.558 µs to build and reserved 1,400 bytes, plus 1,742 bytes per
+camera for selection. The full meshes occupied 13,216 logical RHI bytes.
+The shared mesh added 1,100 bytes for 14,316 bytes at overlap. Both levels
+stayed resident for this comparison. The figures exclude driver allocations,
+shared renderer pools and caller-owned binding arrays. See the
+[GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger) for device coverage.
+
 ### Inspect cells (proposed)
 
 Selecting a cell in the editor shows demand source, desired and actual
