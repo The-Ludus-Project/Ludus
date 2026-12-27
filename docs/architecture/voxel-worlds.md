@@ -382,6 +382,46 @@ until the touched chunks are ready, and rejected edits report their cause
 where the user acted. Inspection shows the cell, block and chunk under the
 cursor, its material and, when present, its bounds.
 
+### Proposed recovery contract
+
+The [voxel editing workflow](../development/editor-workspace.md#place-a-voxel-grid)
+includes saving and reopening an edited grid. The following failure cases
+come from reviewing the Editor code. Their recovery guarantees still need
+implementation and tests.
+
+**Keep edits with their World ([#4258](https://github.com/The-Ludus-Project/Ludus/issues/4258)).** `WorldVoxelPanel::Close` clears the session,
+and reimport can write the current asset before reopening it. Conversely,
+opening another World in the same project can replace the document while
+the old session still holds its asset path. Saving the new World could then
+write edits the user discarded.
+
+Bind each session to a World document generation, entity and asset revision.
+When the grid has unsaved edits, offer Save, Discard and Cancel before
+closing, switching grids, reimporting or replacing the World. Default to
+Cancel. Validate a replacement before discarding the old session.
+On cancellation or failure, preserve its edits, undo history and last
+drawable view. Detach the old session on an accepted switch and ignore
+late results from it.
+
+Exercise Close, Cancel, a failed import and Undo in the panel. Discard edits in
+World A, open B and save B, then verify A's asset bytes are unchanged.
+
+**Recover the World and its grid together ([#4259](https://github.com/The-Ludus-Project/Ludus/issues/4259)).** `WorldWorkspace::Save` writes
+the World before saving the dirty grid. If the second write fails on a new
+World, retry can reject the World file it just created. The grid write also
+lacks a check against the asset revision opened for editing.
+
+Preserve the asset path used by other Worlds. Check both disk revisions
+and stage both outputs before publishing. Record enough recovery state to
+finish or restore a consistent pair after interruption. Renaming one file
+cannot commit both. Identify which writes succeeded, retain unsaved edits
+and offer retry without overwriting intervening changes. Acknowledge the
+save and clear recovery only after both writes succeed.
+
+Fail the second write for new and existing Worlds, then verify retry and
+restart recovery. Modify a shared grid externally and verify that Save
+reports the conflict and preserves the other writer's bytes.
+
 ## Delivery
 
 Each phase shares the milestone's priority; **Blocked by** on

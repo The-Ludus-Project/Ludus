@@ -19609,8 +19609,9 @@ Evidence for spectral connections, on an Apple M5 with Metal:
 Set `ReferenceCaptureDescription::OpticalWavelengthWorld` to a positive wavelength
 in metres to select the same connection profile in reference captures. Zero
 preserves the geometric reference profile. `ReferenceCaptureDescription::OpticalConnection`
-selects `AngularSpectrum` (the default), `UtdEdgeDiffraction` or
-`FraunhoferEdgeDiffraction`; an edge operator without a wavelength is rejected.
+selects `AngularSpectrum` (the default), `UtdEdgeDiffraction`,
+`UtdMultipleEdgeDiffraction` or `FraunhoferEdgeDiffraction`. An edge operator
+requires a positive wavelength.
 `ReferenceCaptureDescription::OpticalSpectrum` selects `Monochromatic` (the
 default, one wavelength) or `Visible`, the [spectral integral](#spectral-optical-connections)
 of the template's `WT_SPECTRUM` `1`; `Visible` without a wavelength is rejected.
@@ -19620,10 +19621,10 @@ sampling; incompatible native-query or resampled requests reject explicitly.
 kernel: cook it beside `renderer_reference` and pass it to the four-argument
 `EnableReferenceRendering`, or an optical capture reports `Unsupported`. See
 [GPU-compute reference](../architecture/renderer-systems.md#gpu-compute-reference).
-Changing the wavelength, operator or spectrum resets progressive accumulation. Raw
-`LUHDR01` exports retain the wavelength at byte 92, optical flag 256 and, for UTD,
-flag 2048 or, for Fraunhofer, flag 4096. Flag 8192 marks a `Visible` capture, and flag
-16384 a [bidirectional](#bidirectional-optical-connections) one.
+Changing the wavelength, operator or spectrum resets progressive accumulation.
+Before comparing [bidirectional](#bidirectional-optical-connections) or
+multiple-edge captures, check the [LUHDR01 settings and reader limitations](../architecture/renderer-systems.md#raw-capture-and-installed-sdk).
+A renderer can write settings the offline tools cannot yet decode.
 
 The existing scene benchmark accepts an optional final wavelength in nanometres:
 

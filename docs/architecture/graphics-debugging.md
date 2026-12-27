@@ -1149,6 +1149,27 @@ build against the same SDK, run the same fixture with a fresh output path and
 SDK, camera, exposure, fixture, graph and shader identities before comparing the
 recaptured numeric sample. Missing recipe inputs leave the claim unresolved.
 
+**When does the sample distinguish exposure from an emissive edit?**
+Static review of the [offline check](../../scripts/python/ludus_tools/capture_evidence.py)
+shows that it tests each output against its bypass value times exposure.
+The [fixture](../../tests/sdk_consumer/masked_prepass/verify_exposure.py)
+requires black at (0, 0) in both frames. A note pointing there can satisfy
+both equations because zero times either exposure is zero, even when
+`--sample` points to the green patch. Such a match gives no evidence that
+exposure caused the patch to brighten.
+
+For the investigation in [#1260](https://github.com/The-Ludus-Project/Ludus/issues/1260), use the same pixel in the two recipes,
+the note and the command. At (40, 32) in the center view, the expected green signal before
+display rises from 0.5 to 1 as exposure goes from 1 to 2. Require the bypass
+values to agree within the recorded tolerance (0.025), each output to
+match its prediction within that tolerance, and the predicted and observed
+changes to have the same sign and exceed twice the tolerance in magnitude.
+Reversing the pair should reverse the sign. A dark or saturated sample,
+unchanged exposure, a changed bypass outside tolerance or mismatched
+coordinates leaves the explanation unresolved. Use the
+[emissive edit](#distinguish-an-emissive-edit-from-an-exposure-edit) as a
+control. A repeat at the same exposure can still establish repeatability.
+
 On Linux, pass the RenderDoc launcher with repeated `--launcher=...` arguments,
 or start the standalone producer under the existing [G3 launch setup](#delivered-g3-renderdoc-contract-and-replay).
 Use the same scope and attachment inspection model as G3 for off-tree replay:
