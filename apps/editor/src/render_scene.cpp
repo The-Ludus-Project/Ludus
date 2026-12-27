@@ -264,6 +264,13 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.LightBinding = authored.LightBinding;
     inoutScene.LightFixtures = authored.LightFixtures;
     inoutScene.LightNames = authored.LightNames;
+    // Keep the cooked placement (including any fixture transform) and restore only the optical metadata.
+    inoutScene.LightWavelengthsWorld = authored.LightWavelengthsWorld;
+    for (uint32 i = 0; i < inoutScene.AuthoredLights.Count; ++i)
+    {
+        rr::DirectLight& light = inoutScene.AuthoredLights.Lights[i];
+        light.WavelengthWorld = inoutScene.LightWavelengthsWorld.value(light.SourceId);
+    }
     inoutScene.RasterUnshadowedLightIds = authored.RasterUnshadowedLightIds;
     inoutScene.AlwaysOnLightIds = authored.AlwaysOnLightIds;
     inoutScene.ProbeGrid = authored.ProbeGrid;
@@ -1847,6 +1854,7 @@ bool RenderScene::Load(const QString& root,
                     light.WavelengthWorld = static_cast<float32>(wavelength.toDouble());
                     if (light.WavelengthWorld != 0)
                     {
+                        candidate.LightWavelengthsWorld.insert(light.SourceId, light.WavelengthWorld);
                         assetsIdentity += QJsonDocument(QJsonObject{{QStringLiteral("wavelength"), wavelength}})
                                               .toJson(QJsonDocument::Compact);
                     }

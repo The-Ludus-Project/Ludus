@@ -292,6 +292,8 @@ struct RenderScene final
     /// Entity names of the authored lights by source ID, for lighting-view menus and legends. Kept through Merge;
     /// imported lights have none.
     QHash<foundation::uint64, QString> LightNames;
+    /// Explicit source wavelengths in metres. The cooked light table omits them, so retain them across switches.
+    QHash<foundation::uint64, foundation::float32> LightWavelengthsWorld;
     /// Imported mesh entity by authored light source. During extraction these lights are fixture-local.
     /// Composition resolves them against the cooked mesh placement and keeps the associations for edits.
     QHash<foundation::uint64, QString> LightFixtures;

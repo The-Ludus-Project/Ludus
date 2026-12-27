@@ -226,7 +226,9 @@ bool ApplyLightSwitches(const LightSwitchSet& switches, RenderScene& inoutScene,
             ++report.DisabledLightCount;
             continue;
         }
-        presentedLights.Lights[presentedLights.Count++] = cookedLights.Lights[i];
+        rr::DirectLight& light = presentedLights.Lights[presentedLights.Count++];
+        light = cookedLights.Lights[i];
+        light.WavelengthWorld = inoutScene.LightWavelengthsWorld.value(light.SourceId);
     }
     QVector<LightSourceKey> applied;
     for (qsizetype i = 0; i < normalized.Disabled.size(); ++i)

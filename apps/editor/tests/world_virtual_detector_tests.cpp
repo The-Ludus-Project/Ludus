@@ -1,6 +1,7 @@
 #include "entropy_fixture.h"
 #include "internal/builtin_world.h"
 #include "internal/detector_measurement.h"
+#include "internal/light_switches.h"
 #include "internal/render_graph_extraction.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
@@ -96,13 +97,13 @@ bool EditComponent(WorldDocument& inoutWorld,
     components.insert(component, values);
     return inoutWorld.Edit(key, components, entity.value(QStringLiteral("name")).toString(), outError);
 }
-RenderScene LoadScene(const WorldDocument& world)
+RenderScene LoadScene(const WorldDocument& world, bool shouldComposeLighting = false)
 {
     const QTemporaryDir root;
     REQUIRE(root.isValid() == true);
     RenderScene scene;
     QString error;
-    const bool isLoaded = RenderScene::Load(root.path(), world, scene, error, false);
+    const bool isLoaded = RenderScene::Load(root.path(), world, scene, error, shouldComposeLighting);
     INFO(error.toStdString());
     REQUIRE(isLoaded == true);
     return scene;
@@ -411,6 +412,43 @@ TEST_CASE("A hinge moves the knife, passive window and point light as one bench"
                           error) == true);
     CHECK(MeasureWorldDetector(LoadScene(bench.World), measurement).contains(QStringLiteral("wavelength")) == true);
     CHECK(measurement.Detector.WavelengthWorld == scene.Detector.Detector.WavelengthWorld);
+}
+
+TEST_CASE("A composed World retains the source wavelength when checking the detector",
+          "[editor][world][virtual-detector]")
+{
+    Bench bench = MakeBench(QStringLiteral("Point Light"));
+    static_cast<void>(AddPreset(bench.World, QStringLiteral("Cube")));
+    QString error;
+    REQUIRE(EditComponent(bench.World,
+                          bench.LightId,
+                          QStringLiteral("light"),
+                          {{QStringLiteral("wavelength"), 0.01}},
+                          error) == true);
+    RenderScene composed = LoadScene(Reopen(bench.World), true);
+    REQUIRE(composed.Definition != nullptr);
+    REQUIRE(composed.AuthoredLights.Count == 1);
+    CHECK(composed.AuthoredLights.Lights[0].SourceId == ComputeEntitySourceId(bench.LightId));
+    CHECK(composed.AuthoredLights.Lights[0].WavelengthWorld == 0.01F);
+    DetectorMeasurement measurement;
+    CHECK(MeasureWorldDetector(composed, measurement).contains(QStringLiteral("wavelength")) == true);
+    CHECK(measurement.Cells.isEmpty() == true);
+    LightSwitchSet switches;
+    switches.Disabled.append(LightSourceKey{LightSourceKind::Light, ComputeEntitySourceId(bench.LightId)});
+    LightSwitchReport report;
+    REQUIRE(ApplyLightSwitches(switches, composed, report) == true);
+    REQUIRE(composed.AuthoredLights.Count == 0);
+    REQUIRE(ApplyLightSwitches({}, composed, report) == true);
+    REQUIRE(composed.AuthoredLights.Count == 1);
+    CHECK(composed.AuthoredLights.Lights[0].WavelengthWorld == 0.01F);
+    CHECK(MeasureWorldDetector(composed, measurement).contains(QStringLiteral("wavelength")) == true);
+    REQUIRE(EditComponent(bench.World,
+                          bench.DetectorId,
+                          GetVirtualDetectorComponentId(),
+                          {{QStringLiteral("wavelength"), 0.01}},
+                          error) == true);
+    CHECK(MeasureWorldDetector(LoadScene(bench.World, true), measurement).isEmpty() == true);
+    CHECK(measurement.Cells.isEmpty() == false);
 }
 
 TEST_CASE("An edge-on knife and detector remain selectable by their outlines", "[editor][viewport][virtual-detector]")
