@@ -58,7 +58,7 @@ binding order, reflection or render-graph execution.
 
 | Boundary | Current evidence | Proposed responsibility |
 | --- | --- | --- |
-| LUSL | `FormatSource` in `modules/tooling/shader_language/src/formatter.cpp` keeps authored statement breaks and aligns multiline named bindings. `formatter_tests.cpp` checks repeat formatting. | Extend the shared library with layout choices, ranges, diagnostics and an edit map. Use it from `luslc format`, LSP and the editor. |
+| LUSL | `FormatSource` in `modules/tooling/shader_language/src/formatter.cpp` packs calls and returns verified whitespace edits and protected spans. `formatter_tests.cpp` checks repeat formatting. | Extend the shared library with layout choices, ranges, diagnostics and an edit map. Use it from `luslc format`, LSP and the editor. |
 | Slang | `scripts/python/ludus_tools/slang_format.py` holds the style translation and syntax guards. The editor, repository checks and installed SDK run it. `tests/slang_format/cases.json` checks that they agree. | Add ranges with SF6. Keep C++ policy independent. |
 | Editor | `FormatLuslDocument` in `apps/editor/src/lusl_formatting.cpp` replaces the entire buffer and clamps offsets. | Send both shader paths through the same revision-checked edit transaction. |
 | SDK and CI | The installed `luslc` can check or write sources. Projects can include generated views and copied templates. | Ship the resolver with the tools. Resolve from each authored file and avoid mass rewrites of existing packages. |
@@ -67,13 +67,13 @@ A local probe with clang-format 23.1.3 reproduced the three-line layout
 with the preset below. The same experiment on a call from
 `conditional_restir/main_shaders/shade.lusl` changed `outHit => primary` to
 `outHit = > primary`. Keep LUSL away from the C++ parser even when the file
-looks like Slang. The installed LUSL service preserved both the token and
+looks like Slang. The earlier LUSL service preserved both the token and
 the original SampleKnife breaks. These observations establish the gap.
 They do not qualify a new formatter.
 
 ## Configuration resolution
 
-The [version 1 resolver](../modules/tooling/shader-language.md#inspect-project-formatting)
+The [project resolver](../modules/tooling/shader-language.md#inspect-project-formatting)
 ships with the shader tools. That guide lists its YAML subset, filesystem
 limits and the options the current printers consume. The inspector, watcher
 integration and additional layout rules below remain planned.

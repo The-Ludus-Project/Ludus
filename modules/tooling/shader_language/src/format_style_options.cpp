@@ -483,7 +483,7 @@ usize ReadStyleWidth(const FormatStyle* styleOrNull, std::string_view key) noexc
         }
     }
     uint64 width = 0;
-    if (ParseUint64(value.data(), value.size(), width) != NumberParseStatus::Success || width > MAX_INDENT_WIDTH)
+    if (ParseUint64(value.data(), value.size(), width) != NumberParseStatus::Success || width > MAX_OPTION_NUMBER)
     {
         return 0;
     }

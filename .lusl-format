@@ -1,0 +1,5 @@
+# Keep existing packages on authored call breaks until the separate SF9 migration.
+ColumnLimit: 0
+# Repository Slang follows .clang-format, which the checks read without luslc.
+Ludus:
+  Slang: {StyleSource: ClangFormat}

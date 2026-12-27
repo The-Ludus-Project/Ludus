@@ -86,9 +86,17 @@ NSString* DescribeCue(StepCue cue)
     return @"";
 }
 
-NSString* DescribeStep(AssistedStepResult result, const Trial& trial)
+NSString* DescribeOutcome(const Trial& trial)
 {
-    switch (result)
+    if (trial.GetStanceFeedback() == StanceResult::InsufficientClearance)
+    {
+        return @"Stay crouched until you clear the ceiling. Then press V.";
+    }
+    if (trial.GetStanceFeedback() == StanceResult::Applied)
+    {
+        return trial.GetUpdate().Stance == WalkingStance::Standing ? @"Standing." : @"Crouched.";
+    }
+    switch (trial.GetStepFeedback())
     {
         case AssistedStepResult::Ineligible:
             return trial.HasFreeHand() == false ? @"Hand off the bag to free a hand (G)."
@@ -126,7 +134,6 @@ void DrawText(NSString* text, CGFloat y)
 
 @implementation TraversalView {
     Trial _trial;
-    NSString* _outcome;
     LandingLayout _layout;
     NSTimeInterval _lastUpdate;
     StanceRequest _stanceRequest;
@@ -160,7 +167,6 @@ void DrawText(NSString* text, CGFloat y)
 {
     LUDUS_REQUIRE(_trial.Start(layout, isShort == YES, shouldStartAtLedge == YES) == true);
     _layout = layout;
-    _outcome = @"";
     [self clearControls];
     [self setNeedsDisplay:YES];
 }
@@ -308,18 +314,6 @@ void DrawText(NSString* text, CGFloat y)
     _stanceRequest = StanceRequest::None;
     mHasJumpPress = false;
     mHasStepPress = false;
-    if (update.AssistedStep != AssistedStepResult::None)
-    {
-        _outcome = DescribeStep(update.AssistedStep, _trial);
-    }
-    else if (update.StanceChange == StanceResult::InsufficientClearance)
-    {
-        _outcome = @"Stay crouched until you clear the ceiling. Then press V.";
-    }
-    else if (update.StanceChange == StanceResult::Applied)
-    {
-        _outcome = update.Stance == WalkingStance::Standing ? @"Standing." : @"Crouched.";
-    }
     [self setNeedsDisplay:YES];
     return update;
 }
@@ -391,7 +385,7 @@ void DrawText(NSString* text, CGFloat y)
     DrawText(@"H Toggle helper   G Toggle bag handoff   B Toggle landing obstruction", line);
     line -= TEXT_LINE_HEIGHT;
     DrawText(DescribeCue(cue), line);
-    DrawText(_outcome, line - TEXT_LINE_HEIGHT);
+    DrawText(DescribeOutcome(_trial), line - TEXT_LINE_HEIGHT);
 }
 
 - (void)verifyWindow
@@ -407,7 +401,7 @@ void DrawText(NSString* text, CGFloat y)
     const WalkingUpdate denied = [self advanceSeconds:TICK_SECONDS];
     LUDUS_REQUIRE(denied.AssistedStep == AssistedStepResult::PathObstructed);
     LUDUS_REQUIRE(denied.EyeWorld == LEDGE_APPROACH_EYE_WORLD && _trial.GetForwardWorld() == afterWorld);
-    LUDUS_REQUIRE(_outcome.length > 0);
+    LUDUS_REQUIRE(DescribeOutcome(_trial).length > 0);
     [self applyLook:DISPLACEMENT];
     LUDUS_REQUIRE(_trial.GetForwardWorld() != afterWorld);
     [self displayIfNeeded];
@@ -418,7 +412,7 @@ void DrawText(NSString* text, CGFloat y)
     const WalkingUpdate accepted = [self advanceSeconds:TICK_SECONDS];
     LUDUS_REQUIRE(accepted.AssistedStep == AssistedStepResult::Completed);
     LUDUS_REQUIRE(_trial.GetForwardWorld() == afterWorld && _trial.GetCompletedSteps() == 1);
-    LUDUS_REQUIRE(_outcome.length > 0);
+    LUDUS_REQUIRE(DescribeOutcome(_trial).length > 0);
     [self applyLook:DISPLACEMENT];
     LUDUS_REQUIRE(_trial.GetForwardWorld() != afterWorld);
     [self displayIfNeeded];

@@ -28,23 +28,35 @@ int main()
     LUDUS_REQUIRE(trial.Advance(STEP_INPUT, TICK_SECONDS).AssistedStep == AssistedStepResult::Ineligible);
     LUDUS_REQUIRE(trial.GetUpdate().EyeWorld == approach.EyeWorld && trial.GetCompletedSteps() == 0);
 
-    trial.SetHelperAvailable(true);
-    trial.SetFreeHand(false);
-    LUDUS_REQUIRE(trial.GetCue() == StepCue::NeedFreeHand);
-    LUDUS_REQUIRE(trial.Advance({}, TICK_SECONDS).AssistedStep == AssistedStepResult::None);
-    LUDUS_REQUIRE(trial.Advance(STEP_INPUT, TICK_SECONDS).AssistedStep == AssistedStepResult::Ineligible);
+    LUDUS_REQUIRE(trial.GetStepFeedback() == AssistedStepResult::Ineligible);
+    trial.SetHelperAvailable(false);
     trial.SetFreeHand(true);
-    LUDUS_REQUIRE(trial.GetCue() == StepCue::LandingPreview);
+    LUDUS_REQUIRE(trial.Advance({}, TICK_SECONDS).AssistedStep == AssistedStepResult::None);
+    LUDUS_REQUIRE(trial.GetStepFeedback() == AssistedStepResult::Ineligible);
+
+    // In the P, H, E, H, B walkthrough, restoring the helper clears the denial before the landing changes.
+    trial.SetHelperAvailable(true);
+    LUDUS_REQUIRE(trial.GetCue() == StepCue::LandingPreview && trial.GetStepFeedback() == AssistedStepResult::None);
     const WalkingUpdate beforeObstruction = trial.GetUpdate();
     LUDUS_REQUIRE(trial.ReplaceLandingLayout(LandingLayout::Blocked) == true);
-    LUDUS_REQUIRE(trial.GetCue() == StepCue::Obstructed);
+    LUDUS_REQUIRE(trial.GetCue() == StepCue::Obstructed && trial.GetStepFeedback() == AssistedStepResult::None);
     LUDUS_REQUIRE(trial.GetUpdate().EyeWorld == beforeObstruction.EyeWorld && trial.GetCompletedSteps() == 0);
     LUDUS_REQUIRE(trial.Advance({}, TICK_SECONDS).AssistedStep == AssistedStepResult::None);
     LUDUS_REQUIRE(trial.Advance(STEP_INPUT, TICK_SECONDS).AssistedStep == AssistedStepResult::LandingObstructed);
     LUDUS_REQUIRE(trial.GetUpdate().EyeWorld == beforeObstruction.EyeWorld && trial.GetCompletedSteps() == 0);
+    LUDUS_REQUIRE(trial.GetStepFeedback() == AssistedStepResult::LandingObstructed);
     LUDUS_REQUIRE(trial.ReplaceLandingLayout(LandingLayout::Clear) == true);
+    LUDUS_REQUIRE(trial.GetCue() == StepCue::LandingPreview && trial.GetStepFeedback() == AssistedStepResult::None);
     LUDUS_REQUIRE(trial.Advance(STEP_INPUT, TICK_SECONDS).AssistedStep == AssistedStepResult::None);
     LUDUS_REQUIRE(trial.GetCompletedSteps() == 0);
+
+    trial.SetFreeHand(false);
+    LUDUS_REQUIRE(trial.GetCue() == StepCue::NeedFreeHand);
+    LUDUS_REQUIRE(trial.Advance({}, TICK_SECONDS).AssistedStep == AssistedStepResult::None);
+    LUDUS_REQUIRE(trial.Advance(STEP_INPUT, TICK_SECONDS).AssistedStep == AssistedStepResult::Ineligible);
+    LUDUS_REQUIRE(trial.GetStepFeedback() == AssistedStepResult::Ineligible);
+    trial.SetFreeHand(true);
+    LUDUS_REQUIRE(trial.GetCue() == StepCue::LandingPreview && trial.GetStepFeedback() == AssistedStepResult::None);
 
     trial.DismissPreview();
     LUDUS_REQUIRE(trial.GetCue() == StepCue::Prompt);
@@ -52,12 +64,18 @@ int main()
     LUDUS_REQUIRE(trial.Advance(STEP_INPUT, TICK_SECONDS).AssistedStep == AssistedStepResult::Completed);
     LUDUS_REQUIRE(trial.GetCompletedSteps() == 1 && trial.GetCue() == StepCue::Hidden);
     LUDUS_REQUIRE(trial.Advance(STEP_INPUT, TICK_SECONDS).AssistedStep == AssistedStepResult::None);
-    LUDUS_REQUIRE(trial.GetCompletedSteps() == 1);
+    LUDUS_REQUIRE(trial.GetCompletedSteps() == 1 && trial.GetStepFeedback() == AssistedStepResult::Completed);
 
     LUDUS_REQUIRE(trial.Start(LandingLayout::Lip, false, true) == true);
     LUDUS_REQUIRE(trial.Advance(STEP_INPUT, TICK_SECONDS).AssistedStep == AssistedStepResult::PathObstructed);
     LUDUS_REQUIRE(trial.GetUpdate().EyeWorld == LEDGE_APPROACH_EYE_WORLD);
+    constexpr WalkingInput CROUCH_INPUT{ .Stance = StanceRequest::Crouch };
+    LUDUS_REQUIRE(trial.Advance(CROUCH_INPUT, TICK_SECONDS).StanceChange == StanceResult::Applied);
+    trial.SetHelperAvailable(false);
+    LUDUS_REQUIRE(trial.GetStepFeedback() == AssistedStepResult::None &&
+                  trial.GetStanceFeedback() == StanceResult::Applied);
     LUDUS_REQUIRE(trial.Start(LandingLayout::Lip, true, true) == true);
+    LUDUS_REQUIRE(trial.GetStanceFeedback() == StanceResult::None);
     LUDUS_REQUIRE(trial.Advance(STEP_INPUT, TICK_SECONDS).AssistedStep == AssistedStepResult::Completed);
     constexpr float64 LANDING_MARGIN_METRES = 0.01;
     LUDUS_REQUIRE(math::Abs(trial.GetUpdate().FeetWorld.X - LANDING_FEET_WORLD.X) <= LANDING_MARGIN_METRES);
