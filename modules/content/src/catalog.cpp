@@ -146,6 +146,10 @@ bool ParseResourceKind(std::string_view name, uint64 version, Kind& outKind) noe
     {
         outKind = Kind::CookedGeometry;
     }
+    else if (name == "level" && version >= 2)
+    {
+        outKind = Kind::Level;
+    }
     else
     {
         return false;
@@ -292,7 +296,8 @@ Status Catalog::Read(std::string_view json, Diagnostic& outDiagnostic) noexcept
 Status Catalog::Put(const Resource& resource) noexcept
 {
     if ((resource.Type != Kind::AudioSource && resource.Type != Kind::Sound && resource.Type != Kind::Music &&
-         resource.Type != Kind::Mesh && resource.Type != Kind::CookedScene && resource.Type != Kind::CookedGeometry) ||
+         resource.Type != Kind::Mesh && resource.Type != Kind::CookedScene && resource.Type != Kind::CookedGeometry &&
+         resource.Type != Kind::Level) ||
         ValidId(resource.Id.View()) == false || ValidPath(resource.Path.View()) == false)
     {
         return Status::Invalid;
@@ -338,19 +343,18 @@ Status Catalog::Write(Bytes& outBytes) const noexcept
         return Status::OutOfMemory;
     }
     JsonWriter writer(buffer.Data());
-    // Emit schema version 2 only when a cooked-geometry entry is present, so a
-    // catalog without geometry keeps round-tripping as version 1.
-    bool hasGeometry = false;
+    // Keep version 1 output byte-stable for catalogs without version 2 kinds.
+    bool hasVersionTwoKind = false;
     const std::span<const Resource> entries = Entries();
     for (const Resource& entry : entries)
     {
-        if (entry.Type == Kind::CookedGeometry)
+        if (entry.Type == Kind::CookedGeometry || entry.Type == Kind::Level)
         {
-            hasGeometry = true;
+            hasVersionTwoKind = true;
         }
     }
-    writer.Raw(hasGeometry == true ? "{\n  \"version\": 2,\n  \"resources\": ["
-                                   : "{\n  \"version\": 1,\n  \"resources\": [");
+    writer.Raw(hasVersionTwoKind == true ? "{\n  \"version\": 2,\n  \"resources\": ["
+                                         : "{\n  \"version\": 1,\n  \"resources\": [");
     for (usize index = 0; index < entries.size(); ++index)
     {
         const Resource& entry = entries[index];
@@ -362,6 +366,7 @@ Status Catalog::Write(Bytes& outBytes) const noexcept
                       : entry.Type == Kind::Mesh           ? "mesh"
                       : entry.Type == Kind::CookedScene    ? "cooked-scene"
                       : entry.Type == Kind::CookedGeometry ? "cooked-geometry"
+                      : entry.Type == Kind::Level          ? "level"
                                                            : "audio-source");
         writer.Raw(", \"path\": ");
         writer.String(entry.Path.View());

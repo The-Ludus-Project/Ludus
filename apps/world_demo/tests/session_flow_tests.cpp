@@ -459,13 +459,20 @@ TEST_CASE("World replacement hands every command exactly one outcome", "[world-d
     REQUIRE(GetFlowResult(session, load) == FlowRequestResult::Applied);
     SettleLoad(session);
     REQUIRE(session.GetLoadStage() == LoadStage::Ready);
+    const uint64 retained = session.InspectLevelResources().CurrentRevision;
+    const uint64 replacement = session.InspectLevelResources().DesiredRevision;
+    REQUIRE(replacement > retained);
     RunBoundary(session);
+    REQUIRE(session.InspectLevelResources().CurrentRevision == retained);
+    REQUIRE(session.InspectLevelResources().Leases == 2);
     REQUIRE(session.GetFlowState() == FlowState::Preparing);
     REQUIRE(session.GetFlow().GetOutcomes().GetSize() == 1);
     REQUIRE(session.GetFlow().GetOutcomes()[0].Result == FlowRequestResult::PreflightFailed);
     REQUIRE(session.World().GetRetiringCommandCount() == 1);
     session.ConsumeRetiredCommandOutcomes();
     RunBoundary(session);
+    REQUIRE(session.InspectLevelResources().CurrentRevision == replacement);
+    REQUIRE(session.InspectLevelResources().Leases == 1);
     REQUIRE(session.GetFlowState() == FlowState::Playing);
     REQUIRE(session.GetRetiredCommandOutcomes().GetSize() == 1);
     REQUIRE(session.GetRetiredCommandOutcomes()[0].Result == CommandResult::Superseded);
@@ -756,6 +763,104 @@ TEST_CASE("Restoring a checkpoint retires the discarded world's commands once", 
     REQUIRE(session.TryRestoreCheckpoint({checkpoint.data(), written}) ==
             foundation::math::RandomCheckpointStatus::Success);
     REQUIRE_FALSE(session.World().IsBuilt());
+    REQUIRE(session.InspectLevelResources().Leases == 0);
+    REQUIRE(session.InspectLevelResources().Versions == 0);
     REQUIRE(session.GetRetiredCommandOutcomes().GetSize() == 1);
     REQUIRE(FindOutcome(session.GetRetiredCommandOutcomes(), pending).Result == CommandResult::Superseded);
+}
+
+TEST_CASE("Frame service holds the live level until the replacement boundary and drains while paused",
+          "[world-demo][flow][resources]")
+{
+    Session session;
+    StartPlaying(session);
+    const uint64 initialRevision = session.InspectLevelResources().CurrentRevision;
+    REQUIRE(session.InspectLevelResources().Leases == 1);
+    const EntityId player = session.World().FindAuthored("player-start");
+    const uint64 hash = session.World().GetReplayHash();
+    const uint64 load = RequestFlow(session, { .Kind = FlowRequestKind::Load, .Level = Builtin("second-room") });
+    RunBoundary(session);
+    REQUIRE(GetFlowResult(session, load) == FlowRequestResult::Applied);
+    REQUIRE(session.Driver.GetMode() == TickMode::Paused);
+
+    // One frame cannot service both the new operation and the transaction at the end of the table.
+    REQUIRE(session.PollLoad() == Status::Success);
+    REQUIRE(session.GetLoadStage() == LoadStage::Preparing);
+    REQUIRE(session.InspectLevelResources().Requests == 1);
+    REQUIRE(session.InspectLevelResources().Transactions == 1);
+    REQUIRE(session.InspectLevelResources().Leases == 1);
+    const uint64 replacement = session.InspectLevelResources().DesiredRevision;
+    REQUIRE(replacement > initialRevision);
+    constexpr usize MAX_FRAMES = 64;
+    for (usize frame = 0; frame < MAX_FRAMES && session.GetLoadStage() != LoadStage::Ready; ++frame)
+    {
+        RunBoundary(session);
+        REQUIRE(session.GetFlowState() == FlowState::Preparing);
+        REQUIRE(session.World().Registry().IsAlive(player));
+        REQUIRE(session.World().GetReplayHash() == hash);
+        REQUIRE(session.InspectLevelResources().CurrentRevision == initialRevision);
+        REQUIRE(session.PollLoad() == Status::Success);
+    }
+    REQUIRE(session.GetLoadStage() == LoadStage::Ready);
+    CHECK(session.InspectLevelResources().Leases == 2);
+    CHECK(session.InspectLevelResources().CurrentRevision == initialRevision);
+    CHECK(session.World().Registry().IsAlive(player));
+    RunBoundary(session);
+    REQUIRE(session.GetFlowState() == FlowState::Playing);
+    CHECK(session.InspectLevelResources().CurrentRevision == replacement);
+    CHECK(session.InspectLevelResources().Leases == 1);
+    CHECK(session.InspectLevelResources().Transactions == 0);
+    CHECK(session.World().GetLevel().Id.View() == "second-room");
+    CHECK(session.World().Registry().IsAlive(player) == false);
+    CHECK(session.World().GetTick() == 0);
+
+    (void)RequestFlow(session, { .Kind = FlowRequestKind::Pause });
+    RunBoundary(session);
+    REQUIRE(session.InspectLevelResources().Versions == 2);
+    for (usize frame = 0; frame < MAX_FRAMES && session.InspectLevelResources().Versions > 1; ++frame)
+    {
+        REQUIRE(session.PollLoad() == Status::Success);
+        RunBoundary(session);
+        REQUIRE(session.GetFlowState() == FlowState::Paused);
+    }
+    CHECK(session.InspectLevelResources().Versions == 1);
+    CHECK(session.InspectLevelResources().ResidentBytes == sizeof(Level));
+    CHECK(session.World().GetTick() == 0);
+    CHECK(session.StepFlow() == Status::Success);
+}
+
+TEST_CASE("A rejected level keeps its predecessor leased and Quit drains the next pending load",
+          "[world-demo][flow][resources]")
+{
+    Session session;
+    StartPlaying(session);
+    const uint64 current = session.InspectLevelResources().CurrentRevision;
+    const uint64 hash = session.World().GetReplayHash();
+    const std::string rejected = UnknownRoomLevel();
+    session.SetProvidedLevel(rejected);
+    LoadThroughFlow(session, { .Source = LevelSource::Provided });
+    REQUIRE(session.GetFlow().GetLastChange().Cause == FlowRequestKind::CandidateFailed);
+    REQUIRE(session.GetFlowState() == FlowState::Playing);
+    CHECK(session.InspectLevelResources().CurrentRevision == current);
+    CHECK(session.InspectLevelResources().DesiredRevision > current);
+    CHECK(session.InspectLevelResources().Leases == 1);
+    CHECK(session.InspectLevelResources().Transactions == 0);
+    CHECK(session.InspectLevelResources().Requests == 0);
+    CHECK(session.World().GetReplayHash() == hash);
+    REQUIRE(session.World().RunTick({}) == Status::Success);
+
+    (void)RequestFlow(session, { .Kind = FlowRequestKind::Load, .Level = Builtin(EXAMPLE_LEVEL_ID) });
+    RunBoundary(session);
+    REQUIRE(session.PollLoad() == Status::Success);
+    REQUIRE(session.InspectLevelResources().Requests == 1);
+    REQUIRE(session.InspectLevelResources().Leases == 1);
+    (void)RequestFlow(session, { .Kind = FlowRequestKind::Quit });
+    RunBoundary(session);
+    REQUIRE(session.GetFlowState() == FlowState::Shutdown);
+    CHECK(session.InspectLevelResources().Leases == 0);
+    CHECK(session.InspectLevelResources().Requests == 0);
+    CHECK(session.InspectLevelResources().Operations == 0);
+    CHECK(session.InspectLevelResources().Transactions == 0);
+    CHECK(session.InspectLevelResources().Versions == 0);
+    CHECK(session.InspectLevelResources().MetadataBytes == 0);
 }

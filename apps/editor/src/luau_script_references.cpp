@@ -1285,6 +1285,7 @@ bool TryGetSceneAssetKind(ContentType type, QString& outKind) noexcept
         case ContentType::Sound:
         case ContentType::Music:
         case ContentType::CookedScene:
+        case ContentType::Level:
         case ContentType::CookedGeometry:
             return false;
     }

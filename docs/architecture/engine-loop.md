@@ -206,7 +206,7 @@ called, if at all, by an application loop:
 | [Sequencer](sequencer-cinematics.md) | `TryEvaluateSequenceObject`, `TryEvaluateSequenceCamera` | [World Demo](sequencer-cinematics.md#world-demo-playback) samples the player and camera together after ticks and before draw extraction. Offline capture samples the camera at each scheduled output time. |
 | [Network link simulator](networking.md) | `LinkSimulator::Send`, `Receive` | [Headless link session](networking.md#run-the-headless-link-session) drains both directions at BeginTick and sends after EndTick using tick-derived microseconds. |
 | [Audio](audio-authoring.md) | `AudioSystem::Service`, `AudioAppAdapter::Update`, content `Loader::Service` | `audio-content` example; editor audio preview and startup sound service loops |
-| [Resources](resource-management.md) | `resources::Manager::Service` | `audio-content` example; editor render preview during scene residency setup and teardown |
+| [Resources](resource-management.md) | `resources::Manager::Service` | [World Demo](../examples/world-demo.md) before level polling, activation and fixed ticks, including held frames. Audio Content and Editor render preview also service their managers. |
 | Behavior and Luau | `LuauProvider::Invoke`, `BeginDebug` (per event) | `scripted-game` module on a key press; `tools/script-session` |
 | Live properties | `property_binding` codecs | `live-edit-game` callbacks, dispatched by `HostSession::PumpControl` |
 | [Shader development](render-graph-authoring.md#persistent-native-compilation-boundary) | `ReloadSession::Service` | [World Demo with live graph reload](../examples/world-demo.md#live-graph-reload) after extraction, using the frame’s monotonic timestamp. Editor Live Preview has its own reload path. |

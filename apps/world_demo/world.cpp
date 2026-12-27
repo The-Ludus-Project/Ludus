@@ -14,10 +14,13 @@
 #include <ludus/foundation/math/random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/foundation/memory/allocation_domain.hpp>
+#include <ludus/foundation/memory/owned_object.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/gameplay/camera/director.hpp>
 #include <ludus/gameplay/camera/evaluation.hpp>
+#include <ludus/runtime/resources/manager.h>
 
 #include <bit>
 #include <cmath>
@@ -1981,37 +1984,87 @@ LevelResult Session::RequestLoad(std::string_view source) noexcept
         return {LevelError::Capacity, 0};
     }
     ++mTransition;
-    mCandidate = GameWorld{};
-    const auto result = ReadLevel(source, mDefinition);
-    mStage = result.Error == LevelError::None ? LoadStage::Preparing : LoadStage::Failed;
+    discardCandidate(LoadStage::Failed);
+    const LevelResult result = ReadLevel(source, mDefinition);
+    if (result.Error == LevelError::None)
+    {
+        mStage = LoadStage::Preparing;
+    }
     return result;
+}
+resources::Snapshot Session::InspectLevelResources() const noexcept
+{
+    return mResourcesOrNull.Get() == nullptr ? resources::Snapshot{} : mResourcesOrNull->Inspect();
+}
+resources::Status Session::beginLevelAcquisition() noexcept
+{
+    if (mResourcesOrNull.Get() == nullptr)
+    {
+        if (foundation::TryCreateOwned(foundation::GetSystemAllocationDomain(), mResourcesOrNull) !=
+                foundation::OwnershipStatus::Ok ||
+            mResourcesOrNull->Initialize() == false)
+        {
+            mResourcesOrNull.Reset();
+            return resources::Status::OutOfMemory;
+        }
+    }
+    return mResourcesOrNull->Begin(mDefinition);
+}
+Status Session::prepareCandidate() noexcept
+{
+    const Level* definitionOrNull = nullptr;
+    const resources::Status result = mResourcesOrNull->Poll(definitionOrNull);
+    if (result == resources::Status::Pending)
+    {
+        return Status::Success;
+    }
+    if (result != resources::Status::Ok || definitionOrNull == nullptr)
+    {
+        return Status::InvalidConfiguration;
+    }
+    const Status status = mCandidate.Prepare(*definitionOrNull,
+                                             MAX_WORLD_ENTITIES,
+                                             Seed,
+                                             foundation::BorrowedView<const Tombstone>(mTombstones, mTombstoneCount));
+    if (status == Status::Success)
+    {
+        mStage = LoadStage::Building;
+    }
+    return status;
 }
 Status Session::PollLoad() noexcept
 {
-    Status status = Status::Success;
-    if (mStage == LoadStage::Preparing)
+    const resources::Status admission =
+        mStage == LoadStage::Preparing ? beginLevelAcquisition() : resources::Status::Ok;
+    if (mResourcesOrNull.Get() != nullptr)
     {
-        status = mCandidate.Prepare(mDefinition,
-                                    MAX_WORLD_ENTITIES,
-                                    Seed,
-                                    foundation::BorrowedView<const Tombstone>(mTombstones, mTombstoneCount));
-        if (status == Status::Success)
-        {
-            mStage = LoadStage::Building;
-        }
+        mResourcesOrNull->Service(mFlow.GetState() != FlowState::Boot);
+    }
+    // A cancelled operation can occupy the last slot until its next retirement pass.
+    if (admission == resources::Status::QueueFull)
+    {
+        return Status::Success;
+    }
+    Status status = Status::Success;
+    if (admission != resources::Status::Ok)
+    {
+        status = admission == resources::Status::OutOfMemory ? Status::AllocationFailure : Status::InvalidConfiguration;
+    }
+    else if (mStage == LoadStage::Preparing)
+    {
+        status = prepareCandidate();
     }
     else if (mStage == LoadStage::Building)
     {
         status = mCandidate.BuildNext();
-        if (status == Status::Success && mCandidate.IsBuilt())
+        if (status == Status::Success && mCandidate.IsBuilt() == true)
         {
             mStage = LoadStage::Ready;
         }
     }
     if (status != Status::Success)
     {
-        mCandidate = GameWorld{};
-        mStage = LoadStage::Failed;
+        discardCandidate(LoadStage::Failed);
     }
     return status;
 }
@@ -2092,8 +2145,7 @@ bool Session::preflightActivation() noexcept
                 if (mActive.tryCaptureTombstone(index, tombstone) == true &&
                     mCandidate.tryApplyTombstone(tombstone) == false)
                 {
-                    mCandidate = GameWorld{};
-                    mStage = LoadStage::Failed;
+                    discardCandidate(LoadStage::Failed);
                     return false;
                 }
             }
@@ -2107,13 +2159,16 @@ bool Session::Activate() noexcept
 }
 bool Session::activateCandidate() noexcept
 {
-    // The replaced world's commands keep exactly one outcome: unconsumed ones move here, unresolved ones supersede.
-    const usize retiring = mActive.GetRetiringCommandCount();
-    if (mActive.RetireCommands({mRetiredOutcomes.GetData() + mRetiredOutcomeCount,
-                                mRetiredOutcomes.GetSize() - mRetiredOutcomeCount}) != Status::Success)
+    // All world checks, including command capacity, precede the binding switch.
+    if (mResourcesOrNull->Commit() == false)
     {
+        discardCandidate(LoadStage::Failed);
         return false;
     }
+    // The replaced world's commands keep exactly one outcome: unconsumed ones move here, unresolved ones supersede.
+    const usize retiring = mActive.GetRetiringCommandCount();
+    LUDUS_REQUIRE(mActive.RetireCommands({mRetiredOutcomes.GetData() + mRetiredOutcomeCount,
+                                          mRetiredOutcomes.GetSize() - mRetiredOutcomeCount}) == Status::Success);
     mRetiredOutcomeCount += retiring;
     recordTombstones();
     mActive = Move(mCandidate);
@@ -2122,10 +2177,26 @@ bool Session::activateCandidate() noexcept
     Driver.Reset();
     return true;
 }
-void Session::CancelLoad() noexcept
+void Session::discardCandidate(LoadStage stage) noexcept
 {
     mCandidate = GameWorld{};
-    mStage = LoadStage::Cancelled;
+    if (mResourcesOrNull.Get() != nullptr)
+    {
+        mResourcesOrNull->Cancel();
+    }
+    mStage = stage;
+}
+void Session::CancelLoad() noexcept
+{
+    discardCandidate(LoadStage::Cancelled);
+}
+void Session::Shutdown() noexcept
+{
+    if (mStage == LoadStage::Preparing || mStage == LoadStage::Building || mStage == LoadStage::Ready)
+    {
+        CancelLoad();
+    }
+    mResourcesOrNull.Reset();
 }
 Status Session::ProcessFlowBoundary() noexcept
 {
@@ -2138,7 +2209,8 @@ Status Session::ProcessFlowBoundary() noexcept
     FlowTransition transition;
     if (mFlow.SelectTransition(transition) == true)
     {
-        if (preflightTransition(transition) == true)
+        if (preflightTransition(transition) == true &&
+            (transition.Kind != FlowRequestKind::CandidateReady || activateCandidate() == true))
         {
             executeTransition(transition);
             mFlow.ApplyTransition(transition);
@@ -2245,9 +2317,9 @@ void Session::executeTransition(const FlowTransition& transition) noexcept
         Driver.SetMode(TickMode::Paused);
     }
     // The transition's own action.
-    if (transition.Kind == FlowRequestKind::CandidateReady)
+    if (transition.To == FlowState::Shutdown)
     {
-        (void)activateCandidate();
+        Shutdown();
     }
     if (transition.To == FlowState::Preparing)
     {
