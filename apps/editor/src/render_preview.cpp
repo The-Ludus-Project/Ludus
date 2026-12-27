@@ -799,6 +799,8 @@ bool RenderPreview::beginResourceRestart() noexcept
     mHasViewport = false;
     mHasPreparedView = false;
     mProducer = {};
+    mPreparedFrameIdentity = {};
+    mSubmittedFrameIdentity = {};
     mIsAwaitingProducer = false;
     mIsRasterSubmissionOpen = false;
     mFramePump.SetProducerPending(false);
@@ -1592,11 +1594,36 @@ bool RenderPreview::ShouldRenderPresentation() const noexcept
 }
 void RenderPreview::SetNeedsValidationFrame(bool isNeeded) noexcept
 {
+    if (isNeeded == false)
+    {
+        mActiveValidationRequest = 0;
+    }
     if (mIsValidationFrameNeeded != isNeeded)
     {
         mIsValidationFrameNeeded = isNeeded;
         mFramePump.Wake();
         Q_EMIT RenderAdmissionChanged();
+    }
+}
+foundation::uint64 RenderPreview::BeginValidationFrame() noexcept
+{
+    ++mValidationRequestSerial;
+    mActiveValidationRequest = mValidationRequestSerial;
+    ViewDirty_ = true;
+    const bool wasNeeded = mIsValidationFrameNeeded;
+    mIsValidationFrameNeeded = true;
+    mFramePump.Wake();
+    if (wasNeeded == false)
+    {
+        Q_EMIT RenderAdmissionChanged();
+    }
+    return mActiveValidationRequest;
+}
+void RenderPreview::EndValidationFrame(foundation::uint64 request) noexcept
+{
+    if (request != 0 && mActiveValidationRequest == request)
+    {
+        SetNeedsValidationFrame(false);
     }
 }
 void RenderPreview::BeginGpuCapture() noexcept
@@ -2313,6 +2340,9 @@ void RenderPreview::resetFrames() noexcept
     mHasViewport = false;
     mHasPreparedView = false;
     mProducer = {};
+    mPreparedFrameIdentity = {};
+    mSubmittedFrameIdentity = {};
+    mCompletedFrameIdentity = {};
     mIsAwaitingProducer = false;
     mIsRasterSubmissionOpen = false;
     mFramePump.SetProducerPending(false);
@@ -2454,6 +2484,13 @@ bool RenderPreview::prepare()
         {
             return false;
         }
+        mPreparedFrameIdentity =
+        {
+            .ValidationRequest = mActiveValidationRequest,
+            .WorldRevision = mWorldRevision,
+            .DeviceSerial = mDeviceSerial,
+            .SceneIdentity = Scene_.Identity,
+        };
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
         mBrowserPreparedSceneIdentity = Scene_.Identity;
 #    elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -2498,10 +2535,18 @@ void RenderPreview::SetProjectGraphProblem(const QString& problem)
         }
     }
 }
-void RenderPreview::NotifyProjectFrame()
+void RenderPreview::NotifyProjectFrame(const PreviewFrameIdentity& frame)
 {
     if (isDelegatingToProjectGraph() == true && OwnsDevice_ == true)
     {
+        // Reject delayed frames from an earlier device, scene revision or validation request.
+        if (frame.DeviceSerial != mDeviceSerial || frame.WorldRevision != mWorldRevision ||
+            frame.SceneIdentity != Scene_.Identity ||
+            (mActiveValidationRequest != 0 && frame.ValidationRequest != mActiveValidationRequest))
+        {
+            return;
+        }
+        mCompletedFrameIdentity = frame;
         mHasFrame = true;
         ++Frames_;
         Status_ = QStringLiteral("World viewport updated.");
@@ -2642,6 +2687,7 @@ void RenderPreview::Tick()
             fail(QStringLiteral("GPU viewport image is unavailable. World edits are preserved."));
             return;
         }
+        mCompletedFrameIdentity = mSubmittedFrameIdentity;
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
         mBrowserCompletedSceneIdentity = mBrowserSubmittedSceneIdentity;
 #    elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -2672,6 +2718,11 @@ void RenderPreview::Tick()
                 return;
             }
         }
+        if (mNeedsResourceRestart == true || ViewDirty_ == true)
+        {
+            // A pending replacement scene waited for this producer to finish; restart promptly.
+            mFramePump.Wake();
+        }
         // Completion polling only publishes this image. The consumer returns an old
         // image to wake the next submission; an absent consumer stays on fallback cadence.
         return;
@@ -2696,6 +2747,13 @@ void RenderPreview::Tick()
             if (mBrowserGraph->GetImageSerial() != previousImage)
             {
                 mBrowserCompletedSceneIdentity = mBrowserGraph->GetImageWorld();
+                mCompletedFrameIdentity =
+                {
+                    .ValidationRequest = mBrowserGraph->GetImageValidationRequest(),
+                    .WorldRevision = mBrowserGraph->GetImageWorldRevision(),
+                    .DeviceSerial = mDeviceSerial,
+                    .SceneIdentity = mBrowserCompletedSceneIdentity,
+                };
                 mHasFrame = true;
                 ++Frames_;
                 Q_EMIT FrameReady();
@@ -2802,6 +2860,7 @@ void RenderPreview::Tick()
     // Arm immediately before the viewport frame so the probe encloses it, not a shadow submission.
     PrepareGpuProfileFrame();
     mProducer = {};
+    mSubmittedFrameIdentity = mPreparedFrameIdentity;
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
     mBrowserSubmittedSceneIdentity = mBrowserPreparedSceneIdentity;
 #    elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)

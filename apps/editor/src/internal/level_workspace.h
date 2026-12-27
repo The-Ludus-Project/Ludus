@@ -368,7 +368,14 @@ private:
     TerrainMaterialCache mPreviousMaterials;
     RenderScene Scene_;
     RenderScene PreviousScene_;
+    /// Whether the most recently completed preview frame authorizes the pending viewport wait.
+    [[nodiscard]] bool matchesPendingFrame() const noexcept;
+    /// Clear the pending viewport wait and release its matching validation request on RenderPreview.
+    void clearPendingViewportWait() noexcept;
     bool AwaitingViewport_ = false;
+    foundation::uint64 mPendingValidationRequest = 0;
+    foundation::uint64 mPendingWorldRevision = 0;
+    QByteArray mPendingSceneIdentity;
     /// PausePreview stopped the viewport; its stop does not roll back an operation awaiting its first frame.
     bool mIsPreviewPaused = false;
     QString Error_;

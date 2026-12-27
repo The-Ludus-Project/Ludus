@@ -221,8 +221,11 @@ LevelWorkspace::LevelWorkspace(const ToolingPaths& tooling, QWidget* parent) : Q
         }
         if (AwaitingViewport_)
         {
-            AwaitingViewport_ = false;
-            Preview_.SetNeedsValidationFrame(false);
+            if (matchesPendingFrame() == false)
+            {
+                return;
+            }
+            clearPendingViewportWait();
             if (Operation_ == QStringLiteral("import"))
             {
                 CommitImport();
@@ -967,8 +970,7 @@ void LevelWorkspace::CommitCandidate()
 void LevelWorkspace::Rollback(QString error) // NOLINT(performance-unnecessary-value-param)
 {
     const bool hasPreviousFrame = Viewport_->HasRetainedGraphFrame();
-    AwaitingViewport_ = false;
-    Preview_.SetNeedsValidationFrame(false);
+    clearPendingViewportWait();
     PublishingCatalog_ = false;
     // A retained native image leases this device and Qt window. Keep both alive while restoring
     // the accepted scene; stopping would erase the image before a replacement is drawable.
@@ -992,6 +994,22 @@ void LevelWorkspace::Rollback(QString error) // NOLINT(performance-unnecessary-v
     Q_EMIT OperationFinished(false);
     ApplyPendingProject();
     startPlacementValidation();
+}
+bool LevelWorkspace::matchesPendingFrame() const noexcept
+{
+    const PreviewFrameIdentity& completed = Preview_.GetCompletedFrameIdentity();
+    return mPendingValidationRequest != 0 && completed.ValidationRequest == mPendingValidationRequest &&
+           completed.WorldRevision == mPendingWorldRevision && completed.SceneIdentity == mPendingSceneIdentity &&
+           completed.DeviceSerial != 0 && completed.DeviceSerial == Preview_.GetDeviceSerial();
+}
+void LevelWorkspace::clearPendingViewportWait() noexcept
+{
+    const foundation::uint64 request = mPendingValidationRequest;
+    AwaitingViewport_ = false;
+    mPendingValidationRequest = 0;
+    mPendingWorldRevision = 0;
+    mPendingSceneIdentity.clear();
+    Preview_.EndValidationFrame(request);
 }
 void LevelWorkspace::Publish()
 {
@@ -1080,7 +1098,9 @@ void LevelWorkspace::Publish()
         return;
     }
     AwaitingViewport_ = true;
-    Preview_.SetNeedsValidationFrame(true);
+    mPendingSceneIdentity = Scene_.Identity;
+    mPendingWorldRevision = Preview_.GetWorldRevision();
+    mPendingValidationRequest = Preview_.BeginValidationFrame();
     const bool isStarting = Preview_.Start();
     if (AwaitingViewport_ == false)
     {
