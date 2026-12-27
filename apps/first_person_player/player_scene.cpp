@@ -109,6 +109,24 @@ StartWalking(const PlayableSnapshot& snapshot,
                 group = door == index ? GetDoorColliderGroup(index) : group;
             }
         }
+        if (group == 0)
+        {
+            for (const PlayerSequenceBinding& sequence : snapshot.Sequences)
+            {
+                for (const usize objectIndex : sequence.Objects)
+                {
+                    if (objectIndex == index)
+                    {
+                        group = GetSequenceColliderGroup(sequence);
+                        break;
+                    }
+                }
+                if (group != 0)
+                {
+                    break;
+                }
+            }
+        }
         if (instances.TryAdd({mesh.Positions.AsView(), mesh.Indices.AsView(), object.Transform, group}) == false)
         {
             return gameplay::traversal::WalkingController::StartStatus::GeometryUnavailable;

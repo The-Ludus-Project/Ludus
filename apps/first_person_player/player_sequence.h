@@ -27,11 +27,15 @@ public:
     /// A running sequence claims the press without restarting.
     [[nodiscard]] bool Interact(const SequenceInteraction& interaction) noexcept;
     /// Evaluate the World clock and stage changed draw transforms for Raster.
-    [[nodiscard]] bool Stage(foundation::float64 simulationSeconds, PlayerScene& inoutScene) noexcept;
+    /// Candidate poses that would overlap the player pause while keeping render and collision together.
+    [[nodiscard]] bool Stage(foundation::float64 simulationSeconds,
+                             PlayerScene& inoutScene,
+                             const gameplay::traversal::WalkingController& walk) noexcept;
     /// True after any clip has reached its accepted final pose.
     [[nodiscard]] bool HasCompletedClip() const noexcept;
-    /// Keep the accepted pose or restore the previous transforms after a rejected submission.
-    void Finish(bool hasAcceptedScene, PlayerScene& inoutScene) noexcept;
+    /// Keep the accepted pose and collision together, or restore the previous transforms after a rejected submission.
+    void
+    Finish(bool hasAcceptedScene, PlayerScene& inoutScene, gameplay::traversal::WalkingController& inoutWalk) noexcept;
 
 private:
     struct State;
