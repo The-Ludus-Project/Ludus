@@ -3,18 +3,20 @@
 Status: proposed architecture for Ludus, October 11, 2026, against checkout
 `ab49fe8`. Repository capability descriptions below refer to that historical
 snapshot; implementation must reconcile them with the current module contracts.
-This proposal defines runtime and content contracts. Slices A0 to A2 are
+This proposal defines runtime and content contracts. Slices A0 to A3 are
 implemented in `modules/animation`; see
 [A0 skeleton and pose foundation](#a0-skeleton-and-pose-foundation),
-[A1 reference sampler and playback](#a1-reference-sampler-and-playback) and
-[A2 ACL cooker and runtime decoder](#a2-acl-cooker-and-runtime-decoder). There
-is still no blend, mesh renderer, or editor. The
+[A1 reference sampler and playback](#a1-reference-sampler-and-playback),
+[A2 ACL cooker and runtime decoder](#a2-acl-cooker-and-runtime-decoder) and
+[A3 compiled pose plans](#a3-compiled-pose-plans). The mesh renderer and
+animation editor remain future work. The
 [Gems review](skeletal-animation-gems-review.md) records the initial design,
 consulted chapters, and revisions incorporated here.
 [World Demo](../examples/world-demo.md#player-melee-pose) (`ludus_world_demo`)
-advances the active player's prepared clip by 1/60 second in each fixed
+stages the active player’s compiled single-layer plan for 1/60 second in each fixed
 `GameWorld::RunTick`. After Motion it evaluates the component pose so Gameplay
-can read the weapon tip for that tick's attack. Cosmetic sampling belongs in
+can read the weapon tip for that tick’s attack. The World publishes the player clock
+only after Commit succeeds. Cosmetic sampling belongs in
 [presentation](frame-update.md#presentation-and-rendering).
 
 ## Recommendation
@@ -1184,8 +1186,8 @@ A1 limits:
 
 - Clips are in-memory reference packages. A2 adds compressed pose tracks and
   their default-pose binding; events and trajectories stay in the reference clip.
-- One player drives one clip. Blends, layers, sync groups and marker-based phase
-  matching come with A3. Event overflow always rejects the step; a cosmetic
+- One player drives one clip. A3 composes players into layers. Sync groups and
+  marker-based phase matching remain future work. Event overflow rejects the step. A cosmetic
   drop-with-counter policy needs a project setting first.
 - The trajectory is cooked input. Extraction from a motion-root joint belongs
   to the cook pipeline. Motion warping and distance matching come later.
@@ -1382,7 +1384,85 @@ A2 limits:
   Standard and Crowd profiles come with project content.
 - A serialized control clip (events and trajectory), `Ludus::AnimationContent`
   generations and a cook command remain cook-pipeline work. Masked and range
-  decode crossovers are measured with A3's masks.
+  decode crossovers still need measurements with representative masks.
+
+### A3 compiled pose plans
+
+Include `<ludus/animation/pose_plan.hpp>` and link `Ludus::Animation`.
+Each `PosePlan` owns one playback instance. Give `TryCompile` a prepared
+skeleton, an ordered array of A1 clips, and a `PoseProgram`. The in-memory
+cook copies the settings, resolves parent and player IDs, expands masks and
+samples any additive reference frames. Authoring views can then expire.
+Keep the clips available for playback. The runtime checks their fingerprints
+on each call. A failed cook leaves the previous plan usable. Inspect
+`PoseDiagnostic.Field` and `Id` to repair the named record before retrying.
+
+1. Declare players in clip order with unique nonzero instance IDs. Reusing a
+   player shares its clock, events and sampled local pose. Use separate slots
+   for independent activations of the same clip.
+2. List parents before children. Give each leaf a stack of uniquely named
+   layers. A normalized base group precedes ordered overrides and local
+   additives. An empty base group starts from rest. An empty mask selects
+   every joint. An explicit mask starts at zero and applies joint or subtree
+   weights in order, so a later joint can refine a subtree. Additives use rest
+   or a fixed time on a named player’s clip as the reference. A missing track
+   has zero additive weight, even if that reference differs from rest.
+   A track explicitly keyed at rest still contributes its delta.
+3. Set the initial leaf and declare transitions. At tick start the first
+   eligible ancestor wins, then the lowest numeric priority, then the lowest
+   transition ID. An edge needs its boolean input and the minimum elapsed
+   simulation time in its source state. Shared ancestors keep their elapsed
+   time. A tick takes at most one edge. The compiler rejects missing targets,
+   unreachable states and cycles composed of immediate edges without exit delays.
+4. Call `TryStage(clips, flags, deltaSeconds)`. Read `GetCandidateOrNull()`
+   for gameplay FK after success. Call `Commit()` once when the enclosing tick
+   succeeds, then read `GetTrace()` for the path, exits, entries, player
+   clocks, root request and events. To discard the step, stage again from
+   the published state. A failed stage invalidates the candidate and leaves
+   the published frame untouched.
+
+Each participating player advances once, even if several layers or both
+sides of a fade use it. Only destination players publish events, in slot
+order. The destination's named base player owns root motion, or zero selects
+motor control. A departing source advances silently until the fade boundary.
+Interrupting a fade uses the previously published pose as a frozen source.
+At the exact endpoint the destination has full weight.
+
+The scalar path reserves one dense pose per player and explicit reference
+frame, plus four for rest, the published frame, the candidate and the
+interruption snapshot. `GetCapacity()` reports that total, the payload bytes for dense poses and
+three event arrays, and the maximum simultaneous player count across leaves
+and crossfades. Set `MaxPoseBuffers` to reject a larger cook before allocation.
+`GetInstructions()` maps each operation to its state, layer and player slot.
+The limits are 64 states, 256 transitions, 128 layers, 32 players, 4,096
+joints and at most 4,096 mask entries per layer. The event budget defaults
+to 64 and tops out at 4,096. It bounds the combined destination crossings
+and each muted traversal separately. Overflow rejects the step. Retry with
+a smaller interval or recompile with a larger budget. This first executor
+uses one region, fixed layer weights and full reference samples. It does
+not yet sample compressed clips or run contact solvers.
+
+#### Walk-to-stop acceptance
+
+Run `ludus_animation_tests '[plan]'` and
+`ludus_animation_allocation_tests '[plan]'`. The two-joint fixture starts
+with its stance foot at the world origin. The actor moves 0.25 m in the
+first two 125 ms ticks. Both clips then share that reachable anchor.
+The hip lowers from 1 m to 0.5 m while the foot compensates in local space.
+
+| Exit time | Fade duration | First eligible tick | Full stop tick | Hip change per fade tick |
+| --- | --- | --- | --- | --- |
+| 250 ms | 500 ms | 3 | 6 | 0.125 m |
+| 500 ms | 250 ms | 5 | 6 | 0.25 m |
+
+An early held request waits one tick. A request one tick after eligibility
+starts on that tick and shifts the boundary by one tick. The fixture checks
+each pose against the linear ramp, root displacement, a single stop event,
+and foot drift within 0.00001 m on each axis through the boundary. Fixed-step
+replay repeats the same inputs and heights. With simultaneous jump and stop
+requests, the Grounded override exits Move then Grounded and enters only
+Airborne. With stop alone, Grounded stays active. The allocation test injects
+each preparation failure and checks 128 interrupted fades without allocation.
 
 ## Research venues and adoption policy
 

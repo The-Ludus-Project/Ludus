@@ -1467,6 +1467,10 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
         return status;
     }
     mNextLevel = nextLevel;
+    if (trace.PoseResult == animation::AnimationStatus::Success)
+    {
+        mPlayerRig.Publish(pose);
+    }
     mPlayerPose = pose;
     mPlayerWater = playerWater;
     publishCommandOutcomes();
