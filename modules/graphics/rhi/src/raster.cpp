@@ -1704,6 +1704,7 @@ CreateRasterShader(DeviceHandle device, const RasterShaderDescription& descripti
         return RasterStatus::InvalidDescription;
     }
     info.ShouldPrepareAsynchronously = description.ShouldPrepareAsynchronously;
+    info.ShouldUseMetalDefaultOptimization = description.ShouldUseMetalDefaultOptimization;
     info.Stage = description.Artifact.Stage;
     info.HasNativeRayStages = description.Artifact.HasNativeRayStages;
     if (info.HasNativeRayStages == true && (info.Stage != ShaderStage::Compute || backend::Kind() != Backend::Metal ||

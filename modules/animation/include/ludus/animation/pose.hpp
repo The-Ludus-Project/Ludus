@@ -64,6 +64,7 @@ private:
     TrySampleClip(const Clip& clip, foundation::float64 sampleTimeSeconds, LocalPose& inoutPose) noexcept;
     friend class CompressedClipDecoder;
     friend class PosePlan;
+    friend class ModifierPipeline;
     foundation::UniquePtr<detail::LocalPoseStorage> mStorage;
 };
 

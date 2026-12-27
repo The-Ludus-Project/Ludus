@@ -930,6 +930,18 @@ bool AreExternalInputsBindable(const GpuPreviewState& state, const GpuPreviewGra
                                                                    invocationOrNull->Buffers,
                                                                    invocationOrNull->RayPathCapture);
 }
+
+/// Create a merged ray kernel. These kernels keep path and traversal state live across noinline calls, which
+/// Metal's size optimization corrupted on an Apple M5, so they compile at Metal's default level.
+Status CreateRayKernel(rhi::DeviceHandle device,
+                       const rhi::RasterShaderDescription& description,
+                       rhi::RasterShaderHandle& outShader) noexcept
+{
+    rhi::RasterShaderDescription kernel = description;
+    kernel.ShouldUseMetalDefaultOptimization = true;
+    return rhi::CreateRasterShader(device, kernel, outShader);
+}
+
 /// Finish a reserved job's creation once its ray scene is ready (defined after PollGpuJob).
 Status
 AdvanceGpuPreviewCreation(rhi::DeviceHandle device, GpuPreviewState& inoutState, GpuPreviewRecord& inoutJob) noexcept;
@@ -1853,7 +1865,7 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
             mState->ClearReference();
             return Status::Unsupported;
         }
-        status = rhi::CreateRasterShader(mState->Device, *options.NativeRayStagesOrNull, target.NativeRayShader);
+        status = CreateRayKernel(mState->Device, *options.NativeRayStagesOrNull, target.NativeRayShader);
         target.HasNativeRayShader = Accepted(status);
         if (Accepted(status) == false)
         {
@@ -1873,7 +1885,7 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
             mState->ClearReference();
             return Status::InvalidDescription;
         }
-        status = rhi::CreateRasterShader(mState->Device, reader, target.RecordReadComputeShader);
+        status = CreateRayKernel(mState->Device, reader, target.RecordReadComputeShader);
         target.HasRecordReadComputeShader = Accepted(status);
         if (Accepted(status) == false)
         {
@@ -1913,7 +1925,7 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
                 mState->ClearReference();
                 return Status::InvalidDescription;
             }
-            status = rhi::CreateRasterShader(mState->Device, description, target.ProgramComputeShaders[program]);
+            status = CreateRayKernel(mState->Device, description, target.ProgramComputeShaders[program]);
             if (Accepted(status) == false)
             {
                 mState->ClearGpuPreview();
@@ -1924,7 +1936,7 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
             target.ProgramReaderMask |= isReader == true ? bit : 0;
         }
     }
-    status = rhi::CreateRasterShader(mState->Device, compute, target.ComputeShader);
+    status = CreateRayKernel(mState->Device, compute, target.ComputeShader);
     if (Accepted(status))
     {
         status = rhi::CreateRasterShader(mState->Device, vertex, target.VertexShader);

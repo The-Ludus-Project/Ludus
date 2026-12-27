@@ -36,6 +36,55 @@ void rgEntry(uint3 index : SV_DispatchThreadID)
     resultColors[element] += sqrt(sourceColors[element]) * settings.Gain + float4(settings.Frame, index.x, index.y, 1);
 }
 '''),
+    'reduce_groups': ([4, 2, 1], '''
+groupshared uint partial[8];
+groupshared Atomic<uint> active;
+groupshared uint maximum;
+RWStructuredBuffer<uint> totals;
+RWStructuredBuffer<uint> values;
+
+[numthreads(4, 2, 1)]
+void rgEntry(uint lane : SV_GroupIndex, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
+{
+    uint index = group.x * 8 + local.y * 4 + local.x;
+    uint value = index < 1003 ? index + 1 : 0;
+    partial[lane] = value;
+    values[index] = value;
+    if (lane == 0)
+    {
+        active.store(0);
+        maximum = 0;
+    }
+    AllMemoryBarrierWithGroupSync();
+    uint neighbor = values[index ^ 1];
+    if (value != 0)
+        active.add(1);
+    InterlockedMax(maximum, value);
+    DeviceMemoryBarrierWithGroupSync();
+    values[index] = neighbor + 2 * value;
+    for (uint stride = 4; stride > 0; stride >>= 1)
+    {
+        if (lane < stride)
+            partial[lane] += partial[lane + stride];
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (lane == 0)
+        totals[group.x] = partial[0] + maximum + active.load();
+}
+'''),
+    'divergent_group': ([4, 1, 1], '''
+RWStructuredBuffer<uint> resultWords;
+
+[numthreads(4, 1, 1)]
+void rgEntry(uint lane : SV_GroupIndex)
+{
+    resultWords[lane] = 1;
+    if (lane == 2)
+        return;
+    GroupMemoryBarrierWithGroupSync();
+    resultWords[lane] = 2;
+}
+'''),
     'count_atomics': ([8, 1, 1], '''
 RWByteAddressBuffer rawCounters;
 RWStructuredBuffer<uint> extrema;

@@ -593,6 +593,12 @@ struct RasterShaderDescription final
     /// Pending owns the handle; poll GetStatus. Browser keeps its existing backend policy.
     /// Direct3D 12 currently prepares synchronously even when this hint is true.
     bool ShouldPrepareAsynchronously = false;
+    /// Compile this Compute stage's Msl at Metal's default optimization level instead of for size.
+    /// Set it for a kernel that keeps live state across out-of-line (`noinline`) calls: compiled for size,
+    /// such kernels returned different corrupted values in every run on an Apple M5. The default level can
+    /// use more compiler memory, so measure a large kernel first. Ignored for raster stages, for a prebuilt
+    /// MetalLibrary and on other backends.
+    bool ShouldUseMetalDefaultOptimization = false;
 };
 /// One immutable binding snapshot entry; exactly the resource matching Kind is used.
 struct RasterBindingResource final
