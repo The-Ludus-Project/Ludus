@@ -348,6 +348,27 @@ QList<uint64> KeyTicks(const sequence::SequenceDocument& document, uint64 trackI
 }
 } // namespace
 
+/// Answer the next confirmation: click its action, or press Return on the default button, which must be Cancel.
+void AnswerConfirmation(QObject& inoutContext, const QString& expectedDetails, bool isAccepted)
+{
+    QTimer::singleShot(0, &inoutContext, [expectedDetails, isAccepted]() {
+        QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        REQUIRE(dialogOrNull != nullptr);
+        CHECK(dialogOrNull->defaultButton() == dialogOrNull->button(QMessageBox::Cancel));
+        INFO(dialogOrNull->informativeText().toStdString());
+        CHECK(dialogOrNull->informativeText().contains(expectedDetails) == true);
+        for (QAbstractButton* button : dialogOrNull->buttons())
+        {
+            if (isAccepted == true && dialogOrNull->buttonRole(button) == QMessageBox::AcceptRole)
+            {
+                button->click();
+                return;
+            }
+        }
+        QTest::keyClick(dialogOrNull, Qt::Key_Return);
+    });
+}
+
 TEST_CASE("Sequence times are written and read exactly in every timeline unit",
           "[editor][world][sequence-timeline][sequence-time]")
 {
@@ -584,6 +605,12 @@ TEST_CASE("The timeline outline navigates and edits exact keys from the keyboard
     QTest::keyClick(&time, Qt::Key_Return);
     QPushButton& replace = fixture.Find<QPushButton>("worldSequenceAlternativeRepair");
     CHECK(replace.text() == QStringLiteral("Replace That Key"));
+    // Replacing discards a key, so it names that key first and Cancel is the default.
+    AnswerConfirmation(fixture.Timeline, QStringLiteral("key at 0 s"), false);
+    replace.click();
+    CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{0, SECOND * 3 / 2});
+    CHECK(fixture.ProblemText().contains(QStringLiteral("already has a key at 0 s")) == true);
+    AnswerConfirmation(fixture.Timeline, QStringLiteral("key at 0 s"), true);
     replace.click();
     CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{0});
     fixture.CheckWorldUnchanged();
@@ -764,6 +791,14 @@ TEST_CASE("Dragging a key snaps, cancels on Escape and keeps its identity across
     fixture.Trigger("worldSequenceUndoKey");
     CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{0, SECOND});
 
+    // The press that starts a drag also restarts a stopped preview, which must not drop the drag.
+    fixture.Timeline.StopPreview();
+    drag(half);
+    QTest::mouseRelease(&canvas, Qt::LeftButton, {}, half);
+    CHECK(fixture.Timeline.IsPreviewing() == true);
+    CHECK(KeyTicks(fixture.Save(), track) == moved);
+    fixture.Trigger("worldSequenceUndoKey");
+
     // Dropping on another key keeps both and explains why.
     drag(start);
     QTest::mouseRelease(&canvas, Qt::LeftButton, {}, start);
@@ -904,21 +939,7 @@ TEST_CASE("A timebase conversion is exact, undoable or names what must move firs
     const uint64 track = TrackOf(fixture.Save(), sequencer::SequenceChannel::Translation).TrackId;
     QToolButton& timing = fixture.Find<QToolButton>("worldSequenceTimingMenu");
     const auto convert = [&](bool shouldAccept) {
-        QTimer::singleShot(0, &fixture.Timeline, [shouldAccept]() {
-            QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
-            REQUIRE(dialogOrNull != nullptr);
-            CHECK(dialogOrNull->defaultButton() == dialogOrNull->button(QMessageBox::Cancel));
-            CHECK(dialogOrNull->informativeText().contains(QStringLiteral("705600001 t to 705600000 t")) == true);
-            for (QAbstractButton* button : dialogOrNull->buttons())
-            {
-                if (shouldAccept == true && dialogOrNull->buttonRole(button) == QMessageBox::AcceptRole)
-                {
-                    button->click();
-                    return;
-                }
-            }
-            QTest::keyClick(dialogOrNull, Qt::Key_Return);
-        });
+        AnswerConfirmation(fixture.Timeline, QStringLiteral("705600001 t to 705600000 t"), shouldAccept);
         Q_EMIT timing.menu()->aboutToShow();
         for (QAction* action : timing.menu()->findChildren<QAction*>())
         {
@@ -1081,6 +1102,50 @@ TEST_CASE("Sequences of one World stay isolated and a missing target never drive
     CHECK(fixture.ProblemText().isEmpty() == false);
     // The preview keeps the last sample that worked instead of going blank or snapping back.
     CHECK(fixture.Sampled(third) == posed);
+
+    // Removing the tracks deletes authored keys, so it says which and Cancel is the default.
+    QPushButton& remove = fixture.Find<QPushButton>("worldSequenceAlternativeRepair");
+    AnswerConfirmation(fixture.Timeline, QStringLiteral("Position (1 key)"), false);
+    remove.click();
+    CHECK(fixture.Save("first.luseq.json").Tracks.GetSize() == 1);
+    CHECK(fixture.ProblemText().isEmpty() == false);
+    AnswerConfirmation(fixture.Timeline, QStringLiteral("Position (1 key)"), true);
+    remove.click();
+    CHECK(fixture.Save("first.luseq.json").Tracks.IsEmpty() == true);
+    CHECK(fixture.ProblemText().isEmpty() == true);
+    fixture.Trigger("worldSequenceUndoKey");
+    CHECK(fixture.Save("first.luseq.json").Tracks.GetSize() == 1);
+}
+
+TEST_CASE("Opening a sequence starts at its own range whatever timebase was open before",
+          "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    fixture.Open(fixture.Place(QStringLiteral("Cube"), {}));
+    fixture.Timeline.CreateSequence();
+    sequence::SequenceDocument document = fixture.Save();
+    const auto write = [&](const char* name, uint32 ticksPerSecond) {
+        // Both files keep one sequence identity, as a clip reopened after a discarded conversion does.
+        document.TicksPerSecond = ticksPerSecond;
+        document.PlaybackStartTick = ticksPerSecond;
+        document.PlaybackEndTick = uint64{4} * ticksPerSecond;
+        ludus::content::Bytes bytes;
+        sequence::SequenceContentError error;
+        REQUIRE(sequence::TryWriteSequenceSource(document, bytes, error) == sequence::SequenceContentStatus::Success);
+        QFile file(QDir(fixture.Root).filePath(QString::fromLatin1(name)));
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        REQUIRE(file.write(bytes.String().data(), static_cast<qint64>(bytes.String().size())) > 0);
+    };
+    constexpr uint32 SLOW_TICKS = 24;
+    constexpr uint32 FAST_TICKS = 48;
+    write("slow.luseq.json", SLOW_TICKS);
+    write("fast.luseq.json", FAST_TICKS);
+    fixture.OpenClip("slow.luseq.json");
+    CHECK(fixture.Timeline.GetPlayheadTick() == SLOW_TICKS);
+    fixture.OpenClip("fast.luseq.json");
+    CHECK(fixture.Timeline.GetPlayheadTick() == FAST_TICKS);
+    fixture.OpenClip("slow.luseq.json");
+    CHECK(fixture.Timeline.GetPlayheadTick() == SLOW_TICKS);
 }
 
 TEST_CASE("A position beyond the preview's precision is named and the last preview kept",

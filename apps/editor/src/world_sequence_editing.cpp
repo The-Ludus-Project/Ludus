@@ -735,6 +735,47 @@ void WorldSequenceTimeline::deleteSelection()
     }
 }
 
+bool WorldSequenceTimeline::confirmChange(const QString& title,
+                                          const QString& question,
+                                          const QString& details,
+                                          const QString& action)
+{
+    QMessageBox dialog(QMessageBox::Question, title, {}, QMessageBox::Cancel, this);
+    dialog.setTextFormat(Qt::PlainText);
+    dialog.setText(question);
+    dialog.setInformativeText(details);
+    const QPushButton* accept = dialog.addButton(action, QMessageBox::AcceptRole);
+    dialog.setDefaultButton(QMessageBox::Cancel);
+    dialog.exec();
+    return dialog.clickedButton() == accept;
+}
+
+WorldSequenceTimeline::Repair WorldSequenceTimeline::makeRemoveBindingRepair(uint64 bindingId)
+{
+    const auto remove = [this, bindingId]() {
+        applyEdit(tr("Remove Binding"),
+                  [bindingId](sequence::SequenceDocument& inoutDocument, sequence::SequenceContentError& outError) {
+                      return sequence::TryRemoveSequenceBinding(bindingId, inoutDocument, outError);
+                  });
+    };
+    const auto confirm = [this, bindingId]() {
+        QStringList tracks;
+        for (const sequence::SequenceTrackRecord& track : mSession.GetDocument().Tracks)
+        {
+            if (track.BindingId == bindingId)
+            {
+                const QString keys = track.KeyCount == 1 ? tr("1 key") : tr("%1 keys").arg(track.KeyCount);
+                tracks.append(tr("%1 (%2)").arg(GetSequenceTrackName(track), keys));
+            }
+        }
+        return confirmChange(tr("Remove Tracks"),
+                             tr("Remove %1 from this sequence?").arg(getBindingName(bindingId)),
+                             tr("These tracks and their keys are deleted:\n%1").arg(tracks.join('\n'_L1)),
+                             tr("Remove Tracks"));
+    };
+    return {tr("Remove Its Tracks"), remove, confirm};
+}
+
 void WorldSequenceTimeline::moveItem(const SequenceItem& item, uint64 destination)
 {
     const sequence::SequenceDocument& document = mSession.GetDocument();
@@ -782,26 +823,32 @@ void WorldSequenceTimeline::moveItem(const SequenceItem& item, uint64 destinatio
                 const uint64 following = StepSequenceFrame(free, document.TicksPerSecond, mUnit, true);
                 free = following > free ? following : free + 1;
             }
-            const Repair replace{tr("Replace That Key"), [this, item, destination, moved]() {
-                                     if (applyEdit(tr("Replace Key"),
-                                                   [&](sequence::SequenceDocument& inoutDocument,
-                                                       sequence::SequenceContentError& outError) {
-                                                       const Status status =
-                                                           sequence::TryRemoveSequenceKey({item.Id, destination},
-                                                                                          inoutDocument,
-                                                                                          outError);
-                                                       return status == Status::Success
-                                                                  ? sequence::TryMoveSequenceKey({item.Id, item.Tick},
-                                                                                                 destination,
-                                                                                                 inoutDocument,
-                                                                                                 outError)
-                                                                  : status;
-                                                   }) == true)
-                                     {
-                                         mRows->SetSelection(moved);
-                                         refreshKeyEditor();
-                                     }
-                                 }};
+            const Repair replace{
+                tr("Replace That Key"),
+                [this, item, destination, moved]() {
+                    if (applyEdit(
+                            tr("Replace Key"),
+                            [&](sequence::SequenceDocument& inoutDocument, sequence::SequenceContentError& outError) {
+                                const Status status =
+                                    sequence::TryRemoveSequenceKey({item.Id, destination}, inoutDocument, outError);
+                                return status == Status::Success ? sequence::TryMoveSequenceKey({item.Id, item.Tick},
+                                                                                                destination,
+                                                                                                inoutDocument,
+                                                                                                outError)
+                                                                 : status;
+                            }) == true)
+                    {
+                        mRows->SetSelection(moved);
+                        refreshKeyEditor();
+                    }
+                },
+                [this, item, destination]() {
+                    return confirmChange(tr("Replace Key"),
+                                         tr("Replace a key of %1?").arg(getTrackName(item.Id)),
+                                         tr("The key at %1 is deleted, and the key at %2 takes its place.")
+                                             .arg(formatTime(destination), formatTime(item.Tick)),
+                                         tr("Replace Key"));
+                }};
             const Repair shift{tr("Move to %1").arg(formatTime(free)), [this, item, free]() { moveItem(item, free); }};
             showProblem(tr("%1 already has a key at %2.").arg(getTrackName(item.Id), formatTime(destination)),
                         {shift, replace});
@@ -1246,18 +1293,14 @@ void WorldSequenceTimeline::convertTimebase(uint32 ticksPerSecond)
                               .arg(moves.last()));
         return;
     }
-    QMessageBox dialog(QMessageBox::Question, tr("Convert Timebase"), {}, QMessageBox::Cancel, this);
-    dialog.setTextFormat(Qt::PlainText);
-    dialog.setText(tr("Some times do not land on a whole tick at %1 ticks per second.").arg(ticksPerSecond));
     const QStringList listed = moves.first(math::Min(static_cast<qsizetype>(MAX_LISTED_CONFLICTS), moves.size()));
-    dialog.setInformativeText(
-        tr("Move each to the nearest time that does, then convert:\n%1%2")
-            .arg(listed.join('\n'_L1),
-                 moves.size() > listed.size() ? tr("\nand %1 more").arg(moves.size() - listed.size()) : QString()));
-    QPushButton* adjust = dialog.addButton(tr("Adjust and Convert"), QMessageBox::AcceptRole);
-    dialog.setDefaultButton(QMessageBox::Cancel);
-    dialog.exec();
-    if (dialog.clickedButton() == adjust)
+    if (confirmChange(
+            tr("Convert Timebase"),
+            tr("Some times do not land on a whole tick at %1 ticks per second.").arg(ticksPerSecond),
+            tr("Move each to the nearest time that does, then convert:\n%1%2")
+                .arg(listed.join('\n'_L1),
+                     moves.size() > listed.size() ? tr("\nand %1 more").arg(moves.size() - listed.size()) : QString()),
+            tr("Adjust and Convert")) == true)
     {
         applyEdit(tr("Convert Timebase"), convert);
     }

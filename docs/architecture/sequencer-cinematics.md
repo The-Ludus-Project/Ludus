@@ -692,10 +692,10 @@ reason and up to two repairs, and the last accepted preview stays on screen:
 
 | Problem | Repair offered |
 | --- | --- |
-| A key already has that time | Move to the next free frame, or replace that key |
+| A key already has that time | Move to the next free frame, or replace that key after a confirmation |
 | Two enabled tracks write one channel | Mute the named track |
 | A turn of more than 180° between two keys | Add the middle key that keeps its direction |
-| A target is missing | Rebind the row to the selected entity |
+| A target is missing | Rebind the row to the selected entity, or remove its tracks after a confirmation that lists them |
 | A time has no whole tick in a new timebase | Names the time to move first |
 | Positions too far from the origin | Names the track and the achievable resolution |
 

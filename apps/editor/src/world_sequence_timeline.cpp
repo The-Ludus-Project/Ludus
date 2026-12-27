@@ -183,6 +183,10 @@ WorldSequenceTimeline::WorldSequenceTimeline(QWidget* parent)
             {
                 // The repair replaces this list, so run a copy.
                 const Repair repair = mRepairs.at(index);
+                if (repair.Confirm != nullptr && repair.Confirm() == false)
+                {
+                    return;
+                }
                 clearProblem();
                 repair.Apply();
             }
@@ -772,6 +776,8 @@ bool WorldSequenceTimeline::OpenSequence(const QString& path, const EditorSequen
     StopPreview();
     mSequencePath = path;
     mPlayheadTick = source.Document.PlaybackStartTick;
+    // The playhead is already in the opened document's ticks, so nothing is left to convert.
+    mTicksPerSecond = 0;
     const bool isLoaded = shouldRebind == true ? mSession.LoadRepaired(source.Bytes, rebound, tr("Rebind"), error)
                                                : mSession.Load(source.Bytes, error);
     if (isLoaded == false)
@@ -1001,14 +1007,7 @@ void WorldSequenceTimeline::showPreparationProblem(const sequencer::SequenceDiag
                          rebindSelection();
                      }});
             }
-            repairs.append({tr("Remove Its Tracks"), [this, bindingId]() {
-                                applyEdit(
-                                    tr("Remove Binding"),
-                                    [bindingId](sequence::SequenceDocument& inoutDocument,
-                                                sequence::SequenceContentError& outError) {
-                                        return sequence::TryRemoveSequenceBinding(bindingId, inoutDocument, outError);
-                                    });
-                            }});
+            repairs.append(makeRemoveBindingRepair(bindingId));
             showProblem(tr("%1 is not in this World. Select the entity these tracks should drive, or restore it.%2")
                             .arg(getBindingName(bindingId), kept),
                         repairs);

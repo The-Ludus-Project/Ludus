@@ -97,6 +97,8 @@ private:
     {
         QString Name;
         std::function<void()> Apply;
+        /// Asked before Apply when the repair discards authored data; false keeps the problem and its repairs.
+        std::function<bool()> Confirm = {};
     };
     enum class ViewMode : foundation::uint8
     {
@@ -208,6 +210,11 @@ private:
     void askTimebase();
     void setUnit(const SequenceTimeUnit& unit);
 
+    /// Ask before discarding or changing authored data. Cancel is the default.
+    [[nodiscard]] bool
+    confirmChange(const QString& title, const QString& question, const QString& details, const QString& action);
+    /// Offer to delete a missing target's binding together with its tracks and keys.
+    [[nodiscard]] Repair makeRemoveBindingRepair(foundation::uint64 bindingId);
     void showStatus(const QString& message);
     void showProblem(const QString& message, const QList<Repair>& repairs = {});
     void clearProblem();

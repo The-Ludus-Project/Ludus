@@ -607,15 +607,17 @@ void SequenceTimelineView::pressCanvas(const QMouseEvent& event)
     const Mark* markOrNull = findMark(event.pos());
     if (markOrNull != nullptr && event.pos().y() > mOutline->header()->height())
     {
+        // Selecting may restart the preview, which rebuilds the marks and cancels any drag, so the drag starts after.
+        const SequenceItem item = markOrNull->Item;
+        SetSelection(item);
+        Q_EMIT SelectionChanged();
         mDrag =
         {
-            .Item = markOrNull->Item,
+            .Item = item,
             .PressPosition = event.pos(),
-            .Tick = markOrNull->Item.Tick,
+            .Tick = item.Tick,
             .IsActive = true,
         };
-        SetSelection(markOrNull->Item);
-        Q_EMIT SelectionChanged();
         return;
     }
     Q_EMIT SeekRequested(SnapSequenceFrame(getTick(event.position().x()), mTicksPerSecond, mUnit));
