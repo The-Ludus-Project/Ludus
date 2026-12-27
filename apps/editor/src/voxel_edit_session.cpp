@@ -1,6 +1,7 @@
 #include "internal/voxel_edit_session.h"
 
 #include "internal/editor_file_write.h"
+#include "internal/render_scene.h"
 #include "internal/render_scene_limits.h"
 
 #include <ludus/content/voxel/magica_voxel.h>

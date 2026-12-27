@@ -1,6 +1,6 @@
 #pragma once
 
-#include "internal/render_scene.h"
+#include "internal/preview_geometry.h"
 #include "internal/world_terrain_materials.h"
 #include "internal/world_terrain_stroke.h"
 

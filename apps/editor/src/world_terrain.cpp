@@ -7,7 +7,7 @@
 #include "internal/world_terrain_routes.h"
 #include "internal/world_terrain_sampled_heights.h"
 
-#include "internal/render_scene.h"
+#include "internal/preview_geometry.h"
 #include "internal/world_document.h"
 #include "internal/world_terrain_stroke.h"
 #include "internal/world_terrain_surface.h"

@@ -45,20 +45,26 @@ option(LUDUS_EDITOR_PRECOMPILED_HEADERS
 
 # Stable, heavy headers that most editor translation units include. Measured with
 # ClangBuildAnalyzer: QJsonArray, QJsonObject, <memory>, <string> and <chrono>
-# dominate editor parse time. Keep this list to Qt Core and the standard library
+# dominate editor parse time. Clang traces also show QWidget repeatedly parsing
+# the Qt Core geometry headers through QImage, QIcon and QAction. Include QRect
+# here for that chain. Keep this list to Qt Core and the standard library
 # so every editor target (widgets, tests and the core library) can use it.
 set(LUDUS_EDITOR_PRECOMPILED_HEADER_NAMES
     memory
     string
     chrono
+    QAbstractItemModel
     QByteArray
     QDir
+    QEvent
     QFile
     QFileInfo
     QJsonArray
     QJsonDocument
     QJsonObject
     QObject
+    QPointer
+    QRect
     QString
     QStringList
     QTimer
@@ -75,12 +81,9 @@ function(ludus_editor_apply_precompiled_headers)
     if(NOT LUDUS_EDITOR_PRECOMPILED_HEADERS)
         return()
     endif()
-    set(headers)
-    foreach(name IN LISTS LUDUS_EDITOR_PRECOMPILED_HEADER_NAMES)
-        # $<ANGLE-R> spells the closing angle bracket inside the generator
-        # expression that limits the header to C++ (not Objective-C++) sources.
-        list(APPEND headers "$<$<COMPILE_LANGUAGE:CXX>:<${name}$<ANGLE-R>>")
-    endforeach()
+    # Only these native targets repeatedly parse QFuture and the <future>
+    # dependency of QThread. Avoid paying for them in every private PCH.
+    set(async_targets ludus_editor_application ludus_editor_code ludus_editor_render_graph_authoring)
     set(targets ${ARGN})
     list(REMOVE_DUPLICATES targets)
     foreach(target IN LISTS targets)
@@ -95,6 +98,15 @@ function(ludus_editor_apply_precompiled_headers)
         if(source_count LESS 2)
             continue()
         endif()
+        set(names ${LUDUS_EDITOR_PRECOMPILED_HEADER_NAMES})
+        if(NOT EMSCRIPTEN AND target IN_LIST async_targets)
+            list(APPEND names QFuture QThread)
+        endif()
+        set(headers)
+        foreach(name IN LISTS names)
+            # $<ANGLE-R> closes the include inside the C++-only generator expression.
+            list(APPEND headers "$<$<COMPILE_LANGUAGE:CXX>:<${name}$<ANGLE-R>>")
+        endforeach()
         target_precompile_headers(${target} PRIVATE ${headers})
         ludus_precompiled_header_ccache(${target})
     endforeach()
