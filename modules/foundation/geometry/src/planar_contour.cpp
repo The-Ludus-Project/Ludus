@@ -510,16 +510,14 @@ private:
 
     [[nodiscard]] Status addLoop(usize start) noexcept
     {
-        const usize loop = Result.Loops.GetSize();
         const usize first = Result.Segments.GetSize();
         PlanarLoop record{ .FirstSegment = first };
         usize span = start;
         do
         {
-            const usize previous = getPrevious(span);
-            if (isContinuation(previous, span) == false)
+            if (isContinuation(getPrevious(span), span) == false)
             {
-                addSegment(loop, previous, span, record);
+                addSegment(span, record);
             }
             Data.Spans[span].IsVisited = true;
             span = getNext(span);
@@ -550,16 +548,19 @@ private:
         return Status::Success;
     }
 
-    void addSegment(usize loop, usize previous, usize current, PlanarLoop& inoutLoop) noexcept
+    // Starts the next segment of the loop under construction at the beginning of this span.
+    void addSegment(usize current, PlanarLoop& inoutLoop) noexcept
     {
         const Span& span = Data.Spans[current];
+        const usize loop = Result.Loops.GetSize();
         const usize index = Result.Segments.GetSize();
         Vector2d tangent = internal::GetSideDirection(Data.Shapes[span.Side / SIDE_COUNT], span.Side % SIDE_COUNT);
         if (span.IsReversed == true)
         {
             tangent = internal::RotateQuarter(tangent, 2);
         }
-        const bool isCorner = internal::AreSidesParallel(Data.Shapes, Data.Spans[previous].Side, span.Side) == false;
+        const bool isCorner =
+            internal::AreSidesParallel(Data.Shapes, Data.Spans[getPrevious(current)].Side, span.Side) == false;
         Result.Vertices.Add(
         {
             .Position = GetPosition(Data.Points[span.BeginPoint]),

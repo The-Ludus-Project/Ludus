@@ -501,9 +501,10 @@ TEST_CASE("Random lattice constructions match an independent cell and edge contr
             const Vector2d end = contours.Vertices[segment.EndVertex].Position;
             const float64 sideLength = Dot(end - begin, segment.Tangent);
             length += sideLength;
-            for (float64 step = 0.5; step < sideLength; step += 1)
+            const usize unitCount = static_cast<usize>(sideLength); // Lattice sides have integral lengths.
+            for (usize i = 0; i < unitCount; ++i)
             {
-                const Vector2d middle = begin + segment.Tangent * step;
+                const Vector2d middle = begin + segment.Tangent * (static_cast<float64>(i) + 0.5);
                 REQUIRE(IsPlanarOccupied(contours, middle) == true);
                 CheckMembership(nodes, root, contours, middle + segment.OccupiedDirection * 0.5);
                 REQUIRE(EvaluateAt(root, nodes, middle + segment.OccupiedDirection * 0.5) == true);

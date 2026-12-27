@@ -13,7 +13,8 @@ using math::Vector2d;
 
 // Quantum of an oblique rotation, shared by every side built from one authored angle.
 constexpr float64 TICKS_PER_RADIAN = 0x1p40;
-constexpr int64 EIGHTH_TURN_TICKS = static_cast<int64>(math::kHalfPi * 0.5 * TICKS_PER_RADIAN + 0.5);
+// An eighth of a turn, rounded to nearest by halving a quarter turn in integers.
+constexpr int64 EIGHTH_TURN_TICKS = (static_cast<int64>(math::kHalfPi * TICKS_PER_RADIAN) + 1) / 2;
 // Displacement of a rotated term per unit of its magnitude, in radians. Rounding to the quantum turns a side by at
 // most 2^-41. The reduction by quarter turns, the direction and the corner sums add less than 2^-43 together.
 constexpr float64 ROTATION_ERROR_SCALE = 0x1p-40;
