@@ -249,6 +249,9 @@ public:
     /// @param operations Bit i runs the Completion operation at plan position i. A host leaves out an
     /// operation whose result is not due. Its outputs keep their last state and version.
     [[nodiscard]] Progress Finish(uint64 view, uint64 render, uint64 operations = ALL_OPERATIONS) noexcept;
+    /// Let the view's last admitted render finish once more, for a further sample of one accumulation.
+    /// Runs nothing. Another render is Stale.
+    [[nodiscard]] Progress Reopen(uint64 view, uint64 render) noexcept;
     /// Explicitly evaluate an Activated, InputsChanged or RunOnce operation now, even when current.
     /// A running operation answers Pending, so duplicate requests start nothing.
     [[nodiscard]] Progress Run(uint32 operation) noexcept;

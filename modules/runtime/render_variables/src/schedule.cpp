@@ -610,6 +610,27 @@ Progress Schedule::Finish(uint64 view, uint64 render, uint64 operations) noexcep
     return Progress::Stale;
 }
 
+Progress Schedule::Reopen(uint64 view, uint64 render) noexcept
+{
+    if (mIsBusy == true)
+    {
+        return Progress::Busy;
+    }
+    if (mEvaluatorOrNull == nullptr)
+    {
+        return Progress::Inactive;
+    }
+    for (ViewState& slot : mViews)
+    {
+        if (view != 0 && slot.View == view && slot.Render == render)
+        {
+            slot.Finished = 0;
+            return Progress::Ready;
+        }
+    }
+    return Progress::Stale;
+}
+
 Progress Schedule::Run(uint32 operation) noexcept
 {
     if (mIsBusy == true)

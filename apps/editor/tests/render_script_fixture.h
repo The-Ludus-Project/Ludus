@@ -74,8 +74,8 @@ inline ToolingPaths GetRealTooling()
 }
 
 #if defined(Q_OS_UNIX)
-/// Replaces the Luau compiler and worker. A callback is a list of lines: `api.WriteFloat32(port, number)`,
-/// `api.WriteUInt32(port, number)`, `api.Report(event.Results[n])`, `error(...)` to fault, and `broken` to not compile.
+/// Replaces the Luau compiler and worker. It runs the small subset that the catalog of ready-made events generates, one
+/// statement per line, by translating it to Python. `error(...)` faults, and a line with `broken` does not compile.
 class StandInProvider final
 {
 public:
@@ -104,30 +104,55 @@ public:
                                            "    return source.encode()\n"
                                            "session._provider = lambda: ") +
                          provider + QByteArrayLiteral("\nrunpy.run_module('ludus_tools', run_name='__main__')\n"));
-        WriteFixture(mFolder.filePath(QStringLiteral("worker.py")),
-                     QByteArrayLiteral(
-                         "import base64, json, re, sys\n"
-                         "hosts = {}\n"
-                         "def run(text, results):\n"
-                         "    commands = []\n"
-                         "    for line in text.split('\\n'):\n"
-                         "        if line.strip().startswith('error('): return 'Fault', []\n"
-                         "        if m := re.match(r'\\s*api\\.Write\\w+\\((\\d+), ([\\d.]+)\\)', line):\n"
-                         "            commands.append({'port': int(m[1]), 'value': float(m[2])})\n"
-                         "        if m := re.match(r'\\s*api\\.Report\\(event\\.Results\\[(\\d+)\\]\\)', line):\n"
-                         "            commands.append({'port': 0, 'value': results[int(m[1]) - 1]})\n"
-                         "    return 'Committed', commands\n"
-                         "for line in sys.stdin:\n"
-                         "    request = json.loads(line)\n"
-                         "    status, commands, name = 'Committed', [], request['host']\n"
-                         "    if request['type'] == 'apply':\n"
-                         "        hosts[name] = base64.b64decode(request['bytecode']).decode()\n"
-                         "        if request['trigger'] == 'Activated': status, commands = run(hosts[name], [])\n"
-                         "    elif name not in hosts: status = 'Stale'\n"
-                         "    elif request['type'] == 'retire': del hosts[name]\n"
-                         "    else: status, commands = run(hosts[name], request['events'][-1].get('results', []))\n"
-                         "    print(json.dumps({'id': request['id'], 'status': status, 'commands': commands,\n"
-                         "                      'bytes': 1000}), flush=True)\n"));
+        WriteFixture(
+            mFolder.filePath(QStringLiteral("worker.py")),
+            QByteArrayLiteral(
+                "import base64, json, re, sys\n"
+                "hosts = {}\n"
+                "class List(list):\n"
+                "    def __getitem__(self, index): return list.__getitem__(self, int(index) - 1)\n"
+                "class Math:\n"
+                "    min, max, abs = staticmethod(min), staticmethod(max), staticmethod(abs)\n"
+                "class Event: pass\n"
+                "class Api:\n"
+                "    def __init__(self): self.commands = []\n"
+                "    def WriteFloat32(self, port, value): self.commands.append({'port': port, 'value': value})\n"
+                "    def WriteUInt32(self, port, value): self.commands.append({'port': port, 'value': int(value)})\n"
+                "    def Report(self, value): self.commands.append({'port': 0, 'value': value})\n"
+                "def error(message): raise ValueError(message)\n"
+                "def translate(text):\n"
+                "    lines, depth = [], 0\n"
+                "    for line in text.split('\\n'):\n"
+                "        line = line.split('--')[0].strip()\n"
+                "        if line == 'end':\n"
+                "            depth -= 1\n"
+                "            continue\n"
+                "        line = line.removeprefix('local ').replace('~=', '!=').replace('or {}', 'or List()')\n"
+                "        line = re.sub(r'#(\\w+)', r'len(\\1)', line)\n"
+                "        line = re.sub(r'^for (\\w+), (\\w+) in (\\w+) do$', r'for \\1, \\2 in enumerate(\\3, 1):', "
+                "line)\n"
+                "        line = re.sub(r'^if (.*) then$', r'if \\1:', line)\n"
+                "        lines.append('    ' * depth + line)\n"
+                "        depth += line.endswith(':')\n"
+                "    return '\\n'.join(lines)\n"
+                "def run(text, message):\n"
+                "    event, api = Event(), Api()\n"
+                "    event.Inputs = List(message.get('inputs', []))\n"
+                "    event.Results = List(message['results']) if 'results' in message else None\n"
+                "    try: exec(translate(text), {'event': event, 'api': api, 'math': Math, 'error': error})\n"
+                "    except Exception: return 'Fault', []\n"
+                "    return 'Committed', api.commands\n"
+                "for line in sys.stdin:\n"
+                "    request = json.loads(line)\n"
+                "    status, commands, name = 'Committed', [], request['host']\n"
+                "    if request['type'] == 'apply':\n"
+                "        hosts[name] = base64.b64decode(request['bytecode']).decode()\n"
+                "        if request['trigger'] == 'Activated': status, commands = run(hosts[name], request)\n"
+                "    elif name not in hosts: status = 'Stale'\n"
+                "    elif request['type'] == 'retire': del hosts[name]\n"
+                "    else: status, commands = run(hosts[name], request['events'][-1])\n"
+                "    print(json.dumps({'id': request['id'], 'status': status, 'commands': commands,\n"
+                "                      'bytes': 1000}), flush=True)\n"));
         const QString worker = mFolder.filePath(QStringLiteral("worker"));
         WriteFixture(worker,
                      QByteArrayLiteral("#!/bin/sh\nexec '") + QByteArray(LUDUS_TEST_PYTHON) + QByteArrayLiteral("' '") +

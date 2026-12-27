@@ -65,7 +65,9 @@ struct RenderScriptAttachment final
     QVector<GraphBindingScope> Targets;
     /// Requested endpoints in declaration order; a callback names them by one-based position.
     QJsonArray Ports;
-    /// Variable operations (RV1/RV2) are shown but edited in the sidecar; the Variables view owns them.
+    /// Trigger of an event without endpoints, which otherwise set it. Edited through render_graph_variables.h.
+    QString Cadence;
+    /// Reads or writes render variables; the Variables view lists it as an event.
     bool HasVariableBindings = false;
     /// Runs in the Editor and development builds only. A shipping cook removes it with the exports only it reads (RS6).
     bool IsDevelopment = false;
@@ -86,6 +88,16 @@ struct RenderScriptIdentity final
     QString Trigger;
 };
 
+/// Decode the sidecar. An absent file is an empty version 1 document. False with an explanation for bytes this Editor
+/// cannot edit, which stay untouched.
+[[nodiscard]] bool
+ReadRenderScriptDocument(const RenderGraphScriptFiles& files, QJsonObject& outDocument, QString& outError);
+/// Encode document as the project tools do. False when it exceeds the sidecar limit; outFiles is then unchanged.
+[[nodiscard]] bool
+WriteRenderScriptDocument(RenderGraphScriptFiles& outFiles, const QJsonObject& document, QString& outError);
+/// Encode attachment over its stored row, which keeps members this Editor edits elsewhere.
+[[nodiscard]] QJsonObject WriteRenderScriptAttachment(const RenderScriptAttachment& attachment,
+                                                      const QJsonObject& original);
 /// Read every attachment. An absent sidecar has none. False with an explanation for a shape this model cannot show;
 /// the bytes stay untouched and the project tools remain the authority.
 [[nodiscard]] bool

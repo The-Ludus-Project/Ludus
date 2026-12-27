@@ -15,6 +15,7 @@ import subprocess
 from . import render_graph, render_graph_bindings as bindings, render_graph_build
 from . import render_graph_endpoints as endpoints
 from . import render_graph_scripts as scripts
+from . import render_logic_preview as logic
 from . import render_variables as variables
 from .errors import ToolingError
 
@@ -116,15 +117,26 @@ def _attachment(item, index, claimed, version):
     endpoints.identifier(item["id"], scripts.FILE_NAME, field + ".id", render_graph, claimed=claimed)
     if item.get("purpose", scripts.PURPOSES[0]) not in scripts.PURPOSES:
         scripts._reject(field + ".purpose", "unknown purpose", "Choose Required or Development.")
-    if item["ports"] or "bindings" not in item:
+    if not item["ports"] and "cadence" in item and not item.get("bindings"):
+        scripts._reject(field + ".bindings", "the event uses no variable", "Connect a variable to it, or remove the event.")
+    if item["ports"] or not item.get("bindings"):
         endpoints.validate_ports(item["ports"], scripts.FILE_NAME, field + ".ports", render_graph)
+    if item["ports"] and ("cadence" in item or "watch" in item):
+        scripts._reject(field + ".cadence", "the endpoints already set the trigger", "Remove cadence and watch.")
+    if not item["ports"]:
+        cadences = endpoints.WRITE_PHASES + endpoints.READ_PHASES + variables.HOST_PHASES
+        if item.get("cadence") not in cadences:
+            scripts._reject(field + ".cadence", "no trigger", f"Choose one of {cadences}.")
+        variables.watch(item, field + ".watch")
     return field
 
 
 def _source(project, item, drafts, field):
     if item["source"] in drafts:
         return drafts[item["source"]]
-    path = bindings._reference(project, item["source"], field + ".source", kind="script", suffix=".luau")
+    is_native = scripts.is_native(item)
+    path = bindings._reference(project, item["source"], field + ".source", kind="script",
+                               suffix=".cpp" if is_native else ".luau")
     with path.open("rb") as stream:
         data = stream.read(MAX_SOURCE_BYTES + 1)
     if len(data) > MAX_SOURCE_BYTES:
@@ -163,10 +175,10 @@ def _compile(row, text, provider):
 
 
 def _evaluate(item, field, grants, writers, total):
-    if not item["ports"]:
-        scripts._reject(field + ".bindings", "variable operations do not run in the live preview",
-                        "Check them with compile-variables, or bind a graph endpoint.")
-    cadence = item["ports"][0]["cadence"]
+    if scripts.is_native(item) and item["ports"]:
+        scripts._reject(field + ".source", "graph ports need a .luau script",
+                        "Bind variables only, or attach a .luau file.")
+    cadence = item["ports"][0]["cadence"] if item["ports"] else item["cadence"]
     size = 0
     for number, port in enumerate(item["ports"]):
         key = f"{field}.ports[{number}]"
@@ -188,7 +200,8 @@ def describe(project, package, data, *, root=None, configuration=None):
 
     Returns bindable endpoints, declared endpoints with their problems, and one row per
     attachment of the request. Rows of the selected target and configuration carry bytecode
-    when `compile` is set and the provider is installed.
+    when `compile` is set and the provider is installed. `logic` holds the session tables of the
+    active attachments that bind variables, or the one problem that keeps them from being accepted.
     """
     if len(data) > MAX_REQUEST_BYTES:
         endpoints.reject(NAME, "document", "request exceeds 4 MiB", "Reduce the number or size of new sources.")
@@ -208,7 +221,9 @@ def describe(project, package, data, *, root=None, configuration=None):
     grants, problems = _grants(compiler, declaration, f"{plan['source']}#{selected}")
     provider, setup = _provider() if request["compile"] else (None, {"available": False})
     target = next(iter(request["target"].items())) if request["target"] else None
+    failed = {row["port"]: row["message"] for row in problems}
     claimed, writers, rows, total = set(), {}, [], 0
+    operations = []
     for index, item in endpoints.rows(document["attachments"], scripts.MAX_ATTACHMENTS, scripts.FILE_NAME,
                                       "attachments", minimum=0):
         row = {"index": index, "id": item.get("id", "") if type(item) is dict else "", "active": False}
@@ -221,16 +236,30 @@ def describe(project, package, data, *, root=None, configuration=None):
                 continue
             row["active"] = item["targets"] == scripts.ALL_ELIGIBLE or (
                 target is not None and {target[0]: target[1]} in item["targets"])
+            if row["active"] and item.get("bindings"):
+                operations.append((field, item, row))
             size = _evaluate(item, field, grants, writers if row["active"] else {}, total if row["active"] else 0)
             total += size if row["active"] else 0
-            row.update(bytes=size, cadence=item["ports"][0]["cadence"])
+            row.update(bytes=size, cadence=item["ports"][0]["cadence"] if item["ports"] else item["cadence"])
             text = _source(project, item, drafts, field)
         except ToolingError as error:
             location = (error.location or {}).get("field", "")
             row["problem"] = _problem(error, action="ChooseSource" if location.endswith(".source") else "Rebind")
+            stale = next((port["id"] for port in item["ports"] if port["id"] in failed), None) if "source" in row else None
+            if stale is not None and not location.endswith(".source"):
+                # The endpoint's own failure names what changed; the attachment only sees a missing grant.
+                row["problem"]["message"] = f"{stale}: {failed[stale]}"
             continue
-        if provider is not None:
+        if provider is not None and not scripts.is_native(item):
             _compile(row, text, provider)
+    candidates = _candidates(compiler, has_accumulation)
+    inputs = {(row["producer"], row["port"]): row for row in candidates if row["kind"] == "Input"}
+    choice = {"graph": request["graph"], "root": request["root"], "configuration": selected,
+              "target": dict([target]) if target else {}}
+    described = logic.describe(project, document, operations, choice, grants=grants,
+                               semantic_digest=plan["semantic_digest"],
+                               authored={key: row["authored"] for key, row in inputs.items()},
+                               passes={key: row["pass"] for key, row in inputs.items()})
     return {"version": VERSION, "configuration": selected, "semantic_digest": plan["semantic_digest"],
-            "candidates": _candidates(compiler, has_accumulation), "endpoint_problems": problems,
-            "attachments": rows, "provider": setup}
+            "candidates": candidates, "endpoint_problems": problems, "attachments": rows, "provider": setup,
+            "logic": described}

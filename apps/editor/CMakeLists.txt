@@ -789,6 +789,10 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/render_graph_node_transfer.cpp src/render_graph_configuration_interface.cpp
     src/internal/render_graph_script_files.h src/internal/render_graph_script_storage.h src/render_graph_script_storage.cpp
     src/internal/render_graph_scripts.h src/render_graph_scripts.cpp
+    src/internal/render_graph_variables.h src/render_graph_variables.cpp
+    src/internal/render_logic_catalog.h src/render_logic_catalog.cpp
+    src/internal/render_logic_sources.h src/render_logic_sources.cpp
+    src/internal/render_logic_tables.h src/render_logic_tables.cpp
     src/internal/render_graph_light_transport.h src/render_graph_light_transport.cpp
     src/internal/render_graph_scene_domains.h src/render_graph_scene_domains.cpp
     src/internal/render_graph_shader_creation.h src/render_graph_shader_cleanup.cpp src/render_graph_shader_creation.cpp
@@ -815,6 +819,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/internal/render_graph_shader_edits.h src/render_graph_shader_edits.cpp)
 target_link_libraries(ludus_editor_render_graph_model PUBLIC Qt6::Core Qt6::Widgets
     Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationStrings Ludus::RenderGraphFormat
+    Ludus::RenderCallbacks
     # LUSL shader contexts read Buffer records with the LUSL front end.
     PRIVATE ludus_editor_file_write Ludus::ShaderLanguage)
 
@@ -886,15 +891,19 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/renderer_workspace_shader_navigation.cpp
     src/internal/render_graph_json_references.h src/render_graph_json_references.cpp
     src/renderer_workspace_availability.cpp
-    src/renderer_workspace_scripts.cpp
+    src/renderer_workspace_scripts.cpp src/renderer_workspace_logic.cpp
     src/internal/render_graph_luminaire_coverage.h src/render_graph_luminaire_coverage.cpp
     src/internal/world_lighting_coverage.h src/world_lighting_coverage.cpp
     src/renderer_workspace_resolution.cpp
     src/internal/graph_bindings.h src/graph_bindings.cpp
     src/internal/graph_bindings_document.h src/graph_bindings_document.cpp
+    src/internal/render_logic_session.h src/render_logic_session.cpp
     src/internal/render_script_session.h src/render_script_session.cpp
     src/internal/render_script_actions.h src/render_script_actions.cpp
     src/internal/render_script_controller.h src/render_script_controller.cpp
+    src/internal/render_logic_actions.h src/render_logic_actions.cpp
+    src/internal/render_logic_dialogs.h src/render_logic_dialogs.cpp
+    src/internal/render_logic_panel.h src/render_logic_panel.cpp
     src/internal/render_script_operations.h src/render_script_operations.cpp
     src/internal/render_script_panel.h src/render_script_panel.cpp
     src/internal/render_script_sources.h src/render_script_sources.cpp
@@ -928,7 +937,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
 target_link_libraries(ludus_editor_render_graph_authoring
     PUBLIC
         ludus_editor_render_graph_canvas ludus_editor_presentation ludus_editor_core ludus_editor_code
-        Ludus::FoundationProfiling
+        Ludus::FoundationProfiling Ludus::RenderCallbacks
     PRIVATE
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayCamera>"
         "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>")
@@ -1149,7 +1158,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_entity_search.h
     src/world_entity_search.cpp
     src/world_workspace.cpp
-    src/world_workspace_switch.cpp
+    src/world_workspace_switch.cpp src/world_workspace_variables.cpp
     src/internal/world_json_references.h
     src/world_json_references.cpp
     src/internal/luau_script_references.h
@@ -1994,6 +2003,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/material_inspection_tests.cpp
         tests/material_isolated_preview_tests.cpp
         tests/inspector_fields_tests.cpp
+        tests/world_render_variables_tests.cpp
         tests/level_workspace_tests.cpp
         tests/render_authoring_tests.cpp
         tests/world_lighting_switch_tests.cpp
@@ -2239,7 +2249,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             tests/render_graph_preview_tests.cpp tests/restir_benchmark_tests.cpp
             tests/raster_mesh_light_benchmark_tests.cpp tests/render_graph_capture_profile_tests.cpp
             tests/large_world_sky_tests.cpp
-            tests/render_graph_library_capture_tests.cpp tests/render_script_journey_tests.cpp)
+            tests/render_graph_library_capture_tests.cpp tests/render_script_journey_tests.cpp
+            tests/render_logic_journey_tests.cpp)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_RENDER_GRAPH_FIXTURE=\"${editor_renderer_static_RUNTIME_PACKAGE}\"")
         if(TARGET ludus_light_transformer_preview_fixture)
@@ -2931,7 +2942,9 @@ if(TARGET ludus_render_graph_configuration_tests)
         tests/render_graph_options_tests.cpp tests/render_graph_recovery_tests.cpp
         tests/render_graph_script_document_tests.cpp tests/render_script_session_tests.cpp
         tests/render_script_worker_tests.cpp tests/render_script_controller_tests.cpp
-        tests/render_script_workspace_tests.cpp tests/render_script_fixture.h)
+        tests/render_script_workspace_tests.cpp tests/render_script_fixture.h
+        tests/render_logic_document_tests.cpp tests/render_logic_controller_tests.cpp
+        tests/render_logic_workspace_tests.cpp)
     if(TARGET ludus_render_script_worker)
         add_dependencies(ludus_render_graph_configuration_tests ludus_render_script_worker)
     endif()

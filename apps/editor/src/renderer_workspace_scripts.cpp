@@ -4,6 +4,8 @@
 #include "internal/code_editor.h"
 #include "internal/graph_bindings_document.h"
 #include "internal/render_graph_history.h"
+#include "internal/render_logic_actions.h"
+#include "internal/render_logic_panel.h"
 #include "internal/render_script_actions.h"
 #include "internal/render_script_controller.h"
 #include "internal/render_script_panel.h"
@@ -38,13 +40,7 @@ void RendererWorkspace::setupScripts()
     connect(mScriptActionsOrNull, &RenderScriptActions::Edited, this, [this]() {
         documentEdited(RenderGraphDocumentStatus::Ok);
     });
-    connect(mScriptActionsOrNull, &RenderScriptActions::Failed, this, [this](const QString& message) {
-        // The failure shows on whichever surface the author used: canvas, Details or Scripts.
-        mStatus->setText(message);
-        mCanvas->ShowNavigationProblem(message);
-        mScriptPanelOrNull->ShowProblem(message);
-        Q_EMIT NodeOperationFailed(message);
-    });
+    connect(mScriptActionsOrNull, &RenderScriptActions::Failed, this, &RendererWorkspace::showScriptProblem);
     connect(mScriptActionsOrNull,
             &RenderScriptActions::CodeRequested,
             this,
@@ -54,6 +50,16 @@ void RendererWorkspace::setupScripts()
     });
     connect(mConfiguration, &QComboBox::currentTextChanged, this, &RendererWorkspace::refreshScriptContext);
     connect(this, &RendererWorkspace::DocumentChanged, this, &RendererWorkspace::refreshScriptContext);
+}
+
+void RendererWorkspace::showScriptProblem(const QString& message)
+{
+    // The failure shows on whichever surface the author used: canvas, Details, Scripts or Variables.
+    mStatus->setText(message);
+    mCanvas->ShowNavigationProblem(message);
+    mScriptPanelOrNull->ShowProblem(message);
+    mLogicPanelOrNull->ShowProblem(message);
+    Q_EMIT NodeOperationFailed(message);
 }
 
 void RendererWorkspace::EnterScriptTarget(const GraphBindingScope& target)
@@ -83,11 +89,16 @@ void RendererWorkspace::refreshScriptContext()
         context.IsDrawing = isDrawingShownGraph();
     }
     mScriptsOrNull->SetContext(context);
+    refreshLogicSources();
     if (mHasUncheckedScripts == true || mScriptRevision != mDocument.GetRevision())
     {
         mHasUncheckedScripts = false;
         mScriptRevision = mDocument.GetRevision();
         mScriptsOrNull->Refresh();
+        if (mLogicActionsOrNull != nullptr)
+        {
+            mLogicActionsOrNull->FollowConnections();
+        }
     }
     refreshScriptNotes();
 }
@@ -161,6 +172,7 @@ void RendererWorkspace::addScriptActions(QMenu& inoutMenu, const QString& node)
         return;
     }
     mScriptActionsOrNull->AddMenu(inoutMenu, *this, producer);
+    mLogicActionsOrNull->AddMenu(inoutMenu, *this, producer);
 }
 
 void RendererWorkspace::populateScriptFields(const QString& node, QFormLayout& outFields, QWidget& inoutParent)
@@ -206,6 +218,16 @@ void RendererWorkspace::populateScriptFields(const QString& node, QFormLayout& o
             mScriptActionsOrNull->Add(*add, producer);
         });
         outFields.addRow(add);
+        QPushButton* variables = new QPushButton(QStringLiteral("Variables"), &inoutParent);
+        variables->setObjectName(QStringLiteral("renderLogicForNode"));
+        variables->setToolTip(QStringLiteral("Supply a value of this node from a variable, or save its results."));
+        QMenu* menu = new QMenu(variables);
+        variables->setMenu(menu);
+        connect(menu, &QMenu::aboutToShow, this, [this, menu, variables, producer]() {
+            menu->clear();
+            mLogicActionsOrNull->AddMenu(*menu, *variables, producer);
+        });
+        outFields.addRow(variables);
     }
 }
 

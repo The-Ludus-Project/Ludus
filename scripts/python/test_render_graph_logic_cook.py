@@ -241,6 +241,38 @@ class RenderLogicTests(unittest.TestCase):
         answer = scripts.resolve(self.root, "world", WORLD, configuration="Default")
         self.assertFalse(any("purpose" in row for row in answer["scripts"]["invocations"]))
 
+    def test_a_world_field_starts_from_the_value_its_world_draws(self):
+        light = variable("light", "Target", ["exposure"], None, 1.0,
+                         field={"entity": "sun", "component": "light", "field": "intensity"})
+        self.document["variables"].append(light)
+        self.rows["exposure"]["bindings"].append(request(light, "Read"))
+        world = json.loads((self.root / WORLD).read_text())
+        sun = next(entity for entity in world["entities"] if entity["id"] == "sun")
+        self.assertEqual(sun["components"]["light"]["intensity"], 3)
+        manifest, _, data = self.payload(self.cook())
+        self.assertIn(WORLD, manifest["scripts"])
+        self.assertEqual(len(manifest["logic"]), 1)
+        self.assertIn(struct.pack("<f", 3), data)
+        # Another value in one World gives that World its own payload.
+        sun["components"]["light"]["intensity"] = 7.5
+        (self.root / WORLD).write_text(json.dumps(world))
+        manifest = bound.verify_package(self.cook(output="edited")["package"])
+        self.assertEqual(len(manifest["logic"]), 2)
+        # An absent object keeps the declared default; an unusable value is an error.
+        sun["id"] = "moon"
+        (self.root / WORLD).write_text(json.dumps(world))
+        self.assertEqual(len(bound.verify_package(self.cook(output="absent")["package"])["logic"]), 2)
+        sun.update(id="sun")
+        light["bounds"] = [0, 5]
+        (self.root / WORLD).write_text(json.dumps(world))
+        self.reject("outside the variable's bounds", lambda: self.cook(output="bounds"))
+        for change in ({"writer": "debug"}, {"scope": "View"}, {"default": None}, {"type": "Int64", "default": 1}):
+            with self.subTest(change=change):
+                row = {**light, **change}
+                self.document["variables"][-1] = row
+                self.rows["exposure"]["bindings"][-1] = request(row, "Read")
+                self.reject("variables[3].", self.cook)
+
     def test_the_native_registry_of_a_shipping_build_matches_the_cooked_plan(self):
         source = self.root / "render.cpp"
         source.write_text("// ludus_render::native::Evaluate\n")

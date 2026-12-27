@@ -34,44 +34,6 @@ const QString ALL_ELIGIBLE = QStringLiteral("allEligible");
 const QString PURPOSE = QStringLiteral("purpose");
 const QString DEVELOPMENT = QStringLiteral("Development");
 
-bool ReadDocument(const RenderGraphScriptFiles& files, QJsonObject& outDocument, QString& outError)
-{
-    if (files.IsPresent == false)
-    {
-        outDocument = {{QStringLiteral("version"), SCRIPT_DOCUMENT_VERSION}, {ATTACHMENTS, QJsonArray{}}};
-        return true;
-    }
-    QJsonParseError error;
-    const QJsonDocument parsed = QJsonDocument::fromJson(files.Metadata, &error);
-    const int32 version = parsed.object().value(QStringLiteral("version")).toInt();
-    if (error.error != QJsonParseError::NoError || parsed.isObject() == false || version < SCRIPT_DOCUMENT_VERSION ||
-        version > VARIABLE_DOCUMENT_VERSION || parsed.object().value(ATTACHMENTS).isArray() == false)
-    {
-        outError = QStringLiteral("%1 cannot be read%2. Repair or restore the file; it was left unchanged.")
-                       .arg(GetRenderScriptsFileName(),
-                            error.error != QJsonParseError::NoError ? QStringLiteral(" (%1)").arg(error.errorString())
-                                                                    : QString());
-        return false;
-    }
-    outDocument = parsed.object();
-    return true;
-}
-
-/// Encode as the project tools do: sorted keys, compact, one trailing newline.
-bool WriteDocument(RenderGraphScriptFiles& outFiles, const QJsonObject& document, QString& outError)
-{
-    const QByteArray bytes = QJsonDocument(document).toJson(QJsonDocument::Compact) + '\n';
-    if (bytes.size() > MAX_SIDECAR_BYTES)
-    {
-        outError =
-            QStringLiteral("%1 would exceed 256 KiB. Remove an unused script first.").arg(GetRenderScriptsFileName());
-        return false;
-    }
-    outFiles.IsPresent = true;
-    outFiles.Metadata = bytes;
-    return true;
-}
-
 qsizetype FindById(const QJsonArray& rows, const QString& id)
 {
     for (qsizetype index = 0; index < rows.size(); ++index)
@@ -145,41 +107,6 @@ bool IsSameEndpoint(QJsonObject left, QJsonObject right)
     return left == right;
 }
 
-QJsonObject WriteAttachment(const RenderScriptAttachment& attachment, const QJsonObject& original)
-{
-    // Start from the stored row, so the variable bindings of version 2 survive an edit made here.
-    QJsonObject row = original;
-    row.insert(ID, attachment.Id);
-    row.insert(QStringLiteral("source"), attachment.Source);
-    row.insert(QStringLiteral("graph"), attachment.Graph);
-    row.insert(QStringLiteral("root"), attachment.Root);
-    row.insert(QStringLiteral("configuration"), attachment.Configuration);
-    row.insert(PORTS, attachment.Ports);
-    if (attachment.IsDevelopment == true)
-    {
-        row.insert(PURPOSE, DEVELOPMENT);
-    }
-    else if (row.value(PURPOSE) == DEVELOPMENT)
-    {
-        // Required is the default and stays unwritten.
-        row.remove(PURPOSE);
-    }
-    if (attachment.IsForAllTargets == true)
-    {
-        row.insert(QStringLiteral("targets"), ALL_ELIGIBLE);
-        return row;
-    }
-    QJsonArray targets;
-    for (const GraphBindingScope& target : attachment.Targets)
-    {
-        targets.append(
-            QJsonObject{{target.Kind == GraphBindingTarget::World ? QStringLiteral("world") : QStringLiteral("scene"),
-                         target.Path}});
-    }
-    row.insert(QStringLiteral("targets"), targets);
-    return row;
-}
-
 bool IsRequested(const QJsonArray& attachments, const RenderScriptAttachment& owner, const QString& endpoint)
 {
     for (const QJsonValueConstRef value : attachments)
@@ -240,7 +167,8 @@ bool ReadAttachment(const QJsonObject& row, RenderScriptAttachment& outAttachmen
     attachment.Root = row.value(QStringLiteral("root")).toString();
     attachment.Configuration = row.value(QStringLiteral("configuration")).toString();
     attachment.Ports = row.value(PORTS).toArray();
-    attachment.HasVariableBindings = row.contains(QStringLiteral("bindings"));
+    attachment.HasVariableBindings = row.value(QStringLiteral("bindings")).toArray().isEmpty() == false;
+    attachment.Cadence = row.value(CADENCE).toString();
     attachment.IsDevelopment = row.value(PURPOSE) == DEVELOPMENT;
     const QJsonValue targets = row.value(QStringLiteral("targets"));
     attachment.IsForAllTargets = targets.toString() == ALL_ELIGIBLE;
@@ -326,6 +254,79 @@ bool FollowPorts(const RenderGraphSnapshot& snapshot,
 }
 } // namespace
 
+bool ReadRenderScriptDocument(const RenderGraphScriptFiles& files, QJsonObject& outDocument, QString& outError)
+{
+    if (files.IsPresent == false)
+    {
+        outDocument = {{QStringLiteral("version"), SCRIPT_DOCUMENT_VERSION}, {ATTACHMENTS, QJsonArray{}}};
+        return true;
+    }
+    QJsonParseError error;
+    const QJsonDocument parsed = QJsonDocument::fromJson(files.Metadata, &error);
+    const int32 version = parsed.object().value(QStringLiteral("version")).toInt();
+    if (error.error != QJsonParseError::NoError || parsed.isObject() == false || version < SCRIPT_DOCUMENT_VERSION ||
+        version > VARIABLE_DOCUMENT_VERSION || parsed.object().value(ATTACHMENTS).isArray() == false)
+    {
+        outError = QStringLiteral("%1 cannot be read%2. Repair or restore the file; it was left unchanged.")
+                       .arg(GetRenderScriptsFileName(),
+                            error.error != QJsonParseError::NoError ? QStringLiteral(" (%1)").arg(error.errorString())
+                                                                    : QString());
+        return false;
+    }
+    outDocument = parsed.object();
+    return true;
+}
+
+/// Encode as the project tools do: sorted keys, compact, one trailing newline.
+bool WriteRenderScriptDocument(RenderGraphScriptFiles& outFiles, const QJsonObject& document, QString& outError)
+{
+    const QByteArray bytes = QJsonDocument(document).toJson(QJsonDocument::Compact) + '\n';
+    if (bytes.size() > MAX_SIDECAR_BYTES)
+    {
+        outError =
+            QStringLiteral("%1 would exceed 256 KiB. Remove an unused script first.").arg(GetRenderScriptsFileName());
+        return false;
+    }
+    outFiles.IsPresent = true;
+    outFiles.Metadata = bytes;
+    return true;
+}
+
+QJsonObject WriteRenderScriptAttachment(const RenderScriptAttachment& attachment, const QJsonObject& original)
+{
+    // Start from the stored row, so the variable bindings of version 2 survive an edit made here.
+    QJsonObject row = original;
+    row.insert(ID, attachment.Id);
+    row.insert(QStringLiteral("source"), attachment.Source);
+    row.insert(QStringLiteral("graph"), attachment.Graph);
+    row.insert(QStringLiteral("root"), attachment.Root);
+    row.insert(QStringLiteral("configuration"), attachment.Configuration);
+    row.insert(PORTS, attachment.Ports);
+    if (attachment.IsDevelopment == true)
+    {
+        row.insert(PURPOSE, DEVELOPMENT);
+    }
+    else if (row.value(PURPOSE) == DEVELOPMENT)
+    {
+        // Required is the default and stays unwritten.
+        row.remove(PURPOSE);
+    }
+    if (attachment.IsForAllTargets == true)
+    {
+        row.insert(QStringLiteral("targets"), ALL_ELIGIBLE);
+        return row;
+    }
+    QJsonArray targets;
+    for (const GraphBindingScope& target : attachment.Targets)
+    {
+        targets.append(
+            QJsonObject{{target.Kind == GraphBindingTarget::World ? QStringLiteral("world") : QStringLiteral("scene"),
+                         target.Path}});
+    }
+    row.insert(QStringLiteral("targets"), targets);
+    return row;
+}
+
 QString GetRenderScriptsFileName()
 {
     return QStringLiteral("ludus.render-scripts.json");
@@ -357,7 +358,7 @@ bool ParseRenderScripts(const RenderGraphScriptFiles& files,
                         QString& outError)
 {
     QJsonObject document;
-    if (ReadDocument(files, document, outError) == false)
+    if (ReadRenderScriptDocument(files, document, outError) == false)
     {
         return false;
     }
@@ -387,10 +388,12 @@ RenderScriptIdentity GetRenderScriptIdentity(const RenderScriptAttachment& attac
     {
         identity.Endpoints.append(port.toObject().value(ID).toString());
     }
-    if (attachment.Ports.isEmpty() == false)
+    const QString trigger = attachment.Ports.isEmpty() == false
+                                ? GetRenderScriptTrigger(attachment.Ports.first().toObject().value(CADENCE))
+                                : attachment.Cadence;
+    if (trigger.isEmpty() == false)
     {
-        identity.Trigger = attachment.Id + QLatin1Char('/') +
-                           GetRenderScriptTrigger(attachment.Ports.first().toObject().value(CADENCE));
+        identity.Trigger = attachment.Id + QLatin1Char('/') + trigger;
     }
     return identity;
 }
@@ -425,6 +428,14 @@ QString DescribeRenderScriptTrigger(const QString& trigger)
     if (trigger == QStringLiteral("BeforeRender"))
     {
         return QStringLiteral("Before each render");
+    }
+    if (trigger == QStringLiteral("InputsChanged"))
+    {
+        return QStringLiteral("When inputs change");
+    }
+    if (trigger == QStringLiteral("RunOnce"))
+    {
+        return QStringLiteral("Only on Run");
     }
     if (trigger == QStringLiteral("OnDemand"))
     {
@@ -580,7 +591,7 @@ bool AddRenderScript(RenderGraphSnapshot& inoutSnapshot,
 {
     RenderGraphSnapshot candidate = inoutSnapshot;
     QJsonObject document;
-    if (ReadDocument(candidate.Scripts, document, outError) == false)
+    if (ReadRenderScriptDocument(candidate.Scripts, document, outError) == false)
     {
         return false;
     }
@@ -600,7 +611,7 @@ bool AddRenderScript(RenderGraphSnapshot& inoutSnapshot,
                        .arg(MAX_ATTACHMENTS);
         return false;
     }
-    if (attachment.Ports.isEmpty() == true ||
+    if ((attachment.Ports.isEmpty() == true && attachment.HasVariableBindings == false) ||
         (attachment.IsForAllTargets == false && attachment.Targets.isEmpty() == true))
     {
         outError = QStringLiteral("Choose at least one endpoint and one World or scene for the script.");
@@ -612,9 +623,9 @@ bool AddRenderScript(RenderGraphSnapshot& inoutSnapshot,
     {
         return false;
     }
-    attachments.append(WriteAttachment(attachment, {}));
+    attachments.append(WriteRenderScriptAttachment(attachment, {}));
     document.insert(ATTACHMENTS, attachments);
-    if (WriteDocument(candidate.Scripts, document, outError) == false)
+    if (WriteRenderScriptDocument(candidate.Scripts, document, outError) == false)
     {
         return false;
     }
@@ -635,7 +646,7 @@ bool ReplaceRenderScript(RenderGraphSnapshot& inoutSnapshot,
 {
     RenderGraphSnapshot candidate = inoutSnapshot;
     QJsonObject document;
-    if (ReadDocument(candidate.Scripts, document, outError) == false)
+    if (ReadRenderScriptDocument(candidate.Scripts, document, outError) == false)
     {
         return false;
     }
@@ -657,7 +668,7 @@ bool ReplaceRenderScript(RenderGraphSnapshot& inoutSnapshot,
         outError = QStringLiteral("Choose at least one World or scene, or every eligible target.");
         return false;
     }
-    attachments.replace(index, WriteAttachment(attachment, attachments.at(index).toObject()));
+    attachments.replace(index, WriteRenderScriptAttachment(attachment, attachments.at(index).toObject()));
     QJsonArray endpoints = GetRenderScriptEndpoints(candidate, rootGraph, attachment.Configuration);
     for (const QJsonValueConstRef value : attachment.Ports)
     {
@@ -680,7 +691,7 @@ bool ReplaceRenderScript(RenderGraphSnapshot& inoutSnapshot,
         return false;
     }
     document.insert(ATTACHMENTS, attachments);
-    if (WriteDocument(candidate.Scripts, document, outError) == false)
+    if (WriteRenderScriptDocument(candidate.Scripts, document, outError) == false)
     {
         return false;
     }
@@ -697,7 +708,7 @@ bool RebindRenderScriptEndpoint(RenderGraphSnapshot& inoutSnapshot,
 {
     RenderGraphSnapshot candidate = inoutSnapshot;
     QJsonObject document;
-    if (ReadDocument(candidate.Scripts, document, outError) == false)
+    if (ReadRenderScriptDocument(candidate.Scripts, document, outError) == false)
     {
         return false;
     }
@@ -736,7 +747,7 @@ bool RebindRenderScriptEndpoint(RenderGraphSnapshot& inoutSnapshot,
         return false;
     }
     if (WriteEndpoints(candidate, rootGraph, attachment.Configuration, endpoints, outError) == false ||
-        WriteDocument(candidate.Scripts, document, outError) == false)
+        WriteRenderScriptDocument(candidate.Scripts, document, outError) == false)
     {
         return false;
     }
@@ -752,7 +763,7 @@ bool RemoveRenderScript(RenderGraphSnapshot& inoutSnapshot,
 {
     RenderGraphSnapshot candidate = inoutSnapshot;
     QJsonObject document;
-    if (ReadDocument(candidate.Scripts, document, outError) == false)
+    if (ReadRenderScriptDocument(candidate.Scripts, document, outError) == false)
     {
         return false;
     }
@@ -775,7 +786,7 @@ bool RemoveRenderScript(RenderGraphSnapshot& inoutSnapshot,
         return false;
     }
     document.insert(ATTACHMENTS, attachments);
-    if (WriteDocument(candidate.Scripts, document, outError) == false)
+    if (WriteRenderScriptDocument(candidate.Scripts, document, outError) == false)
     {
         return false;
     }
@@ -845,7 +856,8 @@ void FollowRenamedRenderScriptNode(RenderGraphSnapshot& inoutSnapshot,
     }
     QJsonObject document;
     QString error;
-    if (inoutSnapshot.Scripts.IsPresent == false || ReadDocument(inoutSnapshot.Scripts, document, error) == false)
+    if (inoutSnapshot.Scripts.IsPresent == false ||
+        ReadRenderScriptDocument(inoutSnapshot.Scripts, document, error) == false)
     {
         return;
     }
@@ -872,7 +884,7 @@ void FollowRenamedRenderScriptNode(RenderGraphSnapshot& inoutSnapshot,
     {
         document.insert(ATTACHMENTS, attachments);
         // An oversized result keeps the old names, which the project tools then report with Rebind.
-        static_cast<void>(WriteDocument(inoutSnapshot.Scripts, document, error));
+        static_cast<void>(WriteRenderScriptDocument(inoutSnapshot.Scripts, document, error));
     }
 }
 
@@ -883,7 +895,8 @@ void FollowRenamedRenderScriptConfiguration(RenderGraphSnapshot& inoutSnapshot,
 {
     QJsonObject document;
     QString error;
-    if (inoutSnapshot.Scripts.IsPresent == false || ReadDocument(inoutSnapshot.Scripts, document, error) == false)
+    if (inoutSnapshot.Scripts.IsPresent == false ||
+        ReadRenderScriptDocument(inoutSnapshot.Scripts, document, error) == false)
     {
         return;
     }
@@ -903,7 +916,7 @@ void FollowRenamedRenderScriptConfiguration(RenderGraphSnapshot& inoutSnapshot,
     if (hasChanged == true)
     {
         document.insert(ATTACHMENTS, attachments);
-        static_cast<void>(WriteDocument(inoutSnapshot.Scripts, document, error));
+        static_cast<void>(WriteRenderScriptDocument(inoutSnapshot.Scripts, document, error));
     }
 }
 } // namespace ludus::editor

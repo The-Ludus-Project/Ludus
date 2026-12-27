@@ -1,6 +1,7 @@
 #include "internal/render_script_actions.h"
 
 #include "internal/graph_bindings_document.h"
+#include "internal/render_graph_variables.h"
 #include "internal/render_script_operations.h"
 
 #include <QAction>
@@ -214,8 +215,13 @@ void RenderScriptActions::Edit(QWidget& inoutSurface, const QString& id)
 {
     if (const RenderScriptRow* rowOrNull = findRowOrNull(id); rowOrNull != nullptr)
     {
-        mController.RequestCandidates();
         const RenderScriptAttachment attachment = rowOrNull->Attachment;
+        if (attachment.Ports.isEmpty() == true)
+        {
+            Q_EMIT EventEditRequested(&inoutSurface, id);
+            return;
+        }
+        mController.RequestCandidates();
         RenderScriptDialog dialog(*this, RenderScriptDialog::Purpose::Edit, attachment, {}, {}, inoutSurface.window());
         static_cast<void>(dialog.exec());
     }
@@ -261,8 +267,10 @@ void RenderScriptActions::Remove(QWidget& inoutSurface, const QString& id)
         return;
     }
     QString error;
-    if (RemoveRenderScript(candidate, mDocument.GetRootGraph(), id, error) == false ||
-        Commit(candidate, "Remove Render Script", id, error) == false)
+    const bool isRemoved = rowOrNull->Attachment.HasVariableBindings == true
+                               ? RemoveRenderEvent(candidate, mDocument.GetRootGraph(), id, error)
+                               : RemoveRenderScript(candidate, mDocument.GetRootGraph(), id, error);
+    if (isRemoved == false || Commit(candidate, "Remove Render Script", id, error) == false)
     {
         Q_EMIT Failed(error);
     }
@@ -394,7 +402,7 @@ void RenderScriptActions::AddMenu(QMenu& inoutMenu, QWidget& inoutSurface, const
         QAction* edit = menu->addAction(QStringLiteral("Edit Trigger, Targets, Source and Builds..."));
         edit->setObjectName(QStringLiteral("renderScriptEditAction"));
         connect(edit, &QAction::triggered, this, [this, surfaceAddress, id]() { Edit(*surfaceAddress, id); });
-        if (row.Action != QStringLiteral("Rebind"))
+        if (row.Action != QStringLiteral("Rebind") && row.Attachment.Ports.isEmpty() == false)
         {
             QAction* rebind = menu->addAction(QStringLiteral("Rebind..."));
             rebind->setObjectName(QStringLiteral("renderScriptRebindAction"));
