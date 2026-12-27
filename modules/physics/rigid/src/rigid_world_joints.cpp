@@ -4,7 +4,10 @@
 #include "internal/rigid_world_sleep.h"
 #include "internal/rigid_world_solver.h"
 
+#include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/physics/rigid/body.h>
 
 namespace ludus::physics::rigid
 {
@@ -14,6 +17,12 @@ namespace
 constexpr float64 AXIS_LENGTH_TOLERANCE = 1.0e-8;
 constexpr float64 MAX_SUBSTEP_FREQUENCY_FRACTION = 0.25;
 constexpr float64 MAX_ANGULAR_CORRECTION_RADIANS_PER_SECOND = 6.0;
+
+// Distinct live slots give an unordered, nonzero key. Zero marks a joint with no pair to suppress.
+[[nodiscard]] uint64 MakeBodyPairKey(uint32 first, uint32 second) noexcept
+{
+    return static_cast<uint64>(math::Min(first, second)) * MAX_RIGID_WORLD_BODIES + math::Max(first, second);
+}
 
 [[nodiscard]] bool HasFreeAxis(JointKind kind) noexcept
 {
@@ -208,6 +217,90 @@ void RigidWorldJoints::retire(RigidWorld& inoutWorld, JointSlot& inoutSlot) noex
     inoutSlot.Generation = generation;
     inoutSlot.Phase = result == foundation::identity::GenerationStatus::Advanced ? RigidWorld::JointPhase::Free
                                                                                  : RigidWorld::JointPhase::Retired;
+}
+
+// Detection must see the joints that will solve this tick without committing commands before capacity checks.
+// Index scratch by joint slot first, so destroying one joint cannot cancel another's suppression of the pair.
+void RigidWorldJoints::PrepareContactFilter(RigidWorld& inoutWorld) noexcept
+{
+    using Phase = RigidWorld::JointPhase;
+    foundation::Array<uint64>& pairs = inoutWorld.mSuppressedBodyPairs;
+    if (pairs.GetSize() == 0)
+    {
+        return;
+    }
+    const uint64 tick = inoutWorld.mNextTick;
+    inoutWorld.mSuppressedBodyPairCount = 0;
+    bool hasSuppression = false;
+    for (usize index = 0; index < pairs.GetSize(); ++index)
+    {
+        const JointSlot& slot = inoutWorld.mJoints[index];
+        const JointDescription& description = slot.Description;
+        pairs[index] = 0;
+        if (description.ShouldCollideConnected == true || description.IsSecondWorld == true ||
+            (slot.Phase != Phase::Active && (slot.Phase != Phase::Reserved || slot.CreationKey.TargetTick != tick)))
+        {
+            continue;
+        }
+        if (inoutWorld.findLive(description.FirstBody) != nullptr &&
+            inoutWorld.findLive(description.SecondBody) != nullptr)
+        {
+            pairs[index] = MakeBodyPairKey(description.FirstBody.Slot, description.SecondBody.Slot);
+            hasSuppression = true;
+        }
+    }
+    if (hasSuppression == false)
+    {
+        return;
+    }
+    for (usize index = 0; index < inoutWorld.mPendingCount; ++index)
+    {
+        const RigidWorld::PendingCommand& command = inoutWorld.mPending[index];
+        if (command.Key.TargetTick != tick)
+        {
+            break;
+        }
+        if (command.Kind == CommandKind::DestroyJoint && inoutWorld.findJoint(command.Joint) != nullptr)
+        {
+            pairs[command.Joint.Slot] = 0;
+        }
+    }
+    // Sort once per tick so each collider candidate avoids a scan of every joint.
+    usize count = 0;
+    for (const uint64 pair : pairs)
+    {
+        if (pair != 0)
+        {
+            pairs[count++] = pair;
+        }
+    }
+    foundation::Sort(pairs.GetData(), count, [](uint64 first, uint64 second) noexcept { return first < second; });
+    inoutWorld.mSuppressedBodyPairCount = count;
+}
+
+bool RigidWorldJoints::IsContactSuppressed(const RigidWorld& world, uint32 first, uint32 second) noexcept
+{
+    const uint64 key = MakeBodyPairKey(first, second);
+    usize begin = 0;
+    usize end = world.mSuppressedBodyPairCount;
+    while (begin < end)
+    {
+        const usize middle = begin + (end - begin) / 2;
+        const uint64 pair = world.mSuppressedBodyPairs[middle];
+        if (pair == key)
+        {
+            return true;
+        }
+        if (pair < key)
+        {
+            begin = middle + 1;
+        }
+        else
+        {
+            end = middle;
+        }
+    }
+    return false;
 }
 
 void RigidWorldJoints::BeginTick(RigidWorld& inoutWorld) noexcept
