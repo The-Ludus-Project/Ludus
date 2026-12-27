@@ -203,8 +203,8 @@ bool EncodeWorldPlaySequences(const QString& root,
         if (ResolveRotation(source, worldDigest, world, entity, clip) == false)
         {
             outError = prefix + QStringLiteral("Choose a clip with one enabled rotation track bound to this entity. "
-                                               "For legacy clips such as %1, use the World revision the clip was "
-                                               "saved against or update its World digest.")
+                                               "For a stale legacy binding, save the World and reopen %1 in "
+                                               "Sequencer to review and rebind the original target.")
                                     .arg(clipPath);
             return false;
         }

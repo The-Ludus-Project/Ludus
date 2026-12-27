@@ -118,6 +118,58 @@ template <typename ElementType, typename GetType>
                findings) == true;
 }
 
+void ReadPreset(SourceReader& inoutReader, JsonValue root, EnvironmentProject& inoutProject) noexcept
+{
+    FindingCollector& findings = inoutReader.GetFindings();
+    const auto readPin = [&](JsonValue element, std::string_view path) noexcept {
+        EnvironmentPackPin pin{};
+        std::string_view digest;
+        if (inoutReader.CheckMembers(element, path, {"id", "version", "sha256"}) == false ||
+            inoutReader.ReadIdentifier(element, path, "id", pin.Id) == false ||
+            inoutReader.ReadVersion(element, path, "version", pin.Version) == false ||
+            inoutReader.ReadText(element, path, "sha256", true, digest) == false)
+        {
+            return false;
+        }
+        if (TryParseDigest(digest, pin.PackDigest) == false)
+        {
+            inoutReader.Malformed({path, ".sha256"},
+                                  {"Invalid pack digest."},
+                                  {"Save the preset again from its source project."});
+            return false;
+        }
+        return TryAppend(inoutProject.Pins, pin, findings);
+    };
+    if (ReadElements(inoutReader, root, {}, "pins", false, MAX_ENVIRONMENT_PACKS, readPin) == true)
+    {
+        static_cast<void>(AreUnique(
+            inoutProject.Pins,
+            "pins",
+            [](const EnvironmentPackPin& pin) noexcept { return pin.Id.GetView(); },
+            findings));
+    }
+    std::string_view recipe;
+    std::string_view palette;
+    if (inoutReader.ReadText(root, {}, "recipe_source", false, recipe) == false ||
+        inoutReader.ReadText(root, {}, "palette_source", false, palette) == false)
+    {
+        return;
+    }
+    const JsonValue seed = root.Get("seed");
+    if ((recipe.empty() == false && seed.Integer(inoutProject.Seed) == false) ||
+        (recipe.empty() == true && seed.Valid() == true))
+    {
+        inoutReader.Malformed({"seed"},
+                              {"A recipe and its seed belong together."},
+                              {"Supply recipe_source and an unsigned 64-bit seed, or remove both."});
+    }
+    if (inoutProject.RecipeSource.TryAssign(recipe) != foundation::StringStatus::Ok ||
+        inoutProject.PaletteSource.TryAssign(palette) != foundation::StringStatus::Ok)
+    {
+        findings.FailAllocation();
+    }
+}
+
 [[nodiscard]] bool
 ReadClimates(SourceReader& inoutReader, JsonValue root, foundation::Array<PackClimate>& outClimates) noexcept
 {
@@ -541,13 +593,25 @@ TryReadEnvironmentProject(std::string_view text, EnvironmentProject& outProject,
     EnvironmentProject project{};
     JsonValue root;
     if (reader.ReadRoot(text, ENVIRONMENT_PROJECT_SCHEMA_VERSION, root) == true &&
-        reader.CheckMembers(root, {}, {"schema", "profile", "packs", "palette", "materials", "climates", "audio"}) ==
-            true)
+        reader.CheckMembers(root,
+                            {},
+                            {"schema",
+                             "profile",
+                             "packs",
+                             "palette",
+                             "materials",
+                             "climates",
+                             "audio",
+                             "pins",
+                             "recipe_source",
+                             "seed",
+                             "palette_source"}) == true)
     {
         static_cast<void>(reader.ReadIdentifier(root, {}, "profile", project.Profile));
         static_cast<void>(ReadRequirements(reader, root, "packs", project.Packs));
         static_cast<void>(
             reader.ReadPath(root, {}, "palette", false, procedural::BIOME_PALETTE_SUFFIX, project.Palette));
+        ReadPreset(reader, root, project);
         static_cast<void>(ReadMaterials(reader, root, project.Materials));
         static_cast<void>(ReadClimates(reader, root, project.Climates));
         static_cast<void>(ReadAudio(reader, root, project.Audio));
@@ -562,16 +626,19 @@ TryReadEnvironmentProject(std::string_view text, EnvironmentProject& outProject,
 
 PackStatus TryWriteEnvironmentProject(const EnvironmentProject& project, foundation::Array<uint8>& outBytes) noexcept
 {
+    foundation::Array<EnvironmentPackPin> pins;
     foundation::Array<PackRequirement> packs;
     foundation::Array<PackMeshMaterial> materials;
     foundation::Array<PackClimate> climates;
     foundation::Array<PackAudio> audio;
-    if (TryCopy(project.Packs, packs) == false || TryCopy(project.Materials, materials) == false ||
-        TryCopy(project.Climates, climates) == false || TryCopy(project.Audio, audio) == false)
+    if (TryCopy(project.Pins, pins) == false || TryCopy(project.Packs, packs) == false ||
+        TryCopy(project.Materials, materials) == false || TryCopy(project.Climates, climates) == false ||
+        TryCopy(project.Audio, audio) == false)
     {
         return PackStatus::AllocationFailed;
     }
     const auto getId = [](const auto& value) noexcept { return value.Id.GetView(); };
+    SortByIdentity(pins, getId);
     SortByIdentity(packs, getId);
     SortByIdentity(materials, [](const PackMeshMaterial& value) noexcept { return value.Mesh.View(); });
     SortByIdentity(climates, getId);
@@ -592,6 +659,32 @@ PackStatus TryWriteEnvironmentProject(const EnvironmentProject& project, foundat
             inoutWriter.EndObject();
         }
         inoutWriter.EndArray();
+        if (pins.IsEmpty() == false)
+        {
+            inoutWriter.Key("pins");
+            inoutWriter.BeginArray();
+            for (const EnvironmentPackPin& pin : pins)
+            {
+                const PackVersionText version = FormatPackVersion(pin.Version);
+                const DigestText digest = FormatDigest(pin.PackDigest);
+                inoutWriter.BeginObject();
+                inoutWriter.Member("id", pin.Id.GetView());
+                inoutWriter.Member("version", version.GetView());
+                inoutWriter.Member("sha256", digest.GetView());
+                inoutWriter.EndObject();
+            }
+            inoutWriter.EndArray();
+        }
+        if (project.RecipeSource.IsEmpty() == false)
+        {
+            inoutWriter.Member("recipe_source", project.RecipeSource.GetView());
+            inoutWriter.Key("seed");
+            inoutWriter.Integer(project.Seed);
+        }
+        if (project.PaletteSource.IsEmpty() == false)
+        {
+            inoutWriter.Member("palette_source", project.PaletteSource.GetView());
+        }
         if (project.Palette.Length > 0)
         {
             inoutWriter.Member("palette", project.Palette.View());
@@ -637,6 +730,13 @@ PackStatus TryWriteEnvironmentProject(const EnvironmentProject& project, foundat
         }
         inoutWriter.EndObject();
     };
-    return TryWriteCanonical(write, outBytes);
+    foundation::Array<uint8> bytes;
+    const PackStatus status = TryWriteCanonical(write, bytes);
+    if (status != PackStatus::Success || bytes.GetSize() > MAX_ENVIRONMENT_SOURCE_BYTES)
+    {
+        return status == PackStatus::Success ? PackStatus::InvalidArgument : status;
+    }
+    outBytes.Swap(bytes);
+    return PackStatus::Success;
 }
 } // namespace ludus::content::environment_pack

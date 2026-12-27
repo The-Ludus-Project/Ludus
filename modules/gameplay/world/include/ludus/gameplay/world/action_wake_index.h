@@ -107,6 +107,13 @@ public:
     /// Number of waits still scheduled, excluding those in the captured batch.
     [[nodiscard]] foundation::usize GetScheduledCount() const noexcept;
 
+    /// Payload bytes reserved by owned arrays, excluding this object and allocator overhead.
+    [[nodiscard]] LUDUS_INLINE foundation::usize GetReservedBytes() const noexcept
+    {
+        return mEntries.GetCapacity() * sizeof(Entry) + mHeap.GetCapacity() * sizeof(foundation::usize) +
+               mCaptured.GetCapacity() * sizeof(ActionWake);
+    }
+
 private:
     /// @cond INTERNAL
     struct Entry final

@@ -57,10 +57,15 @@ float32x4 FragmentMain(in MaterialVarying input)
     float32x2 uv = input.Uv * material.UvTransform.xy + material.UvTransform.zw;
     float32x4 texel = material.Options.y < 0.0 ? colorTexture.Sample(colorSampler, uv)
         : colorTexture.SampleLevel(colorSampler, uv, material.Options.y);
-    float32x4 color = texel * material.Tint * input.Color;
+    // The picking pass supplies a negative W and a one-based RGB detail index.
+    float32x4 color = texel * material.Tint * float32x4(input.Color.xyz, abs(input.Color.w));
     if (material.Options.z == MASKED_DOMAIN && color.w < material.Options.x)
     {
         discard;
+    }
+    if (input.Color.w < 0.0)
+    {
+        return float32x4(input.Color.xyz, 1.0);
     }
     float32 alpha = material.Options.z == PAINTER_DOMAIN ? color.w : 1.0;
     return float32x4(color.xyz * alpha, alpha);
