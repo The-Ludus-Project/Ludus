@@ -200,7 +200,7 @@ void CodeFormatter::stopProcess()
 #if !defined(Q_OS_WASM)
 #    if defined(Q_OS_UNIX)
     // The Slang adapter leads its own process group, so its clang-format stops with it. Other tools lead
-    // no group and this signal finds nothing.
+    // no group and this signal finds nothing. On Windows the adapter's job object stops its children.
     const int64 process = mProcess.processId();
     if (process > 0)
     {

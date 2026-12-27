@@ -208,11 +208,18 @@ def measure_document(options, name: str, worker: LibraryWorker | None) -> dict:
             "sha256": hashlib.sha256(document).hexdigest(), "cases": cases}
 
 
+def is_running(status: Path) -> bool:
+    try:
+        return ") Z " not in status.read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
 def measure_recovery(options, directory: Path) -> dict:
     """How long a stuck formatter takes to stop, by cancellation and by the adapter's own deadline."""
     marker = directory / "started"
     stuck = directory / "clang-format"
-    stuck.write_text(f"#!/bin/sh\necho x > '{marker}'\nexec sleep 30\n", encoding="utf-8")
+    stuck.write_text(f"#!/bin/sh\necho $$ > '{marker}.new' && mv '{marker}.new' '{marker}'\nexec sleep 30\n", encoding="utf-8")
     stuck.chmod(0o755)
     path = ROOT / DOCUMENTS[0]
     rows = style_text(options).encode("utf-8")
@@ -229,10 +236,12 @@ def measure_recovery(options, directory: Path) -> dict:
                 raise MeasurementError("The adapter stopped before its formatter started.")
             time.sleep(0.001)
         started = time.perf_counter()
-        # The adapter leads its own group. The pipes close only when its formatter has stopped too.
+        # The adapter leads its own group. A zombie has stopped; it only waits for the system to collect it.
+        formatter = Path(f"/proc/{marker.read_text().strip()}/stat")
         os.killpg(process.pid, 9)
-        process.stdout.read()
         process.wait(timeout=10)
+        while is_running(formatter):
+            time.sleep(0.0001)
         cancelled.append(time.perf_counter() - started)
     started = time.perf_counter()
     result = subprocess.run([*command, "--timeout", "0.25"], input=request, capture_output=True, check=False)

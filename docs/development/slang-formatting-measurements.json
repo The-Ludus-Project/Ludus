@@ -1,32 +1,32 @@
 {
-  "revision": "0cb01cf8cc1cef130842218a46b83d1259295b8a",
-  "adapter_sha256": "3a9121337fe8780b61e1ac3599a643d76b46f68951d92619e35f06bc09a6fe26",
+  "revision": "f9d634afadaab162c9d0121dd21bcae431c3147a",
+  "adapter_sha256": "81af317cc7f7abea0c461781176303093f39f647e298b087818a6db6c56518b4",
   "clang_format": "Ubuntu clang-format version 23.1.8 (++20261215074230+8bd1f7f0e771-1~exp1~20261215074251.108)",
   "python": "3.13.18",
   "platform": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
   "processors": 4,
-  "load_average": 3.78,
+  "load_average": 0.18,
   "process startup": {
     "clang-format --version": {
       "samples": 100,
-      "p50_ms": 12.02,
-      "p95_ms": 12.77,
-      "p99_ms": 13.4,
-      "max_ms": 13.4
+      "p50_ms": 9.91,
+      "p95_ms": 10.42,
+      "p99_ms": 10.53,
+      "max_ms": 10.53
     },
     "adapter --version": {
       "samples": 100,
-      "p50_ms": 52.18,
-      "p95_ms": 53.33,
-      "p99_ms": 53.9,
-      "max_ms": 53.9
+      "p50_ms": 51.45,
+      "p95_ms": 52.56,
+      "p99_ms": 52.81,
+      "max_ms": 52.81
     },
     "luslc --show-style": {
       "samples": 100,
-      "p50_ms": 1.61,
-      "p95_ms": 1.74,
-      "p99_ms": 1.84,
-      "max_ms": 1.84
+      "p50_ms": 1.54,
+      "p95_ms": 1.7,
+      "p99_ms": 1.75,
+      "max_ms": 1.75
     }
   },
   "documents": [
@@ -38,40 +38,40 @@
       "cases": {
         "clang-format process": {
           "samples": 100,
-          "p50_ms": 13.68,
-          "p95_ms": 14.46,
-          "p99_ms": 14.71,
-          "max_ms": 14.71,
-          "peak_kib": 67620
+          "p50_ms": 11.31,
+          "p95_ms": 12.01,
+          "p99_ms": 12.21,
+          "max_ms": 12.21,
+          "peak_kib": 67588
         },
         "editor request (adapter process)": {
           "samples": 100,
-          "p50_ms": 55.46,
-          "p95_ms": 57.05,
-          "p99_ms": 57.56,
-          "max_ms": 57.56,
-          "peak_kib": 67776
+          "p50_ms": 54.95,
+          "p95_ms": 56.21,
+          "p99_ms": 57.2,
+          "max_ms": 57.2,
+          "peak_kib": 67676
         },
         "warm adapter, clang-format process": {
           "samples": 100,
-          "p50_ms": 14.91,
-          "p95_ms": 15.76,
-          "p99_ms": 16.06,
-          "max_ms": 16.06
+          "p50_ms": 12.67,
+          "p95_ms": 13.58,
+          "p99_ms": 13.84,
+          "max_ms": 13.84
         },
         "warm library worker": {
           "samples": 100,
           "p50_ms": 0.52,
-          "p95_ms": 0.58,
-          "p99_ms": 0.59,
-          "max_ms": 0.59
+          "p95_ms": 0.57,
+          "p99_ms": 0.64,
+          "max_ms": 0.64
         },
         "warm adapter, warm library worker": {
           "samples": 100,
-          "p50_ms": 1.76,
-          "p95_ms": 2.0,
-          "p99_ms": 2.07,
-          "max_ms": 2.07
+          "p50_ms": 1.79,
+          "p95_ms": 1.96,
+          "p99_ms": 2.08,
+          "max_ms": 2.08
         }
       }
     },
@@ -83,40 +83,40 @@
       "cases": {
         "clang-format process": {
           "samples": 100,
-          "p50_ms": 19.28,
-          "p95_ms": 20.01,
-          "p99_ms": 20.3,
-          "max_ms": 20.3,
-          "peak_kib": 69308
+          "p50_ms": 17.63,
+          "p95_ms": 18.44,
+          "p99_ms": 18.78,
+          "max_ms": 18.78,
+          "peak_kib": 69244
         },
         "editor request (adapter process)": {
           "samples": 100,
-          "p50_ms": 72.5,
-          "p95_ms": 74.76,
-          "p99_ms": 76.32,
-          "max_ms": 76.32,
-          "peak_kib": 69220
+          "p50_ms": 71.92,
+          "p95_ms": 73.03,
+          "p99_ms": 73.91,
+          "max_ms": 73.91,
+          "peak_kib": 69264
         },
         "warm adapter, clang-format process": {
           "samples": 100,
-          "p50_ms": 32.41,
-          "p95_ms": 33.15,
-          "p99_ms": 34.35,
-          "max_ms": 34.35
+          "p50_ms": 31.09,
+          "p95_ms": 31.84,
+          "p99_ms": 33.27,
+          "max_ms": 33.27
         },
         "warm library worker": {
           "samples": 100,
-          "p50_ms": 4.4,
-          "p95_ms": 4.49,
-          "p99_ms": 4.53,
-          "max_ms": 4.53
+          "p50_ms": 4.33,
+          "p95_ms": 4.42,
+          "p99_ms": 4.46,
+          "max_ms": 4.46
         },
         "warm adapter, warm library worker": {
           "samples": 100,
-          "p50_ms": 17.98,
-          "p95_ms": 18.64,
-          "p99_ms": 21.29,
-          "max_ms": 21.29
+          "p50_ms": 17.49,
+          "p95_ms": 17.86,
+          "p99_ms": 20.62,
+          "max_ms": 20.62
         }
       }
     },
@@ -128,57 +128,57 @@
       "cases": {
         "clang-format process": {
           "samples": 100,
-          "p50_ms": 58.3,
-          "p95_ms": 59.44,
-          "p99_ms": 59.97,
-          "max_ms": 59.97,
-          "peak_kib": 76712
+          "p50_ms": 57.67,
+          "p95_ms": 58.78,
+          "p99_ms": 58.95,
+          "max_ms": 58.95,
+          "peak_kib": 76672
         },
         "editor request (adapter process)": {
           "samples": 100,
-          "p50_ms": 162.04,
-          "p95_ms": 164.94,
-          "p99_ms": 188.43,
-          "max_ms": 188.43,
-          "peak_kib": 78424
+          "p50_ms": 159.62,
+          "p95_ms": 161.25,
+          "p99_ms": 162.19,
+          "max_ms": 162.19,
+          "peak_kib": 78440
         },
         "warm adapter, clang-format process": {
           "samples": 100,
-          "p50_ms": 118.89,
-          "p95_ms": 122.36,
-          "p99_ms": 124.73,
-          "max_ms": 124.73
+          "p50_ms": 118.28,
+          "p95_ms": 121.4,
+          "p99_ms": 125.07,
+          "max_ms": 125.07
         },
         "warm library worker": {
           "samples": 100,
-          "p50_ms": 40.36,
-          "p95_ms": 41.65,
-          "p99_ms": 42.24,
-          "max_ms": 42.24
+          "p50_ms": 40.14,
+          "p95_ms": 41.4,
+          "p99_ms": 42.15,
+          "max_ms": 42.15
         },
         "warm adapter, warm library worker": {
           "samples": 100,
-          "p50_ms": 100.83,
-          "p95_ms": 104.87,
-          "p99_ms": 111.17,
-          "max_ms": 111.17
+          "p50_ms": 100.4,
+          "p95_ms": 102.82,
+          "p99_ms": 105.73,
+          "max_ms": 105.73
         }
       }
     }
   ],
   "library_worker": {
-    "peak_kib": 19980,
+    "peak_kib": 19976,
     "bytes": 3374744
   },
   "recovery": {
     "cancellation": {
       "samples": 20,
-      "p50_ms": 0.67,
-      "p95_ms": 1.17,
-      "p99_ms": 1.17,
-      "max_ms": 1.17
+      "p50_ms": 1.28,
+      "p95_ms": 1.38,
+      "p99_ms": 1.38,
+      "max_ms": 1.38
     },
     "deadline_ms": 250,
-    "deadline_total_ms": 292.1
+    "deadline_total_ms": 291.68
   }
 }

@@ -415,7 +415,9 @@ def _mark_overrides(source: str, units: list[Unit], style: Style) -> list[Unit]:
         added.append(Unit(match.start(), match.start() + len(text), "marker", text, shown[text], False))
     if open_line != 0:
         raise SlangFormatError(f"Line {open_line}: '{style.disable}' is never closed. Add '{style.enable}' after the code.")
-    return sorted([*units, *added], key=lambda unit: unit.start)
+    # A project may choose clang-format's own spelling, which scan() has already marked.
+    starts = {unit.start for unit in added}
+    return sorted([*(unit for unit in units if unit.start not in starts), *added], key=lambda unit: unit.start)
 
 
 def _present_as_cpp(source: str, units: list[Unit]) -> tuple[list[Unit], set[int]]:
@@ -766,6 +768,51 @@ def _resolve_file_style(options, path: Path, root: Path) -> Style:
     return clang_format_style()
 
 
+def _own_process_tree() -> None:
+    """Let the editor stop clang-format together with this process, which alone enforces its deadline.
+
+    On Unix this process leads a group that the editor kills. On Windows it joins a job that ends when
+    its only handle closes, which happens however this process stops. Children join the job too.
+    """
+    if os.name != "nt":
+        try:
+            os.setsid()
+        except PermissionError:
+            pass  # Already a group leader, as when a shell starts the tool.
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    class BasicLimit(ctypes.Structure):
+        _fields_ = [("process_time", ctypes.c_longlong), ("job_time", ctypes.c_longlong), ("flags", wintypes.DWORD),
+                    ("minimum_working_set", ctypes.c_size_t), ("maximum_working_set", ctypes.c_size_t),
+                    ("active_process_limit", wintypes.DWORD), ("affinity", ctypes.c_size_t),
+                    ("priority", wintypes.DWORD), ("scheduling_class", wintypes.DWORD)]
+
+    class ExtendedLimit(ctypes.Structure):
+        _fields_ = [("basic", BasicLimit), ("io_counters", ctypes.c_ulonglong * 6), ("process_memory", ctypes.c_size_t),
+                    ("job_memory", ctypes.c_size_t), ("peak_process_memory", ctypes.c_size_t),
+                    ("peak_job_memory", ctypes.c_size_t)]
+
+    kill_on_job_close = 0x2000
+    extended_limit_information = 9
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+    kernel.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    # The handle is not inherited and is left open on purpose: this process closes it by ending.
+    job = kernel.CreateJobObjectW(None, None)
+    limits = ExtendedLimit()
+    limits.basic.flags = kill_on_job_close
+    if (not job or not kernel.SetInformationJobObject(job, extended_limit_information, ctypes.byref(limits),
+                                                      ctypes.sizeof(limits))
+            or not kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess())):
+        raise SlangFormatError(f"Windows could not supervise clang-format (error {ctypes.get_last_error()}). "
+                               "Restart the editor and format again.")
+
+
 def _format_document(options) -> int:
     """The editor's protocol: resolved style rows, then the draft, on stdin; replacement XML on stdout."""
     data = sys.stdin.buffer.read(MAX_STYLE_BYTES + MAX_SOURCE_BYTES + 1)
@@ -832,13 +879,9 @@ def main(arguments=None) -> int:
     options = parser.parse_args(arguments)
     if options.timeout <= 0 or options.style_bytes < 0 or options.style_bytes > MAX_STYLE_BYTES:
         parser.error("--timeout must be positive and --style-bytes within its limit")
-    if options.assume_filename is not None and hasattr(os, "setsid"):
-        # The editor stops this process group, so a cancelled request also stops its clang-format.
-        try:
-            os.setsid()
-        except PermissionError:
-            pass  # Already a group leader, as when a shell starts the tool.
     try:
+        if options.assume_filename is not None or options.version is True:
+            _own_process_tree()
         options.clang_format = options.clang_format or find_clang_format()
         if options.version is True:
             print(read_version(options.clang_format, options.timeout))

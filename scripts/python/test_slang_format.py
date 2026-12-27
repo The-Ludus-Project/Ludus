@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -34,10 +35,10 @@ def text_of(lines) -> str:
 
 def write_case(root: Path, case: dict) -> Path:
     for name, lines in case["files"].items():
-        (root / name).write_text(text_of(lines), encoding="utf-8")
+        (root / name).write_text(text_of(lines), encoding="utf-8", newline="\n")
     source = root / "graphs/case.slang"
     source.parent.mkdir(exist_ok=True)
-    source.write_text(text_of(case["source"]), encoding="utf-8")
+    source.write_text(text_of(case["source"]), encoding="utf-8", newline="\n")
     return source
 
 
@@ -162,6 +163,50 @@ class StandInTests(unittest.TestCase):
         output = "// clang-format off\nint x;\n// clang-format on\nint y;\n"
         self.assertEqual(slang_format.apply_edits(source, self.edits(source, output)),
                          "// clang-format off\nint   x;\n// clang-format on\nint y;\n")
+
+
+class CancellationTests(unittest.TestCase):
+    """Stopping the adapter stops its clang-format on every host, in both processes the editor starts."""
+
+    def is_beating(self, heartbeat: Path) -> bool:
+        before = heartbeat.stat().st_size
+        time.sleep(0.5)
+        return heartbeat.stat().st_size != before
+
+    def test_stopping_the_adapter_stops_its_formatter(self):
+        for mode in (["--version"], ["--assume-filename", "a.slang", "--style-bytes", "0"]):
+            with self.subTest(mode=mode[0]), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                heartbeat = root / "heartbeat"
+                script = root / "stuck.py"
+                # It stops by itself in the end, so a failure leaves nothing behind.
+                script.write_text("import pathlib, sys, time\nfor _ in range(600):\n"
+                                  "    with pathlib.Path(sys.argv[1]).open('a') as stream:\n        stream.write('x')\n"
+                                  "    time.sleep(0.02)\n", encoding="utf-8")
+                tool = root / ("clang-format.bat" if os.name == "nt" else "clang-format")
+                tool.write_text(f'@"{sys.executable}" "{script}" "{heartbeat}"\n' if os.name == "nt" else
+                                f"#!/bin/sh\nexec '{sys.executable}' '{script}' '{heartbeat}'\n", encoding="utf-8")
+                tool.chmod(0o755)
+                rows = "Ludus v2\nLudus:0: ColumnLimit = 120\n"
+                arguments = [str(len(rows)) if argument == "0" else argument for argument in mode]
+                process = subprocess.Popen([sys.executable, "-I", "-S", "-B", str(ADAPTER), "--clang-format", str(tool),
+                                            "--root", str(root), *arguments], stdin=subprocess.PIPE,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                process.stdin.write((rows + "int  x;\n").encode("utf-8"))
+                process.stdin.close()
+                deadline = time.monotonic() + 20
+                while not (heartbeat.is_file() and heartbeat.stat().st_size > 0):
+                    self.assertIsNone(process.poll(), "the adapter stopped first")
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.02)
+                self.assertTrue(self.is_beating(heartbeat))
+                if os.name == "nt":
+                    process.kill()
+                else:
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=10)
+                process.stderr.close()
+                self.assertFalse(self.is_beating(heartbeat), "clang-format outlived its adapter")
 
 
 @unittest.skipUnless(CLANG_FORMAT, f"requires pinned {engine.pinned_llvm_tool(ROOT, 'clang-format')}")

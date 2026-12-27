@@ -481,16 +481,16 @@ same bytes.
 
 | Document | Editor request | Warm adapter, process | Warm adapter, library | Library alone |
 | --- | ---: | ---: | ---: | ---: |
-| 48 lines, 1.7 KiB | 55 / 57 / 58 ms | 15 / 16 / 16 ms | 1.8 / 2.0 / 2.1 ms | 0.5 / 0.6 / 0.6 ms |
-| 396 lines, 22 KiB | 73 / 75 / 76 ms | 32 / 33 / 34 ms | 18 / 19 / 21 ms | 4.4 / 4.5 / 4.5 ms |
-| 1,656 lines, 82 KiB | 162 / 165 / 188 ms | 119 / 122 / 125 ms | 101 / 105 / 111 ms | 40 / 42 / 42 ms |
+| 48 lines, 1.7 KiB | 55 / 56 / 57 ms | 13 / 14 / 14 ms | 1.8 / 2.0 / 2.1 ms | 0.5 / 0.6 / 0.6 ms |
+| 396 lines, 22 KiB | 72 / 73 / 74 ms | 31 / 32 / 33 ms | 17 / 18 / 21 ms | 4.3 / 4.4 / 4.5 ms |
+| 1,656 lines, 82 KiB | 160 / 161 / 162 ms | 118 / 121 / 125 ms | 100 / 103 / 106 ms | 40 / 41 / 42 ms |
 
 Each cell is p50 / p95 / p99 of 100 requests after five unrecorded ones, with no
 timeout and no omitted sample. The editor also checks the tool's version before
-each request, which adds 52 / 53 / 54 ms. Resolving the style takes under 2 ms.
-The largest process of a request held 78 MiB. The prototype held 20 MiB and is
-a 3.4 MB program. Stopping a stuck formatter took 0.7 ms at p50 and 1.2 ms at
-most in 20 cancellations, and a 250 ms deadline reported its error after 292 ms.
+each request, which adds 51 / 53 / 53 ms. Resolving the style takes under 2 ms.
+The largest process of a request held 77 MiB. The prototype held 20 MiB and is
+a 3.4 MB program. Stopping the adapter and a stuck clang-format took 1.3 ms at
+p50 and 1.4 ms at most in 20 cancellations, and a 250 ms deadline reported its error after 292 ms.
 The host was a four-processor Linux cloud machine with clang-format 23.1.8 and
 Python 3.13.18. It is not an editor reference host. The
 [raw results](../development/slang-formatting-measurements.json) record source
@@ -514,7 +514,8 @@ python3 scripts/python/measure_slang_format.py --clang-format clang-format-23 --
 One request runs per document. A newer one replaces the request that waits, and
 runs when the active one ends. Cancelling, closing the document or reaching the
 deadline stops the adapter together with its clang-format and leaves the draft
-unchanged. This follows LLVM's [LibFormat](https://clang.llvm.org/docs/LibFormat.html)
+unchanged. The adapter leads a process group on Linux and macOS, and joins a
+job object that ends with it on Windows. This follows LLVM's [LibFormat](https://clang.llvm.org/docs/LibFormat.html)
 and [ClangFormat](https://clang.llvm.org/docs/ClangFormat.html) documentation.
 Thanks to their authors.
 

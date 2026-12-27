@@ -53,8 +53,8 @@ def verify(prefix: Path, clang_format: str) -> int:
             project = Path(directory)
             (project / "graphs").mkdir()
             for name, lines in case["files"].items():
-                (project / name).write_text(text_of(lines), encoding="utf-8")
-            (project / "graphs/case.slang").write_text(text_of(case["source"]), encoding="utf-8")
+                (project / name).write_text(text_of(lines), encoding="utf-8", newline="\n")
+            (project / "graphs/case.slang").write_text(text_of(case["source"]), encoding="utf-8", newline="\n")
             # The installed adapter finds its own luslc; only the source adapter is told where one is.
             actual = run(installed, clang_format, project)
             expected = run(SOURCE_ADAPTER, clang_format, project, luslc)

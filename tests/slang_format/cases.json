@@ -255,6 +255,38 @@
   ]
  },
  {
+  "name": "project markers spelled like clang-format",
+  "files": {
+   ".lusl-format": [
+    "IndentWidth: 4",
+    "Ludus:",
+    "  Overrides:",
+    "    Disable: \"// clang-format off\"",
+    "    Enable: \"// clang-format on\""
+   ]
+  },
+  "source": [
+   "void Table()",
+   "{",
+   "  int  before;",
+   "  // clang-format off",
+   "  int   kept;",
+   "  // clang-format on",
+   "  int  after;",
+   "}"
+  ],
+  "expected": [
+   "void Table()",
+   "{",
+   "    int before;",
+   "    // clang-format off",
+   "  int   kept;",
+   "    // clang-format on",
+   "    int after;",
+   "}"
+  ]
+ },
+ {
   "name": "generic closers may join and operators may not split",
   "files": {
    ".clang-format": [
