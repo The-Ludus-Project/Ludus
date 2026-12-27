@@ -364,6 +364,58 @@ TEST_CASE("Track and binding shape errors name the offending identity", "[sequen
     }
 }
 
+TEST_CASE("Physical camera channels must suit the camera's settings", "[sequencer][binding][physical]")
+{
+    Fixture fixture;
+    const SequenceOpticsKey focalLength{0, 35};
+    const SequenceLensKey lens{ .Tick = 0, .Value = MakeCamera(0).Lens };
+    SequenceDiagnostic diagnostic;
+    const auto validate = [&fixture, &diagnostic]() {
+        return TryValidateSequenceDefinition(fixture.GetDefinition(), {}, diagnostic);
+    };
+    SequenceTrack& track = fixture.Tracks[0];
+    track =
+    {
+        .TrackId = CAMERA_POSITION_TRACK,
+        .BindingId = CAMERA_A,
+        .Channel = SequenceChannel::CameraFocalLength,
+        .OpticsKeys = {&focalLength, 1},
+    };
+    // The camera has no physical settings yet.
+    CHECK(validate() == SequenceStatus::UnsupportedChannel);
+    CHECK(diagnostic.TrackId == CAMERA_POSITION_TRACK);
+
+    SequenceBinding& binding = fixture.Bindings[0];
+    binding.HasPhysicalSettings = true;
+    CHECK(validate() == SequenceStatus::UnsupportedChannel); // The settings author a field of view.
+    track.Channel = SequenceChannel::CameraFNumber;
+    CHECK(validate() == SequenceStatus::Success);
+    binding.Physical.Lens.Authority = camera::CameraFieldOfViewAuthority::FocalLength;
+    binding.Physical.Lens.VerticalFov = 0;
+    binding.Physical.Lens.FocalLengthMillimetres = 50;
+    track.Channel = SequenceChannel::CameraFocalLength;
+    REQUIRE(validate() == SequenceStatus::Success);
+
+    PreparedSequencePlan plan;
+    REQUIRE(TryPrepareSequencePlan(fixture.GetDefinition(), fixture.GetCatalog(), {}, plan, diagnostic) ==
+            SequenceStatus::Success);
+    camera::CameraSample sample;
+    REQUIRE(TryEvaluateSequenceCamera(plan.GetSequence(), CAMERA_A, {}, sample) == SequenceStatus::Success);
+    CHECK(sample.Optics.FocalLengthMillimetres == 35);
+
+    track.Channel = SequenceChannel::CameraLens;
+    track.OpticsKeys = {};
+    track.LensKeys = {&lens, 1};
+    CHECK(validate() == SequenceStatus::UnsupportedChannel);
+    binding.Physical.Lens.FNumber = -1;
+    CHECK(validate() == SequenceStatus::InvalidArgument);
+    CHECK(diagnostic.BindingId == CAMERA_A);
+    // Settings that the flag leaves unused would be lost silently.
+    binding.Physical.Lens.FNumber = 4;
+    binding.HasPhysicalSettings = false;
+    CHECK(validate() == SequenceStatus::InvalidArgument);
+}
+
 TEST_CASE("Camera selection must cover playback without gaps or overlaps", "[sequencer][binding]")
 {
     SECTION("gap between intervals")

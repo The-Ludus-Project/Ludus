@@ -11,7 +11,7 @@ TEST_CASE("LUSEQ header offsets match the v1 wire format", "[sequence_format]")
     REQUIRE(format::MAGIC.size() == 8);
     REQUIRE(format::MAGIC.back() == '\0');
     REQUIRE(format::VERSION_OFFSET == 8);
-    REQUIRE(format::RESERVED_OFFSET == 12);
+    REQUIRE(format::PHYSICAL_CAMERA_COUNT_OFFSET == 12);
     REQUIRE(format::SEQUENCE_ID_OFFSET == 16);
     REQUIRE(format::WORLD_DOCUMENT_OFFSET == 32);
     REQUIRE(format::WORLD_DIGEST_OFFSET == 48);
@@ -53,6 +53,26 @@ TEST_CASE("LUSEQ record offsets match the v1 wire format", "[sequence_format]")
     REQUIRE(format::VISIBILITY_KEY_BYTES == 12);
     REQUIRE(format::LENS_KEY_BYTES == 36);
     REQUIRE(format::MAX_KEY_RECORD_BYTES == 36);
+}
+
+TEST_CASE("LUSEQ physical camera records match the v2 wire format", "[sequence_format]")
+{
+    using enum format::PhysicalCameraWord;
+    REQUIRE(format::VERSION_2 == 2);
+    REQUIRE(format::GetPhysicalCameraWordOffset(SensorWidth) == 8);
+    REQUIRE(format::GetPhysicalCameraWordOffset(FocalLength) == 28);
+    REQUIRE(format::GetPhysicalCameraWordOffset(FocusDistance) == 44);
+    REQUIRE(format::GetPhysicalCameraWordOffset(ShutterAuthority) == 56);
+    REQUIRE(format::GetPhysicalCameraWordOffset(Iso) == 76);
+    REQUIRE(format::GetPhysicalCameraWordOffset(ExposurePolicy) == 84);
+    REQUIRE(format::GetPhysicalCameraWordOffset(HasWhiteBalance) == 120);
+    REQUIRE(format::GetPhysicalCameraWordOffset(DepthOfField) == 132);
+    REQUIRE(format::GetPhysicalCameraWordOffset(MetresPerWorldUnit) == 148);
+    REQUIRE(format::PHYSICAL_CAMERA_RECORD_BYTES == 152);
+    REQUIRE(format::OPTICS_KEY_FLAGS_FIELD == 16);
+    REQUIRE(format::OPTICS_KEY_BYTES == 20);
+    REQUIRE(format::CHANNEL_CAMERA_FOCAL_LENGTH == 8);
+    REQUIRE(format::CHANNEL_CAMERA_FOCUS_DISTANCE == 12);
 }
 
 TEST_CASE("LUSEQ tags are distinct and nonzero", "[sequence_format]")

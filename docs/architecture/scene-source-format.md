@@ -469,7 +469,56 @@ A saved selection of the original right side needs repair after the split.
 | `eye` | Centre of projection, metres. |
 | `target` | A point the camera looks at, distinct from `eye`. |
 | `up` | Approximate up direction, not parallel to the view direction. |
-| `vertical_fov_degrees` | Full vertical field of view, in (0, 180) degrees. |
+| `vertical_fov_degrees` | Full vertical field of view, in (0, 180) degrees. Omit it when `physical` gives a focal length. |
+| `physical` | Optional [physical camera](#physical-camera) settings. |
+
+### Physical camera
+
+The optional `physical` block describes the camera's sensor, lens, shutter and
+sensitivity. Its values become the start view's
+[physical camera settings](camera-systems.md#physical-camera-model). A 50 mm
+lens at f/2 focused 3 m away needs only this:
+
+```json
+"camera": {
+  "eye": [0, 1.6, 4],
+  "target": [0, 1.2, 0],
+  "up": [0, 1, 0],
+  "physical": {
+    "lens": {"focal_length_mm": 50, "f_number": 2, "focus_distance": 3},
+    "effects": {"depth_of_field": "physical"}
+  }
+}
+```
+
+Every member is optional and defaults to the Game default preset, which turns
+defocus and motion blur off and leaves exposure to the view.
+
+| Member | Value |
+| --- | --- |
+| `sensor.width_mm`, `sensor.height_mm` | Sensor size, default 36 × 24 mm |
+| `sensor.gate_fit` | `"fill"` (default), `"overscan"`, `"horizontal"` or `"vertical"` |
+| `sensor.anamorphic_squeeze` | Horizontal desqueeze factor, default 1 |
+| `lens.focal_length_mm` | Focal length. It replaces `vertical_fov_degrees`. |
+| `lens.f_number`, `lens.t_stop` | Aperture; the T-stop, when given, sets exposure only |
+| `lens.focus_distance` | Metres in front of the eye, or `"infinity"` |
+| `lens.blade_count`, `lens.blade_rotation` | Aperture blades, 0 for a circle; rotation in radians |
+| `shutter.exposure_time_seconds` | Exposure time |
+| `shutter.angle_degrees` | Shutter angle, instead of an exposure time |
+| `shutter.frame_rate`, `shutter.offset_seconds` | Frame rate for the angle; opening time relative to the frame |
+| `sensitivity.iso`, `sensitivity.compensation_stops` | ISO speed; positive compensation brightens |
+| `exposure.policy` | `"physical"`, `"metered"` or `"manual"` with `manual_ev100` |
+| `exposure.priority` | `"aperture"`, `"shutter"` or `"iso"`: what a metered camera keeps fixed |
+| `exposure.min_…`, `exposure.max_…` | Metering limits: `f_number`, `exposure_time_seconds` and `iso` |
+| `white_balance.temperature_kelvin`, `white_balance.tint_duv` | Adapted white; omit the block for no adaptation |
+| `effects.depth_of_field`, `effects.motion_blur` | `"off"`, `"physical"` or `"override"` |
+| `effects.override_f_number`, `effects.override_exposure_time_seconds` | Values for `"override"` |
+| `metres_per_world_unit` | World scale, default 1 |
+
+A camera has one authority for its field of view. Import rejects a camera with
+both `vertical_fov_degrees` and `physical.lens.focal_length_mm` and names both
+members. It also rejects an unknown member and a value outside its range, naming
+the member and the range that is accepted.
 
 ### Material
 

@@ -12,6 +12,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <string>
 
 using namespace ludus::runtime::sequence_capture;
@@ -304,6 +305,64 @@ TEST_CASE("Delayed frames still commit all 96 ordinals in order", "[sequence_cap
     CheckCommittedImages(directory, FRAME_COUNT);
     // A finished run reports its outcome again without more work.
     CHECK(runner.Service(renderer) == SequenceCaptureStatus::Success);
+}
+
+TEST_CASE("A physical camera's optics are recorded per frame for the output extent", "[sequence_capture][physical]")
+{
+    namespace camera = ludus::gameplay::camera;
+    namespace content = ludus::content::sequence_content;
+    CorridorFixture fixture;
+    content::SequenceBindingRecord& binding = fixture.Document.Bindings[0];
+    binding.HasPhysicalSettings = true;
+    binding.Physical.Sensor.GateFit = camera::CameraGateFit::Horizontal;
+    binding.Physical.Lens.Authority = camera::CameraFieldOfViewAuthority::FocalLength;
+    binding.Physical.Lens.VerticalFov = 0;
+    binding.Physical.Lens.FocalLengthMillimetres = 36;
+    binding.Physical.Lens.FNumber = 2;
+    binding.Physical.Lens.IsFocusedAtInfinity = true;
+    binding.Physical.Lens.FocusDistance = 0;
+    binding.Physical.Effects.DepthOfField = camera::CameraEffectPolicy::Physical;
+    // Complete lens tracks do not combine with physical settings.
+    usize kept = 0;
+    for (usize index = 0; index < fixture.Document.Tracks.GetSize(); ++index)
+    {
+        const content::SequenceTrackRecord track = fixture.Document.Tracks[index];
+        if (track.BindingId != binding.BindingId ||
+            track.Channel != ludus::gameplay::sequencer::SequenceChannel::CameraLens)
+        {
+            fixture.Document.Tracks[kept] = track;
+            ++kept;
+        }
+    }
+    fixture.Document.Tracks.Resize(kept);
+    REQUIRE(content::TryMakeSequenceDefinition(fixture.Document, fixture.Definition) ==
+            content::SequenceContentStatus::Success);
+
+    SequenceCapturePlan plan;
+    REQUIRE(fixture.Prepare({ .Width = WIDTH, .Height = HEIGHT }, plan) == SequenceCaptureStatus::Success);
+    ScratchDirectory directory;
+    FakeRenderer renderer;
+    SequenceCaptureRunner runner;
+    REQUIRE(runner.Start(plan, DESCRIPTION, directory.Path.GetView()) == SequenceCaptureStatus::Success);
+    REQUIRE(RunToEnd(runner, renderer, directory) == SequenceCaptureStatus::Success);
+    const Manifest manifest(ReadText(directory.Join("run.json")));
+    const parsing::JsonValue physical = manifest.GetFrames().At(0).Get("camera");
+    double number = 0;
+    // A 36 mm wide gate behind a 36 mm lens in a 16:9 output is 20.25 mm high.
+    REQUIRE(physical.Get("lens").Get("vertical_fov_radians").Number(number) == true);
+    CHECK(std::abs(number - 2 * std::atan(20.25 / 72)) < 1e-6);
+    const parsing::JsonValue optics = physical.Get("optics");
+    REQUIRE(optics.Get("focal_length_mm").Number(number) == true);
+    CHECK(number == 36);
+    REQUIRE(optics.Get("aperture_diameter").Number(number) == true);
+    CHECK(std::abs(number - 0.018) < 1e-8);
+    std::string_view focus;
+    REQUIRE(optics.Get("focus_distance").String(focus) == true);
+    CHECK(focus == "infinity");
+    REQUIRE(optics.Get("gate_mm").At(1).Number(number) == true);
+    CHECK(std::abs(number - 20.25) < 1e-5);
+    // The other camera has no physical settings, so its record is unchanged.
+    CHECK(manifest.GetFrames().At(FRAME_COUNT - 1).Get("camera").Get("optics").Valid() == false);
 }
 
 TEST_CASE("Injected delay changes neither images nor the manifest", "[sequence_capture]")

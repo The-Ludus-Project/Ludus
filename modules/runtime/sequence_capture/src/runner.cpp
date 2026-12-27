@@ -23,9 +23,9 @@ using foundation::usize;
 /// content::MAX_MESSAGE_BYTES each once escaped, since control characters are rejected)
 /// and the fixed members.
 constexpr usize MANIFEST_BASE_BYTES = usize{8} * 1024;
-/// Upper bound of one frame record: integers, eleven shortest round-trip numbers,
+/// Upper bound of one frame record: integers, twenty-three shortest round-trip numbers,
 /// a file name and a SHA-256.
-constexpr usize MANIFEST_FRAME_BYTES = 1024;
+constexpr usize MANIFEST_FRAME_BYTES = 2048;
 /// Digits of the zero-padded ordinal in an image name, `frame-000042.png`.
 constexpr usize IMAGE_ORDINAL_DIGITS = 6;
 constexpr std::string_view IMAGE_PREFIX = "frame-";
@@ -141,6 +141,39 @@ void WriteDigest(parsing::JsonWriter& inoutWriter, const content::Digest& digest
     inoutWriter.String({text.GetData(), text.GetSize()});
 }
 
+/// Write the resolved optics of a camera with physical settings, with their units in the member names.
+void WriteOptics(parsing::JsonWriter& inoutWriter, const camera::CameraOptics& optics) noexcept
+{
+    const auto writeNumber = [&inoutWriter](std::string_view member, foundation::float32 value) noexcept {
+        inoutWriter.Raw(member);
+        inoutWriter.Number(static_cast<foundation::float64>(value));
+    };
+    writeNumber(",\"optics\":{\"aperture_diameter\":", optics.ApertureDiameter);
+    inoutWriter.Raw(",\"focus_distance\":");
+    if (optics.IsFocusedAtInfinity == true)
+    {
+        inoutWriter.String("infinity");
+    }
+    else
+    {
+        inoutWriter.Number(static_cast<foundation::float64>(optics.FocusDistance));
+    }
+    inoutWriter.Raw(",\"blade_count\":");
+    inoutWriter.Integer(optics.ApertureBladeCount);
+    writeNumber(",\"blade_rotation_radians\":", optics.ApertureBladeRotation);
+    writeNumber(",\"shutter_seconds\":", optics.ShutterSeconds);
+    writeNumber(",\"shutter_offset_seconds\":", optics.ShutterOffsetSeconds);
+    inoutWriter.Raw(",\"exposure_source\":");
+    inoutWriter.String(optics.ExposureSource == camera::CameraExposureSource::Camera ? "camera" : "view");
+    writeNumber(",\"ev100\":", optics.ExposureValue100);
+    writeNumber(",\"white_point\":[", optics.WhitePoint.X);
+    writeNumber(",", optics.WhitePoint.Y);
+    writeNumber("],\"focal_length_mm\":", optics.FocalLengthMillimetres);
+    writeNumber(",\"gate_mm\":[", optics.GateWidthMillimetres);
+    writeNumber(",", optics.GateHeightMillimetres);
+    inoutWriter.Raw("]}");
+}
+
 void WriteFrame(parsing::JsonWriter& inoutWriter, const SequenceCaptureRunner::FrameRecord& record) noexcept
 {
     const SequenceCaptureFrame& frame = record.Frame;
@@ -183,7 +216,12 @@ void WriteFrame(parsing::JsonWriter& inoutWriter, const SequenceCaptureRunner::F
     inoutWriter.Number(static_cast<foundation::float64>(sample.Lens.NearPlane));
     inoutWriter.Raw(",\"far\":");
     inoutWriter.Number(static_cast<foundation::float64>(sample.Lens.FarPlane));
-    inoutWriter.Raw("}},\"file\":");
+    inoutWriter.Raw("}");
+    if (sample.Optics != camera::CameraOptics{})
+    {
+        WriteOptics(inoutWriter, sample.Optics);
+    }
+    inoutWriter.Raw("},\"file\":");
     ImageName name{};
     inoutWriter.String(FormatImageName(frame.Ordinal, name));
     inoutWriter.Raw(",\"sha256\":");

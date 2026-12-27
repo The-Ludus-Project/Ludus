@@ -601,10 +601,11 @@ ExitCode Run(const Options& options) noexcept
         sequence_content::SequenceContentStatus::Success)
     {
         LUDUS_LOG_ERROR(SEQUENCE_CAPTURE_LOG,
-                        "{} is not a valid sequence: {} (status {}). Fix that member and rerun.",
+                        "{} is not a valid sequence: {}: {}. Fix that member and rerun.",
                         options.Sequence,
                         error.Field.View(),
-                        static_cast<uint32>(error.Status));
+                        error.Reason.Length > 0 ? error.Reason.View()
+                                                : sequence_content::GetSequenceContentStatusName(error.Status));
         return ExitCode::InvalidSequence;
     }
     sequence_content::SequenceDefinitionView definition;

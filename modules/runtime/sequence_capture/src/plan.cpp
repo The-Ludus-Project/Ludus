@@ -246,9 +246,16 @@ TryGetSequenceCaptureFrame(const SequenceCapturePlan& plan, uint64 ordinal, Sequ
     {
         return ToCaptureStatus(status);
     }
+    // A camera with physical settings fits its sensor to the output, so its field of view depends on the extent.
+    const gameplay::camera::PhysicalCameraView view
+    {
+        .ViewportAspect =
+            static_cast<foundation::float32>(plan.GetWidth()) / static_cast<foundation::float32>(plan.GetHeight()),
+    };
     status = sequencer::TryEvaluateSequenceCamera(sequence.GetSequence(),
                                                   selection.CameraBindingId,
                                                   frame.Time,
+                                                  view,
                                                   frame.Camera);
     if (status != sequencer::SequenceStatus::Success)
     {

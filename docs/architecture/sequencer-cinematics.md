@@ -159,7 +159,7 @@ definition cannot disagree about what is valid.
 | Piece | Owner | Contract |
 | --- | --- | --- |
 | Durable definition and resolution | `Ludus::GameplaySequencer`, `binding.hpp` | Borrowed `SequenceDefinition`, `TryValidateSequenceDefinition`, `TryPrepareSequencePlan` against a `SequenceSceneCatalog`, `TryEvaluateSequenceCameraSelection` |
-| Cooked layout | `Ludus::SequenceFormat` (`modules/content/sequence_format`) | Header-only LUSEQ v1 tags, field offsets, record widths and admission limits |
+| Cooked layout | `Ludus::SequenceFormat` (`modules/content/sequence_format`) | Header-only LUSEQ v1 and v2 tags, field offsets, record widths and admission limits |
 | Source document and codecs | `Ludus::SequenceContent` (`modules/content/sequence_content`) | `.luseq.json` reader and canonical writer, deterministic cooker and validating decoder |
 
 ### Definitions and validation
@@ -178,6 +178,9 @@ survive rename and reordering; labels are authoring data only.
 - a World-object binding without a World document, or a legacy binding without
   a pinned World content digest;
 - an object channel on a camera binding, or the reverse;
+- a [physical camera channel](#physical-lens-tracks) on a camera whose settings
+  do not author that value, or a complete lens track on a camera with physical
+  settings;
 - a track without keys, or keys in a view that does not match its channel;
 - two enabled tracks writing one binding channel (`ConflictingWriter`, naming
   both tracks; row order does not change the answer);
@@ -288,19 +291,78 @@ A `.luseq.json` document has this shape (abridged to one binding of each kind):
   `step` or `linear`. Vectors and quaternions are arrays; quaternions are
   `(x, y, z, w)`. Distances are world units and angles are radians.
 
+### Physical lens tracks
+
+A sequence camera can carry the [physical camera model](camera-systems.md#physical-camera-model).
+Add a `physical` object beside its `lens`, with the same members as the
+[scene source's block](scene-source-format.md#physical-camera), and save the
+document as version 2. This camera pulls focus from 2 units to infinity:
+
+```json
+"camera": {
+  "position": [0.0, 1.5, 10.0],
+  "rotation": [0.0, 0.0, 0.0, 1.0],
+  "lens": {"projection": "perspective-finite", "vertical_fov_radians": 0.66, "vertical_span": 14.0,
+           "minimum_visible_width": 0.0, "near": 0.1, "far": 200.0},
+  "physical": {"lens": {"focal_length_mm": 35, "f_number": 2.8, "focus_distance": 2},
+               "effects": {"depth_of_field": "physical"}},
+  "output": 1,
+  "revision": 1
+}
+```
+
+```json
+{"id": 20, "label": "Focus pull", "binding": 1, "channel": "camera-focus-distance", "enabled": true,
+ "keys": [{"tick": 0, "interpolation": "linear", "value": 2},
+          {"tick": 96000, "interpolation": "step", "value": "infinity"}]}
+```
+
+| Channel | Value | Interpolated in | Needs |
+| --- | --- | --- | --- |
+| `camera-focal-length` | Millimetres | log2 | A camera that authors a focal length |
+| `camera-f-number` | f-number | log2 | Physical settings |
+| `camera-exposure-time` | Seconds | log2 | A shutter authored as an exposure time |
+| `camera-iso` | ISO speed | log2 | Physical settings |
+| `camera-focus-distance` | World units or `"infinity"` | Dioptres (`1 / d`) | Physical settings |
+
+Equal steps in log2 are equal stops, so an f/2 to f/8 pull passes f/4 halfway.
+Dioptres reach infinity in a finite move and give an even focus pull. A track
+replaces only its own setting; the binding supplies the others. Each sample is
+validated as a complete settings record, so a pull whose combined exposure leaves
+the EV100 range fails with `OutOfRange` instead of being clamped.
+
+The `lens` beside the block still supplies the projection and clip planes. With
+a focal length, its `vertical_fov_radians` is a resolved copy that evaluation
+replaces, because the field of view depends on the output aspect. Capture passes
+its output extent; pass a `PhysicalCameraView` to `TryEvaluateSequenceCamera` or
+`TryEvaluateSequenceRailCamera` for a viewport. Without physical settings the
+field of view stays authored and the block is not allowed to disagree with it.
+
+The writer uses version 2 only for a document with physical cameras, so other
+sequences keep their bytes. Version 1 rejects the block and the five channels.
+
+### Reading and writing
+
 The reader is strict: unknown or duplicate members, missing members, wrong types,
 unknown tags and uppercase or noncanonical UUIDs are errors. Float32 fields accept
 any finite number within float32 range and round to nearest. The writer emits
 schema order with two-space indentation and keeps each key and numeric array on
 one line, so equal documents produce equal bytes and reading the output
 reproduces the document. Float32 values are written as their exact float64
-expansion, so an authored `0.1` is saved as `0.10000000149011612`.
+expansion, so an authored `0.1` is saved as `0.10000000149011612`. The `physical`
+block and its keys use the shortest decimal that reads back as the same float32,
+so f/2.8 stays `2.8`. A rejected setting reports its member path and its accepted
+range, for example `bindings[0].camera.physical.lens.f_number: 0 is outside 0.1 to 1000`.
 
 ### Cooked LUSEQ asset
 
 `TryCookSequence` writes the little-endian layout in
 `ludus/content/sequence_format/luseq.h`: a 120-byte header, then binding,
 track and camera-interval records, then each track's keys in track order.
+Version 2 adds one 152-byte physical camera record for each camera with physical
+settings, between the intervals and the keys, and the header word that version 1
+reserves holds their count. The cooker writes version 2 only when such a camera
+exists, so existing cooked files do not change; the decoder reads both versions.
 Fields are serialized one at a time from the explicit schema, never from host
 structs. Fields a binding kind does not use, unused legacy-key bytes and reserved
 words are zero, so cooking is canonical. Labels and the World path are not
@@ -826,6 +888,7 @@ The manifest has a schema version and records:
 - Timebase, rational output rate, frame range/step, track/binding identities,
   history mode, seed policy, sample target, exposure and display encoding.
 - Per frame: absolute ordinal and exact rational time, camera identity/pose/lens,
+  the resolved `optics` of a camera with physical settings,
   evaluated scene identity, stochastic identity, file hashes, committed sample
   counts and diagnostics. Profiling times are observations, not test inputs.
 - Run state (`Running`, `Complete`, `Cancelled`, `Failed`), committed frame set

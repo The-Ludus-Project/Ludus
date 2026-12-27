@@ -253,7 +253,7 @@ TEST_CASE("Strict source reading rejects malformed and conflicting content", "[s
     }
     SECTION("unknown version")
     {
-        REQUIRE(ReadText(Replace(FIXTURE, {"\"version\": 1", "\"version\": 2"}), error) ==
+        REQUIRE(ReadText(Replace(FIXTURE, {"\"version\": 1", "\"version\": 3"}), error) ==
                 SequenceContentStatus::UnsupportedVersion);
     }
     SECTION("unknown channel")
@@ -377,7 +377,7 @@ TEST_CASE("The decoder rejects corrupt and noncanonical cooked bytes", "[sequenc
     SECTION("nonzero reserved word")
     {
         std::string bytes = cooked;
-        PutUint32(bytes, {format::RESERVED_OFFSET, 1});
+        PutUint32(bytes, {format::PHYSICAL_CAMERA_COUNT_OFFSET, 1});
         REQUIRE(DecodeText(bytes, error) == SequenceContentStatus::Malformed);
     }
     SECTION("field unused by the binding kind")
@@ -623,4 +623,152 @@ TEST_CASE("Setting a shared in-memory rotation slot edits only the selected trac
     CHECK(crateTrack.KeyCount == guardTrack.KeyCount);
     CHECK(document.RotationKeys[crateTrack.KeyOffset].Value == replacement.Value);
     CHECK(document.RotationKeys[guardTrack.KeyOffset].Value == original);
+}
+
+namespace
+{
+/// The fixture as a version 2 document: camera 1 has a 35 mm lens, a focus pull to infinity and an f-number track.
+std::string MakePhysicalSource()
+{
+    std::string text = Replace(FIXTURE, {"\"version\": 1", "\"version\": 2"});
+    text = Replace(text,
+                   {R"("near": 0.1, "far": 200 },
+        "output": 1, "revision": 1 })",
+                    R"("near": 0.1, "far": 200 },
+        "physical": { "lens": { "focal_length_mm": 35, "f_number": 2.8, "focus_distance": 3 },
+                      "effects": { "depth_of_field": "physical" } },
+        "output": 1, "revision": 1 })"});
+    return Replace(text, {R"("tracks": [)", R"("tracks": [
+    { "id": 20, "label": "Focus pull", "binding": 1, "channel": "camera-focus-distance", "enabled": true,
+      "keys": [ { "tick": 0, "interpolation": "linear", "value": 2 },
+                { "tick": 96000, "interpolation": "step", "value": "infinity" } ] },
+    { "id": 21, "label": "Stop down", "binding": 1, "channel": "camera-f-number", "enabled": true,
+      "keys": [ { "tick": 0, "interpolation": "linear", "value": 2.8 } ] },)"});
+}
+} // namespace
+
+TEST_CASE("Physical cameras and lens tracks survive source and cooked round trips", "[sequence_content][physical]")
+{
+    SequenceDocument document;
+    SequenceContentError error;
+    const SequenceContentStatus read = TryReadSequenceSource(MakePhysicalSource(), document, error);
+    INFO(error.Field.View() << ": " << error.Reason.View());
+    REQUIRE(read == SequenceContentStatus::Success);
+    REQUIRE(HasPhysicalCameras(document) == true);
+    CHECK(document.Bindings[0].Physical.Lens.FocalLengthMillimetres == 35.0F);
+    CHECK(document.Bindings[1].HasPhysicalSettings == false);
+    REQUIRE(document.OpticsKeys.GetSize() == 3);
+    CHECK(document.OpticsKeys[1].IsInfinite == true);
+
+    Bytes source;
+    REQUIRE(TryWriteSequenceSource(document, source, error) == SequenceContentStatus::Success);
+    CHECK(GetText(source).find("\"version\": 2") != std::string_view::npos);
+    CHECK(GetText(source).find("\"value\": 2.8}") != std::string_view::npos);
+    CHECK(GetText(source).find("\"value\": \"infinity\"}") != std::string_view::npos);
+    SequenceDocument reread;
+    REQUIRE(TryReadSequenceSource(GetText(source), reread, error) == SequenceContentStatus::Success);
+    CHECK(reread.Bindings[0].Physical == document.Bindings[0].Physical);
+    Bytes rewritten;
+    REQUIRE(TryWriteSequenceSource(reread, rewritten, error) == SequenceContentStatus::Success);
+    CHECK(GetText(rewritten) == GetText(source));
+
+    const std::string cooked = CopyBytes(Cook(document));
+    CHECK(static_cast<uint32>(cooked[format::VERSION_OFFSET]) == format::VERSION_2);
+    SequenceDocument decoded;
+    REQUIRE(TryDecodeSequence({reinterpret_cast<const foundation::uint8*>(cooked.data()), cooked.size()},
+                              decoded,
+                              error) == SequenceContentStatus::Success);
+    CHECK(decoded.Bindings[0].Physical == document.Bindings[0].Physical);
+    CHECK(CopyBytes(Cook(decoded)) == cooked);
+
+    // Without physical data the bytes stay version 1.
+    CHECK(static_cast<uint32>(CopyBytes(Cook(ReadFixture()))[format::VERSION_OFFSET]) == format::VERSION_1);
+}
+
+TEST_CASE("Physical sequence cameras report the member to repair", "[sequence_content][physical]")
+{
+    const std::string source = MakePhysicalSource();
+    SequenceContentError error;
+    SECTION("a setting outside its range")
+    {
+        REQUIRE(ReadText(Replace(source, {R"("f_number": 2.8, "focus)", R"("f_number": 0, "focus)"}), error) ==
+                SequenceContentStatus::Malformed);
+        CHECK(error.Field.View() == "bindings[0].camera.physical.lens.f_number");
+        CHECK(error.Reason.View() == "0 is outside 0.1 to 1000");
+    }
+    SECTION("version 1 has no physical block")
+    {
+        REQUIRE(ReadText(Replace(source, {"\"version\": 2", "\"version\": 1"}), error) ==
+                SequenceContentStatus::Malformed);
+        CHECK(error.Field.View() == "bindings[0].camera.physical");
+    }
+    SECTION("version 1 has no physical channels")
+    {
+        const std::string text = Replace(FIXTURE, {R"("channel": "camera-lens")", R"("channel": "camera-iso")"});
+        REQUIRE(ReadText(text, error) == SequenceContentStatus::Malformed);
+        CHECK(error.Field.View() == "tracks[5].channel");
+        CHECK(error.Reason.View() == "physical camera channels need version 2");
+    }
+    SECTION("only focus can be infinite")
+    {
+        REQUIRE(ReadText(Replace(source, {R"("camera-focus-distance")", R"("camera-iso")"}), error) ==
+                SequenceContentStatus::Malformed);
+        CHECK(error.Field.View() == "tracks[0].keys[1].value");
+    }
+    SECTION("a complete lens track beside physical settings")
+    {
+        REQUIRE(ReadText(
+                    Replace(source,
+                            {R"("binding": 2, "channel": "camera-lens")", R"("binding": 1, "channel": "camera-lens")"}),
+                    error) == SequenceContentStatus::InvalidSequence);
+        CHECK(error.Sequence.Status == sequencer::SequenceStatus::UnsupportedChannel);
+        CHECK(error.Sequence.TrackId == 15);
+    }
+    SECTION("document invariants")
+    {
+        SequenceDocument document;
+        REQUIRE(TryReadSequenceSource(source, document, error) == SequenceContentStatus::Success);
+        document.Bindings[0].Physical.Sensitivity.Iso = -1;
+        CHECK(TryValidateSequenceDocument(document, error) == SequenceContentStatus::Malformed);
+        CHECK(error.Reason.Length > 0);
+        document.Bindings[0].Physical = {};
+        CHECK(TryValidateSequenceDocument(document, error) == SequenceContentStatus::Success);
+        document.Bindings[0].Physical.Lens.VerticalFov = 0.5F; // The lens says 1.
+        CHECK(TryValidateSequenceDocument(document, error) == SequenceContentStatus::Malformed);
+    }
+}
+
+TEST_CASE("The decoder rejects corrupt physical camera records", "[sequence_content][physical]")
+{
+    SequenceDocument document;
+    SequenceContentError error;
+    REQUIRE(TryReadSequenceSource(MakePhysicalSource(), document, error) == SequenceContentStatus::Success);
+    const std::string cooked = CopyBytes(Cook(document));
+    REQUIRE(DecodeText(cooked, error) == SequenceContentStatus::Success);
+    const usize record = format::HEADER_BYTES + (4 * format::BINDING_RECORD_BYTES) + (8 * format::TRACK_RECORD_BYTES) +
+                         (2 * format::INTERVAL_RECORD_BYTES);
+    const usize keys = record + format::PHYSICAL_CAMERA_RECORD_BYTES;
+    const auto decodeWith = [&cooked, &error](const WordEdit& edit) {
+        std::string bytes = cooked;
+        PutUint32(bytes, edit);
+        return DecodeText(bytes, error);
+    };
+    CHECK(decodeWith({format::PHYSICAL_CAMERA_COUNT_OFFSET, 0}) == SequenceContentStatus::Malformed);
+    CHECK(decodeWith({format::PHYSICAL_CAMERA_COUNT_OFFSET, 5}) == SequenceContentStatus::Limit);
+    CHECK(decodeWith({format::VERSION_OFFSET, format::VERSION_1}) == SequenceContentStatus::Malformed);
+    CHECK(decodeWith({record, 3}) == SequenceContentStatus::Malformed); // The crate is not a camera.
+    CHECK(error.Field.View() == "physical_cameras[0].binding");
+    using enum format::PhysicalCameraWord;
+    CHECK(decodeWith({record + format::GetPhysicalCameraWordOffset(GateFit), 0}) == SequenceContentStatus::Malformed);
+    CHECK(decodeWith({record + format::GetPhysicalCameraWordOffset(MotionBlur), 4}) ==
+          SequenceContentStatus::Malformed);
+    CHECK(decodeWith({record + format::GetPhysicalCameraWordOffset(FocusFlags), 2}) ==
+          SequenceContentStatus::Malformed);
+    CHECK(decodeWith({record + format::GetPhysicalCameraWordOffset(FNumber), 0}) == SequenceContentStatus::Malformed);
+    CHECK(error.Field.View() == "bindings[0].camera.physical.lens.f_number");
+    // The second focus key is infinite; its value field stays zero.
+    CHECK(decodeWith({keys + format::OPTICS_KEY_BYTES + format::OPTICS_KEY_VALUE_FIELD, 1}) ==
+          SequenceContentStatus::Malformed);
+    CHECK(decodeWith({keys + format::OPTICS_KEY_BYTES + format::OPTICS_KEY_FLAGS_FIELD, 2}) ==
+          SequenceContentStatus::Malformed);
 }

@@ -67,9 +67,16 @@ bool TryParseEditorUuid(const QString& text, identity::Uuid& outUuid)
 QString GetSequenceError(const sequence::SequenceContentError& error)
 {
     const std::string_view field = error.Field.View();
-    return field.empty() == true ? QStringLiteral("The sequence could not be read or saved.")
-                                 : QStringLiteral("Check the sequence field %1.")
-                                       .arg(QString::fromUtf8(field.data(), static_cast<qsizetype>(field.size())));
+    if (field.empty() == true)
+    {
+        return QStringLiteral("The sequence could not be read or saved.");
+    }
+    const QString fieldText = QString::fromUtf8(field.data(), static_cast<qsizetype>(field.size()));
+    const std::string_view reason = error.Reason.View();
+    return reason.empty() == true
+               ? QStringLiteral("Check the sequence field %1.").arg(fieldText)
+               : QStringLiteral("Check the sequence field %1: %2.")
+                     .arg(fieldText, QString::fromUtf8(reason.data(), static_cast<qsizetype>(reason.size())));
 }
 
 bool TrySerialize(const sequence::SequenceDocument& document, QByteArray& outSource, QString& outError)
