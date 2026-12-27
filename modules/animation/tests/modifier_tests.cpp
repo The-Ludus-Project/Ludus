@@ -95,6 +95,33 @@ TEST_CASE("Aim respects offset, swing, twist, weight and singular inputs", "[ani
     REQUIRE(rig.Run(input).Result == SolveResult::Unreachable);
 }
 
+TEST_CASE("An offset aim ray can reach a tangent point in front of its local origin", "[animation][modifiers]")
+{
+    Rig rig;
+    const ModifierSlot head{0, true};
+    PoseModifier aim
+    {
+        .Id = 1,
+        .Kind = ModifierKind::Aim,
+        .Joints = {&head, 1},
+        .Settings =
+        {
+            .OffsetLocal = {-1, 1, 0},
+        },
+    };
+    rig.Prepare(aim);
+    const ModifierInput input{ .TargetWorld = { .Translation = Z } };
+    const ModifierReport result = rig.Run(input);
+    REQUIRE(result.Result == SolveResult::Reached);
+    REQUIRE(result.AngleError < ERROR_LIMIT);
+    const math::Affine3& joint = rig.Component.GetJoints()[0];
+    const Vector3 pivot = TransformPoint(joint, aim.Settings.OffsetLocal);
+    REQUIRE(Length(pivot + joint.Columns[0] - Z) < ERROR_LIMIT);
+    aim.Settings.OffsetLocal = {1, 1, 0};
+    rig.Prepare(aim);
+    REQUIRE(rig.Run(input).Result == SolveResult::Unreachable);
+}
+
 TEST_CASE("Two-bone preserves FK lengths at folds, extension and unreachable targets", "[animation][modifiers]")
 {
     Rig rig;

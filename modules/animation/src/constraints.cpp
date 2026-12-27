@@ -98,7 +98,9 @@ AnimationStatus SolveAim(const PoseModifier& operation,
     {
         return AnimationStatus::OutOfRange;
     }
-    if (square <= 0 || math::Sqrt(square) <= along)
+    // Tangency is reachable when the ray starts behind the joint. At the joint itself
+    // there is no direction to align, even for a backward offset.
+    if (square < 0 || math::Sqrt(square) <= along || target == Vector3{})
     {
         outReport.Result = Length(target) <= DIRECTION_EPSILON ? SolveResult::Degenerate : SolveResult::Unreachable;
         outReport.PositionError = Length(target - Rotate(current, settings.OffsetLocal));
