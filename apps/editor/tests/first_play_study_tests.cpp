@@ -213,7 +213,11 @@ int CountGatePixels(PreviewViewport& inoutViewport, const QString& path)
         REQUIRE(QFile::remove(path) == true);
     }
     QString error;
-    REQUIRE(inoutViewport.SaveScreenshot(path, error) == true);
+    // Showing play frames means the viewport reads the player's frames; it can still be drawing the first one.
+    const bool hasStarted =
+        QTest::qWaitFor([&] { return inoutViewport.SaveScreenshot(path, error); }, WAIT_MILLISECONDS);
+    INFO(error.toStdString());
+    REQUIRE(hasStarted == true);
     REQUIRE(QTest::qWaitFor([&] { return inoutViewport.IsTakingScreenshot() == false; }, WAIT_MILLISECONDS) == true);
     const QImage image(path);
     REQUIRE(image.isNull() == false);
@@ -638,6 +642,12 @@ TEST_CASE("First Play recovers without geometry edits and retries the saved pose
           "[editor][play][.play-native][first-play-retry]")
 {
 #if defined(LUDUS_FIRST_PERSON_PLAYER) && defined(LUDUS_EDITOR_EXECUTABLE)
+    // The Editor's message boxes are native alerts on macOS, which activeModalWidget() cannot find and the test cannot
+    // press, so the run would wait forever. Only the facilitated session below shows an author the native ones.
+    const bool hasNonNativeDialogs = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
+    const QScopeGuard restoreDialogs(
+        [hasNonNativeDialogs]() { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, hasNonNativeDialogs); });
     const StartingView normal = RunFirstPlay(false);
     const StartingView retry = RunFirstPlay(true);
     CHECK(normal.SavedWorld == retry.SavedWorld);
