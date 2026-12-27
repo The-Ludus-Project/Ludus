@@ -39,6 +39,8 @@ constexpr int TICK_ROLE = Qt::UserRole + 2;
 constexpr int KEY_RADIUS_PIXELS = 5;
 constexpr int KEY_REACH_PIXELS = 7;
 constexpr int CANVAS_MARGIN_PIXELS = design::SPACING_MEDIUM;
+/// Smallest width of the outline and of the canvas, which keeps the canvas's margins and some room between them.
+constexpr int MINIMUM_WIDTH_PIXELS = 48;
 constexpr int RULER_LABEL_PIXELS = 84;
 constexpr int VIEW_HEIGHT_PIXELS = 190;
 constexpr int OUTLINE_WIDTH_PIXELS = 520;
@@ -97,7 +99,7 @@ public:
         setObjectName(QStringLiteral("worldSequenceCanvas"));
         setFocusPolicy(Qt::StrongFocus);
         setMouseTracking(true);
-        setMinimumWidth(CANVAS_MARGIN_PIXELS * 4); // ludus-style: magic-number keeps both margins and a gap
+        setMinimumWidth(MINIMUM_WIDTH_PIXELS);
     }
     [[nodiscard]] QSize sizeHint() const override
     {
@@ -183,7 +185,7 @@ SequenceTimelineView::SequenceTimelineView(QWidget* parentOrNull)
     mOutline->setEditTriggers(QAbstractItemView::NoEditTriggers);
     mOutline->setExpandsOnDoubleClick(false);
     mOutline->setContextMenuPolicy(Qt::CustomContextMenu);
-    mOutline->setMinimumWidth(CANVAS_MARGIN_PIXELS * 4); // ludus-style: magic-number matches the canvas minimum
+    mOutline->setMinimumWidth(MINIMUM_WIDTH_PIXELS);
     mCanvas->setAccessibleName(tr("Sequence keys on a time ruler"));
     mCanvas->setContextMenuPolicy(Qt::CustomContextMenu);
     mOutline->installEventFilter(this);

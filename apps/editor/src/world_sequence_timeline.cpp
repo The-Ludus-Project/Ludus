@@ -368,7 +368,7 @@ void WorldSequenceTimeline::createLayout()
     FlowLayout* transport = new FlowLayout(nullptr, design::SPACING_SMALL);
     transport->SetKeepsNaturalWidths(true);
     transport->SetCentresItemsVertically(true);
-    for (QAction* action : mSequenceActions.first(5)) // ludus-style: magic-number play and the four steps
+    for (QAction* action : mSequenceActions.first(TRANSPORT_ACTIONS))
     {
         QToolButton* button = new QToolButton(this);
         button->setDefaultAction(action);

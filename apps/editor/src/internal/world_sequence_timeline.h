@@ -299,6 +299,8 @@ private:
     QAction* mWorldPosition;
     QAction* mApplyPose;
     QList<QAction*> mEditActions;
+    /// The transport row shows play and the four steps; the Timing menu lists the rest.
+    static constexpr qsizetype TRANSPORT_ACTIONS = 5;
     QList<QAction*> mSequenceActions;
 };
 } // namespace ludus::editor

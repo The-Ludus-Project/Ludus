@@ -1337,7 +1337,7 @@ void WorldSequenceTimeline::fillTimingMenu(QMenu& inoutMenu)
 {
     const bool hasSequence = mSession.HasSequence();
     const sequence::SequenceDocument& document = mSession.GetDocument();
-    inoutMenu.addActions(mSequenceActions.mid(5)); // ludus-style: magic-number the transport row shows the first five
+    inoutMenu.addActions(mSequenceActions.mid(TRANSPORT_ACTIONS));
     inoutMenu.addSeparator();
     QMenu* units = inoutMenu.addMenu(tr("Show Times As"));
     QActionGroup* group = new QActionGroup(units);
