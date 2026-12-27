@@ -274,6 +274,8 @@ struct AtmosphereDescription final
     /// resolves that light arrives with LunarIlluminance along Celestial.DirectionToMoonWorld, through the air's
     /// transmittance and the cloud layer's, as the Sun does; its own colour, intensity and direction are ignored there.
     /// Celestial.DirectionToMoonWorld must then be nonzero and finite, even when Celestial is disabled.
+    /// When the Sun is below the camera's geometric horizon, the raster sky, clouds, aerial perspective and
+    /// deferred skylight also scatter this light, independently of the visible lunar disk.
     /// Must differ from a nonzero SunSourceId.
     foundation::uint64 MoonSourceId = 0;
     /// Finite nonnegative linear RGB illuminance in lux of the Moon on a plane perpendicular to it above the

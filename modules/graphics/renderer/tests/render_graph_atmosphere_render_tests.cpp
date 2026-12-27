@@ -35,6 +35,7 @@
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
+#include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/renderer/views.hpp>
 #include <ludus/graphics/rhi/device.h>
 
@@ -1803,6 +1804,8 @@ renderer::ViewDescription MakeAtmosphereParityCamera(AtmosphereParityScene scene
             atmosphere.SolarIlluminance = {};
             atmosphere.DirectionToSunWorld = Normalize({1, -0.2F, 0});
             atmosphere.Celestial.IsEnabled = true;
+            atmosphere.MoonSourceId = 2;
+            atmosphere.LunarIlluminance = {1, 2, 4};
             atmosphere.Celestial.StarRadiance = 1;
             atmosphere.Celestial.MilkyWayRadiance = MILKY_WAY_RADIANCE;
             atmosphere.Celestial.GalacticNorthWorld = {1, 0, 0};
@@ -3124,12 +3127,12 @@ TEST_CASE("Cloud layer and air dim the Atmosphere's Moon on surfaces as they dim
     constexpr usize GREEN = 1;
     // The frames without the Moon's direct light (sky only) and with the linked Moon under a layer.
     const auto drawAmbient = [&]() {
-        camera.Atmosphere.MoonSourceId = 0;
-        lights[0].Intensity = 0;
+        // Keep moonlit air and sky in both frames. Remove just the direct light from the input list.
+        camera.Atmosphere.MoonSourceId = lights[0].SourceId;
+        inputs.Lights = {&lights[1], 1};
         ++contentRevision;
         Array<uint8> ambient = draw();
-        lights[0].Intensity = LUNAR_ILLUMINANCE;
-        camera.Atmosphere.MoonSourceId = lights[0].SourceId;
+        inputs.Lights = {lights.GetData(), lights.GetSize()};
         ++contentRevision;
         return ambient;
     };
@@ -3177,7 +3180,8 @@ TEST_CASE("Cloud layer and air dim the Atmosphere's Moon on surfaces as they dim
         camera.Atmosphere.MoonSourceId = 0;
         ++contentRevision;
         const Array<uint8> unlinked = draw();
-        CHECK(unlinked[pixel + RED] > night.Clear[pixel + RED]);
+        // Unlinking also removes the lunar sky. Compare the direct contributions alone.
+        CHECK(unlinked[pixel + RED] > night.Clear[pixel + RED] - night.Ambient[pixel + RED]);
         camera.Atmosphere.MoonSourceId = lights[0].SourceId;
         ++contentRevision;
         // A 1 km light path at 1 / km: tau = 0.5 through the deck's thickness, over mu = 0.5.
@@ -3256,13 +3260,84 @@ TEST_CASE("Cloud layer and air dim the Atmosphere's Moon on surfaces as they dim
     }
 }
 
+TEST_CASE("Moonlight scatters in clear air, aerial perspective and diffuse skylight",
+          "[render-graph][atmosphere][moonlight][gpu][reference-compute]")
+{
+    // Isolate atmospheric light. No disk, clouds, stars, direct lights or solar illuminance.
+    CloudBackdropScene scene;
+    renderer::ViewDescription& camera = scene.GetCamera();
+    camera.CameraPosition = {0, CLOUD_CAMERA_HEIGHT_METRES, 0};
+    constexpr math::Vector3 RAY_WORLD{0, 0, -1};
+    SetCloudCamera(camera, RAY_WORLD, {0, 1, 0});
+    renderer::AtmosphereDescription& atmosphere = camera.Atmosphere;
+    atmosphere.DirectionToSunWorld = {0, -1, 0};
+    atmosphere.Celestial.DirectionToMoonWorld = {0, 0.6F, -0.8F};
+    constexpr uint64 MOON_SOURCE = 2;
+    constexpr math::Vector3 ILLUMINANCE{2, 3, 4};
+    atmosphere.LunarIlluminance = ILLUMINANCE;
+    constexpr float32 NEAR_METRES = 20;
+    constexpr float32 DISTANCE_METRES = 10000;
+    const usize pixel = GetPixel(WIDTH / 2, HEIGHT / 2);
+    scene.SetBackdrop(-RAY_WORLD, NEAR_METRES, {});
+    const StaticArray<uint8, PIXEL_BYTES> moonless = scene.Draw({});
+    atmosphere.MoonSourceId = MOON_SOURCE;
+    atmosphere.LunarIlluminance = {};
+    CHECK(scene.Draw({}) == moonless);
+    atmosphere.LunarIlluminance = ILLUMINANCE;
+    const StaticArray<uint8, PIXEL_BYTES> sky = scene.Draw({});
+
+    scene.SetBackdrop(RAY_WORLD, DISTANCE_METRES, {});
+    camera.LightingView = renderer::DeferredLightingView::AerialPerspective;
+    const StaticArray<uint8, PIXEL_BYTES> haze = scene.Draw({});
+    constexpr float64 HEIGHT_KILOMETRES = static_cast<float64>(CLOUD_CAMERA_HEIGHT_METRES) / CLOUD_METRES_PER_KILOMETRE;
+    constexpr float64 DISTANCE_KILOMETRES = static_cast<float64>(DISTANCE_METRES) / CLOUD_METRES_PER_KILOMETRE;
+    constexpr math::Vector3d MOON_WORLD{0, 0.6, -0.8};
+    constexpr usize CHANNELS = 3;
+    constexpr float64 READBACK_STEP = 1.0 / 255;
+    for (usize channel = 0; channel < CHANNELS; ++channel)
+    {
+        const float64 illuminance = GetCloudChannel(ILLUMINANCE, channel);
+        const float64 expectedSky =
+            illuminance * IntegrateEarthSky(HEIGHT_KILOMETRES, ToDouble(RAY_WORLD), MOON_WORLD, channel).Radiance;
+        const float64 expectedHaze =
+            illuminance * IntegrateEarthSkySegment({0, EARTH_GROUND_RADIUS_KILOMETRES + HEIGHT_KILOMETRES, 0},
+                                                   ToDouble(RAY_WORLD),
+                                                   MOON_WORLD,
+                                                   channel,
+                                                   DISTANCE_KILOMETRES)
+                              .Radiance;
+        CAPTURE(channel, expectedSky, expectedHaze, sky[pixel + channel], haze[pixel + channel]);
+        REQUIRE(expectedSky < 1);
+        REQUIRE(expectedHaze > 2 * READBACK_STEP);
+        // Allow the RGBA8 readback and interpolation of the half-precision tables, plus the shorter view march.
+        CHECK(math::Abs(sky[pixel + channel] * READBACK_STEP - expectedSky) <= READBACK_STEP + 0.03 * expectedSky);
+        CHECK(math::Abs(haze[pixel + channel] * READBACK_STEP - expectedHaze) <= READBACK_STEP + 0.03 * expectedHaze);
+        CHECK(moonless[pixel + channel] == 0);
+    }
+
+    // The diffuse view excludes direct light and haze. Turning the Moon off must invalidate the environment.
+    scene.Material.BaseColor = {1, 1, 1};
+    scene.SetBackdrop(RAY_WORLD, NEAR_METRES, {});
+    camera.LightingView = renderer::DeferredLightingView::SkyDiffuse;
+    constexpr usize BLUE = 2;
+    CHECK(scene.Draw({})[pixel + BLUE] > 0);
+    atmosphere.MoonSourceId = 0;
+    CHECK(scene.Draw({})[pixel + BLUE] == 0);
+
+    atmosphere.DirectionToSunWorld = {0, 1, 0};
+    atmosphere.SolarIlluminance = {1, 1, 1};
+    camera.LightingView = renderer::DeferredLightingView::Final;
+    const StaticArray<uint8, PIXEL_BYTES> day = scene.Draw({});
+    atmosphere.MoonSourceId = MOON_SOURCE;
+    CHECK(scene.Draw({}) == day);
+}
+
 TEST_CASE("Cloud layer scatters the Atmosphere's Moon at night as it scatters the Sun in the sky and before surfaces",
           "[render-graph][atmosphere][cloud-layer][gpu][reference-compute]")
 {
     // The Sun is at the nadir, so neither the air nor the layer sees it, and the Atmosphere's Moon stands where the
     // Sun of the composition test stands by day. The layer's moonlit radiance then follows the same independent
-    // reference with the Moon's direction and illuminance in place of the Sun's: the air in front of the layer
-    // only attenuates it.
+    // reference with the Moon's direction and illuminance in place of the Sun's for both air and cloud.
     CloudBackdropScene scene;
     renderer::ViewDescription& camera = scene.GetCamera();
     constexpr float32 DIAGONAL_COMPONENT = 0.70710678F;
@@ -3339,7 +3414,7 @@ TEST_CASE("Cloud layer scatters the Atmosphere's Moon at night as it scatters th
             REQUIRE(cloud.IsHit == true);
             const EarthSkyIntegral air = IntegrateEarthSkySegment(eyeKilometres,
                                                                   rayWorld,
-                                                                  ToDouble(nightSunWorld),
+                                                                  moonDirectionWorld,
                                                                   channel,
                                                                   cloud.EntryMetres / CLOUD_METRES_PER_KILOMETRE,
                                                                   AIR_STEPS,
@@ -3364,8 +3439,7 @@ TEST_CASE("Cloud layer scatters the Atmosphere's Moon at night as it scatters th
                     actual,
                     absoluteError,
                     moonless[pixel + channel]);
-            // The nadir Sun leaves the air in front of the layer dark.
-            CHECK(airRadiance < READBACK_STEP);
+            CHECK(airRadiance > 0);
             REQUIRE(expected < 1);
             // Half a code of rounding in each of the two readbacks, plus the shader's 32 view steps, the
             // transmittance table's interpolation and its 16-step air segment in front of the layer, as for the Sun.

@@ -120,6 +120,22 @@ extern slang
     static const uint32 SKY_HALF_HEIGHT;
     static const int32x2 SKY_REGION_SIZE;
     float32x3 SampleAtmosphereRegion(Texture2D<float32x4> table, in float32x2 coordinates, in int32x2 sizePixel, int32 offsetPixel);
+    static const int32 LUNAR_SKY_ROW;
+    float32x3 SampleAtmosphereSkyRegion(Texture2D<float32x4> skyTable,
+                                        in float32x3 directionWorld,
+                                        in float32x3 upWorld,
+                                        in float32x3 lightWorld,
+                                        float32 height,
+                                        int32 firstRow);
+    float32x3 IntegrateLunarAir(Texture2D<float32x4> transmittanceTable,
+                                in float32x3 upWorld,
+                                in float32x3 directionWorld,
+                                in float32x3 moonWorld,
+                                float32 height,
+                                float32 zenithCosine,
+                                float32 distance,
+                                uint32 stepCount,
+                                in AtmosphereCloudShade shade);
     float32x3 SampleAtmosphereSky(Texture2D<float32x4> skyTable, in float32x3 directionWorld, in float32x3 upWorld, in float32x3 sunWorld, float32 height);
     float32 SampleCloudShadowMap(Texture2D<float32x4> tableTexture, in CloudLayerParameters cloud, in float32x3 positionLocal, in float32x3 lightLocal, bool hasMap);
     float32x3 SampleTransmittance(Texture2D<float32x4> table, float32 height, float32 zenithCosine);
@@ -265,6 +281,16 @@ float32x3 SamplePreparedAtmosphereEnvironment(in float32x3 directionWorld, in At
                                                                                  deferredView.AtmosphereRadialUpWorld.xyz,
                                                                                  deferredView.AtmosphereSunWorld.xyz,
                                                                                  deferredView.AtmosphereRadialUpWorld.w);
+    CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
+    if (cloud.MoonWorld.w > 0)
+    {
+        sky += cloud.LunarIlluminance.xyz * SampleAtmosphereSkyRegion(atmosphereSkyTexture,
+                                                                     directionWorld,
+                                                                     deferredView.AtmosphereRadialUpWorld.xyz,
+                                                                     cloud.MoonWorld.xyz,
+                                                                     deferredView.AtmosphereRadialUpWorld.w,
+                                                                     LUNAR_SKY_ROW);
+    }
     return ComposeAtmosphereEnvironmentCloud(sky, directionWorld, environment);
 }
 
@@ -326,6 +352,16 @@ float32x3 EvaluateAtmosphereEnvironmentTexel(in int32x2 texel)
                                                                                     float32x2(azimuth, coordinates.y),
                                                                                     SKY_REGION_SIZE,
                                                                                     isGround == true ? int32(SKY_HALF_HEIGHT) : 0);
+    CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
+    if (cloud.MoonWorld.w > 0)
+    {
+        float32 lunarAzimuth = GetAtmosphereSkyAzimuth(directionWorld, upWorld, cloud.MoonWorld.xyz);
+        int32 row = LUNAR_SKY_ROW + (isGround == true ? int32(SKY_HALF_HEIGHT) : 0);
+        sky += cloud.LunarIlluminance.xyz * SampleAtmosphereRegion(atmosphereSkyTexture,
+                                                                  float32x2(lunarAzimuth, coordinates.y),
+                                                                  SKY_REGION_SIZE,
+                                                                  row);
+    }
     return ComposeAtmosphereEnvironmentCloud(sky, directionWorld, PrepareAtmosphereEnvironment());
 }
 
@@ -488,7 +524,16 @@ static const float32 SKY_VISIBILITY_COVERED_ALPHA = 1;
 static const float32 SKY_VISIBILITY_MINIMUM_IRRADIANCE_SCALE = 1e-6;
 float32 GetSkyVisibilityIrradianceScale()
 {
+    CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
     float32x3 illuminance = deferredView.AtmosphereIlluminance.rgb;
+    if (cloud.MoonWorld.w > 0)
+    {
+        // The Sun retains its top-of-atmosphere lux at midnight. Dividing by that full value can round
+        // moonlight to zero in RGBA16F. Recover fourteen bits, keeping room for twilight radiance
+        // up to nearly four times the peak solar illuminance before half-float saturation.
+        static const float32 NIGHT_SOLAR_SCALE = 1.0 / 16384;
+        illuminance = max(illuminance * NIGHT_SOLAR_SCALE, cloud.LunarIlluminance.xyz);
+    }
     return max(max(illuminance.r, illuminance.g), max(illuminance.b, SKY_VISIBILITY_MINIMUM_IRRADIANCE_SCALE));
 }
 
@@ -682,6 +727,21 @@ void IntegrateClearAtmosphereViewSegment(in float32x3 positionWorld,
     }
     transmittance = segment.Transmittance;
     inscattered = deferredView.AtmosphereIlluminance.rgb * segment.Radiance;
+    CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
+    if (cloud.MoonWorld.w > 0)
+    {
+        AtmosphereCloudShade lunarShade =
+            PrepareAtmosphereCloudShade(cloud, atmosphereTransmittanceTexture, cloud.MoonWorld.xyz);
+        inscattered += cloud.LunarIlluminance.xyz * IntegrateLunarAir(atmosphereTransmittanceTexture,
+                                                                         frame.UpWorld,
+                                                                         rayWorld,
+                                                                         cloud.MoonWorld.xyz,
+                                                                         frame.Height,
+                                                                         zenithCosine,
+                                                                         distance,
+                                                                         stepCount,
+                                                                         lunarShade);
+    }
 }
 // Composes one cloud segment along the view segment: the air in front of the cloud's entry, then the cloud, then the
 // rest of the segment composed so far, which keeps the composition affine in the surface radiance (ComposeCloudLayer).
