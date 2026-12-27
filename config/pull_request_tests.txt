@@ -169,6 +169,7 @@ ludus_world_checkpoint_replay
 ludus_world_demo_allocation_tests
 ludus_world_demo_pacing_tests
 ludus_world_demo_tests
+ludus_world_gameplay_audio_tests
 ludus_world_harvest_tests
 ludus_world_identity_tests
 ludus_world_render_items_tests

@@ -138,9 +138,10 @@ ownership/build failure/argument regressions remain intact.
   levels, restart, pause/single-step policies and user-gain preservation.
 - [x] Provide equivalent compiled requests in a standalone installed-SDK sample
   (the world was not implemented at the first handoff baseline).
-- [ ] Connect the world outbox and level candidate leases with focused integration.
-  The world implementation merged during this PR's publication; the sample remains
-  the exercised substitute, and full world binding is pending.
+- [x] Deliver [World Demo damage cues](../examples/world-demo.md#gameplay-audio)
+  from committed outbox batches and retire target loops on level replacement.
+- [ ] Bind level-specific audio leases to candidate preparation. The demo uses
+  a single sound revision for the entire run.
 - [x] Implement explicit dependency-root validation and loose-file staging with
   catalog/digest manifest, atomic completion publication and last-good preservation.
 - [x] Package a game sample that runs without the source checkout, DAW or editor.

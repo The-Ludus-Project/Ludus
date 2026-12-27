@@ -205,7 +205,7 @@ called, if at all, by an application loop:
 | [Animation](skeletal-animation.md) | `TryEvaluateComponentPose` | Module and SDK tests |
 | [Sequencer](sequencer-cinematics.md) | `TryEvaluateSequenceObject`, `TryEvaluateSequenceCamera` | [World Demo](sequencer-cinematics.md#world-demo-playback) samples the player and camera together after ticks and before draw extraction. Offline capture samples the camera at each scheduled output time. |
 | [Network link simulator](networking.md) | `LinkSimulator::Send`, `Receive` | [Headless link session](networking.md#run-the-headless-link-session) drains both directions at BeginTick and sends after EndTick using tick-derived microseconds. |
-| [Audio](audio-authoring.md) | `AudioSystem::Service`, `AudioAppAdapter::Update`, content `Loader::Service` | `audio-content` example; editor audio preview and startup sound service loops |
+| [Audio](audio-authoring.md) | `AudioSystem::Service`, `EventAdapter::Update`, content `Loader::Service` | [World Demo gameplay audio](../examples/world-demo.md#gameplay-audio) delivers impacts at their fixed ticks before image acquisition and services the loader once per callback. The Audio Content sample, editor preview and startup sound have their own loops. |
 | [Resources](resource-management.md) | `resources::Manager::Service` | [World Demo](../examples/world-demo.md) before level polling, activation and fixed ticks, including held frames. Audio Content and Editor render preview also service their managers. |
 | Behavior and Luau | `LuauProvider::Invoke`, `BeginDebug` (per event) | `scripted-game` module on a key press; `tools/script-session` |
 | Live properties | `property_binding` codecs | `live-edit-game` callbacks, dispatched by `HostSession::PumpControl` |
