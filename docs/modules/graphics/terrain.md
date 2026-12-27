@@ -466,8 +466,9 @@ cmake --build out/layers-player
 
 **Keep layered terrain opt-in.** It draws correctly on an Intel UHD Graphics 620
 with Vulkan, WebGPU and WebGL 2, and every World holds the 33.33 ms frame limit
-there. Cliff layers and the default mix still add more raster time than the
-[declared limit](../../architecture/terrain.md#declared-limits).
+there. Cliff layers and the default mix add more raster time than the 5 ms declared
+before timing. The maintainer accepted that cost as the
+[limit for integrated GPUs](../../architecture/terrain.md#declared-limits).
 The timing runs below used a Wayland desktop session on Ubuntu 26.04.1 with little
 other work running. Metal, Direct3D 12 and browser timing are
 [still to be qualified](https://github.com/The-Ludus-Project/Ludus/issues/4145).
@@ -497,8 +498,8 @@ trial. Added raster compares each World with the baked World of the same run:
 
 The frame limit **holds** in every run. The added-raster limit is **missed** by cliff
 in every run and by the default mix in two of three. Planar exceeds it in one run,
-and its median holds. [Issue 4146](https://github.com/The-Ludus-Project/Ludus/issues/4146)
-owns the rest.
+and its median holds. The maintainer accepted these costs for integrated GPUs on
+2026-12-26 ([issue 4146](https://github.com/The-Ludus-Project/Ludus/issues/4146)).
 
 Two changes since the first trials, whose frames took 38–53 ms, account for the
 difference. Neither changes a pixel in the baked, planar, cliff and default mix Worlds:
@@ -524,8 +525,7 @@ measured in the same Worlds and not adopted:
 The combined candidate meets the limit at the median, but it lowers quality. In a
 still cliff frame 0.9% of pixels changed by more than 8 of 255 codes, at most 26.
 Nearest-mip reads can also show bands where the level changes, which was not judged
-in motion. Adopting it, or accepting the present cost for integrated GPUs, is a
-[maintainer decision](https://github.com/The-Ludus-Project/Ludus/issues/4146).
+in motion. The maintainer kept the image quality and accepted the present cost.
 
 The other limits hold:
 

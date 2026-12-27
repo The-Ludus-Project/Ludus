@@ -12,11 +12,11 @@ effects, optional target-visibility scoring and renderer temporal history.
 C6 to C9 propose the [camera authoring tiers](#camera-authoring-tiers): a
 physical camera model, camera support gear, a cinematography grammar of shot
 resources and context-aware direction.
-The World Demo evaluates its stateless camera during presentation extraction,
-and the native first-person player advances its control view after input and
-before walking motion. Stateful rigs and the director have test consumers.
-The planned World Demo call runs in [presentation](frame-update.md#presentation-and-rendering)
-after target interpolation and before render-view extraction.
+The [World Demo](../examples/world-demo.md) drives one `CameraDirector` in
+[presentation](frame-update.md#presentation-and-rendering) after interpolating the
+player and before extracting the render view. It passes the tick driver's
+bounded `FrameSample.Elapsed` in seconds once per callback. The native first-person
+player advances its control view after input and before walking motion.
 
 Build a small camera system around one owner per output view, immutable rig
 definitions, explicit mutable state, and a fixed sequence of ordinary functions.
@@ -1345,12 +1345,9 @@ effects are not part of this first runtime slice. [C1](#c1-runtime-and-usage)
 adds state, timing, selection and transitions; the later phases retain their
 acceptance requirements above.
 
-world_demo extracts `CameraSample` and `CameraTrace` alongside its draws with the
-same previous/current tick pair and alpha. Its existing JSON camera schema and
-default fixed shot are preserved. Follow is separately enabled with
-`Application::SetCameraFollow(true)`, native `--follow-camera`, or browser
-`?camera=follow`. Missing targets retain the last accepted frame without faulting
-authoritative simulation; a game can explicitly fall back to the fixed recipe.
+World Demo previews use `GameWorld::Extract` to sample a fixed or immediate
+follow shot at an explicit alpha. They share draw extraction with the
+[live director](#c1-runtime-and-usage) and leave its history untouched.
 
 The private `camera_view` adapter belongs to world_demo, not GameplayCamera or
 RHI. It subtracts a renderer-owned float64 origin before checked narrowing,
@@ -1377,9 +1374,24 @@ the camera module and renderer adapter are built and tested there independently.
 
 C1 adds third-person orbit placement, authoritative control aim, damping and a
 per-output director with bounded transitions. Its contracts live in `control.hpp`,
-`evaluation.hpp` and `director.hpp` beside the C0 headers. C0 evaluation keeps its
-behavior; the C0 consumers (world_demo, the Cornell box sample and the editor's
-fixed samples) are unchanged and do not use the director yet.
+`evaluation.hpp` and `director.hpp` beside the C0 headers. The Cornell box sample
+and the editor's fixed samples still use C0 evaluation.
+
+**World Demo.** `Application::playFrame` calls `GameWorld::ExtractPresentation`
+once after `TickDriver::Advance`, even when zero or several ticks ran. The
+application owns the director across room loads. Its default shot uses the
+authored fixed camera. With `Application::SetCameraFollow(true)`, the active
+player's creation sequence binds the rig and the interpolated draw supplies its
+XY target. The director advances a critically damped spring with a 0.1 second
+response time. It caps the accepted frame interval at its own 0.1 second limit.
+The camera never feeds movement input or the replay hash.
+
+A new registry identity cuts the shot even if the new room reuses the player's
+creation sequence. Pause entry and single steps snap to the inspected pose.
+On resume the driver supplies a zero-time baseline and the camera primes from
+the visible pose. A missing player or failed update preserves the previous
+`RenderFrame` and camera publication. The renderer builds the view from the
+accepted sample without interpolating it again.
 
 **Control aim.** `CameraControlView` is game-owned yaw/pitch: yaw about world +Y
 (positive turns left), pitch about the yawed +X (positive looks up), zero looking
@@ -1485,9 +1497,8 @@ and overview (orthographic) to inspect (perspective) cuts both ways with an
 incremented revision. No 3D player camera is visually validated by these checks.
 
 C1 itself omits collision ([C2](#c2-runtime-and-usage)), effects and comfort (C3), dead zones, look-ahead,
-auto-recentering, a first-person or free-flight recipe, trace rings, and director
-integration in world_demo or the editor. Pause entry, hidden-tab resume and replay
-remain the game's clock policy: it passes a zero delta, clamps or primes explicitly.
+auto-recentering, a first-person or free-flight recipe, trace rings and editor
+director integration. Games choose their own pause, suspension and replay policy.
 
 ## C2 runtime and usage
 

@@ -1083,6 +1083,13 @@ bool TryMakeUtdEdgeFrame(const UtdEdge& edge,
     outFrame = frame;
     return true;
 }
+/// Whether a diffraction point pointAlongWorld past BeginWorld lies on the edge. An endpoint would be corner
+/// diffraction, which is omitted; an unbounded edge has none.
+bool IsUtdPointOnEdge(const UtdEdge& edge, const UtdEdgeFrame& frame, float64 pointAlongWorld) noexcept
+{
+    return math::IsFinite(pointAlongWorld) == true &&
+           (edge.IsUnbounded == true || (pointAlongWorld > 0 && pointAlongWorld < frame.LengthWorld));
+}
 /// An edge coefficient's derivatives: the incident terms' with respect to the angle difference and a conducting
 /// edge's reflection terms' with respect to the angle sum (zero for an absorbing edge).
 struct UtdEdgeSlopes
@@ -1192,6 +1199,9 @@ UtdEdgeField ComposeUtdEdgeField(const UtdEdge& edge,
         outSlopesOrNull->Reflection = {};
     }
     result.PointWorld = edge.BeginWorld + tangent * incidence.PointAlongWorld;
+    result.AngleDifference = angleDifference;
+    result.DistanceWavenumber = distanceWavenumber;
+    result.PathDifferenceWorld = incidence.PathDifferenceWorld;
     result.IsDiffracting =
         math::IsFinite(result.Field.Real) == true && math::IsFinite(result.Field.Imaginary) == true &&
         math::IsFinite(result.ReflectionField.Real) == true && math::IsFinite(result.ReflectionField.Imaginary) == true;
@@ -1226,10 +1236,10 @@ UtdEdgeField EvaluateUtdEdgeField(const UtdEdge& edge,
         return {};
     }
     // Keller's law: unfold the receiver about the edge; the diffraction point divides the axial offset in the
-    // ratio of the two radial distances. Endpoints would be corner diffraction, which is omitted.
+    // ratio of the two radial distances.
     const float64 pointAlongWorld = sourceAlongWorld + (receiverAlongWorld - sourceAlongWorld) * sourceRadiusWorld /
                                                            (sourceRadiusWorld + receiverRadiusWorld);
-    if (pointAlongWorld <= 0 || pointAlongWorld >= frame.LengthWorld || math::IsFinite(pointAlongWorld) == false)
+    if (IsUtdPointOnEdge(edge, frame, pointAlongWorld) == false)
     {
         return {};
     }
@@ -1279,7 +1289,7 @@ UtdEdgeField EvaluateUtdPlaneWaveEdgeField(const UtdEdge& edge,
     }
     const float64 receiverRadiusWorld = frame.ReceiverRadiusWorld;
     const float64 pointAlongWorld = frame.ReceiverAlongWorld - receiverRadiusWorld * propagationAlong / sineIncidence;
-    if (pointAlongWorld <= 0 || pointAlongWorld >= frame.LengthWorld || math::IsFinite(pointAlongWorld) == false)
+    if (IsUtdPointOnEdge(edge, frame, pointAlongWorld) == false)
     {
         return {};
     }

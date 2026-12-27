@@ -46,7 +46,7 @@ inline constexpr foundation::int32 WORLD_ENTITY_FOCUS_RING_CLEARANCE = 1;
 enum class WorldEntityKind : foundation::uint8
 {
     Empty,      ///< No mesh, light or other drawn component, such as a parent that only holds a Transform.
-    Mesh,       ///< An authored mesh (a Renderable), analytic sphere or analytic plane.
+    Mesh,       ///< An authored mesh (a Renderable), analytic sphere, plane or half-plane.
     SceneMesh,  ///< A mesh placed by an imported scene.
     Terrain,    ///< A heightfield terrain.
     Light,      ///< A point, spot or fixture light.
@@ -54,7 +54,8 @@ enum class WorldEntityKind : foundation::uint8
     Camera,     ///< A camera.
     Player,     ///< A First Person Player.
     Atmosphere, ///< The sky and its clouds.
-    Volume,     ///< A volume that shapes light without being drawn: GI probes, apertures, absorbing media.
+    /// A volume that shapes light without being drawn (GI probes, apertures, absorbing media), or a virtual detector.
+    Volume,
 };
 
 /// Which entities the hierarchy lists. Every filter keeps the ancestors of a match for context.

@@ -68,6 +68,13 @@ function(ludus_check_setup)
                 "From the repository root: ${command}")
         endif()
         if(preset MATCHES "^macos-")
+            # The preset can spell the checkout /tmp/... while Conan uses
+            # /private/tmp/.... Keep the managed compiler paths identical on
+            # reconfigure or CMake discards the cache and its toolchain. Resolve
+            # only the checkout, never the clang++ symlink or a custom compiler.
+            file(REAL_PATH "${CMAKE_SOURCE_DIR}" checkout)
+            set(CMAKE_C_COMPILER "${checkout}/out/host-tools/bin/clang" CACHE FILEPATH "Managed C compiler")
+            set(CMAKE_CXX_COMPILER "${checkout}/out/host-tools/bin/clang++" CACHE FILEPATH "Managed C++ compiler")
             foreach(pair "sdk;out/host-tools/macos-sdk" "libcxx;out/host-tools/libcxx-include" "compiler;out/host-tools/bin/clang++")
                 list(GET pair 0 key)
                 list(GET pair 1 relative)

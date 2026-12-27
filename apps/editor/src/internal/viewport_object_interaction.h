@@ -254,6 +254,7 @@ public:
     /// meshes the user sees, and a selected one still has its outline.
     void SetAnalyticSurfacesShown(bool areShown);
     void SetVoxelsShown(bool areShown);
+    void SetFieldsShown(bool areShown);
     /// Closest mesh triangle or shown analytic surface under a point; empty means background. An analytic surface it
     /// returns is described by GetAnalyticSurfacePick.
     [[nodiscard]] QString Pick(QPointF positionPixel, const QRectF& framePixel);
@@ -395,13 +396,17 @@ private:
                                foundation::float32* outSlopeDegreesOrNull,
                                ReceiverPlaneHit* outReceiverOrNull,
                                foundation::float64* outDistanceOrNull = nullptr);
-    /// Append the outline of the selected analytic surface at its candidate placement during a drag.
+    /// Append mOutlineSegments as pixel lines, up to the overlay's capacity.
+    void appendOutlineSegments(ViewportObjectOverlay& inoutOverlay);
+    /// Append the outline of the selected analytic surface or virtual detector at its candidate placement during a
+    /// drag.
     void appendAnalyticSurfaceOutline(ViewportObjectOverlay& inoutOverlay);
     AnalyticSurfacePick mAnalyticSurfacePick;
     /// Scene the pick was made in: an edit moves the surface, so its measurements then no longer hold.
     QByteArray mAnalyticSurfacePickIdentity;
     bool mAreAnalyticSurfacesShown = false;
     bool mAreVoxelsShown = false;
+    bool mAreFieldsShown = false;
     [[nodiscard]] bool updateTerrainBrush(QPointF positionPixel, const QRectF& outerFramePixel);
     /// Returns true when the hit became the stroke's newest point.
     [[nodiscard]] bool appendTerrainStrokePoint();

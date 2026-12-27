@@ -151,7 +151,7 @@ constexpr ludus::foundation::usize MAX_TRACE_PATH_BYTES = 4096;
 // reports the first such argument at once; it neither records errors for a later GetLastError query nor defers
 // unknown arguments to an ExcessArguments pass, and it keeps its explicit option loop rather than a parser class.
 constexpr std::string_view PLAYER_OPTIONS =
-    "Use --headless, --follow-camera, --frames N, --frame-rate N, --pacing-report, --pacing-trace, "
+    "Use --headless, --follow-camera, --sequence, --frames N, --frame-rate N, --pacing-report, --pacing-trace, "
     "--pacing-slowdown, --startup-report, "
 #if defined(LUDUS_WORLD_ROOM_CUES)
     "--room-cues scan|list|both, --cue-companion static|active|visual, --empty-tone, --cue-sound overlap|short|long, "
@@ -362,6 +362,9 @@ ludus::world_demo::TickMode GetPresentedMode(const ludus::world_demo::Session& s
 EM_JS(bool, FollowCameraRequested, (), {
     return new URLSearchParams(location.search).get('camera') === 'follow';
 });
+EM_JS(bool, SequenceRequested, (), {
+    return new URLSearchParams(location.search).get('camera') === 'sequence';
+});
 EM_JS(void, Present, (ludus::foundation::uint32 state, ludus::foundation::uint32 mode, ludus::foundation::uint32 backend, ludus::foundation::uint32 tick, ludus::foundation::float32 x, ludus::foundation::float32 y, ludus::foundation::uint32 placements, ludus::foundation::uint32 digestHigh, ludus::foundation::uint32 digestLow), {
     const status = document.getElementById('status');
     status.dataset.state = ['stopped','loading','playing','failed'][state];
@@ -459,7 +462,8 @@ int main(int argc, char** argv)
     bool isStartupReported = false;
     SpawnDustFixture spawnDustFixture = SpawnDustFixture::Off;
     bool headless = false;
-    bool follow = false;
+    bool shouldFollowPlayer = false;
+    bool shouldPlaySequence = false;
     uint64 frameLimit = 0;
     uint64 frameRateLimit = 0;
     bool isPacingReported = false;
@@ -545,7 +549,11 @@ int main(int argc, char** argv)
 #endif
         else if (flag == "--follow-camera")
         {
-            follow = true;
+            shouldFollowPlayer = true;
+        }
+        else if (flag == "--sequence")
+        {
+            shouldPlaySequence = true;
         }
         else if (flag == "--spawn-dust-fixture" || flag == "--spawn-dust-baseline")
         {
@@ -673,6 +681,14 @@ int main(int argc, char** argv)
             return 1;
         }
     }
+    if (shouldPlaySequence == true && (headless == true || shouldFollowPlayer == true))
+    {
+        LUDUS_LOG_ERROR(logging::LOG_CORE, "Run --sequence without --headless or --follow-camera.");
+        return 1;
+    }
+    const CameraMode cameraMode = shouldPlaySequence == true   ? CameraMode::Sequence
+                                  : shouldFollowPlayer == true ? CameraMode::Follow
+                                                               : CameraMode::Fixed;
 #if defined(LUDUS_WORLD_ROOM_CUES)
     if (cueOptions.Mode == CueMode::Off &&
         (cueOptions.HasEmptyTone == true || cueOptions.Companion != CueCompanion::Off ||
@@ -681,8 +697,9 @@ int main(int argc, char** argv)
         LUDUS_LOG_ERROR(logging::LOG_CORE, "Select --room-cues scan or --room-cues list before adding cue options.");
         return 1;
     }
-    if (cueOptions.Mode != CueMode::Off && (headless == true || follow == true || startupPackEntry.empty() == true ||
-                                            spawnDustFixture != SpawnDustFixture::Off))
+    if (cueOptions.Mode != CueMode::Off &&
+        (headless == true || cameraMode != CameraMode::Fixed || startupPackEntry.empty() == true ||
+         spawnDustFixture != SpawnDustFixture::Off))
     {
         LUDUS_LOG_ERROR(
             logging::LOG_CORE,
@@ -718,7 +735,7 @@ int main(int argc, char** argv)
                             "The browser build has no Spawn dust fixture. Run it in the native player.");
             return 1;
         }
-        else if (headless == true || follow == true)
+        else if (headless == true || cameraMode != CameraMode::Fixed)
         {
             LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
                             "Run the Spawn dust fixture in a native window with the default fixed camera.");
@@ -855,10 +872,12 @@ int main(int argc, char** argv)
         return WriteRequestedTrace(traceOutput) == true ? 0 : 1;
     }
 #if LUDUS_TARGET_OS == LUDUS_OS_WEB
-    (void)follow;
+    (void)cameraMode;
     (void)frameLimit;
     (void)pacingClock;
-    gApplication.SetCameraFollow(FollowCameraRequested());
+    gApplication.SetCameraMode(SequenceRequested() == true       ? CameraMode::Sequence
+                               : FollowCameraRequested() == true ? CameraMode::Follow
+                                                                 : CameraMode::Fixed);
     (void)gApplication.Start();
     emscripten_set_main_loop(Frame, 0, true);
 #else
@@ -893,7 +912,7 @@ int main(int argc, char** argv)
     }
 #    endif
     levelStorage = {};
-    application.SetCameraFollow(follow);
+    application.SetCameraMode(cameraMode);
     application.SetSpawnDustFixture(spawnDustFixture);
     if (application.SetFrameRateLimit(static_cast<uint32>(frameRateLimit)) == false)
     {

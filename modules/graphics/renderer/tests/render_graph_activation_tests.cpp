@@ -1654,13 +1654,14 @@ TEST_CASE("runtime packages carry scene domains and reject words that contradict
     renderer::RenderGraphPackage rejected;
     CHECK(rejected.Decode({truncated.GetData(), truncated.GetSize() - sizeof(uint32)}) ==
           renderer::RenderGraphPackageStatus::Malformed);
-    // A class without its declared role, a quality without a served class, and a bit outside the words.
+    // A class without its declared role, a quality without a served class, and a role without a model.
     options.SceneIntent = OPAQUE_BLOCKER;
     CHECK(DecodeBytes(MakePackageBytes(options)) == renderer::RenderGraphPackageStatus::Malformed);
     options.SceneIntent = OPAQUE_RECEIVER | DECLARED_RECEIVER;
     options.SceneService = OPAQUE_RECEIVER | format::GetSceneApproximateBit(format::SceneRole::Blocker);
     CHECK(DecodeBytes(MakePackageBytes(options)) == renderer::RenderGraphPackageStatus::Malformed);
-    options.SceneService = uint32{1} << (format::SCENE_UNPROVED_SHIFT + format::SCENE_ROLE_COUNT);
+    // Bounded fields have no edge feature model, so neither word may claim their boundaries.
+    options.SceneService = format::GetSceneClassBit(format::SceneRole::Boundary, format::SceneClass::Field);
     CHECK(DecodeBytes(MakePackageBytes(options)) == renderer::RenderGraphPackageStatus::Malformed);
     // Earlier versions declare nothing, so a query derives the service instead.
     options.Version = format::SPATIAL_ANTIALIASING_PACKAGE_VERSION;
@@ -2413,6 +2414,19 @@ TEST_CASE("RG3 version 38 packages append the World-feature tables in slot order
         }
         CHECK(programs.RayCompute.Bindings[count - 1].Kind == rhi::RasterBindingKind::StorageRead);
         CHECK(programs.RayCompute.Bindings[count - 1].MinSize == LUDUS_GPU_PREVIEW_VECTOR_BYTES);
+    }
+    // A provider cooked before half-planes keeps serving spheres and planes, and says that it cannot serve them.
+    for (const bool hasHalfPlanes : {false, true})
+    {
+        const uint32 bits = format::SCENE_RESOURCE_ANALYTIC_QUERIES |
+                            (hasHalfPlanes == true ? format::SCENE_RESOURCE_HALF_PLANE_QUERIES : 0U);
+        renderer::RenderGraphPackage analytic;
+        const Array<uint8> analyticBytes = MakeRayPackageBytes(format::StageRole::SceneRayCompute, bits);
+        REQUIRE(analytic.Decode({analyticBytes.GetData(), analyticBytes.GetSize()}) ==
+                renderer::RenderGraphPackageStatus::Ready);
+        const renderer::RenderGraphPrograms programs = analytic.GetPrograms({}, {});
+        CHECK(programs.HasAnalyticQueries == true);
+        CHECK(programs.HasHalfPlaneQueries == hasHalfPlanes);
     }
     // Earlier generations never carry the World-feature bits.
     PackageOptions earlier;

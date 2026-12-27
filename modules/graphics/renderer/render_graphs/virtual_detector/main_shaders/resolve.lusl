@@ -1,0 +1,31 @@
+#include "graph_resources.luslh"
+#include "scene_shader.luslh"
+
+// Pass 2 of 3: one work item per detector cell. It keeps the complex field at the cell's centre and the mean power over
+// its footprint, or the reason that the cell is unresolved. Unused cells are cleared.
+float32x3 ResolveDetectorCell(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                              in ResolveDetectorCellResources resources)
+{
+    DetectorCellRecord record = 0;
+    SceneDetector detector;
+    bool hasDetector = TryGetSceneDetector(scene = scene, outDetector => detector);
+    if (hasDetector == true && launch.WorkItemIndex < GetSceneDetectorCellCount(detector))
+    {
+        SceneDetectorCellSum sum = 0;
+        uint32 count = GetSceneDetectorCellSampleCount(detector);
+        for (uint32 index = 0; index < count; ++index)
+        {
+            DetectorSampleRecord stored = resources.Samples.Load(launch.WorkItemIndex * count + index);
+            SceneDetectorSample measured = 0;
+            measured.Fields = asfloat(stored.Fields);
+            measured.Header = stored.Header;
+            AddSceneDetectorSample(inoutSum <=> sum, sample = measured);
+        }
+        SceneDetectorCell cell = FinishSceneDetectorCell(scene, detector, launch.WorkItemIndex, sum);
+        record.Field = cell.Field;
+        record.PositionWorld = cell.PositionWorld;
+        record.Diffracted = cell.Diffracted;
+    }
+    resources.Cells.Store(launch.WorkItemIndex, record);
+    return float32x3(0.0);
+}

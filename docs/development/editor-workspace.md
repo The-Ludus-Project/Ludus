@@ -817,7 +817,7 @@ navigation controls, including after resize.
 
 In a default World (a project without `authoring/world.schema.json`), use
 **Add World Preset** in the right-click menu or below the entity list to
-create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**](#place-analytic-surfaces), [**Voxel Grid**](#place-a-voxel-grid), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
+create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
 **Luminaire** or [**Aperture Slit**](#apertures). Each command
 selects the new entity and creates one undo step. Geometry is one metre across,
 centred at the origin; the plane lies in XZ with its front face toward +Y.
@@ -1312,24 +1312,27 @@ imported geometry. Like the other presets, apertures need a default World.
 
 ### Place analytic surfaces
 
-An analytic surface is an exact sphere or an unbounded plane without a mesh. It is
-drawn only by a render graph that declares the
+An analytic surface is an exact sphere, an unbounded plane or a half-plane
+without a mesh. It is drawn only by a render graph that declares the
 [`Analytic` query provider](render-graph-authoring.md#trace-analytic-spheres-and-planes).
 The built-in Raster view and raster graphs omit it.
 
-1. Choose **Add World Preset → Analytic Sphere** or **Analytic Plane**. The sphere
-   has a radius of 0.5 m and rests on the origin. The plane is a floor through the
-   origin.
+1. Choose **Add World Preset → Analytic Sphere**, **Analytic Plane** or **Analytic
+   Half-Plane**. The sphere has a radius of 0.5 m and rests on the origin. The plane
+   is a floor through the origin. The half-plane stands upright: it covers positive
+   X, and its vertical edge passes through the origin.
 2. Move, turn or scale it with the viewport handles or Transform. A sphere's scale is
    its radius; three different scales give an ellipsoid. A plane is unbounded, so its
-   scale changes only its outline and texture coordinates.
+   scale changes only its outline and texture coordinates. A half-plane's edge is its
+   local Y axis, and has no ends at any scale.
 3. Edit **Red**, **Green**, **Blue**, **Metallic** and **Roughness** in the
    **Analytic Surface** component, then **Apply Changes**. Clear **Enabled** to leave
    the surface out of rendering.
 
 The selected surface always has an outline: three circles for a sphere, and for a
-plane a square of one scale unit to each side with a line along its front normal.
-**Frame Selected** frames that square for a plane.
+plane a square of one scale unit to each side with a line along its front normal. A
+half-plane shows the covered half of that square and a longer line for its edge.
+**Frame Selected** frames that square for a plane or half-plane.
 
 While the viewport shows a graph with the provider, click a surface to select the
 nearest one under the pointer. A label at the clicked point shows the distance from the camera, the
@@ -1367,11 +1370,47 @@ collide in Play.
    the cooked `.luvox` asset so reopening restores the exact edited grid.
 
 The **Mixed geometry** ray template traces the grid natively and displays base
-color plus emission; see [Trace voxel grids](render-graph-authoring.md#trace-voxel-grids)
+color plus emission. Surfaces that the World's first directional light does not
+reach are darker. See [Trace voxel grids](render-graph-authoring.md#trace-voxel-grids)
 for query limits and material behavior. Raster graphs draw the same grid from
 its cached chunk meshes (without duplicating geometry in graphs that trace
 `VoxelGrids` natively). Play collision for edited voxels remains tracked in
 [#3790](https://github.com/The-Ludus-Project/Ludus/issues/3790).
+
+### Place a distance field
+
+A distance field is a rounded box without a mesh. Rays find its surface by
+marching a signed distance within a limited number of steps.
+
+1. Choose **Add World Preset → Distance Field**. The new box is 1.2 m wide,
+   including its rounding, and rests on the origin.
+2. Move, turn or scale it with the viewport handles or Transform. The three scales
+   may differ.
+3. Edit the half sizes, **Rounding**, colour, **Metallic** and **Roughness** in the
+   **Distance Field** component, then choose **Apply Changes**. Set all three half
+   sizes to 0 for a ball.
+4. Use the **Mixed geometry** ray template for the viewport.
+5. Click the object. The label shows the distance from the camera, the front
+   normal, the steps the march took and the source identity. The identity stays
+   the same when you move the object or save and reopen the World.
+
+If the label says **March unfinished**, the ray used up its steps before it
+reached the surface. Raise **Maximum steps**. If it says that there is no normal,
+the object is too thin at that point. Raise **Rounding** or a half size.
+
+**Exclude from diffraction** is on for a new object. It states that the object
+supplies no diffracting edges, because no edge model for distance fields exists.
+Turn it off and choose **Show Render Participation** on the object. The Boundary
+row then reads **Unsupported** and names the missing model. The object still casts
+shadows. For the Blocker row to read **Covered** instead of **Unknown**, right-click
+the graph's Scene node, choose **Scene Domains → Declare Used Roles**, and build.
+
+A Distance Field needs its own entity, without Renderable, Terrain, Aperture,
+Absorbing Medium, Voxel Grid, Analytic Surface or imported geometry. A World holds
+at most 64 of them. The built-in Raster view and Play omit them, and they do not
+collide. See
+[Trace bounded distance fields](render-graph-authoring.md#trace-bounded-distance-fields)
+for the convergence and failure rules.
 
 ### Absorbing media
 
@@ -5695,6 +5734,49 @@ If the direct check cannot explain the residual, the result is inconclusive.
 Increase **Bounce depth** to investigate later reflections or **Probe density**
 to investigate sampling error. **Scene setup** messages identify a property or
 input that must change for this measurement to run.
+
+#### Measure a field on a virtual detector
+
+Measure the light behind a knife edge, on a window that stays put while you move the
+viewport camera.
+
+1. In a default World, choose **Add World Preset → Analytic Half-Plane**, then
+   **Directional Light** or **Point Light**, then **Virtual Detector**. The half-plane
+   stands at the origin, the light is in front of it and the detector is one metre
+   behind. Remove other lights.
+2. Open **Reference… → Detector** and choose **Measure**. Each table row is a cell,
+   with its position, complex field, phase, relative power and status. The power
+   ripples on the lit side, passes one quarter at X = 0 and falls off in the shadow.
+3. To compare with the GPU, create the **Virtual detector — field behind half-planes**
+   graph, build it and show it in the viewport. The picture draws the detector's power
+   as a grey scale, where white is 1.5, and unresolved cells in magenta. Choose
+   **Measure** again to list the largest difference from the CPU.
+4. Move the viewport camera and measure again. Positions and values stay the same.
+
+![Detector tab after a point light measurement: relative power falls through one quarter between X = -0.005 m and X = 0.005 m, and the CPU and graph power columns agree](../assets/editor/virtual-detector-tab.png)
+
+Edit the detector in **Properties**, then **Apply Changes**:
+
+| Field | Meaning |
+| --- | --- |
+| **Transform** | Position is the window's centre. Local X runs along columns and local Y along rows. Scale multiplies the size |
+| **Width**, **Height** | Window size in metres |
+| **Columns**, **Rows** | Cells: at most 16,384 together |
+| **Footprint samples** | 1 measures the power at each cell's centre. 2 to 4 average the power over the cell's area |
+| **Wavelength** | Wavelength in metres; 5 mm by default |
+| **Other geometry** | **Reject** leaves a cell unresolved when a mesh, sphere or plane meets one of its paths. **Block Only** blocks that path and marks the cell |
+
+A World has one enabled detector. A selected detector shows its outline and a line
+along increasing columns. The settings are saved with the World.
+
+The report names the light, the sampling and every reason for unresolved cells with
+its repair. **Save…** writes a `.ludetector` file: JSON with the quantity, units,
+phase convention, boundary condition, light and coherence group, detector frame,
+footprint and every cell. **Open…** reads such a file and compares it with the current
+measurement of the same detector. An edited World makes the shown measurement stale.
+
+[What a cell holds](render-graph-authoring.md#what-a-cell-holds) defines the values,
+and [Virtual detector limits](render-graph-authoring.md#virtual-detector-limits) lists what is not measured.
 
 #### Measure wave power around a PEC screen
 

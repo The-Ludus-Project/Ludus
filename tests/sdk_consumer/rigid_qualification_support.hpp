@@ -81,14 +81,6 @@ public:
         return *this;
     }
 
-    /// A check that a tracked solver defect still fails: reported, not failing the fixture. Once the check is met
-    /// the line says so, and the defect's issue can close with this evidence.
-    Evidence& RequireTracked(const char* check, bool isMet, const char* issue) noexcept
-    {
-        std::cout << (isMet == true ? " NOW-PASSES:" : " KNOWN:") << check << ':' << issue;
-        return *this;
-    }
-
     [[nodiscard]] bool Finish() noexcept
     {
         std::cout << " result=" << (mIsPassing == true ? "pass" : "FAIL") << '\n';

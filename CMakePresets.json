@@ -153,13 +153,11 @@
         "PATH": "${sourceDir}/out/host-tools/bin:${sourceDir}/out/host-tools/venv/bin:$penv{PATH}"
       },
       "cacheVariables": {
-        "CMAKE_CXX_COMPILER": "${sourceDir}/out/host-tools/bin/clang++",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "CMAKE_MAKE_PROGRAM": "${sourceDir}/out/host-tools/venv/bin/ninja",
         "LUDUS_BUILD_SMOKE_APP": "ON",
         "LUDUS_ENABLE_COVERAGE": "OFF",
         "LUDUS_ENABLE_TSAN": "OFF",
-        "CMAKE_C_COMPILER": "${sourceDir}/out/host-tools/bin/clang",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
         "LUDUS_SPIRV_CROSS": "${sourceDir}/out/shader-tools/spirv-cross/bin/spirv-cross",
         "CMAKE_OSX_SYSROOT": "${sourceDir}/out/host-tools/macos-sdk",

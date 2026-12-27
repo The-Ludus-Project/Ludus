@@ -187,6 +187,11 @@ QString BuildPowerTriangles(const RenderScene& scene, WorldPowerGeometry& outGeo
         return QStringLiteral("Disable the analytic surface '%1'. This budget traces meshes only.")
             .arg(scene.AnalyticSurfaces.constFirst().Name);
     }
+    if (scene.DistanceFields.isEmpty() == false)
+    {
+        return QStringLiteral("Disable the distance field '%1'. This budget traces meshes only.")
+            .arg(scene.DistanceFields.constFirst().Name);
+    }
     if (scene.Medium.IsPresent() == true)
     {
         return QStringLiteral("Disable the absorbing medium. This budget measures absorption at opaque surfaces.");

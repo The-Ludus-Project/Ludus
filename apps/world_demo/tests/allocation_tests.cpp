@@ -1,6 +1,9 @@
+#include "internal/room_shot.h"
 #include "internal/world.h"
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
+#include <ludus/gameplay/camera/director.hpp>
+#include <ludus/gameplay/sequencer/time.hpp>
 #include <new>
 using namespace ludus::world_demo;
 namespace
@@ -37,15 +40,19 @@ TEST_CASE("Every candidate allocation failure preserves the active world", "[wor
     REQUIRE(session.Activate());
     const auto old = session.World().FindAuthored("player-start");
     const auto hash = session.World().GetReplayHash();
-    // Two registry arrays, three arrays for each of eight component pools, then the scatter kernel's
-    // candidate scratch, the room's placement storage and its per-placement harvest/regrow state.
-    constexpr isize CANDIDATE_ALLOCATIONS = 29;
+    // Measure preparation separately from Catch2 so every allocation, including the rig, is exercised.
+    REQUIRE(session.RequestLoad(ExampleLevel()).Error == LevelError::None);
+    gCalls = 0;
+    const Status prepared = session.PollLoad();
+    const usize candidateAllocations = gCalls;
+    REQUIRE(prepared == Status::Success);
+    REQUIRE(candidateAllocations > 0);
     REQUIRE(session.World().GetPlacements().empty() == false);
-    for (isize allocation = 0; allocation < CANDIDATE_ALLOCATIONS; ++allocation)
+    for (usize allocation = 0; allocation < candidateAllocations; ++allocation)
     {
         REQUIRE(session.RequestLoad(ExampleLevel()).Error == LevelError::None);
         gCalls = 0;
-        gFailAt = allocation;
+        gFailAt = static_cast<isize>(allocation);
         const auto status = session.PollLoad();
         gFailAt = -1;
         REQUIRE(status == Status::AllocationFailure);
@@ -68,6 +75,10 @@ TEST_CASE("Prepared ticks, commands, completions and render extraction never all
     extra.Id = { .Text = "extra-guard" };
     uint64 request = 0;
     RenderFrame frame;
+    TickDriver driver;
+    ludus::gameplay::camera::CameraDirector director;
+    RoomShot shot;
+    REQUIRE(shot.Prepare() == ludus::gameplay::sequencer::SequenceStatus::Success);
     const auto before = gCalls;
     const auto spawn = world.QueueSpawn(extra, request);
     Status tick = Status::Success;
@@ -76,7 +87,8 @@ TEST_CASE("Prepared ticks, commands, completions and render extraction never all
     {
         tick = world.RunTick({ .IsPressed = index % 30 == 0 });
         rendered &= world.Extract(0.5F, frame);
-        rendered &= world.Extract(0.5F, frame, true, index);
+        rendered &= world.ExtractPresentation(driver, index, true, director, frame);
+        rendered &= shot.Extract(world, driver, index, RoomShot::GetPlayhead(world.GetTick(), driver), director, frame);
         world.ConsumeOutbox();
         if (tick != Status::Success)
         {

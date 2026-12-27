@@ -18,6 +18,7 @@
 #include "internal/world_project_tags.h"
 #include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
+#include "internal/world_virtual_detector.h"
 #include "internal/world_visibility.h"
 #include "internal/world_weather_start.h"
 
@@ -808,6 +809,23 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& outError, const
                 return false;
             }
             components.append(voxelComponent);
+            QByteArray fieldBytes;
+            QJsonObject fieldComponent;
+            if (ReadBuiltInWorldAsset(QStringLiteral("distance_field.component.json"), fieldBytes, error) == false ||
+                Decode(fieldBytes, MAX_SCHEMA_BYTES, fieldComponent, error) == false)
+            {
+                return false;
+            }
+            components.append(fieldComponent);
+            QByteArray detectorBytes;
+            QJsonObject detectorComponent;
+            if (ReadBuiltInWorldAsset(QStringLiteral("virtual_detector.component.json"), detectorBytes, error) ==
+                    false ||
+                Decode(detectorBytes, MAX_SCHEMA_BYTES, detectorComponent, error) == false)
+            {
+                return false;
+            }
+            components.append(detectorComponent);
             QByteArray mediumBytes;
             QJsonObject mediumComponent;
             if (ReadBuiltInWorldAsset(QStringLiteral("absorbing_medium.component.json"), mediumBytes, error) == false ||
@@ -1459,6 +1477,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
     const QString apertureComponent = GetApertureComponentId();
     const QString mediumComponent = GetAbsorbingMediumComponentId();
     QString mediumName;
+    QString detectorName;
     bool hasAuthoredTerrainPayload = false;
     bool hasAuthoredNumberList = false;
     bool hasProbeVolume = false;
@@ -1511,6 +1530,17 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                         QStringLiteral(
                             "A Voxel Grid needs a Transform and its own entity. Use Add World Preset → Voxel Grid."));
         }
+        if (HasBuiltInSchema() == true && components.contains(GetDistanceFieldComponentId()) == true &&
+            (components.contains(QStringLiteral("transform")) == false || HasWorldSceneSlot(e) == true ||
+             components.contains(QStringLiteral("renderable")) == true ||
+             components.contains(terrainComponent) == true || components.contains(apertureComponent) == true ||
+             components.contains(mediumComponent) == true || components.contains(GetVoxelComponentId()) == true ||
+             components.contains(GetAnalyticSurfaceComponentId()) == true))
+        {
+            return Fail(error,
+                        QStringLiteral("A Distance Field needs a Transform and its own entity. Use Add World Preset → "
+                                       "Distance Field."));
+        }
         if (HasBuiltInSchema() == true && components.contains(GetAnalyticSurfaceComponentId()) == true &&
             (components.contains(QStringLiteral("transform")) == false || HasWorldSceneSlot(e) == true ||
              components.contains(QStringLiteral("renderable")) == true ||
@@ -1521,8 +1551,36 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
             return Fail(error,
                         QStringLiteral("An Analytic Surface is a shape of its own: it needs a Transform on an entity "
                                        "without Renderable, Terrain, Aperture, Absorbing Medium or imported geometry. "
-                                       "Use Add World Preset → Analytic Sphere or Analytic Plane, or remove those "
+                                       "Use Add World Preset → Analytic Sphere, Analytic Plane or Analytic "
+                                       "Half-Plane, or remove those "
                                        "components first."));
+        }
+        const QJsonObject detector = components.value(GetVirtualDetectorComponentId()).toObject();
+        if (HasBuiltInSchema() == true && detector.isEmpty() == false)
+        {
+            const QString name = e.value(QStringLiteral("name")).toString();
+            if (components.contains(QStringLiteral("transform")) == false)
+            {
+                return Fail(error,
+                            QStringLiteral("A Virtual Detector needs a Transform to place its window. Use Add World "
+                                           "Preset → Virtual Detector, or attach a Transform first."));
+            }
+            if (detector.value(QStringLiteral("enabled")).toBool() == true)
+            {
+                if (detectorName.isNull() == false)
+                {
+                    return Fail(error,
+                                QStringLiteral("'%1' would be a second enabled Virtual Detector; '%2' already is one. "
+                                               "A World measures one: disable or remove one of them.")
+                                    .arg(name, detectorName));
+                }
+                detectorName = name;
+                graphics::renderer::VirtualDetector window;
+                if (ReadWorldVirtualDetector(detector, {}, 1, window, error) == false)
+                {
+                    return false;
+                }
+            }
         }
         if (HasBuiltInSchema() == true && components.contains(mediumComponent) == true)
         {

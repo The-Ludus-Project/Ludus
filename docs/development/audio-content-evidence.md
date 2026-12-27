@@ -19,8 +19,8 @@ claim. The PR remains a draft until those gates are reviewed.
 
 The dedicated preset builds the common Audio mixer and miniaudio WAV/FLAC decoder
 with pinned Emscripten 4.0.23. It ships a demo and acceptance fixture without
-changing the ordinary browser graphics presets. Browser Content catalog and
-Editor integration are owned by [C8](../architecture/audio-content-milestones.md#c8-browser-and-final-acceptance).
+changing the ordinary browser graphics presets. The current package also exercises
+[C8 browser content playback](#c8-browser-content-playback).
 
 ```sh
 ./init.sh --cli web-emscripten-audio-development --preset-only
@@ -38,7 +38,7 @@ The package directory is
 `out/build/web-emscripten-audio-development/apps/browser_audio/package`.
 Serve its complete contents over HTTPS or localhost with COOP `same-origin` and
 COEP `require-corp`. The fixture server also sends CORP `same-origin`. The
-manifest covers the page, controls, WAV and FLAC fixtures, licenses,
+manifest covers the page, controls, JSON catalog and definitions, WAV and FLAC fixtures, licenses,
 `browser-audio.wasm`, and `browser-audio.js`. The main page, AudioWorklet and
 private Worker use that same JavaScript file and share one compiled Wasm module.
 `capture.js` is an optional pass-through PCM probe enabled by the `verify` query
@@ -163,6 +163,93 @@ write cursor after copying every record and the Worklet acquires it before
 reading. The Worklet publishes the read cursor after copying a record and
 the producer acquires it before reusing a slot. The two pairs target distinct
 addresses in the same shared owner object.
+
+## C8 browser content playback
+
+The [dedicated audio preset](#a6-packaged-browser-audio) packages a version-one
+Content catalog with two test tones. After starting audio, use **Play effect**
+for `sound/impact` (FLAC), **Play music** for resident `music/theme` (WAV) or
+**Stream music** for a looping stream of the same theme. The resident controls
+scale the authored rate and can disable the authored loop. The stream uses the
+definition's loop directly. The browser downloads the complete encoded source
+before the Worker prefills a stream.
+
+The page in `apps/browser_audio/demo.js` fetches one catalog, definition and
+source per preparation. It encodes each relative path segment for same-origin
+fetch and rejects redirects. It bounds each JSON body at Content's 1 MiB limit
+and each source at Audio's 32 MiB limit, checking both headers and bytes read.
+The mixer also checks the combined encoded budget with existing streams.
+`apps/browser_audio/content.cpp` uses the shared catalog and AudioContent readers
+to check IDs, kinds, references and routing. The simple effect profile supports
+one nonpositional variation without cooldown or active-voice suppression.
+Version-two dynamic scores, native file loading and Editor preview are outside
+this browser profile.
+
+The control owner publishes the prepared handle and its playback settings
+together. A failed replacement leaves the previous slot usable. Closing aborts
+the download, discards the candidate and retires the audio session using the
+[A6 lifetime protocol](#owner-and-guest-lifetime). A stale page continuation
+cannot publish into a later session. After correcting a missing or inconsistent
+deployment, retry the failed action. After a processor fault, close audio and
+start a fresh session with a gesture.
+
+### C8 target matrix
+
+Revision `d605a31d2` on Ubuntu 26.04.1 x86-64, Emscripten 4.0.23 and
+Playwright 1.65.2. Run the [build](#a6-packaged-browser-audio) and
+[browser qualification](#browser-qualification) above. The manifest listed
+712,472 bytes excluding the manifest itself. The Wasm SHA-256 was
+`2d30910d6640563c9469144b2779a476a9e57b563fcd8810350a350cfe1f4123`.
+
+| Browser | Resident theme ready | Effect ready after reopening | Stream ready | Page / decoder stall frames | Peak sampled Wasm break |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Chromium 159.0.8154.6 | 67.75 ms | 56.03 ms | 52.76 ms | 10,752 / 17,920 | 3,010,560 B |
+| Firefox 159.0 | 61.14 ms | 105.62 ms | 94.92 ms | 10,752 / 19,968 | 3,022,848 B |
+
+These are single localhost observations from request to installed handle,
+including polling. The test records the highest observed allocator end address
+during preparation, including static and stack space below the heap. The fixed
+Wasm reservation is 256 MiB. JS, browser and device memory are unmeasured.
+The catalog, definition and source response bodies totaled 10,263 bytes for
+music (9,644 encoded) and 9,706 for the effect (8,873 encoded). Each decoded
+mono clip occupied 19,200 bytes at 48 kHz, or 38,400 together. At 44.1 kHz the
+resident theme occupied 17,640 bytes and the stream ring used 262,208 bytes.
+
+Both browsers rejected synthetic startup and missing isolation, then rendered
+440 Hz music and the 880 Hz effect at its authored half gain through the live
+AudioWorklet. The capture tap measured zero gaps during both stalls and zero
+stream starvation events. Both voices resumed after suspension. The tests
+in `tests/browser_audio/acceptance.mjs` also inject catalog and network faults,
+including a reference to a genuinely missing file, invalid encoded bytes, a
+network abort, an oversized catalog, invalid ID, kind, version and routing.
+Playback survived failed replacements. Closing during fetch or decode retired
+the session, and a fresh gesture after fetch cancellation produced the effect.
+Setup and live processor failures were followed by successful fresh sessions.
+
+The same suite passed with only the manifest and its listed files copied to
+a clean directory. The package verifier rejected a one-byte change to each
+JSON document. The pinned SDK rejects linking its UBSan runtime with Wasm
+Workers. Both browsers passed a separate build with compile-time undefined
+behavior traps. To reproduce it after setup, run from the checkout root:
+
+```sh
+. out/host-tools/emsdk/emsdk_env.sh
+export PATH="$PWD/out/host-tools/venv/bin:$PATH"
+echo 'add_compile_options(-fsanitize=undefined -fsanitize-trap=undefined)' > out/trap.cmake
+emcmake cmake --preset web-emscripten-audio-development -B out/build/audio-trap \
+  -DCMAKE_PROJECT_INCLUDE="$PWD/out/trap.cmake" -DLUDUS_WARNINGS_AS_ERRORS=ON \
+  -DCMAKE_C_FLAGS_RELWITHDEBINFO="-O1 -g -DNDEBUG"
+cmake --build out/build/audio-trap
+./scripts/test-browser-audio all out/build/audio-trap/apps/browser_audio/package out/browser-trap
+```
+
+`./scripts/check web-emscripten-audio-development --tidy --analyzer` passed
+the required clang-tidy stage for all 112 translation units. The additional
+[advisory analyzer](continuous-integration.md#q1-analysis-and-host-tooling)
+reported findings in unchanged Audio and Foundation sources. The browser preset
+builds a standalone package and has no installed SDK consumer step. Other OS
+and browser pairs, hardware speaker output and physical deadlines remain
+unverified.
 
 ## C6 rendered transition timing
 

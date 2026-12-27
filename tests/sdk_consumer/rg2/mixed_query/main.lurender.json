@@ -41,7 +41,7 @@
           "shader_struct": {
             "source": "main_shaders/mixed_query_record.slang",
             "type": "MixedQueryCaseRecord",
-            "count": 31
+            "count": 37
           }
         },
         {
@@ -93,7 +93,7 @@
             ]
           },
           "invocation": {
-            "work_items": 31,
+            "work_items": 37,
             "traversal": "ComputeBvh"
           }
         },

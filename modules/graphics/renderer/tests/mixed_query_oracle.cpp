@@ -1,5 +1,7 @@
 #include "mixed_query_oracle.h"
 
+#include "bounded_field_reference.h"
+
 #include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
@@ -58,10 +60,14 @@ bool IntersectSurface(const AnalyticSurface& surface,
         return distance >= ray.MinimumDistanceWorld && distance <= maximumWorld;
     };
     float64 distance = 0;
-    if (surface.Kind == AnalyticSurfaceKind::Plane)
+    if (surface.Kind != AnalyticSurfaceKind::Sphere)
     {
         distance = -origin.Z / direction.Z;
         if (direction.Z == 0 || isInside(distance) == false)
+        {
+            return false;
+        }
+        if (surface.Kind == AnalyticSurfaceKind::HalfPlane && origin.X + direction.X * distance < 0)
         {
             return false;
         }
@@ -88,7 +94,7 @@ bool IntersectSurface(const AnalyticSurface& surface,
     }
     // The outward world normal is the gradient of the local implicit function, a cofactor product up to its sign.
     const Vector3d local = origin + direction * distance;
-    const Vector3d gradient = surface.Kind == AnalyticSurfaceKind::Plane ? Vector3d{0, 0, 1} : local;
+    const Vector3d gradient = surface.Kind != AnalyticSurfaceKind::Sphere ? Vector3d{0, 0, 1} : local;
     const Vector3d x = ToDouble(surface.ShapeToWorld.Columns[0]);
     const Vector3d y = ToDouble(surface.ShapeToWorld.Columns[1]);
     const Vector3d z = ToDouble(surface.ShapeToWorld.Columns[2]);
@@ -129,8 +135,9 @@ ShadingInputs GetShading(const internal::ReferenceSceneData& scene,
         return result;
     }
     const bool isTriangle = hit.Kind == LUDUS_SCENE_PRIMITIVE_KIND_TRIANGLE;
-    const uint32 index =
-        isTriangle == true ? scene.Triangles[hit.Index].ShaderMaterial : source.Surfaces[hit.Index].MaterialIndex;
+    const uint32 index = isTriangle == true                             ? scene.Triangles[hit.Index].ShaderMaterial
+                         : hit.Kind == LUDUS_SCENE_PRIMITIVE_KIND_FIELD ? source.Inputs.Fields[hit.Index].MaterialIndex
+                                                                        : source.Surfaces[hit.Index].MaterialIndex;
     const SceneShaderMaterial& material = source.Materials[index];
     result.Bsdf.BaseColor = material.BaseColor;
     result.Bsdf.Metallic = material.Metallic;
@@ -278,6 +285,29 @@ MixedQueryOracleHit TraceMixedQueryOracle(const internal::ReferenceSceneData& sc
         {
             result = candidate;
             result.Index = static_cast<uint32>(index);
+        }
+    }
+    for (usize index = 0; index < source.Inputs.Fields.GetSize(); ++index)
+    {
+        const BoundedField& field = source.Inputs.Fields[index];
+        if (excludedKind == LUDUS_SCENE_PRIMITIVE_KIND_FIELD && index == excludedIndex)
+        {
+            continue;
+        }
+        const FieldReferenceHit crossing = IntersectFieldReference(
+            field,
+            {ray.OriginWorld, ray.DirectionWorld, ray.MinimumDistanceWorld, ray.MaximumDistanceWorld});
+        if (crossing.IsHit == true &&
+            (result.Kind == LUDUS_SCENE_PRIMITIVE_KIND_NONE || crossing.DistanceWorld < result.DistanceWorld ||
+             (crossing.DistanceWorld == result.DistanceWorld && field.SourceId < result.SourceId)))
+        {
+            result.Kind = LUDUS_SCENE_PRIMITIVE_KIND_FIELD;
+            result.Index = static_cast<uint32>(index);
+            result.SourceId = field.SourceId;
+            result.DistanceWorld = crossing.DistanceWorld;
+            result.PositionWorld = ray.OriginWorld + ray.DirectionWorld * crossing.DistanceWorld;
+            result.NormalWorld = crossing.NormalWorld;
+            result.IsFrontFace = crossing.IsFrontFace;
         }
     }
     VoxelInteraction voxel;

@@ -31,7 +31,8 @@ constexpr StaticArray<renderer::WorldFeature, renderer::WORLD_FEATURE_COUNT> FEA
      renderer::WorldFeature::Aurora,
      renderer::WorldFeature::CloudLayer,
      renderer::WorldFeature::AnalyticSurfaces,
-     renderer::WorldFeature::VoxelGrids}};
+     renderer::WorldFeature::VoxelGrids,
+     renderer::WorldFeature::DistanceFields}};
 
 renderer::AtmosphereDescription MakeAtmosphere()
 {
@@ -60,11 +61,12 @@ TEST_CASE("World features describe themselves and their available scene function
         const renderer::WorldFeatureDescription description = renderer::DescribeWorldFeature(FEATURES[i]);
         INFO("feature " << i);
         CHECK(std::string_view(description.Name).empty() == false);
-        // Queries reach analytic surfaces when the manifest declares the provider.
+        // Queries reach analytic surfaces, voxels and fields when the manifest declares the provider.
         const bool hasSceneFunction = FEATURES[i] == renderer::WorldFeature::AtmosphereSky ||
                                       FEATURES[i] == renderer::WorldFeature::AerialPerspective ||
                                       FEATURES[i] == renderer::WorldFeature::AnalyticSurfaces ||
-                                      FEATURES[i] == renderer::WorldFeature::VoxelGrids;
+                                      FEATURES[i] == renderer::WorldFeature::VoxelGrids ||
+                                      FEATURES[i] == renderer::WorldFeature::DistanceFields;
         CHECK((std::string_view(description.Function).find('(') != std::string_view::npos) == hasSceneFunction);
         CHECK(std::string_view(description.Callback).empty() == false);
         CHECK(std::string_view(description.Omission).empty() == false);
@@ -104,6 +106,9 @@ TEST_CASE("World-feature support follows the compiled kernel's calls", "[render-
     // Analytic surfaces follow the declared provider, whatever the kernel calls.
     CHECK(renderer::GetWorldFeatureSupport(programs, renderer::WorldFeature::AnalyticSurfaces) ==
           renderer::WorldFeatureSupport::NotRendered);
+    programs.HasFieldQueries = true;
+    CHECK(renderer::GetWorldFeatureSupport(programs, renderer::WorldFeature::DistanceFields) ==
+          renderer::WorldFeatureSupport::Approximated);
     programs.HasAnalyticQueries = true;
     CHECK(renderer::GetWorldFeatureSupport(programs, renderer::WorldFeature::AnalyticSurfaces) ==
           renderer::WorldFeatureSupport::Approximated);
@@ -113,7 +118,8 @@ TEST_CASE("World-feature support follows the compiled kernel's calls", "[render-
     for (const renderer::WorldFeature feature : FEATURES)
     {
         CHECK(renderer::GetWorldFeatureSupport(deferred, feature) ==
-              (feature == renderer::WorldFeature::AnalyticSurfaces || feature == renderer::WorldFeature::VoxelGrids
+              (feature == renderer::WorldFeature::AnalyticSurfaces || feature == renderer::WorldFeature::VoxelGrids ||
+                       feature == renderer::WorldFeature::DistanceFields
                    ? renderer::WorldFeatureSupport::NotRendered
                    : renderer::WorldFeatureSupport::Supported));
     }

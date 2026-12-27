@@ -158,7 +158,11 @@ const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
                    "or found another surface touching the edge point. Skip a diffraction edge when the light or the "
                    "receiver lies in the plane of one of its faces, and weld or separate meshes that touch at it.";
         case RenderGraphFailureReason::Traversal:
-            return "Ray traversal could not finish, for example because the scene's BVH is deeper than its stack.";
+            return "Ray traversal could not finish: the scene's BVH is deeper than its stack, or a distance field "
+                   "needed "
+                   "more than its Maximum steps to decide a hit or a miss. Pick the field in the viewport to see how "
+                   "far "
+                   "its march got, then raise its Maximum steps.";
         case RenderGraphFailureReason::RandomExhausted:
             return "A shader drew more random numbers in one sample than the stream provides.";
         case RenderGraphFailureReason::InvalidArgument:
@@ -172,8 +176,10 @@ const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
             return "A pass read per-pixel data (a hit record, reservoir or visibility-buffer texel) that an earlier "
                    "pass did not write for this pixel, frame or scene. Check that its producer runs first.";
         case RenderGraphFailureReason::SceneData:
-            return "A scene lookup returned an invalid triangle, surface or material, such as a degenerate triangle "
-                   "or a zero shading normal.";
+            return "A scene lookup returned an invalid triangle, surface or material, such as a degenerate triangle, "
+                   "a zero shading normal, or a distance field too thin to have a normal where the ray met it. Give "
+                   "such "
+                   "a field a thickness or a radius.";
         case RenderGraphFailureReason::HitRecord:
             return "A scene query v2 hit record or interaction came from another scene generation, named an unknown "
                    "representation or codec, or held a malformed payload. Store records with EncodeSceneHitRecord "

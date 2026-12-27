@@ -1,5 +1,6 @@
 #include "internal/render_graph_preview.h"
 #include "internal/gpu_fault_message.h"
+#include "internal/graph_buffer_reader.h"
 #include "internal/graph_pixel_reader.h"
 #include "internal/graph_preview_size.h"
 #include "internal/light_transformer_preview_setup.h"
@@ -118,14 +119,48 @@ bool IsAccepted(rhi::RasterStatus status)
     return status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Pending;
 }
 
+/// The refused member's entity name, or its identity when the World no longer has it.
+QString NameRejectedSource(const renderer::SceneShaderDiagnostics& diagnostics, const QString& sourceName)
+{
+    constexpr int32 HEXADECIMAL = 16;
+    return sourceName.isEmpty() == false
+               ? QStringLiteral("'%1'").arg(sourceName)
+               : QStringLiteral("source %1").arg(diagnostics.ErrorSourceId, HEXADECIMAL, HEXADECIMAL, QLatin1Char('0'));
+}
+/// Name the distance field a graph refused, the query roles or property at fault, and the repair. Empty for None.
+QString DescribeFieldFailure(const renderer::SceneShaderDiagnostics& diagnostics, const QString& sourceName)
+{
+    const QString name = NameRejectedSource(diagnostics, sourceName);
+    switch (diagnostics.FieldError)
+    {
+        case renderer::BoundedFieldError::None:
+            return {};
+        case renderer::BoundedFieldError::MissingProvider:
+            return QStringLiteral("The graph's closest-hit and visibility queries cannot march the distance field %1, "
+                                  "so its rays would pass through it. Choose Mixed geometry, add \"Field\" to "
+                                  "scene_interface.scene_query_providers in the graph's shader manifest and build "
+                                  "again, or turn off Enabled on %1.")
+                .arg(name);
+        case renderer::BoundedFieldError::Capacity:
+            return QStringLiteral("The World has more than %1 distance fields. Disable or remove some of them.")
+                .arg(renderer::MAX_BOUNDED_FIELDS);
+        case renderer::BoundedFieldError::Shape:
+            return QStringLiteral("The distance field %1 has no usable shape. Give it a half size or Rounding above "
+                                  "0, nonzero scales and Maximum steps from 1 to %2.")
+                .arg(name)
+                .arg(renderer::MAX_BOUNDED_FIELD_STEPS);
+        case renderer::BoundedFieldError::MissingMaterial:
+        case renderer::BoundedFieldError::UnsupportedMaterial:
+            return QStringLiteral("The distance field %1 needs an opaque material with constant values and no "
+                                  "emission. Set its colour, Metallic and Roughness.")
+                .arg(name);
+    }
+    return {};
+}
 /// Name the analytic surface a graph refused, the query roles or property at fault, and the repair. Empty for None.
 QString DescribeAnalyticSurfaceFailure(const renderer::SceneShaderDiagnostics& diagnostics, const QString& sourceName)
 {
-    constexpr int32 HEXADECIMAL = 16;
-    const QString name =
-        sourceName.isEmpty() == false
-            ? QStringLiteral("'%1'").arg(sourceName)
-            : QStringLiteral("source %1").arg(diagnostics.ErrorSourceId, HEXADECIMAL, HEXADECIMAL, QLatin1Char('0'));
+    const QString name = NameRejectedSource(diagnostics, sourceName);
     switch (diagnostics.AnalyticError)
     {
         case renderer::AnalyticSurfaceError::None:
@@ -135,6 +170,10 @@ QString DescribeAnalyticSurfaceFailure(const renderer::SceneShaderDiagnostics& d
                                   "surface %1, so its rays would pass through it. Add \"Analytic\" to "
                                   "scene_interface.scene_query_providers in the graph's shader manifest and build "
                                   "again, or turn off Enabled on %1.")
+                .arg(name);
+        case renderer::AnalyticSurfaceError::StaleProvider:
+            return QStringLiteral("The graph was built before half-planes, so its rays would meet another shape at the "
+                                  "half-plane %1. Build the graph again, or turn off Enabled on %1.")
                 .arg(name);
         case renderer::AnalyticSurfaceError::Capacity:
             return QStringLiteral("The World has more than %1 analytic surfaces. Disable or remove some of them.")
@@ -161,6 +200,15 @@ QString DescribeRenderGraphExtractionFailure(rhi::RasterStatus status,
     if (diagnostics.AnalyticError != renderer::AnalyticSurfaceError::None)
     {
         return DescribeAnalyticSurfaceFailure(diagnostics, sourceName) + QStringLiteral(" The shown frame is kept.");
+    }
+    if (diagnostics.FieldError != renderer::BoundedFieldError::None)
+    {
+        return DescribeFieldFailure(diagnostics, sourceName) + QStringLiteral(" The shown frame is kept.");
+    }
+    if (diagnostics.DetectorError != renderer::VirtualDetectorError::None)
+    {
+        return QStringLiteral("Virtual Detector: %1 The shown frame is kept.")
+            .arg(QString::fromUtf8(renderer::DescribeVirtualDetectorError(diagnostics.DetectorError)));
     }
     if (status == rhi::RasterStatus::Unsupported && diagnostics.ErrorMaterial < materials.GetSize() &&
         materials[diagnostics.ErrorMaterial].CliffRepeatMetres > 0)
@@ -280,6 +328,8 @@ QString DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection re
             return QStringLiteral("The graph cannot trace voxel grid %1. Choose Mixed geometry or add Voxel to "
                                   "scene_interface.scene_query_providers and use v2 ray queries.")
                 .arg(report.SceneDiagnostics.ErrorSourceId);
+        case renderer::RenderGraphSceneRejection::FieldProvider:
+            return DescribeFieldFailure(report.SceneDiagnostics, sourceName);
         case renderer::RenderGraphSceneRejection::AnalyticSurfaceProvider:
             return DescribeAnalyticSurfaceFailure(report.SceneDiagnostics, sourceName);
         case renderer::RenderGraphSceneRejection::TerrainLayers:
@@ -849,6 +899,7 @@ struct RenderGraphPreview::State final
     /// A new generation waits for this revision, so its first frame already uses the live pass values.
     uint64 AwaitedValueRevision = 0;
     RenderGraphResultReader Results;
+    GraphBufferReader DetectorCells;
     RenderGraphCompletedRender Completed;
     RenderGraphCompletedRender Presented;
     GraphPixelReader Pixels;
@@ -903,6 +954,7 @@ struct RenderGraphPreview::State final
             .Objects = extraction.Scene.Objects,
             .AnalyticSurfaces = extraction.Scene.AnalyticSurfaces,
             .Voxels = extraction.Scene.Voxels,
+            .Fields = extraction.Scene.DistanceFields,
         };
     }
     /// Objects of the submitted frame's revision and of the latest Update, which the graph may have refused.
@@ -1764,6 +1816,17 @@ QString RenderGraphPreview::GetRejectedObjectName(const renderer::RenderGraphRep
         }
         return {};
     }
+    if (report.SceneDiagnostics.FieldError != renderer::BoundedFieldError::None)
+    {
+        for (const PreviewField& field : mState->Extraction.Scene.DistanceFields)
+        {
+            if (field.Instance.SourceId == report.SceneDiagnostics.ErrorSourceId)
+            {
+                return field.Name.isEmpty() == true ? field.Id : field.Name;
+            }
+        }
+        return {};
+    }
     const uint64 sourceId = report.UnsupportedTransparent != 0 ? report.TransparentSourceId : report.UniformSetSourceId;
     // Items carry SourceId = object index + 1 (see the extraction's item construction).
     const QVector<PreviewObject>& objects = mState->Extraction.Scene.Objects;
@@ -1997,6 +2060,47 @@ void RenderGraphPreview::CancelResults(uint64 request)
     mState->Results.Cancel(request);
 }
 
+RenderGraphDetectorRequest RenderGraphPreview::RequestDetector(const QByteArray& sceneIdentity, QString& outProblem)
+{
+    State& state = *mState;
+    const renderer::RenderGraph* activeOrNull = state.Activation.GetActiveOrNull();
+    if (state.IsAttached == false || activeOrNull == nullptr || state.Completed.Serial == 0 ||
+        state.Extraction.Scene.Identity != sceneIdentity || state.Extraction.Revision != state.Completed.Revision ||
+        state.DetectorCells.IsBusy() == true)
+    {
+        return RenderGraphDetectorRequest::Waiting;
+    }
+    // Detector records are one buffer of the most cells a detector has; decoding checks each record's revision.
+    constexpr usize DETECTOR_BYTES = usize{LUDUS_DETECTOR_MAX_CELLS} * LUDUS_DETECTOR_CELL_BYTES;
+    static_assert(DETECTOR_BYTES <= GraphBufferReader::MAX_SLICES * GraphBufferReader::SLICE_BYTES);
+    for (const RenderGraphTarget& target : state.Active.Catalogue.Targets)
+    {
+        rhi::BufferHandle buffer;
+        usize byteCount = 0;
+        if (target.IsBuffer == false ||
+            activeOrNull->GetPersistentBuffer(target.Resource, buffer, byteCount) != rhi::RasterStatus::Ready ||
+            byteCount != DETECTOR_BYTES)
+        {
+            continue;
+        }
+        const rhi::RasterStatus status = state.DetectorCells.Request(state.Device, buffer, DETECTOR_BYTES);
+        if (status == rhi::RasterStatus::Pending)
+        {
+            return RenderGraphDetectorRequest::Ordered;
+        }
+        if (status == rhi::RasterStatus::CapacityExceeded || status == rhi::RasterStatus::NotReady)
+        {
+            return RenderGraphDetectorRequest::Waiting;
+        }
+        outProblem = QStringLiteral("this device cannot copy the detector's cells (%1). Use the CPU reference.")
+                         .arg(DescribeRasterStatus(status));
+        return RenderGraphDetectorRequest::Unavailable;
+    }
+    outProblem = QStringLiteral("the drawing graph has no virtual detector buffer. Create the Virtual detector graph "
+                                "and build it to compare.");
+    return RenderGraphDetectorRequest::Unavailable;
+}
+
 void RenderGraphPreview::serviceResults()
 {
     RenderGraphResultValues values;
@@ -2004,11 +2108,20 @@ void RenderGraphPreview::serviceResults()
     {
         Q_EMIT ResultsRead(values);
     }
+    if (mState->DetectorCells.IsBusy() == true)
+    {
+        QByteArray records;
+        if (mState->DetectorCells.Poll(records) != rhi::RasterStatus::Pending)
+        {
+            Q_EMIT DetectorRead(records);
+        }
+    }
 }
 
 void RenderGraphPreview::dropResults()
 {
     mState->Results.Reset();
+    mState->DetectorCells.Reset();
     mState->Completed = {};
     Q_EMIT ResultsDropped();
 }
@@ -2160,6 +2273,16 @@ RenderGraphCompletedRender RenderGraphPreview::GetPresentedRender() const noexce
 {
     return mState->Presented;
 }
+const renderer::RenderGraph* RenderGraphPreview::GetPresentedGraphOrNull() const noexcept
+{
+    const State& state = *mState;
+    if (state.Presented.Serial == 0 || state.Completed.Serial != state.Presented.Serial ||
+        state.Activation.GetReport().ActiveGeneration != state.Presented.Generation)
+    {
+        return nullptr;
+    }
+    return mState->Activation.GetActiveOrNull();
+}
 void RenderGraphPreview::InspectPixel(QPointF position)
 {
     State& state = *mState;
@@ -2197,6 +2320,7 @@ bool RenderGraphPreview::HasPendingWork() const noexcept
     return state.ShouldRetireTarget == true || state.HasFrameInFlight() == true || state.Inspector.IsBusy() == true ||
            state.Pixels.IsBusy() == true || state.Display.HasPendingSelectionOutline() == true ||
            state.Capture.HasPendingWork() == true || state.Results.IsBusy() == true ||
+           state.DetectorCells.IsBusy() == true ||
            (canPrepare == true &&
             (state.HasPendingPreparation == true || candidate == renderer::RenderGraphCandidateState::Preparing ||
              (candidate == renderer::RenderGraphCandidateState::NeedsUpdate && state.HasExtraction == true)));

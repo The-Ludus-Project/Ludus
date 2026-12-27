@@ -307,9 +307,26 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         extraction.Materials.append(material);
         extraction.AnalyticSurfaces.append(surface);
     }
+    for (const PreviewField& source : extraction.Scene.DistanceFields)
+    {
+        renderer::SceneShaderMaterial material;
+        material.BaseColor = source.BaseColor;
+        material.Metallic = source.Metallic;
+        material.Roughness = source.Roughness;
+        renderer::BoundedField field = source.Instance;
+        field.MaterialIndex = static_cast<uint32>(extraction.Materials.size());
+        extraction.Materials.append(material);
+        extraction.Fields.append(field);
+    }
+    extraction.ShaderInputs.Fields = {extraction.Fields.constData(), static_cast<usize>(extraction.Fields.size())};
     for (const PreviewVoxel& voxel : extraction.Scene.Voxels)
     {
         extraction.Voxels.append(voxel.Instance);
+    }
+    if (extraction.Scene.Detector.IsPresent() == true)
+    {
+        extraction.Detectors.append(extraction.Scene.Detector.Detector);
+        extraction.ShaderInputs.DetectorOrNull = extraction.Detectors.constData();
     }
     extraction.ShaderInputs.Voxels = {extraction.Voxels.constData(), static_cast<usize>(extraction.Voxels.size())};
     extraction.ShaderInputs.AnalyticSurfaces = {extraction.AnalyticSurfaces.constData(),

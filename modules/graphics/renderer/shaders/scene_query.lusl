@@ -2,6 +2,7 @@
 #undef LUDUS_SCENE_QUERY_BVH_PROVIDER
 #undef LUDUS_SCENE_QUERY_TRIANGLE_SCAN
 #undef LUDUS_SCENE_QUERY_VOXEL_PROVIDER
+#undef LUDUS_SCENE_QUERY_FIELD_PROVIDER
 #undef LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER
 #undef LUDUS_SCENE_QUERY_ANALYTIC_FIRST
 #include "scene_shader_layout.luslh"
@@ -197,8 +198,9 @@ extern slang
 //
 // The package's scene_interface.scene_query_providers chooses the providers at build time; the authored shader does not
 // change with them. TriangleBvh, the default, walks the renderer's packed BVH in compute (ray_bvh_traversal.slang) and
-// TriangleScan tests every packed triangle, its full-scan control. Analytic scans spheres and unbounded planes
-// (scene_analytic.slang). Every provider answers over the closed interval [MinDistanceWorld, MaxDistanceWorld],
+// TriangleScan tests every packed triangle, its full-scan control. Analytic scans spheres, planes and half-planes
+// (scene_analytic.slang), Voxel walks cooked grids and Field marches bounded distance fields within a step budget
+// (scene_field.slang). Every provider answers over the closed interval [MinDistanceWorld, MaxDistanceWorld],
 // whatever traversal strategy the package selects, and the nearest answer wins. Exact distance ties resolve in one
 // stable order: source identity, then instance, then local feature. The order of the providers changes no result.
 // Thanks to Christopher A. Burns and Warren A. Hunt, "The Visibility Buffer: A Cache-Friendly Approach to Deferred
@@ -222,11 +224,18 @@ static const uint32 SCENE_VOXEL_MASK = SCENE_REPRESENTATION_VOXEL;
 #else
 static const uint32 SCENE_VOXEL_MASK = 0;
 #endif
+/// Representation bit for bounded distance fields. This provider has no light proposal and no edge features.
+static const uint32 SCENE_REPRESENTATION_FIELD = LUDUS_SCENE_REPRESENTATION_FIELD;
+#if defined(LUDUS_SCENE_QUERY_FIELD_PROVIDER)
+static const uint32 SCENE_FIELD_MASK = SCENE_REPRESENTATION_FIELD;
+#else
+static const uint32 SCENE_FIELD_MASK = 0;
+#endif
 /// Representation bits this kernel's providers serve; a v2 query fails for any other bit.
 #if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER)
-static const uint32 SCENE_QUERY_KNOWN_REPRESENTATIONS = SCENE_VOXEL_MASK | SCENE_REPRESENTATION_TRIANGLES | SCENE_REPRESENTATION_ANALYTIC;
+static const uint32 SCENE_QUERY_KNOWN_REPRESENTATIONS = SCENE_VOXEL_MASK | SCENE_FIELD_MASK | SCENE_REPRESENTATION_TRIANGLES | SCENE_REPRESENTATION_ANALYTIC;
 #else
-static const uint32 SCENE_QUERY_KNOWN_REPRESENTATIONS = SCENE_VOXEL_MASK | SCENE_REPRESENTATION_TRIANGLES;
+static const uint32 SCENE_QUERY_KNOWN_REPRESENTATIONS = SCENE_VOXEL_MASK | SCENE_FIELD_MASK | SCENE_REPRESENTATION_TRIANGLES;
 #endif
 /// Words of the stable tie key GetSceneTriangleTieKey returns.
 static const uint32 SCENE_TIE_KEY_WORDS = 4;
@@ -239,6 +248,8 @@ enum class ScenePrimitiveKind : uint32
     Sphere = LUDUS_SCENE_PRIMITIVE_KIND_SPHERE, ///< An analytic sphere (GetAnalyticSurface).
     Voxel = LUDUS_SCENE_PRIMITIVE_KIND_VOXEL, ///< X-fastest cell index in the grid instance.
     Plane = LUDUS_SCENE_PRIMITIVE_KIND_PLANE, ///< An unbounded analytic plane (GetAnalyticSurface).
+    HalfPlane = LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE, ///< An analytic half-plane (GetAnalyticSurface).
+    Field = LUDUS_SCENE_PRIMITIVE_KIND_FIELD, ///< A bounded distance field (GetSceneField).
 };
 /// How a hit record's payload words reconstruct its interaction.
 enum class SceneHitCodec : uint32
@@ -248,6 +259,8 @@ enum class SceneHitCodec : uint32
     Sphere = LUDUS_SCENE_HIT_CODEC_SPHERE, ///< Three words: asuint of the hit's unit local position.
     Voxel = LUDUS_SCENE_HIT_CODEC_VOXEL, ///< Cell xyz and VoxelFace.
     Plane = LUDUS_SCENE_HIT_CODEC_PLANE, ///< Two words: asuint of the hit's local x and y.
+    HalfPlane = LUDUS_SCENE_HIT_CODEC_HALF_PLANE, ///< As Plane, with a nonnegative x.
+    Field = LUDUS_SCENE_HIT_CODEC_FIELD, ///< Three words: asuint of the hit's position in field space.
 };
 
 /// A primitive of one scene generation. Kind with PrimitiveIndex is unique within Generation; InstanceIndex names
@@ -257,7 +270,7 @@ struct ScenePrimitive
 {
     ScenePrimitiveKind Kind;
     uint32 InstanceIndex; ///< The owning scene item's graph instance, or SCENE_INVALID_INDEX for no primitive.
-    uint32 PrimitiveIndex; ///< Representation-local index: the packed GetTriangle or GetAnalyticSurface index.
+    uint32 PrimitiveIndex; ///< Representation-local index: the packed GetTriangle, GetAnalyticSurface or GetSceneField index.
     uint32x2 Generation; ///< SceneContext.Generation of the scene the reference belongs to.
 };
 /// No primitive, for an unused exclusion.
@@ -278,7 +291,7 @@ bool AreScenePrimitivesEqual(ScenePrimitive first, ScenePrimitive second)
 }
 /// Primitives a query ignores, such as the surface a ray leaves and the light it aims at. Exclusions name actual
 /// primitives, never every primitive of an instance or material. Unused entries hold MakeEmptyScenePrimitive. A sphere
-/// is one primitive: excluding it also removes its far side, so leave it in the query for rays inside it.
+/// or a field is one primitive: excluding it also removes its far side, so leave it in the query for rays inside it.
 struct ScenePrimitiveExclusions
 {
     ScenePrimitive First;
@@ -316,7 +329,7 @@ struct SceneInteraction
     Ray IncomingRay;
     ScenePrimitive Primitive;
     uint32x2 SourceId; ///< Stable identity of the source instance (SurfaceHit.SourceId).
-    uint32 FeatureKey; ///< Stable local feature: a triangle's mesh-local primitive, or zero for an analytic surface.
+    uint32 FeatureKey; ///< Stable local feature: a triangle's mesh-local primitive, or zero for an analytic surface or field.
     float32 DistanceWorld; ///< Distance along IncomingRay's unit direction, in metres.
     float32x3 PositionWorld;
     float32x3 PositionErrorWorld; ///< Conservative absolute position error per axis, in metres.
@@ -380,7 +393,7 @@ PrimaryVisibilityRoute SelectPrimaryVisibilityRoute(PrimaryVisibilityRoute reque
         : PrimaryVisibilityRoute::RayOnly;
 }
 
-// Analytic spheres and unbounded planes, and their provider.
+// Analytic spheres, unbounded planes and half-planes, and their provider.
 extern slang "scene_analytic.slang"
 {
     static const float32 SCENE_ANALYTIC_POSITION_ROUNDING;
@@ -391,6 +404,7 @@ extern slang "scene_analytic.slang"
     {
         Sphere = LUDUS_SCENE_PRIMITIVE_KIND_SPHERE,
         Plane = LUDUS_SCENE_PRIMITIVE_KIND_PLANE,
+        HalfPlane = LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE,
     };
     struct SceneAnalyticSurface
     {
@@ -418,9 +432,50 @@ extern slang "scene_analytic.slang"
     SceneAnalyticHit TraceSceneAnalytics(SceneContext scene, Ray ray, float32 maximumDistanceWorld, bool isVisibility, uint32x2 excluded);
 };
 
-// Thanks to Ulschmid et al., NAADF §§3.1–3.2 (doi:10.1111/cgf.70413), for the shared three-level
-// hierarchy and to Amanatides and Woo, "A Fast Voxel Traversal Algorithm for Ray Tracing", Eurographics
-// 1987, pp. 3–10, for grid stepping. As in voxel_query.cpp we jump across empty nodes without a cache.
+// Bounded distance fields and their provider.
+extern slang "scene_field.slang"
+{
+    struct SceneField
+    {
+        uint32 InstanceIndex;
+        uint32x2 SourceId;
+        float32x3 OriginWorld;
+        float32x3x3 WorldToLocal;
+        float32x3x3 LocalToWorld;
+        float32x3 HalfExtentLocal;
+        float32 RadiusLocal;
+        float32 ToleranceLocal;
+        float32 UnitLengthWorld;
+        uint32 MaximumSteps;
+        uint32 MaterialIndex;
+        uint32 SourceMaterialIndex;
+        SceneMaterialKind MaterialKind;
+        bool IsValid;
+    };
+    struct SceneFieldSample
+    {
+        float32 DistanceLocal;
+        float32x3 GradientLocal;
+    };
+    struct SceneFieldHit
+    {
+        uint32 Index;
+        float32 DistanceWorld;
+        float32x3 PointLocal;
+        bool IsUndecided;
+        float32 UndecidedWorld;
+    };
+    SceneField GetSceneField(SceneContext scene, uint32 index);
+    SceneFieldSample EvaluateSceneField(SceneField field, float32x3 positionLocal);
+    bool TryGetSceneFieldNormal(SceneField field, float32x3 positionLocal, out float32x3 normalLocal);
+    uint32x4 GetSceneFieldTieKey(SceneField field);
+    SceneFieldHit TraceSceneFields(SceneContext scene, Ray ray, float32 maximumDistanceWorld, bool isVisibility, uint32x2 excluded);
+};
+
+// Thanks to Ulschmid et al., NAADF §§3.1–3.3 (doi:10.1111/cgf.70413), for the shared three-level
+// hierarchy and inline 30-bit directional empty-space bounds, and to Amanatides and Woo, "A Fast
+// Voxel Traversal Algorithm for Ray Tracing", Eurographics 1987, pp. 3–10, for grid stepping.
+// Zero bound bits always mean "skip only this node" so bounds remain a derived cache.
 struct SceneVoxelGrid
 {
     uint32x3 Size;
@@ -463,18 +518,24 @@ uint32 GetVoxelNode(SceneVoxelGrid grid, uint32 index)
     return nodes[index % LUDUS_VOXEL_LANES];
 }
 
-uint32 GetVoxelMaterial(SceneVoxelGrid grid, uint32x3 cell, out uint32 edge)
+uint32 GetVoxelMaterial(SceneVoxelGrid grid, uint32x3 cell, out uint32 edge, out uint32 bounds)
 {
     edge = LUDUS_VOXEL_EDGE * LUDUS_VOXEL_EDGE;
     uint32x3 chunks = (grid.Size + uint32x3(edge - 1)) / edge;
     uint32 node = GetVoxelNode(grid, GetVoxelLinearIndex(cell / edge, chunks));
-    for (uint32 level = 0; level < 2 && node >= LUDUS_VOXEL_CHILD_BASE; ++level)
+    for (uint32 level = 0; level < 2 && (node & LUDUS_VOXEL_NODE_TAG_MASK) == LUDUS_VOXEL_NODE_TAG_MIXED; ++level)
     {
         edge /= LUDUS_VOXEL_EDGE;
         uint32x3 local = (cell / edge) % LUDUS_VOXEL_EDGE;
-        node = GetVoxelNode(grid, node - LUDUS_VOXEL_CHILD_BASE + GetVoxelLinearIndex(local, uint32x3(LUDUS_VOXEL_EDGE)));
+        node = GetVoxelNode(grid, (node >> LUDUS_VOXEL_NODE_TAG_BITS) + GetVoxelLinearIndex(local, uint32x3(LUDUS_VOXEL_EDGE)));
     }
-    return node;
+    if ((node & LUDUS_VOXEL_NODE_TAG_MASK) == LUDUS_VOXEL_NODE_TAG_UNIFORM)
+    {
+        bounds = 0;
+        return node >> LUDUS_VOXEL_NODE_TAG_BITS;
+    }
+    bounds = node >> LUDUS_VOXEL_NODE_TAG_BITS;
+    return 0;
 }
 
 bool IsVoxelPrimitiveCurrent(SceneContext scene, ScenePrimitive primitive)
@@ -509,7 +570,8 @@ bool IsVoxelHitValid(SceneContext scene, ScenePrimitive primitive, float32 dista
         return false;
     }
     uint32 edge;
-    return GetVoxelMaterial(grid = grid, cell = payload.xyz, edge => edge) != 0;
+    uint32 bounds;
+    return GetVoxelMaterial(grid = grid, cell = payload.xyz, edge => edge, bounds => bounds) != 0;
 }
 
 SceneInteraction MakeVoxelInteraction(SceneContext scene, uint32 instance, uint32x4 payload, Ray ray,
@@ -519,7 +581,8 @@ SceneInteraction MakeVoxelInteraction(SceneContext scene, uint32 instance, uint3
     uint32 directory = GetVoxelDirectory(scene);
     SceneVoxelGrid grid = GetSceneVoxelGrid(directory, instance - asuint(SceneValue(directory).y));
     uint32 edge;
-    uint32 material = GetVoxelMaterial(grid = grid, cell = payload.xyz, edge => edge);
+    uint32 bounds;
+    uint32 material = GetVoxelMaterial(grid = grid, cell = payload.xyz, edge => edge, bounds => bounds);
     result.IncomingRay = ray;
     result.Primitive.Kind = ScenePrimitiveKind::Voxel;
     result.Primitive.InstanceIndex = instance;
@@ -577,18 +640,21 @@ struct SceneTriangleHit
 struct SceneProviderHit
 {
     ScenePrimitiveKind Kind; ///< None for a miss.
-    uint32 Index; ///< Packed triangle, analytic surface or voxel instance.
+    uint32 Index; ///< Packed triangle, analytic surface, voxel instance or field.
     uint32x4 VoxelPayload;
     uint32x4 VoxelKey;
     float32 DistanceWorld;
-    float32x3 Parameters; ///< Barycentrics in xy for a triangle; SceneAnalyticHit.PointLocal otherwise.
+    float32x3 Parameters; ///< Barycentrics in xy for a triangle; the hit's local position otherwise.
     bool HasExceededStack; ///< The triangle provider overflowed its stack, so a closer or blocking hit may be missing.
+    bool IsFieldUndecided; ///< A field march ran out of steps; the ray is certified clear only up to the next member.
+    float32 FieldUndecidedWorld;
 };
 // Excluded primitives resolved to each provider's own indices.
 struct SceneProviderExclusions
 {
     uint32x2 Triangles;
     uint32x2 Analytics;
+    uint32x2 Fields;
     uint32x2 FirstVoxel;
     uint32x2 SecondVoxel;
 };
@@ -673,7 +739,7 @@ SceneTriangleHit
     return hit;
 }
 #endif
-#if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER) || defined(LUDUS_SCENE_QUERY_VOXEL_PROVIDER)
+#if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER) || defined(LUDUS_SCENE_QUERY_VOXEL_PROVIDER) || defined(LUDUS_SCENE_QUERY_FIELD_PROVIDER)
 /// Stable tie key of any hit primitive, comparable across representations.
 uint32x4 GetSceneHitTieKey(SceneContext scene, SceneProviderHit hit)
 {
@@ -684,6 +750,10 @@ uint32x4 GetSceneHitTieKey(SceneContext scene, SceneProviderHit hit)
     if (hit.Kind == ScenePrimitiveKind::Voxel)
     {
         return hit.VoxelKey;
+    }
+    if (hit.Kind == ScenePrimitiveKind::Field)
+    {
+        return GetSceneFieldTieKey(GetSceneField(scene, hit.Index));
     }
     return GetSceneAnalyticTieKey(GetAnalyticSurface(scene, hit.Index));
 }
@@ -785,7 +855,8 @@ void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint32 instance, Ra
             cell[axis] = uint32(coordinate);
         }
         uint32 edge;
-        uint32 material = GetVoxelMaterial(grid = grid, cell = cell, edge => edge);
+        uint32 bounds;
+        uint32 material = GetVoxelMaterial(grid = grid, cell = cell, edge => edge, bounds => bounds);
         uint32 feature = GetVoxelLinearIndex(cell, grid.Size);
         uint32x2 identity = uint32x2(instance, feature);
         if (material != 0 && all(excluded.FirstVoxel == identity) == false && all(excluded.SecondVoxel == identity) == false)
@@ -812,7 +883,17 @@ void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint32 instance, Ra
             float32 direction = directionCell[axis];
             if (direction != 0)
             {
-                uint32 boundary = (cell[axis] / edge + (direction > 0 ? 1 : 0)) * edge;
+                uint32 nodeCoordinate = cell[axis] / edge;
+                uint32 minNode = nodeCoordinate;
+                uint32 maxNode = nodeCoordinate + 1;
+                if (material == 0)
+                {
+                    uint32 negativeBound = (bounds >> ((axis * 2) * LUDUS_VOXEL_BOUND_BITS)) & LUDUS_VOXEL_BOUND_MASK;
+                    uint32 positiveBound = (bounds >> ((axis * 2 + 1) * LUDUS_VOXEL_BOUND_BITS)) & LUDUS_VOXEL_BOUND_MASK;
+                    minNode = nodeCoordinate - negativeBound;
+                    maxNode = nodeCoordinate + positiveBound + 1;
+                }
+                uint32 boundary = (direction > 0 ? maxNode : minNode) * edge;
                 nextWorld = min(nextWorld, (float32(boundary) - originCell[axis]) / direction);
             }
         }
@@ -827,6 +908,34 @@ void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint32 instance, Ra
     if (distanceWorld < farWorld && distanceWorld <= maximumWorld)
     {
         hit.HasExceededStack = true;
+    }
+}
+#endif
+#if defined(LUDUS_SCENE_QUERY_FIELD_PROVIDER)
+// Fold the field provider's answer into hit. An exhausted march leaves its mark beside whatever hit is kept.
+void ReduceSceneFields(SceneContext scene, Ray ray, bool isVisibility, uint32x2 excluded, inout SceneProviderHit hit)
+{
+    if ((scene.Representations & SCENE_REPRESENTATION_FIELD) == 0 ||
+        (isVisibility == true && hit.Kind != ScenePrimitiveKind::None))
+    {
+        return;
+    }
+    float32 maximumWorld = hit.Kind == ScenePrimitiveKind::None ? ray.MaxDistanceWorld : hit.DistanceWorld;
+    SceneFieldHit traced = TraceSceneFields(scene, ray, maximumWorld, isVisibility, excluded);
+    hit.IsFieldUndecided = traced.IsUndecided;
+    hit.FieldUndecidedWorld = traced.UndecidedWorld;
+    if (traced.Index == SCENE_INVALID_INDEX)
+    {
+        return;
+    }
+    SceneProviderHit candidate = hit;
+    candidate.Kind = ScenePrimitiveKind::Field;
+    candidate.Index = traced.Index;
+    candidate.DistanceWorld = traced.DistanceWorld;
+    candidate.Parameters = traced.PointLocal;
+    if (IsSceneHitCloser(scene, candidate, hit) == true)
+    {
+        hit = candidate;
     }
 }
 #endif
@@ -851,7 +960,8 @@ bool IsSceneInteractionCloser(SceneInteraction candidate, SceneInteraction chose
     return candidate.DistanceWorld == chosen.DistanceWorld &&
         IsSceneTieKeyBefore(GetSceneInteractionTieKey(candidate), GetSceneInteractionTieKey(chosen)) == true;
 }
-// Visit only non-triangle (procedural) providers: analytic spheres/planes and cooked voxel grids.
+// Visit only non-triangle (procedural) providers: analytic spheres/planes, cooked voxel grids and
+// bounded fields.
 SceneProviderHit
     TraceSceneProceduralProviders(SceneContext scene, Ray ray, bool isVisibility, SceneProviderExclusions exclusions)
 {
@@ -874,6 +984,9 @@ SceneProviderHit
                            ray   = ray, excluded = exclusions, hit <=> result);
         }
     }
+#endif
+#if defined(LUDUS_SCENE_QUERY_FIELD_PROVIDER)
+    ReduceSceneFields(scene = scene, ray = ray, isVisibility = isVisibility, excluded = exclusions.Fields, hit <=> result);
 #endif
     return result;
 }
@@ -930,7 +1043,18 @@ SceneProviderHit
         }
     }
 #endif
+#if defined(LUDUS_SCENE_QUERY_FIELD_PROVIDER)
+    ReduceSceneFields(scene = scene, ray = ray, isVisibility = isVisibility, excluded = exclusions.Fields, hit <=> result);
+#endif
     return result;
+}
+// True when a provider could not finish and what it left open could change a closest answer: any full traversal stack,
+// or an exhausted field march whose undecided part begins no farther than the kept hit.
+bool IsSceneClosestUndecided(SceneProviderHit hit)
+{
+    return hit.HasExceededStack == true ||
+        (hit.IsFieldUndecided == true &&
+         (hit.Kind == ScenePrimitiveKind::None || hit.FieldUndecidedWorld <= hit.DistanceWorld));
 }
 // The interface version and a view this build can serve; latches the failure otherwise.
 bool IsSceneQueryViewServed(SceneContext scene, inout RayQueryContext queries)
@@ -961,10 +1085,15 @@ bool IsSceneTrianglePrimitiveCurrent(SceneContext scene, ScenePrimitive primitiv
             SceneValue(primitive.PrimitiveIndex * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + LUDUS_GRAPH_INSTANCE_WORD).w) ==
         primitive.InstanceIndex;
 }
+bool IsSceneAnalyticKind(ScenePrimitiveKind kind)
+{
+    return kind == ScenePrimitiveKind::Sphere || kind == ScenePrimitiveKind::Plane ||
+        kind == ScenePrimitiveKind::HalfPlane;
+}
 // A current analytic reference: this generation, an in-range index of the same shape and its owning instance.
 bool IsSceneAnalyticPrimitiveCurrent(SceneContext scene, ScenePrimitive primitive)
 {
-    if ((primitive.Kind != ScenePrimitiveKind::Sphere && primitive.Kind != ScenePrimitiveKind::Plane) ||
+    if (IsSceneAnalyticKind(primitive.Kind) == false ||
         all(primitive.Generation == scene.Generation) == false)
     {
         return false;
@@ -973,15 +1102,27 @@ bool IsSceneAnalyticPrimitiveCurrent(SceneContext scene, ScenePrimitive primitiv
     return surface.IsValid == true && uint32(surface.Kind) == uint32(primitive.Kind) &&
         surface.InstanceIndex == primitive.InstanceIndex;
 }
-// Resolve one exclusion to a provider index, SCENE_INVALID_INDEX for the other provider; latch HitRecord otherwise.
+// A current field reference: this generation, an in-range index and its owning instance.
+bool IsSceneFieldPrimitiveCurrent(SceneContext scene, ScenePrimitive primitive)
+{
+    if (primitive.Kind != ScenePrimitiveKind::Field || all(primitive.Generation == scene.Generation) == false)
+    {
+        return false;
+    }
+    SceneField field = GetSceneField(scene, primitive.PrimitiveIndex);
+    return field.IsValid == true && field.InstanceIndex == primitive.InstanceIndex;
+}
+// Resolve one exclusion to a provider index, SCENE_INVALID_INDEX for the other providers; latch HitRecord otherwise.
 bool TryResolveSceneExclusion(SceneContext scene,
                               inout RayQueryContext queries,
                               ScenePrimitive primitive,
                               out uint32 triangle,
-                              out uint32 analytic)
+                              out uint32 analytic,
+                              out uint32 field)
 {
     triangle = SCENE_INVALID_INDEX;
     analytic = SCENE_INVALID_INDEX;
+    field = SCENE_INVALID_INDEX;
     if (primitive.Kind == ScenePrimitiveKind::None)
     {
         return true;
@@ -1000,6 +1141,11 @@ bool TryResolveSceneExclusion(SceneContext scene,
         analytic = primitive.PrimitiveIndex;
         return true;
     }
+    if (IsSceneFieldPrimitiveCurrent(scene, primitive) == true)
+    {
+        field = primitive.PrimitiveIndex;
+        return true;
+    }
     FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_HIT_RECORD);
     return false;
 }
@@ -1011,17 +1157,21 @@ bool TryResolveSceneExclusions(SceneContext scene,
     resolved = 0;
     resolved.Triangles = uint32x2(SCENE_INVALID_INDEX);
     resolved.Analytics = uint32x2(SCENE_INVALID_INDEX);
+    resolved.Fields = uint32x2(SCENE_INVALID_INDEX);
     uint32 firstTriangle;
     uint32 firstAnalytic;
+    uint32 firstField;
     uint32 secondTriangle;
     uint32 secondAnalytic;
-    if (TryResolveSceneExclusion(scene = scene, queries <=> queries, primitive = exclusions.First, triangle => firstTriangle, analytic => firstAnalytic) == false ||
-        TryResolveSceneExclusion(scene = scene, queries <=> queries, primitive = exclusions.Second, triangle => secondTriangle, analytic => secondAnalytic) == false)
+    uint32 secondField;
+    if (TryResolveSceneExclusion(scene = scene, queries <=> queries, primitive = exclusions.First, triangle => firstTriangle, analytic => firstAnalytic, field => firstField) == false ||
+        TryResolveSceneExclusion(scene = scene, queries <=> queries, primitive = exclusions.Second, triangle => secondTriangle, analytic => secondAnalytic, field => secondField) == false)
     {
         return false;
     }
     resolved.Triangles = uint32x2(firstTriangle, secondTriangle);
     resolved.Analytics = uint32x2(firstAnalytic, secondAnalytic);
+    resolved.Fields = uint32x2(firstField, secondField);
     resolved.FirstVoxel = exclusions.First.Kind == ScenePrimitiveKind::Voxel ?
         uint32x2(exclusions.First.InstanceIndex, exclusions.First.PrimitiveIndex) : uint32x2(SCENE_INVALID_INDEX);
     resolved.SecondVoxel = exclusions.Second.Kind == ScenePrimitiveKind::Voxel ?
@@ -1122,9 +1272,59 @@ SceneInteraction MakeSceneAnalyticInteraction(SceneContext scene,
     result.SourceMaterialIndex = surface.SourceMaterialIndex;
     result.MaterialKind = surface.MaterialKind;
     result.EmitterIndex = SCENE_INVALID_INDEX;
-    result.Codec = isSphere == true ? SceneHitCodec::Sphere : SceneHitCodec::Plane;
+    // Analytic codecs and primitive kinds share their numbers (scene_query_layout.h).
+    result.Codec = SceneHitCodec(uint32(surface.Kind));
     result.Payload =
         isSphere == true ? uint32x4(asuint(positionLocal), 0) : uint32x4(asuint(positionLocal.xy), 0, 0);
+    result.IsFrontFace = isFrontFace;
+    result.IsValid = true;
+    return result;
+}
+// The interaction of a field hit at a converged local position, invalid where the field has no normal. The normal is the
+// inverse transpose of the field's transform applied to the confirmed local gradient. A field has no surface
+// parameterization, so its texture coordinates are zero and its tangent is an arbitrary one.
+SceneInteraction MakeSceneFieldInteraction(SceneContext scene,
+                                           uint32 fieldIndex,
+                                           float32x3 positionLocal,
+                                           Ray incomingRay,
+                                           float32 distanceWorld,
+                                           bool isFrontFace)
+{
+    SceneInteraction result = 0;
+    SceneField field = GetSceneField(scene, fieldIndex);
+    float32x3 normalLocal;
+    if (field.IsValid == false || TryGetSceneFieldNormal(field = field, positionLocal = positionLocal, normalLocal => normalLocal) == false)
+    {
+        return result;
+    }
+    float32x3 normalWorld = NormalizeOrZero(transpose(field.WorldToLocal) * normalLocal);
+    float32x3 tangentAxis = abs(normalWorld.x) < 0.5 ? float32x3(1, 0, 0) : float32x3(0, 1, 0);
+    float32x3x3 magnitudeToWorld = float32x3x3(
+        abs(field.LocalToWorld[0]), abs(field.LocalToWorld[1]), abs(field.LocalToWorld[2]));
+    // A ray leaving the surface must start outside its own convergence tolerance, or it would hit where it starts.
+    float32 reach = 2 * length(positionLocal) + length(field.HalfExtentLocal + float32x3(field.RadiusLocal));
+    float32 toleranceWorld =
+        max(field.ToleranceLocal, LUDUS_FIELD_RELATIVE_ROUNDING * reach) * field.UnitLengthWorld;
+    result.IncomingRay = incomingRay;
+    result.Primitive.Kind = ScenePrimitiveKind::Field;
+    result.Primitive.InstanceIndex = field.InstanceIndex;
+    result.Primitive.PrimitiveIndex = fieldIndex;
+    result.Primitive.Generation = scene.Generation;
+    result.SourceId = field.SourceId;
+    result.DistanceWorld = distanceWorld;
+    result.PositionWorld = field.OriginWorld + field.LocalToWorld * positionLocal;
+    result.PositionErrorWorld =
+        (magnitudeToWorld * abs(positionLocal) + abs(field.OriginWorld)) * SCENE_ANALYTIC_POSITION_ROUNDING +
+        float32x3(2 * toleranceWorld);
+    result.GeometricNormalWorld = normalWorld;
+    result.ShadingNormalWorld = normalWorld;
+    result.TangentWorld = float32x4(NormalizeOrZero(cross(tangentAxis, normalWorld)), 1);
+    result.MaterialIndex = field.MaterialIndex;
+    result.SourceMaterialIndex = field.SourceMaterialIndex;
+    result.MaterialKind = field.MaterialKind;
+    result.EmitterIndex = SCENE_INVALID_INDEX;
+    result.Codec = SceneHitCodec::Field;
+    result.Payload = uint32x4(asuint(positionLocal), 0);
     result.IsFrontFace = isFrontFace;
     result.IsValid = true;
     return result;
@@ -1145,17 +1345,34 @@ bool IsSceneAnalyticHitValid(SceneContext scene, ScenePrimitive primitive, float
         return false;
     }
     float32x3 positionLocal = asfloat(payload.xyz);
-    if (primitive.Kind == ScenePrimitiveKind::Plane)
+    if (primitive.Kind != ScenePrimitiveKind::Sphere)
     {
-        return all(payload.zw == uint32x2(0)) == true && IsFiniteBits(positionLocal.xy) == true;
+        return all(payload.zw == uint32x2(0)) == true && IsFiniteBits(positionLocal.xy) == true &&
+            (primitive.Kind == ScenePrimitiveKind::Plane || positionLocal.x >= 0);
     }
     return payload.w == 0 && IsFiniteBits(positionLocal) == true &&
         abs(dot(positionLocal, positionLocal) - 1) <= SCENE_ANALYTIC_UNIT_TOLERANCE;
 }
-// The payload's local position: a plane's stored x and y, or a sphere's three words.
+// Apply the same field contract before packing, after unpacking and at direct interaction consumers: the stored position
+// must lie on the field's surface, within the tolerance a march converges to, and have a normal there.
+bool IsSceneFieldHitValid(SceneContext scene, ScenePrimitive primitive, float32 distanceWorld, uint32x4 payload)
+{
+    float32x3 positionLocal = asfloat(payload.xyz);
+    if (IsSceneRepresentationAdmitted(scene, SCENE_REPRESENTATION_FIELD) == false ||
+        IsFiniteBits(distanceWorld) == false || distanceWorld < 0 || payload.w != 0 ||
+        IsFiniteBits(positionLocal) == false || IsSceneFieldPrimitiveCurrent(scene, primitive) == false)
+    {
+        return false;
+    }
+    SceneField field = GetSceneField(scene, primitive.PrimitiveIndex);
+    float32x3 normalLocal;
+    return abs(EvaluateSceneField(field, positionLocal).DistanceLocal) <= field.ToleranceLocal &&
+        TryGetSceneFieldNormal(field = field, positionLocal = positionLocal, normalLocal => normalLocal) == true;
+}
+// The payload's local position: a plane's or half-plane's stored x and y, or a sphere's three words.
 float32x3 GetSceneAnalyticPayloadPosition(ScenePrimitiveKind kind, uint32x4 payload)
 {
-    return kind == ScenePrimitiveKind::Plane ? float32x3(asfloat(payload.xy), 0) : asfloat(payload.xyz);
+    return kind == ScenePrimitiveKind::Sphere ? asfloat(payload.xyz) : float32x3(asfloat(payload.xy), 0);
 }
 // Apply the same triangle contract before packing, after unpacking and at direct interaction consumers.
 bool IsSceneTriangleHitValid(SceneContext scene, ScenePrimitive primitive, float32 distanceWorld, uint32x4 payload)
@@ -1197,9 +1414,12 @@ bool IsSceneInteractionCurrent(SceneContext scene, SceneInteraction interaction)
     {
         return interaction.IsValid == true && IsVoxelHitValid(scene, interaction.Primitive, interaction.DistanceWorld, interaction.Payload) == true;
     }
-    bool hasAnalyticCodec =
-        (interaction.Codec == SceneHitCodec::Sphere && interaction.Primitive.Kind == ScenePrimitiveKind::Sphere) ||
-        (interaction.Codec == SceneHitCodec::Plane && interaction.Primitive.Kind == ScenePrimitiveKind::Plane);
+    if (interaction.Codec == SceneHitCodec::Field)
+    {
+        return interaction.IsValid == true && IsSceneFieldHitValid(scene, interaction.Primitive, interaction.DistanceWorld, interaction.Payload) == true;
+    }
+    bool hasAnalyticCodec = IsSceneAnalyticKind(interaction.Primitive.Kind) == true &&
+        uint32(interaction.Codec) == uint32(interaction.Primitive.Kind);
     return interaction.IsValid == true && hasAnalyticCodec == true &&
         IsSceneAnalyticHitValid(scene, interaction.Primitive, interaction.DistanceWorld, interaction.Payload) == true;
 }
@@ -1223,10 +1443,11 @@ bool RequireSceneInteraction(SceneContext scene, inout RayQueryContext queries, 
     }
     return true;
 }
-bool IsSceneAnalyticInteraction(SceneInteraction interaction)
+// A sphere, plane or field: one constant, opaque, non-emissive material and no triangle.
+bool IsSceneProceduralInteraction(SceneInteraction interaction)
 {
-    return interaction.Primitive.Kind == ScenePrimitiveKind::Sphere ||
-        interaction.Primitive.Kind == ScenePrimitiveKind::Plane;
+    return IsSceneAnalyticKind(interaction.Primitive.Kind) == true ||
+        interaction.Primitive.Kind == ScenePrimitiveKind::Field;
 }
 
 /// Trace the closest accepted surface over the closed interval [ray.MinDistanceWorld, ray.MaxDistanceWorld], skipping
@@ -1234,7 +1455,8 @@ bool IsSceneAnalyticInteraction(SceneInteraction interaction)
 /// source identity, instance and local feature. One logical query charges one surface query, whatever the providers.
 /// Returns Surface with outInteraction, Miss (also for a view that admits no representation), or Failure with
 /// inoutQueries latched: InterfaceVersion, an unknown view bit (InvalidArgument), SurfaceBudget, InvalidRay, an exclusion
-/// from another generation or of an unknown representation (HitRecord) or an exhausted traversal stack (Traversal).
+/// from another generation or of an unknown representation (HitRecord), an exhausted traversal stack or field step
+/// budget that could hide a nearer surface (Traversal), or a field hit without a normal (SceneData).
 SceneQuery TraceClosestInteraction(SceneContext scene,
                                    inout RayQueryContext queries,
                                    Ray ray,
@@ -1263,7 +1485,7 @@ SceneQuery TraceClosestInteraction(SceneContext scene,
     }
     queries.SurfaceQueries += 1;
     SceneProviderHit hit = TraceSceneProviders(scene, ray, false, excluded);
-    if (hit.HasExceededStack == true)
+    if (IsSceneClosestUndecided(hit) == true)
     {
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_TRAVERSAL);
         return SceneQuery::Failure;
@@ -1279,6 +1501,10 @@ SceneQuery TraceClosestInteraction(SceneContext scene,
     else if (hit.Kind == ScenePrimitiveKind::Voxel)
     {
         interaction = MakeVoxelInteraction(scene, hit.Index, hit.VoxelPayload, ray, hit.DistanceWorld, false);
+    }
+    else if (hit.Kind == ScenePrimitiveKind::Field)
+    {
+        interaction = MakeSceneFieldInteraction(scene, hit.Index, hit.Parameters, ray, hit.DistanceWorld, false);
     }
     else
     {
@@ -1317,7 +1543,7 @@ SceneQuery TraceClosestProceduralInteraction(SceneContext scene,
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_RAY);
         return SceneQuery::Failure;
     }
-    if ((scene.Representations & (SCENE_REPRESENTATION_ANALYTIC | SCENE_REPRESENTATION_VOXEL)) == 0)
+    if ((scene.Representations & (SCENE_REPRESENTATION_ANALYTIC | SCENE_REPRESENTATION_VOXEL | SCENE_REPRESENTATION_FIELD)) == 0)
     {
         return SceneQuery::Miss;
     }
@@ -1333,7 +1559,7 @@ SceneQuery TraceClosestProceduralInteraction(SceneContext scene,
     }
     queries.SurfaceQueries += 1;
     SceneProviderHit hit = TraceSceneProceduralProviders(scene, ray, false, excluded);
-    if (hit.HasExceededStack == true)
+    if (IsSceneClosestUndecided(hit) == true)
     {
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_TRAVERSAL);
         return SceneQuery::Failure;
@@ -1345,6 +1571,10 @@ SceneQuery TraceClosestProceduralInteraction(SceneContext scene,
     if (hit.Kind == ScenePrimitiveKind::Voxel)
     {
         interaction = MakeVoxelInteraction(scene, hit.Index, hit.VoxelPayload, ray, hit.DistanceWorld, false);
+    }
+    else if (hit.Kind == ScenePrimitiveKind::Field)
+    {
+        interaction = MakeSceneFieldInteraction(scene, hit.Index, hit.Parameters, ray, hit.DistanceWorld, false);
     }
     else
     {
@@ -1402,7 +1632,7 @@ SceneQuery
     {
         return SceneQuery::Surface;
     }
-    if (hit.HasExceededStack == true)
+    if (hit.HasExceededStack == true || hit.IsFieldUndecided == true)
     {
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_TRAVERSAL);
         return SceneQuery::Failure;
@@ -1433,8 +1663,8 @@ Ray SpawnInteractionRay(SceneContext scene,
 }
 /// Test visibility from an interaction to an incident light sample with TestRayVisibility, building the segment as
 /// TestVisibility does from a SurfaceHit: the origin leaves the receiver toward the light and a mesh endpoint is offset
-/// back toward the receiver. In a view with analytic surfaces the segment to an infinite light continues past the
-/// scene bounds, where an unbounded plane can still block it. Charges one visibility query. A sample without HasSample
+/// back toward the receiver. In a view with analytic surfaces, voxels or fields the segment to an infinite light
+/// continues past the scene bounds, which hold triangles only. Charges one visibility query. A sample without HasSample
 /// latches LightSample.
 SceneQuery TestInteractionVisibility(SceneContext scene,
                                      inout RayQueryContext queries,
@@ -1453,7 +1683,7 @@ SceneQuery TestInteractionVisibility(SceneContext scene,
         return SceneQuery::Failure;
     }
     Ray shadow = MakeSceneShadowRay(leaving.OriginWorld, light);
-    if (light.HasFiniteEndpoint == false && (scene.Representations & (SCENE_REPRESENTATION_ANALYTIC | SCENE_REPRESENTATION_VOXEL)) != 0)
+    if (light.HasFiniteEndpoint == false && (scene.Representations & (SCENE_REPRESENTATION_ANALYTIC | SCENE_REPRESENTATION_VOXEL | SCENE_REPRESENTATION_FIELD)) != 0)
     {
         shadow.MaxDistanceWorld = SCENE_ANALYTIC_UNBOUNDED_DISTANCE;
     }
@@ -1500,15 +1730,15 @@ bool TryGetSurfaceHit(SceneContext scene,
     hit.IsFrontFace = interaction.IsFrontFace;
     return hit.IsValid;
 }
-/// The material at an interaction, as EvaluateMaterial gives for the equivalent SurfaceHit. An analytic surface uses
-/// its material's constant parameters with the interaction's normal and tangent; preparation admits only untextured,
+/// The material at an interaction, as EvaluateMaterial gives for the equivalent SurfaceHit. An analytic surface or
+/// field uses its material's constant parameters with the interaction's normal and tangent; preparation admits only untextured,
 /// opaque, non-emissive materials for it. An invalid, stale or malformed interaction latches InvalidArgument or
 /// HitRecord and returns a material with IsValid false.
 MaterialSample
     EvaluateInteractionMaterial(SceneContext scene, inout RayQueryContext queries, SceneInteraction interaction)
 {
     MaterialSample material = 0;
-    if (IsSceneAnalyticInteraction(interaction) == true || interaction.Primitive.Kind == ScenePrimitiveKind::Voxel)
+    if (IsSceneProceduralInteraction(interaction) == true || interaction.Primitive.Kind == ScenePrimitiveKind::Voxel)
     {
         if (RequireSceneInteraction(scene = scene, queries <=> queries, interaction = interaction) == false)
         {
@@ -1527,7 +1757,7 @@ MaterialSample
     return EvaluateMaterial(scene, hit);
 }
 /// Emitted radiance leaving an interaction toward directionAwayWorld, as EvaluateEmission gives for the equivalent
-/// SurfaceHit. An analytic surface emits nothing. An invalid, stale or malformed interaction latches InvalidArgument
+/// SurfaceHit. An analytic surface or field emits nothing. An invalid, stale or malformed interaction latches InvalidArgument
 /// or HitRecord and returns zero.
 float32x3 EvaluateInteractionEmission(SceneContext scene,
                                       inout RayQueryContext queries,
@@ -1539,7 +1769,7 @@ float32x3 EvaluateInteractionEmission(SceneContext scene,
         MaterialSample material = EvaluateInteractionMaterial(scene = scene, queries <=> queries, interaction = interaction);
         return material.Emission;
     }
-    if (IsSceneAnalyticInteraction(interaction) == true)
+    if (IsSceneProceduralInteraction(interaction) == true)
     {
         RequireSceneInteraction(scene = scene, queries <=> queries, interaction = interaction);
         return float32x3(0);
@@ -1552,8 +1782,8 @@ float32x3 EvaluateInteractionEmission(SceneContext scene,
     return EvaluateEmission(scene, hit, directionAwayWorld);
 }
 /// EvaluateLightAlongRay for the result of a v2 closest query: the emission or background a continuation ray reaches
-/// and the density with which SampleLight would have proposed it, for MIS. An analytic surface is no light, so its
-/// result is zero. A failed query, or an invalid, stale or malformed interaction, gives zero.
+/// and the density with which SampleLight would have proposed it, for MIS. An analytic surface or field is no
+/// light, so its result is zero. A failed query, or an invalid, stale or malformed interaction, gives zero.
 RayLightEvaluation EvaluateInteractionLightAlongRay(SceneContext scene,
                                                     inout RayQueryContext queries,
                                                     float32x3 receiverPositionWorld,
@@ -1571,7 +1801,7 @@ RayLightEvaluation EvaluateInteractionLightAlongRay(SceneContext scene,
             none.Radiance = EvaluateInteractionEmission(scene = scene, queries <=> queries, interaction = endpoint, directionAwayWorld = -directionWorld);
             return none;
         }
-        if (IsSceneAnalyticInteraction(endpoint) == true)
+        if (IsSceneProceduralInteraction(endpoint) == true)
         {
             RequireSceneInteraction(scene = scene, queries <=> queries, interaction = endpoint);
             return none;
@@ -1605,11 +1835,15 @@ uint32 GetSceneCodecPayloadWords(uint32 codec)
     {
         return LUDUS_SCENE_HIT_VOXEL_PAYLOAD_WORDS;
     }
+    if (codec == LUDUS_SCENE_HIT_CODEC_FIELD)
+    {
+        return LUDUS_SCENE_HIT_FIELD_PAYLOAD_WORDS;
+    }
     if (codec == LUDUS_SCENE_HIT_CODEC_SPHERE)
     {
         return LUDUS_SCENE_HIT_SPHERE_PAYLOAD_WORDS;
     }
-    if (codec == LUDUS_SCENE_HIT_CODEC_PLANE)
+    if (codec == LUDUS_SCENE_HIT_CODEC_PLANE || codec == LUDUS_SCENE_HIT_CODEC_HALF_PLANE)
     {
         return LUDUS_SCENE_HIT_PLANE_PAYLOAD_WORDS;
     }
@@ -1622,6 +1856,10 @@ ScenePrimitiveKind GetSceneCodecPrimitiveKind(uint32 codec)
     {
         return ScenePrimitiveKind::Voxel;
     }
+    if (codec == LUDUS_SCENE_HIT_CODEC_FIELD)
+    {
+        return ScenePrimitiveKind::Field;
+    }
     if (codec == LUDUS_SCENE_HIT_CODEC_SPHERE)
     {
         return ScenePrimitiveKind::Sphere;
@@ -1629,6 +1867,10 @@ ScenePrimitiveKind GetSceneCodecPrimitiveKind(uint32 codec)
     if (codec == LUDUS_SCENE_HIT_CODEC_PLANE)
     {
         return ScenePrimitiveKind::Plane;
+    }
+    if (codec == LUDUS_SCENE_HIT_CODEC_HALF_PLANE)
+    {
+        return ScenePrimitiveKind::HalfPlane;
     }
     return codec == LUDUS_SCENE_HIT_CODEC_TRIANGLE ? ScenePrimitiveKind::Triangle : ScenePrimitiveKind::None;
 }
@@ -1733,6 +1975,7 @@ SceneQuery DecodeSceneHitRecord(SceneContext scene,
     bool isHitValid = isTriangle == true
         ? IsSceneTriangleHitValid(scene, primitive, distanceWorld, record.Payload)
         : primitive.Kind == ScenePrimitiveKind::Voxel ? IsVoxelHitValid(scene, primitive, distanceWorld, record.Payload)
+        : primitive.Kind == ScenePrimitiveKind::Field ? IsSceneFieldHitValid(scene, primitive, distanceWorld, record.Payload)
         : IsSceneAnalyticHitValid(scene, primitive, distanceWorld, record.Payload);
     if (result != uint32(SceneQuery::Surface) || primitive.Kind == ScenePrimitiveKind::None ||
         payloadWords != GetSceneCodecPayloadWords(codec) || isHitValid == false)
@@ -1752,6 +1995,15 @@ SceneQuery DecodeSceneHitRecord(SceneContext scene,
     else if (primitive.Kind == ScenePrimitiveKind::Voxel)
     {
         interaction = MakeVoxelInteraction(scene, primitive.InstanceIndex, record.Payload, incomingRay, distanceWorld, isFrontFace);
+    }
+    else if (primitive.Kind == ScenePrimitiveKind::Field)
+    {
+        interaction = MakeSceneFieldInteraction(scene,
+                                                primitive.PrimitiveIndex,
+                                                GetSceneAnalyticPayloadPosition(primitive.Kind, record.Payload),
+                                                incomingRay,
+                                                distanceWorld,
+                                                isFrontFace);
     }
     else
     {

@@ -9,13 +9,17 @@
 #include "rg2_scene_ray.h"
 #include "rg2_scene_ray_package.h"
 #include "rg2_single_slit_visibility.h"
+#include "rg2_virtual_detector.h"
 
 #include <ludus/foundation/base/borrowed_view.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 
 #include <ludus/graphics/renderer/analytic_surface.hpp>
+#include <ludus/graphics/renderer/bounded_field.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/scene_query_layout.h>
 #include <ludus/graphics/renderer/scene_shader.hpp>
+#include <ludus/graphics/renderer/virtual_detector.hpp>
 #include <ludus/graphics/renderer/world_feature.hpp>
 #include <ludus/graphics/rhi/render.h>
 
@@ -74,11 +78,55 @@ bool HaveAnalyticProviders(const renderer::RenderGraphPrograms& withoutProvider)
     return bvh.HasVoxelQueries == true && scan.HasVoxelQueries == false &&
            renderer::GetWorldFeatureSupport(bvh, renderer::WorldFeature::VoxelGrids) ==
                renderer::WorldFeatureSupport::Approximated &&
+           bvh.HasFieldQueries == true && scan.HasFieldQueries == false &&
+           renderer::GetWorldFeatureSupport(bvh, renderer::WorldFeature::DistanceFields) ==
+               renderer::WorldFeatureSupport::Approximated &&
+           renderer::GetWorldFeatureSupport(scan, renderer::WorldFeature::DistanceFields) ==
+               renderer::WorldFeatureSupport::NotRendered &&
            bvh.HasAnalyticQueries == true && scan.HasAnalyticQueries == true &&
            bvh.RayCompute.Artifact.Stage == rhi::ShaderStage::Compute &&
            scan.RayCompute.Artifact.Stage == rhi::ShaderStage::Compute && withoutProvider.HasAnalyticQueries == false &&
            getSupport(bvh) == renderer::WorldFeatureSupport::Approximated &&
            getSupport(withoutProvider) == renderer::WorldFeatureSupport::NotRendered;
+}
+
+/// Measure one-quarter power on a half-plane's shadow boundary through the installed CPU reference, and find the
+/// detector pass in the installed template's package.
+bool CanMeasureVirtualDetector() noexcept
+{
+    constexpr uint32 COLUMNS = 3;
+    constexpr usize SCENE_BYTES = usize{16} * 1024 * 1024;
+    constexpr float64 QUARTER_TOLERANCE = 1e-6;
+    renderer::AnalyticSurface edge;
+    edge.SourceId = 1;
+    edge.Kind = renderer::AnalyticSurfaceKind::HalfPlane;
+    renderer::DirectLight light;
+    light.SourceId = 2;
+    light.Kind = renderer::LightKind::Directional;
+    light.Intensity = 1;
+    light.Direction = {0, 0, -1};
+    renderer::VirtualDetector detector;
+    detector.SourceId = 3;
+    detector.CenterWorld = {0, 0, -1};
+    detector.Columns = COLUMNS;
+    detector.WavelengthWorld = 0.005F;
+    renderer::RenderGraphSceneDescription scene;
+    scene.Inputs.Lights = {&light, 1};
+    scene.Inputs.AnalyticSurfaces = {&edge, 1};
+    scene.Inputs.DetectorOrNull = &detector;
+    scene.HasMaterialInterface = true;
+    renderer::VirtualDetectorCell cells[COLUMNS];
+    if (renderer::MeasureVirtualDetector(scene, SCENE_BYTES, {cells, COLUMNS}) != rhi::RasterStatus::Ready)
+    {
+        return false;
+    }
+    const float64 error = cells[1].RelativePower - 0.25;
+    const renderer::RenderGraphPrograms programs =
+        ludus::render_graph_packages::rg2_virtual_detector::MakePrograms({}, {});
+    return cells[1].Status == renderer::VirtualDetectorStatus::Measured && error < QUARTER_TOLERANCE &&
+           error > -QUARTER_TOLERANCE && cells[0].IsDirectVisible == true && cells[2].IsDirectVisible == false &&
+           programs.HasAnalyticQueries == true && programs.HasPersistentRayBuffers == true &&
+           programs.RayCompute.Artifact.Stage == rhi::ShaderStage::Compute;
 }
 
 /// Select the nearer of a ball and an unbounded floor through the installed CPU intersection.
@@ -102,6 +150,33 @@ bool CanPickAnalyticSurfaces() noexcept
            renderer::TryTraceAnalyticSurfaces(surfaces, {2, 0, EYE_HEIGHT}, downWorld, 0, 2 * EYE_HEIGHT, floor) ==
                true &&
            floor.SourceId == FLOOR_SOURCE_ID && floor.DistanceWorld == EYE_HEIGHT && floor.IsFrontFace == true;
+}
+
+/// March a unit ball through the installed CPU provider, then with a budget too small for the same ray.
+bool CanMarchBoundedFields() noexcept
+{
+    constexpr uint64 BALL_SOURCE_ID = 9;
+    constexpr float64 EYE_HEIGHT = 5;
+    constexpr float64 OFFSET = 0.5;
+    constexpr float64 DISTANCE_TOLERANCE = 1e-4;
+    renderer::BoundedField ball;
+    ball.SourceId = BALL_SOURCE_ID;
+    ball.HalfExtent = {0, 0, 0};
+    ball.Radius = 1;
+    const renderer::BoundedFieldRay rayWorld{{OFFSET, 0, EYE_HEIGHT}, {0, 0, -1}, 0, 2 * EYE_HEIGHT};
+    const float64 expected = EYE_HEIGHT - math::Sqrt(1 - OFFSET * OFFSET);
+    renderer::BoundedFieldHit hit;
+    if (renderer::TraceBoundedFields({&ball, 1}, rayWorld, hit) != renderer::BoundedFieldStatus::Hit ||
+        hit.SourceId != BALL_SOURCE_ID || math::Abs(hit.DistanceWorld - expected) > DISTANCE_TOLERANCE ||
+        math::Abs(hit.NormalWorld.X - OFFSET) > DISTANCE_TOLERANCE ||
+        renderer::TestBoundedFieldVisibility({&ball, 1}, rayWorld) != renderer::BoundedFieldStatus::Hit)
+    {
+        return false;
+    }
+    ball.MaximumSteps = 1;
+    return renderer::TraceBoundedFields({&ball, 1}, rayWorld, hit) == renderer::BoundedFieldStatus::StepBudget &&
+           hit.SourceId == BALL_SOURCE_ID && hit.DistanceWorld < expected &&
+           renderer::TestBoundedFieldVisibility({&ball, 1}, rayWorld) == renderer::BoundedFieldStatus::StepBudget;
 }
 } // namespace
 
@@ -165,6 +240,7 @@ int main()
                    compute.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute &&
                    isPointLineValid == true && isSceneQueryValid == true && isEdgeHitValid == true &&
                    HaveAnalyticProviders(sceneQuery) == true && CanPickAnalyticSurfaces() == true &&
+                   CanMarchBoundedFields() == true && CanMeasureVirtualDetector() == true &&
                    isEdgeVisibilityValid == true && isSingleSlitValid == true
                ? 0
                : 1;

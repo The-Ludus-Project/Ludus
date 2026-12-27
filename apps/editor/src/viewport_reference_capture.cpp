@@ -396,6 +396,13 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
                        .arg(scene.AnalyticSurfaces.constFirst().Name);
         return false;
     }
+    if (scene.DistanceFields.isEmpty() == false)
+    {
+        outError = QStringLiteral("Reference capture traces meshes only, and the World has the distance field '%1'. "
+                                  "Disable it for this capture, or use a render graph with the Field query provider.")
+                       .arg(scene.DistanceFields.constFirst().Name);
+        return false;
+    }
     if (scene.Medium.IsPresent() == true && settings.Traversal == renderer::ReferenceTraversal::NativeQueries)
     {
         outError = QStringLiteral("The World's Absorbing Medium '%1' needs the CPU oracle or GPU compute traversal; "

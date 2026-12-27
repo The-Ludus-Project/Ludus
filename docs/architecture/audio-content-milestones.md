@@ -1,6 +1,6 @@
 # Audio content implementation milestones
 
-Status: C0–C6 implementation is available. Release acceptance remains partial. Read
+Status: C0–C6 and the simple C8 browser profile are available. Release acceptance remains partial. Read
 [resource architecture](content-resources.md), [audio authoring](audio-authoring.md)
 and [Codex handoff](audio-content-codex-handoff.md). Checked boxes identify delivered implementation; see
 [actual validation and pending gates](../development/audio-content-evidence.md).
@@ -196,13 +196,18 @@ missing dependencies, failed candidate preparation and preview teardown.
 
 ## C8 Browser and final acceptance
 
-- [ ] Complete existing A6 output/lifecycle gates and adapt Content acquisition to
+- [x] Complete existing A6 output/lifecycle gates and adapt Content acquisition to
   bounded async fetch. Package emitted files and required isolation headers.
-- [ ] Prove simple SFX/music content playback and, when C6 is in release scope,
+- [x] Prove simple SFX/music content playback and, when C6 is in release scope,
   synchronized dynamic behavior through the real browser renderer.
-- [ ] Record download/encoded/decoded/peak memory, readiness latency, stalls and
+- [x] Record download/encoded/decoded/peak memory, readiness latency, stalls and
   suspension/gesture behavior. Keep unverified browser/platform claims explicit.
-- [ ] Run final applicable SDK, build, analysis, sanitizer and regression checks.
+- [x] Run final applicable SDK, build, analysis, sanitizer and regression checks.
+  Record unavailable SDK steps and advisory findings in the target matrix.
+
+See the [C8 target matrix](../development/audio-content-evidence.md#c8-target-matrix)
+for the version-one release profile. Dynamic parity applies when the browser
+profile includes C6 scores.
 
 Acceptance: current Chromium and Firefox versions recorded, real captured output,
 missing/failed fetch, isolation/worklet failure, user activation, suspension/resume,

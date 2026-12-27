@@ -8,6 +8,7 @@
 #include "internal/world_document.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_terrain.h"
+#include "internal/world_virtual_detector.h"
 #include <ludus/gameplay/traversal/walking_controller.h>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -889,6 +890,15 @@ void ViewportObjectInteraction::SetVoxelsShown(bool areShown)
         Q_EMIT Changed();
     }
 }
+void ViewportObjectInteraction::SetFieldsShown(bool areShown)
+{
+    if (mAreFieldsShown != areShown)
+    {
+        mAreFieldsShown = areShown;
+        mAnalyticSurfacePick = {};
+        Q_EMIT Changed();
+    }
+}
 void ViewportObjectInteraction::SetAnalyticSurfacesShown(bool areShown)
 {
     if (mAreAnalyticSurfacesShown != areShown)
@@ -908,7 +918,7 @@ QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& out
     math::Matrix4 worldToClip;
     math::Matrix4 clipToWorld;
     math::Ray3 rayWorld;
-    if ((mAreAnalyticSurfacesShown == false && mAreVoxelsShown == false) ||
+    if ((mAreAnalyticSurfacesShown == false && mAreVoxelsShown == false && mAreFieldsShown == false) ||
         framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false ||
         math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success ||
         TryMakePixelRay(clipToWorld, framePixel, positionPixel, rayWorld) == false ||
@@ -918,7 +928,8 @@ QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& out
                                clipToWorld,
                                mAnalyticSurfacePick,
                                mAreAnalyticSurfacesShown,
-                               mAreVoxelsShown) == false)
+                               mAreVoxelsShown,
+                               mAreFieldsShown) == false)
     {
         return meshId;
     }
@@ -1057,30 +1068,59 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
     }
     return result;
 }
+void ViewportObjectInteraction::appendOutlineSegments(ViewportObjectOverlay& inoutOverlay)
+{
+    for (const SilhouetteSegment& segment : mOutlineSegments)
+    {
+        QLineF linePixel;
+        if (inoutOverlay.OutlineLinesPixel.GetSize() < MAX_OUTLINE_LINES && projectSegment(segment, linePixel) == true)
+        {
+            inoutOverlay.OutlineLinesPixel.Add(linePixel);
+        }
+    }
+}
 void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverlay& inoutOverlay)
 {
     const RenderScene& scene = mPreviewOrNull->Scene();
+    const math::Affine3 placementToWorld = makeTransform(mDragTarget.IsValid() == true ? mCandidate : mPlacement);
     for (const PreviewAnalyticSurface& surface : scene.AnalyticSurfaces)
     {
         if (surface.Id != mSelected || mPlacement.isEmpty() == true)
         {
             continue;
         }
-        const math::Affine3 shapeToWorld = makeTransform(mDragTarget.IsValid() == true ? mCandidate : mPlacement);
         mOutlineSegments.Clear();
-        if (AppendAnalyticSurfaceOutline(surface.Kind, shapeToWorld, mWorldToClip, mOutlineSegments) == false)
+        if (AppendAnalyticSurfaceOutline(surface.Kind, placementToWorld, mWorldToClip, mOutlineSegments) == false)
         {
             return;
         }
-        for (const SilhouetteSegment& segment : mOutlineSegments)
+        appendOutlineSegments(inoutOverlay);
+    }
+    for (const PreviewField& field : scene.DistanceFields)
+    {
+        if (field.Id != mSelected || mPlacement.isEmpty() == true)
         {
-            QLineF linePixel;
-            if (inoutOverlay.OutlineLinesPixel.GetSize() < MAX_OUTLINE_LINES &&
-                projectSegment(segment, linePixel) == true)
-            {
-                inoutOverlay.OutlineLinesPixel.Add(linePixel);
-            }
+            continue;
         }
+        mOutlineSegments.Clear();
+        if (AppendFieldOutline(field.Instance, placementToWorld, mWorldToClip, mOutlineSegments) == false)
+        {
+            return;
+        }
+        appendOutlineSegments(inoutOverlay);
+    }
+    if (scene.Detector.IsPresent() == true && scene.Detector.Id == mSelected && mPlacement.isEmpty() == false)
+    {
+        mOutlineSegments.Clear();
+        if (AppendVirtualDetectorOutline(scene.Detector.WindowWidth,
+                                         scene.Detector.WindowHeight,
+                                         placementToWorld,
+                                         mWorldToClip,
+                                         mOutlineSegments) == false)
+        {
+            return;
+        }
+        appendOutlineSegments(inoutOverlay);
     }
     if (IsDragging() == true || mAnalyticSurfacePick.Id.isEmpty() == true || mAnalyticSurfacePick.Id != mSelected ||
         mAnalyticSurfacePickIdentity != scene.Identity)

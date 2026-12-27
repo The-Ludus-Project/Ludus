@@ -615,6 +615,41 @@ TEST_CASE("Restitution bounces fast impacts and leaves slow ones at rest", "[rig
     }
 }
 
+TEST_CASE("Coupled inelastic impacts converge before separation in either order", "[rigid][solver][impact]")
+{
+    const float64 direction = GENERATE(1.0, -1.0);
+    const uint32 iterations = GENERATE(DEFAULT_SOLVER_ITERATION_COUNT, MIN_IMPACT_SOLVE_PASSES);
+    constexpr float64 SPEED = 2.0;
+    constexpr float64 SPEED_TOLERANCE = 0.01 * SPEED;
+    SolverFixture fixture({ .Solver = { .IterationCount = iterations, .DefaultMaterial = { .Friction = 0.0 } } });
+
+    // A separate landing has four closing points but only one manifold. It must cost no extra passes.
+    fixture.CreateFloor();
+    const BodyHandle cube = fixture.Create(MotionType::Dynamic, fixture.Cube, {0.0, CUBE_HALF, 0.0});
+    REQUIRE(fixture.World.TrySetBodyVelocity(cube, {0.0, -SPEED, 0.0}, {}) == Status::Success);
+
+    // Start touching so we check the impact tick itself. All three fall equally along Y.
+    const BodyHandle first = fixture.Create(MotionType::Dynamic, fixture.Sphere, {-direction, 2.0, 0.0});
+    const BodyHandle middle = fixture.Create(MotionType::Dynamic, fixture.Sphere, {0.0, 2.0, 0.0});
+    const BodyHandle last = fixture.Create(MotionType::Dynamic, fixture.Sphere, {direction, 2.0, 0.0});
+    const float64 firstSpeed = direction * SPEED;
+    REQUIRE(fixture.World.TrySetBodyVelocity(first, {firstSpeed, 0.0, 0.0}, {}) == Status::Success);
+    REQUIRE(fixture.World.TrySetBodyVelocity(last, {-firstSpeed, 0.0, 0.0}, {}) == Status::Success);
+    fixture.StepOrFail();
+
+    const SolverDiagnostics& diagnostics = fixture.World.GetSolverDiagnostics();
+    CHECK(diagnostics.IslandCount == 2);
+    const usize extraPassesPerSubstep = MIN_IMPACT_SOLVE_PASSES - iterations;
+    CHECK(diagnostics.ExtraImpactPassCount == extraPassesPerSubstep * DEFAULT_SUBSTEP_COUNT);
+    CHECK(diagnostics.RestitutionPointCount == 0);
+    CHECK(math::Abs(fixture.GetState(first).LinearVelocityWorld.X) <= SPEED_TOLERANCE);
+    CHECK(math::Abs(fixture.GetState(middle).LinearVelocityWorld.X) <= SPEED_TOLERANCE);
+    CHECK(math::Abs(fixture.GetState(last).LinearVelocityWorld.X) <= SPEED_TOLERANCE);
+
+    fixture.StepOrFail();
+    CHECK(fixture.World.GetSolverDiagnostics().ExtraImpactPassCount == 0);
+}
+
 TEST_CASE("Simultaneous elastic impacts are symmetric and keep their energy", "[rigid][solver][restitution]")
 {
     // Two balls strike a resting middle one at the same time. A single sequential restitution pass bounces the

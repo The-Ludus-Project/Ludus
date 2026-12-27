@@ -51,9 +51,9 @@ NATIVE_WORKER_HELPER = 'native_worker.py'
 HELPERS = ('compile_shader.py', 'compile_raster.py', 'compile_graph_stage.py', 'compile_metal_ray.py', 'shader_toolchain.json', 'spirv_cross_toolchain.json')
 # Program counts are governed by the authored budget, not a second fixed ceiling.
 # Artifact, source-byte and package bounds independently constrain admitted work.
-# The shipped catalog already declares 144 programs (576 artifacts at four profiles).
+# The shipped catalog already declares 210 programs (1050 artifacts at five profiles).
 # Keep room for several libraries without asking authors to delete built-in content.
-LIMITS = {'configurations': 8, 'programs': None, 'artifacts': 1024, 'pipelines': 64, 'specializations': None}
+LIMITS = {'configurations': 8, 'programs': None, 'artifacts': 1536, 'pipelines': 64, 'specializations': None}
 # The author chooses these counts. Artifacts (programs x profiles) and pipelines
 # (raster recipes x profiles) follow from the manifest, so they have no authored
 # budget that could drift from it; only the engine ceilings above bound them.
@@ -1904,6 +1904,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                 record['analytic_queries'] = True
                             if ray.has_voxel_queries(technique.get('scene_interface', {})):
                                 record['voxel_queries'] = True
+                            if ray.has_field_queries(technique.get('scene_interface', {})):
+                                record['field_queries'] = True
                             record['scene_interface_version'] = technique.get('scene_interface', {}).get('version', 0)
                             from . import render_graph_settings
                             record['capture_warmup_samples'] = [

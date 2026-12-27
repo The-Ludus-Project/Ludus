@@ -6475,7 +6475,8 @@ A hit record has three `uint4` words (`scene_query_layout.h`): a header with the
 codec revision, result, codec tag, payload word count, front-face bit, the
 producing view and the scene generation and sample index; the slot, instance,
 primitive and distance; and the codec payload (barycentrics for a triangle, the
-unit local position on a sphere, or the local x and y on a plane). Store
+unit local position on a sphere, the local x and y on a plane, or the local
+position on a distance field). Store
 records in a render-graph `Buffer`, one per slot, and decode them in a later pass
 with the slot and sample they were written for.
 
@@ -6502,8 +6503,9 @@ query is still charged. `scene_interface.surface_queries` and
 
 Limits of this release:
 
-- The providers are triangles and [analytic surfaces](#trace-analytic-spheres-and-planes).
-  SDF providers, boundary enumeration and time-bound records remain proposed.
+- The providers are triangles, [analytic surfaces](#trace-analytic-spheres-and-planes),
+  [voxel grids](#trace-voxel-grids) and [bounded distance fields](#trace-bounded-distance-fields).
+  Boundary enumeration and time-bound records remain proposed.
 - v2 queries take their triangle traversal from `scene_query_providers`, whatever
   traversal the pass selects (`TriangleLoop`, `ComputeBvh` or `NativeQuery`), so
   every strategy returns the same records. The default is the scene's compute
@@ -6530,7 +6532,7 @@ requiring hardware ray queries.
 
 A visibility-buffer graph (`scene_interface.visibility_buffer: true`) can
 resolve a mesh raster first hit alongside procedural representations (`Analytic`,
-`Voxel`) over one closed camera ray interval and pass the resulting
+`Voxel`, `Field`) over one closed camera ray interval and pass the resulting
 `SceneInteraction` to the same authored path estimator as a ray-only control:
 
 - `PrimaryVisibilityRoute` (`RayOnly`, `Hybrid`) and `PrimarySensorContract`
@@ -6546,8 +6548,8 @@ resolve a mesh raster first hit alongside procedural representations (`Analytic`
   and break exact ties across representations by stable source identity,
   instance and local feature key.
 - `TraceClosestProceduralInteraction(scene, queries, ray, exclusions, outInteraction)`
-  queries only non-triangle procedural providers (`Analytic`, `Voxel`), avoiding
-  a redundant triangle BVH walk after rasterization. It charges zero surface
+  queries only non-triangle procedural providers (`Analytic`, `Voxel`, `Field`),
+  avoiding a redundant triangle BVH walk after rasterization. It charges zero surface
   queries when the view admits no procedural representations.
 - `LoadVisibilityInteraction(scene, launch, queries, ray, outInteraction)`
   reconstructs the rasterized triangle hit from `GraphVisibility` and
@@ -6591,7 +6593,8 @@ Use the **Mixed geometry** template to
 [inspect a cooked grid](editor-workspace.md#place-a-voxel-grid) alongside
 meshes, spheres and planes. In a custom ray package, set
 `scene_interface.scene_query_providers` to `["TriangleBvh", "Analytic", "Voxel"]`.
-You can omit `Analytic` or use `TriangleScan` as a control. Put `Voxel` last.
+You can omit `Analytic` or use `TriangleScan` as a control. Put `Voxel` after
+both, before an optional `Field`.
 
 In C++, load [cooked LUVOX bytes](../modules/content/voxel.md) with
 `VoxelAsset::Load` from `ludus/graphics/renderer/voxel_query.hpp`. Give each
@@ -6629,16 +6632,143 @@ compares raw linear results with the same samples and integrator as the
 other mixed providers. Per-channel tolerances are 0.002 plus 0.4% of the
 larger magnitude per path and 0.5% of the CPU mean across paths.
 
+### Trace bounded distance fields
+
+A bounded field is a box with rounded edges, given by its signed distance
+instead of a mesh. With all half sizes at zero it is a ball. Scene query
+interface v2 finds it through the same calls as every other representation, so
+a tracer written for v2 needs no change
+([issue 3686](https://github.com/The-Ludus-Project/Ludus/issues/3686)).
+
+**In the editor.** Choose **Add World Preset → Distance Field**, then follow
+[Place a distance field](editor-workspace.md#place-a-distance-field). The
+**Mixed geometry** template draws it.
+
+**In the package.** Add `Field` as the last entry of
+`scene_interface.scene_query_providers`, for example
+`["TriangleBvh", "Analytic", "Voxel", "Field"]`. `Analytic` and `Voxel` are
+optional.
+
+**In C++.** Submit up to 64 `BoundedField` values from
+`ludus/graphics/renderer/bounded_field.hpp` in `SceneShaderInputs::Fields`.
+`TraceBoundedFields` and `TestBoundedFieldVisibility` run the same march on the
+CPU in binary64.
+
+#### Bounds and transform
+
+The field value at a local position `p` is
+`length(max(q, 0)) + min(max(q.x, q.y, q.z), 0) - Radius`, where
+`q = abs(p) - HalfExtent`. This is the exact distance to the solid in field
+units, negative inside.
+
+| Input | Accepted values |
+| --- | --- |
+| `HalfExtent`, `Radius` | Finite and nonnegative. The bounds are their sum on each axis, and one axis must be positive. |
+| `FieldToWorld` | Any finite, invertible transform. Uneven scale, shear and mirroring are valid. |
+| `MaximumSteps` | 1 to 256; 64 by default. |
+| Material | One opaque material with constant base colour, metallic and roughness. |
+| Fields per scene | 64. Every query tests the bounds of each one. |
+
+#### How a march converges
+
+Each query clips the ray to the field's bounds and evaluates the field along
+what is left. The ray parameter is the distance in world metres, so the result
+needs no correction for an uneven scale.
+
+- **Step.** A rounded box is convex, so the field along a ray is convex too. Its
+  tangent reaches zero no later than the field does. Each step follows that
+  tangent and never crosses the surface.
+- **Hit.** The march stops where the field falls below its tolerance: 0.01 mm in
+  the world, or the rounding of the coordinates when that is larger. A last
+  tangent step then moves the hit onto the surface.
+- **Miss.** The ray leaves the bounds or the interval, or the field stops
+  falling while it is still positive.
+- **Inside.** A ray that starts inside hits the far side as a back face.
+- **Normal.** The normal is the field's gradient at the hit, transformed by the
+  inverse transpose. It points outward, also on a back face.
+
+#### When a march fails
+
+A failed march is never reported as a miss.
+
+| Case | Closest query | Visibility query |
+| --- | --- | --- |
+| The steps run out before the march can decide | Fails with **Traversal**, unless a certified hit of any representation is nearer than the undecided part | Reports a blocker when anything else certainly blocks the ray; otherwise fails with **Traversal** |
+| The field does not change sign across the hit, such as a sheet thinner than the tolerance | Fails with **Scene data**, because there is no normal | Reports a blocker |
+
+Raise **Maximum steps** for the first case and **Rounding** or a half size for
+the second. A click in the viewport names the field, the case and the steps
+spent. In C++, read `BoundedFieldStatus` and `BoundedFieldHit::Steps`.
+
+#### Keep shadows when edges are missing
+
+No edge feature model of a distance field exists, so no graph can diffract light
+at one. This does not affect its other roles.
+
+- A Scene whose Boundary role lists `Field` does not build. The message names
+  the missing model and suggests removing `Field` from that role.
+- `BoundedField::IsBoundaryExcluded`, the **Exclude from diffraction** property,
+  states that an object supplies no edges. Its Boundary role is then
+  **Intentionally excluded**.
+- Without that statement, and without a declared Boundary role, the object is
+  **Unsupported** in Boundary.
+- In every case the object keeps blocking light where a pass traces visibility
+  queries. Its Blocker role reads **Covered** when the Scene declares that role,
+  and **Unknown** otherwise. Choose [Declare Used Roles](#edit-the-domains) and
+  build to settle it.
+
+#### When the provider is missing
+
+A graph that traces rays without `Field` refuses the World and names the
+distance field, the closest-hit and visibility queries, and the repairs. The
+viewport keeps its last image. A Scene that
+[excludes the Field class](#declare-scene-domains-per-role) from every role the
+graph traces is accepted.
+
+#### Evidence
+
+- The `[bounded-field]` renderer cases compare the CPU march with the closed-form
+  intersection of the same solid as three boxes, twelve cylinders and eight
+  spheres. They cover inside, tangent, grazing and unevenly scaled rays.
+- The mixed-query GPU cases force an exhausted march and a sheet without a
+  normal. They check the nearest surface and an off-camera blocker where a field
+  crosses a mesh and a plane.
+- The mixed path test compares raw linear GPU radiance with a CPU path tracer that
+  uses the closed form. The integrator is the one used for the other
+  representations.
+
+#### Limits of this release
+
+- The shape is one rounded box per field. Custom evaluators, combined fields and
+  baked distance volumes are not supported. The tangent step needs a convex
+  field.
+- Fields are opaque, do not emit and take no texture. They are not lights.
+- Only v2 queries see fields. A v1 query in a package that declares `Field`
+  fails with `InterfaceVersion`.
+- Raster passes, the CPU reference capture, wave power, World power budgets and
+  Play omit fields. The captures refuse such a World and name the field.
+- v2's own limits on native traversal and
+  [ray path capture](#capture-ray-paths-for-inspection) apply.
+
+The step rule adapts sphere tracing from John C. Hart, "Sphere Tracing: A
+Geometric Method for the Antialiased Ray Tracing of Implicit Surfaces", *The
+Visual Computer* 12 (1996), pp. 527–545,
+[doi:10.1007/s003710050084](https://doi.org/10.1007/s003710050084). The distance
+to a rounded box follows Inigo Quilez,
+[Distance functions](https://iquilezles.org/articles/distfunctions/). Thank you
+to both authors.
+
 ### Trace analytic spheres and planes
 
-An analytic surface is an exact sphere or an unbounded plane. It has no mesh,
-so a silhouette has no facets and a plane has no edge. Scene query interface v2
+An analytic surface is an exact sphere, an unbounded plane or a half-plane. It has
+no mesh, so a silhouette has no facets, a plane has no edge and a half-plane has
+exactly one, without ends. Scene query interface v2
 finds analytic surfaces and triangles through the same calls
 ([issue 3684](https://github.com/The-Ludus-Project/Ludus/issues/3684)). A tracer
 written for v2 needs no change to see them.
 
-**In the editor.** Choose **Add World Preset → Analytic Sphere** or **Analytic
-Plane**, then follow [Place analytic surfaces](editor-workspace.md#place-analytic-surfaces).
+**In the editor.** Choose **Add World Preset → Analytic Sphere**, **Analytic
+Plane** or **Analytic Half-Plane**, then follow [Place analytic surfaces](editor-workspace.md#place-analytic-surfaces).
 
 **In the package.** List the providers that the kernel's v2 queries use:
 
@@ -6657,9 +6787,11 @@ Plane**, then follow [Place analytic surfaces](editor-workspace.md#place-analyti
 | `TriangleBvh` | Walks the packed triangle BVH. This is the default when the field is absent. |
 | `TriangleScan` | Tests every packed triangle with the same intersection, coverage and tie rules. Use it as the control for the BVH. |
 | `Analytic` | Tests every analytic surface of the scene. |
-| `Voxel` | Traverses [cooked grids](#trace-voxel-grids) after the other providers. |
+| `Voxel` | Traverses [cooked grids](#trace-voxel-grids) after the triangle and analytic providers. |
+| `Field` | Marches [bounded distance fields](#trace-bounded-distance-fields) after every other provider. |
 
-Name exactly one triangle provider. Add `Analytic` and a final `Voxel` at most once each. A closest query
+Name exactly one triangle provider. Add `Analytic`, `Voxel` and `Field` at most
+once each, with `Voxel` and then `Field` at the end. A closest query
 keeps the nearest answer over one shared interval. Exact ties resolve by source
 identity, then instance, then local feature, across representations. A
 visibility query stops at the first blocker. The list's order changes which
@@ -6674,11 +6806,12 @@ either surface may win from pixel to pixel. Move one of them slightly.
 | --- | --- |
 | Sphere | The local unit sphere. The transform's scale is the radius, and an uneven scale gives an ellipsoid. The outside is the front. |
 | Plane | Local z = 0, unbounded. The local +Z side is the front. |
+| Half-plane | The part of the plane with local x ≥ 0, including its edge. The edge is the local Y axis and is unbounded. |
 | Mirrored transform | Keeps the same front side. |
 | Ray parallel to a plane | Misses, also when the ray lies in the plane. |
 | Ray inside a sphere | Hits the far side, as a back face. |
-| Texture coordinates | Longitude and colatitude in [0, 1] on a sphere; local x and y on a plane. |
-| Bounds | A plane is outside the BVH and the scene's finite bounds. A shadow ray toward a directional light or the environment therefore searches 10<sup>12</sup> m when the scene has a plane. |
+| Texture coordinates | Longitude and colatitude in [0, 1] on a sphere; local x and y on a plane or half-plane. |
+| Bounds | A plane or half-plane is outside the BVH and the scene's finite bounds. A shadow ray toward a directional light or the environment therefore searches 10<sup>12</sup> m when the scene has one. |
 | Self-intersection | `SpawnInteractionRay` offsets the origin by the hit's position error. Excluding a sphere also removes its far side, so leave it in the query for a ray that travels inside it. |
 
 Read a surface directly with `GetAnalyticSurfaceCount` and `GetAnalyticSurface`.
@@ -6696,6 +6829,9 @@ repairs: add `"Analytic"` to `scene_query_providers` and build again, or turn of
 **Enabled** on that instance. The viewport keeps its last image. A graph without
 ray passes draws the rest of the World and lists the surfaces under
 [features it does not render](#find-what-a-graph-does-not-render).
+
+A graph built before half-planes would trace one as another shape. It refuses a
+World with a half-plane, and the message asks you to build the graph again.
 
 Limits of this release:
 
@@ -6715,6 +6851,126 @@ The `mixed_query` fixture (`tests/sdk_consumer/rg2/mixed_query`) builds one path
 tracer with next-event estimation and BSDF continuation against the BVH, the scan
 and both provider orders. An independent binary64 CPU oracle replays every query
 and every path vertex, and compares raw linear radiance.
+
+### Measure a field on a virtual detector
+
+A **virtual detector** is a passive rectangle in the scene. Each of its cells stores
+the complex field of one coherent light behind opaque half-planes, and the field's
+relative power. It is a measurement, separate from the picture: no camera, exposure
+or colour enters it ([issue 3689](https://github.com/The-Ludus-Project/Ludus/issues/3689)).
+
+**In the editor.** Follow
+[Measure a field on a virtual detector](editor-workspace.md#measure-a-field-on-a-virtual-detector)
+to set up a knife edge and read the result. The **Virtual detector — field behind
+half-planes** graph template (`virtual-detector`) measures on the GPU, and the
+Detector tab compares its cells with the CPU reference.
+
+**In C++.** Point `SceneShaderInputs::DetectorOrNull` at a `VirtualDetector`
+(`ludus/graphics/renderer/virtual_detector.hpp`). It sets the window's centre, two
+unit axes, size in metres, columns and rows, footprint samples and wavelength.
+`MeasureVirtualDetector` is the binary64 CPU reference.
+
+**In a shader.** `scene_shader.luslh` declares the same measurement for any ray graph
+whose providers include `Analytic`:
+
+| Function | Purpose |
+| --- | --- |
+| `TryGetSceneDetector(scene, out detector)` | The scene's detector; false without one |
+| `GetSceneDetectorCellCount`, `GetSceneDetectorCellSampleCount`, `GetSceneDetectorSamplePosition` | The sampling: cells, samples per cell and a sample's world position |
+| `MeasureSceneDetectorSample(scene, inout queries, sampleIndex)` | Measure one sample. Launch a buffer-only pass of `LUDUS_DETECTOR_MAX_SAMPLES` work items |
+| `AddSceneDetectorSample(inout sum, sample)`, `FinishSceneDetectorCell(scene, detector, cellIndex, sum)` | Resolve a cell's samples into its record |
+| `GetSceneDetectorStatus(header)` | Whether a record holds a measurement, or why not |
+| `TryIntersectSceneDetector(detector, ray, out distanceWorld, out cellIndex)` | Find the cell under an inspection ray, for display |
+
+#### What a cell holds
+
+| Value | Meaning | Unit |
+| --- | --- | --- |
+| Field | Total field at the cell's centre, divided by the field that the unobstructed light would give there. Phase follows exp(−ikr), with k = 2π/λ | 1 |
+| Diffracted field | The edges' part of that field. The rest is the direct field, one or zero | 1 |
+| Relative power | Mean \|field\|² over the cell's footprint | 1 |
+| Position | World position of the cell's centre | m |
+| Status | **Measured**, or the reason that the cell is unresolved | |
+
+One footprint sample measures the power at the centre: a point sample. N footprint
+samples average N × N midpoints of the cell's area, which approaches the integrated
+relative power divided by that area as N grows. The complex field always belongs to
+the centre, because averaging a field over a cell would cancel its phase.
+
+The field at a sample is
+
+```text
+u = V + sum over half-planes h of u_h        relative power = |u|^2
+```
+
+`V` is one when no half-plane crosses the straight path and zero otherwise. `u_h` is
+the [UTD edge field](#utd-edge-diffraction-connections) of half-plane `h`, evaluated
+on its unbounded edge line. The same half-planes decide the straight path and both
+legs of every diffracted path. The terms add as complex numbers before squaring, so
+the field stays continuous where the straight path disappears.
+
+The half-planes are **absorbing**: `u_h` is the mean of the soft and hard perfect
+conductors' fields, in which the reflected terms cancel. On the shadow boundary of
+one half-plane a plane wave leaves one half of the field, so the relative power is
+one quarter.
+
+#### Unresolved cells
+
+A cell outside the model stores its reason and zero values. The template draws it
+magenta. Nothing replaces it with an RGB estimate.
+
+| Reason | Repair |
+| --- | --- |
+| Not exactly one lit light | Keep one light with a positive intensity |
+| The light is a spotlight, or has an angular radius or coherence width | Use a Point Light, or a Directional Light with both set to zero |
+| More than 4 half-planes | Remove or disable half-planes |
+| A voxel grid in the scene | Disable it: no path tests voxels |
+| A distance field in the scene | Disable it: no path tests distance fields |
+| A mesh, sphere or plane meets a path | Move it, or set **Other geometry** to **Block Only** (`VirtualDetectorGeometry::BlockOnly`). The path is then blocked without an edge field of its own, and the cell is marked |
+| Another half-plane blocks one leg | Separate the half-planes: the field needs diffraction by two edges in a row |
+| The light or the cell lies in a half-plane or on its edge | Move the detector or the light |
+| The light or the cell is too few wavelengths from an edge (kL < 10, point lights) | Move away from the edge or use a shorter wavelength |
+| Single-precision phase (GPU only) | Read the CPU value, move the scene closer to the origin or use a longer wavelength |
+
+A mesh blocks a path wherever it is, including outside the detector's outline and the
+inspection camera's view.
+
+#### Virtual detector limits
+
+- Half-planes are absorbing and thin. Conducting screens, wedges and reflected
+  fields are not measured.
+- Each path diffracts once, at half-planes only. Mesh edges block or reject; they
+  add no field. [Wave tracing](#utd-edge-diffraction-connections) diffracts at
+  finite mesh edges, with its adjacency and endpoint tests.
+- One detector and one coherent light per scene, at most 16,384 cells and 65,536
+  samples. The light's colour, intensity and range do not change relative values.
+  Emissive surfaces and the environment are not measured.
+- Do not add relative power to camera radiance. They have different units.
+- A detector is an editing and research tool. It is not cooked into games.
+
+#### Evidence for the virtual detector
+
+The CPU cases (`virtual_detector_tests.cpp`, `[virtual-detector]`) compare complex
+fields and powers with references that share no code with the renderer:
+
+- Sommerfeld's exact plane-wave solution, at four orientations of the edge, on both
+  sides of the shadow boundary, with one-quarter power on it.
+- Macdonald's exact point-source solution, within 0.012/(kL) of the field, where L
+  is the UTD distance parameter.
+- The Fresnel–Kirchhoff field of finite screens and of a slit. A screen's field
+  approaches the unbounded half-plane's as the screen grows.
+- The finite-edge operator that wave tracing uses, for a long mesh edge on the same
+  line.
+
+The GPU cases (`render_graph_virtual_detector_tests.cpp`) compare every cell of the
+installed template with the CPU reference, and repeat the measurement from another
+inspection camera, which must reproduce every record bit for bit. The
+[coverage ledger](gpu-coverage-ledger.md) records the adapters.
+
+The model follows Kouyoumjian and Pathak,
+[A Uniform Geometrical Theory of Diffraction for an Edge in a Perfectly Conducting Surface](https://doi.org/10.1109/PROC.1974.9651)
+(1974). [Analytic validation of the UTD operator](#analytic-validation-of-the-utd-operator)
+lists the sources of the exact solutions.
 
 ### Reuse engine shader functions
 
@@ -6931,7 +7187,7 @@ program limit is too small, the picker offers **Increase and apply**, showing th
 current and required counts. Approval raises `budgets.programs` to the required
 count together with the template; **Cancel** preserves the draft. Undo/Redo restores
 both changes, and **Save** publishes them together. Programs times target profiles
-beyond the supported 1024 target artifacts cannot be approved; that error names the
+beyond the supported 1536 target artifacts cannot be approved; that error names the
 counts and the canvas actions **Remove Unused Shaders** and **Delete Subgraph and Library**,
 or suggests reducing target profiles in the shader manifest. Other capacity failures
 still report the required repair.
@@ -7558,8 +7814,9 @@ even when its ray kernels draw the Atmosphere sky and aerial perspective.
 | Aerial perspective | `ApplyAerialPerspective(scene, originWorld, hitWorld, radiance)` | Call it on the radiance a camera ray brings back from a surface, in the closest-hit callback or in ray generation after shading, with the ray origin and the hit position. | Distant surfaces are neither hazed nor dimmed by the air. | Every segment uses the haze seen from the camera's altitude, read from a table resolved when the scene is prepared, up to 32 km. |
 | Northern lights | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The sky has no auroral curtains. | — |
 | Cloud layer | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The cloud layer and its shadows are absent. | — |
-| Analytic surfaces | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Analytic" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's analytic spheres and planes are not drawn. | Interface v2 queries intersect them exactly, with constant opaque materials. Raster passes of the same graph omit them. |
+| Analytic surfaces | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Analytic" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's analytic spheres, planes and half-planes are not drawn. | Interface v2 queries intersect them exactly, with constant opaque materials. Raster passes of the same graph omit them. |
 | Voxel grids | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add Voxel to scene_interface.scene_query_providers and use interface v2 closest and visibility queries. | The World's voxel assets are not drawn. | Cells are opaque. Emission is visible to continuation rays without a light proposal. Raster passes omit the grid. |
+| Distance fields | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Field" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's distance fields are not drawn. | Interface v2 queries march them within each field's step budget, with constant opaque materials; a march that runs out is a failed query, not a miss. They supply no diffracting edges, and raster passes of the same graph omit them. |
 
 <!-- END GENERATED WORLD FEATURES -->
 
@@ -7659,9 +7916,10 @@ for:
 | Surface | `surface` | A surface that reflected and continued paths hit |
 | Boundary | `boundary` | An edge that diffracts |
 
-Each role takes objects of five classes: `Opaque`, `Masked`, `Transparent`,
-`Analytic` (the World's spheres and planes) and `Voxel` (its voxel grids). A
-Scene node can state which classes it supplies to each role:
+Each role takes objects of six classes: `Opaque`, `Masked`, `Transparent`,
+`Analytic` (the World's spheres, planes and half-planes), `Voxel` (its voxel grids) and
+`Field` (its distance fields). The Boundary role cannot take `Field`, because
+[no edge model of a field exists](#keep-shadows-when-edges-are-missing). A Scene node can state which classes it supplies to each role:
 
 ```json
 {"id": "scene", "kind": "Scene",
@@ -7701,7 +7959,7 @@ service with the declaration before it compiles shaders:
 | Ray pass with a scene interface | Opaque when it traces camera rays | Opaque with visibility queries | Opaque with a surface query beyond the camera ray's | Not established |
 | Ray pass with authored traversal, or without a scene interface | Not established for authored traversal; otherwise Opaque | Not established | Not established | Not established for authored traversal |
 
-A ray technique with the `Analytic` or `Voxel` scene query provider also serves
+A ray technique with the `Analytic`, `Voxel` or `Field` scene query provider also serves
 that class wherever the table says Opaque. A ray graph without the provider
 accepts a World with such objects only when the Scene excludes the class from
 every role the graph traces.
@@ -7757,7 +8015,8 @@ generation without compiling. Hosts read the outcome of each pass from
   role only.
 - Service comes from declared budgets and profiles. It does not prove that a
   shader calls a query.
-- Boundary is always Unknown for ray passes: no budget declares edge queries.
+- Boundary is Unknown for ray passes: no budget declares edge queries. Distance
+  fields are the exception. They are Unsupported or Intentionally excluded there.
 - Empty passes are skipped in direct execution. Ordered and merged execution keep
   them.
 - No World source streams content yet. Hosts report such objects through
@@ -7784,14 +8043,14 @@ sentence.
 | Visibility budget | A shadow ray exceeds `visibility_queries`, including the polygonal-light template's reservation of two per emissive triangle and one per other light. |
 | Surface or line budget | A ray or line query exceeds `surface_queries` or `line_queries`. |
 | Invalid ray | A ray has a non-unit direction or an invalid distance range, or a visibility query at a mesh edge [grazes a face or starts where another surface touches](#test-visibility-at-a-diffraction-point). |
-| Traversal | The traversal could not finish, such as a full BVH stack. |
+| Traversal | The traversal could not finish, such as a full BVH stack or a [distance field](#trace-bounded-distance-fields) march that used up its steps. |
 | Random stream exhausted, invalid argument, light sample | A scene function rejected its input or ran out of random dimensions. |
 | Invalid radiance | A sample returned non-finite or negative radiance. |
 | Interface version | The graph's ray shader package was compiled for another scene interface or scene kernel version than the renderer packs, so its copy of the material evaluator is stale. Rebuild the graph. |
 | Storage capacity | A graph storage buffer, such as hit records or reservoirs, has fewer entries than the pixels that use it. |
 | Stored record | A pass read a hit record, reservoir or visibility-buffer texel that an earlier pass did not write for this pixel, frame or scene. |
 | Hit record | A scene query v2 record or an [`EdgeHit`](#test-visibility-at-a-diffraction-point) is stale, edited or malformed. |
-| Scene data | A scene lookup returned an invalid triangle, surface or material. |
+| Scene data | A scene lookup returned an invalid triangle, surface or material, or a [distance field](#trace-bounded-distance-fields) has no normal at the hit. |
 | Invalid weight | A sampling weight, probability or PDF was non-finite or negative, or zero where it must be positive. |
 | Unspecified | A shader set `queries.HasFailed` directly. |
 
@@ -12112,7 +12371,7 @@ when that authored budget admits them; editor shader creation grows it as needed
 The configuration budget is at most 8. Target artifacts (registered programs
 multiplied by target profiles) and target pipelines (raster recipes multiplied by
 target profiles) follow from the manifest itself, so they have no authored budget:
-only the supported ceilings of 1024 target artifacts and 64 target pipelines bound
+only the supported ceilings of 1536 target artifacts and 64 target pipelines bound
 them, and the error names the counts to reduce. Source and package byte/file limits
 also apply. Manifests written by older tools may still carry `budgets.artifacts` and
 `budgets.pipelines`; the builder accepts and ignores them, and the editor removes them

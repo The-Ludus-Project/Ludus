@@ -12,6 +12,10 @@ WorldFeatureSupport GetWorldFeatureSupport(const RenderGraphPrograms& programs, 
     {
         return programs.HasVoxelQueries == true ? WorldFeatureSupport::Approximated : WorldFeatureSupport::NotRendered;
     }
+    if (feature == WorldFeature::DistanceFields)
+    {
+        return programs.HasFieldQueries == true ? WorldFeatureSupport::Approximated : WorldFeatureSupport::NotRendered;
+    }
     if (feature == WorldFeature::AnalyticSurfaces)
     {
         return programs.HasAnalyticQueries == true ? WorldFeatureSupport::Approximated
@@ -35,6 +39,7 @@ WorldFeatureSupport GetWorldFeatureSupport(const RenderGraphPrograms& programs, 
         case WorldFeature::CloudLayer:
         case WorldFeature::VoxelGrids:
         case WorldFeature::AnalyticSurfaces:
+        case WorldFeature::DistanceFields:
             return WorldFeatureSupport::NotRendered;
     }
     return WorldFeatureSupport::NotRendered;

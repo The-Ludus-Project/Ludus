@@ -4,6 +4,7 @@
 #include "internal/room_catalog.h"
 #include "internal/room_scatter.h"
 
+#include <ludus/animation/status.hpp>
 #include <ludus/content/procedural/environment/scatter.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/sort.hpp>
@@ -12,7 +13,11 @@
 #include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
+#include <ludus/foundation/time/time.hpp>
+#include <ludus/gameplay/camera/director.hpp>
+#include <ludus/gameplay/camera/evaluation.hpp>
 
 #include <bit>
 #include <cmath>
@@ -47,8 +52,8 @@ constexpr uint64 FNV_OFFSET_BASIS = 14695981039346656037ULL;
 constexpr uint64 FNV_PRIME = 1099511628211ULL;
 constexpr usize BITS_PER_BYTE = 8;
 constexpr uint64 BYTE_MASK = 0xffu;
-/// Fixed tick duration the room's water advances by in Motion, in seconds.
-constexpr float64 WATER_TICK_SECONDS = 1.0 / static_cast<float64>(TICKS_PER_SECOND);
+/// Fixed simulation step shared by water and gameplay animation, in seconds.
+constexpr float64 TICK_SECONDS = 1.0 / static_cast<float64>(TICKS_PER_SECOND);
 bool Finite(Vec2 value) noexcept
 {
     return std::isfinite(value.X) && std::isfinite(value.Y);
@@ -163,6 +168,12 @@ Status GameWorld::Prepare(const Level& level,
     if (status != Status::Success)
     {
         return status;
+    }
+    const animation::AnimationStatus poseStatus = mPlayerRig.Prepare(mPlayerPose);
+    if (poseStatus != animation::AnimationStatus::Success)
+    {
+        return poseStatus == animation::AnimationStatus::OutOfMemory ? Status::AllocationFailure
+                                                                     : Status::InvalidConfiguration;
     }
     mPlayerWater = {};
     mLevel = level;
@@ -983,7 +994,7 @@ Status GameWorld::advanceWater(WaterTickProgress& outProgress) noexcept
             return status;
         }
     }
-    return mWater.Advance(WATER_TICK_SECONDS, outProgress);
+    return mWater.Advance(TICK_SECONDS, outProgress);
 }
 void GameWorld::Stage(EventKind kind, Vec2 anchor) noexcept
 {
@@ -1016,7 +1027,7 @@ Status GameWorld::Damage(EntityId entity) noexcept
     }
     return Status::Success;
 }
-Status GameWorld::Gameplay(TickInput input, Name& nextLevel) noexcept
+Status GameWorld::applyGameplay(TickInput input, const PlayerPose& pose, Name& inoutNextLevel) noexcept
 {
     LUDUS_PROFILE_SCOPE(WorldGameplay);
     // Damage order is player intent, then stable enemy creation sequence, then addressed
@@ -1031,6 +1042,8 @@ Status GameWorld::Gameplay(TickInput input, Name& nextLevel) noexcept
                 return Status::IdentityExhausted;
             }
             player->AttackReady = mTick + 31;
+            // The attack is radial about the post-collision player position.
+            const float32 reach = foundation::math::Length(pose.TipComponent);
             EntityId enemies[64] = {};
             usize count = 0;
             for (auto entity : mEnemies.GetOwners())
@@ -1042,8 +1055,8 @@ Status GameWorld::Gameplay(TickInput input, Name& nextLevel) noexcept
             });
             for (usize index = 0; index < count; ++index)
             {
-                if (mRegistry.IsActive(enemies[index]) &&
-                    Distance(mTransforms.Find(mPlayer)->Current, mTransforms.Find(enemies[index])->Current) < 2)
+                if (mRegistry.IsActive(enemies[index]) == true &&
+                    Distance(mTransforms.Find(mPlayer)->Current, mTransforms.Find(enemies[index])->Current) < reach)
                 {
                     const auto status = Damage(enemies[index]);
                     if (status != Status::Success)
@@ -1104,9 +1117,9 @@ Status GameWorld::Gameplay(TickInput input, Name& nextLevel) noexcept
         if (exit != nullptr && exit->Entered == false)
         {
             exit->Entered = true;
-            if (nextLevel.View().empty())
+            if (inoutNextLevel.View().empty() == true)
             {
-                nextLevel = exit->NextLevel;
+                inoutNextLevel = exit->NextLevel;
             }
             Stage(EventKind::Exit, mTransforms.Find(entity)->Current);
         }
@@ -1410,6 +1423,17 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
     Status status = advanceWater(trace.Water);
     // Required session outcomes are owned tick-local values until commit succeeds.
     Name nextLevel = mNextLevel;
+    PlayerPose pose = mPlayerPose;
+    if (status == Status::Success && mRegistry.IsActive(mPlayer) == true)
+    {
+        mPhase = Phase::PlayerPose;
+        trace.PoseResult = mPlayerRig.Advance(TICK_SECONDS, pose);
+        if (trace.PoseResult != animation::AnimationStatus::Success)
+        {
+            status = Status::InvalidConfiguration;
+        }
+        pose.Tick = trace.Tick;
+    }
     WaterSample playerWater;
     if (status == Status::Success)
     {
@@ -1419,7 +1443,7 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
         {
             playerWater = mWater.Sample(mTransforms.Find(mPlayer)->Current);
         }
-        status = Gameplay(input, nextLevel);
+        status = applyGameplay(input, pose, nextLevel);
     }
     trace.Commands = mCommandCount;
     if (status == Status::Success)
@@ -1439,6 +1463,7 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
         return status;
     }
     mNextLevel = nextLevel;
+    mPlayerPose = pose;
     mPlayerWater = playerWater;
     publishCommandOutcomes();
     // Optional cosmetics may be dropped, required level outcome lives in state.
@@ -1457,28 +1482,39 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
     mPhase = Phase::Idle;
     return Status::Success;
 }
+namespace
+{
+namespace camera = gameplay::camera;
+
+camera::CameraRigDefinition MakeCameraRig(const Level& level, bool shouldFollowPlayer) noexcept
+{
+    return
+    {
+        .Recipe = shouldFollowPlayer == true ? camera::CameraRecipe::OrthographicFollow : camera::CameraRecipe::Fixed,
+        .Pose = { .Position = {static_cast<float64>(level.Camera.X), static_cast<float64>(level.Camera.Y), 1.0} },
+        .Lens =
+        {
+            .VerticalSpan = level.VerticalExtent,
+            .MinimumVisibleWidth = level.Maximum.X - level.Minimum.X,
+        },
+        .Damping = { .PivotSmoothTimeSeconds = FOLLOW_SMOOTH_TIME_SECONDS },
+    };
+}
+} // namespace
+
 bool GameWorld::Extract(float32 alpha,
-                        RenderFrame& frame,
-                        bool followPlayer,
+                        RenderFrame& outFrame,
+                        bool shouldFollowPlayer,
                         uint64 presentationSequence) const noexcept
 {
     LUDUS_PROFILE_SCOPE(WorldExtract);
-    if (IsBuilt() == false || mPhase != Phase::Idle || std::isfinite(alpha) == false || alpha < 0 || alpha > 1)
+    RenderFrame candidate{ .Tick = mTick };
+    camera::CameraTargetSample player;
+    camera::CameraTargetSample* targetOrNull = shouldFollowPlayer == true ? &player : nullptr;
+    if (extractDraws(alpha, candidate, targetOrNull) == false)
     {
         return false;
     }
-    namespace camera = gameplay::camera;
-    RenderFrame candidate{ .Tick = mTick };
-    const camera::CameraRigDefinition definition
-    {
-        .Recipe = followPlayer ? camera::CameraRecipe::OrthographicFollow : camera::CameraRecipe::Fixed,
-        .Pose = { .Position = {static_cast<float64>(mLevel.Camera.X), static_cast<float64>(mLevel.Camera.Y), 1.0} },
-        .Lens =
-        {
-            .VerticalSpan = mLevel.VerticalExtent,
-            .MinimumVisibleWidth = mLevel.Maximum.X - mLevel.Minimum.X,
-        },
-    };
     const camera::CameraUpdateContext context
     {
         .PreviousTick = mTick == 0 ? 0 : mTick - 1,
@@ -1487,40 +1523,92 @@ bool GameWorld::Extract(float32 alpha,
         .PresentationSequence = presentationSequence,
         .DiscontinuityRevision = mRegistry.GetWorld(),
     };
-    // Use exactly the draw's previous/current pair and alpha, without retaining
-    // a pool pointer or interpolating the camera a second time.
-    camera::CameraTargetSample target;
-    if (followPlayer)
-    {
-        if (mRegistry.IsActive(mPlayer) == false)
-        {
-            return false;
-        }
-        const auto* transform = mTransforms.Find(mPlayer);
-        if (transform == nullptr)
-        {
-            return false;
-        }
-        target.Position = {
-            static_cast<float64>(transform->Previous.X + (transform->Current.X - transform->Previous.X) * alpha),
-            static_cast<float64>(transform->Previous.Y + (transform->Current.Y - transform->Previous.Y) * alpha),
-            0.0};
-        target.BindingId = mRegistry.GetCreationSequence(mPlayer);
-    }
-    if (camera::TryEvaluateCamera(definition,
+    if (camera::TryEvaluateCamera(MakeCameraRig(mLevel, shouldFollowPlayer),
                                   context,
-                                  followPlayer ? &target : nullptr,
+                                  targetOrNull,
                                   candidate.Camera,
                                   &candidate.CameraTrace) != camera::CameraStatus::Success)
     {
         return false;
     }
+    outFrame = candidate;
+    return true;
+}
+
+bool GameWorld::ExtractPresentation(const TickDriver& driver,
+                                    uint64 presentationSequence,
+                                    bool shouldFollowPlayer,
+                                    camera::CameraDirector& inoutDirector,
+                                    RenderFrame& outFrame,
+                                    const RoomShotSample* shotOrNull) const noexcept
+{
+    LUDUS_PROFILE_SCOPE(WorldExtract);
+    const float32 alpha = driver.GetAlpha();
+    RenderFrame candidate{ .Tick = mTick };
+    camera::CameraTargetSample player;
+    const Vec2* positionOrNull = shotOrNull == nullptr ? nullptr : &shotOrNull->PlayerPositionWorld;
+    if ((shotOrNull != nullptr && shouldFollowPlayer == true) ||
+        extractDraws(alpha, candidate, shouldFollowPlayer == true ? &player : nullptr, positionOrNull) == false)
+    {
+        return false;
+    }
+    // Repeating an identical request keeps its selection and spring history.
+    const camera::CameraRigRequest request
+    {
+        .Definition = shotOrNull == nullptr ? MakeCameraRig(mLevel, shouldFollowPlayer) : shotOrNull->Camera,
+        .BindingId = shouldFollowPlayer == true ? player.BindingId : 0,
+    };
+    if (inoutDirector.SetBaseRig(request) != camera::CameraStatus::Success)
+    {
+        return false;
+    }
+    const foundation::time::FrameSample& sample = driver.GetFrameSample();
+    const camera::CameraSample& previous = inoutDirector.GetPublished();
+    // Resume has no elapsed time. Pause entry and single-step inspect the exact completed pose once.
+    const bool shouldInspectTick =
+        driver.GetMode() == TickMode::Paused && (previous.RenderAlpha != alpha || previous.CurrentTick != mTick);
+    if (sample.IsBaseline == true || shouldInspectTick == true)
+    {
+        inoutDirector.RequestCut();
+    }
+    const camera::CameraFrameInput input
+    {
+        .PreviousTick = mTick == 0 ? 0 : mTick - 1,
+        .CurrentTick = mTick,
+        .RenderAlpha = alpha,
+        .PresentationSequence = presentationSequence,
+        .WorldRevision = mRegistry.GetWorld(),
+        .DeltaSeconds = foundation::time::ToSeconds(sample.Elapsed),
+        .Targets = {&player, shouldFollowPlayer == true ? 1U : 0U},
+    };
+    camera::CameraDirectorTrace trace;
+    if (inoutDirector.TryUpdate(input, candidate.Camera, &trace) != camera::CameraStatus::Success)
+    {
+        return false;
+    }
+    candidate.CameraTrace = trace.Incoming;
+    candidate.CameraTrace.Published = candidate.Camera;
+    outFrame = candidate;
+    return true;
+}
+
+bool GameWorld::extractDraws(float32 alpha,
+                             RenderFrame& inoutFrame,
+                             camera::CameraTargetSample* outPlayerOrNull,
+                             const Vec2* playerPositionWorldOrNull) const noexcept
+{
+    if (IsBuilt() == false || mPhase != Phase::Idle || foundation::math::IsFinite(alpha) == false || alpha < 0 ||
+        alpha > 1)
+    {
+        return false;
+    }
+    bool hasPlayer = false;
     const auto add = [&](Draw draw) {
-        if (candidate.Count == MAX_RENDER_DRAWS)
+        if (inoutFrame.Count == MAX_RENDER_DRAWS)
         {
             return false;
         }
-        candidate.Draws[candidate.Count++] = draw;
+        inoutFrame.Draws[inoutFrame.Count++] = draw;
         return true;
     };
     // The floor is a draw under everything else, so every renderer shows the same room, whatever it clears to.
@@ -1585,9 +1673,9 @@ bool GameWorld::Extract(float32 alpha,
     }
     EntityId entities[MAX_WORLD_ENTITIES] = {};
     usize count = 0;
-    for (auto entity : mVisuals.GetOwners())
+    for (const EntityId entity : mVisuals.GetOwners())
     {
-        if (mRegistry.IsActive(entity))
+        if (mRegistry.IsActive(entity) == true)
         {
             entities[count++] = entity;
         }
@@ -1597,12 +1685,28 @@ bool GameWorld::Extract(float32 alpha,
     });
     for (usize index = 0; index < count; ++index)
     {
-        const auto* transform = mTransforms.Find(entities[index]);
-        const auto* visual = mVisuals.Find(entities[index]);
-        const Vec2 position{transform->Previous.X + (transform->Current.X - transform->Previous.X) * alpha,
-                            transform->Previous.Y + (transform->Current.Y - transform->Previous.Y) * alpha};
-        Draw draw{ .Position = position, .HalfExtent = visual->HalfExtent, .Rotation = transform->Rotation };
-        for (usize channel = 0; channel < 4; ++channel)
+        const Transform* transformOrNull = mTransforms.Find(entities[index]);
+        if (transformOrNull == nullptr)
+        {
+            return false;
+        }
+        const Transform& transform = *transformOrNull;
+        const Visual* visual = mVisuals.Find(entities[index]);
+        LUDUS_ASSERT(visual != nullptr);
+        const bool isPlayer = entities[index] == mPlayer;
+        hasPlayer = hasPlayer == true || isPlayer == true;
+        const Vec2 position = isPlayer == true && playerPositionWorldOrNull != nullptr
+                                  ? *playerPositionWorldOrNull
+                                  : Vec2{transform.Previous.X + (transform.Current.X - transform.Previous.X) * alpha,
+                                         transform.Previous.Y + (transform.Current.Y - transform.Previous.Y) * alpha};
+        if (outPlayerOrNull != nullptr && isPlayer == true)
+        {
+            // Bind the active entity by full identity and reuse the exact rounded XY submitted for drawing.
+            outPlayerOrNull->Position = {static_cast<float64>(position.X), static_cast<float64>(position.Y), 0};
+            outPlayerOrNull->BindingId = mRegistry.GetCreationSequence(mPlayer);
+        }
+        Draw draw{ .Position = position, .HalfExtent = visual->HalfExtent, .Rotation = transform.Rotation };
+        for (usize channel = 0; channel < DRAW_COLOR_CHANNELS; ++channel)
         {
             draw.Color[channel] = visual->Color[channel];
         }
@@ -1611,8 +1715,7 @@ bool GameWorld::Extract(float32 alpha,
             return false;
         }
     }
-    frame = candidate;
-    return true;
+    return hasPlayer == true || (outPlayerOrNull == nullptr && playerPositionWorldOrNull == nullptr);
 }
 // Thanks to Glenn Fowler, Landon Curt Noll and Phong Vo, "FNV Hash",
 // "FNV-1a alternate algorithm" and "Parameters of the FNV-1/FNV-1a hash":
@@ -1844,6 +1947,12 @@ uint64 GameWorld::GetReplayHash() const noexcept
             mix(0);
         }
     }
+    mix(mPlayerPose.Tick);
+    wide(mPlayerPose.Playback.GetTimeSeconds());
+    mix(static_cast<uint64>(mPlayerPose.Playback.GetCycle()));
+    number(mPlayerPose.TipComponent.X);
+    number(mPlayerPose.TipComponent.Y);
+    number(mPlayerPose.TipComponent.Z);
     // The water is simulation state Gameplay reads, so equal boundaries need equal fields and equal published reads.
     mix(mWater.GetWidth());
     mix(mWater.GetHeight());

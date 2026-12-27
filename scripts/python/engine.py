@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import contextlib
 import difflib
 import hashlib
+import itertools
 import json
 import os
 import platform
@@ -1652,6 +1653,7 @@ CONFIGURE_ENVIRONMENT = ("CI", "LUDUS_ENABLE_CCACHE", "LUDUS_CCACHE_SHARE_CHECKO
                          "CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS", "SDKROOT")
 CONFIGURE_STAMP_NAME = ".ludus-init-configure.json"
 COMPILER_CACHE_DEFINITION = "-DLUDUS_ENABLE_CCACHE="
+EDITOR_QT_DIRECTORIES = ("Qt6_DIR", "Qt6Quick_DIR")
 BOOLEAN_TRUE_WORDS = frozenset({"1", "ON", "YES", "TRUE", "Y"})
 BOOLEAN_FALSE_WORDS = frozenset({"0", "OFF", "NO", "FALSE", "N", "IGNORE", ""})
 
@@ -1662,14 +1664,35 @@ def configure_stamp_inputs(root: Path, preset: str, argv: Sequence[object]) -> d
     # The ccache choice is passed only for a new build tree and then kept in
     # the cache (checked by ``cache_matches_definitions``); LUDUS_ENABLE_CCACHE
     # in the environment below still forces a configure when it changes.
-    arguments = [str(argument) for argument in argv if not str(argument).startswith(COMPILER_CACHE_DEFINITION)]
+    options = read_options(root, preset)
+    # Editor setup supplies Homebrew Qt locations. Ordinary builds inherit
+    # those same locations from CMakeCache.txt. Check explicit requests against
+    # the cache before reuse, and fingerprint the resolved paths in both cases.
+    ignored = (COMPILER_CACHE_DEFINITION,)
+    qt_paths = {}
+    if options.get("LUDUS_BUILD_EDITOR"):
+        ignored += tuple(f"-D{name}=" for name in EDITOR_QT_DIRECTORIES)
+        cache = build_dir_for_preset(root, preset) / "CMakeCache.txt"
+        qt_paths = {name: cmake_cache_value(cache, name) for name in EDITOR_QT_DIRECTORIES}
+    # --fresh repairs the previous cache. After success the next ordinary
+    # invocation can use that repaired configuration immediately.
+    arguments = [str(argument) for argument in argv
+                 if str(argument) != "--fresh" and not str(argument).startswith(ignored)]
+    environment = {name: os.environ.get(name, "") for name in CONFIGURE_ENVIRONMENT}
+    # Apple's Python launcher may supply SDKROOT even when init.sh saw none.
+    # Fingerprint the selected SDK so equivalent paths share the configure.
+    if preset.startswith("macos-"):
+        sdk = root / "out/host-tools/macos-sdk"
+        if sdk.is_dir() and (not environment["SDKROOT"] or Path(environment["SDKROOT"]).resolve() == sdk.resolve()):
+            environment["SDKROOT"] = str(sdk.resolve())
     return {
         "argv": arguments,
         "presets": init_cache.file_digest(root / "CMakePresets.json"),
         "user_presets": init_cache.file_digest(root / "CMakeUserPresets.json"),
-        "options": read_options(root, preset),
+        "options": options,
+        **({"qt_paths": qt_paths} if qt_paths else {}),
         "toolchain": init_cache.file_digest(root / "out" / "conan" / preset / "conan_toolchain.cmake"),
-        "environment": {name: os.environ.get(name, "") for name in CONFIGURE_ENVIRONMENT},
+        "environment": environment,
     }
 
 
@@ -1731,10 +1754,14 @@ def configure_is_current(root: Path, preset: str, argv: Sequence[object]) -> boo
 def cmake_configure(root: Path, preset: str, extra_args: Sequence[str] = (), *, reuse_current_cache: bool = False) -> None:
     """Configure ``preset``; with ``reuse_current_cache``, skip when ``configure_is_current`` holds."""
     from init_options import read_options
-    from init_editor import preview_tool_args
+    from init_editor import editor_configure_args
     options = read_options(root, preset)
-    if options.get("LUDUS_EDITOR_RENDER_PREVIEW", False):
-        extra_args = [*preview_tool_args(root), *extra_args]
+    # Match the explicit setup command when building or testing the saved
+    # editor selection. Setup itself already supplies these arguments.
+    if options.get("LUDUS_BUILD_EDITOR"):
+        editor_args = editor_configure_args(root, options.get("LUDUS_EDITOR_RENDER_PREVIEW", False))
+        if list(extra_args[:len(editor_args)]) != editor_args:
+            extra_args = [*editor_args, *extra_args]
     build_dir = build_dir_for_preset(root, preset)
     request_codemodel(build_dir)
     args: list[object] = [cmake(root)]
@@ -2173,6 +2200,21 @@ def command_install_hooks(args: argparse.Namespace) -> int:
     return 0
 
 
+# Keeps a formatting check from taking over a shared workstation; hosted runners have four cores.
+MAX_FORMAT_WORKERS = 8
+
+
+def format_file(path: Path, clang_format: str) -> tuple[str, str, str | None]:
+    """Return a file's source, its formatted text and the error that prevented formatting."""
+    source = path.read_text(encoding="utf-8")
+    try:
+        return source, format_source(source, path, clang_format), None
+    except subprocess.CalledProcessError as exc:
+        return source, source, f"{path}: {exc.stderr or exc}"
+    except FormattingError as exc:
+        return source, source, str(exc)
+
+
 def run_format_check(root: Path, *, fix: bool) -> None:
     versions = load_tool_versions(root)
     clang_format = find_system_tool(root, "clang-format", versions)
@@ -2182,14 +2224,17 @@ def run_format_check(root: Path, *, fix: bool) -> None:
         return
 
     failures = []
-    for path in files:
-        source = path.read_text(encoding="utf-8")
-        try:
-            formatted = format_source(source, path, clang_format)
-        except subprocess.CalledProcessError as exc:
-            raise EngineError(exc.stderr) from exc
-        except FormattingError as exc:
-            raise EngineError(str(exc)) from exc
+    # Processes rather than threads: a third of the time is Python's own token checks.
+    # Results keep the order of the files, so the diff reads the same as a serial run's.
+    workers = min(os.cpu_count() or 1, MAX_FORMAT_WORKERS, len(files))
+    if workers == 1:
+        results = [format_file(path, clang_format) for path in files]
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(format_file, files, itertools.repeat(clang_format), chunksize=8))
+    for path, (source, formatted, error) in zip(files, results, strict=True):
+        if error is not None:
+            raise EngineError(error)
         if source == formatted:
             continue
         if fix:

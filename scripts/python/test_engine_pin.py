@@ -418,6 +418,40 @@ class InitRefreshTests(EnginePinTestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return init_editor.refresh_editor_engine_installs(args, self.fake_engine(calls))
 
+    def setup_editor(self, revision, *, skip=False, after_build=None):
+        import init_editor
+        calls = []
+        engine = self.fake_engine(calls)
+
+        def build(root, preset, extra=()):
+            calls.append(("build", list(extra)))
+            if after_build:
+                after_build()
+
+        engine.cmake_build = build
+        args = SimpleNamespace(preset=PROFILE, with_editor=True, skip_engine_refresh=skip)
+        with patch.object(init_editor, "configure_editor"), \
+                patch("ludus_tools.engine_pin.checkout_revision", return_value=revision), \
+                contextlib.redirect_stdout(io.StringIO()):
+            init_editor.setup_editor(args, engine)
+        return calls
+
+    def test_stale_install_builds_editor_and_sdk_together(self):
+        calls = self.setup_editor(NEW)
+        self.assertEqual([("build", [])], [call for call in calls if call[0] == "build"])
+        self.assertEqual(("bundle", self.owned), calls[-1])
+        editor_only = [("build", ["--target", "ludus_editor"])]
+        self.assertEqual(editor_only, self.setup_editor(NEW, skip=True))
+        write_install(self.owned, NEW)
+        self.assertEqual(editor_only, self.setup_editor(NEW))
+
+    def test_build_manifest_decides_refresh_even_if_prediction_changes(self):
+        calls = self.setup_editor(OLD)
+        self.assertEqual([("build", ["--target", "ludus_editor"]), ("build", [])], calls[:2])
+        self.assertEqual(("bundle", self.owned), calls[-1])
+        calls = self.setup_editor(NEW, after_build=lambda: write_install(self.owned, OLD, sdk_variant="other"))
+        self.assertEqual([("build", [])], calls)
+
     def test_init_reinstalls_only_stale_matching_installs_of_this_checkout(self):
         current = write_install(self.tools / "out/install" / PROFILE, NEW)
         other_flavor = write_install(self.tools / "out/install" / "linux-clang-release", OLD, build_flavor="Release")

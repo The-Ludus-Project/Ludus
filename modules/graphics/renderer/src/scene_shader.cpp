@@ -1,8 +1,10 @@
+#include "internal/bounded_field.h"
 #include "internal/reference_coating.h"
 #include "internal/reference_dielectric.h"
 #include "internal/render_graph_ray_scene.h"
 #include "internal/scene_material_validation.h"
 #include "internal/scene_memory.h"
+#include "internal/virtual_detector.h"
 
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -154,13 +156,68 @@ bool IsMaterialValid(const SceneShaderMaterial& material) noexcept
            math::IsFinite(material.UvTransform) && IsTextureValid(material.ColorTexture, false) &&
            IsTextureValid(material.SurfaceTexture, true) && IsTextureValid(material.EmissionTexture, false);
 }
-/// Constant, opaque and non-emissive: everything an analytic surface can evaluate without a triangle.
-bool IsAnalyticMaterialSupported(const SceneShaderMaterial& material) noexcept
+/// Constant, opaque and non-emissive: everything a surface can evaluate without a triangle or a light proposal.
+bool IsProceduralMaterialSupported(const SceneShaderMaterial& material) noexcept
 {
     const bool hasEmission = material.Emission.X > 0 || material.Emission.Y > 0 || material.Emission.Z > 0;
     return material.IsAlphaMasked == false && material.ColorTexture.Bytes == nullptr &&
            material.SurfaceTexture.Bytes == nullptr && material.EmissionTexture.Bytes == nullptr &&
            (hasEmission == false || material.IsEmissionDisplayOnly == true);
+}
+enum class ProceduralMaterialIssue : uint8
+{
+    None,
+    Missing,
+    Unsupported,
+};
+/// The one constant material of an analytic surface or a field.
+struct ProceduralMaterial final
+{
+    SceneShaderMaterial Material;
+    uint32 Kind = LUDUS_SCENE_MATERIAL_KIND_DEFAULT;
+};
+/// Resolve a table entry to the material a surface without triangles draws: the neutral default without an assignment,
+/// and the error material beside every issue.
+ProceduralMaterialIssue ResolveProceduralMaterial(const Array<SceneShaderMaterial>& materials,
+                                                  bool hasMaterials,
+                                                  uint32 materialIndex,
+                                                  ProceduralMaterial& outResolved,
+                                                  SceneShaderDiagnostics& inoutDiagnostics) noexcept
+{
+    outResolved = {};
+    if (hasMaterials == false || materialIndex == DEFAULT_SCENE_MATERIAL)
+    {
+        inoutDiagnostics.DefaultBindings += 1;
+        return ProceduralMaterialIssue::None;
+    }
+    const bool isMissing = materialIndex >= materials.GetSize() || materials[materialIndex].HasError == true;
+    if (isMissing == true || IsProceduralMaterialSupported(materials[materialIndex]) == false)
+    {
+        inoutDiagnostics.ErrorBindings += 1;
+        outResolved.Material.BaseColor = {1, 0, 1};
+        outResolved.Kind = LUDUS_SCENE_MATERIAL_KIND_ERROR;
+        return isMissing == true ? ProceduralMaterialIssue::Missing : ProceduralMaterialIssue::Unsupported;
+    }
+    outResolved.Material = materials[materialIndex];
+    outResolved.Kind = LUDUS_SCENE_MATERIAL_KIND_ASSIGNED;
+    return ProceduralMaterialIssue::None;
+}
+/// Append a material entry without triangles for the source, so GetMaterial reads it by index.
+void AppendProceduralSurface(const SceneShaderMaterial& material,
+                             uint64 sourceId,
+                             usize& inoutSurfaceIndex,
+                             ReferenceJob& inoutJob) noexcept
+{
+    ReferenceSurfaceData& surface = inoutJob.FlatSurfaces[inoutSurfaceIndex];
+    surface.Bsdf = {material.BaseColor,
+                    material.Metallic,
+                    material.Roughness,
+                    content::scene_format::GetSurfaceReflectionScattering(material.Scattering)};
+    surface.Program = material.Program;
+    ReferenceInstance& instance = inoutJob.Scene.Instances[inoutSurfaceIndex++];
+    instance.Surface = &surface;
+    instance.SourceId = sourceId;
+    instance.FirstTriangle = inoutJob.Scene.Triangles.GetSize();
 }
 constexpr usize NODE_LANES = LUDUS_VOXEL_LANES;
 
@@ -176,16 +233,20 @@ float32 PackIndex(uint32 value) noexcept
 
 // Store the inverse rows in cell units. The ray parameter stays in world metres under nonuniform scale.
 // Surface indices address ordinary materials, but no voxel enters the mesh light proposal table.
-Status AppendVoxelGrids(const RenderGraphSceneDescription& input,
-                        usize wordCount,
-                        usize& inoutSurfaceIndex,
-                        ReferenceJob& inoutJob) noexcept
+// The detector's words follow the grids; its source is resolved from the caller's lights, whichever scene data the
+// pass selects.
+Status AppendVoxelDirectory(const RenderGraphSceneDescription& input,
+                            const VirtualDetectorSource& detectorSource,
+                            usize wordCount,
+                            usize& inoutSurfaceIndex,
+                            ReferenceJob& inoutJob) noexcept
 {
     const BorrowedView<const VoxelInstance> grids = input.Inputs.Voxels;
-    if (grids.IsEmpty() == true)
+    if (wordCount == 0)
     {
         return Status::Ready;
     }
+    const VirtualDetector* detectorOrNull = input.Inputs.DetectorOrNull;
     Array<math::Vector4>& words = inoutJob.VoxelWords;
     if (words.TryResize(wordCount) == false)
     {
@@ -255,6 +316,15 @@ Status AppendVoxelGrids(const RenderGraphSceneDescription& input,
             instance.FirstTriangle = inoutJob.Scene.Triangles.GetSize();
         }
     }
+    if (detectorOrNull != nullptr)
+    {
+        static_assert(LUDUS_DETECTOR_DIRECTORY_COMPONENT == 2U);
+        words[0].Z = PackIndex(static_cast<uint32>(offset));
+        for (const math::Vector4& word : PackVirtualDetector(*detectorOrNull, detectorSource))
+        {
+            words[offset++] = word;
+        }
+    }
     return Status::Ready;
 }
 
@@ -286,55 +356,112 @@ Status AppendAnalyticSurfaces(const RenderGraphSceneDescription& input,
             report(AnalyticSurfaceError::Shape, analytic);
             return Status::InvalidDescription;
         }
-        SceneShaderMaterial material;
-        admitted.MaterialKind = LUDUS_SCENE_MATERIAL_KIND_DEFAULT;
-        if (hasMaterials == true && analytic.MaterialIndex != DEFAULT_SCENE_MATERIAL)
+        ProceduralMaterial material;
+        const ProceduralMaterialIssue issue =
+            ResolveProceduralMaterial(materials, hasMaterials, analytic.MaterialIndex, material, inoutDiagnostics);
+        if (issue != ProceduralMaterialIssue::None)
         {
-            AnalyticSurfaceError error = AnalyticSurfaceError::None;
-            if (analytic.MaterialIndex >= materials.GetSize() || materials[analytic.MaterialIndex].HasError == true)
+            const bool isMissing = issue == ProceduralMaterialIssue::Missing;
+            report(isMissing == true ? AnalyticSurfaceError::MissingMaterial
+                                     : AnalyticSurfaceError::UnsupportedMaterial,
+                   analytic);
+            if (input.AreErrorsAllowed == false)
             {
-                error = AnalyticSurfaceError::MissingMaterial;
-            }
-            else if (IsAnalyticMaterialSupported(materials[analytic.MaterialIndex]) == false)
-            {
-                error = AnalyticSurfaceError::UnsupportedMaterial;
-            }
-            if (error == AnalyticSurfaceError::None)
-            {
-                material = materials[analytic.MaterialIndex];
-                admitted.MaterialKind = LUDUS_SCENE_MATERIAL_KIND_ASSIGNED;
-            }
-            else
-            {
-                report(error, analytic);
-                inoutDiagnostics.ErrorBindings += 1;
-                if (input.AreErrorsAllowed == false)
-                {
-                    return error == AnalyticSurfaceError::MissingMaterial ? Status::InvalidDescription
-                                                                          : Status::Unsupported;
-                }
-                material.BaseColor = {1, 0, 1};
-                admitted.MaterialKind = LUDUS_SCENE_MATERIAL_KIND_ERROR;
+                return isMissing == true ? Status::InvalidDescription : Status::Unsupported;
             }
         }
-        inoutDiagnostics.DefaultBindings += admitted.MaterialKind == LUDUS_SCENE_MATERIAL_KIND_DEFAULT ? 1U : 0U;
+        admitted.MaterialKind = material.Kind;
         admitted.Instance = static_cast<uint32>(input.Items.GetSize() + i);
         admitted.SurfaceIndex = static_cast<uint32>(inoutSurfaceIndex);
-        ReferenceSurfaceData& surface = inoutJob.FlatSurfaces[inoutSurfaceIndex];
-        surface.Bsdf = {material.BaseColor,
-                        material.Metallic,
-                        material.Roughness,
-                        content::scene_format::GetSurfaceReflectionScattering(material.Scattering)};
-        surface.Program = material.Program;
-        ReferenceInstance& instance = inoutJob.Scene.Instances[inoutSurfaceIndex];
-        instance.Surface = &surface;
-        instance.SourceId = analytic.SourceId;
-        instance.FirstTriangle = inoutJob.Scene.Triangles.GetSize();
+        AppendProceduralSurface(material.Material, analytic.SourceId, inoutSurfaceIndex, inoutJob);
         if (inoutJob.AnalyticSurfaces.TryAdd(admitted) == false)
         {
             return Status::OutOfMemory;
         }
-        ++inoutSurfaceIndex;
+    }
+    return Status::Ready;
+}
+usize CountFieldWords(usize fieldCount) noexcept
+{
+    return fieldCount == 0 ? 0 : 1 + fieldCount * LUDUS_FIELD_WORDS;
+}
+/// Append the scene's bounded fields: a directory, one descriptor per field, and one material entry per field after the
+/// voxel palettes.
+Status AppendBoundedFields(const RenderGraphSceneDescription& input,
+                           const Array<SceneShaderMaterial>& materials,
+                           bool hasMaterials,
+                           usize& inoutSurfaceIndex,
+                           ReferenceJob& inoutJob,
+                           SceneShaderDiagnostics& inoutDiagnostics) noexcept
+{
+    const BorrowedView<const BoundedField> fields = input.Inputs.Fields;
+    if (fields.IsEmpty() == true)
+    {
+        return Status::Ready;
+    }
+    const auto report = [&inoutDiagnostics](BoundedFieldError error, const BoundedField& field) noexcept {
+        if (inoutDiagnostics.FieldError == BoundedFieldError::None)
+        {
+            inoutDiagnostics.FieldError = error;
+            inoutDiagnostics.ErrorSourceId = field.SourceId;
+            inoutDiagnostics.ErrorMaterial = field.MaterialIndex;
+        }
+    };
+    Array<math::Vector4>& words = inoutJob.FieldWords;
+    if (words.TryResize(CountFieldWords(fields.GetSize())) == false)
+    {
+        return Status::OutOfMemory;
+    }
+    words[0] = {PackIndex(static_cast<uint32>(fields.GetSize())),
+                PackIndex(static_cast<uint32>(input.Items.GetSize() + input.Inputs.AnalyticSurfaces.GetSize() +
+                                              input.Inputs.Voxels.GetSize())),
+                0,
+                0};
+    for (usize i = 0; i < fields.GetSize(); ++i)
+    {
+        const BoundedField& field = fields[i];
+        internal::BoundedFieldMarch march;
+        if (internal::TryPrepareBoundedField(field, march) == false)
+        {
+            report(BoundedFieldError::Shape, field);
+            return Status::InvalidDescription;
+        }
+        ProceduralMaterial material;
+        const ProceduralMaterialIssue issue =
+            ResolveProceduralMaterial(materials, hasMaterials, field.MaterialIndex, material, inoutDiagnostics);
+        if (issue != ProceduralMaterialIssue::None)
+        {
+            const bool isMissing = issue == ProceduralMaterialIssue::Missing;
+            report(isMissing == true ? BoundedFieldError::MissingMaterial : BoundedFieldError::UnsupportedMaterial,
+                   field);
+            if (input.AreErrorsAllowed == false)
+            {
+                return isMissing == true ? Status::InvalidDescription : Status::Unsupported;
+            }
+        }
+        const math::Matrix3& rows = march.WorldToFieldRows;
+        const math::Matrix3 columns{
+            {field.FieldToWorld.Columns[0], field.FieldToWorld.Columns[1], field.FieldToWorld.Columns[2]}};
+        const math::Vector3 origin = field.FieldToWorld.Translation;
+        math::Vector4* const outWords = words.GetData() + 1 + i * LUDUS_FIELD_WORDS;
+        outWords[0] = {rows.Columns[0].X, rows.Columns[0].Y, rows.Columns[0].Z, field.HalfExtent.X};
+        outWords[1] = {rows.Columns[1].X, rows.Columns[1].Y, rows.Columns[1].Z, field.HalfExtent.Y};
+        outWords[2] = {rows.Columns[2].X, rows.Columns[2].Y, rows.Columns[2].Z, field.HalfExtent.Z};
+        math::Vector4* const outToWorld = outWords + LUDUS_FIELD_TO_WORLD_WORD;
+        outToWorld[0] = {columns.Columns[0].X, columns.Columns[1].X, columns.Columns[2].X, origin.X};
+        outToWorld[1] = {columns.Columns[0].Y, columns.Columns[1].Y, columns.Columns[2].Y, origin.Y};
+        outToWorld[2] = {columns.Columns[0].Z, columns.Columns[1].Z, columns.Columns[2].Z, origin.Z};
+        outWords[LUDUS_FIELD_MARCH_WORD] = {field.Radius,
+                                            march.Tolerance,
+                                            march.UnitLengthWorld,
+                                            PackIndex(field.MaximumSteps)};
+        outWords[LUDUS_FIELD_SOURCE_WORD] = {
+            PackIndex(static_cast<uint32>(field.SourceId)),
+            PackIndex(static_cast<uint32>(field.SourceId >> LUDUS_GRAPH_SOURCE_HIGH_SHIFT)),
+            PackIndex(static_cast<uint32>(inoutSurfaceIndex)),
+            PackIndex(field.MaterialIndex)};
+        outWords[LUDUS_FIELD_MATERIAL_KIND_WORD] = {PackIndex(material.Kind), 0, 0, 0};
+        AppendProceduralSurface(material.Material, field.SourceId, inoutSurfaceIndex, inoutJob);
     }
     return Status::Ready;
 }
@@ -382,8 +509,8 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     constexpr usize MAX_SLOTS = content::render_graph_format::MAX_ITEMS;
     if (outJob.Get() != nullptr || input.Meshes.IsValid() == false || input.Items.IsValid() == false ||
         input.Inputs.Materials.IsValid() == false || input.Inputs.Lights.IsValid() == false ||
-        input.Inputs.Luminaires.IsValid() == false || input.Inputs.AnalyticSurfaces.IsValid() == false ||
-        input.Inputs.EnvironmentPixels.IsValid() == false ||
+        source.Inputs.Lights.IsValid() == false || input.Inputs.Luminaires.IsValid() == false ||
+        input.Inputs.AnalyticSurfaces.IsValid() == false || input.Inputs.EnvironmentPixels.IsValid() == false ||
         uint64(input.Inputs.EnvironmentWidth) * input.Inputs.EnvironmentHeight !=
             input.Inputs.EnvironmentPixels.GetSize() ||
         ((input.Inputs.EnvironmentWidth == 0) != (input.Inputs.EnvironmentHeight == 0)) ||
@@ -397,13 +524,31 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     {
         return Status::InvalidDescription;
     }
+    if (input.Inputs.DetectorOrNull != nullptr)
+    {
+        diagnostics.DetectorError = ValidateVirtualDetector(*input.Inputs.DetectorOrNull);
+        if (diagnostics.DetectorError != VirtualDetectorError::None)
+        {
+            diagnostics.ErrorSourceId = input.Inputs.DetectorOrNull->SourceId;
+            return Status::InvalidDescription;
+        }
+    }
     if (input.Inputs.AnalyticSurfaces.GetSize() > MAX_ANALYTIC_SURFACES)
     {
         diagnostics.AnalyticError = AnalyticSurfaceError::Capacity;
         return Status::CapacityExceeded;
     }
+    if (input.Inputs.Fields.IsValid() == false)
+    {
+        return Status::InvalidDescription;
+    }
+    if (input.Inputs.Fields.GetSize() > MAX_BOUNDED_FIELDS)
+    {
+        diagnostics.FieldError = BoundedFieldError::Capacity;
+        return Status::CapacityExceeded;
+    }
     usize triangleCapacity = 0;
-    usize surfaceCapacity = input.Inputs.AnalyticSurfaces.GetSize();
+    usize surfaceCapacity = input.Inputs.AnalyticSurfaces.GetSize() + input.Inputs.Fields.GetSize();
     if (input.Inputs.Voxels.IsValid() == false)
     {
         return Status::InvalidDescription;
@@ -412,8 +557,11 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     {
         return Status::CapacityExceeded;
     }
-    usize voxelWords =
-        input.Inputs.Voxels.IsEmpty() == true ? 0 : 1 + input.Inputs.Voxels.GetSize() * LUDUS_VOXEL_GRID_WORDS;
+    // The detector's words follow the grids of the voxel directory, whose first word is needed to find them.
+    const usize detectorWords = input.Inputs.DetectorOrNull != nullptr ? usize{LUDUS_DETECTOR_SCENE_WORDS} : 0;
+    usize voxelWords = input.Inputs.Voxels.IsEmpty() == true && detectorWords == 0
+                           ? 0
+                           : 1 + input.Inputs.Voxels.GetSize() * LUDUS_VOXEL_GRID_WORDS + detectorWords;
     for (const VoxelInstance& grid : input.Inputs.Voxels)
     {
         if (grid.AssetOrNull == nullptr)
@@ -521,6 +669,7 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     }
     uint64 peak = sizeof(ReferenceJob) + sizeof(EnvironmentData);
     if (TryAddSceneAllocation(voxelWords, sizeof(math::Vector4), peak) == false ||
+        TryAddSceneAllocation(CountFieldWords(input.Inputs.Fields.GetSize()), sizeof(math::Vector4), peak) == false ||
         TryAddSceneAllocation(textureWords, sizeof(math::Vector4), peak) == false ||
         TryAddSceneAllocation(frozenTextures.GetCapacity(), sizeof(FrozenTexture), peak) == false ||
         TryAddSceneAllocation(input.Inputs.Materials.GetSize(), sizeof(SceneShaderMaterial), peak) == false ||
@@ -942,7 +1091,18 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     {
         return status;
     }
-    status = AppendVoxelGrids(input, voxelWords, surfaceIndex, *candidate);
+    status =
+        AppendVoxelDirectory(input, ResolveVirtualDetectorSource(source.Inputs), voxelWords, surfaceIndex, *candidate);
+    if (status != Status::Ready)
+    {
+        return status;
+    }
+    status = AppendBoundedFields(input,
+                                 materials,
+                                 hasMaterials == true || hasLights == true,
+                                 surfaceIndex,
+                                 *candidate,
+                                 diagnostics);
     if (status != Status::Ready)
     {
         return status;

@@ -242,6 +242,7 @@ TEST_CASE("Scene shader API exposes the engine functions templates share", "[edi
     // Its analytic spheres and planes (scene_analytic.slang).
     CHECK(reference.contains(QStringLiteral("struct SceneAnalyticSurface")) == true);
     CHECK(reference.contains(QStringLiteral("GetAnalyticSurfaceCount")) == true);
+    CHECK(reference.contains(QStringLiteral("EvaluateSceneField")) == true);
     CHECK(reference.contains(QStringLiteral("EvaluateInteractionLightAlongRay")) == true);
     // Coherent single-wavelength connections for custom wave shading.
     CHECK(reference.contains(QStringLiteral("struct WaveConnectionField")) == true);

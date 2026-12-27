@@ -1397,13 +1397,18 @@ TEST_CASE("A reference suggestion closes an open value and is refused for change
     CHECK(host.GetState().Text == QByteArray(R"({"asset": "alp)"));
     CHECK(statuses.constLast().startsWith(QStringLiteral("The source changed")) == true);
 
-    // A language with a server keeps its own completion; references stay out of its way.
+    // A language with a server lists references inside a reference literal and keeps its own
+    // completion everywhere else.
     QSignalSpy server(&editor, &CodeEditor::AssistanceRequested);
     QSignalSpy reference(&editor, &CodeEditor::ReferenceCompletionRequested);
     editor.SetLanguage(CodeLanguage::Slang);
     QTest::keyClick(&editor, Qt::Key_Space, ASSISTANCE_MODIFIER);
+    CHECK(server.count() == 0);
+    CHECK(reference.count() == 1);
+    editor.moveCursor(QTextCursor::Start);
+    QTest::keyClick(&editor, Qt::Key_Space, ASSISTANCE_MODIFIER);
     CHECK(server.count() == 1);
-    CHECK(reference.count() == 0);
+    CHECK(reference.count() == 1);
 }
 
 TEST_CASE("Slang protocol failures and crashes preserve text and allow a fresh retry", "[editor][text][assistance]")

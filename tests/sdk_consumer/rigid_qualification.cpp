@@ -1079,7 +1079,7 @@ struct ImpactCase final
     float64 Stagger = 0.0; ///< Extra gap of the right ball, meters: zero is simultaneous.
     bool IsReversed = false;
     uint32 SubstepCount = rigid::DEFAULT_SUBSTEP_COUNT;
-    uint32 IterationCount = 1;
+    uint32 IterationCount = rigid::DEFAULT_SOLVER_ITERATION_COUNT;
 };
 
 bool RunSimultaneousImpact(const ImpactCase& impact) noexcept
@@ -1147,14 +1147,9 @@ bool RunSimultaneousImpact(const ImpactCase& impact) noexcept
         .Require("momentum<=1e-9", math::Abs(momentum) <= 1.0e-9 * mass * SPEED)
         .Require("no_energy_gain", energyAfter <= energyBefore * (1.0 + 1.0e-6))
         .Require("no_closing", closing <= 1.0e-6);
-    if (impact.Stagger == 0.0 && impact.Restitution > 0.0)
+    if (impact.Stagger == 0.0)
     {
         evidence.Require("symmetric<=1%", asymmetry <= 0.01 * SPEED);
-    }
-    else if (impact.Stagger == 0.0)
-    {
-        // A perfectly inelastic simultaneous impact depends on contact order at one solver iteration: #2670.
-        evidence.RequireTracked("symmetric<=1%", asymmetry <= 0.01 * SPEED, "#2670");
     }
     return evidence.Require("healthy", scene.IsHealthy()).Finish();
 }

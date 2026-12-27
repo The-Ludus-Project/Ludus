@@ -9,8 +9,10 @@
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
+#include <ludus/graphics/renderer/bounded_field.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/scene_shader_layout.h>
+#include <ludus/graphics/renderer/virtual_detector.hpp>
 #include <ludus/graphics/rhi/raster.h>
 
 namespace ludus::graphics::renderer
@@ -150,10 +152,11 @@ struct SceneShaderInputs final
     SceneGiProbeVolume ProbeVolume{};
     /// RenderGraphItem source identities that sample ProbeVolume; at most format::MAX_ITEMS. Copied on update.
     foundation::BorrowedView<const foundation::uint64> ProbeReceiverIds;
-    /// Spheres and unbounded planes, at most MAX_ANALYTIC_SURFACES, traced by packages that declare the "Analytic"
-    /// scene query provider (RenderGraphPrograms::HasAnalyticQueries). A graph that traces rays without it rejects the
-    /// scene with RenderGraphSceneRejection::AnalyticSurfaceProvider; a graph without ray passes omits them and reports
-    /// WorldFeature::AnalyticSurfaces. They enter neither the triangle BVH nor the scene bounds. Copied on update.
+    /// Spheres, unbounded planes and half-planes, at most MAX_ANALYTIC_SURFACES, traced by packages that declare the
+    /// "Analytic" scene query provider (RenderGraphPrograms::HasAnalyticQueries). A graph that traces rays without it
+    /// rejects the scene with RenderGraphSceneRejection::AnalyticSurfaceProvider; a graph without ray passes omits them
+    /// and reports WorldFeature::AnalyticSurfaces. They enter neither the triangle BVH nor the scene bounds. Copied on
+    /// update.
     // Keep partial aggregate callers warning-clean when this optional field is omitted.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const AnalyticSurface> AnalyticSurfaces{};
@@ -162,11 +165,22 @@ struct SceneShaderInputs final
     // Like AnalyticSurfaces, keep omitted trailing fields warning-clean in aggregate callers.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const VoxelInstance> Voxels{};
+    /// Bounded distance fields, at most MAX_BOUNDED_FIELDS, marched by packages that declare the "Field" scene query
+    /// provider (RenderGraphPrograms::HasFieldQueries). A graph that traces rays without it rejects the scene with
+    /// RenderGraphSceneRejection::FieldProvider; a graph without ray passes omits them and reports
+    /// WorldFeature::DistanceFields. They enter neither the triangle BVH nor the scene bounds. Copied on update.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    foundation::BorrowedView<const BoundedField> Fields{};
     /// Members still streaming, at most format::MAX_ITEMS, each with a nonzero SourceId that no item uses. Only
     /// participation reports read them. A caller that promises revisions changes Instances when this list changes.
     /// Copied on update.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const ScenePendingMember> PendingMembers{};
+    /// Optional virtual detector, which scene shaders read with TryGetSceneDetector and measure with
+    /// MeasureSceneDetectorSample. It is passive: no ray meets it and no item draws it. ValidateVirtualDetector must
+    /// accept it, or preparation returns InvalidDescription with SceneShaderDiagnostics::DetectorError. A caller that
+    /// promises revisions changes Instances when the detector changes. Copied on update.
+    const VirtualDetector* DetectorOrNull = nullptr;
 };
 /// Ray preparation byte ceiling that rejected a candidate; independent of allocator failure.
 enum class SceneMemoryBudget : foundation::uint8
@@ -194,6 +208,10 @@ struct SceneShaderDiagnostics final
     /// First problem with an analytic surface; ErrorSourceId names the surface and ErrorMaterial its material. Under
     /// DiagnosticColor a material problem draws the error material and keeps this value.
     AnalyticSurfaceError AnalyticError = AnalyticSurfaceError::None;
+    /// First problem with a bounded field, reported as AnalyticError reports one with an analytic surface.
+    BoundedFieldError FieldError = BoundedFieldError::None;
+    /// Why the scene's virtual detector was refused; ErrorSourceId names it.
+    VirtualDetectorError DetectorError = VirtualDetectorError::None;
 };
 struct RenderGraphSceneDescription;
 } // namespace ludus::graphics::renderer

@@ -2,8 +2,10 @@
 #include "addressed_mailbox.h"
 #include "cancellation.h"
 #include "level.h"
+#include "player_rig.h"
 #include "room_water.h"
 #include "session_flow.h"
+#include <ludus/animation/status.hpp>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -11,6 +13,7 @@
 #include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/random_checkpoint.hpp>
 #include <ludus/foundation/time/timers.hpp>
+#include <ludus/gameplay/camera/director.hpp>
 #include <ludus/gameplay/camera/evaluation.hpp>
 #include <ludus/gameplay/world/component_pool.hpp>
 #include <ludus/gameplay/world/entity_registry.h>
@@ -117,6 +120,15 @@ inline constexpr float32 ROOM_FLOOR_COLOR[DRAW_COLOR_CHANNELS] = {0.025F, 0.04F,
 /// Render records: the floor, every entity, every collision box and every placement of a full room.
 inline constexpr usize MAX_RENDER_DRAWS =
     ROOM_FLOOR_DRAWS + MAX_WORLD_ENTITIES + MAX_WORLD_COLLISION + MAX_ROOM_PLACEMENTS;
+/// Response time of the player follow spring in presentation seconds.
+inline constexpr float32 FOLLOW_SMOOTH_TIME_SECONDS = 0.1F;
+
+/// A fixed camera and root player translation sampled together for one presentation.
+struct RoomShotSample final
+{
+    gameplay::camera::CameraRigDefinition Camera{};
+    Vec2 PlayerPositionWorld{};
+};
 struct RenderFrame final
 {
     Draw Draws[MAX_RENDER_DRAWS] = {};
@@ -162,6 +174,7 @@ enum class Phase : uint8
     BeginTick,
     Intent,
     Motion,
+    PlayerPose,
     Gameplay,
     Commit,
     Idle,
@@ -179,6 +192,8 @@ struct TickTrace final
     usize Completions = 0;
     /// Water work of the tick's Motion phase; a tick that faulted there reports its partial progress.
     WaterTickProgress Water{};
+    /// NotEvaluated when Motion failed or there was no active player.
+    animation::AnimationStatus PoseResult = animation::AnimationStatus::NotEvaluated;
 };
 /// Fixed default session seed; a session records the seed it actually used.
 inline constexpr uint64 DEFAULT_WORLD_SEED = 0x4c75647573000001ULL;
@@ -408,10 +423,20 @@ public:
     /// @param outOutcomes Receives GetRetiringCommandCount outcomes; must hold at least that many.
     /// @return CapacityExceeded, changing nothing, when outOutcomes is too small.
     [[nodiscard]] Status RetireCommands(foundation::BorrowedView<CommandOutcome> outOutcomes) noexcept;
+    /// Stateless preview at an explicit interpolation fraction. Does not advance a live shot.
     [[nodiscard]] bool Extract(float32 alpha,
-                               RenderFrame& frame,
-                               bool followPlayer = false,
+                               RenderFrame& outFrame,
+                               bool shouldFollowPlayer = false,
                                uint64 presentationSequence = 0) const noexcept;
+    /// Publish one presentation after Advance. The caller owns one director per output across room loads.
+    /// An optional sampled shot replaces the level camera and player draw and excludes follow.
+    /// Failure retains the last accepted frame and camera publication.
+    [[nodiscard]] bool ExtractPresentation(const TickDriver& driver,
+                                           uint64 presentationSequence,
+                                           bool shouldFollowPlayer,
+                                           gameplay::camera::CameraDirector& inoutDirector,
+                                           RenderFrame& outFrame,
+                                           const RoomShotSample* shotOrNull = nullptr) const noexcept;
     [[nodiscard]] EntityId FindAuthored(std::string_view id) const noexcept;
     /// Borrow authored identities and collision boxes until this World is replaced.
     [[nodiscard]] LUDUS_INLINE const Level& GetLevel() const noexcept
@@ -505,6 +530,11 @@ public:
     {
         return mDroppedPresentation;
     }
+    /// Last committed weapon tip and playback cursor. Tick zero means no player pose has been evaluated.
+    [[nodiscard]] LUDUS_INLINE const PlayerPose& GetPlayerPose() const noexcept
+    {
+        return mPlayerPose;
+    }
     /// The room's water: advanced once per tick in Motion, after bodies move and before Gameplay.
     [[nodiscard]] LUDUS_INLINE const RoomWater& GetWater() const noexcept
     {
@@ -517,6 +547,10 @@ public:
     }
 
 private:
+    [[nodiscard]] bool extractDraws(float32 alpha,
+                                    RenderFrame& inoutFrame,
+                                    gameplay::camera::CameraTargetSample* outPlayerOrNull,
+                                    const Vec2* playerPositionWorldOrNull = nullptr) const noexcept;
     friend class Session;
     friend struct internal::WorldTestAccess;
     enum class CommandKind : uint8
@@ -543,7 +577,7 @@ private:
     void MoveAndCollide() noexcept;
     /// Motion's water step: wake forcing from each moving body's tick displacement, then one fixed-tick advance.
     [[nodiscard]] Status advanceWater(WaterTickProgress& outProgress) noexcept;
-    [[nodiscard]] Status Gameplay(TickInput input, Name& nextLevel) noexcept;
+    [[nodiscard]] Status applyGameplay(TickInput input, const PlayerPose& pose, Name& inoutNextLevel) noexcept;
     void Stage(EventKind kind, Vec2 anchor) noexcept;
     [[nodiscard]] Status Damage(EntityId entity) noexcept;
     /// Deliver the captured damage batch in key order and stage one outcome per command.
@@ -591,6 +625,8 @@ private:
     uint64 mTick = 0;
     uint64 mStaleCompletions = 0;
     uint64 mDroppedPresentation = 0;
+    PlayerRig mPlayerRig;
+    PlayerPose mPlayerPose;
     RoomWater mWater;
     WaterSample mPlayerWater;
     Phase mPhase = Phase::Construction;
