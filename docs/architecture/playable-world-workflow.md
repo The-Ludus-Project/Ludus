@@ -1360,10 +1360,27 @@ step and updates the mount from each presented camera pose.
 On macOS with Behavior and Editor tests enabled, run
 `ctest -R ludus_first_person_flashlight --output-on-failure` in the build
 directory. The fixture prepares two Worlds and runs a relocated Raster player
-twice. To repeat with the installed player, run
-`python3 apps/first_person_player/tests/flashlight_fixture.py <editor> <player> <build>/apps/first_person_player/world_behavior/light`
-from the repository root. The script checks the centre pixel before and after
-collection, after a camera turn and after returning through a doorway.
+twice. It checks the centre pixel before and after collection, after a camera
+turn and after returning through a doorway. At the same return pose, the
+fixture changes the offset, mount, intensity, range and each cone angle in
+separate comparisons. The wall must change brightness as the beam moves or
+its falloff changes.
+
+For a clean export, use a [macOS Release SDK](#hand-the-app-to-someone)
+with the Behavior provider, built with `-DLUDUS_COMPILED_LOG_LEVEL=2` so the
+test can read the rendered samples. From the repository root, run
+
+```sh
+python3 apps/first_person_player/tests/flashlight_fixture.py \
+  /absolute/path/to/ludus_editor --release-sdk /absolute/path/to/release-sdk
+```
+
+World Release packages one Starting World at a time. This check exports the
+hall and gallery separately through the Editor Release adapter, moves both
+extracted apps and removes the source project. It launches each app at its
+saved spawn. For the round trip it runs the extracted hall player with a
+test route that points to copies of both shipped snapshots. The route stays
+outside the signed apps.
 
 ### Open a locked door with a project script
 

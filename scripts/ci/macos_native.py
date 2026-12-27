@@ -376,6 +376,20 @@ LUDUS_SETUP_TEST_SDK="$PWD/out/install/macos-clang-development" LUDUS_RELEASE_TE
 out/host-tools/venv/bin/python -O tests/sdk_consumer/cooked_gltf/verify.py standalone --sdk "$PWD/out/install/macos-clang-release" --tools "$PWD"
 LUDUS_SETUP_TEST_SDK="$PWD/out/install/macos-clang-development" LUDUS_RELEASE_TEST_SDK="$PWD/out/install/macos-clang-release" out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.macos-gltf-delivery]'
 """),
+    # Keep Info-level fixture output and the optional player/provider out of the default Release SDK.
+    Check('flashlight-release', 'Replay the flashlight from two clean macOS World exports', needs=('build',),
+          env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=30,
+          run=r"""./init.sh --cli --preset macos-clang-release --preset-only --locked --no-system-install
+export PATH="$PWD/out/host-tools/bin:$PWD/out/host-tools/venv/bin:$PATH"
+build="$PWD/out/build/flashlight-release"
+sdk="$PWD/out/install/flashlight-release"
+cmake --preset macos-clang-release -B "$build" -DCMAKE_INSTALL_PREFIX="$sdk" \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" -DLUDUS_BUILD_SHADER_WORKER=ON \
+  -DLUDUS_BUILD_BEHAVIOR=ON -DLUDUS_COMPILED_LOG_LEVEL=2 -DLUDUS_WARNINGS_AS_ERRORS=ON
+cmake --build "$build" --target install
+python3 apps/first_person_player/tests/flashlight_fixture.py \
+  "$PWD/out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor" --release-sdk "$sdk"
+"""),
     Check('lighting-room', 'Qualify Lighting Room in hosted Play and relocated Release', needs=('sdk-install',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=10,
           run=r"""export PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH"
 sdk="$PWD/out/install/macos-clang-release"
