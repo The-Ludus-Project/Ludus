@@ -8,9 +8,9 @@
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/strings/status.hpp>
+#include <ludus/foundation/time/time.hpp>
 
 #include <array>
-#include <chrono>
 #include <string>
 
 namespace ludus::runtime::game_host
@@ -66,7 +66,7 @@ HostSession::HostSession(uint64 projectId, uint64 gameId, int32 controlFd, uint6
     : ProjectId_(projectId), GameId_(gameId), mProjectEpoch(projectEpoch),
       mReplies({ .Descriptor = controlFd, .ProjectEpoch = projectEpoch })
 {
-    mSessionId = static_cast<uint64>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
+    mSessionId = ludus::foundation::time::NowTicks() ^
                  (control_channel::GetCurrentProcessIdentifier() << SESSION_PROCESS_SHIFT_BITS);
     if (mSessionId == 0)
     {

@@ -5910,6 +5910,11 @@ void WorldWorkspace::RenderInspector()
                 title += QStringLiteral(" (%1)").arg(unit);
             }
             Fields_.insert(FieldKey(cid, pid), field);
+            if (type == QStringLiteral("number") || type == QStringLiteral("integer") ||
+                type == QStringLiteral("boolean"))
+            {
+                addRenderVariableMenu(*field, cid, pid);
+            }
             QLineEdit* textFieldOrNull = qobject_cast<QLineEdit*>(field);
             VectorGroup* groupOrNull = nullptr;
             for (VectorGroup& candidate : vectorGroups)
@@ -7371,6 +7376,9 @@ void WorldWorkspace::PreviewDraft()
     {
         return;
     }
+    // Variables follow the World that the next render draws.
+    mDrawnDraft = Pending_ == true ? draft.Draft() : QJsonObject();
+    Q_EMIT DrawnDraftChanged();
     if (draft.SceneLevel().isEmpty())
     {
         Render_->PreviewDraft(draft);
@@ -7974,6 +7982,7 @@ void WorldWorkspace::UseProjectGraph(RendererWorkspace& inoutWorkspace)
     };
     connect(this, &WorldWorkspace::RenderTargetChanged, workspace, enterScripts);
     enterScripts(Path_);
+    connectRenderVariables(inoutWorkspace);
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     ViewportGraphBinding* binding = inoutWorkspace.GetViewportBindingOrNull();
     LUDUS_REQUIRE(binding != nullptr);

@@ -83,6 +83,7 @@ ludus_graphics_text_tests
 ludus_human_hair_tests
 ludus_input_alloc_tests
 ludus_input_tests
+ludus_link_session_tests
 ludus_localization_cooker
 ludus_localization_release
 ludus_localization_tests
@@ -172,4 +173,5 @@ ludus_world_harvest_tests
 ludus_world_identity_tests
 ludus_world_render_items_tests
 ludus_world_scatter_tests
+ludus_world_session_flow_tests
 luslc_tests

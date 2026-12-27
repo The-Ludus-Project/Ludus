@@ -23,7 +23,8 @@ target_sources(ludus_foundation_filesystem PUBLIC FILE_SET public_headers TYPE H
     include/ludus/foundation/filesystem/async.hpp
     include/ludus/foundation/filesystem/persistence.hpp
     include/ludus/foundation/filesystem/watch.hpp)
-target_link_libraries(ludus_foundation_filesystem PUBLIC Ludus::FoundationBase PRIVATE Ludus::FoundationContainers)
+target_link_libraries(ludus_foundation_filesystem PUBLIC Ludus::FoundationBase
+    PRIVATE Ludus::FoundationContainers Ludus::FoundationTime)
 if(EMSCRIPTEN)
     target_sources(ludus_foundation_filesystem PRIVATE src/async_unsupported.cpp)
 elseif(WIN32)
@@ -168,7 +169,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     if(WIN32)
         ludus_configure_win32_target(ludus_filesystem_async_fault_backend)
     endif()
-    target_link_libraries(ludus_filesystem_async_fault_backend PUBLIC Ludus::FoundationFilesystem)
+    target_link_libraries(ludus_filesystem_async_fault_backend PUBLIC Ludus::FoundationFilesystem
+        PRIVATE Ludus::FoundationTime)
     ludus_apply_project_defaults(ludus_filesystem_async_fault_backend)
     add_executable(ludus_filesystem_async_fault_tests tests/async_fault_tests.cpp)
     target_include_directories(ludus_filesystem_async_fault_tests PRIVATE src)

@@ -451,7 +451,7 @@ public:
             return true;
         }
         const float32 value = request.Operation == DRAW    ? Decode(request.Inputs, 1) + 1.0F
-                              : request.Operation == METER ? Decode(request.Inputs) * 2.0F
+                              : request.Operation == METER ? Decode(request.Inputs) * 2.0F + Extra
                                                            : 1.0F;
         ValueWriter writer(outOutputs);
         outStatus = writer.Transfer(value) == true ? Succeed() : Fail(Outcome::Failed, "Invalid output.");
@@ -462,6 +462,8 @@ public:
 
     StaticArray<uint32, 3> Calls{};
     uint64 Failing = 0;
+    /// Added to the meter, so two samples can differ.
+    float32 Extra = 0;
 };
 
 void RunRender(Session& inoutSession)
@@ -551,6 +553,97 @@ TEST_CASE("Watched changes run their consumers and produced channels are protect
     REQUIRE(session.Advance() == SessionStatus::Idle);
     // One coalesced Double and one Accumulate.
     REQUIRE(session.GetEvaluationCount() == before + 2);
+}
+
+TEST_CASE("A host input runs its consumers and each value names its origin")
+{
+    const Tables tables;
+    CountingSink sink;
+    StaticExecutor executor(REGISTRY, sink);
+    Session session;
+    StaticArray<uint8, VALUE_BYTES> bytes{};
+    const auto set = [&](uint32 slot, float32 value) {
+        ValueWriter writer({bytes.GetData(), VALUE_BYTES});
+        REQUIRE(writer.Transfer(value) == true);
+        return session.SetValue(slot, {bytes.GetData(), VALUE_BYTES});
+    };
+    REQUIRE(set(EXPOSURE, 3.0F) == false);
+    REQUIRE(session.Activate(tables.GetPlan(), executor) == SessionStatus::Idle);
+    REQUIRE(session.GetSlotRecord(EXPOSURE).Version == 0);
+    // Set before the first evaluation, so the default is never evaluated.
+    REQUIRE(set(EXPOSURE, 3.0F) == true);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(session.RequestFrame() == true);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(Decode(session.GetValue(GAIN)) == 6.0F);
+    REQUIRE(session.GetSlotRecord(EXPOSURE).Version == 1);
+    REQUIRE(session.GetSlotRecord(EXPOSURE).Writer == NO_WRITER);
+    REQUIRE(session.GetSlotRecord(GAIN).Version == 1);
+    REQUIRE(session.GetSlotRecord(GAIN).Writer == DOUBLE);
+    REQUIRE(session.GetSlotRecord(GAIN).Why == variables::Reason::FirstUse);
+    REQUIRE(session.GetSlotRecord(TOTAL).Frame == 1);
+
+    // An equal value starts nothing. A changed one runs its consumer once.
+    const uint64 before = session.GetEvaluationCount();
+    REQUIRE(set(EXPOSURE, 3.0F) == true);
+    REQUIRE(session.RequestRender() == true);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(session.GetSlotRecord(EXPOSURE).Version == 1);
+    REQUIRE(session.GetSlotRecord(LEVEL).Render == 1);
+    const uint64 rendered = session.GetEvaluationCount();
+    REQUIRE(rendered == before + 2);
+    REQUIRE(set(EXPOSURE, 4.0F) == true);
+    REQUIRE(session.RequestFrame() == true);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(Decode(session.GetValue(GAIN)) == 8.0F);
+    REQUIRE(session.GetSlotRecord(GAIN).Version == 2);
+    REQUIRE(session.GetSlotRecord(GAIN).Why == variables::Reason::Changed);
+
+    // An update settles derived values and presents nothing.
+    REQUIRE(set(EXPOSURE, 2.0F) == true);
+    REQUIRE(session.RequestUpdate() == true);
+    REQUIRE(session.RequestUpdate() == false);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(Decode(session.GetValue(GAIN)) == 4.0F);
+    REQUIRE(session.GetSlotRecord(TOTAL).Frame == 2);
+    REQUIRE(set(EXPOSURE, 4.0F) == true);
+
+    // Produced slots, foreign sizes and invalid values are refused and keep the last value.
+    REQUIRE(set(GAIN, 1.0F) == false);
+    REQUIRE(set(SLOT_COUNT, 1.0F) == false);
+    REQUIRE(session.SetValue(EXPOSURE, {bytes.GetData(), 1}) == false);
+    constexpr StaticArray<uint8, VALUE_BYTES> INFINITE{0, 0, 0x80, 0x7F};
+    REQUIRE(session.SetValue(EXPOSURE, {INFINITE.GetData(), VALUE_BYTES}) == false);
+    REQUIRE(Decode(session.GetValue(EXPOSURE)) == 4.0F);
+    REQUIRE(session.GetSlotRecord(SLOT_COUNT).Version == 0);
+}
+
+TEST_CASE("One accumulating render completes once per sample")
+{
+    const LiveTables tables;
+    LiveExecutor executor;
+    Session session;
+    REQUIRE(session.Reopen() == false);
+    REQUIRE(session.Activate(tables.GetPlan(), executor) == SessionStatus::Idle);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(session.Reopen() == false);
+    RunRender(session);
+    RunFinish(session, METER_ONLY);
+    REQUIRE(Decode(session.GetValue(MEASURED)) == 22.0F);
+    REQUIRE(session.GetSlotRecord(MEASURED).Version == 1);
+    const uint64 image = session.GetSlotRecord(IMAGE).Version;
+
+    // The same sample cannot complete twice.
+    executor.Extra = 5.0F;
+    RunFinish(session, METER_ONLY);
+    REQUIRE(Decode(session.GetValue(MEASURED)) == 22.0F);
+    REQUIRE(session.GetSlotRecord(MEASURED).Version == 1);
+    // A further sample can, without drawing again.
+    REQUIRE(session.Reopen() == true);
+    RunFinish(session, METER_ONLY);
+    REQUIRE(Decode(session.GetValue(MEASURED)) == 27.0F);
+    REQUIRE(session.GetSlotRecord(MEASURED).Version == 2);
+    REQUIRE(session.GetSlotRecord(IMAGE).Version == image);
 }
 
 TEST_CASE("A World switch keeps only the slots it names")

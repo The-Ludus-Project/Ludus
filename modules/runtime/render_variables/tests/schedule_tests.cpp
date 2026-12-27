@@ -350,6 +350,28 @@ TEST_CASE("RV2 finishes only the completion operations a host selects")
     CHECK(aperture.Values[HISTORY] != before);
 }
 
+TEST_CASE("RV3 finishes one accumulating render again only after it is reopened")
+{
+    Tables tables = MakeAperture();
+    Aperture aperture;
+    Schedule schedule;
+    CHECK(schedule.Reopen(1, 1) == Progress::Inactive);
+    REQUIRE(schedule.Activate(tables.Finish(CHANNELS), aperture) == Progress::Ready);
+    REQUIRE(schedule.Present(1) == Progress::Ready);
+    REQUIRE(schedule.Prepare(1, 1) == Progress::Ready);
+    REQUIRE(schedule.Finish(1, 1) == Progress::Ready);
+    const float64 first = aperture.Values[HISTORY];
+    CHECK(schedule.Finish(1, 1) == Progress::Stale);
+    REQUIRE(schedule.Reopen(1, 1) == Progress::Ready);
+    // Reopening runs nothing by itself.
+    CHECK(aperture.Values[HISTORY] == first);
+    REQUIRE(schedule.Finish(1, 1) == Progress::Ready);
+    CHECK(aperture.Values[HISTORY] != first);
+    CHECK(schedule.Reopen(1, 2) == Progress::Stale);
+    CHECK(schedule.Reopen(2, 1) == Progress::Stale);
+    CHECK(schedule.Reopen(0, 0) == Progress::Stale);
+}
+
 TEST_CASE("RV2 serves two views, reuses retried renders and pauses with time")
 {
     Tables tables = MakeAperture();

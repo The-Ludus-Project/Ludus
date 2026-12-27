@@ -103,6 +103,22 @@ uint32 ReadWord(const QJsonObject& object, const QString& key)
     return static_cast<uint32>(object.value(key).toInteger());
 }
 
+/// Scalar inputs of one evaluation. False for more than a script can receive.
+bool ReadInputs(const QJsonValue& value, StaticArray<float64, scripts::MAX_EVENT_INPUTS>& outInputs, uint32& outCount)
+{
+    outCount = 0;
+    for (const QJsonValueConstRef input : value.toArray())
+    {
+        if (outCount == outInputs.GetSize())
+        {
+            return false;
+        }
+        outInputs[outCount] = input.toDouble();
+        ++outCount;
+    }
+    return true;
+}
+
 void AppendCommands(const scripts::Batch& batch, QJsonArray& inoutCommands)
 {
     for (const scripts::Command& command : batch)
@@ -210,14 +226,18 @@ private:
             .Target = ReadWord(request, QStringLiteral("target")),
             .Graph = 1,
             .Generation = ReadWord(request, QStringLiteral("generation")),
+            .Capture = ReadWord(request, QStringLiteral("capture")),
         };
+        StaticArray<float64, scripts::MAX_EVENT_INPUTS> inputs{};
+        uint32 inputCount = 0;
         Slot* slotOrNull = take(name);
-        if (slotOrNull == nullptr)
+        if (slotOrNull == nullptr || ReadInputs(request.value(QStringLiteral("inputs")), inputs, inputCount) == false)
         {
             return scripts::Status::Capacity;
         }
         scripts::Batch batch;
-        const scripts::Status status = slotOrNull->Machine->Apply(owner, {&program, 1}, {}, batch);
+        const scripts::Status status =
+            slotOrNull->Machine->Apply(owner, {&program, 1}, {}, batch, {inputs.GetData(), inputCount});
         if (status == scripts::Status::Committed)
         {
             slotOrNull->Owner = owner;
@@ -261,6 +281,10 @@ private:
             event.Epoch = ReadWord(row, QStringLiteral("epoch"));
             event.Request = ReadWord(row, QStringLiteral("request"));
             event.Results = {results.GetData(), count};
+            if (ReadInputs(row.value(QStringLiteral("inputs")), event.Inputs, event.InputCount) == false)
+            {
+                return scripts::Status::Capacity;
+            }
             scripts::Batch batch;
             status = inoutSlot.Machine->Dispatch(event, batch);
             if (status == scripts::Status::Committed || status == scripts::Status::Reused ||

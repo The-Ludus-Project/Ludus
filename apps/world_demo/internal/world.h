@@ -2,16 +2,19 @@
 #include "addressed_mailbox.h"
 #include "cancellation.h"
 #include "level.h"
+#include "level_resources.h"
 #include "player_rig.h"
 #include "room_water.h"
 #include "session_flow.h"
 #include <ludus/animation/status.hpp>
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/random_checkpoint.hpp>
+#include <ludus/foundation/memory/owned_object.hpp>
 #include <ludus/foundation/time/timers.hpp>
 #include <ludus/gameplay/camera/director.hpp>
 #include <ludus/gameplay/camera/evaluation.hpp>
@@ -19,6 +22,7 @@
 #include <ludus/gameplay/world/entity_registry.h>
 #include <ludus/gameplay/world/status.h>
 #include <ludus/gameplay/world/tick_driver.h>
+#include <ludus/runtime/resources/manager.h>
 #include <span>
 namespace ludus::world_demo
 {
@@ -683,7 +687,13 @@ class Session final
 {
 public:
     [[nodiscard]] LevelResult RequestLoad(std::string_view source) noexcept;
+    /// Once per frame before flow observations and fixed ticks, including during pause and loading.
+    /// Service pending acquisition and retirement, then advance at most one world construction step.
     [[nodiscard]] Status PollLoad() noexcept;
+    /// Observe exact-version holds and pending work without advancing the manager.
+    [[nodiscard]] resources::Snapshot InspectLevelResources() const noexcept;
+    /// Release level ownership and drain pending work when the application stops.
+    void Shutdown() noexcept;
     /// Replace the active world with the ready candidate at a frame boundary. Retires the old world's commands
     /// first (GetRetiredCommandOutcomes), so every admitted command keeps exactly one outcome.
     /// @return false and preserve the active world when the candidate is unavailable or retired outcomes would
@@ -802,6 +812,9 @@ private:
     [[nodiscard]] static uint64 computeCheckpointContentIdentity(uint32 version) noexcept;
     /// Snapshot the active world's harvested/regrown placements into the session tombstone store, keyed by scope.
     void recordTombstones() noexcept;
+    [[nodiscard]] resources::Status beginLevelAcquisition() noexcept;
+    [[nodiscard]] Status prepareCandidate() noexcept;
+    void discardCandidate(LoadStage stage) noexcept;
     [[nodiscard]] bool preflightActivation() noexcept;
     [[nodiscard]] bool activateCandidate() noexcept;
     /// Raise the boundary's observations from completed state.
@@ -815,6 +828,7 @@ private:
     /// Begin the candidate preflightLoad staged, owned by the reserved scope.
     void startStagedLoad() noexcept;
     void enterFlowState(FlowState state) noexcept;
+    foundation::UniquePtr<LevelResources, foundation::DomainDeleter<LevelResources>> mResourcesOrNull;
     GameWorld mActive;
     GameWorld mCandidate;
     Level mDefinition;

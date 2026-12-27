@@ -1083,10 +1083,12 @@ The optional Qt editor (`apps/editor`) is the exception: its targets precompile
 stable Qt Core and standard library headers by default
 (`apps/editor/cmake/EditorPrecompiledHeaders.cmake`). Editor translation units
 spend most of their time parsing the same Qt headers, and the list holds no
-Ludus header, so engine headers and the build-time budget are unaffected. Each
-editor target builds its own precompiled header, because the targets differ in
-exception policy and definitions. Objective-C++ sources on macOS compile without
-it, and the browser editor leaves it off.
+Ludus header, so engine headers and the build-time budget are unaffected.
+Targets with two or more C++ sources build separate precompiled headers because
+the targets differ in exception policy and definitions. A target with only one
+C++ source skips that work, even when Qt generates an empty meta-object file.
+Objective-C++ sources on macOS compile without it, and the browser editor leaves
+it off.
 
 On an 8-core Linux host (RelWithDebInfo, editor with preview and tests, ccache
 disabled for the timings):

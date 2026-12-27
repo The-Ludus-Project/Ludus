@@ -9311,7 +9311,7 @@ viewport. Hiding overlays or the Scripts view does not stop a script.
 | Disabled node | The attachment stays and names the node | Enable the node, or **Rebind…** |
 | Missing source file | The attachment stays | **Choose Another Source…** |
 | Compile error | The line is marked and the accepted version keeps running | **Go to Problem** |
-| Callback edited elsewhere while you edit it | Save stops before it overwrites the file | **Keep My Version** or **Reload File** in Scripts |
+| Callback edited elsewhere while you edit it | The Editor finds the change at once or when you return to it, and Save stops before it overwrites the file | **Keep My Version** or **Reload File** in Scripts |
 | Value outside the input's range | The authored value draws | Write a value in the range that the message names |
 | Failed shader build | The last good graph keeps drawing with its script values | Repair the shader |
 
@@ -9334,9 +9334,9 @@ stay, labelled Previous, and **Run** starts it again.
 
 **Limits.** The live preview drives ToneMap exposure (0.01–64) and Accumulate
 samples (1–4096). It reads RGBA8 exports as one mean per channel and Buffers as
-up to 32 values, or as one sum per field beyond that. Buffer writes, other
-formats and render-variable operations are listed with a reason but do not run
-in the preview. Ray-path, capture-profile and library captures use the authored
+up to 32 values, or as one sum per field beyond that. Buffer writes and other
+formats are listed with a reason but do not run in the preview. Attachments that
+read or write variables run too; [author them in **Variables**](#author-variables-and-events). Ray-path, capture-profile and library captures use the authored
 values. **Play** and packaged Worlds
 [run the scripts in the player](#run-render-scripts-in-a-player). The browser
 Editor can edit attachments but cannot run them.
@@ -9345,6 +9345,163 @@ Editor can edit attachments but cannot run them.
 endpoint IDs and its trigger as `<attachment>/<cadence>`. Rebinding, renaming a
 producer or moving the source keeps the attachment and endpoint IDs, so other
 views can refer to them.
+
+### Author variables and events
+
+RV3 keeps values between events without a handwritten script. A **variable**
+holds one value, such as an exposure or a sensor sum. An **event** computes a
+variable, supplies a graph input, or compares and logs results. Both are the
+[declarations](#declare-project-render-variables) and
+[scheduled operations](#schedule-operations-from-changes-and-render-events) of
+`ludus.render-scripts.json`. One action is one Undo step, and Save writes them
+with the graph. Everything works with **Properties** hidden. Running events
+needs the same [provider](#author-render-scripts-in-the-rendering-workspace) as
+scripts.
+
+**Follow a World light with the exposure**
+
+1. In World, select the light. Right-click **Intensity** and choose **Create
+   Render Variable…**. Accept the form. The variable follows the field.
+2. In **Rendering → Variables**, choose **New Variable…**. Name it, for example
+   *Gain*, and set its default to 0.5.
+3. On the canvas, right-click the ToneMap node and choose **Variables → Supply
+   exposure from a Variable…**. Keep **New variable** and name it *Exposure*.
+   It starts with the authored exposure, so the image does not change yet.
+4. In **Variables**, choose **New Event…**. Pick **Multiply**, check the light
+   variable and *Gain*, and save to *Exposure*.
+
+The exposure now follows the light. Moving the camera does not run the
+multiplication again.
+
+**Sum a sensor**
+
+1. Give the graph a result that can be read: a persistent Buffer, or an RGBA8
+   export with a fixed size.
+2. Right-click its node and choose **Variables → Save a Result of … to a
+   Variable…**. **Sum** is selected. It runs once after accumulation, or after
+   every render when the graph does not accumulate. The form lists only the
+   triggers that the graph reaches.
+3. Add a **Log** event that reads the new variable to list the last 64 runs, or
+   a **Compare** event to show its difference from a reference as a percentage.
+
+**Ways to reach each operation**
+
+| Task | Pointer | Keyboard |
+| --- | --- | --- |
+| Create from a port | Right-click the node, or drop a variable on it | Menu key on the selected node |
+| Create from a World field | Right-click the field | Menu key in the field |
+| Read a variable | Drag it onto an event | **Connect** in the details, or the row's menu key |
+| Write a variable | Drag the event onto it | **Connect** |
+| Rename, edit, remove | Row menu | F2, Return, Delete |
+
+Drag a variable over the **Canvas** button to show the canvas first. Below 760
+pixels the view shows **Variables**, **Events** or **Details**, one at a time,
+and keeps the selection. The desktop Editor has no controller navigation, so
+this view has none.
+
+**Choose a scope**
+
+The form says how many values exist and when they reset.
+
+| Choice | Saved scope | Reset |
+| --- | --- | --- |
+| Project | `Project` | The project closes |
+| World | `Target` | Another World or scene opens, also on return |
+| Graph | `Graph` | Another graph or configuration draws |
+| Camera view | `View` | The view closes |
+| Frame, Render, Capture | same name | Each new one |
+
+An event can write a variable only if one instance of it receives one value. A
+value per camera view cannot feed a value per World. The refused draft offers
+to match the scopes.
+
+**Operations.** **Sum**, **Average**, **Minimum**, **Maximum**, **Multiply**,
+**Divide**, **Compare**, **Supply a Graph Input**, **Watch** and **Log** write
+ordinary project Luau in `scripts/render/`. **New Luau Callback** writes a typed
+stub. **Edit Code** opens either in **Scripts**. Inputs are numbered in ID order,
+current values first, then previous ones. When a connection changes, the Editor
+renumbers `event.Inputs[N]` and the write calls. A line that used a removed input
+stops with an error that names it. Undo restores the earlier text. An event that
+loses its last variable keeps its code: one with a graph port moves to
+**Scripts**, and any other asks you to connect a variable or remove it. Watch
+and Log are left out of shipping builds.
+
+**Choose when an event runs.** A new event runs **When inputs change** or right
+after its producer. **Edit…** adds watched sources: a World field, a change of
+one object, any light or geometry, a Graph setting, time, the camera or the
+seed. An event that reads a value written later in the frame receives the
+previous one, which needs a default.
+
+**Inspect the live values.** Select a row to see its value and state, what
+changed it, the frame it came from, its writer and readers, and its size. An
+event also shows its numbered inputs, what it wrote, how often it ran, how many
+renders reused the result, and its time on the CPU side. That time comes from
+the host clock, so it needs no GPU timing queries.
+
+| State | Meaning |
+| --- | --- |
+| Current | Produced from the newest inputs |
+| Previous | An accepted value from before the last change |
+| Pending | The producer is running or waiting |
+| Failed | The last run failed. The accepted value stays in use |
+| Blocked | An input is unavailable. Repair its producer |
+| Unset | No value yet |
+
+**Draft and live.** The last accepted version keeps running until your edit is
+checked and every changed callback has loaded. The top line says so, names the
+problem and offers the repair, such as **Give Gain a Default**, **Read the
+Previous Gain**, **Keep One Gain per World** or **Go to Problem**. **Replay
+Last Inputs** evaluates one event again with its frozen inputs, in a separate
+script host. It writes nothing and draws nothing. **Return to Live** ends it.
+
+Renaming a variable or editing a callback builds no shader. Adding an event with
+a graph input or result edits the graph's endpoints, so the graph builds once.
+An idle view runs nothing.
+
+**Limits.** A callback reads up to 16 numbers and writes Float32 and UInt32
+values. Vectors, records and arrays belong to
+[C++ callbacks](#write-a-render-callback-in-c), which this view lists but
+**View > Logic** edits and runs. A World field variable follows the World that
+the viewport draws, including Inspector edits that you have not applied yet. [A built game](#run-render-scripts-in-a-player) keeps the value the World
+was saved with. A value that the next render reads causes one more render, never
+a loop. Saving named baselines is
+[RV5](https://github.com/The-Ludus-Project/Ludus/issues/3921). The browser Editor
+edits variables but cannot run events.
+
+**Evidence.** Two automated journeys, `[.render-logic-journey]`, start from a
+clean project. A test drives the forms, menus and keys above with Properties
+hidden, so the times measure the Editor and not a person. The sensor journey
+first gives the graph's targets a fixed size by editing the graph file.
+
+At commit `935c91701` (2026-12-26) each journey created its project against an SDK
+installed outside the source tree. Project creation verified the setup, first
+build and tests before the clock started, and the Editor resolved the shader
+tools from that project's SDK selection. The debug Editor and the Luau provider
+came from the source build, which scripts require. The host was an Apple M5 with
+Metal, macOS 26.6 and a device pixel ratio of 2.
+
+| Exposure that follows a light | Seconds | Sum of a rendered sensor | Seconds |
+| --- | --- | --- | --- |
+| Template draws the World | 30.0 | Template draws the World | 29.2 |
+| Variable follows the light | 36.0 | Sensor graph draws | 33.7 |
+| Exposure is live | 53.7 | Sum is live | 40.1 |
+| Light and camera edits checked | 57.6 | Log added, sum follows the light | 55.6 |
+| Failed build recovered | 81.1 | Replay and return to live, complete | 81.2 |
+| Saved, conflict settled, reopened | 90.4 | | |
+| Narrow and idle views, complete | 96.0 | | |
+
+- **No shader rebuild.** A label edit and then a body edit started 0 shader builds
+  and kept the presented graph.
+- **No idle refresh.** With nothing changing, the exposure view ran 0 events and
+  drew 0 frames in 2 seconds. The sensor view ran 0 events in the same time.
+- `ludus_render_graph_configuration_tests "Label and body edits build no shaders*"`
+  checks both without a display.
+
+The test sends the input method events for the Korean names and the event that the
+author returned to the Editor. Nobody has typed with a live input method. The
+journeys need a display session: run them with `QT_QPA_PLATFORM=cocoa` and
+`LUDUS_RENDER_SCRIPT_WORKER`. Set `LUDUS_SETUP_TEST_SDK` to an installed SDK prefix
+to use it; without it they take the shader helper from the build tree.
 
 ### Run a scalar callback in a source build
 
@@ -9670,10 +9827,10 @@ failed saves and stale sources. These are host checks with no GPU work.
 
 RV2 compiles when each host operation runs and which edits wake it. A source
 build or an installed project runs it on the presentation owner thread. The
-editor viewport and player do not drive it yet. The
+Editor's live viewport drives it for the
+[Variables view](#author-variables-and-events), and the
 [Logic window](#write-a-render-callback-in-c) runs portless C++ callbacks in a
-preview. Events and live inspection are
-[RV3](https://github.com/The-Ludus-Project/Ludus/issues/3919).
+preview.
 
 A portless attachment with variable bindings is an operation. Its `cadence`
 chooses when it runs.
@@ -9942,7 +10099,8 @@ a `StaticExecutor` over `ludus_render::GetRegistry()`. Call `RequestRun`,
   [the player](#run-render-scripts-in-a-player). The preview uses one private
   target and view, and a presentation, render or completion cadence runs only
   when you choose **Run**.
-- Luau attachments do not run in this preview.
+- Luau attachments do not run in this preview. The live viewport runs them, and
+  [**Rendering > Variables**](#author-variables-and-events) shows their values.
 - Preview sources can include Ludus SDK and project headers. Other libraries of
   the game are not linked.
 - Release, web and mobile presets show the declarations and disable

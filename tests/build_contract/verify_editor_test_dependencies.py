@@ -1,4 +1,4 @@
-"""Build the real editor test dependency helper with optional suites and excluded targets."""
+"""Build editor test fixtures with optional suites, excluded targets and private precompiled headers."""
 
 from pathlib import Path
 import subprocess
@@ -14,6 +14,8 @@ def main():
         fixture = root / "source"
         fixture.mkdir()
         (fixture / "main.cpp").write_text("int main() { return 0; }\n")
+        (fixture / "second.cpp").write_text("int second() { return 0; }\n")
+        (fixture / "fixture.hpp").write_text("#pragma once\n")
         (fixture / "excluded.cpp").write_text("#error This target must not enter the editor test closure\n")
         (fixture / "nested").mkdir()
         (fixture / "nested/CMakeLists.txt").write_text(
@@ -26,9 +28,10 @@ def main():
             "option(SHOULD_ENABLE_OPTIONAL_SUITE \"Build another editor suite\" OFF)\n"
             "option(SHOULD_ENABLE_AGGREGATE \"Build the editor test entry point\" ON)\n"
             "if(SHOULD_ENABLE_AGGREGATE)\n"
-            "  add_executable(ludus_editor_tests main.cpp)\n"
+            "  add_executable(ludus_editor_tests main.cpp second.cpp)\n"
+            "  target_include_directories(ludus_editor_tests PRIVATE .)\n"
             "endif()\n"
-            "add_executable(ludus_existing_tests EXCLUDE_FROM_ALL main.cpp)\n"
+            "add_executable(ludus_existing_tests EXCLUDE_FROM_ALL main.cpp fixture.hpp)\n"
             "if(SHOULD_ENABLE_OPTIONAL_SUITE)\n"
             "  add_executable(ludus_new_preview_setup_tests EXCLUDE_FROM_ALL main.cpp)\n"
             "endif()\n"
@@ -37,6 +40,21 @@ def main():
             "add_subdirectory(nested)\n"
             f'include("{helper.as_posix()}")\n'
             "ludus_complete_editor_test_target(ludus_editor_tests)\n"
+            f'list(APPEND CMAKE_MODULE_PATH "{Path(source).as_posix()}/cmake")\n'
+            f'include("{(helper.parent / "EditorPrecompiledHeaders.cmake").as_posix()}")\n'
+            "set(LUDUS_EDITOR_PRECOMPILED_HEADER_NAMES fixture.hpp)\n"
+            "ludus_editor_apply_precompiled_headers(ludus_editor_tests ludus_existing_tests)\n"
+            "get_target_property(single ludus_existing_tests PRECOMPILE_HEADERS)\n"
+            "if(single)\n"
+            '  message(FATAL_ERROR "A header listed beside one source must not trigger a PCH")\n'
+            "endif()\n"
+            "if(TARGET ludus_editor_tests)\n"
+            "  get_target_property(multiple ludus_editor_tests PRECOMPILE_HEADERS)\n"
+            "  if((LUDUS_EDITOR_PRECOMPILED_HEADERS AND NOT multiple) OR\n"
+            "     (NOT LUDUS_EDITOR_PRECOMPILED_HEADERS AND multiple))\n"
+            '    message(FATAL_ERROR "A multi-source target must honor the editor PCH setting")\n'
+            "  endif()\n"
+            "endif()\n"
             "foreach(target IN ITEMS ludus_existing_tests ludus_new_preview_setup_tests)\n"
             "  if(TARGET ${target})\n"
             "    file(GENERATE OUTPUT \"${CMAKE_CURRENT_BINARY_DIR}/${target}.path\" "
@@ -47,6 +65,7 @@ def main():
             build = root / f"build-{optional}-{aggregate}"
             subprocess.run([cmake, "-S", str(fixture), "-B", str(build), "-G", "Ninja",
                             f"-DCMAKE_CXX_COMPILER={compiler}", f"-DCMAKE_MAKE_PROGRAM={ninja}",
+                            f"-DLUDUS_EDITOR_PRECOMPILED_HEADERS={'ON' if optional else 'OFF'}",
                             f"-DSHOULD_ENABLE_OPTIONAL_SUITE={'ON' if optional else 'OFF'}",
                             f"-DSHOULD_ENABLE_AGGREGATE={'ON' if aggregate else 'OFF'}"], check=True)
             if not aggregate:

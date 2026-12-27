@@ -136,7 +136,15 @@ a floated one. Restore off-screen panes to the primary display on disconnect.
 adds, edits, runs and repairs render scripts from the canvas, node Details and
 its own list. **View > Logic** implements steps 1, 3 and 5 for
 [C++ callbacks](../development/render-graph-authoring.md#write-a-render-callback-in-c),
-including build, retention and repair. The remaining steps are proposed.
+including build, retention and repair. The
+[Variables view](../development/render-graph-authoring.md#author-variables-and-events)
+implements steps 1 to 5 for Luau and ready-made operations: fields and ports
+become variables, dragging connects them, and drafts, reasons, reuse and replay
+are shown. It differs from the proposal below in four ways. The view is a tab of
+Rendering named **Variables**, and code opens in **Scripts**. A scope conflict
+offers to match the scopes; **Select view** and **Reduce** remain proposed. C++
+callbacks stay in **View > Logic**. **Save as baseline** is
+[RV5](https://github.com/The-Ludus-Project/Ludus/issues/3921).
 
 **Proposed workflow.** Open **Rendering → Logic** beside Graph and Code.
 The live World stays in place. The Logic view shows the

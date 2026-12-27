@@ -15,7 +15,7 @@
 
 namespace ludus::editor
 {
-/// One browsable asset type. The first six mirror content::Kind; the rest are scene asset catalog kinds.
+/// One browsable asset type. The first seven mirror content::Kind; the rest are scene asset catalog kinds.
 enum class ContentType : foundation::uint8
 {
     AudioSource,
@@ -24,6 +24,7 @@ enum class ContentType : foundation::uint8
     Mesh,
     CookedScene,
     CookedGeometry,
+    Level,
     Texture,
     Material,
     Scene,
@@ -32,7 +33,7 @@ enum class ContentType : foundation::uint8
 };
 
 /// Number of values in ContentType.
-inline constexpr foundation::usize CONTENT_TYPE_COUNT = 11;
+inline constexpr foundation::usize CONTENT_TYPE_COUNT = 12;
 
 /// The groups the type filter chips offer. A row belongs to exactly one category.
 enum class ContentCategory : foundation::uint8

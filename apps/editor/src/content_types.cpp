@@ -20,6 +20,8 @@ ContentType ToContentType(content::Kind kind) noexcept
             return ContentType::CookedScene;
         case content::Kind::CookedGeometry:
             return ContentType::CookedGeometry;
+        case content::Kind::Level:
+            return ContentType::Level;
     }
     return ContentType::AudioSource;
 }
@@ -62,6 +64,7 @@ ContentCategory GetContentCategory(ContentType type) noexcept
         case ContentType::Mesh:
         case ContentType::CookedGeometry:
             return ContentCategory::Meshes;
+        case ContentType::Level:
         case ContentType::Scene:
         case ContentType::CookedScene:
         case ContentType::Lighting:
@@ -92,6 +95,8 @@ QString GetContentTypeName(ContentType type)
             return QStringLiteral("Cooked scene");
         case ContentType::CookedGeometry:
             return QStringLiteral("Cooked geometry");
+        case ContentType::Level:
+            return QStringLiteral("Level");
         case ContentType::Texture:
             return QStringLiteral("Texture");
         case ContentType::Material:
@@ -144,6 +149,7 @@ EditorIcon GetContentTypeIcon(ContentType type) noexcept
             return EditorIcon::Texture;
         case ContentType::Material:
             return EditorIcon::Material;
+        case ContentType::Level:
         case ContentType::Scene:
         case ContentType::CookedScene:
             return EditorIcon::Scene;

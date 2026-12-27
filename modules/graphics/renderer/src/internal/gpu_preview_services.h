@@ -631,7 +631,9 @@ Status PackGpuScene(const ReferenceJob& job,
     {
         data[static_cast<usize>(voxelsWide) + i] = job.VoxelWords[i];
     }
-    static_assert(LUDUS_FIELD_DIRECTORY_COMPONENT == 3U);
+    constexpr uint32 W_COMPONENT = 3U;
+    static_assert(LUDUS_FIELD_DIRECTORY_COMPONENT == W_COMPONENT,
+                  "The field directory's offset is written to W below.");
     static_assert(LUDUS_FIELD_DIRECTORY_COMPONENT != LUDUS_DETECTOR_DIRECTORY_COMPONENT,
                   "The field directory and the detector need separate offsets in the voxel directory's first word.");
     data[static_cast<usize>(voxelsWide)].W =

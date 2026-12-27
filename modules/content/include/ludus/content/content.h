@@ -192,6 +192,7 @@ enum class Kind : uint8
     Mesh,           ///< Immutable CPU triangle geometry; renderer installation is separate.
     CookedScene,    ///< Fully resident predecoded scene binding; project assets retain separate identities.
     CookedGeometry, ///< Cooked curves/surfaces geometry (LUGEO; Ludus::GeometryFormat). Catalog schema version 2+.
+    Level, ///< Immutable game-owned level definition. Catalog schema version 2+, decoded by the game's adapter.
 };
 struct Resource final
 {

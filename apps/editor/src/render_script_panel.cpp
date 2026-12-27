@@ -113,7 +113,7 @@ QString DescribeRenderScriptRow(const RenderScriptRow& row)
     lines.append(QStringLiteral("Source: %1").arg(attachment.Source));
     if (attachment.HasVariableBindings == true)
     {
-        lines.append(QStringLiteral("Also uses render variables declared in %1.").arg(GetRenderScriptsFileName()));
+        lines.append(QStringLiteral("Uses render variables. The Variables view shows them."));
     }
     if (row.Report.Runs != 0)
     {
@@ -221,6 +221,7 @@ void RenderScriptCard::refresh()
         mRepair->setVisible(mAction.isEmpty() == false);
         mRun->setText(mIsRunning == true ? QStringLiteral("Cancel Run") : QStringLiteral("Run"));
         mRun->setEnabled(row.IsInConfiguration);
+        mRebind->setEnabled(row.Attachment.Ports.isEmpty() == false);
         mBypass->setChecked(mActions.GetController().IsBypassed(mId));
         mFacts->setText(DescribeRenderScriptRow(row));
         setVisible(true);

@@ -3,9 +3,10 @@
 This page maps the loop each executable runs, the order of one iteration
 and the module that owns each step. The [assessment](#architecture-assessment)
 keeps the findings from `46f03beb7` (2026-11-18) and distinguishes implemented
-changes from proposals. The map follows `afaf9a20e` and incorporates the
-[World Demo sequencing change](https://github.com/The-Ludus-Project/Ludus/pull/4248)
-in `c0d836c24`.
+changes from proposals. The map follows `afaf9a20e` with updates through
+`a9c9100de` for [World Demo sequencing](https://github.com/The-Ludus-Project/Ludus/pull/4248),
+[level resources](https://github.com/The-Ludus-Project/Ludus/pull/4272)
+and the [headless link session](https://github.com/The-Ludus-Project/Ludus/pull/4252).
 The linked fixtures describe their coverage. This review did not run them.
 
 The ordering and timing contracts live in [frame and tick updates](frame-update.md),
@@ -47,8 +48,9 @@ Its native iteration is `Application::Frame` followed by `Application::Pace`
 flowchart TD
     Pump[Pump window events] --> Visible[Report window visibility to pacing]
     Visible --> Now[Read the simulation timestamp]
-    Now --> Load[Poll level load and apply flow transitions]
-    Load --> Device{RHI device ready}
+    Now --> Load[Service level resources and poll the candidate]
+    Load --> Flow[Apply flow transitions]
+    Flow --> Device{RHI device ready}
     Device -->|Pending| Done
     Device -->|Ready| Prepare[Prepare renderer and read window or canvas state]
     Prepare --> Ready{Renderer and World ready}
@@ -68,17 +70,22 @@ flowchart TD
 1. **Pump and sample.** `Window::HandleEvent` sends keyboard records to the
    input sink. A close ends the loop. `runFrame` reports visibility to pacing
    and reads one monotonic timestamp for simulation and live graph reload.
-2. **Apply transitions.** `Session::PollLoad` advances the candidate.
-   `processFlowBoundary` applies ready transitions before simulation. Replacing
-   the World resets the driver and pacing schedule. The new World starts
-   with zero elapsed time.
+2. **Service resources and apply transitions.** Once per interactive frame,
+   [`Session::PollLoad`](../../apps/world_demo/world.cpp) services up to two
+   [resource records](../../apps/world_demo/level_resources.cpp) before
+   checking the candidate, even during pause. `processFlowBoundary` can
+   activate a ready World before simulation. A failed replacement leaves
+   the current room available. If the initial load fails, there is no room
+   to retain and the application shuts down. Activation resets the driver
+   and pacing schedule, so the new World starts with zero elapsed time.
 3. **Check readiness.** A pending device ends the iteration early. With a
    ready device, `playFrame` prepares the renderer and reads window or canvas
    state. Input consumption and simulation require a ready renderer and a
    built World.
 4. **Route input.** `ConsumeStep` publishes one snapshot. Pause, resume and
    restart requests reach a second flow boundary before the gameplay bridge
-   sees the actions. An explicit paused Step runs one tick with neutral input.
+   sees the actions. This boundary does not service level resources again.
+   An explicit paused Step runs one tick with neutral input.
 5. **Run fixed ticks.** [`TickDriver::Advance`](../../modules/gameplay/world/src/tick_driver.cpp)
    samples one `FrameClock`, adds `elapsed_ns × rate` to the integer phase and
    calls the game's tick function up to four times. It counts and discards
@@ -115,6 +122,7 @@ paces it. `Pace` returns without waiting.
 | Browser game player | [`Frame`](../../apps/web_samples/game_player.cpp) from `emscripten_set_main_loop` | One 1/60 s tick per visible, running callback | Global RHI session, clear colour |
 | Built-in Starting World Play on macOS | [First-person player](../../apps/first_person_player/main.cpp) | Bounded World ticks and a separate walking controller | Engine Raster or the project's bound render graph |
 | World Demo (native, browser, editor-hosted window) | [`Application::Frame`](../../apps/world_demo/application.cpp) | Bounded fixed ticks with interpolation | Explicit device and engine Renderer |
+| [Headless link session](networking.md#run-the-headless-link-session) | [`RunSession`](../../apps/link_session/session.cpp) | Two peers share one 60 Hz tick driver with synthetic frame timestamps | No window or renderer |
 | Smoke (native, browser) | [`Application::Tick`](../../apps/smoke/application.cpp) | Variable step from the clamped `FrameClock` | Global RHI session through the smoke renderer |
 | Editor | Qt event loop, timers and worker threads | Per-preview timers | [Editor viewports](editor-architecture.md) |
 
@@ -224,9 +232,9 @@ the named API under its own schedule. The table lists representative callers.
 | [Fluid field](fluid-field.md) | `Field::TryAdvance` | [World reference](../examples/world-demo.md#room-water) `GameWorld::RunTick` in Motion and native Raster Play fluid surfaces at fixed World ticks. Module and SDK tests, Wasm probe. |
 | [Animation](skeletal-animation.md) | `TryEvaluateComponentPose` | [World Demo player rig](../../apps/world_demo/player_rig.cpp) in PlayerPose before Gameplay. See [player melee pose](../examples/world-demo.md#player-melee-pose). |
 | [Sequencer](sequencer-cinematics.md) | `TryEvaluateSequenceObject`, `TryEvaluateSequenceCamera` | [World Demo](sequencer-cinematics.md#world-demo-playback) samples the player and camera together after ticks and before draw extraction. [First-person player](../../apps/first_person_player/player_sequence.cpp) stages object poses from simulation time. Offline capture samples the camera at each scheduled output time. |
-| [Network link simulator](networking.md) | `LinkSimulator::Send`, `Receive` | Core, session, replication and SDK tests |
+| [Network link simulator](networking.md) | `LinkSimulator::Send`, `Receive` | [Headless link session](networking.md#run-the-headless-link-session) drains both directions at BeginTick and sends after EndTick using tick-derived microseconds. |
 | [Audio](audio-authoring.md) | `AudioSystem::Service`, `AudioAppAdapter::Update`, content `Loader::Service` | [World Demo room cues](../../apps/world_demo/room_cues.cpp) when enabled, first-person ambience, `audio-content`, editor preview and startup sound |
-| [Resources](resource-management.md) | `resources::Manager::Service` | `audio-content` example and editor render preview during scene residency setup and teardown |
+| [Resources](resource-management.md) | `resources::Manager::Service` | [World Demo](../examples/world-demo.md) before level polling, activation and fixed ticks, including held frames. Audio Content and Editor render preview also service their managers. |
 | Behavior and Luau | `LuauProvider::Invoke`, `BeginDebug` (per event) | `scripted-game` module on a key press and `tools/script-session` |
 | Live properties | `property_binding` codecs | `live-edit-game` callbacks, dispatched by `HostSession::PumpControl` |
 | [Shader development](render-graph-authoring.md#persistent-native-compilation-boundary) | `ReloadSession::Service` | [World Demo with live graph reload](../examples/world-demo.md#live-graph-reload) after extraction, using the frame’s monotonic timestamp. Editor Live Preview has its own reload path. |
@@ -238,7 +246,11 @@ polled startup, reverse attempted-start journal and cleanup quarantine.
 Only [smoke](../../apps/smoke/internal/lifecycle.h) uses this runner.
 [World Demo](../../apps/world_demo/application.cpp) and
 [GameHost](../../modules/runtime/game_host/src/frame_presenter.cpp) order
-their own startup and rollback. GameHost starts the window and device first,
+their own startup and rollback. World Demo begins shutdown with
+[`Session::Shutdown`](../../apps/world_demo/world.cpp), cancelling any
+pending candidate and releasing level leases before renderer teardown.
+
+GameHost starts the window and device first,
 then starts World raster work on demand. On shutdown,
 [`WorldPresentation::Stop`](../../modules/runtime/game_host/src/world_presentation.cpp)
 closes admission and pumps notices for up to five seconds. A failed drain
@@ -290,7 +302,8 @@ decision can leave implementation or qualification work in a follow-up.
 
 [GameplayWorld](../modules/gameplay/world.md#fixed-tick-driving) exports the
 driver and input bridge. The application supplies the tick function and owns
-its rules. Both World Demo and the [first-person player](#first-person-player)
+its rules. World Demo, the [first-person player](#first-person-player)
+and the [headless link session](networking.md#run-the-headless-link-session)
 use the driver. The [loop inventory](#the-loops-that-exist) describes the
 other time models.
 
@@ -395,9 +408,19 @@ It overrides the player's draw position while collision and gameplay keep
 using the simulated position. The first-person player's interactive object
 clips have a different scope.
 
-[#2812](https://github.com/The-Ludus-Project/Ludus/issues/2812) would service
-level resources before polling candidates and retain exact-version leases
-during a delayed or rejected replacement.
+[#2812](https://github.com/The-Ludus-Project/Ludus/issues/2812) added
+[resource-backed level loading](../examples/world-demo.md#ownership-and-limits).
+The session holds a lease on the exact level revision while building the
+candidate. Activation checks command capacity and harvest state before
+committing the revision. Cancellation or rejection releases only the
+candidate. The [session flow tests](../../apps/world_demo/tests/session_flow_tests.cpp)
+exercise replacement and retirement.
+
+[#2810](https://github.com/The-Ludus-Project/Ludus/issues/2810) added a
+[headless session](networking.md#run-the-headless-link-session) that uses
+tick time for both simulated links. Even a message with zero delay must
+wait until the next BeginTick because both peers drain their inboxes
+before either sends.
 
 #### 5. GameApi players share an update sequence {#5-three-game-api-frame-loops}
 
@@ -573,6 +596,7 @@ World driver policy remains independently configurable.
 2. Continue [frame producer adoption](#7-frame-bookkeeping-is-repeated-above-the-rhi)
    with a close-retry case for each producer. Compare the
    [lifecycle plans](#9-the-lifecycle-runner-has-one-consumer) independently.
-3. Track [World Demo integration](#4-subsystems-are-built-ahead-of-any-loop)
-   by consumer and phase. Include a retained-view or retained-level case for
-   each failed candidate.
+3. Use the [existing consumers](#4-subsystems-are-built-ahead-of-any-loop)
+   as regression cases when changing the loop. Check that a rejected level
+   leaves the active room intact and a rejected shot keeps the previous
+   camera and draws together.

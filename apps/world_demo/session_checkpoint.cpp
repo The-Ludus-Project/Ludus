@@ -325,7 +325,7 @@ RandomCheckpointStatus Session::TryRestoreCheckpoint(std::span<const uint8> sour
     mTombstoneCount = contents.EventCount;
     Seed = WorldSeed{ .Value = contents.RootSeed };
     mActive = GameWorld{};
-    mCandidate = GameWorld{};
+    Shutdown();
     mStage = LoadStage::Empty;
     mHasObservedNextLevel = false;
     Driver.Reset();

@@ -18,6 +18,23 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     # Enable in the common parent scope for both Platform and GraphicsRhi.
     enable_language(OBJCXX)
+    # Ninja normally removes, appends to, indexes and touches each archive.
+    # The native LLVM toolchain can replace and index it in a single process.
+    # Leave custom tools, universal binaries and other generators alone.
+    if(CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
+       AND CMAKE_AR STREQUAL "/usr/bin/ar" AND CMAKE_RANLIB STREQUAL "/usr/bin/ranlib"
+       AND NOT CMAKE_OSX_ARCHITECTURES MATCHES ";")
+        get_filename_component(ludus_llvm_bin "${CMAKE_CXX_COMPILER_AR}" DIRECTORY)
+        set(ludus_libtool "${ludus_llvm_bin}/llvm-libtool-darwin")
+        if(EXISTS "${ludus_libtool}")
+            foreach(language IN ITEMS CXX OBJCXX)
+                if(NOT DEFINED CMAKE_${language}_CREATE_STATIC_LIBRARY)
+                    set(CMAKE_${language}_CREATE_STATIC_LIBRARY
+                        "\"${ludus_libtool}\" -static -o <TARGET> <LINK_FLAGS> <OBJECTS>")
+                endif()
+            endforeach()
+        endif()
+    endif()
 endif()
 
 set(CMAKE_CXX_STANDARD 23)
@@ -356,6 +373,7 @@ if(LUDUS_LUSLC_ONLY)
     add_subdirectory(modules/foundation/hash)
     add_subdirectory(modules/foundation/strings)
     add_subdirectory(modules/foundation/containers)
+    add_subdirectory(modules/foundation/time)
     add_subdirectory(modules/foundation/filesystem)
     add_subdirectory(third_party/yyjson)
     add_subdirectory(modules/foundation/parsing)
@@ -373,12 +391,12 @@ if(LUDUS_SHADER_WORKER_ONLY)
     add_subdirectory(modules/foundation/hash)
     add_subdirectory(modules/foundation/strings)
     add_subdirectory(modules/foundation/containers)
+    add_subdirectory(modules/foundation/time)
     add_subdirectory(modules/foundation/filesystem)
     add_subdirectory(third_party/yyjson)
     add_subdirectory(modules/foundation/parsing)
     if(NOT WIN32)
         # POSIX workers serve concurrent connections on FoundationThreading lanes.
-        add_subdirectory(modules/foundation/time)
         add_subdirectory(modules/foundation/profiling)
         add_subdirectory(modules/foundation/threading)
     endif()
@@ -711,6 +729,9 @@ else()
     # Reference GameHost executable (project-live-reload). Built alongside the
     # smoke apps; it links Ludus::GameHost and no Qt. Windows hosts it too (D6c).
     add_subdirectory(apps/game_host)
+    if(LUDUS_BUILD_SMOKE_APP OR LUDUS_BUILD_TESTS)
+        add_subdirectory(apps/link_session)
+    endif()
 
     if(LUDUS_BUILD_TESTS)
         enable_testing()
