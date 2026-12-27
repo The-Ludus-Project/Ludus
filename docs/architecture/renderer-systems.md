@@ -6927,7 +6927,10 @@ widths and signed rotation in the existing typed material record. The angle
 in turns rotates from the tangent toward the signed bitangent, so mirrored
 tangents reverse the rotation in world space. See the
 [glTF profile](../development/best-effort-scene-import.md#gltf-anisotropy)
-for admission and fallback behavior.
+for admission and fallback behavior. The
+[rectangular-light trial](../development/ltc-table.md#brushed-metal-under-a-rectangle)
+compares the paired RT1 response with area quadrature and explains why
+the raster resolve still uses an isotropic fit.
 
 The directional regression uses widths 0.25 and 0.7 and an equal-width
 control. It checks brush rotation, mirrored tangents, and invariance when
