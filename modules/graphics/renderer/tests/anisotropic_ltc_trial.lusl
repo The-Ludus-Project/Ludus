@@ -1,0 +1,95 @@
+// One full-screen stripe per view and brush. The trial's read-only buffer appends the fixture
+// and fitted slice to the unmodified shipping table. Each transformed corner stays above the
+// horizon in this fixture, so use the resolve's spherical edge kernel without a clipping stage.
+#include "foundation_math.luslh"
+#include "ltc_table_layout.luslh"
+
+static const uint32 COLUMN_COUNT = 3;
+extern slang "ltc_table.slang"
+{
+    StructuredBuffer<float32x4> LudusLtcTable;
+    struct SpecularLtc
+    {
+        float32x3 InverseTransform[COLUMN_COUNT];
+        float32 Norm;
+        float32 FresnelNorm;
+    };
+    SpecularLtc LookupSpecularLtc(float32 roughness, float32x3 viewTangent, float32x3 f0);
+};
+
+extern slang "projected_solid_angle.slang"
+{
+    float32 ComputeRasterProjectedSolidAngleEdge(float32x3 startTangent, float32x3 endTangent);
+};
+
+struct TrialVarying
+{
+    float32x4 PositionClip : ClipPosition;
+};
+
+[stage(vertex)]
+TrialVarying VertexMain(in uint32 vertexIndex : VertexIndex)
+{
+    float32x2 corner = float32x2(float32((vertexIndex << 1) & 2), float32(vertexIndex & 2));
+    TrialVarying result = { .PositionClip = float32x4(corner * 2.0 - 1.0, 0, 1) };
+    return result;
+}
+
+#if LUDUS_BRUSH_FIT != 0
+float32x4 InterpolateBrushWord(uint32 first, uint32 stride, float32x2 fraction)
+{
+    uint32 next = first + stride;
+    return lerp(lerp(LudusLtcTable[first], LudusLtcTable[first + 2], fraction.x),
+                lerp(LudusLtcTable[next], LudusLtcTable[next + 2], fraction.x), fraction.y);
+}
+#endif
+
+SpecularLtc LookupBrush(float32x4 probe, float32 roughness)
+{
+#if LUDUS_BRUSH_FIT != 0
+    if (probe.w != 0)
+    {
+        float32x4 grid = LudusLtcTable[LUDUS_LTC_TABLE_ENTRY_COUNT + 1];
+        float32x2 coordinate = float32x2(probe.z, atan2(probe.x, probe.y)) * grid.xy;
+        uint32 columns = uint32(grid.z);
+        uint32 column = min(uint32(coordinate.x), columns - 2);
+        uint32 row = uint32(coordinate.y);
+        float32x2 fraction = coordinate - float32x2(float32(column), float32(row));
+        uint32 first = uint32(grid.w) + 2 * (row * columns + column);
+        float32x4 shape = InterpolateBrushWord(first, 2 * columns, fraction);
+        float32x4 tail = InterpolateBrushWord(first + 1, 2 * columns, fraction);
+        SpecularLtc result = 0;
+        result.InverseTransform[0] = float32x3(shape.x, 0, 0);
+        result.InverseTransform[1] = float32x3(probe.w * shape.z, shape.y, 0);
+        result.InverseTransform[2] = float32x3(probe.w * shape.w, tail.x, 1);
+        result.Norm = tail.y;
+        return result;
+    }
+#endif
+    return LookupSpecularLtc(roughness, float32x3(0, probe.xy), float32x3(1));
+}
+
+float32x3 TransformCorner(in SpecularLtc lobe, float32 x, float32 y)
+{
+    return normalize(x * lobe.InverseTransform[0] + y * lobe.InverseTransform[1] + lobe.InverseTransform[2]);
+}
+
+[stage(fragment)]
+float32x4 FragmentMain(in TrialVarying input)
+{
+    float32x4 bounds = LudusLtcTable[LUDUS_LTC_TABLE_ENTRY_COUNT];
+    float32x4 layout = LudusLtcTable[LUDUS_LTC_TABLE_ENTRY_COUNT + 2];
+    uint32 stripe = uint32(input.PositionClip.x / layout.x);
+    float32x4 probe = LudusLtcTable[uint32(layout.y) + stripe];
+    SpecularLtc lobe = LookupBrush(probe, bounds.w);
+    float32x3 a = TransformCorner(lobe, bounds.x, -bounds.z);
+    float32x3 b = TransformCorner(lobe, bounds.y, -bounds.z);
+    float32x3 c = TransformCorner(lobe, bounds.y, bounds.z);
+    float32x3 d = TransformCorner(lobe, bounds.x, bounds.z);
+    float32 integral = ComputeRasterProjectedSolidAngleEdge(a,b) + ComputeRasterProjectedSolidAngleEdge(b,c) +
+                       ComputeRasterProjectedSolidAngleEdge(c,d) + ComputeRasterProjectedSolidAngleEdge(d,a);
+    float32 value = lobe.Norm * abs(integral) * 0.5 * INV_PI;
+    // Two UNORM8 digits preserve dim tails. Alpha flags a violated no-clipping precondition.
+    float32 scaled = value * layout.z;
+    return float32x4(floor(scaled) / layout.z, frac(scaled), 0, min(min(a.z,b.z),min(c.z,d.z)) > 0 ? 1 : 0);
+}

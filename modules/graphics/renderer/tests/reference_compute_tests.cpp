@@ -2,6 +2,7 @@
 #include "../shaders/wave_connection_layout.h"
 #include "../src/internal/spectral_sensor.h"
 #include "anisotropic_ggx_oracle.h"
+#include "anisotropic_ltc_trial.h"
 #include "baseline_renderer_reference.h"
 #include "baseline_renderer_reference_optical.h"
 #include "baseline_renderer_reference_permuted.h"
@@ -7806,12 +7807,7 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
         SKIP(skipReasonOrNull);
     }
     namespace format = ludus::content::scene_format;
-    namespace oracle = ludus::renderer_tests;
-    constexpr float32 WIDE_ALPHA = 0.7F;
-    constexpr float32 NARROW_ALPHA = 0.25F;
-    constexpr float32 MINIMUM_X_METERS = 0.5F;
-    constexpr float32 MAXIMUM_X_METERS = 0.9F;
-    constexpr float32 HALF_HEIGHT_METERS = 0.2F;
+    namespace trial = ludus::renderer_tests::brush;
     constexpr usize QUADRATURE_SIDE = 96;
     constexpr uint32 CAPTURE_EXTENT = 16;
     constexpr uint32 SAMPLES_PER_PIXEL = 32;
@@ -7819,25 +7815,29 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
     constexpr usize QUAD_COUNT = 2;
     StaticArray<QuadItem, QUAD_COUNT> quads;
     QuadItem& plane = quads[0];
-    plane = MakeWhiteMetalPlane(0.5F);
+    plane = MakeWhiteMetalPlane(trial::ROUGHNESS);
     plane.Model = format::MaterialModel::AnisotropicMetal;
-    plane.ConductorAlpha = WIDE_ALPHA;
-    plane.BitangentAlpha = NARROW_ALPHA;
-    plane.TangentWorld = {1, 0, 0, 1};
+    plane.BitangentAlpha = trial::NARROW_ALPHA;
     QuadItem& emitter = quads[1];
     emitter.CornersWorld = {{
-        {MINIMUM_X_METERS, -HALF_HEIGHT_METERS, -1},
-        {MAXIMUM_X_METERS, -HALF_HEIGHT_METERS, -1},
-        {MAXIMUM_X_METERS, HALF_HEIGHT_METERS, -1},
-        {MINIMUM_X_METERS, HALF_HEIGHT_METERS, -1},
+        {trial::LEFT, -trial::HALF_HEIGHT, -1},
+        {trial::RIGHT, -trial::HALF_HEIGHT, -1},
+        {trial::RIGHT, trial::HALF_HEIGHT, -1},
+        {trial::LEFT, trial::HALF_HEIGHT, -1},
     }};
     emitter.Model = format::MaterialModel::Diffuse;
     emitter.BaseColor = {};
     emitter.Emission = {1, 1, 1};
     emitter.IsEmissionTwoSided = false;
-    for (const bool isTurned : {false, true})
+    StaticArray<trial::Sweep, trial::VIEW_COUNT> cpu{};
+    StaticArray<trial::Sweep, trial::VIEW_COUNT> gpu{};
+    StaticArray<trial::Sweep, trial::VIEW_COUNT> quadrature{};
+    for (usize index = 0; index < trial::BRUSH_COUNT; ++index)
     {
-        plane.AnisotropyRotationRadians = isTurned == true ? math::kPiF * 0.5F : 0;
+        const trial::Brush brush = trial::BRUSHES[index];
+        plane.ConductorAlpha = brush.IsEqual == true ? trial::NARROW_ALPHA : trial::WIDE_ALPHA;
+        plane.TangentWorld = {1, 0, 0, brush.IsMirrored == true ? -1.0F : 1.0F};
+        plane.AnisotropyRotationRadians = float32(math::DegreesToRadians(brush.Degrees));
         for (Session* session : {&sessions.Cpu, &sessions.Gpu})
         {
             REQUIRE(session->Renderer.Release(session->Snapshot) == S::Ready);
@@ -7847,35 +7847,12 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
                                       quads.GetSize(),
                                       session->Snapshot) == S::Ready);
         }
-        const oracle::DistributionWidths widths =
-            isTurned == true ? oracle::DistributionWidths{float64(NARROW_ALPHA), float64(WIDE_ALPHA)}
-                             : oracle::DistributionWidths{float64(WIDE_ALPHA), float64(NARROW_ALPHA)};
-        for (const float64 angle : {0.0, 45.0})
+        for (usize row = 0; row < trial::VIEW_COUNT; ++row)
         {
+            const float64 angle = trial::VIEWS[row];
             const math::Vector3 view = MakeTangentDirection(angle);
-            const math::Vector3d viewTangent =
-                oracle::NormalizeAnisotropyProbe({float64(view.X), float64(view.Y), float64(view.Z)});
-            constexpr float64 WIDTH_METERS = float64(MAXIMUM_X_METERS) - float64(MINIMUM_X_METERS);
-            constexpr float64 HEIGHT_METERS = 2 * float64(HALF_HEIGHT_METERS);
-            constexpr float64 CELL_AREA_METERS_SQUARED =
-                WIDTH_METERS * HEIGHT_METERS / (QUADRATURE_SIDE * QUADRATURE_SIDE);
-            float64 expected = 0;
-            for (usize row = 0; row < QUADRATURE_SIDE; ++row)
-            {
-                const float64 y = (float64(row) + 0.5) / QUADRATURE_SIDE * HEIGHT_METERS - float64(HALF_HEIGHT_METERS);
-                for (usize column = 0; column < QUADRATURE_SIDE; ++column)
-                {
-                    const float64 x =
-                        float64(MINIMUM_X_METERS) + (float64(column) + 0.5) / QUADRATURE_SIDE * WIDTH_METERS;
-                    const math::Vector3d displacementTangent{x, y, 1};
-                    const math::Vector3d lightTangent = oracle::NormalizeAnisotropyProbe(displacementTangent);
-                    // cos(theta) / r^2 converts each area cell to solid angle; the second cosine projects it.
-                    const float64 geometry =
-                        lightTangent.Z * lightTangent.Z / math::Dot(displacementTangent, displacementTangent);
-                    expected += oracle::EvaluateWhiteDirectionalBrdf(widths, viewTangent, lightTangent) * geometry *
-                                CELL_AREA_METERS_SQUARED;
-                }
-            }
+            const float64 expected = trial::IntegrateRectangle(angle, brush, QUADRATURE_SIDE);
+            quadrature[row][index] = expected;
             // A tiny window keeps the rays near the quadrature point and lets the GPU trace 8192 paths
             // across pixels instead of waiting for 8192 sequential sample submissions.
             rr::ReferenceCaptureDescription capture =
@@ -7897,10 +7874,24 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
                     sum += float64(pixel.Radiance.X);
                 }
                 const float64 radiance = sum / float64(pixels.GetSize());
-                CAPTURE(isTurned, angle, expected, radiance, info.Traversal);
+                (session == &sessions.Cpu ? cpu : gpu)[row][index] = radiance;
+                CAPTURE(brush.Degrees, brush.IsMirrored, brush.IsEqual, angle, expected, radiance, info.Traversal);
+                SUCCEED("RT1 " << angle << " " << brush.Degrees << " " << brush.IsMirrored << " " << brush.IsEqual
+                               << " " << (session == &sessions.Cpu ? "cpu" : "gpu") << " " << radiance << " "
+                               << expected);
                 CHECK(math::Abs(radiance - expected) <= 0.035 * expected);
             }
         }
+    }
+    for (usize row = 0; row < trial::VIEW_COUNT; ++row)
+    {
+        const float64 axis = trial::MeasureAxis(quadrature[row]);
+        const float64 cpuAxis = trial::MeasureAxis(cpu[row]);
+        const float64 gpuAxis = trial::MeasureAxis(gpu[row]);
+        CAPTURE(row, axis, cpuAxis, gpuAxis);
+        CHECK(math::Abs(cpuAxis - axis) < 2);
+        CHECK(math::Abs(gpuAxis - axis) < 2);
+        SUCCEED("RT1 axis " << trial::VIEWS[row] << " " << axis << " " << cpuAxis << " " << gpuAxis);
     }
 }
 
