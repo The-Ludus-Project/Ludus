@@ -82,9 +82,11 @@ records source evidence and explicit departures.
 ## CPU execution of a graph
 
 [Roadmap #3947](https://github.com/The-Ludus-Project/Ludus/issues/3947) covers ordinary rendering,
-headless jobs and debugging. This is the proposed execution contract. Only the
-[compiler probe](../development/tools/shader-probe.md#cpu-shader-execution) is available today.
-There is no CPU device selector in the shipping player, CLI or Editor yet.
+headless jobs and debugging. This section is the execution contract. The offline package
+builder and [`Ludus::RenderGraphCpu`](../modules/graphics/render-graph-cpu.md), which runs
+ordered compute passes over host memory, are available today. Rasterization, scene queries
+and whole configurations are not, and there is no CPU device selector in the shipping
+player, CLI or Editor yet.
 
 ### One graph across devices
 
@@ -187,8 +189,9 @@ rasterizer nor the graph scheduler.
 
 [CPU1](https://github.com/The-Ludus-Project/Ludus/issues/4170) tests compilation.
 [CPU2](https://github.com/The-Ludus-Project/Ludus/issues/4171) owns admission and artifacts.
-[CPU3](https://github.com/The-Ludus-Project/Ludus/issues/4172) supplies dispatch and resources
-for [raster](https://github.com/The-Ludus-Project/Ludus/issues/4173) and
+[CPU3](https://github.com/The-Ludus-Project/Ludus/issues/4172) supplies
+[dispatch and resources](../modules/graphics/render-graph-cpu.md), with its
+[baseline gaps](../modules/graphics/render-graph-cpu.md#baseline-gaps), for [raster](https://github.com/The-Ludus-Project/Ludus/issues/4173) and
 [scene queries](https://github.com/The-Ludus-Project/Ludus/issues/4174).
 [CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) joins them in the CLI and
 installed SDK. [Editor capture and stepping](https://github.com/The-Ludus-Project/Ludus/issues/4176)

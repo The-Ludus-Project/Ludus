@@ -99,7 +99,8 @@ def _make_fake_reflection(entry, workgroup_size, *, parameters=None, stage='comp
                 'type': {'kind': 'vector', 'elementCount': 3, 'elementType': {'kind': 'scalar', 'scalarType': 'uint32'}},
             }],
             'threadGroupSize': list(workgroup_size),
-            'bindings': [{'name': item['name'], 'binding': copy.deepcopy(item['binding'])} for item in parameters],
+            'bindings': [{key: copy.deepcopy(item[key]) for key in ('name', 'binding', 'format') if key in item}
+                         for item in parameters],
         }],
     }
 
@@ -258,12 +259,131 @@ class CpuArtifactContractTests(unittest.TestCase):
             ('CPU_DISPATCH_VERSION', cpu.CPU_DISPATCH_VERSION),
             ('CPU_GROUP_RANGE_DIMENSIONS', cpu.CPU_GROUP_RANGE_DIMENSIONS),
             ('MAX_CPU_BINDINGS', cpu.MAX_CPU_BINDINGS),
+            ('CPU_LAYOUT_VERSION', cpu.CPU_LAYOUT_VERSION),
+            ('MAX_CPU_GLOBAL_BYTES', cpu.MAX_CPU_GLOBAL_BYTES),
         ):
             match = re.search(rf'inline constexpr foundation::uint32 {name}\s*=\s*(\d+);', text)
             self.assertIsNotNone(match, name)
             self.assertEqual(int(match[1]), expected, name)
         self.assertIn('MAX_CPU_ARTIFACT_BYTES = MAX_ARTIFACT_BYTES;', text)
         self.assertEqual(cpu.MAX_CPU_ARTIFACT_BYTES, build.MAX_ARTIFACT_BYTES)
+        self.assertIn(f'CPU_LAYOUT_MAGIC = 0x{cpu.CPU_LAYOUT_MAGIC:X}U;', text)
+        self.assertIn(f'CPU_KERNEL_FAILURE_SYMBOL = "{cpu.CPU_KERNEL_FAILURE_SYMBOL}";', text)
+        for name, expected in (('CPU_PARAMETER_NAME_BYTES', cpu.CPU_PARAMETER_NAME_BYTES),
+                               ('CPU_LAYOUT_HEADER_BYTES', cpu._LAYOUT_HEADER.size),
+                               ('CPU_PARAMETER_RECORD_BYTES', cpu._PARAMETER_RECORD.size)):
+            self.assertRegex(text, rf'inline constexpr foundation::usize {name} = {expected};')
+        for enumeration, values in (('CpuParameterKind', cpu.CPU_PARAMETER_KINDS),
+                                    ('CpuResourceAccess', {'Read': 0, 'ReadWrite': 1, 'Constant': 2}),
+                                    ('CpuComponentType', {'None': 0, 'Float32': 1, 'Uint32': 2})):
+            body = re.search(rf'enum class {enumeration} : foundation::uint32\s*\{{(.*?)\}};', text, re.S)[1]
+            self.assertEqual({key: int(value) for key, value in re.findall(r'^\s*(\w+) = (\d+),', body, re.M)}, values)
+        guard = re.search(r'CPU_BUFFER_GUARD_BYTES = (\d+);', text)[1]
+        prelude = (ROOT / 'cmake/shaders' / cpu.KERNEL_PRELUDE_NAME).read_text(encoding='utf-8')
+        self.assertIn(f'BUFFER_GUARD_BYTES = {guard};', prelude)
+        self.assertIn(f'uint32_t {cpu.CPU_KERNEL_FAILURE_SYMBOL}()', prelude)
+
+
+class CpuReflectionTests(unittest.TestCase):
+    """Global parameter shapes of compute kernels and their serialized layout."""
+
+    PROGRAM = {'id': 'Kernel', 'stage': 'compute', 'input': 'RayDispatch', 'output': 'Color'}
+
+    def setUp(self):
+        self.host = cpu.host_profile(os_name='linux', architecture='x86_64', pointer_bytes=8)
+
+    @staticmethod
+    def _parameter(name, offset, size, kind, **extra):
+        return {'name': name, 'binding': {'kind': 'uniform', 'offset': offset, 'size': size, 'elementStride': 0},
+                'type': kind, **extra}
+
+    @staticmethod
+    def _float(count=4, scalar='float32'):
+        element = {'kind': 'scalar', 'scalarType': scalar}
+        return element if count == 1 else {'kind': 'vector', 'elementCount': count, 'elementType': element}
+
+    def _verify(self, parameters):
+        return cpu.verify_host_reflection(
+            _make_fake_reflection('rgEntry', [8, 8, 1], parameters=parameters), entry='rgEntry',
+            workgroup_size=[8, 8, 1], schemas={}, program=self.PROGRAM, host=self.host)
+
+    def _texture(self, **extra):
+        return {'kind': 'resource', 'baseShape': 'texture2D', 'resultType': self._float(), **extra}
+
+    def test_layout_records_every_supported_global_shape(self):
+        fields = [
+            {'name': 'Rows', 'binding': {'kind': 'uniform', 'offset': 0, 'size': 64},
+             'type': {'kind': 'matrix', 'rowCount': 4, 'columnCount': 4, 'elementType': self._float(1)}},
+            {'name': 'Weights', 'binding': {'kind': 'uniform', 'offset': 64, 'size': 24},
+             'type': {'kind': 'array', 'elementCount': 3, 'uniformStride': 8, 'elementType': self._float(2)}},
+        ]
+        layout, digest = self._verify([
+            self._parameter('constants', 0, 8, {'kind': 'constantBuffer', 'elementType':
+                                                {'kind': 'struct', 'name': 'Constants', 'fields': fields}}),
+            self._parameter('words', 8, 16, {'kind': 'resource', 'baseShape': 'byteAddressBuffer',
+                                             'access': 'readWrite'}),
+            self._parameter('source', 24, 8, self._texture()),
+            self._parameter('target', 32, 8, self._texture(access='readWrite'), format='rgba8'),
+            self._parameter('linearClamp', 40, 8, {'kind': 'samplerState'}),
+        ])
+        self.assertEqual(layout['global_bytes'], 48)
+        data = cpu.encode_cpu_layout(layout, digest)
+        self.assertEqual(len(data), cpu.CPU_LAYOUT_HEADER_BYTES + 5 * cpu.CPU_PARAMETER_RECORD_BYTES)
+        header = cpu._LAYOUT_HEADER.unpack_from(data)
+        self.assertEqual(header[:10], (cpu.CPU_LAYOUT_MAGIC, 1, cpu.CPU_ADAPTER_VERSION, 8, 5, 48, 8, 8, 1, 0))
+        self.assertEqual(header[10].hex(), digest)
+        records = list(cpu._PARAMETER_RECORD.iter_unpack(data[cpu.CPU_LAYOUT_HEADER_BYTES:]))
+        self.assertEqual([record[:8] for record in records], [
+            (0, 2, 0, 8, 88, 0, 0, 0), (2, 1, 8, 16, 1, 0, 0, 0), (3, 0, 24, 8, 0, 1, 4, 0),
+            (4, 1, 32, 8, 0, 1, 4, 1), (5, 0, 40, 8, 0, 0, 0, 0)])
+        self.assertEqual(records[4][8].rstrip(b'\0'), b'linearClamp')
+
+    def test_unsupported_global_shapes_are_rejected(self):
+        cases = (
+            ('array texture', self._parameter('t', 0, 8, self._texture(array=True)), 'unsupported global resource'),
+            ('cube', self._parameter('t', 0, 8, {**self._texture(), 'baseShape': 'textureCube'}), 'unsupported global'),
+            ('signed texel', self._parameter('t', 0, 8, {**self._texture(), 'resultType': self._float(4, 'int32')}),
+             'unsupported texel component'),
+            ('format', self._parameter('t', 0, 8, self._texture(access='readWrite'), format='r11f_g11f_b10f'),
+             'unsupported storage format'),
+            ('comparison', self._parameter('s', 0, 8, {'kind': 'samplerComparisonState'}), 'unsupported global'),
+            ('slot size', self._parameter('t', 0, 16, self._texture()), 'texture global must have size 8'),
+            ('long name', self._parameter('n' * 64, 0, 8, self._texture()), 'exceeds 63 bytes'),
+        )
+        for label, parameter, message in cases:
+            with self.subTest(label), self.assertRaises(ToolingError) as caught:
+                self._verify([parameter])
+            self.assertIn(message, caught.exception.message)
+
+    def test_binding_and_global_limits_are_rejected(self):
+        parameters = [self._parameter(f'b{index}', index * 8, 8, self._texture()) for index in range(33)]
+        with self.assertRaises(ToolingError) as caught:
+            self._verify(parameters)
+        self.assertIn('exceed the limit of 32 bindings', caught.exception.message)
+
+    def _requirements(self, source):
+        snapshot = type('Snapshot', (), {'files': {'kernel.slang': source.encode('utf-8')}})()
+        return cpu._scan_reachable_requirements(['Main'], ['kernel.slang'], snapshot, stage='compute')
+
+    def test_atomic_storage_classes_are_distinguished(self):
+        buffer = 'RWStructuredBuffer<uint> counters;\n'
+        typed = 'RWStructuredBuffer<Atomic<uint> > counters;\n'
+        shared = 'groupshared uint tile[4];\n'
+        cases = (
+            (buffer + 'void Main()\n{\n InterlockedAdd(counters[0], 1);\n}\n', True, False),
+            (typed + 'void Main()\n{\n counters[0].add(1);\n}\n', True, False),
+            ('RWByteAddressBuffer raw;\nvoid Main()\n{\n raw.InterlockedAdd(0, 1);\n}\n', True, False),
+            (shared + 'void Main()\n{\n InterlockedAdd(tile[0], 1);\n}\n', True, True),
+            ('groupshared Atomic<uint> tile[4];\nvoid Main()\n{\n tile[0].add(1);\n}\n', False, True),
+            # Lane-local scratch needs neither, and unreachable storage adds no requirement.
+            (shared + 'void Main()\n{\n tile[0] = 1;\n}\n', False, False),
+            (shared + buffer + 'void Main()\n{\n InterlockedAdd(counters[0], 1);\n}\n', True, False),
+        )
+        for source, has_storage_atomics, has_group_atomics in cases:
+            with self.subTest(source):
+                requirements = self._requirements(source)
+                self.assertEqual(requirements['storage_atomics'], has_storage_atomics)
+                self.assertEqual(requirements['group_atomics'], has_group_atomics)
 
 
 class CpuArtifactBuildTests(unittest.TestCase):
@@ -292,7 +412,7 @@ class CpuArtifactBuildTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _fake_compile(self, program, wrapper_source, entry, workgroup_size, closure, snapshot, work, compiler,
-                      host, cancel):
+                      host, cancel, prelude):
         self.compile_calls.append((program['id'], program['stage'], entry, host['fp_mode'], host['optimization']))
         if self.compile_hook is not None:
             self.compile_hook(program, wrapper_source, host, cancel)
@@ -334,7 +454,12 @@ class CpuArtifactBuildTests(unittest.TestCase):
         self.assertEqual(plan['host_target'], cpu.host_target_identity(self.host))
         self.assertNotIn(str(self.root), (generation / 'plan.json').read_text(encoding='utf-8'))
         self.assertEqual({item['id'] for item in plan['programs']}, {'Color', 'Geometry'})
+        manifest_programs = {item['id']: item for item in json.loads(self.manifest.read_text())['programs']}
         for item in plan['programs']:
+            # Each program records its own constants, not those of whichever program compiled last.
+            self.assertEqual(item['bindings'], manifest_programs[item['id']].get('bindings', []))
+            stage = generation / 'programs' / item['key']
+            self.assertEqual((stage / cpu.LAYOUT_FILE_NAME).read_bytes()[40:72].hex(), item['layout_digest'])
             self.assertIn('source_map', item)
             self.assertIn('requirements', item)
             self.assertIn('layout_digest', item)
@@ -434,14 +559,14 @@ class CpuArtifactBuildTests(unittest.TestCase):
         original = color_source.read_text(encoding='utf-8')
         cases = (
             ('group_barriers', 'GroupMemoryBarrierWithGroupSync();'),
-            ('group_atomics', 'uint prev; InterlockedAdd(prev, 1u, prev);'),
+            ('group_atomics', 'InterlockedAdd(sharedCounter, 1u);'),
             ('derivatives', 'float dx = ddx(value.Color.x);'),
         )
         for expected_feature, snippet in cases:
             with self.subTest(feature=expected_feature):
                 self.compile_calls.clear()
                 color_source.write_text(
-                    original.replace('return ', snippet + ' return '),
+                    'groupshared uint sharedCounter;\n' + original.replace('return ', snippet + ' return '),
                     encoding='utf-8',
                 )
                 with self.assertRaises(ToolingError) as caught:

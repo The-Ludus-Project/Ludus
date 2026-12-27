@@ -1,0 +1,150 @@
+# CPU render-graph compute
+
+`Ludus::RenderGraphCpu` (`modules/graphics/render_graph_cpu`, headers under
+`ludus/graphics/render_graph_cpu/`) runs ordered compute passes over host memory.
+It is the CPU3 delivery ([#4172](https://github.com/The-Ludus-Project/Ludus/issues/4172))
+of the [CPU execution contract](../../architecture/render-graph-authoring.md#cpu-execution-of-a-graph).
+It depends on Foundation modules and `Ludus::RenderGraphFormat`, never on
+`Ludus::GraphicsRhi`, and is installed in the SDK.
+
+The module executes kernels that the
+[CPU builder](../../architecture/render-graph-authoring.md#admission-and-native-boundary)
+compiled from the same shader sources as the GPU packages. It is a component for
+hosts, not a device choice: nothing in the player, CLI or Editor calls it yet.
+[CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) adds that consumer.
+
+## Run a plan
+
+1. Build the package with `ludus render-graph build-cpu` and admit it. Each program
+   directory holds the native library and `layout.bin`, its checked global layout.
+2. Load the library in the host application and prepare a `CpuKernel` from the layout
+   bytes and two exported functions: the program entry and `LudusCpuTakeAccessFailures`.
+   Native shader code has the full rights of the process. The module does not open
+   libraries, so the host decides which deployment it trusts.
+3. Create resources in a `CpuResourceStore` and publish inputs with `Write`. Scene
+   records and constants are buffers. Images and depth are textures.
+4. Describe each pass with a `CpuDispatchRecord` and one `CpuPassBinding` per kernel
+   parameter, in the order that `CpuKernel::FindParameter` reports.
+5. Call `CpuGraphExecutor::Execute`. Read the exports, then release them.
+
+```cpp
+CpuResource result;
+store.CreateBuffer(byteExtent, result);
+
+CpuPassBinding bindings[2];
+bindings[sourceIndex] = {.Resource = source.Resource, .ReadVersion = source.Version};
+bindings[resultIndex] = {.Resource = result, .WriteVersion = 1};
+
+CpuPass pass{.KernelOrNull = &kernel, .Bindings = bindings};
+pass.Dispatch.Groups.End[0] = groupCountX;
+pass.Dispatch.Groups.End[1] = groupCountY;
+pass.Dispatch.Groups.End[2] = 1;
+pass.Dispatch.BindingCount = 2;
+std::memcpy(pass.Dispatch.LayoutDigest, kernel.GetHeader().LayoutDigest, IDENTITY_BYTES);
+
+const CpuResourceVersion exports[] = {{result, 1}};
+CpuExecutionReport report;
+const CpuGraphStatus status = executor.Execute(
+    store, {.Passes = {&pass, 1}, .Exports = exports, .JobSystemOrNull = &jobs}, report);
+```
+
+Every call returns a `CpuGraphStatus`; the example omits the checks. After a failure,
+`CpuExecutionReport` names the pass, the binding or the lowest failing group range.
+
+## Versions and storage
+
+A `CpuResource` is a logical identity and a `CpuResourceVersion` is one immutable
+generation of its contents. Neither contains an address. Version numbers rise by one
+for each write, and a later version never reuses an earlier number after publication.
+
+Leases connect versions to host storage:
+
+- The caller holds one lease for each version it writes with `Write` or lists in `Exports`.
+- During `Execute`, each remaining use of a version in the plan holds a lease. The executor
+  ends it after every group range of that pass has returned.
+- Storage becomes reusable when the last lease ends. `GetBackingIdentity` returns the
+  backing slot and its use count, so a test can prove when storage changed owner.
+
+A read/write binding with a `ReadVersion` starts from that version's contents. The new
+version takes over the same storage when no other use or caller lease remains, and
+copies it otherwise. A binding without a `ReadVersion` starts from zeros. Reading version
+1 after another pass produced version 2 is therefore valid and returns version 1.
+
+`MaxBytes` bounds live and retained storage together. `MaxRetainedBytes` bounds unused
+storage kept for reuse; zero frees every allocation as soon as its last lease ends, which
+lets a sanitizer detect a use after that point.
+
+## Execution guarantees
+
+- The executor validates the whole plan first: kernels, layout digests, group ranges,
+  version order, resource kinds, access, ranges, strides, formats, aliases and version
+  capacity. A rejected plan runs no kernel.
+- Passes run in order. A pass starts after every group range of the previous pass returned.
+- Inside a pass, group ranges run in any order on the
+  [FoundationThreading](../foundation/threading.md) job system, and the calling thread helps.
+  Without a job system, ranges run in ascending order on the calling thread. That is
+  the reference schedule.
+- Groups that write separate elements produce the same bytes for every worker count.
+  Atomic sums, minima and bit operations match too. A result that depends on the order of
+  atomic updates varies, as it does on a GPU.
+- Cancellation is polled before each range. A failing range stops new ranges, and every
+  range below it still runs, so the reported failure does not depend on the worker count.
+- Any failure or cancellation removes the versions that the plan wrote and returns their
+  numbers. Versions that the caller leases keep their contents.
+
+## Supported operations
+
+| Area | Supported |
+| --- | --- |
+| Buffers | Constant, structured and raw buffers with checked ranges. Offsets are multiples of 16 bytes. |
+| Textures | Two-dimensional, with mip levels: `rgba8`, `rgba16f`, `rgba32f`, `r32f`, `r32ui`, `rgba32ui`; `Depth32Float` for sampling only |
+| Samplers | Nearest and linear filters, clamp and repeat, no, nearest or linear mip selection through `SampleLevel` |
+| Atomics | `Interlocked` functions and `Atomic<T>` on 32-bit integers in storage buffers, and the methods of `RWByteAddressBuffer` |
+| Group memory | `groupshared` scratch that one invocation writes and reads, without barriers or atomics |
+
+An index outside a buffer or fixed array reports `AccessViolation`, and the plan publishes
+nothing. Texel loads and stores outside a texture return zero or do nothing, as on a GPU.
+`OutsideTexelCount` counts them.
+
+### Baseline gaps
+
+These operations have no CPU implementation. The builder rejects the first two before
+compilation, and the table names what detects the others.
+
+| Gap | Result today |
+| --- | --- |
+| Group barriers and synchronization | Admission rejects the program |
+| Atomics on `groupshared` memory | Admission rejects the program, because Slang gives each lane its own copy |
+| Texture arrays, cubes, volumes, signed texels, comparison samplers, other storage formats | Reflection rejects the program |
+| `Sample` with implicit derivatives in compute | `UnsupportedOperation` at run time |
+| Storage-texture quantization inside a pass | A pass that reads back a texel it wrote sees the unrounded value; the output version holds the rounded one |
+| Dynamic index of a vector or matrix component | Not checked by the generated bounds checks |
+| Rasterization | [#4173](https://github.com/The-Ludus-Project/Ludus/issues/4173) |
+| Scene and ray queries | [#4174](https://github.com/The-Ludus-Project/Ludus/issues/4174) |
+
+No gap falls back to another device or a second shader.
+
+## Checked kernels
+
+The builder force-includes `cpu_kernel_prelude.h` before Slang's generated C++. The
+prelude defines Slang's bound-check macros, implements the atomics and exports the failure
+counter. A failed check reads or writes element zero and records the failure on the
+calling thread; 256 guard bytes after each allocation keep that access inside the storage.
+A kernel library without the export cannot be prepared.
+
+Thanks to the Slang contributors, [*Slang CPU Target Support*, v2026.1.2](https://github.com/shader-slang/slang/blob/v2026.1.2/docs/cpu-target.md)
+(compute invocation ABI and the texture interfaces of `slang-cpp-types.h`), for the
+binary interface that the private adapter restates.
+
+## Tests
+
+`ludus_render_graph_cpu_tests` uses kernels written by hand against the kernel ABI and
+needs no shader tools. It covers partial groups, one and several workers, ordered passes,
+racing atomics, cancellation, malformed layouts and bindings, every allocation failure and
+storage reuse. When the configuration has a Slang compiler, `ludus_render_graph_cpu_kernels`
+compiles real kernels, including one through the complete package builder, and
+`ludus_render_graph_cpu_compiled_tests` runs them with the same comparisons.
+
+```bash
+ctest --test-dir <build> -R ludus_render_graph_cpu --output-on-failure
+```
