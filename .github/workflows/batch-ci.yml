@@ -193,9 +193,10 @@ jobs:
     if: needs.snapshot.outputs.should_run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    # Dispatch the health reader on changes from trusted main.
     permissions:
       contents: read
-      actions: read
+      actions: write
     outputs:
       should_stop: ${{ steps.watch.outputs.should_stop }}
     steps:

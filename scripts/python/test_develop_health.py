@@ -1,13 +1,18 @@
 """Exercise the develop health gate: red batches admit only proven fixes."""
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 import re
+import tempfile
 import unittest
 from unittest import mock
 
 import batch_ci
 import develop_health
+import develop_refresh
+import develop_rules
 
 
 HEAD = "d" * 40
@@ -263,9 +268,32 @@ class GateTests(unittest.TestCase):
                                        waiver=waiver)
 
     def add_evidence(self, workflow, jobs, head_sha=HEAD):
-        self.client.add_runs(workflow, f"head_sha={HEAD}&per_page={develop_health.MAX_EVIDENCE_RUNS}",
+        self.client.add_runs(workflow, f"event=workflow_dispatch&head_sha={HEAD}&per_page={develop_health.MAX_EVIDENCE_RUNS}",
                              [{"id": 50, "head_sha": head_sha}])
         self.client.add_jobs(50, jobs)
+
+    def test_workflow_distinguishes_denial_from_unavailable_or_stale_metadata(self):
+        self.client.add_batches((20, "failure", validated_jobs()))
+        event = {"pull_request": {"number": 7, "head": {"sha": HEAD}, "base": {"ref": "develop"}}}
+        self.client.responses["pulls/7"] = {**event["pull_request"], "state": "open", "body": ""}
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / "event.json"
+            output = Path(directory) / "output"
+            payload.write_text(json.dumps(event), encoding="utf-8")
+            environment = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(payload),
+                           "GITHUB_OUTPUT": str(output), "GITHUB_TOKEN": "test", "GITHUB_REPOSITORY": "a/b"}
+            with mock.patch.dict(os.environ, environment, clear=True), mock.patch("sys.argv", ["gate", "decide"]), \
+                    mock.patch("develop_health.GitHub", return_value=self.client), mock.patch("builtins.print"), \
+                    mock.patch("ci_scope.classify", return_value=(True, "", False)):
+                self.assertEqual(develop_health.main(), 0)
+                self.client.responses["pulls/7"]["head"] = {"sha": "a" * 40}
+                self.assertEqual(develop_health.main(), 1)
+                self.client.responses["pulls/7"]["head"] = {"sha": HEAD}
+                self.client.add_jobs(20, [])
+                self.assertEqual(develop_health.main(), 1)
+                self.client.add_batches((21, "success", validated_jobs((), True)))
+                self.assertEqual(develop_health.main(), 0)
+            self.assertEqual(output.read_text(encoding="utf-8"), "admitted=false\nadmitted=true\n")
 
     def test_green_develop_admits_every_change(self):
         green = develop_health.Health(21, "https://example.test/runs/21", ())
@@ -307,6 +335,14 @@ class GateTests(unittest.TestCase):
     def test_evidence_from_another_commit_does_not_count(self):
         self.add_evidence("ci.yml", [job("ASan and UBSan", "success")], head_sha="e" * 40)
         self.assertFalse(self.evaluate(body="Batch-Fix: native / ASan and UBSan")[0])
+
+    def test_newer_failed_evidence_supersedes_success_but_other_scopes_do_not(self):
+        self.add_evidence("ci.yml", [job("ASan and UBSan", "success")])
+        query = f"event=workflow_dispatch&head_sha={HEAD}&per_page={develop_health.MAX_EVIDENCE_RUNS}"
+        self.client.add_runs("ci.yml", query, [{"id": identifier, "head_sha": HEAD} for identifier in (50, 51)])
+        for result in ("failure", None, "skipped"):
+            self.client.add_jobs(51, [job("ASan and UBSan", result)])
+            self.assertEqual(self.evaluate(body="Batch-Fix: native / ASan and UBSan")[0], result == "skipped")
 
     def test_evidence_must_include_the_attempted_candidate(self):
         self.client.responses[f"compare/{CANDIDATE}...{HEAD}?per_page=1&page=2"] = {
@@ -362,45 +398,157 @@ class GateTests(unittest.TestCase):
 
 
 class ReevaluateTests(unittest.TestCase):
+    EARLY = "2026-12-27T01:00:00Z"
+    CHANGE = "2026-12-27T01:01:00Z"
+    START = "2026-12-27T01:01:10Z"
+    END = "2026-12-27T01:02:00Z"
+
     def setUp(self):
         self.client = FakeGitHub()
-        self.client.responses["actions/runs/40"] = {"id": 40, "conclusion": "failure", "html_url": "u",
-                                                    "path": ".github/workflows/batch-ci.yml", "head_branch": "main"}
-        self.client.responses["pulls?state=open&base=develop&per_page=100&page=1"] = [
-            {"number": 7, "head": {"sha": HEAD}}, {"number": 8, "head": {"sha": "e" * 40}}]
-        self.client.add_runs(develop_health.GATE_WORKFLOW, f"event=pull_request&head_sha={HEAD}&per_page=20",
-                             [{"id": 60, "head_sha": HEAD, "status": "completed"},
-                              {"id": 55, "head_sha": HEAD, "status": "completed"}])
-        self.client.add_jobs(60, [job("Develop health", "success", 601)])
-        self.client.add_runs(develop_health.GATE_WORKFLOW, f"event=pull_request&head_sha={'e' * 40}&per_page=20",
-                             [{"id": 61, "head_sha": "e" * 40, "status": "in_progress"}])
+        self.run = {"id": 40, "run_attempt": 1, "path": ".github/workflows/batch-ci.yml", "head_branch": "main"}
+        self.client.responses["actions/runs/40"] = self.run
+        self.client.responses["pulls?state=open&base=develop&per_page=30&page=1"] = [{"number": 7}]
+        self.pull = {"state": "open", "base": {"ref": "develop"}, "head": {"sha": HEAD}}
+        self.client.responses["pulls/7"] = self.pull
+        self.gate = {"id": 60, "head_sha": HEAD, "status": "completed", "pull_requests": [{"number": 7}],
+                     "created_at": self.EARLY, "run_attempt": 2}
+        self.client.add_runs(develop_health.GATE_WORKFLOW, develop_refresh.GATE_QUERY.format(HEAD),
+                             [self.gate, dict(self.gate, id=61, pull_requests=[{"number": 8}]),
+                              dict(self.gate, id=55)])
+        self.result = job("Develop health", "success", 601) | {"started_at": self.EARLY, "completed_at": self.END}
+        self.client.add_jobs(60, [self.result])
+        self.failure = job(FAILED[0], "failure") | {"completed_at": self.CHANGE}
+        self.client.add_batches((40, "failure", [self.failure]))
 
-    def test_red_batch_reruns_each_latest_gate_and_reports_in_progress_runs(self):
-        self.client.add_jobs(40, validated_jobs())
-        self.client.add_batches((40, "failure", validated_jobs()))
-        lines = develop_health.reevaluate(self.client, 40)
+    def refresh(self, trigger=40, attempt=1, should_write=True, sleep=lambda seconds: None):
+        with mock.patch("develop_refresh.write_summary") as summary:
+            status = develop_refresh.reevaluate(self.client, trigger, attempt, should_write=should_write, sleep=sleep)
+        return status, "\n".join(summary.call_args.args[0])
+
+    def test_stale_green_then_first_failure_late_failure_and_duplicate_completion(self):
+        self.client.responses[self.client.RUNNING] = {"workflow_runs": [self.run]}
+        self.assertEqual(self.refresh()[0], 0)
         self.assertEqual(self.client.posts, ["actions/jobs/601/rerun"])
-        self.assertIn("still in progress", "\n".join(lines))
+        self.result.update(started_at=self.START, conclusion="failure")
+        self.assertIn("p95=60s", self.refresh()[1])
+        self.assertEqual(len(self.client.posts), 1)
+        self.client.add_jobs(40, [self.failure, job(FAILED[1], "failure") | {"completed_at": self.END}])
+        self.refresh()
+        self.assertEqual(len(self.client.posts), 2)
+        self.result.update(started_at="2026-12-27T01:02:10Z", completed_at="2026-12-27T01:03:00Z")
+        self.client.responses[self.client.RUNNING] = {"workflow_runs": []}
+        self.refresh()
+        self.assertEqual(len(self.client.posts), 2)
 
-    def test_green_after_green_and_no_op_ticks_do_not_rerun(self):
-        green = validated_jobs(failed=(), promoted=True)
-        self.client.add_jobs(40, green)
-        self.client.add_batches((40, "success", green), (30, "success", green))
-        develop_health.reevaluate(self.client, 40)
-        self.client.add_jobs(40, no_op_jobs())
-        develop_health.reevaluate(self.client, 40)
+    def test_read_only_observation_separates_new_heads_stale_and_unknown(self):
+        self.assertIn("stale", self.refresh(None, should_write=False)[1])
+        self.result.update(started_at=self.START)
+        self.gate["created_at"] = self.START
+        self.assertNotIn("p95", self.refresh(None, should_write=False)[1])
+        self.gate["pull_requests"] = []
+        self.assertIn("unknown", self.refresh(None, should_write=False)[1])
         self.assertEqual(self.client.posts, [])
 
-    def test_green_after_red_reopens_blocked_pull_requests(self):
-        green = validated_jobs(failed=(), promoted=True)
-        self.client.add_jobs(40, green)
-        self.client.add_batches((40, "success", green), (30, "failure", validated_jobs()))
-        develop_health.reevaluate(self.client, 40)
+    def test_busy_and_missing_refreshes_are_visible_and_busy_is_retried(self):
+        self.gate["status"] = "in_progress"
+        status, report = self.refresh()
+        self.assertEqual(status, 1)
+        self.assertIn("still in progress", report)
+        self.assertIn("Missed 1", report)
+        self.assertEqual(self.refresh(sleep=lambda seconds: self.gate.update(status="completed"))[0], 0)
+        self.assertEqual(len(self.client.posts), 1)
+        self.client.add_jobs(60, [])
+        self.assertEqual(self.refresh()[0], 1)
+        self.assertEqual(len(self.client.posts), 1)
+
+    def test_unknown_decision_is_not_counted_as_fresh_or_successful(self):
+        self.result.update(started_at=self.START, conclusion="failure",
+                           steps=[{"name": "Read develop admission decision", "conclusion": "failure"}])
+        self.assertIn("unknown", self.refresh(None, should_write=False)[1])
+        self.assertEqual(self.client.posts, [])
+        self.refresh()
         self.assertEqual(self.client.posts, ["actions/jobs/601/rerun"])
 
-    def test_manual_dispatch_always_reruns(self):
-        develop_health.reevaluate(self.client, None)
+    def test_new_head_between_listing_and_write_never_reruns_old_head(self):
+        original = self.client.get
+        def read(path):
+            if path.startswith("actions/runs/60/jobs"):
+                self.pull["head"]["sha"] = "e" * 40
+            return original(path)
+        with mock.patch.object(self.client, "get", side_effect=read):
+            self.assertEqual(self.refresh()[0], 1)
+        self.assertEqual(self.client.posts, [])
+
+    def test_green_after_green_no_op_and_superseded_attempt_do_not_rerun(self):
+        green = validated_jobs(failed=(), promoted=True)
+        self.client.add_batches((40, "success", green), (30, "success", green))
+        self.refresh()
+        self.client.add_jobs(40, no_op_jobs())
+        self.refresh()
+        self.refresh(attempt=2)
+        self.assertEqual(self.client.posts, [])
+
+    def test_manual_cancellation_withdraws_a_running_rejection(self):
+        self.run.update(conclusion="cancelled", updated_at=self.CHANGE)
+        self.result["conclusion"] = "failure"
+        self.client.add_batches((40, "cancelled", [self.failure, job(batch_ci.PROMOTION_JOB, "cancelled")]),
+                                (30, "success", validated_jobs((), True)))
+        self.refresh()
         self.assertEqual(self.client.posts, ["actions/jobs/601/rerun"])
+        self.result.update(started_at=self.START, conclusion="success")
+        self.refresh()
+        self.assertEqual(len(self.client.posts), 1)
+
+    def test_recovery_and_manual_dispatch_reopen_blocked_pull_requests(self):
+        self.result["conclusion"] = "failure"
+        self.client.add_batches((40, "success", validated_jobs((), True)), (30, "failure", validated_jobs()))
+        self.client.responses[self.client.batch_page(1)]["workflow_runs"][0]["updated_at"] = self.CHANGE
+        self.refresh()
+        self.result["started_at"] = self.START
+        self.refresh()
+        self.assertEqual(self.client.posts, ["actions/jobs/601/rerun"])
+        self.refresh(None)
+        self.assertEqual(len(self.client.posts), 2)
+
+
+class RuleTests(unittest.TestCase):
+    def setUp(self):
+        self.client = FakeGitHub()
+        self.required = [{"context": name, "integration_id": 15368} for name in develop_rules.BASE_CHECKS]
+        self.client.responses["rules/branches/develop?per_page=100"] = [
+            {"type": "required_status_checks", "parameters": {"required_status_checks": self.required}}]
+        self.classic = {"checks": [], "contexts": [], "enforcement_level": "off"}
+        self.client.responses["branches/develop"] = {
+            "protection": {"enabled": False, "required_status_checks": self.classic}}
+
+    def audit(self, phase="advisory"):
+        with mock.patch("builtins.print") as output:
+            status = develop_rules.audit(self.client, phase)
+        self.assertEqual(self.client.posts, [])
+        return status, str(output.call_args_list)
+
+    def test_advisory_and_required_intent_pin_providers_and_preserve_original_three(self):
+        self.assertEqual(self.audit()[0], 0)
+        self.assertEqual(self.audit("required")[0], 1)
+        self.required.append({"context": "Develop health", "integration_id": 15368})
+        self.assertEqual(self.audit()[0], 1)
+        self.assertEqual(self.audit("required")[0], 0)
+        self.required[0]["integration_id"] = None
+        self.assertEqual(self.audit("required")[0], 1)
+        self.required.pop(0)
+        self.assertEqual(self.audit("required")[0], 1)
+
+    def test_classic_and_rulesets_combine_and_unknown_does_not_hide_known_drift(self):
+        self.client.responses["branches/develop"]["protection"]["enabled"] = True
+        self.classic.update(checks=[{"context": "Develop health", "app_id": 15368}], contexts=["Develop health"])
+        self.assertEqual(self.audit("required")[0], 0)
+        del self.client.responses["branches/develop"]
+        status, report = self.audit()
+        self.assertEqual(status, 2)
+        self.assertIn("UNKNOWN classic", report)
+        self.assertNotIn("DRIFT", report)
+        self.required[0]["integration_id"] = 999
+        self.assertIn("DRIFT unexpected", self.audit()[1])
 
 
 class WorkflowContractTests(unittest.TestCase):
@@ -476,7 +624,10 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn(f"name: {develop_health.GATE_JOB}\n", gate)
         self.assertNotIn("needs:", gate)
         self.assertNotIn("write", gate)
-        self.assertIn("develop_health.py gate", gate)
+        self.assertIn("develop_health.py decide", gate)
+        self.assertIn("name: Read develop admission decision", gate)
+        self.assertIn("if: steps.decision.outputs.admitted != 'true'", gate)
+        self.assertIn("exit 1", gate)
         ci = (self.ROOT / ".github/workflows" / develop_health.PULL_REQUEST_WORKFLOW).read_text(encoding="utf-8")
         self.assertNotIn(f"name: {develop_health.GATE_JOB}\n", ci)
 
@@ -486,7 +637,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("branches: [main]", workflow)
         self.assertIn("actions: write", workflow)
         self.assertNotIn("contents: write", workflow)
-        self.assertIn("develop_health.py reevaluate", workflow)
+        self.assertIn("develop_refresh.py reevaluate", workflow)
 
 
 if __name__ == "__main__":
