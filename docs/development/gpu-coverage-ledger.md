@@ -124,20 +124,40 @@ log. The device record has every field of a ledger row:
 `adapter` is `physical`, `software` or `paravirtual`. `source` is `hosted-ci`,
 `device-lane`, `manual` or `contributor`. For each capability the script writes:
 
-- **Passed** when a mapped test passed without reporting the capability
-  unavailable.
-- **Gap** when a test reported the capability unavailable.
-- **Failed** when a mapped test failed.
-- **Inconsistent** when one test proved the capability and another on the same
-  device reported it unavailable.
+- **Failed** if any mapped attempt failed or started without a complete
+  result. A later pass cannot erase that failure.
+- **Inconsistent** if one attempt proved the capability and another reported
+  it unavailable, or if the device evidence conflicts. A failure takes
+  precedence over a conflict.
+- **Passed** if a mapped test passed without reporting the capability
+  unavailable and the checks above cleared.
+- **Gap** if a test reported the capability unavailable and none proved it.
 
-Skipped tests that name no capability are listed as unclassified and never count
-as evidence. A capability tag inside a passing test is still a gap: a Catch2
-executable can pass while its ray-query cases skip. The JSON output also warns
-when the log names an adapter (`Vulkan adapter: …`) that the device record does
-not. Logs recorded before the tag existed are read through the script's
-`LEGACY_MESSAGES`. The script exits with 1 for a failed or inconsistent row and
-2 for invalid input.
+A capability tag inside a passing test still records a gap because Catch2 can
+skip individual cases. Skips without a named capability are unclassified.
+Older logs use the messages in `LEGACY_MESSAGES`. With parallel tests, use
+`ctest -V` so each output line carries its test number. Ambiguous tags stay
+unattributed and still count as evidence of unavailability.
+
+Each `Test project` header starts a numbered section, even for the same build
+directory. Section 0 covers output before the first header. The first log line
+of each attempt distinguishes retries that reuse a test number. Markdown keeps
+the ledger columns and prints attempt details to standard error. JSON includes
+`attempts`, their statuses and unavailable capabilities, and the observed
+`adapters`. An empty adapter list means the log cannot corroborate the device
+record. The record still supplies the identity.
+
+Every logged backend and adapter name must match the record. The device lane
+may append a PCI ID such as `(8086:3ea0)` to the name. Known software and
+paravirtual names must agree with the adapter kind. A contradiction affects
+the entire input. The command exits with 1 for contradictions, failures or
+inconsistent evidence, 2 for invalid input and 0 otherwise.
+
+To qualify a clean rerun, capture that CTest invocation in a fresh file, for
+example `ctest -V -R '^ludus_rhi_ray_queries$' > rerun.log 2>&1`. Pass only
+that file with `--log rerun.log` and supply its own matching `--device` record.
+Keep the original log and failure linked alongside the rerun. Verify the
+tested commit and evidence link before updating the ledger.
 
 ### Check the source attempts before accepting a row
 
