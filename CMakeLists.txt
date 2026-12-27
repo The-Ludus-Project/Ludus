@@ -711,6 +711,9 @@ else()
     # Reference GameHost executable (project-live-reload). Built alongside the
     # smoke apps; it links Ludus::GameHost and no Qt. Windows hosts it too (D6c).
     add_subdirectory(apps/game_host)
+    if(LUDUS_BUILD_SMOKE_APP OR LUDUS_BUILD_TESTS)
+        add_subdirectory(apps/link_session)
+    endif()
 
     if(LUDUS_BUILD_TESTS)
         enable_testing()

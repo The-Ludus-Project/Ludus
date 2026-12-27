@@ -204,7 +204,7 @@ called, if at all, by an application loop:
 | [Fluid field](fluid-field.md) | `Field::TryAdvance` | [World reference](../examples/world-demo.md#room-water) `GameWorld::RunTick` in Motion, by the fixed tick duration; native Raster Play's fluid surfaces at fixed World ticks. Module and SDK tests, Wasm probe. |
 | [Animation](skeletal-animation.md) | `TryEvaluateComponentPose` | Module and SDK tests |
 | [Sequencer](sequencer-cinematics.md) | `TryEvaluateSequenceObject`, `TryEvaluateSequenceCamera` | [World Demo](sequencer-cinematics.md#world-demo-playback) samples the player and camera together after ticks and before draw extraction. Offline capture samples the camera at each scheduled output time. |
-| [Network link simulator](networking.md) | `LinkSimulator::Send`, `Receive` | Core, session, replication and SDK tests |
+| [Network link simulator](networking.md) | `LinkSimulator::Send`, `Receive` | [Headless link session](networking.md#run-the-headless-link-session) drains both directions at BeginTick and sends after EndTick using tick-derived microseconds. |
 | [Audio](audio-authoring.md) | `AudioSystem::Service`, `AudioAppAdapter::Update`, content `Loader::Service` | `audio-content` example; editor audio preview and startup sound service loops |
 | [Resources](resource-management.md) | `resources::Manager::Service` | `audio-content` example; editor render preview during scene residency setup and teardown |
 | Behavior and Luau | `LuauProvider::Invoke`, `BeginDebug` (per event) | `scripted-game` module on a key press; `tools/script-session` |
