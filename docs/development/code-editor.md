@@ -100,6 +100,9 @@ revision paired with the running build.
   paused with no stopped script, the debugger controls are disabled. Installed
   breakpoints stay marked, and a breakpoint that you add or clear waits until a
   script stops or Play resumes.
+
+  ![Scripts while Play is paused: a Step stopped at the breakpoint on line 11, the inspect and step buttons are enabled, and Interact, Replay to Bookmark, Step and Resume are disabled](../assets/editor/paused-script-debugger.png)
+
 - **Play capture.** After a short Live Play run, select the rule node or
   source line to stop at, state the expected command count and tick, and choose
   **Capture Play**. The Editor saves the run's inputs, decisions, package and
