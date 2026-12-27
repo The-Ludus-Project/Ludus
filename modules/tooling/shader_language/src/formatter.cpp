@@ -168,8 +168,8 @@ public:
         {
             return finish(Status::Failed);
         }
-        if (markGenericBrackets() == false || computeEndLines() == false ||
-            mLayout.Cells.TryResize(mTokens.GetSize()) == false)
+        if (mLayout.Cells.TryResize(mTokens.GetSize()) == false || markGenericBrackets() == false ||
+            computeEndLines() == false)
         {
             return finish(Status::OutOfMemory);
         }
@@ -403,6 +403,10 @@ private:
                 if (spell(open - 1) == "template")
                 {
                     mIsGeneric[index] = TEMPLATE_HEADER_CLOSE;
+                }
+                else if (isPunctuator(index + 1, Punctuator::LeftParenthesis) == true)
+                {
+                    mLayout.Cells[index + 1].Callee = open - 1;
                 }
                 open = index;
             }
@@ -976,13 +980,13 @@ private:
     }
 
     // Function signatures have a return type before the name. Leave parameter layout to SF3.
-    [[nodiscard]] bool isDeclaration(usize open) const noexcept
+    [[nodiscard]] bool isDeclaration(usize callee) const noexcept
     {
-        if (open < 2 || mLayout.Cells[open - 2].IsDirective == true)
+        if (callee == 0 || mLayout.Cells[callee - 1].IsDirective == true)
         {
             return false;
         }
-        const usize before = open - 2;
+        const usize before = callee - 1;
         return (mTokens[before].Kind == TokenKind::Identifier && spell(before) != "return") ||
                (isGeneric(before) == true && isPunctuator(before, Punctuator::Comma) == false);
     }
@@ -1069,7 +1073,14 @@ private:
             cell.IsBarrier = isCode == false || (isOriginalBreak == true &&
                                                  token.Location.Line - mEndLines[mPreviousToken] >= MAX_LINE_BREAKS);
             cell.IsGeneric = isGeneric(index);
-            cell.IsCall = isArgumentListStart(index) == true && isDeclaration(index) == false;
+            if (isArgumentListStart(index) == true)
+            {
+                if (isGeneric(index - 1) == false)
+                {
+                    cell.Callee = index - 1;
+                }
+                cell.IsCall = isDeclaration(cell.Callee) == false;
+            }
             cell.HasSpace = needsSpace(index) == true || isJoinSafe(index) == false;
         }
         if (isNewLine == true)

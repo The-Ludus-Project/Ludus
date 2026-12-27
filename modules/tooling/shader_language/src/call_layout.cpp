@@ -300,25 +300,26 @@ private:
             ++end;
         }
         const usize suffix = mCells[end - 1].FlatEnd - mCells[close].FlatEnd;
-        const bool hasAssignment = open >= 2 && mTokens[open - 2].Symbol == Punctuator::Equal &&
-                                   mCells[open - 2].IsDirective == false && mCells[open - 1].IsBarrier == false;
+        const usize callee = mCells[open].Callee;
+        const bool hasAssignment = callee > 0 && mTokens[callee - 1].Symbol == Punctuator::Equal &&
+                                   mCells[callee - 1].IsDirective == false && mCells[callee].IsBarrier == false;
         Line prefix = inoutLine;
-        if (hasAssignment == true && mCells[open - 1].ShouldStartLine == true)
+        if (hasAssignment == true && mCells[callee].ShouldStartLine == true)
         {
-            prefix.Column = assignment.Column + 1 + width(open - 1, open + 1);
+            prefix.Column = assignment.Column + 1 + width(callee, open + 1);
             prefix.Indent = assignment.Indent;
         }
         Line best = trial(open, suffix, prefix);
         if (hasAssignment == true)
         {
-            LayoutCell& name = mCells[open - 1];
+            LayoutCell& name = mCells[callee];
             name.IsPlanned = true;
             name.ShouldStartLine = false;
             if (best.Breaks != 0 || best.Overflow != 0)
             {
                 Line split;
                 split.Indent = prefix.Indent + mStyle.Continuation;
-                split.Column = split.Indent + width(open - 1, open + 1);
+                split.Column = split.Indent + width(callee, open + 1);
                 Line other = trial(open, suffix, split);
                 ++other.Breaks;
                 if (other.Overflow < best.Overflow ||

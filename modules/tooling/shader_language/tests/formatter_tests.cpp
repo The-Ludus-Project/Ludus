@@ -458,6 +458,21 @@ TEST_CASE("LUSL call packing wraps outside first and aligns only within the limi
     RequireFormatted("F(a,\n#if A\nb,\n#endif\nc);", "F(a,\n#if A\n  b,\n#endif\n  c);\n");
 }
 
+TEST_CASE("LUSL layout finds the callee before its generic arguments", "[shader-language][formatter]")
+{
+    RequireFormatted("LongFunction<float32>(firstArgument, secondArgument);",
+                     "LongFunction<float32>(\n    firstArgument,\n    secondArgument);\n",
+                     "24");
+    RequireFormatted("LongFunction<Outer<Inner>>(firstArgument, secondArgument);",
+                     "LongFunction<Outer<Inner>>(\n    firstArgument,\n    secondArgument);\n",
+                     "24");
+    RequireFormatted("longVariable = Pick<float32, 4>(a, b);",
+                     "longVariable =\n    Pick<float32, 4>(a,\n                     b);\n",
+                     "24");
+    RequireFormatted("float32 Read<float32>(in float32 a,\nin float32 b);",
+                     "float32 Read<float32>(in float32 a,\n                      in float32 b);\n");
+}
+
 TEST_CASE("LUSL layout bounds indentation, tokens and depth", "[shader-language][formatter]")
 {
     const std::string name(80, 'A');
