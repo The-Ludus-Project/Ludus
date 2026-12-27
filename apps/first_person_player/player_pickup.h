@@ -28,7 +28,8 @@ public:
     // Resolve all parts before applying retained exclusions to the candidate scene.
     [[nodiscard]] bool Open(foundation::BorrowedView<WorldPickup> grants,
                             const PlayableSnapshot& snapshot,
-                            PlayerScene& inoutScene) noexcept;
+                            PlayerScene& inoutScene,
+                            WorldPickup* flashlightOrNull = nullptr) noexcept;
     [[nodiscard]] PickupBinding* FindReachableOrNull(foundation::math::Vector3d eyeWorld,
                                                      const gameplay::traversal::WalkingController& walk) noexcept;
 

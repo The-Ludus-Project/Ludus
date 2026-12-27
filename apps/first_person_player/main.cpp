@@ -118,11 +118,14 @@ struct Controls final
 constexpr input::ActionId INTERACT_ACTION = 0;
 constexpr input::Binding INTERACT_BINDINGS[] = {
     { .Action = INTERACT_ACTION, .PhysicalKey = input::Key::KeyE },
+    { .Action = FLASHLIGHT_ACTION, .PhysicalKey = input::Key::KeyF },
+    { .Action = LANTERN_ACTION, .PhysicalKey = input::Key::KeyL },
 };
 void Record(void* context, const input::KeyboardRecord& record) noexcept
 {
     Controls& controls = *static_cast<Controls*>(context);
-    if (record.PhysicalKey == input::Key::KeyE)
+    if (record.PhysicalKey == input::Key::KeyE || record.PhysicalKey == input::Key::KeyF ||
+        record.PhysicalKey == input::Key::KeyL)
     {
         static_cast<void>(controls.Actions.Ingest(record));
     }
@@ -353,6 +356,34 @@ void DrivePickupFixture(Controls& inoutControls, uint32 frame) noexcept
     }
 }
 
+void DriveFlashlightFixture(Controls& inoutControls, uint32 frame, input::RelativePointerMotion& outMotion) noexcept
+{
+    DrivePickupFixture(inoutControls, frame);
+    constexpr uint32 BEFORE_PICKUP = 2;
+    constexpr uint32 TURN_ON = 18;
+    constexpr uint32 AIM = 22;
+    constexpr uint32 TURN_OFF = 23;
+    constexpr uint32 RETURN_ON = 27;
+    constexpr uint32 TURN_COUNTS = 100;
+    outMotion = {};
+    if (frame == AIM)
+    {
+        outMotion.Horizontal = TURN_COUNTS;
+    }
+    if (frame == BEFORE_PICKUP || frame == TURN_ON || frame == TURN_OFF || frame == RETURN_ON)
+    {
+        Record(&inoutControls, { .PhysicalKey = input::Key::KeyF });
+    }
+    else if (frame == TURN_ON + 1 || frame == RETURN_ON + 1)
+    {
+        Record(&inoutControls, { .PhysicalKey = input::Key::KeyF, .Repeat = true });
+    }
+    else if (frame == BEFORE_PICKUP + 1 || frame == TURN_ON + 2 || frame == TURN_OFF + 1)
+    {
+        Record(&inoutControls, { .Transition = input::KeyTransition::Up, .PhysicalKey = input::Key::KeyF });
+    }
+}
+
 void DriveRouteFixture(Controls& inoutControls, uint32 frame) noexcept
 {
     constexpr uint32 OUT_OF_RANGE_PRESS = 1;
@@ -502,7 +533,8 @@ PresentWhenReady(PlayerRenderer& inoutRenderer, rhi::SurfaceHandle surface, floa
         return {};
     }
     rr::ViewDescription view;
-    if (candidate->Open(frame.Device, shouldVerifyFixture, &inoutRoute) == false ||
+    if (candidate->Open(frame.Device, shouldVerifyFixture, &inoutRoute, frame.Outgoing.Flashlight.GetState()) ==
+            false ||
         candidate->Renderer.Resize(frame.Target.Width, frame.Target.Height) == false ||
         candidate->BuildView(frame.Target, 0, view) == false)
     {
@@ -554,6 +586,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     {
         return false;
     }
+    inoutActive->Flashlight.Report();
     const bool isTrial = gTrial.IsEnabled();
     if (isTrial == true && (inoutActive->GetIdentity() != "response-doorway" ||
                             inoutActive->Renderer.PrepareResponseMarker(gTrial.IsLower()) == false))
@@ -762,7 +795,12 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         else if (shouldVerifyRoute == true)
         {
-            if (routeOrNull->GetPickups().IsEmpty() == false)
+            if (world.Flashlight.GetPickupOrNull() != nullptr ||
+                world.Flashlight.GetState() != FlashlightState::Available)
+            {
+                DriveFlashlightFixture(controls, frames, motion);
+            }
+            else if (routeOrNull->GetPickups().IsEmpty() == false)
             {
                 DrivePickupFixture(controls, frames);
             }
@@ -830,6 +868,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
         }
         const math::Vector3d priorEyeWorld = world.EyeWorld;
+        bool hasFlashlightChange = false;
         PickupBinding* stagedPickupOrNull = nullptr;
         bool hasSequenceChange = false;
         BehaviorStage behaviorStage;
@@ -957,6 +996,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     transition.OnPresented();
                     world.Behavior.SetDebugTarget(nullptr, worldGeneration);
                     ++worldGeneration;
+                    candidate->Flashlight.Report();
                     candidate->Behavior.SetDebugTarget(native.HostedSurfaceOrNull, worldGeneration);
                     world.RenderLogic.SetText(nullptr);
                     renderText.SetTarget(native.HostedSurfaceOrNull, worldGeneration, shouldLogRenderText);
@@ -994,6 +1034,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 stagedPickupOrNull = pickupOrNull;
                 stagedPickupOrNull->SetExcluded(true, world.Scene);
+                hasFlashlightChange = world.Flashlight.StagePickup(*stagedPickupOrNull, world.Scene);
             }
             const bool hasSequenceInteraction =
                 hasUnclaimedEntityPress == true &&
@@ -1011,9 +1052,20 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 behaviorStage = world.Behavior.Interact(world.EyeWorld, inputStep, world.Scene);
             }
+            // Interact wins a simultaneous press. One provider transaction owns the candidate frame.
+            if (hasPresented == true && interact.Pressed == false && transition.IsActive() == false)
+            {
+                const PlayerBehaviorBinding* carriedOrNull = world.Flashlight.GetPressedOrNull(controls.Actions);
+                if (carriedOrNull != nullptr)
+                {
+                    behaviorStage = world.Behavior.Interact(world.EyeWorld, inputStep, world.Scene, carriedOrNull);
+                    hasFlashlightChange = behaviorStage.HasLightChange;
+                }
+            }
             hasSequenceChange = world.Sequences.Stage(simulationSeconds, world.Scene);
         }
-        const bool hasInteractionLightChange = hasSwitchChange == true || behaviorStage.HasLightChange == true;
+        const bool hasInteractionLightChange =
+            hasSwitchChange == true || behaviorStage.HasLightChange == true || hasFlashlightChange == true;
         const float64 utcDays = world.SkyClock.GetUtcDays(simulationSeconds);
         const bool hasSkyChange = world.Snapshot.Earth.Lights.IsEmpty() == false &&
                                   (utcDays != stagedUtcDays || behaviorStage.HasLightChange == true);
@@ -1025,10 +1077,11 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                       world.Scene.SampleLightFlicker(simulationSeconds) == true;
         const bool hasInstanceChange =
             stagedPickupOrNull != nullptr || hasSequenceChange == true || behaviorStage.HasDoorChange == true;
-        const bool hasLightChange =
-            hasInteractionLightChange == true || hasFlickerChange == true || hasSkyChange == true;
         const bool hasCameraChange = isResized == true || hasPresented == false || world.EyeWorld != priorEyeWorld ||
                                      (shouldSimulate == true && (motion.Horizontal != 0 || motion.Vertical != 0));
+        const bool hasLightChange =
+            hasInteractionLightChange == true || hasFlickerChange == true || hasSkyChange == true ||
+            (hasCameraChange == true && world.Flashlight.GetState() == FlashlightState::CarriedOn);
         const uint32 renderLogicChanges = (shouldSimulate == true ? RENDER_LOGIC_TIME : 0) |
                                           (hasCameraChange == true ? RENDER_LOGIC_CAMERA : 0) |
                                           (hasLightChange == true ? RENDER_LOGIC_LIGHTS : 0) |
@@ -1057,12 +1110,15 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             rhi::RasterStatus updated = world.Renderer.Update(world.Scene,
                                                               view,
                                                               world.Simulation.Fluids.GetRevision(),
-                                                              hasInteractionLightChange == true ||
-                                                                  hasFlickerChange == true || hasSkyChange == true,
+                                                              hasLightChange,
                                                               hasInstanceChange);
             if (behaviorStage.HasLightChange == true || behaviorStage.HasDoorChange == true)
             {
                 world.Behavior.Finish(updated == rhi::RasterStatus::Ready, world.Scene, world.Walk);
+            }
+            if (hasFlashlightChange == true)
+            {
+                world.Flashlight.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
             }
             if (hasSwitchChange == true)
             {
@@ -1096,8 +1152,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 updated = world.Renderer.Update(world.Scene,
                                                 view,
                                                 world.Simulation.Fluids.GetRevision(),
-                                                hasInteractionLightChange == true || hasFlickerChange == true ||
-                                                    hasSkyChange == true,
+                                                hasLightChange,
                                                 hasInstanceChange);
             }
             if (updated == rhi::RasterStatus::CapacityExceeded)

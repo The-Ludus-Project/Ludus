@@ -476,8 +476,8 @@ void WorldCellSources::collectReferences(const WorldDocument& world,
             const QString id = property.value("id"_L1).toString();
             const QString type = property.value("type"_L1).toString();
             const QString target = values.value(id).toString();
-            const bool isProjectFile =
-                (component == behavior && id == "asset"_L1) || (component == sequence && id == "clip"_L1);
+            const bool isProjectFile = ((component == behavior || component == "flashlight"_L1) && id == "asset"_L1) ||
+                                       (component == sequence && id == "clip"_L1);
             if (target.isEmpty() == true || (type != "entity"_L1 && type != "asset"_L1 && isProjectFile == false))
             {
                 continue;

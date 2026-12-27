@@ -295,6 +295,7 @@ public:
     /// Select one entity of the open World by ID, as a hierarchy click does.
     /// @return False when the World has no such entity (for example an imported scene object).
     [[nodiscard]] bool SelectEntity(const QString& id);
+    void RevealFlashlightField(const QString& entity, const QString& field);
     void RevealSwitchRule(const QString& entity, const QString& repair);
     void BeginSwitchTrace(const QString& world);
     void AppendSwitchTrace(const QString& chunk);

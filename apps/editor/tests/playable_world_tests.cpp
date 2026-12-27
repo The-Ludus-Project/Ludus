@@ -8,6 +8,7 @@
 #include "internal/render_scene.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_document.h"
+#include "internal/world_play_behavior.h"
 #include "internal/world_renderable.h"
 #include "internal/world_switch_inspector.h"
 #include "scene_fixture.h"
@@ -933,6 +934,95 @@ TEST_CASE("Saved World prepares an Editor-authored Fluid Surface from a portable
         CHECK(error.contains(QStringLiteral("remove Static Collider")) == true);
     }
 }
+TEST_CASE("Flashlight saves camera mount, pickup, named action and spotlight and locates a broken field",
+          "[world][playable-world][flashlight][world-switch]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    QString error;
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset("world.schema.json"_L1, schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    const foundation::identity::EntropySource entropy = platform::GetSystemEntropySource();
+    QString spawn;
+    QString prop;
+    QString lamp;
+    REQUIRE(CreateWorldObject(world, entropy, "First Person Player"_L1, spawn, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Cube"_L1, prop, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Spot Light"_L1, lamp, error) == true);
+    REQUIRE(world.Attach(spawn, error, "flashlight"_L1) == true);
+    QJsonObject parts = world.Entity(spawn).value("components"_L1).toObject();
+    QJsonObject rule = parts.value("flashlight"_L1).toObject();
+    rule.insert("player"_L1, spawn);
+    rule.insert("pickup"_L1, prop);
+    rule.insert("light"_L1, lamp);
+    rule.insert("attachment"_L1, "Right shoulder"_L1);
+    rule.insert("offsetX"_L1, 0.1);
+    rule.insert("offsetY"_L1, -0.1);
+    rule.insert("offsetZ"_L1, -0.4);
+    rule.insert("action"_L1, "Lantern (L)"_L1);
+    rule.insert("startsOn"_L1, true);
+    parts.insert("flashlight"_L1, rule);
+    REQUIRE(world.Edit(spawn, parts, "Explorer"_L1, error) == true);
+    QJsonObject lampParts = world.Entity(lamp).value("components"_L1).toObject();
+    QJsonObject light = lampParts.value("light"_L1).toObject();
+    light.insert("intensity"_L1, 42);
+    light.insert("range"_L1, 7);
+    light.insert("innerAngle"_L1, 30);
+    light.insert("outerAngle"_L1, 60);
+    lampParts.insert("light"_L1, light);
+    REQUIRE(world.Edit(lamp, lampParts, "Beam"_L1, error) == true);
+    WorldDocument reopened;
+    REQUIRE(reopened.LoadSchema(schema, error) == true);
+    REQUIRE(reopened.Load(world.Encode(), error) == true);
+    const QString output = temporary.filePath("hall.luplay"_L1);
+    const auto prepare = [&] {
+        return PreparePlayableWorld(temporary.path(),
+                                    "hall.world.json"_L1,
+                                    reopened,
+                                    "raster"_L1,
+                                    output,
+                                    nullptr,
+                                    error,
+                                    nullptr,
+                                    QByteArrayLiteral("behavior package"));
+    };
+    const bool isPrepared = prepare();
+    INFO(error.toStdString());
+    REQUIRE(isPrepared == true);
+    const QByteArray accepted = ReadBytes(output);
+    first_person::PlayableSnapshot snapshot;
+    REQUIRE(Decode(accepted, snapshot) == true);
+    REQUIRE(snapshot.Behaviors.GetSize() == 1);
+    const first_person::PlayerBehaviorBinding& binding = snapshot.Behaviors[0];
+    CHECK(binding.Player == spawn.toStdString());
+    CHECK(binding.Pickup == prop.toStdString());
+    CHECK(binding.OffsetView == foundation::math::Vector3{0.3F, -0.3F, -0.4F});
+    CHECK(binding.Action == "Lantern (L)");
+    CHECK(binding.ShouldStartOn == true);
+    REQUIRE(snapshot.Scene.Lights.GetSize() == 1);
+    CHECK(snapshot.Scene.Lights[0].SourceId == binding.LightSourceId);
+    CHECK(snapshot.Scene.Lights[0].IntensityRgb.X == Catch::Approx(42));
+    CHECK(snapshot.Scene.Lights[0].Range == 7);
+    CHECK(snapshot.Scene.Lights[0].InnerCos == Catch::Approx(0.8660254));
+    CHECK(snapshot.Scene.Lights[0].OuterCos == Catch::Approx(0.5));
+    QByteArray unknownAction = accepted;
+    unknownAction.replace("Lantern (L)", "Unknown (X)");
+    first_person::PlayableSnapshot rejected;
+    CHECK(Decode(unknownAction, rejected) == false);
+    rule.insert("light"_L1, "missing-spot"_L1);
+    parts.insert("flashlight"_L1, rule);
+    REQUIRE(reopened.Edit(spawn, parts, "Explorer"_L1, error) == true);
+    QString field;
+    CHECK(FindFlashlightProblem(reopened, field, error) == spawn);
+    CHECK(field == "light"_L1);
+    CHECK(prepare() == false);
+    CHECK(error.contains("Spot Light"_L1) == true);
+    CHECK(ReadBytes(output) == accepted);
+}
+
 TEST_CASE("Interact Behavior binds an optional Door and explains one that cannot open",
           "[world][playable-world][world-behavior]")
 {

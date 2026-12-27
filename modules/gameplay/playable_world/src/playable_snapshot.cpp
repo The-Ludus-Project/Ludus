@@ -285,8 +285,22 @@ bool ReadBehaviorBinding(JsonValue value, std::string_view entity, PlayerBehavio
     PlayerBehaviorBinding candidate;
     candidate.Entity = entity;
     const JsonValue door = value.Get(format::PLAYABLE_BEHAVIOR_DOOR);
+    const JsonValue flashlight = value.Get("flashlight");
+    if (flashlight.Valid() == true &&
+        (flashlight.Fields({"player", "pickup", "action", "offsetView", "startsOn"}) == false ||
+         flashlight.Get("player").String(candidate.Player) == false || candidate.Player.empty() == true ||
+         flashlight.Get("pickup").String(candidate.Pickup) == false ||
+         flashlight.Get("action").String(candidate.Action) == false ||
+         (candidate.Action != format::PLAYABLE_FLASHLIGHT_ACTION &&
+          candidate.Action != format::PLAYABLE_LANTERN_ACTION) ||
+         ReadVector(flashlight.Get("offsetView"), candidate.OffsetView) == false ||
+         flashlight.Get("startsOn").Boolean(candidate.ShouldStartOn) == false))
+    {
+        return false;
+    }
     const bool hasKnownFields =
-        door.Valid() == true
+        flashlight.Valid() == true ? value.Fields({"asset", "revision", "light", "position", "reach", "flashlight"})
+        : door.Valid() == true
             ? value.Fields({"asset", "revision", "light", "position", "reach", format::PLAYABLE_BEHAVIOR_DOOR.data()})
             : value.Fields({"asset", "revision", "light", "position", "reach"});
     if (hasKnownFields == false ||
@@ -736,6 +750,62 @@ bool ReadSequenceBinding(JsonValue value,
     return true;
 }
 
+bool ValidateFlashlight(const PlayableSnapshot& snapshot) noexcept
+{
+    const PlayerBehaviorBinding* ruleOrNull = nullptr;
+    for (const PlayerBehaviorBinding& binding : snapshot.Behaviors)
+    {
+        if (binding.Player.empty() == false)
+        {
+            if (ruleOrNull != nullptr)
+            {
+                return false;
+            }
+            ruleOrNull = &binding;
+        }
+    }
+    if (ruleOrNull == nullptr)
+    {
+        return true;
+    }
+    const uint64 lightId = ruleOrNull->LightSourceId;
+    for (const PlayerBehaviorBinding& binding : snapshot.Behaviors)
+    {
+        if (&binding != ruleOrNull && binding.LightSourceId == lightId)
+        {
+            return false;
+        }
+    }
+    for (const PlayerSwitchBinding& binding : snapshot.Switches)
+    {
+        if (binding.LightSourceId == lightId)
+        {
+            return false;
+        }
+    }
+    for (const PlayerLightFlicker& binding : snapshot.LightFlickers)
+    {
+        if (binding.SourceId == lightId)
+        {
+            return false;
+        }
+    }
+    for (const PlayerSpawn& spawn : snapshot.Spawns)
+    {
+        if (spawn.Entity == ruleOrNull->Player)
+        {
+            for (const resources::SceneLight& light : snapshot.Scene.Lights)
+            {
+                if (light.SourceId == lightId && light.Kind == resources::SceneLightKind::Spot)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapshot) noexcept
 {
     const bool hasFlickerFormat = version >= format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION;
@@ -841,7 +911,8 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
             return false;
         }
     }
-    return ResolveBehaviorDoors(objects, animatedObjects, inoutSnapshot.Behaviors) == true &&
+    return ValidateFlashlight(inoutSnapshot) == true &&
+           ResolveBehaviorDoors(objects, animatedObjects, inoutSnapshot.Behaviors) == true &&
            inoutSnapshot.Spawns.IsEmpty() == false;
 }
 

@@ -332,6 +332,7 @@ QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
                                   "light"_L1,
                                   "renderable"_L1,
                                   "firstPersonPlayer"_L1,
+                                  "flashlight"_L1,
                                   QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_BEHAVIOR.data()),
                                   QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_SURFACE.data()),
                                   QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_SEQUENCE.data()),

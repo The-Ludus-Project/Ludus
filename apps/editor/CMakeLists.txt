@@ -466,6 +466,7 @@ function(ludus_editor_add_builtin_world target)
     qt_add_resources(${target} ludus_builtin_world
         PREFIX "/world" BASE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world"
         FILES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/world.schema.json"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/flashlight.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/terrain.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/aperture.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/analytic_surface.component.json"

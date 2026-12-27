@@ -181,12 +181,18 @@ std::string_view PlayerWorld::GetSource() const noexcept
     return source;
 }
 
-bool PlayerWorld::Open(rhi::DeviceHandle device, bool shouldVerifyFixture, PlayerRoute* routeOrNull) noexcept
+bool PlayerWorld::Open(rhi::DeviceHandle device,
+                       bool shouldVerifyFixture,
+                       PlayerRoute* routeOrNull,
+                       FlashlightState previous) noexcept
 {
     if (Scene.Build(Snapshot) == false || Simulation.Fluids.Open(Snapshot, Scene.Meshes, Scene.Items) == false ||
         Behavior.Open(Snapshot, Scene) == false || Sequences.Open(Snapshot, Scene) == false ||
-        Switches.Open(Snapshot, Scene) == false ||
-        (routeOrNull != nullptr && Pickups.Open(routeOrNull->GetPickups(), Snapshot, Scene) == false) ||
+        Switches.Open(Snapshot, Scene) == false || Flashlight.Open(Snapshot, Spawn, previous, Scene) == false ||
+        Pickups.Open(routeOrNull != nullptr ? routeOrNull->GetPickups() : BorrowedView<WorldPickup>{},
+                     Snapshot,
+                     Scene,
+                     Flashlight.GetPickupOrNull()) == false ||
         Renderer.Open(device) == false)
     {
         return false;
@@ -251,6 +257,7 @@ bool PlayerWorld::BuildView(const rhi::FrameTarget& target, float64 elapsed, rr:
     view.CameraPosition = {static_cast<float32>(EyeWorld.X),
                            static_cast<float32>(EyeWorld.Y),
                            static_cast<float32>(EyeWorld.Z)};
+    Flashlight.Mount(view.CameraPosition, orientation, Scene);
     math::Matrix4 worldToView;
     math::Matrix4 viewToClip;
     constexpr float32 NEAR_METRES = 0.05F;

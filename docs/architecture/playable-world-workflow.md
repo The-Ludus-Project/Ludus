@@ -1311,6 +1311,58 @@ the change. For a standalone run, prepare the World with the paired cook's
 Behavior-enabled native first-person player when launching a snapshot you
 prepared with the paired project cooker.
 
+### Collect and carry a flashlight
+
+Use the [World Interact Luau setup](#attach-a-luau-interaction-to-a-world-entity).
+The supplied `toggle_light.luau` entrypoint (asset `0000000000000001`, revision
+`1`) works unchanged. A game can edit this script to decide whether to call
+`api.ToggleLight(event.Light)`. Each call toggles the same bound spotlight.
+Two calls in one invocation cancel each other.
+
+1. Add a visible prop without a Static Collider or Interact Sequence. Place its
+   Transform where the player can reach it. Create a separate **Spot Light**.
+   Keep it enabled, with positive intensity, no fixture mesh, flicker or
+   always-on bake. Set its **Intensity** in candela, **Range** in metres and
+   inner and outer half angles in degrees. The inner angle must be smaller.
+2. Select the First Person Player and choose **Add Component → Flashlight**.
+   Choose that player as **Player view**, the prop as **Pickup** and the Spot
+   Light as **Spotlight**. Leave **Carry in only** off. Set **Reach** in metres.
+   Give the spotlight to this rule alone. Use separate entities for an
+   Interact Behavior and a Flashlight.
+3. Choose **Camera** or **Right shoulder**. The shoulder mount starts 20 cm
+   right and 20 cm below the camera. **Local X**, **Y** and **Z** move the
+   mount right, up and backward in metres. The beam points along the view.
+   Choose **Flashlight (F)** or **Lantern (L)** and set **On when collected**.
+   This setting controls the initial switch state. The beam stays dark until
+   collection.
+4. Apply, save and reopen the World. Start Raster Play from the bound player.
+   Move within reach with a clear line of sight, then press **E**. The prop
+   disappears. Press the chosen action to run the script once. Holding the
+   key through collection or a doorway gives no extra press. Interact takes
+   priority on simultaneous presses. Turn and walk to check the beam.
+5. Use **Show Last Play Result** on Flashlight to inspect **available**,
+   **carried and off** or **carried and on** in Output. If Play selects a
+   broken field, pick a replacement, apply and save. A rejected Raster update
+   preserves the previous ownership and switch state.
+
+The built-in player has one flashlight slot per session. For a
+[World route](#connect-prepared-worlds-through-a-doorway), bind the destination
+player and its own spotlight in each World. In a World without the prop, check
+**Carry in only** and clear **Pickup**. Keep the same action and script. Omit
+the flashlight from the route's separate `pickups` list. Each destination uses
+its own mount and Light settings. The session carries ownership and switch
+state, while World-local script variables restart. A new Play session starts
+without the item. The player samples the action after movement on the input
+step and updates the mount from each presented camera pose.
+
+On macOS with Behavior and Editor tests enabled, run
+`ctest -R ludus_first_person_flashlight --output-on-failure` in the build
+directory. The fixture prepares two Worlds and runs a relocated Raster player
+twice. To repeat with the installed player, run
+`python3 apps/first_person_player/tests/flashlight_fixture.py <editor> <player> <build>/apps/first_person_player/world_behavior/light`
+from the repository root. The script checks the centre pixel before and after
+collection, after a camera turn and after returning through a doorway.
+
 ### Open a locked door with a project script
 
 `examples/locked-door-room` is a complete project whose script counts presses and

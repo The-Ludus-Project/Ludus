@@ -52,6 +52,16 @@ struct PlayerBehaviorBinding final
     std::string_view Door; ///< Entity the behavior may open, borrowed from the manifest. Empty without a door.
     /// Door parts as indices into the decoded scene's objects. Each one has a static collider.
     foundation::Array<foundation::usize> DoorObjects;
+    /// First Person Player key for a flashlight. Empty for a proximity script. Borrows the manifest.
+    std::string_view Player;
+    /// Prop key borrowed from the manifest. Empty in a carry-in World.
+    std::string_view Pickup;
+    /// Named flashlight action borrowed from the manifest.
+    std::string_view Action;
+    /// Mount displacement from the eye in camera-local metres, including the attachment offset.
+    foundation::math::Vector3 OffsetView{};
+    /// Initial switch state on acquisition. A carried item retains its session state.
+    bool ShouldStartOn = false;
 };
 
 /// One typed On Interact rule, with both identities resolved by preparation.
