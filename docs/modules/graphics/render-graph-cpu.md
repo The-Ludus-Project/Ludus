@@ -99,22 +99,44 @@ lets a sanitizer detect a use after that point.
 | Buffers | Constant, structured and raw buffers with checked ranges. Offsets are multiples of 16 bytes. |
 | Textures | Two-dimensional, with mip levels: `rgba8`, `rgba16f`, `rgba32f`, `r32f`, `r32ui`, `rgba32ui`; `Depth32Float` for sampling only |
 | Samplers | Nearest and linear filters, clamp and repeat, no, nearest or linear mip selection through `SampleLevel` |
-| Atomics | `Interlocked` functions and `Atomic<T>` on 32-bit integers in storage buffers, and the methods of `RWByteAddressBuffer` |
-| Group memory | `groupshared` scratch that one invocation writes and reads, without barriers or atomics |
+| Atomics | `Interlocked` functions and `Atomic<T>` on 32-bit integers in storage buffers and group memory, and the methods of `RWByteAddressBuffer` |
+| Group memory | `groupshared` scratch, 32-bit integer atomics and group, device and all-memory barriers |
 
 An index outside a buffer or fixed array reports `AccessViolation`, and the plan publishes
 nothing. Texel loads and stores outside a texture return zero or do nothing, as on a GPU.
 `OutsideTexelCount` counts them.
 
+### Workgroup execution
+
+Rebuild older CPU packages for adapter version 3. The builder uses the pinned Slang
+compiler to emit compute C++ and its reflection together. It moves the storage behind
+Slang's group pointers into one zero-initialized record per group. Ordinary variables
+stay private to each invocation. The generated library keeps Slang's range entry point.
+
+For a synchronizing kernel, the downstream compiler needs C++20 coroutines. Each
+invocation keeps its local variables and group coordinates in a suspended frame.
+The current worker advances every lane to the same barrier before resuming any
+lane. A loop can revisit that barrier. The three `WithGroupSync` operations rendezvous
+within one group. Their fence-only counterparts do not wait for other lanes.
+
+Keep tail lanes in the group until the last barrier. For example, in a reduction,
+load zero for an inactive lane and let it participate in every synchronization.
+If a lane exits early or reaches a different barrier site from its peers, the worker
+discards the frames and reports a failed kernel check (`AccessViolation`). The plan
+publishes no writes. This check does not diagnose all invalid control flow or data races.
+
+The builder limits groups using shared storage or synchronization to 64 lanes and
+32 KiB of shared data. Each suspended lane can allocate up to 32 KiB for its frame.
+A failed frame allocation also fails the kernel check. Programs without synchronization
+run directly, without allocating coroutine frames.
+
 ### Baseline gaps
 
-These operations have no CPU implementation. The builder rejects the first two before
-compilation, and the table names what detects the others.
+The builder rejects unsupported workgroup shapes before dispatch.
 
 | Gap | Result today |
 | --- | --- |
-| Group barriers and synchronization | Admission rejects the program |
-| Atomics on `groupshared` memory | Admission rejects the program, because Slang gives each lane its own copy |
+| Synchronization left in an out-of-line helper by Slang | Build rejects the program. Place the barrier in the compute entry point. |
 | Texture arrays, cubes, volumes, signed texels, comparison samplers, other storage formats | Reflection rejects the program |
 | `Sample` with implicit derivatives in compute | `UnsupportedOperation` at run time |
 | Storage-texture quantization inside a pass | A pass that reads back a texel it wrote sees the unrounded value; the output version holds the rounded one |
@@ -143,7 +165,9 @@ needs no shader tools. It covers partial groups, one and several workers, ordere
 racing atomics, cancellation, malformed layouts and bindings, every allocation failure and
 storage reuse. When the configuration has a Slang compiler, `ludus_render_graph_cpu_kernels`
 compiles real kernels, including one through the complete package builder, and
-`ludus_render_graph_cpu_compiled_tests` runs them with the same comparisons.
+`ludus_render_graph_cpu_compiled_tests` runs them with the same comparisons. The group fixtures check
+neighbor exchange, atomic counts and maxima, a reduction with inactive tail lanes,
+and rejection when a lane exits before a barrier.
 
 ```bash
 ctest --test-dir <build> -R ludus_render_graph_cpu --output-on-failure
