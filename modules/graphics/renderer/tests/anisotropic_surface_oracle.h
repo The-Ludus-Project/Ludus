@@ -72,20 +72,37 @@ inline BrushFrame PerturbFrame(const BrushFrame& authored, math::Vector3d normal
     return {tangentWorld, math::Cross(normalWorld, tangentWorld) * handedness, normalWorld};
 }
 
-/// BRDF with unit Fresnel times the light cosine; zero below the shading plane.
-inline float64 EvaluateWhiteLobe(DistributionWidths widths,
-                                 const BrushFrame& frame,
-                                 math::Vector3d viewWorld,
-                                 math::Vector3d lightWorld)
+struct DirectionPair final
 {
-    const math::Vector3d viewTangent = ProjectToFrame(frame, viewWorld);
-    const math::Vector3d lightTangent = ProjectToFrame(frame, lightWorld);
+    math::Vector3d ViewWorld{};
+    math::Vector3d LightWorld{};
+};
+
+/// BRDF with unit Fresnel times the light cosine; zero below the shading plane.
+inline float64 EvaluateWhiteLobe(DistributionWidths widths, const BrushFrame& frame, const DirectionPair& directions)
+{
+    const math::Vector3d viewTangent = ProjectToFrame(frame, directions.ViewWorld);
+    const math::Vector3d lightTangent = ProjectToFrame(frame, directions.LightWorld);
     if (viewTangent.Z <= 0 || lightTangent.Z <= 0)
     {
         return 0;
     }
     return EvaluateWhiteDirectionalBrdf(widths, viewTangent, lightTangent) * lightTangent.Z;
 }
+
+/// One view of a surface point whose lobe is integrated.
+struct SurfaceView final
+{
+    math::Vector3d GeometricNormalWorld{};
+    math::Vector3d ViewWorld{};
+};
+
+/// The two world axes that moments are taken along.
+struct MomentAxes final
+{
+    math::Vector3d FirstWorld{1, 0, 0};
+    math::Vector3d SecondWorld{0, 1, 0};
+};
 
 /// Response of a lobe to a constant, two linear and three second-order gradients about a mirror direction. The first
 /// and second axes and the mirror direction are orthonormal.
@@ -137,10 +154,8 @@ inline float64 MeasureAxisDifferenceDegrees(float64 firstRadians, float64 second
 /// midpoints in azimuth and cosine about the shading normal. Light below the geometric surface contributes nothing.
 inline LobeMoments IntegrateLobeMoments(DistributionWidths widths,
                                         const BrushFrame& frame,
-                                        math::Vector3d geometricNormalWorld,
-                                        math::Vector3d viewWorld,
-                                        math::Vector3d firstWorld,
-                                        math::Vector3d secondWorld)
+                                        const SurfaceView& surface,
+                                        const MomentAxes& axes)
 {
     constexpr usize COSINE_INTERVALS = 256;
     constexpr usize AZIMUTH_INTERVALS = 256;
@@ -156,13 +171,14 @@ inline LobeMoments IntegrateLobeMoments(DistributionWidths widths,
             const math::Vector3d lightWorld = frame.TangentWorld * (radius * std::cos(angle)) +
                                               frame.BitangentWorld * (radius * std::sin(angle)) +
                                               frame.NormalWorld * cosine;
-            if (math::Dot(lightWorld, geometricNormalWorld) <= 0)
+            if (math::Dot(lightWorld, surface.GeometricNormalWorld) <= 0)
             {
                 continue;
             }
-            const float64 weight = EvaluateWhiteLobe(widths, frame, viewWorld, lightWorld) * SOLID_ANGLE_PER_CELL;
-            const float64 first = math::Dot(lightWorld, firstWorld);
-            const float64 second = math::Dot(lightWorld, secondWorld);
+            const float64 weight =
+                EvaluateWhiteLobe(widths, frame, {surface.ViewWorld, lightWorld}) * SOLID_ANGLE_PER_CELL;
+            const float64 first = math::Dot(lightWorld, axes.FirstWorld);
+            const float64 second = math::Dot(lightWorld, axes.SecondWorld);
             moments.Energy += weight;
             moments.MeanFirst += weight * first;
             moments.MeanSecond += weight * second;

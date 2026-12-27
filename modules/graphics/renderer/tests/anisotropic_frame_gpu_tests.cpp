@@ -52,8 +52,7 @@ constexpr oracle::DistributionWidths EQUAL_WIDTHS{0.25, 0.25};
 /// Every probe is viewed so that its mirror direction is +Z. One gradient set then resolves each lobe without
 /// cancelling a large mean, and its first and second axes are world X and Y.
 constexpr math::Vector3d MIRROR_WORLD{0, 0, 1};
-constexpr math::Vector3d FIRST_AXIS_WORLD{1, 0, 0};
-constexpr math::Vector3d SECOND_AXIS_WORLD{0, 1, 0};
+constexpr oracle::MomentAxes MOMENT_AXES{};
 
 /// One point of a controlled surface with its independently derived shading frame.
 struct SurfaceProbe final
@@ -354,8 +353,7 @@ float64 RecoverEvaluatedAngleDegrees(const SurfaceProbe& probe, const LightRespo
     const auto evaluate = [&](float64 angleRadians, usize light) {
         return oracle::EvaluateWhiteLobe(probe.Widths,
                                          oracle::RotateBrush(probe.Frame, angleRadians),
-                                         viewWorld,
-                                         oracle::NormalizeAnisotropyProbe(LIGHTS_WORLD[light]));
+                                         {viewWorld, oracle::NormalizeAnisotropyProbe(LIGHTS_WORLD[light])});
     };
     float64 angleRadians = 0;
     for (usize iteration = 0; iteration < ITERATIONS; ++iteration)
@@ -397,10 +395,10 @@ void CheckEvaluatedFrames(const char* name,
         const SurfaceProbe& probe = probes[index];
         for (usize light = 0; light < LIGHT_COUNT; ++light)
         {
-            const float64 expected = oracle::EvaluateWhiteLobe(probe.Widths,
-                                                               probe.Frame,
-                                                               probe.GetViewWorld(),
-                                                               oracle::NormalizeAnisotropyProbe(LIGHTS_WORLD[light]));
+            const float64 expected = oracle::EvaluateWhiteLobe(
+                probe.Widths,
+                probe.Frame,
+                {probe.GetViewWorld(), oracle::NormalizeAnisotropyProbe(LIGHTS_WORLD[light])});
             const float64 error = std::abs(measured[index][light] / expected - 1);
             CAPTURE(name, isGpu, index, light, expected, measured[index][light]);
             CHECK(error <= RESPONSE_TOLERANCE);
@@ -432,8 +430,8 @@ enum class GradientSet : uint8
 
 math::Vector3d EvaluateGradients(GradientSet set, math::Vector3d directionWorld)
 {
-    const float64 first = math::Dot(directionWorld, FIRST_AXIS_WORLD);
-    const float64 second = math::Dot(directionWorld, SECOND_AXIS_WORLD);
+    const float64 first = math::Dot(directionWorld, MOMENT_AXES.FirstWorld);
+    const float64 second = math::Dot(directionWorld, MOMENT_AXES.SecondWorld);
     if (set == GradientSet::ConstantAndLinear)
     {
         return {1, 0.5 * (1 + first), 0.5 * (1 + second)};
@@ -542,10 +540,8 @@ oracle::LobeMoments IntegrateProbe(const SurfaceProbe& probe)
 {
     return oracle::IntegrateLobeMoments(probe.Widths,
                                         probe.Frame,
-                                        probe.GeometricNormalWorld,
-                                        probe.GetViewWorld(),
-                                        FIRST_AXIS_WORLD,
-                                        SECOND_AXIS_WORLD);
+                                        {probe.GeometricNormalWorld, probe.GetViewWorld()},
+                                        MOMENT_AXES);
 }
 
 /// Largest differences from the independent quadrature, with width and axis kept apart.
@@ -1032,7 +1028,8 @@ TEST_CASE("RT1 anisotropic patch shares one normal-mapped frame between evaluati
     {
         const Region& region = REGIONS[index];
         const uint32 side = index % 2;
-        const math::Vector3d originWorld{static_cast<float64>(side), 1.5 * static_cast<float64>(index / 2), 0};
+        const usize pairIndex = index / 2;
+        const math::Vector3d originWorld{static_cast<float64>(side), 1.5 * static_cast<float64>(pairIndex), 0};
         const oracle::BrushFrame authored{{1, 0, 0}, {0, region.Handedness, 0}, {0, 0, 1}};
         const auto mapPosition = [originWorld, side](PlanePoint uv) {
             // Texture rows run down from the top edge.
