@@ -113,7 +113,9 @@ public:
             }
             else if (symbol(i) == Punctuator::Semicolon)
             {
-                if (first < i)
+                // A barrier inside an expression leaves only a suffix. Its first token has
+                // no independent statement indent, even if it starts an authored line.
+                if (first < i && mCells[first].IsStatementStart == true)
                 {
                     planStatement(first, i);
                 }
@@ -277,6 +279,10 @@ private:
 
     [[nodiscard]] Row statementRow(usize first) const noexcept
     {
+        if (mCells[first].IsStatementStart == false)
+        {
+            return {};
+        }
         usize end = first;
         while (end < mCells.GetSize() && mCells[end].IsBlock == false && mCells[end].IsDirective == false &&
                mTokens[end].Kind != TokenKind::Comment && (first == end || mCells[end].ShouldStartLine == false))

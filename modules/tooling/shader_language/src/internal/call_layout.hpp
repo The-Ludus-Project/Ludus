@@ -34,6 +34,7 @@ struct LayoutCell final
     bool HasGrid = false;
     bool HasFixedIndent = false;
     bool IsBlock = false;
+    bool IsStatementStart = false;
     bool IsAttribute = false;
     bool IsSignature = false;
     bool IsUnary = false;

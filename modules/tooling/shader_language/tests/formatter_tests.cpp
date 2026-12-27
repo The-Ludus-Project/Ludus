@@ -648,3 +648,17 @@ TEST_CASE("LUSL wraps a header after an attribute and a list inside an argument"
                      "x = Pair(\n    first,\n    float32x2x2( 1,  2,\n                -3, -4));\n",
                      "32");
 }
+
+TEST_CASE("LUSL reflows only complete statements after comments", "[shader-language][formatter]")
+{
+    RequireFormatted("void F(){float32 x=1 /* hi */ + firstContribution+secondContribution+thirdContribution;"
+                     "/* next */\nfloat32 y=firstContribution+secondContribution;}",
+                     "void F()\n{\n    float32 x = 1 /* hi */ + firstContribution + secondContribution + "
+                     "thirdContribution; /* next */\n"
+                     "    float32 y = firstContribution\n              + secondContribution;\n}\n",
+                     "44");
+    RequireFormatted("void F(){float32 x=1 // keep\n+ firstContribution+secondContribution+thirdContribution;}",
+                     "void F()\n{\n    float32 x = 1 // keep\n        + firstContribution + secondContribution + "
+                     "thirdContribution;\n}\n",
+                     "44");
+}

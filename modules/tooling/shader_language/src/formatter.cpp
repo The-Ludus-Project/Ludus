@@ -1075,7 +1075,8 @@ private:
                                                  token.Location.Line - mEndLines[mPreviousToken] >= MAX_LINE_BREAKS);
             cell.IsGeneric = isGeneric(index);
             cell.IsBlock = isBlockOpen == true || isBlockClose == true;
-            cell.IsAttribute = token.Symbol == Punctuator::LeftBracket && isAtStatementBoundary() == true;
+            cell.IsStatementStart = isAtStatementBoundary();
+            cell.IsAttribute = token.Symbol == Punctuator::LeftBracket && cell.IsStatementStart == true;
             cell.IsUnary =
                 (token.Symbol == Punctuator::Plus || token.Symbol == Punctuator::Minus) && isUnaryPosition() == true;
             if (isArgumentListStart(index) == true)
