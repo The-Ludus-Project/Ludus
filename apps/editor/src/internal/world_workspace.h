@@ -77,6 +77,8 @@ struct WorldClimateRequest;
 class WorldDemoScatterTab;
 class WorldTerrainPanel;
 class WorldVoxelPanel;
+class SaveFileWriter;
+struct InterruptedWorldSave;
 struct TerrainCookedInspection;
 class WorldMapPanel;
 class FlowLayout;
@@ -327,6 +329,8 @@ public:
     {
         return mIsChromeVisible;
     }
+    /// Save edited grids, and the World saved with one, through `inoutWriter`, which must outlive this workspace.
+    void SetSaveWriter(SaveFileWriter& inoutWriter) noexcept;
     /// Open the Voxel Editor panel for a Voxel Grid entity.
     [[nodiscard]] bool OpenVoxelEditor(const QString& key, QString& outError);
     /// The Voxel Editor panel, owned by this workspace.
@@ -514,6 +518,34 @@ private:
     [[nodiscard]] bool hasCurrentVoxelAsset() const;
     [[nodiscard]] bool moveWorldHistory(foundation::usize cursor);
     void importVoxelSource(const QString& source);
+    /// Before the open World is written: take back what this editor's own interrupted save left on disk.
+    /// @return False, with the reason in the status line, while a save record still blocks the World.
+    [[nodiscard]] bool settleOwnInterruptedSave();
+    /// Before `path` is opened or created: ask what to do with a save that stopped before completing.
+    /// @param outNote What was done, for the status line; unchanged when there was nothing to settle.
+    /// @return False when the user cancelled or a file could not be written, which this reports.
+    [[nodiscard]] bool settleInterruptedSave(const QString& path, QString& outNote);
+    [[nodiscard]] bool keepBothVersions(const QString& path,
+                                        const InterruptedWorldSave& save,
+                                        const QString& worldCopy,
+                                        const QString& gridCopy,
+                                        QString& outFailedName);
+    enum class GridConflict : foundation::uint8
+    {
+        /// The grid is unedited or its file still holds the revision this editor opened.
+        None,
+        /// The user moved the entity to a private copy, so the World changed.
+        Copied,
+        /// The user cancelled or the copy failed, which this reports.
+        Unresolved,
+    };
+    /// Offer a private copy when another writer changed the edited grid's file.
+    [[nodiscard]] GridConflict resolveGridConflict();
+    /// Write the open cells to a new asset and name it in the World as one undoable edit.
+    [[nodiscard]] bool makePrivateVoxelCopy();
+    SaveFileWriter* mSaveWriter;
+    /// A save by this workspace stopped with its record left beside Path_.
+    bool mHasInterruptedSave = false;
     void initializeVoxelAuthoring();
     void showVoxelAuthoring(const QString& key);
     void syncVoxelPanelToPreview();

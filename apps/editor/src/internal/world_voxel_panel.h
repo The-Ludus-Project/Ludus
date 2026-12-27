@@ -20,6 +20,8 @@ QT_END_NAMESPACE
 namespace ludus::editor
 {
 class RenderPreview;
+class SaveFileWriter;
+struct VoxelAssetUsage;
 
 /// Editor panel for inspecting and editing a Voxel Grid entity's cells with undo, redo,
 /// incremental chunk updates and inline rejection diagnostics.
@@ -59,8 +61,17 @@ public:
     [[nodiscard]] bool
     TryPublishRebuild(foundation::uint64 candidateRevision, QString& outError, bool shouldSimulateFailure = false);
 
-    /// Atomically save WorkingGrid to the asset file on disk.
+    /// Save WorkingGrid to its asset file, unless another writer changed that file since it was opened.
     [[nodiscard]] bool SaveAsset(QString& outError);
+    /// Record that the World's save wrote `savedBytes`, cooked from the working cells, to the asset file.
+    void AcknowledgeSave(const QByteArray& savedBytes);
+    /// Write the working cells to a new asset and continue editing it; the shared asset file is not touched.
+    [[nodiscard]] bool SaveAsCopy(const QString& projectRelativePath, const QString& absolutePath, QString& outError);
+    /// Say who else a save of this asset changes.
+    /// @param otherEntityCount Other entities of the open World that use the same asset.
+    void SetSharing(const VoxelAssetUsage& usage, foundation::int32 otherEntityCount);
+    /// Write through `inoutWriter`, which must outlive this panel.
+    void SetSaveWriter(SaveFileWriter& inoutWriter) noexcept;
 
     /// Update the inspection readout for a cell coordinate (e.g., from a viewport pick).
     void InspectPickedCell(const content::voxel::VoxelCellCoordinate& cell);
@@ -105,23 +116,28 @@ Q_SIGNALS:
     void ImportRequested();
     /// Emitted when the user requests saving the asset.
     void SaveRequested();
+    /// Emitted when the user asks to move this entity to its own copy of the asset.
+    void PrivateCopyRequested();
 
 private:
     void applyFromControls();
     void updateRegionVisibility();
     void refreshPalette();
+    void refreshTitle();
     void refreshBounds();
     void refreshControls();
     void refreshInspection(const content::voxel::VoxelCellCoordinate& cell);
     [[nodiscard]] content::voxel::VoxelEditRequest readRequestFromControls() const;
 
     VoxelEditSession mSession;
+    SaveFileWriter* mSaveWriter;
     foundation::uint64 mProjectEpoch = 0;
     foundation::uint64 mWorldGeneration = 0;
     /// Lower bound for this asset's rebuilds, advanced past every outstanding request on reset.
     foundation::uint64 mAssetRevision = 1;
     foundation::math::Affine3 mObjectToWorld{};
     QLabel* mTitleOrNull = nullptr;
+    QLabel* mSharingOrNull = nullptr;
     QComboBox* mOperationOrNull = nullptr;
     QComboBox* mRegionModeOrNull = nullptr;
     QSpinBox* mMinXOrNull = nullptr;
@@ -135,6 +151,7 @@ private:
     QPushButton* mUndoOrNull = nullptr;
     QPushButton* mRedoOrNull = nullptr;
     QPushButton* mSaveOrNull = nullptr;
+    QPushButton* mPrivateCopyOrNull = nullptr;
     QPushButton* mImportOrNull = nullptr;
     QPushButton* mCloseOrNull = nullptr;
     QLabel* mInspectionOrNull = nullptr;

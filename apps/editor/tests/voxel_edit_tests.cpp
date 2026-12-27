@@ -1,5 +1,3 @@
-#include "entropy_fixture.h"
-#include "internal/builtin_world.h"
 #include "internal/level_workspace.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_graph_defaults.h"
@@ -14,6 +12,7 @@
 #include "internal/world_document.h"
 #include "internal/world_voxel_panel.h"
 #include "internal/world_workspace.h"
+#include "voxel_edit_fixture.h"
 
 #include <ludus/content/voxel/voxel_cook.h>
 #include <ludus/content/voxel/voxel_edit.h>
@@ -55,107 +54,11 @@ using namespace foundation;
 namespace voxel = content::voxel;
 namespace rr = graphics::renderer;
 namespace rhi = graphics::rhi;
+using namespace voxel_fixture;
 
 constexpr int32 TIMEOUT_MILLISECONDS = 120000;
 constexpr int32 VIEW_WIDTH = 640;
 constexpr int32 VIEW_HEIGHT = 480;
-
-QByteArray ReadSchema()
-{
-    QByteArray schema;
-    QString error;
-    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
-    return schema;
-}
-
-void WriteBytes(const QString& path, const QByteArray& bytes)
-{
-    QFile file(path);
-    REQUIRE(file.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
-    REQUIRE(file.write(bytes) == bytes.size());
-}
-
-void WriteSeamLuvox(const QString& path)
-{
-    voxel::VoxelGrid grid;
-    REQUIRE(voxel::TryParseVoxelSource(R"({
-        "format": "ludus.voxel-source",
-        "version": 1,
-        "cellSizeMetres": 0.25,
-        "size": [32, 32, 16],
-        "palette": [
-            {"baseColor": [180, 170, 160]},
-            {"baseColor": [60, 130, 220], "roughness": 0.4},
-            {"baseColor": [255, 210, 100], "emission": 15}
-        ],
-        "boxes": [
-            {"minimum": [12, 12, 4], "maximum": [20, 20, 10], "material": 1}
-        ]
-    })",
-                                       grid)
-                .IsSuccess() == true);
-    Array<uint8> cooked;
-    REQUIRE(voxel::TryCookVoxelGrid(grid, cooked).IsSuccess() == true);
-    WriteBytes(path,
-               QByteArray(reinterpret_cast<const char*>(cooked.GetData()), static_cast<qsizetype>(cooked.GetSize())));
-}
-
-QString WriteVoxelWorld(const QDir& project,
-                        const QString& assetRelativePath,
-                        QString& outVoxelEntityKey,
-                        QString* outOtherKeyOrNull = nullptr,
-                        uint8 firstByte = 1)
-{
-    QString error;
-    WorldDocument world;
-    REQUIRE(world.LoadSchema(ReadSchema(), error) == true);
-    REQUIRE(world.New(error) == true);
-    SequentialEntropy entropy;
-    entropy.NextByte = firstByte;
-    const identity::EntropySource source = MakeSequentialEntropySource(entropy);
-    REQUIRE(CreateWorldObject(world, source, QStringLiteral("Voxel Grid"), outVoxelEntityKey, error) == true);
-    const QJsonObject entity = world.Entity(outVoxelEntityKey);
-    QJsonObject components = entity.value(QStringLiteral("components")).toObject();
-    QJsonObject voxelValues = components.value(GetVoxelComponentId()).toObject();
-    voxelValues.insert(QStringLiteral("asset"), assetRelativePath);
-    components.insert(GetVoxelComponentId(), voxelValues);
-    REQUIRE(world.Edit(outVoxelEntityKey, components, entity.value(QStringLiteral("name")).toString(), error) == true);
-    if (outOtherKeyOrNull != nullptr)
-    {
-        REQUIRE(CreateWorldObject(world, source, QStringLiteral("Voxel Grid"), *outOtherKeyOrNull, error) == true);
-        voxelValues.insert(QStringLiteral("asset"), QStringLiteral("other.luvox"));
-        components.insert(GetVoxelComponentId(), voxelValues);
-        REQUIRE(world.Edit(*outOtherKeyOrNull, components, QStringLiteral("Other grid"), error) == true);
-    }
-    QString sunKey;
-    REQUIRE(CreateWorldObject(world, source, QStringLiteral("Directional Light"), sunKey, error) == true);
-    const QString worldPath = project.filePath(QStringLiteral("voxel-edit.world.json"));
-    WriteBytes(worldPath, world.Encode());
-    return worldPath;
-}
-
-QByteArray ReadAsset(const QString& path)
-{
-    QFile file(path);
-    REQUIRE(file.open(QIODevice::ReadOnly) == true);
-    return file.readAll();
-}
-
-void ClickButton(QWidget& inoutParent, const QString& name)
-{
-    QPushButton* buttonOrNull = inoutParent.findChild<QPushButton*>(name);
-    REQUIRE(buttonOrNull != nullptr);
-    REQUIRE(buttonOrNull->isEnabled() == true);
-    buttonOrNull->click();
-}
-
-void EditSeam(WorldVoxelPanel& inoutPanel)
-{
-    inoutPanel.InspectPickedCell({ .X = 15, .Y = 2, .Z = 5 });
-    ClickButton(inoutPanel, QStringLiteral("worldVoxelApply"));
-    REQUIRE(voxel::GetVoxelCell(inoutPanel.GetSession().GetPublishedGrid(), 15, 2, 5) == 1);
-    REQUIRE(inoutPanel.GetSession().GetLastReport().RebuiltChunkCount == 2);
-}
 
 void ChooseDecision(WorldVoxelPanel& inoutPanel, QMessageBox::StandardButton choice, const QString& corruptPath = {})
 {
