@@ -1374,7 +1374,8 @@ collide in Play.
 The panel lists the other saved Worlds and entities that use the same asset.
 Saving changes the grid for all of them. Choose **Private Copy** to write the
 cells to a new asset, such as `blocks-copy.luvox`, and use it for this entity
-alone. Undo returns the entity to the shared asset; the copied file stays.
+alone. Undo returns the entity and your open cells to the shared asset; the
+copied file stays.
 
 If another Editor or program changed the asset since you opened it, Save writes
 nothing and offers **Save Private Copy**, which keeps both versions. **Cancel**

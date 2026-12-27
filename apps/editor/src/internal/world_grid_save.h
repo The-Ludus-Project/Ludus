@@ -106,6 +106,8 @@ struct InterruptedWorldSave final
     QString GridRelativePath;
     QByteArray PreviousGridDigest;
     QByteArray Grid;
+
+    [[nodiscard]] bool operator==(const InterruptedWorldSave&) const = default;
 };
 
 enum class InterruptedWorldSaveState : foundation::uint8

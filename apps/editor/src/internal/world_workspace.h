@@ -541,6 +541,9 @@ private:
     };
     /// Offer a private copy when another writer changed the edited grid's file.
     [[nodiscard]] GridConflict resolveGridConflict();
+    /// Keep the voxel panel on the asset its entity uses after undo or redo of a private copy.
+    void followVoxelAsset();
+    void refreshVoxelSharing();
     /// Write the open cells to a new asset and name it in the World as one undoable edit.
     [[nodiscard]] bool makePrivateVoxelCopy();
     SaveFileWriter* mSaveWriter;

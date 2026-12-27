@@ -619,6 +619,7 @@ bool VoxelEditSession::loadBytes(const QString& entityKey,
     mProjectRelativePath = projectRelativePath;
     mAbsolutePath = absolutePath;
     mSavedDigest = ComputeSaveDigest(bytes);
+    mOtherAssets.clear();
     mWorkingGrid = decoded;
     mPublishedGrid = decoded;
     mPublishedCache = foundation::Move(cache);
@@ -706,6 +707,7 @@ bool VoxelEditSession::PrepareImport(const VoxelEditSession& current,
     }
     // The import replaces the revision the user has open, not one another writer saved since.
     mSavedDigest = current.mSavedDigest;
+    mOtherAssets = current.mOtherAssets;
     return true;
 }
 
@@ -717,6 +719,7 @@ void VoxelEditSession::Clear() noexcept
     mProjectRelativePath.clear();
     mAbsolutePath.clear();
     mSavedDigest.clear();
+    mOtherAssets.clear();
     mWorkingGrid = voxel::VoxelGrid{};
     mPublishedGrid = voxel::VoxelGrid{};
     mPublishedCache.Clear();
@@ -965,10 +968,41 @@ bool VoxelEditSession::SaveAsCopy(const QString& projectRelativePath,
                 .arg(projectRelativePath,
                      result.Detail.isEmpty() == true ? QString() : QStringLiteral(" (%1)").arg(result.Detail)));
     }
+    mOtherAssets.append(
+    {
+        .ProjectRelativePath = mProjectRelativePath,
+        .AbsolutePath = mAbsolutePath,
+        .SavedDigest = mSavedDigest,
+        .SavedRevision = mSavedRevision,
+    });
     mProjectRelativePath = projectRelativePath;
     mAbsolutePath = absolutePath;
     AcknowledgeSave(bytes);
     return true;
+}
+
+bool VoxelEditSession::UseAsset(const QString& projectRelativePath)
+{
+    for (OtherAsset& other : mOtherAssets)
+    {
+        if (other.ProjectRelativePath == projectRelativePath)
+        {
+            const OtherAsset next = other;
+            other =
+            {
+                .ProjectRelativePath = mProjectRelativePath,
+                .AbsolutePath = mAbsolutePath,
+                .SavedDigest = mSavedDigest,
+                .SavedRevision = mSavedRevision,
+            };
+            mProjectRelativePath = next.ProjectRelativePath;
+            mAbsolutePath = next.AbsolutePath;
+            mSavedDigest = next.SavedDigest;
+            mSavedRevision = next.SavedRevision;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool VoxelEditSession::ApplyToRenderScene(const math::Affine3& objectToWorld,

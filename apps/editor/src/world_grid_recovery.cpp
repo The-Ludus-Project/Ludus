@@ -281,6 +281,18 @@ bool WorldWorkspace::settleInterruptedSave(const QString& path, QString& outNote
     {
         return reportOpenFailure(path, busy);
     }
+    // The World was unlocked while the question was open, so the answer holds only for the save it named.
+    InterruptedWorldSave current;
+    if (InspectInterruptedWorldSave(Root_, path, current) != state || current != save)
+    {
+        return reportOpenFailure(
+            path,
+            {
+                .Reason = QStringLiteral("Another program changed the unfinished save while the question was open. "
+                                         "Nothing was written."),
+                .NextStep = QStringLiteral("Retry to see the current state."),
+            });
+    }
     if (hasChanged == true)
     {
         QString failedName;
@@ -413,6 +425,28 @@ WorldWorkspace::GridConflict WorldWorkspace::resolveGridConflict()
     return makePrivateVoxelCopy() == true ? GridConflict::Copied : GridConflict::Unresolved;
 }
 
+void WorldWorkspace::refreshVoxelSharing()
+{
+    const QString asset = mVoxelPanelOrNull->GetSession().GetProjectRelativePath();
+    mVoxelPanelOrNull->SetSharing(FindVoxelAssetUsage(Root_, asset, Path_),
+                                  CountVoxelAssetEntities(Document_.Draft(), asset) - 1);
+}
+
+void WorldWorkspace::followVoxelAsset()
+{
+    if (mVoxelPanelOrNull->BelongsTo(Epoch_, DocumentGeneration_) == false)
+    {
+        return;
+    }
+    const QJsonObject components =
+        Document_.Entity(mVoxelPanelOrNull->GetSession().GetEntityKey()).value(QStringLiteral("components")).toObject();
+    if (mVoxelPanelOrNull->UseAsset(
+            components.value(GetVoxelComponentId()).toObject().value(QStringLiteral("asset")).toString()) == true)
+    {
+        refreshVoxelSharing();
+    }
+}
+
 bool WorldWorkspace::makePrivateVoxelCopy()
 {
     const auto reject = [this](const QString& message) {
@@ -458,7 +492,7 @@ bool WorldWorkspace::makePrivateVoxelCopy()
         return reject(error);
     }
     Document_ = foundation::Move(candidate);
-    mVoxelPanelOrNull->SetSharing({}, 0);
+    refreshVoxelSharing();
     Render();
     Snapshot();
     Changed(QStringLiteral("“%1” now uses %2. Save World to keep it.").arg(session.GetEntityName(), copy));

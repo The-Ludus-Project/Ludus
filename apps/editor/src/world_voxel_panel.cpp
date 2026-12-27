@@ -365,6 +365,17 @@ bool WorldVoxelPanel::SaveAsCopy(const QString& projectRelativePath, const QStri
     return true;
 }
 
+bool WorldVoxelPanel::UseAsset(const QString& projectRelativePath)
+{
+    if (mSession.UseAsset(projectRelativePath) == false)
+    {
+        return false;
+    }
+    refreshTitle();
+    refreshControls();
+    return true;
+}
+
 void WorldVoxelPanel::SetSharing(const VoxelAssetUsage& usage, int32 otherEntityCount)
 {
     QStringList users = usage.Worlds.first(qMin(usage.Worlds.size(), MAX_NAMED_WORLDS));

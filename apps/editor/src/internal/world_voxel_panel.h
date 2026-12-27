@@ -67,6 +67,9 @@ public:
     void AcknowledgeSave(const QByteArray& savedBytes);
     /// Write the working cells to a new asset and continue editing it; the shared asset file is not touched.
     [[nodiscard]] bool SaveAsCopy(const QString& projectRelativePath, const QString& absolutePath, QString& outError);
+    /// Follow the World's undo or redo of a private copy to `projectRelativePath`, keeping the open cells.
+    /// @return True when the panel now edits that asset instead of the previous one.
+    [[nodiscard]] bool UseAsset(const QString& projectRelativePath);
     /// Say who else a save of this asset changes.
     /// @param otherEntityCount Other entities of the open World that use the same asset.
     void SetSharing(const VoxelAssetUsage& usage, foundation::int32 otherEntityCount);

@@ -109,7 +109,8 @@ public:
     void ExpectSavedDigest(const QByteArray& digest);
 
     /// Write the working cells to the new file `absolutePath` and continue editing that file. The previous asset
-    /// file is not touched. On failure, including an existing destination, the session is unchanged.
+    /// file is not touched, and UseAsset can return to it. On failure, including an existing destination, the session
+    /// is unchanged.
     [[nodiscard]] bool SaveAsCopy(const QString& projectRelativePath,
                                   const QString& absolutePath,
                                   QString& outError,
@@ -165,6 +166,11 @@ public:
     {
         return mAbsolutePath;
     }
+
+    /// Continue with an asset this session edited before or after SaveAsCopy, as undo and redo of the copy need. The
+    /// working cells stay; whether they are unsaved is judged against that asset's own last saved revision.
+    /// @return False, leaving the session unchanged, for the current asset and for one it never edited.
+    [[nodiscard]] bool UseAsset(const QString& projectRelativePath);
 
     /// ComputeSaveDigest of the asset file this session opened or last saved.
     [[nodiscard]] LUDUS_INLINE const QByteArray& GetSavedDigest() const noexcept
@@ -240,6 +246,15 @@ private:
     QString mProjectRelativePath;
     QString mAbsolutePath;
     QByteArray mSavedDigest;
+    /// An asset SaveAsCopy or UseAsset moved away from.
+    struct OtherAsset final
+    {
+        QString ProjectRelativePath;
+        QString AbsolutePath;
+        QByteArray SavedDigest;
+        foundation::uint64 SavedRevision = 0;
+    };
+    QVector<OtherAsset> mOtherAssets;
     content::voxel::VoxelGrid mWorkingGrid;
     content::voxel::VoxelGrid mPublishedGrid;
     content::voxel::VoxelChunkMeshCache mPublishedCache;

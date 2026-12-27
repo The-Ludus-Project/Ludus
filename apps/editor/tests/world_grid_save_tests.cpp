@@ -1,4 +1,5 @@
 #include "internal/builtin_world.h"
+#include "internal/controller.h"
 #include "internal/render_preview.h"
 #include "internal/voxel_asset_usage.h"
 #include "internal/world_document.h"
@@ -44,6 +45,8 @@ using namespace voxel_fixture;
 
 const QString GRID_NAME = QStringLiteral("grid.luvox");
 const QString EDITED_NAME = QStringLiteral("Edited grid");
+
+constexpr int32 SCENE_TIMEOUT_MILLISECONDS = 30000;
 
 /// The operations of a save that succeeds, in order.
 enum SaveOperation : int32
@@ -138,10 +141,17 @@ void RenameEntity(WorldWorkspace& inoutWorkspace, const QString& key, const QStr
 }
 
 /// Answer the next dialog with the button named `choice`. outText receives its message and explanation.
-void AnswerDialog(WorldWorkspace& inoutWorkspace, const QString& choice, QString& outText)
+void AnswerDialog(WorldWorkspace& inoutWorkspace,
+                  const QString& choice,
+                  QString& outText,
+                  const std::function<void()>& beforeAnswer = {})
 {
     outText.clear();
-    QTimer::singleShot(0, &inoutWorkspace, [choice, &outText]() {
+    QTimer::singleShot(0, &inoutWorkspace, [choice, &outText, beforeAnswer]() {
+        if (beforeAnswer)
+        {
+            beforeAnswer();
+        }
         QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         REQUIRE(boxOrNull != nullptr);
         CHECK(boxOrNull->defaultButton() == boxOrNull->button(QMessageBox::Cancel));
@@ -198,6 +208,27 @@ void CheckReopenedPair(const QDir& project, const QString& worldPath, bool isEdi
     CHECK(voxel::GetVoxelCell(grid, 15, 2, 5) == (isEdited == true ? 1 : 0));
 }
 
+/// Add a Voxel Grid entity that uses GRID_NAME through the World's own controls.
+[[nodiscard]] QString AddGrid(WorldWorkspace& inoutWorkspace)
+{
+    QToolButton* addOrNull = inoutWorkspace.findChild<QToolButton*>(QStringLiteral("worldAddObject"));
+    REQUIRE(addOrNull != nullptr);
+    QAction* actionOrNull = addOrNull->menu()->findChild<QAction*>(QStringLiteral("worldCreateVoxelGrid"));
+    REQUIRE(actionOrNull != nullptr);
+    actionOrNull->trigger();
+    const QString key = inoutWorkspace.GetSelectedEntity();
+    REQUIRE(key.isEmpty() == false);
+    // An imported scene validates the new entity before the next edit.
+    REQUIRE(QTest::qWaitFor([&inoutWorkspace]() { return inoutWorkspace.CanSave() == true; },
+                            SCENE_TIMEOUT_MILLISECONDS) == true);
+    QLineEdit* assetOrNull = inoutWorkspace.findChild<QLineEdit*>(QStringLiteral("worldField:voxel/asset"));
+    REQUIRE(assetOrNull != nullptr);
+    assetOrNull->selectAll();
+    QTest::keyClicks(assetOrNull, GRID_NAME);
+    REQUIRE(inoutWorkspace.Apply() == true);
+    return key;
+}
+
 /// A project with one World and one grid, both edited and unsaved in an open workspace.
 struct EditedPair final
 {
@@ -214,7 +245,7 @@ struct EditedPair final
         {
             WorldPath = Project.filePath(QStringLiteral("voxel-edit.world.json"));
             REQUIRE(Workspace.Create(WorldPath) == true);
-            addGrid();
+            Key = AddGrid(Workspace);
         }
         else
         {
@@ -278,23 +309,6 @@ struct EditedPair final
     QByteArray PreviousWorld;
     ScriptedWriter Writer;
     WorldWorkspace Workspace;
-
-private:
-    void addGrid()
-    {
-        QToolButton* addOrNull = Workspace.findChild<QToolButton*>(QStringLiteral("worldAddObject"));
-        REQUIRE(addOrNull != nullptr);
-        QAction* actionOrNull = addOrNull->menu()->findChild<QAction*>(QStringLiteral("worldCreateVoxelGrid"));
-        REQUIRE(actionOrNull != nullptr);
-        actionOrNull->trigger();
-        Key = Workspace.GetSelectedEntity();
-        REQUIRE(Key.isEmpty() == false);
-        QLineEdit* assetOrNull = Workspace.findChild<QLineEdit*>(QStringLiteral("worldField:voxel/asset"));
-        REQUIRE(assetOrNull != nullptr);
-        assetOrNull->selectAll();
-        QTest::keyClicks(assetOrNull, GRID_NAME);
-        REQUIRE(Workspace.Apply() == true);
-    }
 };
 } // namespace
 
@@ -501,6 +515,58 @@ TEST_CASE("Reopening after a stopped save finishes or restores the pair",
     }
 }
 
+TEST_CASE("An answer applies only to the unfinished save it was given for",
+          "[editor][voxel][voxel-edit][world-grid-save]")
+{
+    EditedPair pair(false);
+    pair.Writer.Failures.insert(WRITE_GRID, false);
+    pair.Writer.Failures.insert(WRITE_GRID + 1, false);
+    REQUIRE(pair.Workspace.Save() == false);
+    const QString choice = GENERATE(QStringLiteral("Finish Save"),
+                                    QStringLiteral("Restore Previous"),
+                                    QStringLiteral("Keep Both Versions"));
+    CAPTURE(choice.toStdString());
+    if (choice == QStringLiteral("Keep Both Versions"))
+    {
+        WriteBytes(pair.GridPath, QByteArrayLiteral("another writer's grid"));
+    }
+    const QByteArray world = ReadAsset(pair.WorldPath);
+    const QByteArray grid = ReadAsset(pair.GridPath);
+    InterruptedWorldSave save;
+    REQUIRE(InspectInterruptedWorldSave(pair.Project.path(), pair.WorldPath, save) != InterruptedWorldSaveState::None);
+
+    // Another Editor leaves a different unfinished save while the question is open.
+    const QByteArray laterGrid = QByteArrayLiteral("a later save's grid");
+    const auto replaceRecord = [&]() {
+        ScriptedWriter writer;
+        writer.Failures.insert(WRITE_GRID, false);
+        writer.Failures.insert(WRITE_GRID + 1, false);
+        REQUIRE(SaveWorldAndGrid(
+                    {
+                        .WorldPath = pair.WorldPath,
+                        .PreviousWorld = save.PreviousWorld,
+                        .World = save.World,
+                        .GridPath = pair.GridPath,
+                        .GridRelativePath = GRID_NAME,
+                        .PreviousGridDigest = ComputeSaveDigest(grid),
+                        .Grid = laterGrid,
+                    },
+                    writer)
+                    .Status == WorldGridSaveStatus::Interrupted);
+    };
+    WorldWorkspace workspace;
+    workspace.SetProject(pair.Project.path(), 1);
+    QString text;
+    AnswerDialog(workspace, choice, text, replaceRecord);
+    CHECK(workspace.Open(pair.WorldPath) == false);
+    CHECK(ReadAsset(pair.WorldPath) == world);
+    CHECK(ReadAsset(pair.GridPath) == grid);
+    InterruptedWorldSave kept;
+    REQUIRE(InspectInterruptedWorldSave(pair.Project.path(), pair.WorldPath, kept) != InterruptedWorldSaveState::None);
+    CHECK(kept.Grid == laterGrid);
+    CHECK(QFileInfo::exists(pair.Project.filePath(QStringLiteral("grid-unfinished.luvox"))) == false);
+}
+
 TEST_CASE("A damaged save record blocks opening without changing any file",
           "[editor][voxel][voxel-edit][world-grid-save]")
 {
@@ -656,8 +722,12 @@ TEST_CASE("A grid saved from another World is kept and the draft can become a pr
         // The binding is one undoable edit, and the copy keeps receiving edits.
         first.Undo();
         CHECK(GetVoxelAsset(first.Document().Entity(firstKey)) == GRID_NAME);
+        CHECK(panel.GetSession().GetProjectRelativePath() == GRID_NAME);
+        CHECK(sharingOrNull->isHidden() == false);
         first.Redo();
         CHECK(GetVoxelAsset(first.Document().Entity(firstKey)) == QStringLiteral("grid-copy.luvox"));
+        CHECK(panel.GetSession().GetProjectRelativePath() == QStringLiteral("grid-copy.luvox"));
+        CHECK(panel.IsDirty() == false);
         const voxel::VoxelEditRequest edit
         {
             .Operation = voxel::VoxelEditOperation::Add,
@@ -705,6 +775,123 @@ TEST_CASE("A grid saved from another World is kept and the draft can become a pr
         CHECK(QFileInfo::exists(project.filePath(QStringLiteral("grid-copy.luvox"))) == true);
         CHECK(GetVoxelAsset(ReadVoxelEntity(firstPath)) == QStringLiteral("grid-copy.luvox"));
     }
+}
+
+TEST_CASE("Undoing a private copy returns the open cells to the shared grid",
+          "[editor][voxel][voxel-edit][world-grid-save]")
+{
+    EditedPair pair(false);
+    WorldVoxelPanel& panel = pair.GetPanel();
+    ClickButton(panel, QStringLiteral("worldVoxelPrivateCopy"));
+    REQUIRE(panel.GetSession().GetProjectRelativePath() == QStringLiteral("grid-copy.luvox"));
+    CHECK(panel.IsDirty() == false);
+    const QString copyPath = pair.Project.filePath(QStringLiteral("grid-copy.luvox"));
+    const QByteArray copy = ReadAsset(copyPath);
+
+    // The cells are unsaved again, because the shared grid never received them.
+    pair.Workspace.Undo();
+    CHECK(panel.GetSession().GetProjectRelativePath() == GRID_NAME);
+    CHECK(panel.IsDirty() == true);
+    SECTION("save the cells to the shared grid")
+    {
+        pair.SaveAndCheck();
+        CHECK(ReadAsset(pair.GridPath) == copy);
+    }
+    SECTION("undo the cells as well, then redo everything")
+    {
+        pair.Workspace.Undo();
+        CHECK(voxel::GetVoxelCell(panel.GetSession().GetPublishedGrid(), 15, 2, 5) == 0);
+        CHECK(panel.IsDirty() == false);
+        REQUIRE(pair.Workspace.Save() == true);
+        CHECK(ReadAsset(pair.GridPath) == pair.PreviousGrid);
+        pair.Workspace.Redo();
+        pair.Workspace.Redo();
+        CHECK(panel.GetSession().GetProjectRelativePath() == QStringLiteral("grid-copy.luvox"));
+        CHECK(panel.IsDirty() == false);
+        pair.SaveAndCheck();
+        CHECK(ReadAsset(pair.GridPath) == pair.PreviousGrid);
+    }
+    CHECK(ReadAsset(copyPath) == copy);
+}
+
+TEST_CASE("Saves that wait for scene validation keep the pair and resolve a grid conflict",
+          "[editor][voxel][voxel-edit][world-grid-save]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir project(QFileInfo(temporary.path()).canonicalFilePath());
+    const QString gridPath = project.filePath(GRID_NAME);
+    const QString worldPath = project.filePath(QStringLiteral("scene.world.json"));
+    WriteSeamLuvox(gridPath);
+    const QByteArray original = ReadAsset(gridPath);
+    REQUIRE(project.mkpath(QStringLiteral("source")) == true);
+    WriteBytes(project.filePath(QStringLiteral("source/LICENSE.txt")), QByteArrayLiteral("CC0 synthetic fixture\n"));
+    const QString source = project.filePath(QStringLiteral("source/scene.pbrt"));
+    WriteBytes(source,
+               QByteArrayLiteral("LookAt 0 2 5  0 0 0  0 1 0\n"
+                                 "Camera \"perspective\" \"float fov\" [45]\nWorldBegin\n"
+                                 "Material \"diffuse\" \"rgb reflectance\" [.6 .5 .4]\n"
+                                 "Shape \"trianglemesh\" \"point3 P\" [-3 0 -3  3 0 -3  3 0 3  -3 0 3]\n"
+                                 "\"integer indices\" [0 1 2  0 2 3]\n"));
+
+    ToolingPaths tools;
+    tools.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    ScriptedWriter writer;
+    WorldWorkspace workspace(tools, nullptr);
+    workspace.SetSaveWriter(writer);
+    workspace.SetProject(project.path(), 1);
+    const auto settle = [&workspace]() {
+        REQUIRE(QTest::qWaitFor(
+                    [&workspace]() { return workspace.CanSave() == true && workspace.IsSavePending() == false; },
+                    SCENE_TIMEOUT_MILLISECONDS) == true);
+    };
+    REQUIRE(workspace.Create(worldPath) == true);
+    REQUIRE(workspace.ImportScene(source) == true);
+    settle();
+    const QString key = AddGrid(workspace);
+    settle();
+    QString error;
+    REQUIRE(workspace.OpenVoxelEditor(key, error) == true);
+    WorldVoxelPanel& panel = *workspace.GetVoxelPanelOrNull();
+    EditSeam(panel);
+
+    writer.Reset();
+    writer.Failures.insert(WRITE_GRID, false);
+    REQUIRE(workspace.Save() == true);
+    CHECK(workspace.IsSavePending() == true);
+    settle();
+    INFO(GetStatus(workspace).toStdString());
+    CHECK(writer.OperationCount > WRITE_GRID);
+    CHECK(workspace.Dirty() == true);
+    CHECK(QFileInfo::exists(worldPath) == false);
+    CHECK(ReadAsset(gridPath) == original);
+
+    writer.Reset();
+    REQUIRE(workspace.Save() == true);
+    settle();
+    CHECK(workspace.Dirty() == false);
+    CHECK(ReadAsset(gridPath) != original);
+
+    const voxel::VoxelEditRequest edit
+    {
+        .Operation = voxel::VoxelEditOperation::Add,
+        .Box = voxel::VoxelCellBox::Single(22, 4, 4),
+        .Material = 2,
+    };
+    REQUIRE(panel.ApplyEdit(edit, error, true) == true);
+    WriteBytes(gridPath, original);
+    QString text;
+    AnswerDialog(workspace, QStringLiteral("Save Private Copy"), text);
+    REQUIRE(workspace.Save() == true);
+    settle();
+    CHECK(text.contains(QStringLiteral("changed on disk")) == true);
+    CHECK(workspace.Dirty() == false);
+    CHECK(ReadAsset(gridPath) == original);
+    CHECK(GetVoxelAsset(ReadVoxelEntity(worldPath)) == QStringLiteral("grid-copy.luvox"));
+    CHECK(ReadAsset(worldPath) == workspace.Document().Encode());
+    CHECK(CheckGridRevision(project.filePath(QStringLiteral("grid-copy.luvox")), panel.GetSession().GetSavedDigest()) ==
+          WorldGridSaveStatus::Saved);
+    workspace.StopPreview();
 }
 
 TEST_CASE("Private Copy separates one entity from a shared grid before any conflict",

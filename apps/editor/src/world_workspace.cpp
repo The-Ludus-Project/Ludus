@@ -22,7 +22,6 @@
 #include "internal/renderer_workspace.h"
 #include "internal/theme_fonts.h"
 #include "internal/viewport_debug_text.h"
-#include "internal/voxel_asset_usage.h"
 #include "internal/voxel_edit_session.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_earth_location.h"
@@ -8727,8 +8726,7 @@ bool WorldWorkspace::OpenVoxelEditor(const QString& key, QString& outError)
     const bool shouldRestore = panel.IsDirty() == true;
     Document_.DetachVoxelHistory();
     panel.Accept(foundation::Move(candidate), objectToWorld, Epoch_, DocumentGeneration_);
-    panel.SetSharing(FindVoxelAssetUsage(Root_, relativePath, Path_),
-                     CountVoxelAssetEntities(Document_.Draft(), relativePath) - 1);
+    refreshVoxelSharing();
     if (shouldRestore == true)
     {
         Render_->WorldChanged();
@@ -8813,6 +8811,7 @@ bool WorldWorkspace::moveWorldHistory(foundation::usize cursor)
     Document_ = foundation::Move(candidate);
     if (hasWorldChange == true)
     {
+        followVoxelAsset();
         Render();
         Snapshot();
     }
