@@ -8,6 +8,7 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QMessageBox>
 #include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
@@ -150,50 +151,98 @@ WorldVoxelPanel::WorldVoxelPanel(QWidget* parentOrNull) : QWidget(parentOrNull)
         refreshInspection(readRequestFromControls().Box.Minimum);
     });
     connect(mApplyOrNull, &QPushButton::clicked, this, [this]() { applyFromControls(); });
-    connect(mUndoOrNull, &QPushButton::clicked, this, [this]() {
-        QString error;
-        static_cast<void>(UndoEdit(error, true));
-    });
-    connect(mRedoOrNull, &QPushButton::clicked, this, [this]() {
-        QString error;
-        static_cast<void>(RedoEdit(error, true));
-    });
+    connect(mUndoOrNull, &QPushButton::clicked, this, &WorldVoxelPanel::UndoRequested);
+    connect(mRedoOrNull, &QPushButton::clicked, this, &WorldVoxelPanel::RedoRequested);
     connect(mSaveOrNull, &QPushButton::clicked, this, [this]() { Q_EMIT SaveRequested(); });
     connect(mImportOrNull, &QPushButton::clicked, this, [this]() { Q_EMIT ImportRequested(); });
-    connect(mCloseOrNull, &QPushButton::clicked, this, [this]() { Close(); });
+    connect(mCloseOrNull, &QPushButton::clicked, this, &WorldVoxelPanel::CloseRequested);
 
     updateRegionVisibility();
     refreshControls();
     hide();
 }
 
-bool WorldVoxelPanel::Open(const QString& entityKey,
-                           const QString& entityName,
-                           const QString& projectRelativePath,
-                           const QString& absolutePath,
-                           const math::Affine3& objectToWorld,
-                           QString& outError)
+bool WorldVoxelPanel::ConfirmReplacement(const QString& action, bool isImport)
 {
-    if (mSession.LoadFromAsset(entityKey, entityName, projectRelativePath, absolutePath, outError) == false)
+    if (IsDirty() == false && isImport == false)
     {
-        ShowError(outError);
+        return true;
+    }
+    const uint64 revision = mSession.GetRequestedRevision();
+    const QString asset = mSession.GetProjectRelativePath();
+    const QString message = isImport == true ? QStringLiteral("Replace %1 with %2?").arg(asset, action)
+                                             : QStringLiteral("Save changes to %1 before %2?").arg(asset, action);
+    QMessageBox decision(QMessageBox::Warning,
+                         QStringLiteral("Voxel edits"),
+                         message,
+                         QMessageBox::Discard | QMessageBox::Cancel,
+                         this);
+    decision.setTextFormat(Qt::PlainText);
+    if (IsDirty() == true)
+    {
+        decision.addButton(QMessageBox::Save);
+    }
+    if (isImport == true)
+    {
+        decision.button(QMessageBox::Discard)
+            ->setText(IsDirty() == true ? QStringLiteral("Discard and replace") : QStringLiteral("Replace asset"));
+        decision.setInformativeText(
+            IsDirty() == true ? QStringLiteral("Save keeps your edits and stops the import. Discard and replace "
+                                               "overwrites the asset and clears its edit history.")
+                              : QStringLiteral("This overwrites the saved grid and clears its edit history."));
+    }
+    decision.setDefaultButton(QMessageBox::Cancel);
+    const int32 answer = decision.exec();
+    if (IsOpen() == false || mSession.GetRequestedRevision() != revision)
+    {
         return false;
     }
+    if (answer == QMessageBox::Save)
+    {
+        QString error;
+        if (SaveAsset(error) == false)
+        {
+            return false;
+        }
+        return isImport == false;
+    }
+    return answer == QMessageBox::Discard;
+}
+
+bool WorldVoxelPanel::BelongsTo(uint64 projectEpoch, uint64 worldGeneration) const noexcept
+{
+    return IsOpen() == true && mProjectEpoch == projectEpoch && mWorldGeneration == worldGeneration;
+}
+
+uint64 WorldVoxelPanel::GetNextAssetRevision() const noexcept
+{
+    return IsOpen() == true ? mSession.GetRequestedRevision() + 1 : mAssetRevision;
+}
+
+void WorldVoxelPanel::Accept(VoxelEditSession&& candidate,
+                             const math::Affine3& objectToWorld,
+                             uint64 projectEpoch,
+                             uint64 worldGeneration)
+{
+    mAssetRevision = candidate.GetRequestedRevision();
+    mSession = foundation::Move(candidate);
+    mProjectEpoch = projectEpoch;
+    mWorldGeneration = worldGeneration;
     mObjectToWorld = objectToWorld;
     mHasLastError = false;
-    mTitleOrNull->setText(QStringLiteral("Voxel Editor — %1 (%2)").arg(entityName, projectRelativePath));
+    mTitleOrNull->setText(
+        QStringLiteral("Voxel Editor — %1 (%2)").arg(mSession.GetEntityName(), mSession.GetProjectRelativePath()));
     refreshBounds();
     refreshPalette();
-    refreshInspection(voxel::VoxelCellCoordinate{});
+    refreshInspection(readRequestFromControls().Box.Minimum);
     mStatusOrNull->setText(mSession.FormatStatusSummary());
     refreshControls();
     show();
-    return true;
 }
 
-void WorldVoxelPanel::Close() noexcept
+void WorldVoxelPanel::Reset() noexcept
 {
-    const bool wasOpen = mSession.IsOpen();
+    mAssetRevision = GetNextAssetRevision();
     mSession.Clear();
     mObjectToWorld = math::Affine3{};
     mHasLastError = false;
@@ -203,10 +252,12 @@ void WorldVoxelPanel::Close() noexcept
     }
     refreshControls();
     hide();
-    if (wasOpen == true)
-    {
-        Q_EMIT Closed();
-    }
+}
+
+void WorldVoxelPanel::SetHistoryActions(bool canUndo, bool canRedo)
+{
+    mUndoOrNull->setEnabled(canUndo);
+    mRedoOrNull->setEnabled(canRedo);
 }
 
 void WorldVoxelPanel::SetObjectToWorld(const math::Affine3& objectToWorld) noexcept
@@ -219,66 +270,36 @@ bool WorldVoxelPanel::ApplyEdit(const voxel::VoxelEditRequest& request,
                                 bool shouldPublishImmediately,
                                 uint64* outRequestedRevisionOrNull)
 {
-    if (mSession.RequestEdit(request, outError, shouldPublishImmediately, outRequestedRevisionOrNull) == false)
+    uint64 revision = 0;
+    if (mSession.RequestEdit(request, outError, false, &revision) == false)
     {
         ShowError(outError);
-        refreshControls();
         return false;
     }
+    if (outRequestedRevisionOrNull != nullptr)
+    {
+        *outRequestedRevisionOrNull = revision;
+    }
+    // CPU acceptance creates one command even if the drawable rebuild fails or is delayed.
+    Q_EMIT EditAccepted(revision);
     mHasLastError = false;
+    refreshControls();
+    if (shouldPublishImmediately == true && TryPublishRebuild(revision, outError) == false)
+    {
+        return false;
+    }
     refreshInspection(request.Box.Minimum);
-    mStatusOrNull->setText(mSession.FormatStatusSummary());
-    refreshControls();
-    Q_EMIT SessionChanged();
-    if (shouldPublishImmediately == true)
-    {
-        Q_EMIT PreviewSyncRequested();
-    }
-    return true;
-}
-
-bool WorldVoxelPanel::UndoEdit(QString& outError, bool shouldPublishImmediately, uint64* outRequestedRevisionOrNull)
-{
-    if (mSession.Undo(outError, shouldPublishImmediately, outRequestedRevisionOrNull) == false)
-    {
-        ShowError(outError);
-        refreshControls();
-        return false;
-    }
-    mHasLastError = false;
-    refreshInspection(readRequestFromControls().Box.Minimum);
-    mStatusOrNull->setText(mSession.FormatStatusSummary());
-    refreshControls();
-    Q_EMIT SessionChanged();
-    if (shouldPublishImmediately == true)
-    {
-        Q_EMIT PreviewSyncRequested();
-    }
-    return true;
-}
-
-bool WorldVoxelPanel::RedoEdit(QString& outError, bool shouldPublishImmediately, uint64* outRequestedRevisionOrNull)
-{
-    if (mSession.Redo(outError, shouldPublishImmediately, outRequestedRevisionOrNull) == false)
-    {
-        ShowError(outError);
-        refreshControls();
-        return false;
-    }
-    mHasLastError = false;
-    refreshInspection(readRequestFromControls().Box.Minimum);
-    mStatusOrNull->setText(mSession.FormatStatusSummary());
-    refreshControls();
-    Q_EMIT SessionChanged();
-    if (shouldPublishImmediately == true)
-    {
-        Q_EMIT PreviewSyncRequested();
-    }
     return true;
 }
 
 bool WorldVoxelPanel::TryPublishRebuild(uint64 candidateRevision, QString& outError, bool shouldSimulateFailure)
 {
+    if (IsOpen() == false || candidateRevision < mAssetRevision)
+    {
+        // A late completion cannot replace even the current panel's diagnostic.
+        outError = QStringLiteral("Ignored a stale rebuild from a previous voxel asset.");
+        return false;
+    }
     if (mSession.TryPublishPendingRebuild(candidateRevision, outError, shouldSimulateFailure) == false)
     {
         ShowError(outError);
@@ -289,7 +310,6 @@ bool WorldVoxelPanel::TryPublishRebuild(uint64 candidateRevision, QString& outEr
     refreshInspection(readRequestFromControls().Box.Minimum);
     mStatusOrNull->setText(mSession.FormatStatusSummary());
     refreshControls();
-    Q_EMIT SessionChanged();
     Q_EMIT PreviewSyncRequested();
     return true;
 }
@@ -419,8 +439,6 @@ void WorldVoxelPanel::refreshControls()
     mMaxZOrNull->setEnabled(isBox);
     mMaterialOrNull->setEnabled(isOpen == true && isRemove == false && mMaterialOrNull->count() > 0);
     mApplyOrNull->setEnabled(isOpen);
-    mUndoOrNull->setEnabled(mSession.CanUndo());
-    mRedoOrNull->setEnabled(mSession.CanRedo());
     mSaveOrNull->setEnabled(mSession.IsDirty());
     if (mHasLastError == false && isOpen == true)
     {

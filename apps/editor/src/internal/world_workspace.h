@@ -510,10 +510,13 @@ private:
     QString mTerrainPython;
     WorldTerrainPanel* mTerrainPanelOrNull = nullptr;
     WorldVoxelPanel* mVoxelPanelOrNull = nullptr;
-    foundation::usize mDocumentCursorAtVoxelEdit = 0;
+    [[nodiscard]] bool hasCurrentVoxelAsset() const;
+    [[nodiscard]] bool moveWorldHistory(foundation::usize cursor);
+    void importVoxelSource(const QString& source);
     void initializeVoxelAuthoring();
     void showVoxelAuthoring(const QString& key);
     void syncVoxelPanelToPreview();
+    void restoreVoxelPreview();
     /// The World Map beside the viewport and its header toggle; created by initializeWorldMap.
     WorldMapPanel* mMapPanelOrNull = nullptr;
     QToolButton* mMapToggleOrNull = nullptr;

@@ -240,10 +240,30 @@ reversible undo/redo patches, incremental chunk caching and cell inspection:
   for LUVOX v1 while V3 remains open).
 
 In the Editor, select a **Voxel Grid** entity and choose **Edit Voxels…** to
-open `WorldVoxelPanel`, backed by `VoxelEditSession`. Saving the World writes
-the edited cells atomically back to the entity's `.luvox` asset. Clicking a
-voxel in the viewport reports the cell, block, chunk, entry face, material and
-camera distance.
+open the grid. **Undo** and **Redo** follow the same order in the panel and
+the World. For example, after painting a cell, renaming the entity and adding
+a cell, Undo removes the addition, restores the name, then undoes the paint.
+
+Saving the World writes edited cells to the grid’s `.luvox` asset. When you
+close a dirty grid or open another one, **Save** writes the current asset,
+**Discard** drops the edits once the replacement is ready, and **Cancel**
+keeps the grid and its history open. Closing the grid removes its cell edits
+from History. Switching Worlds also asks about unsaved World changes.
+
+![Close offers Save, Discard and Cancel with Cancel selected](../../assets/voxel/close-grid.png)
+
+After **Cancel**, check the cell coordinates and material under **Inspect**.
+Here the cell at (15, 2, 5) touches a chunk seam. The status still shows one
+unsaved cell and two rebuilt chunks. **Undo** remains available.
+
+![The unsaved seam edit retained after Cancel](../../assets/voxel/retained-grid.png)
+
+**Import .vox…** replaces the open asset. If you have unsaved edits, **Save**
+saves those edits and stops the import. Choose **Discard and replace** only
+if you want the imported cells to overwrite the asset. **Cancel** is the default.
+
+Clicking a voxel in the viewport reports the cell, block, chunk, entry face,
+material and camera distance.
 
 Measured December 25, 2026 on Apple M5 Metal (macOS arm64, Development build,
 640 × 480 viewport) on **Voxel Courtyard** (128 × 48 × 128, 192 chunks, 140 698

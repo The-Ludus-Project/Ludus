@@ -289,7 +289,7 @@ bool WorldDocument::CommitProperties(PreparedWorldProperties& inoutPlan, QString
     }
     if (inoutPlan.mChanges.isEmpty() == false)
     {
-        if (mHistory.CommitChange(inoutPlan.mChanges, "Edit Properties") == false)
+        if (mHistory.CommitChange({ .Properties = inoutPlan.mChanges }, "Edit Properties") == false)
         {
             outError = QStringLiteral("History revision exhausted; save and reopen.");
             return false;
@@ -391,17 +391,41 @@ bool WorldDocument::Redo() noexcept
     return CanRedo() == true && JumpToHistory(mHistory.GetCursor() + 1) == true;
 }
 
-bool WorldDocument::JumpToHistory(foundation::usize cursor) noexcept
+bool WorldDocument::RecordVoxelEdit(foundation::uint64 revision) noexcept
+{
+    return revision != 0 && mHistory.CommitChange({ .Properties = {}, .VoxelRevision = revision }, "Edit Voxel Cells");
+}
+
+void WorldDocument::DetachVoxelHistory() noexcept
+{
+    mHistory.RemoveChangesIf([](const Change& change) { return change.VoxelRevision != 0; });
+}
+
+bool WorldDocument::JumpToHistory(foundation::usize cursor,
+                                  QVector<foundation::uint64>* outVoxelRevisionsOrNull) noexcept
 {
     // Thanks to Leino, Poetzsch-Heffter and Zhou, Using Data Groups to Specify and Check Side Effects,
     // PLDI 2002, §4.1. Replay changes only at the stable property addresses recorded by the edit.
     // https://www.microsoft.com/en-us/research/wp-content/uploads/2016/12/krml108.pdf
-    return mHistory.JumpToWith(
-        Draft_,
-        cursor,
-        [this](QJsonObject& inoutCandidate, const QVector<WorldPropertyChange>& changes, bool isUndo) {
+    QVector<foundation::uint64> revisions;
+    const bool hasMoved =
+        mHistory.JumpToWith(Draft_, cursor, [&](QJsonObject& inoutCandidate, const Change& change, bool isUndo) {
+            if (change.VoxelRevision != 0)
+            {
+                if (outVoxelRevisionsOrNull == nullptr)
+                {
+                    return false;
+                }
+                revisions.append(change.VoxelRevision);
+                return true;
+            }
             QString error;
-            return stageProperties(inoutCandidate, changes, isUndo, inoutCandidate, error);
+            return stageProperties(inoutCandidate, change.Properties, isUndo, inoutCandidate, error);
         });
+    if (hasMoved == true && outVoxelRevisionsOrNull != nullptr)
+    {
+        *outVoxelRevisionsOrNull = foundation::Move(revisions);
+    }
+    return hasMoved;
 }
 } // namespace ludus::editor

@@ -2656,6 +2656,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_measurement_filter
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
+        add_test(NAME ludus_editor_voxel_edits COMMAND ludus_editor_tests "[voxel-edit]")
+        set_tests_properties(ludus_editor_voxel_edits PROPERTIES LABELS "unit;editor"
+            TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+        string(APPEND editor_shard_filter "~[voxel-edit]")
         string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]~[voxel-world]")
         # Shard 3 still grew from 489.5 s to 596.0 s of its 600 s under Linux ASan (batch 50939666369 and run
         # 51030883391). Project graphs drawn in the World viewport were about half of it, so they get their own test.
