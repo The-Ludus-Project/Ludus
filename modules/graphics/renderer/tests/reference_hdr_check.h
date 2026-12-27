@@ -246,6 +246,7 @@ inline constexpr usize HDR_MATRIX_VALUES = 16;
 /// Encode a capture and require its flags and pixel records to match the request and CopyReferencePixels.
 /// With LUDUS_REFERENCE_HDR_DIRECTORY set, also write `name`.luhdr, .pixels (the copied means and counts in the
 /// file's record layout) and .json (MakeSettingsText).
+/// A file cannot hold sensor rays: a capture with ProbeRays must be refused and writes nothing.
 inline void CheckReferenceHdr(const Renderer& renderer,
                               ReferenceCapture capture,
                               const ReferenceCaptureDescription& description,
@@ -271,8 +272,13 @@ inline void CheckReferenceHdr(const Renderer& renderer,
         std::memcpy(record + 3 * sizeof(float32), &pixels[i].Samples, sizeof(uint32));
     }
     usize written = 0;
-    REQUIRE(renderer.EncodeReferenceHdr(capture, bytes.GetData(), bytes.GetSize(), written) ==
-            rhi::RasterStatus::Ready);
+    const rhi::RasterStatus encoded = renderer.EncodeReferenceHdr(capture, bytes.GetData(), bytes.GetSize(), written);
+    if (description.ProbeRays.IsEmpty() == false)
+    {
+        REQUIRE(encoded == rhi::RasterStatus::Unsupported);
+        return;
+    }
+    REQUIRE(encoded == rhi::RasterStatus::Ready);
     REQUIRE(written == bytes.GetSize());
     uint32 flags = 0;
     REQUIRE(TryReadLittleEndian({bytes.GetData() + HDR_FLAGS_OFFSET, sizeof(uint32)}, flags) == true);
