@@ -316,11 +316,16 @@ float32 GetAtmosphereSkyAzimuth(in float32x3 directionWorld, in float32x3 upWorl
         : 0;
 }
 
-float32x3 SampleAtmosphereSky(Texture2D<float32x4> skyTable,
-                              in float32x3 directionWorld,
-                              in float32x3 upWorld,
-                              in float32x3 sunWorld,
-                              float32 height)
+// The optional lunar table follows both halves of the solar table in the same texture.
+// Each half retains its own closed filter domain, including both limits of the horizon.
+static const int32 LUNAR_SKY_ROW = 2 * int32(SKY_HALF_HEIGHT);
+
+float32x3 SampleAtmosphereSkyRegion(Texture2D<float32x4> skyTable,
+                                    in float32x3 directionWorld,
+                                    in float32x3 upWorld,
+                                    in float32x3 lightWorld,
+                                    float32 height,
+                                    int32 firstRow)
 {
     float32 zenithCosine = clamp(dot(directionWorld, upWorld), -1, 1);
     float32 horizon = ComputeHorizonCosine(height);
@@ -328,7 +333,41 @@ float32x3 SampleAtmosphereSky(Texture2D<float32x4> skyTable,
     float32 range = isGroundHit == true ? horizon + 1 : 1 - horizon;
     float32 ordinate = sqrt(saturate(abs(zenithCosine - horizon) / range));
     return SampleAtmosphereRegion(skyTable,
-                                  float32x2(GetAtmosphereSkyAzimuth(directionWorld, upWorld, sunWorld), ordinate),
+                                  float32x2(GetAtmosphereSkyAzimuth(directionWorld, upWorld, lightWorld), ordinate),
                                   SKY_REGION_SIZE,
-                                  isGroundHit == true ? int32(SKY_HALF_HEIGHT) : 0);
+                                  firstRow + (isGroundHit == true ? int32(SKY_HALF_HEIGHT) : 0));
+}
+
+float32x3 SampleAtmosphereSky(Texture2D<float32x4> skyTable,
+                              in float32x3 directionWorld,
+                              in float32x3 upWorld,
+                              in float32x3 sunWorld,
+                              float32 height)
+{
+    return SampleAtmosphereSkyRegion(skyTable, directionWorld, upWorld, sunWorld, height, 0);
+}
+
+// Single scattering per unit lunar illuminance. Transmittance along the view ray is independent
+// of the light, so the caller keeps the solar segment's value even when the Sun is dark.
+float32x3 IntegrateLunarAir(Texture2D<float32x4> transmittanceTable,
+                            in float32x3 upWorld,
+                            in float32x3 directionWorld,
+                            in float32x3 moonWorld,
+                            float32 height,
+                            float32 zenithCosine,
+                            float32 distance,
+                            uint32 stepCount,
+                            in AtmosphereCloudShade shade)
+{
+    AtmosphereSegment segment = IntegrateShadedAtmosphere(transmittanceTable,
+                                                          transmittanceTable,
+                                                          height,
+                                                          zenithCosine,
+                                                          clamp(dot(upWorld, moonWorld), -1, 1),
+                                                          clamp(dot(directionWorld, moonWorld), -1, 1),
+                                                          distance,
+                                                          stepCount,
+                                                          false,
+                                                          shade);
+    return segment.Radiance;
 }
