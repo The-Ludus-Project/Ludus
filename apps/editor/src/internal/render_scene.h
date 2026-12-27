@@ -13,6 +13,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/gameplay/camera/evaluation.hpp>
+#include <ludus/gameplay/camera/physical_camera.hpp>
 #include <ludus/gameplay/weather/cloud_deck.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
@@ -123,17 +124,22 @@ struct PreviewCamera final
 struct PreviewStartView final
 {
     foundation::math::Vector3d EyeWorld{};
-    /// Point looked at; its distance from the eye becomes the editor camera's focus distance.
+    /// Point looked at; its distance from the eye becomes the editor camera's orbit distance.
     foundation::math::Vector3d TargetWorld{};
     foundation::math::Vector3 UpWorld{0, 1, 0};
-    /// Vertical field of view in radians, in (0, pi).
+    /// Vertical field of view in radians, in (0, pi). With a physical focal length this is a copy resolved for the
+    /// default aspect; ComputeStartViewFov gives the value for a viewport.
     foundation::float32 VerticalFov = 1;
+    /// Whether the World's camera has physical settings.
+    bool HasPhysicalSettings = false;
+    /// Valid sensor, lens, shutter and exposure settings when HasPhysicalSettings; the defaults otherwise.
+    gameplay::camera::PhysicalCameraSettings Physical{};
 };
 /// Light SourceId of an authored World light entity, and the object SourceId of an authored
 /// renderable, as World composition writes them: a nonzero digest of the entity key.
 [[nodiscard]] foundation::uint64 ComputeEntitySourceId(const QString& entityKey);
-/// Parse a level `camera` object ({eye, target, up, fov}, world units and radians). Failure,
-/// including a degenerate view or a field of view outside (0, pi), preserves outView.
+/// Parse a level `camera` object ({eye, target, up, fov} and optional physical, world units and radians). Failure,
+/// including a degenerate view, a field of view outside (0, pi) or invalid physical settings, preserves outView.
 [[nodiscard]] bool TryParseStartView(const QJsonObject& camera, PreviewStartView& outView);
 /// Level `camera` object describing view; the inverse of TryParseStartView.
 [[nodiscard]] QJsonObject MakeStartViewJson(const PreviewStartView& view);

@@ -1,3 +1,5 @@
+#include <ludus/content/camera_source/physical_camera_source.h>
+#include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/matrix.hpp>
@@ -9,10 +11,13 @@
 #include <ludus/gameplay/camera/collision.hpp>
 #include <ludus/gameplay/camera/director.hpp>
 #include <ludus/gameplay/camera/evaluation.hpp>
+#include <ludus/gameplay/camera/physical_camera.hpp>
 #include <ludus/gameplay/camera/physics/collision_world_queries.hpp>
 #include <ludus/graphics/renderer/views.hpp>
 #include <ludus/physics/collision/collision_world.h>
 #include <ludus/physics/collision/geometry_store.h>
+
+#include <string_view>
 
 bool ExerciseInstalledCamera() noexcept
 {
@@ -473,4 +478,44 @@ bool ExerciseInstalledCameraCollision() noexcept
     view.Release();
     return isRejected == true && sample == accepted && director.GetPublished() == accepted &&
            store.TryRelease(wallShape) == collision::Status::Success;
+}
+
+// A 50 mm lens at f/2 on the default 36 x 24 mm sensor resolves to a 25 mm aperture and survives its JSON form.
+bool ExerciseInstalledPhysicalCamera() noexcept
+{
+    using namespace ludus::gameplay::camera;
+    namespace source = ludus::content::camera_source;
+    constexpr float32 APERTURE_WORLD = 0.025F;
+    constexpr float32 APERTURE_TOLERANCE = 1.0e-6F;
+    PhysicalCameraSettings settings;
+    settings.Lens.Authority = CameraFieldOfViewAuthority::FocalLength;
+    settings.Lens.VerticalFov = 0;
+    settings.Lens.FocalLengthMillimetres = 50;
+    settings.Lens.FNumber = 2;
+    settings.Effects.DepthOfField = CameraEffectPolicy::Physical;
+    PhysicalCameraResolution resolution;
+    PhysicalCameraDiagnostic diagnostic;
+    if (TryResolvePhysicalCamera(settings,
+                                 { .Projection = CameraProjection::PerspectiveInfinite },
+                                 {},
+                                 resolution,
+                                 diagnostic) != CameraStatus::Success ||
+        math::Abs(resolution.Optics.ApertureDiameter - APERTURE_WORLD) > APERTURE_TOLERANCE)
+    {
+        return false;
+    }
+    ludus::foundation::StaticArray<ludus::foundation::uint8, source::MAX_PHYSICAL_CAMERA_JSON_BYTES> storage{};
+    std::string_view text;
+    PhysicalCameraSettings parsed;
+    source::PhysicalCameraSourceError error;
+    if (source::WritePhysicalCamera(settings, {storage.GetData(), storage.GetSize()}, text) !=
+            source::PhysicalCameraSourceStatus::Success ||
+        source::ParsePhysicalCamera(text, {}, parsed, error) != source::PhysicalCameraSourceStatus::Success ||
+        parsed != settings)
+    {
+        return false;
+    }
+    settings.Lens.FNumber = 0;
+    return ValidatePhysicalCameraSettings(settings, diagnostic) == CameraStatus::InvalidInput &&
+           diagnostic.Setting == PhysicalCameraSetting::FNumber;
 }

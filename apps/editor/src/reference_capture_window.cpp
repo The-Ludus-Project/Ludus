@@ -119,6 +119,22 @@ bool WriteAtomically(const QString& path, const QByteArray& bytes, QString& outE
     return true;
 }
 
+/// One sentence on the thin lens a capture traces; empty for a pinhole.
+QString DescribeLens(const renderer::ReferenceThinLens& lens)
+{
+    // Significant digits of a length, as the Camera tab's derived values show them.
+    constexpr int32 LENGTH_DIGITS = 4;
+    if (lens.ApertureDiameterWorld == 0)
+    {
+        return {};
+    }
+    const QString focus = lens.IsFocusedAtInfinity == true
+                              ? QStringLiteral("infinity")
+                              : QString::number(static_cast<float64>(lens.FocusDistanceWorld), 'g', LENGTH_DIGITS);
+    return QStringLiteral(" Traces the World camera's aperture of %1 world units, focused at %2.")
+        .arg(QString::number(static_cast<float64>(lens.ApertureDiameterWorld), 'g', LENGTH_DIGITS), focus);
+}
+
 /// One sentence on how a capture's images are displayed: the viewport's exposure when a ToneMap draws its output.
 QString DescribeDisplay(const renderer::ViewDescription& view, const ViewportDisplayTransform& display, bool hasToneMap)
 {
@@ -1593,6 +1609,7 @@ bool ReferenceCaptureWindow::startPowerPairFrame(PowerCapturePair& inoutPair, QS
         inoutPair.Extent = extent;
         prepareCaptureView(inoutPair.View);
         inoutPair.Reference.Display = resolveDisplayTransform(inoutPair.View);
+        static_cast<void>(mPreview->TryResolveCamera(inoutPair.Reference.Camera));
     }
     if (extent != inoutPair.Extent)
     {
@@ -1832,6 +1849,7 @@ bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
     }
     prepareCaptureView(view);
     settings.Display = mDisplay;
+    static_cast<void>(mPreview->TryResolveCamera(settings.Camera));
     if (mCapture
             .Start(mPreview->GetDevice(), mPreview->GetSurface(), mPreview->Scene(), view, extent, settings, error) ==
         false)
@@ -1861,6 +1879,7 @@ bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
     hasToneMap = mProjectGraph.isNull() == false && mProjectGraph->GetRasterToneMappingExposure() > 0;
 #endif
     mMessage += DescribeDisplay(exposureView, mDisplay, hasToneMap);
+    mMessage += DescribeLens(mCapture.GetDescription().Lens);
     const PreviewMedium& medium = mPreview->Scene().Medium;
     if (medium.IsPresent() == true)
     {
@@ -2538,6 +2557,11 @@ void ReferenceCaptureWindow::saveWithDialog()
     else
     {
         mMessage = QStringLiteral("Saved %1 and %2.").arg(path, ViewportReferenceCapture::GetDisplayImagePath(path));
+    }
+    if (error.isEmpty() == true && mIsCapturingGraph == false && mCapture.GetCamera().HasPhysicalSettings == true)
+    {
+        mMessage += QStringLiteral(" The camera's settings are in %1.")
+                        .arg(ViewportReferenceCapture::GetCameraReportPath(path));
     }
     updateStatus();
 }

@@ -268,6 +268,10 @@ public:
     /// Objects whose cached mesh bounds the ray misses, or reaches only beyond the nearest hit so far,
     /// skip their triangles. The cache is rebuilt once after each scene identity change.
     [[nodiscard]] QString PickMesh(QPointF positionPixel, const QRectF& framePixel);
+    /// World position of the nearest visible surface under a point: a mesh, analytic surface, voxel or distance field,
+    /// through the displayed camera. Selection is unchanged. A miss leaves outPositionWorld unchanged.
+    [[nodiscard]] bool
+    TryPickSurfacePoint(QPointF positionPixel, const QRectF& framePixel, foundation::math::Vector3d& outPositionWorld);
     enum class ReceiverHit : foundation::uint8
     {
         Miss,

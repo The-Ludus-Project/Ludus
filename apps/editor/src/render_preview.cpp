@@ -8,6 +8,7 @@
 #include "internal/viewport_device_description.h"
 #include "internal/viewport_tone_curve.h"
 #include "internal/viewport_walk_collision.h"
+#include "internal/world_camera.h"
 #if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
 #    include "internal/browser_render_graph.h"
 #endif
@@ -694,7 +695,10 @@ bool RenderPreview::SetScene(const RenderScene& scene)
         const PreviewStartView& start = scene.StartView;
         const bool isAtStartView =
             scene.HasStartView == true &&
-            mCameraController.TrySetLookAt(start.EyeWorld, start.TargetWorld, start.UpWorld, start.VerticalFov) == true;
+            mCameraController.TrySetLookAt(start.EyeWorld,
+                                           start.TargetWorld,
+                                           start.UpWorld,
+                                           ComputeStartViewFov(start, GetViewportAspect())) == true;
         if (isAtStartView == false && hasSceneBounds == true)
         {
             static_cast<void>(mCameraController.TryFrame(sceneBoundsWorld,
@@ -1444,7 +1448,7 @@ bool RenderPreview::beginNavigation()
     if (Camera_ >= 0 && Camera_ < Scene_.Cameras.size())
     {
         const gameplay::camera::CameraSample& sample = Scene_.Cameras[Camera_].Sample;
-        const float32 distance = GetFocusDistance();
+        const float32 distance = GetOrbitDistance();
         if (mCameraController.TryAdopt(sample, distance) == false)
         {
             return false;
@@ -1521,12 +1525,27 @@ bool RenderPreview::GoToStartView()
 {
     const PreviewStartView& start = Scene_.StartView;
     if (Scene_.HasStartView == false || beginNavigation() == false ||
-        mCameraController.TrySetLookAt(start.EyeWorld, start.TargetWorld, start.UpWorld, start.VerticalFov) == false)
+        mCameraController.TrySetLookAt(start.EyeWorld,
+                                       start.TargetWorld,
+                                       start.UpWorld,
+                                       ComputeStartViewFov(start, GetViewportAspect())) == false)
     {
         return false;
     }
     navigationChanged();
     return true;
+}
+float32 RenderPreview::GetViewportAspect() const noexcept
+{
+    return static_cast<float32>(RequestedWidth_) / static_cast<float32>(RequestedHeight_);
+}
+bool RenderPreview::TryResolveCamera(ResolvedWorldCamera& outCamera) const
+{
+    // An authored camera entity has its own lens; the World camera's settings do not describe it.
+    const bool isShowingAuthoredCamera = Camera_ >= 0 && Camera_ < Scene_.Cameras.size();
+    return Scene_.HasStartView == true && isShowingAuthoredCamera == false &&
+           TryResolveWorldCamera(Scene_.StartView, GetVisibleCameraSample().Lens, GetViewportAspect(), outCamera) ==
+               true;
 }
 bool RenderPreview::TryDescribeStartView(PreviewStartView& outView) const noexcept
 {
@@ -1536,7 +1555,7 @@ bool RenderPreview::TryDescribeStartView(PreviewStartView& outView) const noexce
         return false;
     }
     const math::Vector3 forwardWorld = math::Rotate(sample.Pose.Orientation, {0, 0, -1});
-    const float64 distance = static_cast<float64>(GetFocusDistance());
+    const float64 distance = static_cast<float64>(GetOrbitDistance());
     outView =
     {
         .EyeWorld = sample.Pose.Position,
@@ -1672,7 +1691,7 @@ void RenderPreview::Resize(int32 width, int32 height, float32)
         mFramePump.Start();
     }
 }
-float32 RenderPreview::GetFocusDistance() const noexcept
+float32 RenderPreview::GetOrbitDistance() const noexcept
 {
     if (mIsExploringFirstPerson == true)
     {
@@ -2083,7 +2102,7 @@ void RenderPreview::Zoom(float32 steps)
         navigationChanged();
     }
 }
-void RenderPreview::SetFocusDistance(float32 distance)
+void RenderPreview::SetOrbitDistance(float32 distance)
 {
     if (beginNavigation() == true && mCameraController.TrySetDistance(distance) == true)
     {
@@ -2182,7 +2201,7 @@ bool RenderPreview::DescribeView(uint32 width, uint32 height, rr::ViewDescriptio
     {
         return false;
     }
-    view.WorldGrid = MakeViewportGrid(view, GetFocusDistance(), options);
+    view.WorldGrid = MakeViewportGrid(view, GetOrbitDistance(), options);
     outView = view;
     return true;
 }
@@ -2214,7 +2233,7 @@ bool RenderPreview::describeFiniteView(uint32 width,
     {
         return false;
     }
-    view.WorldGrid = MakeViewportGrid(view, GetFocusDistance(), options);
+    view.WorldGrid = MakeViewportGrid(view, GetOrbitDistance(), options);
     view.Atmosphere = makeShownAtmosphere();
     outView = view;
     return true;

@@ -698,8 +698,8 @@ TEST_CASE("Double-clicking a World entity frames it from the viewport or hierarc
     const math::Vector3 centerWorld = (boundsWorld.Min + boundsWorld.Max) * 0.5F;
     const QJsonObject draft = workspace.Document().Draft();
     preview.FrameAll();
-    preview.SetFocusDistance(preview.GetFocusDistance() * 3);
-    const float32 distanceBefore = preview.GetFocusDistance();
+    preview.SetOrbitDistance(preview.GetOrbitDistance() * 3);
+    const float32 distanceBefore = preview.GetOrbitDistance();
 
     SECTION("viewport picks the entity and ignores the background")
     {
@@ -746,7 +746,7 @@ TEST_CASE("Double-clicking a World entity frames it from the viewport or hierarc
         frameButtonOrNull->click();
         QApplication::processEvents();
     }
-    CHECK(preview.GetFocusDistance() < distanceBefore);
+    CHECK(preview.GetOrbitDistance() < distanceBefore);
     PreviewStartView view;
     REQUIRE(preview.TryDescribeStartView(view) == true);
     CHECK(view.TargetWorld.X == Catch::Approx(centerWorld.X).margin(0.00001));
@@ -7141,10 +7141,10 @@ TEST_CASE("Default World objects and lights survive imported scene composition",
                 .contains(QStringLiteral("transform")) == false);
     RenderPreview& preview = workspace.GetRenderPreview();
     preview.FrameAll();
-    preview.SetFocusDistance(preview.GetFocusDistance() * 3);
-    const ludus::foundation::float32 distanceBefore = preview.GetFocusDistance();
+    preview.SetOrbitDistance(preview.GetOrbitDistance() * 3);
+    const ludus::foundation::float32 distanceBefore = preview.GetOrbitDistance();
     scene->GetViewport().GetObjectInteraction().FrameRequested(importedId);
-    CHECK(preview.GetFocusDistance() < distanceBefore);
+    CHECK(preview.GetOrbitDistance() < distanceBefore);
     workspace.StopPreview();
 }
 

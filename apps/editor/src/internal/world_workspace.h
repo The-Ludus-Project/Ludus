@@ -6,6 +6,7 @@
 
 #include <ludus/foundation/identity/uuid.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/gameplay/camera/physical_camera.hpp>
 #include <ludus/platform/entropy.h>
 
 #include "design_tokens.h"
@@ -70,6 +71,7 @@ struct WorldRenderable;
 class WorldLightsPanel;
 class WorldLightFlickerEditor;
 class WorldMaterialDocument;
+class WorldCameraPanel;
 class WorldMaterialsPanel;
 class WorldEnvironmentComparisonPanel;
 class WorldEnvironmentPanel;
@@ -675,6 +677,13 @@ private:
     [[nodiscard]] QString describeProbeCoverage(const QJsonObject& components) const;
     /// Store the scene viewport's current perspective view as the level start view (one undo step).
     void saveStartView();
+    /// Show the World's camera in the Camera tab.
+    void renderCamera();
+    /// Store the Camera tab's settings as one undo step, or explain the refusal there.
+    void applyCameraSettings(const gameplay::camera::PhysicalCameraSettings& settings, const QString& message);
+    /// Start the viewport gesture that focuses the World's camera on a clicked surface.
+    void beginFocusPick();
+    void finishFocusPick(foundation::float32 focusDistance, const QString& error);
     void Changed(const QString& message = {});
     /// Build the World Map panel in the splitter and its toggle in the header row.
     void initializeWorldMap(QSplitter& inoutSplitter, FlowLayout& inoutHeader);
@@ -759,6 +768,7 @@ private:
     /// their rows and share the taller of the two, the other tabs keep a fixed minimum.
     [[nodiscard]] foundation::int32 worldListsPreferredHeight() const;
     WorldMaterialsPanel* mMaterialsPanel;
+    WorldCameraPanel* mCameraPanel;
     WorldEnvironmentPanel* mEnvironmentPanel;
     WorldEnvironmentComparisonPanel* mComparisonPanel;
     /// The World Demo sample's Scatter tab; nullptr when the Editor was built without the sample.

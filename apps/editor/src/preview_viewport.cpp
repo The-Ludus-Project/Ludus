@@ -1069,6 +1069,7 @@ struct PreviewViewport::State final
     QAction* RenderingFallbackSeparatorOrNull = nullptr;
     /// View menu action that stores the current view as the start view; created with the controls.
     QAction* StartViewSaveActionOrNull = nullptr;
+    QAction* FocusPickActionOrNull = nullptr;
     QAction* AddTerrainActionOrNull = nullptr;
     QAction* EditTerrainActionOrNull = nullptr;
     QLabel* TerrainPreviewLabelOrNull = nullptr;
@@ -2465,6 +2466,12 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
                                              "Undo restores the previous start view; Save World keeps it."));
     saveStartView->setVisible(false);
     mState->StartViewSaveActionOrNull = saveStartView;
+    QAction* focusPick = viewMenu->addAction(QStringLiteral("Focus camera on a surface…"));
+    focusPick->setObjectName(QStringLiteral("viewportPickFocus"));
+    focusPick->setToolTip(QStringLiteral("Click a surface to set the focus distance of the World's camera. The view "
+                                         "and its orbit point stay where they are."));
+    focusPick->setVisible(false);
+    mState->FocusPickActionOrNull = focusPick;
     connect(viewMenu, &QMenu::aboutToShow, goToStartView, [preview, goToStartView]() {
         goToStartView->setEnabled(preview->HasStartView() == true);
     });
@@ -3713,6 +3720,17 @@ bool PreviewViewport::BeginMaskPick(QString& outError)
 {
     return beginPowerPick(PowerPickTarget::Mask, outError);
 }
+bool PreviewViewport::BeginFocusPick(QString& outError)
+{
+    if (Preview_->GetVisibleCameraSample().Lens.Projection == gameplay::camera::CameraProjection::OrthographicFinite)
+    {
+        outError =
+            QStringLiteral("Switch the viewport to Perspective to pick a focus distance; orthographic views have "
+                           "no lens.");
+        return false;
+    }
+    return beginPowerPick(PowerPickTarget::Focus, outError);
+}
 bool PreviewViewport::beginPowerPick(PowerPickTarget target, QString& outError)
 {
     if (isPickingPowerInput() == true)
@@ -3721,8 +3739,13 @@ bool PreviewViewport::beginPowerPick(PowerPickTarget target, QString& outError)
         return false;
     }
     const ViewportPresentation presentation = GetPresentation();
+    const RenderScene& scene = Preview_->Scene();
+    const bool hasAnalyticSurface =
+        scene.AnalyticSurfaces.isEmpty() == false || scene.DistanceFields.isEmpty() == false;
+    const bool hasSurface =
+        scene.Objects.isEmpty() == false || (target == PowerPickTarget::Focus && hasAnalyticSurface == true);
     if (isVisible() == false || PresentedFrames() == 0 || GetInteractionFrame().isEmpty() == true ||
-        Preview_->Scene().Objects.isEmpty() == true ||
+        hasSurface == false ||
         (presentation != ViewportPresentation::SharedDevice && presentation != ViewportPresentation::OffscreenReadback))
     {
         outError = QStringLiteral("Open a World and wait for the viewport to draw its objects.");
@@ -3736,7 +3759,7 @@ bool PreviewViewport::beginPowerPick(PowerPickTarget target, QString& outError)
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     if (mRayPaths.isNull() == false && mRayPaths->GetStage() == RayPathInspectionStage::PickingPixel)
     {
-        outError = QStringLiteral("Cancel the ray-path pick before choosing a diffraction input.");
+        outError = QStringLiteral("Cancel the ray-path pick before starting another pick.");
         return false;
     }
 #endif
@@ -3744,9 +3767,18 @@ bool PreviewViewport::beginPowerPick(PowerPickTarget target, QString& outError)
     mObjectInteraction->Cancel();
     mState->PowerPickWorldIdentity = Preview_->Scene().Identity;
     mState->PickTarget = target;
-    mState->PowerPickText = target == PowerPickTarget::Mask
-                                ? QStringLiteral("Click the mesh to omit from the second render. Esc cancels.")
-                                : QStringLiteral("Click the flat receiving face. Esc cancels.");
+    switch (target)
+    {
+        case PowerPickTarget::Receiver:
+            mState->PowerPickText = QStringLiteral("Click the flat receiving face. Esc cancels.");
+            break;
+        case PowerPickTarget::Mask:
+            mState->PowerPickText = QStringLiteral("Click the mesh to omit from the second render. Esc cancels.");
+            break;
+        case PowerPickTarget::Focus:
+            mState->PowerPickText = QStringLiteral("Click the surface to focus on. Esc cancels.");
+            break;
+    }
     mState->applyShaderStatus();
     setCursor(Qt::CrossCursor);
     return true;
@@ -3770,6 +3802,11 @@ bool PreviewViewport::tryPickPowerInput(QPointF globalPosition)
     const QRectF frame = GetInteractionFrame();
     QString objectId;
     float32 zWorld = 0;
+    if (mState->PickTarget == PowerPickTarget::Focus)
+    {
+        pickFocus(position, frame);
+        return true;
+    }
     if (mState->PickTarget == PowerPickTarget::Mask)
     {
         objectId = mObjectInteraction->PickMesh(position, frame);
@@ -3808,10 +3845,29 @@ bool PreviewViewport::tryPickPowerInput(QPointF globalPosition)
     mState->applyShaderStatus();
     return true;
 }
-void PreviewViewport::finishPowerPick(float32 zWorld,
-                                      const QString& objectId,
-                                      const QString& name,
-                                      const QString& error)
+void PreviewViewport::pickFocus(QPointF position, const QRectF& frame)
+{
+    const gameplay::camera::CameraSample& camera = Preview_->GetVisibleCameraSample();
+    math::Vector3d positionWorld;
+    float32 focusDistance = 0;
+    if (mObjectInteraction->TryPickSurfacePoint(position, frame, positionWorld) == true)
+    {
+        // The plane of focus is perpendicular to the view, so the distance is measured along the view axis.
+        const math::Vector3 forward = math::Rotate(camera.Pose.Orientation, math::Vector3{0, 0, -1});
+        focusDistance = static_cast<float32>(math::Dot(positionWorld - camera.Pose.Position,
+                                                       math::Vector3d{static_cast<float64>(forward.X),
+                                                                      static_cast<float64>(forward.Y),
+                                                                      static_cast<float64>(forward.Z)}));
+    }
+    if (focusDistance > 0)
+    {
+        finishPowerPick(focusDistance, {}, {}, {});
+        return;
+    }
+    mState->PowerPickText = QStringLiteral("No surface here. Click the surface to focus on, or press Esc.");
+    mState->applyShaderStatus();
+}
+void PreviewViewport::finishPowerPick(float32 value, const QString& objectId, const QString& name, const QString& error)
 {
     mState->PowerPickText.clear();
     unsetCursor();
@@ -3822,9 +3878,13 @@ void PreviewViewport::finishPowerPick(float32 zWorld,
         const QByteArray worldIdentity = mState->PowerPickWorldIdentity;
         Q_EMIT MaskPickFinished(objectId, name, worldIdentity, error);
     }
+    else if (mState->PickTarget == PowerPickTarget::Focus)
+    {
+        Q_EMIT FocusPickFinished(value, error);
+    }
     else
     {
-        Q_EMIT ReceiverPickFinished(zWorld, name, error);
+        Q_EMIT ReceiverPickFinished(value, name, error);
     }
 }
 bool PreviewViewport::pickGraphPixel(QPointF globalPosition)
@@ -3891,6 +3951,11 @@ bool PreviewViewport::pickRayPathPixel(QPointF globalPosition)
     static_cast<void>(globalPosition);
     return false;
 #endif
+}
+QAction& PreviewViewport::GetFocusPickAction() noexcept
+{
+    LUDUS_ASSERT(mState->FocusPickActionOrNull != nullptr);
+    return *mState->FocusPickActionOrNull;
 }
 QAction& PreviewViewport::GetStartViewSaveAction() noexcept
 {

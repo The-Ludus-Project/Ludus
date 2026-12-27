@@ -244,10 +244,12 @@ public:
     [[nodiscard]] QJsonObject GetSharedCoating(const QString& material) const;
     /// Set the World-owned instance shared by inherited slots of this material as one undo step.
     [[nodiscard]] bool SetSharedCoating(const QString& material, const QJsonObject& coating, QString& outError);
-    /// Replace the scene level's start view (`scene.camera`: eye, target, up, fov) as one undo
+    /// Replace the scene level's start view (`scene.camera`: eye, target, up, fov and physical) as one undo
     /// step. Fails without a scene level or when the World's validation rejects the camera;
     /// failure preserves the draft and history, and an unchanged camera adds no history.
-    [[nodiscard]] bool SetSceneStartView(const QJsonObject& camera, QString& outError);
+    /// @param commandName Static text naming the step in Undo.
+    [[nodiscard]] bool
+    SetSceneStartView(const QJsonObject& camera, QString& outError, const char* commandName = "Set Start View");
     /// Imported light sources this World switches off (the root `disabled_lights` list), in
     /// canonical order. Empty for Worlds without a scene level or without disabled sources.
     [[nodiscard]] LightSwitchSet GetLightSwitches() const;

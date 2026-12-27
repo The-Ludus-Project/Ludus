@@ -6991,6 +6991,7 @@ the [reusable cell sampler](#use-stochastic-pairwise-mis-for-large-spatial-kerne
 [primary hit records and shading points](#share-primary-hit-records-between-passes),
 [scene query interface v2](#query-scenes-through-interface-v2),
 FoundationMath's [ray-triangle intersection](../modules/foundation/math.md#ray-triangle-intersection),
+its [aperture sampler](../modules/foundation/math.md#aperture-sampling),
 the [emitter chords](#sample-lights-along-lines) of line sampling and the default
 `ScenePayload` (`scene_payload.slang`, see
 [Select the interface in the manifest](#select-the-interface-in-the-manifest)).

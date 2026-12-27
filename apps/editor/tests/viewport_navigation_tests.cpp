@@ -225,7 +225,7 @@ TEST_CASE("Empty project navigation frames the first scene while saved navigatio
           Catch::Approx(saved.value(QStringLiteral("eyeY")).toDouble()));
     CHECK(actual.value(QStringLiteral("eyeZ")).toDouble() ==
           Catch::Approx(saved.value(QStringLiteral("eyeZ")).toDouble()));
-    CHECK(restored.GetFocusDistance() == Catch::Approx(preview.GetFocusDistance()));
+    CHECK(restored.GetOrbitDistance() == Catch::Approx(preview.GetOrbitDistance()));
 }
 
 TEST_CASE("Detaching an authored viewport camera preserves its pose lens and visible image", "[editor][navigation]")
@@ -528,12 +528,12 @@ TEST_CASE("Selected object framing ignores scene-wide radius and fits portrait a
     preview.Resize(200, 800);
     preview.SetSelection(QStringLiteral("selected-cube"));
     REQUIRE(preview.FrameSelection() == true);
-    CHECK(preview.GetFocusDistance() < 10);
+    CHECK(preview.GetOrbitDistance() < 10);
     for (uint32 step = 0; step < 80; ++step)
     {
         preview.Zoom(1);
     }
-    CHECK(preview.GetFocusDistance() < 0.001F);
+    CHECK(preview.GetOrbitDistance() < 0.001F);
     const QJsonObject accepted = preview.Navigation();
     preview.SetSelection(QStringLiteral("deleted-object"));
     CHECK(preview.FrameSelection() == false);
@@ -585,7 +585,7 @@ TEST_CASE("Fly displacement is stable across presentation rates and persists as 
                              {QStringLiteral("y"), 2},
                              {QStringLiteral("z"), 3}};
     restored.RestoreNavigation(legacy);
-    CHECK(restored.GetFocusDistance() == Catch::Approx(2));
+    CHECK(restored.GetOrbitDistance() == Catch::Approx(2));
     CHECK(restored.Navigation().value(QStringLiteral("x")).toDouble() == Catch::Approx(1));
     CHECK(restored.Navigation().value(QStringLiteral("y")).toDouble() == Catch::Approx(2));
     CHECK(restored.Navigation().value(QStringLiteral("z")).toDouble() == Catch::Approx(3));
@@ -603,7 +603,7 @@ TEST_CASE("Viewport input frames selection, consumes fractional scrolling and st
     QApplication::processEvents();
     preview.SetSelection(QStringLiteral("selected-cube"));
     QTest::keyClick(&viewport, Qt::Key_F);
-    CHECK(preview.GetFocusDistance() < 10);
+    CHECK(preview.GetOrbitDistance() < 10);
     preview.Navigate(0, {25, 20}, 3, false);
     const QJsonObject before = preview.Navigation();
     QWheelEvent
@@ -1337,18 +1337,18 @@ TEST_CASE("Selection preserves authored camera focus and framing preserves keybo
     preview.Navigate(0, {25, 20}, 3, false);
     preview.SetFlySpeed(2);
     preview.SetSelection(terrain.Id);
-    const float32 focus = preview.GetFocusDistance();
+    const float32 focus = preview.GetOrbitDistance();
     QString error;
     rr::ViewDescription before;
     REQUIRE(preview.DescribeView(640, 480, before, error) == true);
     preview.SetSelection(scene.Objects[0].Id);
-    CHECK(preview.GetFocusDistance() == focus);
+    CHECK(preview.GetOrbitDistance() == focus);
     rr::ViewDescription after;
     REQUIRE(preview.DescribeGraphView(640, 480, after, error) == true);
     CHECK(after.WorldGrid.FocusDistance == before.WorldGrid.FocusDistance);
 
     REQUIRE(preview.FrameSelection() == true);
-    const float32 nearDistance = preview.GetFocusDistance();
+    const float32 nearDistance = preview.GetOrbitDistance();
     const auto checkFlight = [&preview]() {
         const math::Vector3d startWorld = preview.GetVisibleCameraSample().Pose.Position;
         preview.Fly({1, 0, 0}, 0.05F, preview.GetFlyMetresPerSecond());
@@ -1356,7 +1356,7 @@ TEST_CASE("Selection preserves authored camera focus and framing preserves keybo
     };
     checkFlight();
     REQUIRE(preview.FrameEntity(terrain.Id) == true);
-    REQUIRE(preview.GetFocusDistance() > nearDistance * 100);
+    REQUIRE(preview.GetOrbitDistance() > nearDistance * 100);
     checkFlight();
 }
 
@@ -1374,7 +1374,7 @@ TEST_CASE("Perspective grid follows the eye independently of orbit depth", "[edi
     const float32 gridDepth = view.WorldGrid.FocusDistance;
     state.insert(QStringLiteral("distance"), 1000);
     preview.RestoreNavigation(state);
-    REQUIRE(preview.GetFocusDistance() == 1000);
+    REQUIRE(preview.GetOrbitDistance() == 1000);
     REQUIRE(preview.DescribeConventionalView(640, 480, view, error) == true);
     CHECK(view.WorldGrid.FocusDistance == gridDepth);
     state.insert(QStringLiteral("eyeY"), 200);
@@ -1499,18 +1499,18 @@ TEST_CASE("Wheel while flying scales the fly speed geometrically, shows it and p
     CHECK(preview.GetFlySpeed() == 1);
 
     // Without the right button the wheel dollies and leaves the speed alone.
-    const float32 distanceBefore = preview.GetFocusDistance();
+    const float32 distanceBefore = preview.GetOrbitDistance();
     sendWheel(WHEEL_NOTCH, 0, Qt::NoButton);
-    CHECK(preview.GetFocusDistance() != distanceBefore);
+    CHECK(preview.GetOrbitDistance() != distanceBefore);
     CHECK(preview.GetFlySpeed() == 1);
     CHECK(viewport.GetShaderStatusText().isEmpty() == true);
 
     // While flying it scales the speed without dollying and shows the multiplier.
-    const float32 flyingDistance = preview.GetFocusDistance();
+    const float32 flyingDistance = preview.GetOrbitDistance();
     const QJsonObject beforeWheel = preview.Navigation();
     QTest::mousePress(&viewport, Qt::RightButton);
     sendWheel(WHEEL_NOTCH, 0, Qt::RightButton);
-    CHECK(preview.GetFocusDistance() == flyingDistance);
+    CHECK(preview.GetOrbitDistance() == flyingDistance);
     CHECK(preview.GetFlySpeed() == Catch::Approx(notchFactor));
     CHECK(viewport.GetShaderStatusText() == QStringLiteral("Fly speed 1.25×"));
     QJsonObject afterWheel = preview.Navigation();
@@ -1811,7 +1811,7 @@ TEST_CASE("Imported scenes open at their start view and the View menu and Shift+
     REQUIRE(preview.SetScene(scene) == true);
     CHECK(math::Distance(preview.GetVisibleCameraSample().Pose.Position, eyeWorld) == Catch::Approx(0).margin(0.00001));
     CHECK(preview.GetVisibleCameraSample().Lens.VerticalFov == Catch::Approx(math::DegreesToRadians(40.0F)));
-    CHECK(preview.GetFocusDistance() == Catch::Approx(math::Length(math::Vector3d{4, 2, 2})));
+    CHECK(preview.GetOrbitDistance() == Catch::Approx(math::Length(math::Vector3d{4, 2, 2})));
 
     PreviewViewport viewport(&preview);
     viewport.resize(800, 600);

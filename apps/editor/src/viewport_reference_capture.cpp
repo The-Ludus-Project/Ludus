@@ -5,6 +5,7 @@
 #include "internal/preview_shader_set.h"
 #include "internal/preview_shading.h"
 #include "internal/render_scene.h"
+#include "internal/world_camera.h"
 
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -35,6 +36,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QSaveFile>
 #if !defined(Q_OS_WASM)
 #    include <QtConcurrent/QtConcurrentRun>
@@ -70,6 +72,23 @@ constexpr uint32 ATMOSPHERE_FILTER_WIDTH = 64;
 constexpr uint32 ATMOSPHERE_FILTER_SAMPLES = 16;
 /// CPU preparation budget of the Atmosphere sky, matching the viewport's imported environments.
 constexpr usize ATMOSPHERE_CPU_BYTE_BUDGET = usize{256} * 1024 * 1024;
+
+/// The aperture and focus of resolved optics; a pinhole keeps the capture's default lens.
+renderer::ReferenceThinLens MakeReferenceLens(const gameplay::camera::CameraOptics& optics) noexcept
+{
+    if (optics.ApertureDiameter == 0)
+    {
+        return {};
+    }
+    return
+    {
+        .ApertureDiameterWorld = optics.ApertureDiameter,
+        .IsFocusedAtInfinity = optics.IsFocusedAtInfinity,
+        .FocusDistanceWorld = optics.IsFocusedAtInfinity == true ? 1 : optics.FocusDistance,
+        .BladeCount = optics.ApertureBladeCount,
+        .BladeRotationRadians = optics.ApertureBladeRotation,
+    };
+}
 #endif
 
 /// Whether curve is a ToneCurve enumerator a display transform can apply.
@@ -446,6 +465,12 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
     description.RouletteDepth = math::Min(REFERENCE_ROULETTE_DEPTH, settings.MaxDepth);
     description.Seed = settings.Seed;
     description.CenterRays = settings.ShouldCenterRays;
+    // Fixed probe rays and orthographic views have no aperture.
+    if (settings.Camera.HasPhysicalSettings == true && view.OrthographicCamera == false &&
+        settings.ProbeRays.GetSize() == 0)
+    {
+        description.Lens = MakeReferenceLens(settings.Camera.Resolution.Optics);
+    }
     if (settings.Traversal != renderer::ReferenceTraversal::NativeQueries)
     {
         for (uint32 index = 0; index < scene.AuthoredLights.Count; ++index)
@@ -475,6 +500,7 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
     description.ProbeRays = {mProbeRays.GetData(), mProbeRays.GetSize()};
     mDescription = description;
     mDisplay = settings.Display;
+    mCamera = settings.Camera;
     mExtent = extent;
     mSurface = surface;
     // The raster lights surfaces with the Atmosphere's sky and attenuates its Sun; supply RT1 the same inputs.
@@ -906,6 +932,12 @@ QString ViewportReferenceCapture::GetDisplayImagePath(const QString& hdrPath)
     return info.dir().filePath(info.completeBaseName() + QStringLiteral(".png"));
 }
 
+QString ViewportReferenceCapture::GetCameraReportPath(const QString& hdrPath)
+{
+    const QFileInfo info(hdrPath);
+    return info.dir().filePath(info.completeBaseName() + QStringLiteral(".camera.json"));
+}
+
 bool ViewportReferenceCapture::Save(const QString& hdrPath, QString& outError) const
 {
     QByteArray bytes;
@@ -925,6 +957,19 @@ bool ViewportReferenceCapture::Save(const QString& hdrPath, QString& outError) c
     if (png.open(QIODevice::WriteOnly) == false || image.save(&png, "PNG") == false || png.commit() == false)
     {
         outError = QStringLiteral("Could not write %1: %2").arg(pngPath, png.errorString());
+        return false;
+    }
+    if (mCamera.HasPhysicalSettings == false)
+    {
+        return true;
+    }
+    const QString cameraPath = GetCameraReportPath(hdrPath);
+    const QByteArray report =
+        QJsonDocument(MakeCameraReport(mCamera, mDescription.Lens.ApertureDiameterWorld > 0)).toJson();
+    QSaveFile camera(cameraPath);
+    if (camera.open(QIODevice::WriteOnly) == false || camera.write(report) != report.size() || camera.commit() == false)
+    {
+        outError = QStringLiteral("Could not write %1: %2").arg(cameraPath, camera.errorString());
         return false;
     }
     return true;

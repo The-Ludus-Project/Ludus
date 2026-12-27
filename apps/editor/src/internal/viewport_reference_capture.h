@@ -14,6 +14,7 @@
 #include <ludus/graphics/rhi/raster.h>
 
 #include "internal/viewport_tone_curve.h"
+#include "internal/world_camera.h"
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/environment.hpp>
@@ -95,6 +96,9 @@ struct ViewportReferenceSettings final
     /// compared with; ComputeReferenceDisplayTransform finds it. The linear means and the LUHDR01 file never use
     /// it. A non-finite or nonpositive exposure, or an unknown curve, rejects Start.
     ViewportDisplayTransform Display{};
+    /// World camera the view looks through (RenderPreview::TryResolveCamera). A perspective capture traces its aperture
+    /// and focus, and Save records its settings. Without physical settings the camera is a pinhole.
+    ResolvedWorldCamera Camera{};
     /// Optional row-major fixed primary rays. Start copies these before asynchronous preparation.
     foundation::BorrowedView<const graphics::renderer::ReferenceProbeRay> ProbeRays = {nullptr, 0};
 };
@@ -285,10 +289,18 @@ public:
                                      QString& outError) const;
     /// Encode the current LUHDR01 capture, including partial progress with exact counts.
     [[nodiscard]] bool EncodeHdr(QByteArray& outBytes, QString& outError) const;
-    /// Atomically write the LUHDR01 capture to hdrPath and its display image beside it as PNG.
+    /// Atomically write the LUHDR01 capture to hdrPath and its display image beside it as PNG. A capture through a
+    /// physical camera also writes its settings, resolved values and world scale to GetCameraReportPath.
     [[nodiscard]] bool Save(const QString& hdrPath, QString& outError) const;
     /// PNG path written beside a LUHDR01 path by Save.
     [[nodiscard]] static QString GetDisplayImagePath(const QString& hdrPath);
+    /// Camera JSON path written beside a LUHDR01 path by Save: `<base>.camera.json`.
+    [[nodiscard]] static QString GetCameraReportPath(const QString& hdrPath);
+    /// ViewportReferenceSettings::Camera of the last successfully started capture.
+    [[nodiscard]] LUDUS_INLINE const ResolvedWorldCamera& GetCamera() const noexcept
+    {
+        return mCamera;
+    }
 
 private:
     [[nodiscard]] bool fail(const QString& message) noexcept;
@@ -318,6 +330,7 @@ private:
     bool mIsAtmosphereUploadStarted = false;
     foundation::usize mLightCount = 0;
     ViewportDisplayTransform mDisplay{};
+    ResolvedWorldCamera mCamera{};
     QSize mExtent;
     QString mError;
     ViewportReferencePhase mPhase = ViewportReferencePhase::Idle;

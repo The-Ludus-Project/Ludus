@@ -5072,7 +5072,8 @@ reference implementation, not a claim that their sample or companion code shippe
    rays from the same camera/projection and viewport conventions as raster,
    sampling within pixel footprints. Compare unjittered center rays first; camera
    near/far clipping is an explicit primary-visibility policy, distinct from
-   secondary-ray ranges. Thin lens and shutter/motion integration are extensions.
+   secondary-ray ranges. A [thin lens](#thin-lens-camera-rays) is optional; shutter/motion
+   integration is an extension.
 2. Carry radiance, throughput, sample state and previous sampling information in
    a bounded iterative loop. At a hit, evaluate emission, sample a light and its
    visibility, then sample the BSDF to continue. An escaped path evaluates the
@@ -7654,6 +7655,40 @@ and pbrt-v4 revision `b0bdf461ba5dd6504b70ebf0932acc0fe7aa744f`
 (`DielectricBxDF`, `ThinDielectricBxDF`, `FrDielectric`, `Refract`; Apache-2.0,
 `third_party/pbrt/LICENSE.txt`), for the adapted smooth dielectric estimators and
 the specular-bounce MIS convention of §13.4.
+
+### Thin-lens camera rays
+
+`ReferenceCaptureDescription::Lens` gives a perspective capture an ideal thin lens.
+`ReferenceThinLens` holds the aperture diameter and focus distance in world units and
+the aperture's shape. `GameplayCamera`'s
+[`CameraOptics`](camera-systems.md#physical-camera-model) supplies the same values from a
+focal length and an f-number. A zero diameter, the default, is the pinhole camera and
+leaves its rays, random dimensions and image unchanged.
+
+Each camera ray takes the pinhole ray of its film point, finds where that ray meets the
+plane of focus, and leaves a uniformly sampled point of the aperture towards it. The
+aperture point uses two dedicated random dimensions. The aperture is a disk or a regular
+polygon of 3 to 32 blades from FoundationMath's
+[aperture sampler](../modules/foundation/math.md#aperture-sampling). The near and far
+planes keep their depths for every ray. A pixel is therefore the mean radiance over its
+footprint and the aperture. Opening the aperture changes defocus alone: the reference has
+no exposure, vignetting, distortion or diffraction in this lens.
+
+The CPU oracle, GPU compute and native ray queries share the integral. Changing the lens
+restarts accumulation. A positive aperture is rejected with an orthographic camera or
+fixed probe rays. `CenterRays` removes pixel jitter and still samples the aperture. The
+raw capture [records the lens](#reference-workflow-and-frozen-profile).
+
+Evidence, on lavapipe: `reference_compute_tests.cpp` (`[thin-lens]`) compares raw CPU and
+GPU means for a circular lens focused in front of the scene and for a rotated five-blade
+lens focused at infinity. It also measures how far a small emitter spreads when it is out
+of focus. The spread and total energy on both paths match the predicted circle of
+confusion within 10%, about five times the sampling error. Physical adapters are
+[gap rows](../development/gpu-coverage-ledger.md#ledger).
+
+Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys,
+[*Physically Based Rendering*, fourth edition, §5.2.3](https://pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models#TheThinLensModelandDepthofField),
+for the aperture and focus-plane construction.
 
 ### Homogeneous absorbing medium reference
 

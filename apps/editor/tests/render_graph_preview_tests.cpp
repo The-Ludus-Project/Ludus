@@ -9441,7 +9441,7 @@ TEST_CASE("Viewport Work Light follows the live camera without entering the scen
     // Moving the camera beyond the light's range leaves the test triangle dark even with Work Light on.
     const uint64 litRevision = graph->GetPresentedRevision();
     constexpr float32 DISTANCE_BEYOND_WORK_LIGHT_METRES = 24;
-    source.SetFocusDistance(DISTANCE_BEYOND_WORK_LIGHT_METRES);
+    source.SetOrbitDistance(DISTANCE_BEYOND_WORK_LIGHT_METRES);
     REQUIRE(waitForRevision(litRevision) == true);
     const QImage distant = graph->GetImage();
     const uint64 distantRevision = graph->GetPresentedRevision();

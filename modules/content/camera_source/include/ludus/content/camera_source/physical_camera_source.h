@@ -77,6 +77,7 @@ struct CameraVerticalFov final
 /// @param verticalFov Field of view stored beside the block.
 /// @param outSettings Replaced on Success; unchanged on failure. Always valid settings.
 /// @param outError Replaced on failure; unchanged on Success.
+/// @return Success, Malformed for a member of the wrong type or name, or InvalidValue for a rejected setting.
 [[nodiscard]] PhysicalCameraSourceStatus ReadPhysicalCamera(foundation::parsing::JsonValue block,
                                                             const CameraVerticalFov& verticalFov,
                                                             gameplay::camera::PhysicalCameraSettings& outSettings,
@@ -84,6 +85,10 @@ struct CameraVerticalFov final
 
 /// Parse a block from UTF-8 JSON text, then read it as ReadPhysicalCamera does. Allocates a small parse workspace.
 /// @param text One JSON object of at most MAX_PHYSICAL_CAMERA_JSON_BYTES.
+/// @param verticalFov Field of view stored beside the block.
+/// @param outSettings Replaced on Success; unchanged on failure. Always valid settings.
+/// @param outError Replaced on failure; unchanged on Success.
+/// @return Malformed for text that is not one JSON object within the limits, otherwise ReadPhysicalCamera's status.
 [[nodiscard]] PhysicalCameraSourceStatus ParsePhysicalCamera(std::string_view text,
                                                              const CameraVerticalFov& verticalFov,
                                                              gameplay::camera::PhysicalCameraSettings& outSettings,
@@ -103,6 +108,7 @@ ComputeStoredVerticalFov(const gameplay::camera::PhysicalCameraSettings& setting
 /// @param settings Valid settings; InvalidValue otherwise.
 /// @param storage Receives the bytes; MAX_PHYSICAL_CAMERA_JSON_BYTES always suffice.
 /// @param outText View into storage without a trailing newline; replaced only on Success.
+/// @return Success, InvalidValue for invalid settings, or CapacityExceeded when storage is too small.
 [[nodiscard]] PhysicalCameraSourceStatus WritePhysicalCamera(const gameplay::camera::PhysicalCameraSettings& settings,
                                                              std::span<foundation::uint8> storage,
                                                              std::string_view& outText) noexcept;
@@ -110,6 +116,7 @@ ComputeStoredVerticalFov(const gameplay::camera::PhysicalCameraSettings& setting
 /// The number with the fewest significant decimal digits that narrows to value, as float64: 2.8, not
 /// 2.799999952316284, for the binary32 nearest to 2.8. JSON writers use it to keep binary32 settings readable.
 /// @param value Finite value; a nonfinite value is returned widened.
+/// @return The shortest decimal as float64; converting it to float32 gives value again.
 [[nodiscard]] foundation::float64 GetShortestDecimal(foundation::float32 value) noexcept;
 
 /// Describe a rejected setting as one sentence with its value, accepted range and unit, for example

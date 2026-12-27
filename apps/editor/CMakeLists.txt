@@ -1004,6 +1004,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/preview_viewport.h
     ${editor_viewport_sources}
     src/render_scene.cpp
+    src/internal/world_camera.h
+    src/world_camera.cpp
     src/render_graph_luminaire_world.cpp
     src/world_lighting_scene.cpp
     src/render_preview.cpp
@@ -1059,6 +1061,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_material_creation.cpp
     src/internal/world_materials_panel.h
     src/world_materials_panel.cpp
+    src/internal/world_camera_panel.h
+    src/world_camera_panel.cpp
     src/internal/world_map.h
     src/world_map.cpp
     src/internal/world_map_view.h
@@ -1278,6 +1282,7 @@ target_link_libraries(ludus_editor_application
         Ludus::RuntimeConfigurationSchemas
         Ludus::FoundationMath
         Ludus::GameplayCamera
+        Ludus::PhysicalCameraSource
         Ludus::SequenceContent
         ludus_editor_file_write
         Ludus::GameplayWorld
@@ -2037,6 +2042,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_property_transactions_tests.cpp
         tests/world_names_layout_tests.cpp
         tests/world_hierarchy_tests.cpp
+        tests/world_camera_tests.cpp
         tests/world_start_view_tests.cpp
         tests/viewport_debug_tests.cpp
         tests/tooltip_text_tests.cpp
@@ -2195,6 +2201,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             Ludus::RuntimeConfigurationSchemas
             Ludus::FoundationMath
             Ludus::GameplayCamera
+            Ludus::PhysicalCameraSource
             Ludus::GameplayWorld
             Ludus::GraphicsRenderer
             Ludus::Resources
