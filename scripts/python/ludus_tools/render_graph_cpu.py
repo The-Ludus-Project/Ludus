@@ -838,6 +838,9 @@ def _raise_if_violations(analysis):
 
 def cpu_atomic_source():
     """Return Slang declarations that implement Interlocked functions and Atomic<T> for the C++ target."""
+    # This prelude is generated only for CPU builds. Use the default target arm because Slang
+    # checks every arm of an authored __target_switch, including LUSL's SPIR-V exchange loop.
+    # Constraining these intrinsics to cpp makes even that inactive arm fail capability checking.
     lines = ['// Generated CPU atomics; see cmake/shaders/cpu_kernel_prelude.h.', 'struct LudusCpuAtomic<T>', '{',
              '    T Value;', '};']
     for scalar in ATOMIC_SCALARS:
@@ -846,7 +849,7 @@ def cpu_atomic_source():
             function = f'LudusCpuAtomic{name}'
             interlocked = f'LudusCpuInterlocked{name}'
             lines += [f'{scalar} {function}(__ref {scalar} destination, {scalar} value)',
-                      '{', '    __target_switch', '    {', '    case cpp:',
+                      '{', '    __target_switch', '    {', '    default:',
                       f'        __intrinsic_asm "::ludus_cpu_kernel::Atomic{name}($0, $1)";', '    }', '}',
                       f'void {interlocked}(__ref {scalar} destination, {scalar} value) {{ {function}(destination, value); }}',
                       f'void {interlocked}(__ref {scalar} destination, {scalar} value, out {scalar} outOriginal)'
@@ -854,7 +857,7 @@ def cpu_atomic_source():
             methods.append(f'    [mutating] {scalar} {method}({scalar} value) {{ return {function}(this.Value, value); }}')
         exchange = 'LudusCpuAtomicCompareExchange'
         lines += [f'{scalar} {exchange}(__ref {scalar} destination, {scalar} comparison, {scalar} value)',
-                  '{', '    __target_switch', '    {', '    case cpp:',
+                  '{', '    __target_switch', '    {', '    default:',
                   '        __intrinsic_asm "::ludus_cpu_kernel::AtomicCompareExchange($0, $1, $2)";', '    }', '}',
                   f'void LudusCpuInterlockedCompareExchange(__ref {scalar} destination, {scalar} comparison, '
                   f'{scalar} value, out {scalar} outOriginal) {{ outOriginal = {exchange}(destination, comparison, value); }}',
@@ -875,15 +878,15 @@ def cpu_atomic_source():
         function = f'LudusCpuRaw{name}'
         store = 'CompareStore' if name == 'CompareExchange' else name
         lines += [f'    uint {function}(uint offset, {operands})', '    {', '        __target_switch', '        {',
-                  '        case cpp:', f'            __intrinsic_asm "::ludus_cpu_kernel::Atomic{name}'
+                  '        default:', f'            __intrinsic_asm "::ludus_cpu_kernel::Atomic{name}'
                   f'(::ludus_cpu_kernel::GetRawWord($0, $1), {values})";', '        }', '    }',
                   f'    void LudusCpuInterlocked{store}(uint offset, {operands}) {{ {function}(offset, {call}); }}',
                   f'    void LudusCpuInterlocked{name}(uint offset, {operands}, out uint outOriginal)'
                   f' {{ outOriginal = {function}(offset, {call}); }}']
     lines += ['}', '#define Atomic LudusCpuAtomic',
-              'void LudusCpuGroupSync() { __target_switch { case cpp: '
+              'void LudusCpuGroupSync() { __target_switch { default: '
               '__intrinsic_asm "::ludus_cpu_kernel::Sync()"; } }',
-              'void LudusCpuFence() { __target_switch { case cpp: '
+              'void LudusCpuFence() { __target_switch { default: '
               '__intrinsic_asm "::ludus_cpu_kernel::Fence()"; } }']
     for scope in ('Group', 'Device', 'All'):
         lines += [f'#define {scope}MemoryBarrierWithGroupSync LudusCpuGroupSync',

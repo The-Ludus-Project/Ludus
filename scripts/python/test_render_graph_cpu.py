@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -1152,6 +1153,27 @@ class CpuArtifactRealToolchainTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_lowered_lusl_group_fixtures_compile_with_the_cpu_adapter(self):
+        if self.luslc is None:
+            self.skipTest('luslc not available locally')
+        fixtures = ROOT / 'modules/graphics/renderer/tests/lusl_shared_memory'
+        for name in ('barriers', 'atomics'):
+            with self.subTest(name=name):
+                lowered = self.root / (name + '.slang')
+                subprocess.run([sys.executable, ROOT / 'cmake/shaders/lower_lusl.py', '--luslc', self.luslc,
+                                '--root', fixtures, '--source', name + '.lusl', '--name', name,
+                                '--include-directory', MATH_SHADERS, '--output', lowered,
+                                '--slots', lowered.with_suffix('.h'), '--depfile', lowered.with_suffix('.d')],
+                               check=True, timeout=120)
+                # These standalone Renderer fixtures use Main for the graph's rgEntry.
+                source = cpu.cpu_atomic_source() + '#define Main rgEntry\n' + lowered.read_text(encoding='utf-8')
+                program = {'id': name, 'stage': 'compute', 'source': name + '.lusl'}
+                _, _, reflection = cpu._compile_cpu_stage(
+                    program, source, 'rgEntry', [64, 1, 1], (), None, self.root / name,
+                    self.slangc, self.host, None, self.helper / cpu.KERNEL_PRELUDE_NAME)
+                cpu.verify_host_reflection(json.loads(reflection.read_text(encoding='utf-8')), entry='rgEntry',
+                                           workgroup_size=[64, 1, 1], schemas={}, program=program, host=self.host)
 
     def test_out_of_line_barrier_cannot_produce_an_executable(self):
         source = cpu.cpu_atomic_source() + '''
