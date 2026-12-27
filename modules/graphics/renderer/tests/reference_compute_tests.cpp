@@ -10868,6 +10868,36 @@ TEST_CASE("Reference skin at zero scattering distance is the metallic/roughness 
     }
 }
 
+namespace
+{
+/// Print the backend and adapter of a recorded skin capture, as gpu_coverage.py reads them from a CTest log.
+void ReportSkinAdapter(rhi::DeviceHandle device)
+{
+    rhi::DeviceInfo info;
+    REQUIRE(rhi::GetDeviceInfo(device, info) == rhi::DeviceStatus::Ready);
+    const char* backend = "";
+    switch (info.Startup.SelectedBackend)
+    {
+        case rhi::Backend::Vulkan:
+            backend = "Vulkan";
+            break;
+        case rhi::Backend::WebGPU:
+            backend = "WebGPU";
+            break;
+        case rhi::Backend::WebGL2:
+            backend = "WebGL 2";
+            break;
+        case rhi::Backend::Metal:
+            backend = "Metal";
+            break;
+        case rhi::Backend::Direct3D12:
+            backend = "D3D12";
+            break;
+    }
+    WARN(backend << " adapter: " << info.Adapter.Name.GetData());
+}
+} // namespace
+
 TEST_CASE("Reference skin spreads light across a shadow edge by the normalized diffusion profile on CPU and GPU",
           "[renderer][gpu][reference-compute][skin]")
 {
@@ -10882,8 +10912,13 @@ TEST_CASE("Reference skin spreads light across a shadow edge by the normalized d
     MediumDevice devices;
     if (StartMediumDevice(devices) == false)
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] No supported reference renderer adapter");
     }
+    if (devices.HasGpu == false)
+    {
+        WARN("[capability-unavailable:compute-storage] Only the CPU skin shadow-edge profile is available");
+    }
+    ReportSkinAdapter(devices.Device);
     const rr::DirectLight light = MakeSkinLight(SKIN_OBLIQUE_LIGHT_DIRECTION);
     rr::ReferenceCaptureDescription capture = MakeSkinCapture(1, SKIN_FIRST_SEED);
     capture.Lights = &light;
@@ -11591,33 +11626,6 @@ TEST_CASE("Plane-parallel skin comparator resolves escape and absorption by scat
 
 namespace
 {
-/// Print the backend and adapter of a recorded skin capture, as gpu_coverage.py reads them from a CTest log.
-void ReportSkinAdapter(rhi::DeviceHandle device)
-{
-    rhi::DeviceInfo info;
-    REQUIRE(rhi::GetDeviceInfo(device, info) == rhi::DeviceStatus::Ready);
-    const char* backend = "";
-    switch (info.Startup.SelectedBackend)
-    {
-        case rhi::Backend::Vulkan:
-            backend = "Vulkan";
-            break;
-        case rhi::Backend::WebGPU:
-            backend = "WebGPU";
-            break;
-        case rhi::Backend::WebGL2:
-            backend = "WebGL 2";
-            break;
-        case rhi::Backend::Metal:
-            backend = "Metal";
-            break;
-        case rhi::Backend::Direct3D12:
-            backend = "D3D12";
-            break;
-    }
-    WARN(backend << " adapter: " << info.Adapter.Name.GetData());
-}
-
 void CheckReferenceSkinSlab(float32 thicknessWorld, math::Vector3 baseColour = SKIN_ALBEDO)
 {
     rhi::Shutdown();
@@ -11839,7 +11847,7 @@ TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several d
     MediumDevice devices;
     if (StartMediumDevice(devices) == false)
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] No supported reference renderer adapter");
     }
     if (devices.HasGpu == false)
     {
