@@ -227,6 +227,15 @@ via the debugger. The standalone shipping player retains the pause until
 window close or its frame limit. A fatal update ends the run and retires the
 instance.
 
+A Step can stop at a script breakpoint while Editor Pause holds the session.
+Its reply is then `Busy` instead of `Ok`, and `Status` reports `script_paused`.
+`ScriptDebug` requests work until the script resumes. Other generation-scoped
+commands except `AuthorizeDebugger` stay `Busy`, and Stop still ends the session.
+When the debugger resumes the script, the host issues the advancing update that
+the interrupted Step still owes. The tick counts once and the session stays
+paused for the next Step or Resume. Without a suspended script, a paused session
+rejects `ScriptDebug` as `InvalidRequest`.
+
 Browser samples share the 1/60-second frame input and completed-update
 accounting. Visible, running animation callbacks each advance one tick.
 The page schedules presentation and freezes updates while hidden or while
