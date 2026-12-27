@@ -560,8 +560,12 @@ class StorePublish(unittest.TestCase):
         (project / ".ludus").mkdir(parents=True)
         (project / ".ludus/local.json").write_text(json.dumps({"schema_version": 1, "sdk_overrides": [
             {"target": "x86_64-linux-gnu", "flavor": "Development", "prefix": str(published.prefix)}]}))
-        self.assertTrue(self.store.record_reference(published.prefix, project))
-        self.assertFalse(self.store.record_reference(self.install, project))  # Not a store entry.
+        self.assertIn("no record", self.store.unrecorded_warning(published.prefix, project))
+        self._record(published.prefix, project)
+        self.assertEqual("", self.store.unrecorded_warning(published.prefix, project))
+        self._record(self.install, project)  # Not a store entry: nothing to record or warn about.
+        self.assertEqual("", self.store.unrecorded_warning(self.install, project))
+        self.assertEqual([published.prefix.name], [p.name for p in (self.store.root / "references").iterdir()])
         self.assertEqual(self.store.projects_using(published), [project])
         with self.assertRaises(ToolingError) as ctx:
             self.store.remove(published.digest)
@@ -579,15 +583,19 @@ class StorePublish(unittest.TestCase):
         (project / ".ludus").mkdir(parents=True)
         (project / ".ludus/local.json").write_text(json.dumps({"schema_version": 1, "sdk_overrides": [
             {"target": "x86_64-linux-gnu", "flavor": "Development", "prefix": str(published.prefix)}]}))
-        self.store.record_reference(published.prefix, project)
+        self._record(published.prefix, project)
         self.assertTrue(self.store.remove(published.digest, force=True))
+
+    def _record(self, prefix: Path, project: Path) -> None:
+        with self.store.select_engine(prefix, project):
+            pass
 
     def _select(self, prefix: Path, name: str = "Game") -> Path:
         project = self.root / name
         (project / ".ludus").mkdir(parents=True, exist_ok=True)
         (project / ".ludus/local.json").write_text(json.dumps({"schema_version": 1, "sdk_overrides": [
             {"target": "x86_64-linux-gnu", "flavor": "Development", "prefix": str(prefix)}]}))
-        self.assertTrue(self.store.record_reference(prefix, project))
+        self._record(prefix, project)
         return project
 
     def test_prune_lists_by_default_and_removes_only_unused_entries(self) -> None:
@@ -625,22 +633,61 @@ class StorePublish(unittest.TestCase):
     def test_prune_keeps_an_entry_a_project_selects_before_deletion(self) -> None:
         published = self.store.publish_prefix(self.install, origin={"kind": sdkstore.ORIGIN_TOOLING})
         project = self.root / "Game"
-        original = sdkstore.SdkStore.projects_using
-        calls = []
 
-        def select_meanwhile(store, sdk):
-            calls.append(sdk.prefix)
-            if len(calls) == 2:  # The re-check right before deletion sees the new selection.
-                self._select(published.prefix)
-            return original(store, sdk)
+        def select_meanwhile(prefix):  # Between the scan and the deletion.
+            self._select(prefix)
+            return 1
 
         from unittest.mock import patch
 
-        with patch.object(sdkstore.SdkStore, "projects_using", select_meanwhile):
+        with patch("ludus_tools.sdkstore.tree_size", select_meanwhile):
             report = self.store.prune(apply=True)
         self.assertEqual(report.removed, [])
         self.assertIn(str(project), report.kept[0].reason)
         self.assertTrue(published.prefix.is_dir())
+
+    def _write_selection(self, prefix: Path, project: Path) -> None:
+        (project / ".ludus").mkdir(parents=True, exist_ok=True)
+        (project / ".ludus/local.json").write_text(json.dumps({"schema_version": 1, "sdk_overrides": [
+            {"target": "x86_64-linux-gnu", "flavor": "Development", "prefix": str(prefix)}]}))
+
+    def test_prune_waits_for_a_selection_in_progress(self) -> None:
+        import threading
+
+        published = self.store.publish_prefix(self.install, origin={"kind": sdkstore.ORIGIN_TOOLING})
+        reports = []
+        # Another process: its own store object and lock handle.
+        prune = threading.Thread(daemon=True, target=lambda: reports.append(
+            sdkstore.SdkStore(self.store.root).prune(apply=True)))
+        with self.store.select_engine(published.prefix, self.root / "Game"):
+            prune.start()
+            prune.join(0.3)
+            self.assertTrue(prune.is_alive(), "prune must wait for the entry's lock")
+            self.assertTrue(published.prefix.is_dir())
+            self._write_selection(published.prefix, self.root / "Game")
+        prune.join(30)
+        self.assertFalse(prune.is_alive())
+        self.assertEqual([], reports[0].removed)
+        self.assertTrue(published.prefix.is_dir())
+
+    def test_selecting_an_entry_that_was_removed_fails_before_anything_is_saved(self) -> None:
+        published = self.store.publish_prefix(self.install, origin={"kind": sdkstore.ORIGIN_TOOLING})
+        self.assertEqual(1, len(self.store.prune(apply=True).removed))
+        with self.assertRaises(ToolingError) as ctx:
+            with self.store.select_engine(published.prefix, self.root / "Game"):
+                self.fail("the selection must not be saved")
+        self.assertEqual("SdkNotFound", ctx.exception.code)
+        self.assertFalse((self.store.root / "references" / published.prefix.name).exists())
+
+    def test_a_failed_selection_leaves_no_new_record(self) -> None:
+        published = self.store.publish_prefix(self.install, origin={"kind": sdkstore.ORIGIN_TOOLING})
+        references = self.store.root / "references" / published.prefix.name
+        for recorded in (0, 1):
+            with self.assertRaisesRegex(RuntimeError, "disk"):
+                with self.store.select_engine(published.prefix, self.root / "Game"):
+                    raise RuntimeError("disk")
+            self.assertEqual(recorded, len(list(references.iterdir())))
+            self._select(published.prefix)  # An earlier record survives a failed reselection.
 
 
 class BundleDeps(unittest.TestCase):

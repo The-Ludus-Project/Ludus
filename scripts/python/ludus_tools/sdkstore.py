@@ -30,7 +30,13 @@ checkout, or rebuilding its install, never changes or removes their engine.
 Projects that select an entry are recorded under ``references/`` and ``remove``
 refuses to delete an entry a project still selects. ``prune`` removes the
 entries no project selects, keeping release SDKs that a committed lock may
-select by digest.
+select by digest. Selecting an entry (``select_engine``) and removing it hold the
+same per-entry lock, so a project never ends up selecting a deleted engine.
+
+A project operation resolves its store once (``--store``, then
+``LUDUS_SDK_STORE``, then the user data directory) and passes that store to every
+step. A step that opened the default store instead would record the project in
+the wrong place, and prune would treat the engine as unused.
 """
 
 from __future__ import annotations
@@ -42,7 +48,7 @@ import stat
 import shutil
 import tarfile
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, Optional
@@ -184,7 +190,7 @@ class SdkStore:
                 _lock_file(fh, wait)
             except OSError as exc:
                 raise ToolingError(
-                    "Busy", f"another installer holds the lock for {slug}"
+                    "Busy", f"another operation is installing, selecting or removing {slug}; retry when it finishes"
                 ) from exc
             try:
                 yield
@@ -373,25 +379,97 @@ class SdkStore:
         return next((sdk for sdk in self.list_installed() if sdk.prefix.resolve() == resolved), None)
 
     # --- Project references -------------------------------------------------
-    def record_reference(self, prefix: Path, project_dir: Path) -> bool:
-        """Record that ``project_dir`` selects the entry at ``prefix``; no-op outside the store.
-
-        Best effort: a failure to write the record never fails the project
-        operation that selected the engine. Returns True when a record exists.
-        """
-        entry = self.entry_for_prefix(prefix)
-        if entry is None:
-            return False
-        project = Path(project_dir).resolve()
-        key = hashlib.sha256(str(project).encode("utf-8")).hexdigest()[:16]
-        folder = self.root / "references" / entry.prefix.name
+    def _entry_name(self, prefix: Path) -> Optional[str]:
+        """Name of the entry folder ``prefix`` denotes in this store, present or not, or None outside it."""
         try:
-            folder.mkdir(parents=True, exist_ok=True)
-            (folder / f"{key}.json").write_text(json.dumps(
-                {"schema_version": REFERENCE_SCHEMA_VERSION, "project": str(project)}, indent=2) + "\n")
+            resolved = Path(prefix).resolve()
+            return resolved.name if resolved.parent == self.sdk_root.resolve() else None
         except OSError:
+            return None
+
+    def _reference_path(self, entry: str, project_dir: Path) -> Path:
+        key = hashlib.sha256(str(Path(project_dir).resolve()).encode("utf-8")).hexdigest()[:16]
+        return self.root / "references" / entry / f"{key}.json"
+
+    def _is_recorded(self, entry: str, project_dir: Path) -> bool:
+        try:
+            record = json.loads(self._reference_path(entry, project_dir).read_text())
+            return Path(record["project"]) == Path(project_dir).resolve()
+        except (OSError, ValueError, KeyError, TypeError):
             return False
-        return True
+
+    @contextmanager
+    def select_engine(self, prefix: Path, project_dir: Path) -> Iterator[None]:
+        """Record that ``project_dir`` selects the entry at ``prefix`` while the body saves that selection.
+
+        The body must make ``project_dir`` select ``prefix`` (write its
+        ``.ludus/local.json``, or publish the staged project that contains it). The
+        entry's lock is held around both writes and ``remove`` takes the same lock,
+        so either the entry is kept for the project or, when it was removed first,
+        this raises ``SdkNotFound`` before the body runs. A prefix outside this
+        store needs no record; the body simply runs.
+
+        A store this user cannot write (a shared read-only store, a full disk)
+        does not fail the selection. ``unrecorded_warning`` then reports it.
+        """
+        entry = self._entry_name(prefix)
+        if entry is None:
+            yield
+            return
+        with ExitStack() as held:
+            try:
+                held.enter_context(self._install_lock(entry, wait=True))
+            except OSError:
+                pass  # This user cannot lock the store, so cannot remove its entries either.
+            if not (self.sdk_root / entry).is_dir():
+                raise ToolingError(
+                    SDK_NOT_FOUND,
+                    f"the engine {Path(prefix)} was removed from the SDK store before {project_dir} selected it; "
+                    "retry to prepare it again, or select another engine",
+                )
+            was_recorded = self._is_recorded(entry, project_dir)
+            if not was_recorded:
+                record = self._reference_path(entry, project_dir)
+                try:
+                    record.parent.mkdir(parents=True, exist_ok=True)
+                    record.write_text(json.dumps(
+                        {"schema_version": REFERENCE_SCHEMA_VERSION, "project": str(Path(project_dir).resolve())},
+                        indent=2) + "\n")
+                except OSError:
+                    pass
+            try:
+                yield
+            except BaseException:
+                if not was_recorded:
+                    self.forget_reference(prefix, project_dir)
+                raise
+
+    def forget_reference(self, prefix: Path, project_dir: Path) -> None:
+        """Drop the record of a project path that no longer exists, such as a staging folder."""
+        entry = self._entry_name(prefix)
+        if entry is None:
+            return
+        try:
+            self._reference_path(entry, project_dir).unlink(missing_ok=True)
+        except OSError:
+            pass  # A record without a project is ignored by projects_using.
+
+    def unrecorded_warning(self, prefix: Path, project_dir: Path) -> str:
+        """Explain how to protect a selected entry this store has no record for, or "" when none is needed."""
+        from .native import profile_for_identity
+
+        entry = self._entry_name(prefix)
+        if entry is None or self._is_recorded(entry, project_dir):
+            return ""
+        root = self.root.resolve()
+        try:
+            profile = f" --profile {profile_for_identity(load_prefix_manifest(Path(prefix)))}"
+        except ToolingError:
+            profile = ""  # The command then uses the project's own profile.
+        return (f"Warning: the SDK store {root} has no record that this project uses its engine {entry}, so "
+                "'ludus sdk prune --apply' or 'ludus sdk remove' can delete that engine. Make sure "
+                f"{root / 'references'} is writable and has free space, then record it: "
+                f'ludus --store "{root}" project engine "{project_dir}" --sdk "{prefix}"{profile}')
 
     def projects_using(self, sdk: InstalledSdk) -> list[Path]:
         """Projects whose ``.ludus/local.json`` still selects ``sdk``; stale records are ignored."""
@@ -424,17 +502,21 @@ class SdkStore:
         sdk = self.find_by_digest(digest)
         if sdk is None:
             return False
-        users = [] if force else self.projects_using(sdk)
-        if users:
-            names = ", ".join(str(project) for project in users)
-            raise ToolingError(
-                SDK_IN_USE,
-                f"{sdk.prefix.name} is the engine of {names}. Select another engine for "
-                "those projects first ('ludus project engine <project> --sdk <install>' or "
-                "Project > Repair Project Setup), or pass --force to remove it anyway.",
-            )
-        _remove_tree(sdk.prefix)
-        _remove_tree(self.root / "references" / sdk.prefix.name)
+        # A project that is selecting this entry right now holds the same lock.
+        with self._install_lock(sdk.prefix.name, wait=True):
+            if not sdk.prefix.is_dir():
+                return False
+            users = [] if force else self.projects_using(sdk)
+            if users:
+                names = ", ".join(str(project) for project in users)
+                raise ToolingError(
+                    SDK_IN_USE,
+                    f"{sdk.prefix.name} is the engine of {names}. Select another engine for "
+                    "those projects first ('ludus project engine <project> --sdk <install>' or "
+                    "Project > Repair Project Setup), or pass --force to remove it anyway.",
+                )
+            _remove_tree(sdk.prefix)
+            _remove_tree(self.root / "references" / sdk.prefix.name)
         return True
 
     def prune(self, *, apply: bool = False, force: bool = False) -> "PruneReport":
@@ -444,8 +526,8 @@ class SdkStore:
         it (``projects_using``). A release SDK (installed from an archive, so it
         has no origin record) is kept as well: a project's committed lock selects
         it by digest without a reference record. ``force`` removes both kinds.
-        Without ``apply`` nothing changes. References are checked again right
-        before each deletion, so an entry a project selected meanwhile is kept.
+        Without ``apply`` nothing changes. ``remove`` checks the references again
+        under the entry's lock, so an entry a project selected meanwhile is kept.
         """
         report = PruneReport(applied=apply)
         for sdk in self.list_installed():
@@ -464,6 +546,9 @@ class SdkStore:
                         continue
                 except ToolingError as error:
                     report.kept.append(PruneEntry(sdk, 0, error.message))
+                    continue
+                except OSError as error:  # The store is read-only for this user.
+                    report.kept.append(PruneEntry(sdk, 0, f"cannot be removed: {error}"))
                     continue
             report.removed.append(PruneEntry(sdk, size, "selected by no project"))
         return report
