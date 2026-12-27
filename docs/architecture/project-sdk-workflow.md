@@ -122,8 +122,16 @@ inside X, the fixture saved the correct local override but X listed no
 project using it. Dry-run prune proposed removing that entry. Creation can
 publish to X while `create.py` and `project_setup.py` use a default
 `SdkStore()` for references or resolution. Separately, the Editor calls
-`select_repair_sdk` for automatic repair. CLI repair without `--sdk` can
+`select_repair_sdk` for automatic repair. CLI repair without `--sdk` could
 resolve the same missing prefix that Check Setup just flagged.
+
+**Automatic selection is implemented** (#4255). CLI `repair` and `update`
+without `--sdk` call `select_repair_sdk` with the requested profile and store,
+as the Editor does. `project check` prints the repair command to run, and omits
+it when automatic repair would refuse. A checkout that builds another engine
+version is rejected before its engine is built. The
+[acceptance record](../development/project-sdk-workflow-evidence.md#automatic-cli-repair-after-an-engine-moves-4255)
+lists what ran.
 
 **Decision.** Resolve the store once using `--store`, then
 `LUDUS_SDK_STORE`, then `XDG_DATA_HOME` or the platform default.

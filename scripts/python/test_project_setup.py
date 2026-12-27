@@ -8,12 +8,14 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, Mock, patch
 
-from ludus_tools import cli
+import editor_tool
+from ludus_tools import cli, lockfile
 from ludus_tools.create import create_project
 from ludus_tools.errors import BOOTSTRAP_STALE, MISSING_TOOLS, ToolingError
 from ludus_tools import project_setup as setup
@@ -92,7 +94,8 @@ class ProjectSetupTests(unittest.TestCase):
              patch("ludus_tools.creation_engine.select_creation_sdk", return_value=self.sdk) as select:
             callback = lambda p: p
             self.assertEqual(setup.select_repair_sdk(self.project, tooling_root=self.tools, prepare=callback), self.sdk)
-            select.assert_called_once_with(self.tools, profile=self.profile, prepare=callback, store=ANY)
+            select.assert_called_once_with(self.tools, profile=self.profile, prepare=callback, store=ANY,
+                                           required_version="0.1.0")
         for code in ("SdkNotFound", "SdkCorrupt", "SdkIncompatible", "LockMismatch"):
             with patch.object(setup, "resolve_project", side_effect=ToolingError(code, "selected engine failed")), \
                  patch("ludus_tools.creation_engine.select_creation_sdk") as select:
@@ -359,8 +362,8 @@ class SdkStoreSelectionTests(unittest.TestCase):
         (install / "lib/name.a").write_text(name)
         return self.store.publish_prefix(install, origin={"kind": ORIGIN_TOOLING}).prefix
 
-    def run_cli(self, *argv, store="B"):
-        options = ["--store", str(self.root / store)] if store else []
+    def run_cli(self, *argv, store="B", is_json=True):
+        options = (["--json"] if is_json else []) + (["--store", str(self.root / store)] if store else [])
         output, errors = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors), \
                 patch("ludus_tools.project_setup.run_command", self.runner), \
@@ -368,7 +371,8 @@ class SdkStoreSelectionTests(unittest.TestCase):
                              dict(setup.repair_project.__kwdefaults__, runner=self.runner)), \
                 patch.object(setup.check_project, "__kwdefaults__",
                              dict(setup.check_project.__kwdefaults__, runner=self.runner)):
-            code = cli.main(["--json", *options, *map(str, argv)])
+            code = cli.main([*options, *map(str, argv)])
+        self.output = output.getvalue()
         lines = [line for line in output.getvalue().splitlines() if line.startswith("{")]
         return code, json.loads(lines[-1]) if lines else {}, errors.getvalue()
 
@@ -564,6 +568,336 @@ class SdkStoreSelectionTests(unittest.TestCase):
         self.assertEqual("/B", cli._store(parse(["--store", "/B", *command])).root.as_posix())
         self.assertEqual("/C", cli._store(parse(["--store", "/B", *command, "--store", "/C"])).root.as_posix())
         self.assertEqual(self.default, cli._store(parse(command)).root)
+
+
+class AutomaticCliRepairTests(unittest.TestCase):
+    """``ludus project repair`` without ``--sdk`` selects engines like the Editor's Automatic repair (#4255).
+
+    The tooling checkout is a real Git repository; engine preparation and the
+    project's configure/build/test are recorded instead of run.
+    """
+
+    manifest = ProjectSetupTests.manifest
+    runner = ProjectSetupTests.runner
+    snapshot = ProjectSetupTests.snapshot
+    profile = ProjectSetupTests.profile
+    run_cli = SdkStoreSelectionTests.run_cli
+    selected = SdkStoreSelectionTests.selected
+    debug = "linux-clang-debug"
+
+    def setUp(self):
+        self.default = _isolate_sdk_store(self)
+        ProjectSetupTests.setUp(self)
+        self.store = SdkStore(self.root / "B")
+        self.set_checkout_version("0.1.0")
+        for command in (("init", "-q"), ("add", "CMakeLists.txt"),
+                        ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "engine")):
+            subprocess.run(["git", "-C", str(self.tools), *command], check=True, capture_output=True)
+        self.revision = subprocess.run(["git", "-C", str(self.tools), "rev-parse", "HEAD"], check=True,
+                                       capture_output=True, text=True).stdout.strip()
+        # An engine that another, disposable checkout owns.
+        self.disposable = self.root / "disposable"
+        self.owned = self.install(self.disposable / "out/install" / self.profile, "a" * 40)
+        self.prepared = []
+        preparation = patch("ludus_tools.creation_engine.prepare_creation_sdk", self.prepare)
+        preparation.start()
+        self.addCleanup(preparation.stop)
+
+    def set_checkout_version(self, version: str):
+        (self.tools / "CMakeLists.txt").write_text(f"project(Ludus VERSION {version} LANGUAGES CXX)\n")
+
+    def install(self, prefix: Path, revision: str, **fields) -> Path:
+        return _write_sdk_prefix(prefix, dict(self.manifest(), source_revision=revision, **fields))
+
+    def prepare(self, root, prefix, *, runner, profile, **_):
+        self.assertIs(setup.run_preparation, runner)  # An engine build outlasts run_command's time limit.
+        self.prepared.append(profile)
+        fields = dict(build_flavor="Debug") if profile == self.debug else {}
+        return self.install(root / "out/install" / profile, self.revision, **fields)
+
+    def select(self, prefix: Path, profile: str | None = None):
+        code, result, _ = self.run_cli("project", "engine", self.project, "--sdk", prefix,
+                                       *(["--profile", profile] if profile else []))
+        self.assertEqual(0, code, result)
+
+    def setup_command(self, action: str, *options, **kwargs):
+        return self.run_cli("project", action, self.project, "--tools", self.tools, *options, **kwargs)
+
+    def repair_from_check(self, *options) -> list[str]:
+        """Check a broken setup, prove that it wrote nothing, and return the repair command it prints."""
+        before = self.snapshot()
+        stored = self.store_files()
+        code, result, _ = self.setup_command("check", *options)
+        self.assertNotEqual(0, code)
+        self.assertEqual(1, len(self.output.splitlines()))
+        self.assertEqual((before, stored, []), (self.snapshot(), self.store_files(), self.prepared))
+        message = result["error"]["message"]
+        self.assertIn("Repair it with: ", message)
+        command = shlex.split(message.rpartition("Repair it with: ")[2])
+        self.assertEqual("ludus", command[0])
+        return command[1:]
+
+    def store_files(self) -> set[str]:
+        return {str(path) for root in (self.store.root, self.default) for path in root.rglob("*")}
+
+    def assert_selects_this_checkouts_engine(self):
+        prefix = Path(self.selected(self.project))
+        self.assertEqual(self.store.sdk_root, prefix.parent)
+        self.assertEqual(self.revision, setup.load_prefix_manifest(prefix).source_revision)
+        self.assertFalse(self.default.exists(), "an operation with --store B wrote to the default store")
+
+    def test_check_names_a_repair_that_recovers_a_moved_engine(self):
+        self.select(self.owned)
+        self.assertEqual(0, self.setup_command("repair", "--sdk", self.owned)[0])
+        self.disposable.rename(self.root / "moved")
+        command = self.repair_from_check()
+        self.assertEqual(["--store", str(self.store.root)], command[:2])
+        code, result, errors = self.run_cli(*command, store=None)
+        self.assertEqual(0, code, result)
+        self.assertEqual([self.profile], self.prepared)
+        self.assert_selects_this_checkouts_engine()
+        # The result alone is on stdout; the reason and progress are on stderr.
+        self.assertEqual(1, len(self.output.splitlines()))
+        self.assertIn("Refreshing this editor's engine", errors)
+        for option in ("--fresh", "--build"):
+            self.assertTrue(any(option in argv for argv in self.calls), option)
+        self.assertTrue(any(Path(argv[0]).name == "ctest" for argv in self.calls))
+        self.assertEqual(0, self.setup_command("check")[0])
+        # A second repair keeps the engine without preparing it again.
+        before = self.snapshot()
+        self.assertEqual(0, self.run_cli(*command, store=None)[0])
+        self.assertEqual((before, [self.profile]), (self.snapshot(), self.prepared))
+
+    def test_the_editors_automatic_repair_makes_the_same_selection(self):
+        self.select(self.owned)
+        self.disposable.rename(self.root / "moved")
+        frames = []
+        operation = editor_tool.Operation(
+            editor_tool.ToolContext(tooling_root=self.tools, engine=Mock(), cmake_targets=Mock()),
+            editor_tool.ProtocolWriter("0" * 16, frames.append), "0" * 16, "project_setup",
+            self.project / "ludus.project.json", "", -1,
+            {"sdk": None, "web_sdk": None, "prepare_engine": False, "disable_web": False})
+
+        def run_stage(stage, argv, cwd, env, failure):
+            operation._supervisor.captured_stdout = self.runner(argv, cwd=cwd, env=env)
+
+        def prepare(root, prefix, *, runner, profile, **_):
+            self.prepared.append(profile)
+            return self.install(root / "out/install" / profile, self.revision)
+
+        with patch.object(operation, "_run_stage", run_stage), patch.object(operation, "_check_release_cancel"), \
+                patch("editor_tool.engine_setup_environment", return_value={}), \
+                patch("ludus_tools.creation_engine.prepare_creation_sdk", prepare), \
+                patch.dict(os.environ, {"LUDUS_SDK_STORE": str(self.store.root)}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            result = operation.execute()
+        self.assertEqual("Ok", result.code, result.message)
+        self.assertEqual([self.profile], self.prepared)
+        self.assert_selects_this_checkouts_engine()
+        # The CLI accepts the setup that the Editor repaired, and repairs it without another build.
+        self.assertEqual(0, self.setup_command("check")[0])
+        self.assertEqual(0, self.setup_command("repair")[0])
+        self.assertEqual([self.profile], self.prepared)
+
+    def test_update_recovers_a_missing_engine_and_reuses_this_checkouts_install(self):
+        self.select(self.owned)
+        shutil.rmtree(self.disposable)
+        self.install(self.tools / "out/install" / self.profile, self.revision)
+        code, result, _ = self.setup_command("update")
+        self.assertEqual(0, code, result)
+        self.assertEqual([], self.prepared)
+        self.assert_selects_this_checkouts_engine()
+
+    def test_a_requested_profile_is_repaired_without_changing_the_projects_profile(self):
+        self.select(self.owned)
+        debug = self.install(self.disposable / "out/install" / self.debug, "a" * 40, build_flavor="Debug")
+        self.select(debug, self.debug)
+        shutil.rmtree(debug)
+        command = self.repair_from_check("--profile", self.debug)
+        self.assertEqual(["--profile", self.debug], command[-2:])
+        code, result, _ = self.run_cli(*command, store=None)
+        self.assertEqual(0, code, result)
+        self.assertEqual([self.debug], self.prepared)
+        overrides = {item.flavor: Path(item.prefix)
+                     for item in parse_local_settings_file(self.project / ".ludus/local.json").overrides}
+        self.assertEqual(self.owned, overrides["Development"])
+        self.assertEqual("Debug", setup.load_prefix_manifest(overrides["Debug"]).flavor)
+
+    def test_a_valid_external_engine_is_kept(self):
+        self.assertEqual(0, self.setup_command("repair")[0])
+        self.assertEqual(str(self.sdk), self.selected(self.project))
+        self.assertEqual([], self.prepared)
+        # A stale setup around the same engine is repaired by the printed command.
+        (self.project / "CMakeUserPresets.json").unlink()
+        code, result, _ = self.run_cli(*self.repair_from_check(), store=None)
+        self.assertEqual(0, code, result)
+        self.assertEqual(str(self.sdk), self.selected(self.project))
+
+    def test_a_stale_managed_engine_is_replaced(self):
+        entry = self.store.publish_prefix(self.owned, origin={"kind": ORIGIN_TOOLING}).prefix
+        self.select(entry)
+        code, result, _ = self.setup_command("repair")
+        self.assertEqual(0, code, result)
+        self.assertEqual([self.profile], self.prepared)
+        self.assert_selects_this_checkouts_engine()
+        self.assertTrue(entry.is_dir())
+
+    def test_a_project_without_a_selection_gets_this_checkouts_engine(self):
+        # A fresh clone has neither .ludus nor local presets.
+        shutil.rmtree(self.project / ".ludus")
+        code, result, _ = self.run_cli(*self.repair_from_check(), store=None)
+        self.assertEqual(0, code, result)
+        self.assert_selects_this_checkouts_engine()
+
+    def test_an_explicit_replacement_wins_over_automatic_selection(self):
+        self.select(self.owned)
+        shutil.rmtree(self.disposable)
+        code, result, _ = self.setup_command("repair", "--sdk", self.sdk)
+        self.assertEqual(0, code, result)
+        self.assertEqual(str(self.sdk), self.selected(self.project))
+        self.assertEqual([], self.prepared)
+
+    def test_an_incompatible_external_engine_needs_an_explicit_replacement(self):
+        self.assertEqual(0, self.setup_command("repair")[0])
+        for fields in (dict(version="0.2.0"), dict(components=[])):
+            with self.subTest(fields=fields):
+                self.install(self.sdk, "b" * 40, **fields)
+                before = self.snapshot()
+                code, result, _ = self.setup_command("check")
+                self.assertNotEqual(0, code)
+                self.assertNotIn("Repair it with", result["error"]["message"])
+                code, result, _ = self.setup_command("repair")
+                self.assertNotEqual(0, code)
+                self.assertIn(f"The engine {self.sdk} was selected explicitly", result["error"]["message"])
+                self.assertIn("--sdk <install>", result["error"]["message"])
+                self.assertEqual((before, []), (self.snapshot(), self.prepared))
+
+    def test_a_checkout_of_another_version_is_rejected_before_it_is_built(self):
+        self.select(self.owned)
+        shutil.rmtree(self.disposable)
+        self.set_checkout_version("0.2.0")
+        before = self.snapshot()
+        self.assertNotIn("Repair it with", self.setup_command("check")[1]["error"]["message"])
+        code, result, _ = self.setup_command("repair")
+        self.assertNotEqual(0, code)
+        self.assertEqual("SdkIncompatible", result["error"]["code"])
+        self.assertIn("requires Ludus 0.1.0", result["error"]["message"])
+        self.assertEqual((before, []), (self.snapshot(), self.prepared))
+
+    def test_a_release_lock_is_used_and_never_edited(self):
+        archive = self.root / "release.tar.gz"
+        _make_sdk_tar(archive, self.manifest())
+        release = self.store.install_archive(archive)
+        (self.project / ".ludus/local.json").unlink()
+        path = self.project / "ludus.lock.json"
+        lock = lockfile.parse_lock_file(path)
+        lock.resolved, lock.engine_revision = True, release.identity.source_revision
+        lock.packages = [lockfile.PackageEntry(release.identity.target_triple, "Development",
+                                               release.identity.sdk_variant, release.digest, 1)]
+        path.write_bytes(lock.serialize())
+        committed = path.read_bytes()
+        code, result, _ = self.setup_command("repair")
+        self.assertEqual(0, code, result)
+        self.assertEqual(str(release.prefix), self.selected(self.project))
+        self.assertEqual(([], committed), (self.prepared, path.read_bytes()))
+        # A locked release that is not installed is installed by its own command, never replaced.
+        (self.project / ".ludus/local.json").unlink()
+        self.store.remove(release.digest, force=True)
+        for action in ("check", "repair"):
+            code, result, _ = self.setup_command(action)
+            self.assertNotEqual(0, code)
+            self.assertIn("ludus sdk install", result["error"]["message"])
+            self.assertNotIn("Repair it with", result["error"]["message"])
+        self.assertEqual(([], committed), (self.prepared, path.read_bytes()))
+
+    def test_custom_presets_editor_settings_and_ci_pins_are_kept(self):
+        custom = {"name": "mine", "configurePreset": self.profile}
+        setup.write_object(self.project / "CMakeUserPresets.json", {"version": 6, "buildPresets": [custom]})
+        setup.write_object(self.project / ".vscode/settings.json", {"editor.tabSize": 8})
+        pin = self.project / "config/ludus-tools-revision.txt"
+        pin.parent.mkdir(exist_ok=True)
+        pin.write_text("a" * 40 + "\n")
+        self.select(self.owned)
+        shutil.rmtree(self.disposable)
+        code, result, _ = self.setup_command("repair")
+        self.assertEqual(0, code, result)
+        self.assertIn(custom, setup.read_object(self.project / "CMakeUserPresets.json")["buildPresets"])
+        self.assertEqual(8, setup.read_object(self.project / ".vscode/settings.json")["editor.tabSize"])
+        self.assertEqual("a" * 40 + "\n", pin.read_text())
+
+    def test_a_failed_preparation_or_build_never_claims_verification(self):
+        self.assertEqual(0, self.setup_command("repair", "--sdk", self.owned)[0])
+        shutil.rmtree(self.disposable)
+        before = self.snapshot()
+        with patch("ludus_tools.creation_engine.prepare_creation_sdk",
+                   side_effect=ToolingError("BuildFailed", "engine build failed")):
+            self.assertNotEqual(0, self.setup_command("repair")[0])
+        self.assertEqual(before, self.snapshot())
+        original = self.runner
+
+        def runner(argv, *, cwd, env):
+            if "--build" in argv:
+                raise ToolingError("BuildFailed", "project build failed")
+            return original(argv, cwd=cwd, env=env)
+
+        self.runner = runner
+        self.assertNotEqual(0, self.setup_command("repair")[0])
+        self.runner = original
+        self.assertFalse((self.project / ".ludus/setup.json").exists())
+        code, result, _ = self.run_cli(*self.repair_from_failed_build(), store=None)
+        self.assertEqual(0, code, result)
+        self.assertEqual(0, self.setup_command("check")[0])
+
+    def repair_from_failed_build(self) -> list[str]:
+        self.prepared.clear()
+        return self.repair_from_check()
+
+    def test_a_missing_saved_browser_sdk_offers_both_choices(self):
+        self.assertEqual(0, self.setup_command("repair", "--sdk", self.owned)[0])
+        saved = setup.read_object(self.project / ".ludus/setup.json")
+        missing = str(self.disposable / "out/install/web")
+        setup.write_object(self.project / ".ludus/setup.json", dict(saved, web_sdk=missing))
+        shutil.rmtree(self.disposable)
+        code, result, _ = self.setup_command("check")
+        self.assertNotEqual(0, code)
+        self.assertIn(f"The saved browser SDK {missing} no longer exists", result["error"]["message"])
+        self.assertIn("--web-sdk <install>", result["error"]["message"])
+        # Automatic repair does not discard the browser setup by itself.
+        code, failed, _ = self.setup_command("repair")
+        self.assertNotEqual(0, code)
+        self.assertIn("--no-web", failed["error"]["message"])
+        self.assertEqual(missing, setup.read_object(self.project / ".ludus/setup.json")["web_sdk"])
+        command = shlex.split(result["error"]["message"].rpartition("desktop setup only: ")[2])
+        code, result, _ = self.run_cli(*command[1:], store=None)
+        self.assertEqual(0, code, result)
+
+    def test_missing_tooling_is_not_reported_as_repairable(self):
+        self.assertEqual(0, self.setup_command("repair")[0])
+        (self.tools / "out/host-tools/venv/bin/ctest").unlink()
+        code, result, _ = self.setup_command("check")
+        self.assertNotEqual(0, code)
+        self.assertNotIn("Repair it with", result["error"]["message"])
+
+    def test_human_output_quotes_paths_with_spaces(self):
+        spaced = self.root / "My Game"
+        self.project.rename(spaced)
+        self.project = spaced
+        code = self.setup_command("check", is_json=False)[0]
+        self.assertNotEqual(0, code)
+        code, _, errors = self.setup_command("check", is_json=False)
+        self.assertIn(f"'{spaced}'", errors)
+
+
+class PreparationRunnerTests(unittest.TestCase):
+    def test_output_is_live_and_a_failure_names_the_step(self):
+        program = "import sys; print('step output'); sys.exit(int(sys.argv[1]))"
+        with tempfile.TemporaryFile("w+") as stream, patch("sys.stderr", stream):
+            self.assertEqual("", setup.run_preparation([sys.executable, "-c", program, "0"], cwd=None, env=None))
+            with self.assertRaisesRegex(ToolingError, "exited with 3") as failed:
+                setup.run_preparation([sys.executable, "-c", program, "3"], cwd=None, env=None)
+            stream.seek(0)
+            self.assertEqual(2, stream.read().count("step output"))
+        self.assertEqual("BuildFailed", failed.exception.code)
 
 
 if __name__ == "__main__":

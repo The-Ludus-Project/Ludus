@@ -825,8 +825,23 @@ The installed CLI exposes the same operations:
 
 ```bash
 ludus project check /path/to/MyGame --tools /path/to/Ludus
+ludus project repair /path/to/MyGame --tools /path/to/Ludus
 ludus project repair /path/to/MyGame --tools /path/to/Ludus --sdk /path/to/sdk
 ```
+
+Without `--sdk`, `repair` and `update` select the engine as the Editor's
+**Automatic** choice does ([below](#when-the-projects-engine-is-older-than-the-editor)).
+They may build the engine of the `--tools` checkout first. That build has no
+time limit and prints its progress to stderr. `--profile` repairs another native
+profile and `--store` another SDK store; both apply to the whole operation.
+
+`check` never writes. When automatic repair can fix what it found, the message
+ends with **Repair it with:** and the complete command, including this
+operation's `--tools`, `--profile` and `--store`. It prints no command when
+repair would refuse, for example for an incompatible install you selected, a
+locked release that is not installed, or a checkout of another engine version.
+When a saved browser SDK no longer exists, choose a replacement with `--web-sdk`
+or clear the browser setup with `--no-web`; repair does not clear it for you.
 
 ### When the project's engine is older than the Editor
 
@@ -852,7 +867,9 @@ offers to move the CI pin in the same way: store entries it published, and
 older selections below `<checkout>/out/install` (or a broken selection inside `<checkout>/out`). It also replaces a selection whose
 folder no longer exists, for example after the checkout that held it was
 deleted: Check Setup reports *Engine install folder does not exist* and names
-this repair (`ludus project repair <project> --tools <checkout>`). Any other
+this repair (`ludus project repair <project> --tools <checkout>`). The CLI never
+edits the CI pin; move it with
+[`ludus project ci pin`](#update-a-project-to-a-new-engine-revision). Any other
 install you chose is never replaced silently: Check Setup reports it and **Use
 this editor's engine** is the explicit switch. In **Choose a different
 installed engine…**, the dialog lists this checkout's matching installs, then
@@ -1088,7 +1105,8 @@ evidence for this fixture.
   actual detail.
 - Corrupt SDK in the store → explicit `ludus sdk install --repair`.
 - Selected engine folder deleted (for example with its checkout) → Check Setup
-  names the folder; automatic repair selects this editor's engine from the store.
+  names the folder; automatic repair selects this editor's engine from the store,
+  and `ludus project check` prints the complete command.
 - A rebuild of the checkout's engine during publication → the publish fails and
   leaves the store unchanged; retry once the build or install has finished.
 - Interrupted migration → discard `*.migrating` and retry.

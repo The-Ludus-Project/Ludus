@@ -673,6 +673,42 @@ P4 follow-ups. Web SDK acquisition is still an explicit engine-tooling step;
 the Project dialog accepts installed web prefixes. Engine preparation in the
 dialog is explicitly opted in and limited to the trusted native tooling root.
 
+## Automatic CLI repair after an engine moves (#4255)
+
+Run on Ubuntu 24.04 x64 on 2026-12-27 from `develop` at `6818f850` plus this
+change. The `ludus` CLI was installed as a wheel in its own environment, outside
+any checkout. Engine A and engine B were separate disposable clones, and each
+engine was compiled, installed and bundled for real. `--store` named one store
+while `LUDUS_SDK_STORE` named another, which stayed absent throughout.
+
+| Case | Result |
+| --- | --- |
+| Original behavior: engine A moved away, CLI built before this change | `repair` and `update` both fail with the `SdkNotFound` that `check` reports |
+| `check` after the move | Fails, writes nothing to the project or either store, and prints a repair command |
+| The printed command, run verbatim from `/` | Builds engine B (2 minutes), publishes it to the `--store` store, then configures, builds and tests the project |
+| Presets listed by the selected CMake, then configure, build and CTest | The local preset is selectable in all three lists; 1 of 1 tests pass |
+| Second repair | Keeps the same engine and publishes no new store entry |
+| `--json project update` with a stale managed engine | Refreshes it. Stdout holds one JSON line; a custom build preset and an unrelated VS Code setting are kept |
+| Valid external engine built from an older commit | Kept |
+| External engine of another version | `check` prints no command; `repair` refuses, keeps the selection and names `--sdk` |
+| Engine B fails to build | `BuildFailed`; project files unchanged and `check` still fails |
+| `repair --profile linux-clang-debug` | Builds a Debug engine, verifies the project with it, and keeps the Development selection and the project's default profile |
+| Editor adapter process (`editor_tool.py --stdio`, `project_setup`, Automatic) with the engine missing | Succeeds with engine B; the CLI check then passes |
+
+`test_project_setup.py` covers the same decisions without engine builds, and
+adds release locks, a missing saved browser SDK, a missing local selection, CI
+pin files, a mismatched checkout version and paths with spaces.
+
+Differences from the reference setup and gaps:
+
+- Clang/LLD 23.1.3 came from conda-forge because `apt.llvm.org` was unreachable.
+  The third-party packages were built from the official Conan recipe index; the
+  volk and FreeType recipe revisions differ from `conan.lock`.
+- The Qt Editor window was not run, only its adapter process.
+- macOS and Windows were not run. On Windows, engines are installed separately,
+  so `check` prints a command only when a current engine already exists.
+- No published release SDK or real browser SDK was used; fixtures cover both.
+
 ## macOS project-tooling acceptance
 
 The macOS extension uses branch `codex/macos-project-tooling`, upstream Clang
