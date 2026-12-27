@@ -69,6 +69,7 @@ void Reset() noexcept
     Submitted = 0;
     Completed = 0;
     CompletionPolls = 0;
+    ShouldCompleteAfterPoll = false;
     Draws = Passes = Barriers = 0;
     PassStart = PassPrepare = RasterStatus::Ready;
     DrawResult = RasterStatus::Ready;
@@ -541,7 +542,13 @@ uint64 RasterCompleted() noexcept
     {
         internal::Fail(token, StartupError::DeviceLost);
     }
-    return reference::Completed;
+    const uint64 completed = reference::Completed;
+    if (reference::ShouldCompleteAfterPoll == true)
+    {
+        reference::ShouldCompleteAfterPoll = false;
+        reference::Completed = reference::Submitted;
+    }
+    return completed;
 }
 void RasterDiscardSubmission() noexcept
 {
