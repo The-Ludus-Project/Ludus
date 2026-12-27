@@ -14,6 +14,12 @@ constexpr foundation::uint32 TIP_INDEX = 1;
 constexpr foundation::uint32 JOINT_COUNT = 2;
 constexpr foundation::uint32 SAMPLE_COUNT = 2;
 constexpr foundation::float32 EXTENDED_HAND_METRES = 1.25F;
+
+AnimationStatus ExtractReach(animation::GameModifierContext context) noexcept
+{
+    context.Curves[0] = foundation::math::Length(context.Joints[0].Component.Translation);
+    return AnimationStatus::Success;
+}
 } // namespace
 
 AnimationStatus PlayerRig::Prepare(PlayerPose& outPose) noexcept
@@ -68,7 +74,18 @@ AnimationStatus PlayerRig::Prepare(PlayerPose& outPose) noexcept
     }
     if (status == AnimationStatus::Success)
     {
-        status = animation::TryPrepareComponentPose(mSkeleton, mComponent);
+        const animation::ModifierSlot tip{TIP_INDEX, false};
+        const animation::ModifierSlot reach{0, true};
+        const animation::PoseModifier extract
+        {
+            .Id = TIP_ID,
+            .Stage = animation::ModifierStage::AfterConstraints,
+            .Joints = {&tip, 1},
+            .Curves = {&reach, 1},
+            .FunctionOrNull = ExtractReach,
+            .ShouldReadComponent = true,
+        };
+        status = mModifiers.TryPrepare(mSkeleton, {&extract, 1}, 1);
     }
     if (status != AnimationStatus::Success)
     {
@@ -84,18 +101,26 @@ AnimationStatus PlayerRig::Advance(foundation::float64 seconds, PlayerPose& inou
     AnimationStatus status = mPlan.TryStage({&mClip, 1}, {}, seconds);
     if (status == AnimationStatus::Success)
     {
-        status = animation::TryEvaluateComponentPose(mSkeleton, *mPlan.GetCandidateOrNull(), mComponent);
+        const animation::ModifierInput input{};
+        const foundation::float32 reach = 0;
+        const animation::ModifierTick tick
+        {
+            .Tick = inoutCandidate.Tick,
+            .Seconds = static_cast<foundation::float32>(seconds),
+        };
+        status = mModifiers.TryStage(mSkeleton, *mPlan.GetCandidateOrNull(), tick, {&input, 1}, {&reach, 1});
     }
     if (status == AnimationStatus::Success)
     {
-        inoutCandidate.TipComponent = mComponent.GetJoints()[TIP_INDEX].Translation;
+        inoutCandidate.TipComponent = mModifiers.GetCandidateJoints()[TIP_INDEX].Translation;
+        inoutCandidate.Reach = mModifiers.GetCandidateCurves()[0];
     }
     return status;
 }
 
 void PlayerRig::Publish(PlayerPose& inoutPose) noexcept
 {
-    if (mPlan.Commit() == true)
+    if (mModifiers.Commit() == true && mPlan.Commit() == true)
     {
         inoutPose.Playback = mPlan.GetTrace().Players[0];
     }
