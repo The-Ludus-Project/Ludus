@@ -1,5 +1,6 @@
 #include <ludus/runtime/resources/scene.h>
 
+#include <ludus/content/foliage_pages/foliage_pages.h>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/terrain_layers.h>
 #include <ludus/foundation/base/byte_order.hpp>
@@ -262,7 +263,7 @@ Status ReadAnalyticSurfaces(Reader& inoutReader, uint32 version, SceneDefinition
 {
     uint32 count = 0;
     if (inoutReader.Read(count) == false || count > format::MAX_ANALYTIC_SURFACES ||
-        usize{count} * sizeof(format::AnalyticSurfaceRecord) != inoutReader.Remaining())
+        usize{count} * sizeof(format::AnalyticSurfaceRecord) > inoutReader.Remaining())
     {
         return Status::Failed;
     }
@@ -300,6 +301,115 @@ Status ReadAnalyticSurfaces(Reader& inoutReader, uint32 version, SceneDefinition
             {
                 return Status::Failed;
             }
+        }
+    }
+    return Status::Ok;
+}
+/// Read one foliage set and validate its page set against the terrain generation the record names.
+/// @param outPages Views the bytes being decoded, not outSet.Pages.
+Status ReadFoliageSet(Reader& inoutReader,
+                      SceneFoliageSet& outSet,
+                      content::foliage_pages::FoliagePageSetView& outPages) noexcept
+{
+    namespace foliage_pages = content::foliage_pages;
+    uint32 pageBytes = 0;
+    if (inoutReader.Read(outSet.SourceId) == false || outSet.SourceId == 0 ||
+        inoutReader.Read(outSet.DomainId) == false || inoutReader.Read(outSet.TerrainRevision) == false ||
+        inoutReader.Read(outSet.SampleMetres) == false || outSet.SampleMetres <= 0 ||
+        inoutReader.Read(outSet.OriginWorld) == false || inoutReader.Read(pageBytes) == false)
+    {
+        return Status::Failed;
+    }
+    const uint8* bytesOrNull = inoutReader.Take(pageBytes);
+    if (bytesOrNull == nullptr)
+    {
+        return Status::Failed;
+    }
+    const foundation::BorrowedView<const uint8> bytes{bytesOrNull, pageBytes};
+    foliage_pages::FoliagePageDiagnostic diagnostic;
+    if (foliage_pages::ReadFoliagePageSet(bytes,
+                                          { .DomainId = outSet.DomainId, .TerrainRevision = outSet.TerrainRevision },
+                                          {},
+                                          outPages,
+                                          diagnostic) != foliage_pages::FoliagePageStatus::Ok)
+    {
+        return Status::Failed;
+    }
+    return outSet.Pages.TryAddRange(bytes) == true ? Status::Ok : Status::OutOfMemory;
+}
+/// Whether a page set lists the species with the variant.
+[[nodiscard]] bool
+HasFoliageVariant(const content::foliage_pages::FoliagePageSetView& pages, uint64 speciesKey, uint32 variant) noexcept
+{
+    for (usize index = 0; index < pages.GetSpeciesCount(); ++index)
+    {
+        content::foliage_pages::FoliageSpecies species;
+        if (pages.TryGetSpecies(index, species) == content::foliage_pages::FoliagePageStatus::Ok &&
+            species.Key == speciesKey)
+        {
+            return variant < species.VariantCount;
+        }
+    }
+    return false;
+}
+/// Read one FoliagePartRecord whose set index and species the caller checks against the sets.
+[[nodiscard]] bool
+ReadFoliagePart(Reader& inoutReader, usize meshCount, usize materialCount, SceneFoliagePart& outPart) noexcept
+{
+    uint32 flags = 0;
+    uint32 reserved = 0;
+    if (inoutReader.Read(outPart.SpeciesKey) == false || inoutReader.Read(outPart.Set) == false ||
+        inoutReader.Read(outPart.Variant) == false || inoutReader.Read(outPart.Mesh) == false ||
+        outPart.Mesh >= meshCount || inoutReader.Read(outPart.Material) == false || outPart.Material >= materialCount ||
+        inoutReader.Read(outPart.LodMesh) == false || outPart.LodMesh >= meshCount ||
+        inoutReader.Read(outPart.LodPixels) == false || inoutReader.Read(flags) == false ||
+        inoutReader.Read(reserved) == false)
+    {
+        return false;
+    }
+    outPart.IsCosmetic = (flags & format::FOLIAGE_PART_COSMETIC) != 0;
+    const bool isLodValid = outPart.LodPixels > 0 || (outPart.LodPixels == 0 && outPart.LodMesh == outPart.Mesh);
+    return isLodValid == true && (flags & ~format::FOLIAGE_PART_COSMETIC) == 0 && reserved == 0;
+}
+/// Read the foliage trailer (LUSCN v24): every set holds a valid page set and every part names an existing species
+/// variant, mesh and material.
+Status ReadFoliage(Reader& inoutReader, SceneDefinition& inoutScene) noexcept
+{
+    uint32 setCount = 0;
+    uint32 partCount = 0;
+    if (inoutReader.Read(setCount) == false || inoutReader.Read(partCount) == false ||
+        setCount > format::MAX_FOLIAGE_SETS || partCount > format::MAX_FOLIAGE_PARTS)
+    {
+        return Status::Failed;
+    }
+    foundation::Array<content::foliage_pages::FoliagePageSetView> pageSets;
+    if (inoutScene.FoliageSets.TryResize(setCount) == false || inoutScene.FoliageParts.TryResize(partCount) == false ||
+        pageSets.TryResize(setCount) == false)
+    {
+        return Status::OutOfMemory;
+    }
+    for (usize i = 0; i < setCount; ++i)
+    {
+        SceneFoliageSet& set = inoutScene.FoliageSets[i];
+        const Status status = ReadFoliageSet(inoutReader, set, pageSets[i]);
+        if (status != Status::Ok)
+        {
+            return status;
+        }
+        for (usize j = 0; j < i; ++j)
+        {
+            if (inoutScene.FoliageSets[j].SourceId == set.SourceId)
+            {
+                return Status::Failed;
+            }
+        }
+    }
+    for (SceneFoliagePart& part : inoutScene.FoliageParts)
+    {
+        if (ReadFoliagePart(inoutReader, inoutScene.Meshes.GetSize(), inoutScene.Materials.GetSize(), part) == false ||
+            part.Set >= setCount || HasFoliageVariant(pageSets[part.Set], part.SpeciesKey, part.Variant) == false)
+        {
+            return Status::Failed;
         }
     }
     return Status::Ok;
@@ -645,6 +755,14 @@ Status SceneDefinition::Decode(const uint8* bytesOrNull, usize count, SceneDefin
             return surfaceStatus;
         }
     }
+    if (format::HasFoliage(version) == true)
+    {
+        const Status foliageStatus = ReadFoliage(reader, scene);
+        if (foliageStatus != Status::Ok)
+        {
+            return foliageStatus;
+        }
+    }
     if (reader.Remaining() != 0)
     {
         return Status::Failed;
@@ -657,7 +775,12 @@ uint64 SceneDefinition::Bytes() const noexcept
     uint64 bytes = Textures.GetSize() * sizeof(SceneTexture) + Materials.GetSize() * sizeof(SceneMaterial) +
                    Meshes.GetSize() * sizeof(SceneMesh) + Objects.GetSize() * sizeof(SceneObject) +
                    Lights.GetSize() * sizeof(SceneLight) + AnalyticSurfaces.GetSize() * sizeof(SceneAnalyticSurface) +
+                   FoliageSets.GetSize() * sizeof(SceneFoliageSet) + FoliageParts.GetSize() * sizeof(SceneFoliagePart) +
                    Environment.Pixels.GetSize() * sizeof(math::Vector3);
+    for (const SceneFoliageSet& set : FoliageSets)
+    {
+        bytes += set.Pages.GetSize();
+    }
     for (const SceneTexture& texture : Textures)
     {
         bytes += texture.Pixels.GetSize();
@@ -686,6 +809,8 @@ Status SceneDefinition::TryCopyTo(SceneDefinition& outScene) const noexcept
     if (copy.Textures.TryResize(Textures.GetSize()) == false || copy.Meshes.TryResize(Meshes.GetSize()) == false ||
         TryCopyArray(Materials, copy.Materials) == false || TryCopyArray(Objects, copy.Objects) == false ||
         TryCopyArray(Lights, copy.Lights) == false || TryCopyArray(AnalyticSurfaces, copy.AnalyticSurfaces) == false ||
+        TryCopyArray(FoliageParts, copy.FoliageParts) == false ||
+        copy.FoliageSets.TryResize(FoliageSets.GetSize()) == false ||
         TryCopyArray(Environment.Pixels, copy.Environment.Pixels) == false)
     {
         return Status::OutOfMemory;
@@ -712,6 +837,20 @@ Status SceneDefinition::TryCopyTo(SceneDefinition& outScene) const noexcept
             TryCopyArray(source.BakeTexcoords, mesh.BakeTexcoords) == false ||
             TryCopyArray(source.Tangents, mesh.Tangents) == false ||
             TryCopyArray(source.Indices, mesh.Indices) == false)
+        {
+            return Status::OutOfMemory;
+        }
+    }
+    for (usize i = 0; i < FoliageSets.GetSize(); ++i)
+    {
+        const SceneFoliageSet& source = FoliageSets[i];
+        SceneFoliageSet& set = copy.FoliageSets[i];
+        set.SourceId = source.SourceId;
+        set.DomainId = source.DomainId;
+        set.TerrainRevision = source.TerrainRevision;
+        set.SampleMetres = source.SampleMetres;
+        set.OriginWorld = source.OriginWorld;
+        if (TryCopyArray(source.Pages, set.Pages) == false)
         {
             return Status::OutOfMemory;
         }
