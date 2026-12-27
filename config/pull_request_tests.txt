@@ -82,6 +82,7 @@ ludus_geometry_content_tests
 ludus_geometry_format_tests
 ludus_graphics_text_tests
 ludus_human_hair_tests
+ludus_human_population_tests
 ludus_input_alloc_tests
 ludus_input_tests
 ludus_link_session_tests
