@@ -10,6 +10,9 @@ target_sources(
         src/resource_store.cpp
         src/texture.cpp
         src/internal/dispatch.cpp
+        src/internal/kernel_bindings.cpp
+        src/internal/kernel_call.cpp
+        src/internal/parallel.cpp
         src/internal/texel_codec.cpp
         src/internal/texture_view.cpp
     PUBLIC
@@ -17,6 +20,7 @@ target_sources(
         TYPE HEADERS
         BASE_DIRS include
         FILES
+            include/ludus/graphics/render_graph_cpu/binding.hpp
             include/ludus/graphics/render_graph_cpu/executor.hpp
             include/ludus/graphics/render_graph_cpu/kernel.hpp
             include/ludus/graphics/render_graph_cpu/resource_store.hpp

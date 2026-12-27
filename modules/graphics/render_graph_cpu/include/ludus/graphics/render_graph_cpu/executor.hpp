@@ -7,6 +7,7 @@
 
 #include <ludus/content/render_graph_format/cpu_artifact.h>
 
+#include <ludus/graphics/render_graph_cpu/binding.hpp>
 #include <ludus/graphics/render_graph_cpu/kernel.hpp>
 #include <ludus/graphics/render_graph_cpu/resource_store.hpp>
 #include <ludus/graphics/render_graph_cpu/status.hpp>
@@ -14,21 +15,6 @@
 
 namespace ludus::graphics::render_graph_cpu
 {
-/// @brief Resource, versions and range bound to one kernel parameter.
-///
-/// Bindings follow the kernel's parameter order. A read-only or constant parameter names ReadVersion. A read/write
-/// parameter names the WriteVersion it produces, and either the ReadVersion whose contents it starts from or
-/// CPU_NO_VERSION for zeroed contents. A sampler parameter uses only Sampler.
-struct CpuPassBinding final
-{
-    CpuResource Resource = {};                        ///< Bound resource; default for a sampler.
-    foundation::uint32 ReadVersion = CPU_NO_VERSION;  ///< Contents visible when the pass starts.
-    foundation::uint32 WriteVersion = CPU_NO_VERSION; ///< Version that the pass produces.
-    foundation::usize ByteOffset = 0;   ///< Buffer range start, a multiple of CPU_BINDING_ALIGNMENT; zero for textures.
-    foundation::usize ByteExtent = 0;   ///< Buffer range size; zero selects the rest of the buffer.
-    CpuSamplerDescription Sampler = {}; ///< State of a sampler parameter.
-};
-
 /// @brief One compute dispatch in an ordered plan.
 struct CpuPass final
 {
@@ -38,14 +24,6 @@ struct CpuPass final
     // Omittable in designated initialization, which -Wmissing-designated-field-initializers checks.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const CpuPassBinding> Bindings = {}; ///< One binding per kernel parameter.
-};
-
-/// @brief Cooperative cancellation polled between group ranges.
-struct CpuCancellation final
-{
-    /// Return true to stop. Every worker may call it at the same time.
-    bool (*IsRequestedOrNull)(void* contextOrNull) noexcept = nullptr;
-    void* ContextOrNull = nullptr; ///< Borrowed until Execute returns.
 };
 
 /// @brief Inputs of one plan execution. Every view and pointer is borrowed until Execute returns.
