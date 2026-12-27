@@ -61,6 +61,7 @@ Q_SIGNALS:
     void SequenceSaved(const QString& path);
 
 private:
+    [[nodiscard]] bool rebindSequence(const QString& path, const EditorSequenceSource& source, QByteArray& outSource);
     void keyRotation();
     [[nodiscard]] bool canEditRotation(const QString& entity) const;
     [[nodiscard]] bool saveSequence();
