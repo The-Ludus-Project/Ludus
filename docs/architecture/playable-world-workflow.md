@@ -1357,6 +1357,18 @@ state, while World-local script variables restart. A new Play session starts
 without the item. The player samples the action after movement on the input
 step and updates the mount from each presented camera pose.
 
+The hall below uses the camera mount and a 180 cd spotlight with a 9 m
+range and 5° and 9° half angles. These Linux Vulkan player captures show
+the same spot in the hall before and after collection. In the last frame
+the camera turns by 0.25 radians. The wall moves across the view while
+the beam stays near the centre.
+
+| Before collection | Carried and off |
+| --- | --- |
+| ![The pickup blocks the centre of the wall](../assets/editor/flashlight-available.png) | ![The prop has disappeared and the beam is off](../assets/editor/flashlight-off.png) |
+| **Carried and on** | **After turning** |
+| ![A bright spot appears near the centre](../assets/editor/flashlight-on.png) | ![The spot stays centred as the wall moves](../assets/editor/flashlight-turn.png) |
+
 On macOS with Behavior and Editor tests enabled, run
 `ctest -R ludus_first_person_flashlight --output-on-failure` in the build
 directory. The fixture prepares two Worlds and runs a relocated Raster player
