@@ -2172,6 +2172,11 @@ declared capacity, 16 here, and never a loop bound over the records. `Load`,
 so unused records stay unreachable. **Shader API** and completion after
 `resources.Edges.` list the same members.
 
+The `external_inputs` SDK sample paints each active edge's direction as a color.
+The unused part of the capacity stays black:
+
+![Four strips of raw pixels from the external input sample with 0, 1, 2 and 4 of 4 active records: each active record fills one colored block from the left, and the rest of the strip is black](images/world-data-external-input.png)
+
 On the host, pack the records, publish them and bind the publication by name.
 `layout` is the `WORLD_RECORDS` entry from the previous section and `revision`
 is a nonzero number that changes whenever the records do.
