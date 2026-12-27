@@ -235,7 +235,7 @@ void ComputeMain()
                     "bool TryFind(in float32 value, out uint32 triangle%s, out float32 distance%s)\n{\n"
         body = "    if (value < 0.0)\n    {\n        return false;\n    }\n" \
                "    distance = value;\n    return true;\n}\n" \
-               "bool Caller()\n{\n    uint32 found;\n    float32 range;\n    return %s;\n}\n"
+               "bool Caller()\n{\n    uint32  found;\n    float32 range;\n    return %s;\n}\n"
         call = "TryFind(value = 1.0, triangle => found, distance => range)"
         self.write("find.lusl", signature % (" = NO_TRIANGLE", " = 0") + body % call)
         lowered = run("lower", "find.lusl", root=self.root)
@@ -481,6 +481,23 @@ void ComputeMain()
             self.assertEqual(result.returncode, 1)
             self.assertIn("symlinks", result.stderr)
             config.unlink()
+
+    def test_format_shader_layout_still_checks(self):
+        self.write(".lusl-format", "ColumnLimit: 44\n")
+        self.write("layout.lusl", """struct Sample { float32x2 Point; float32 Weight; };
+float32 Evaluate(in float32 x, in float32 y)
+{
+    const float32x2x3 basis = float32x2x3(1.0, -20.0, 300.0, -40.0, 5.0, -6.0);
+    Sample value = { .Point = float32x2(x, y), .Weight = basis[0][1] };
+    return value.Point.x > 0.0 ? value.Weight : y;
+}
+""")
+        for arguments in (("check",), ("format", "--write"), ("format", "--check"), ("check",)):
+            result = run(*arguments, "layout.lusl", root=self.root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        printed = (self.root / "layout.lusl").read_text(encoding="utf-8")
+        self.assertIn("          1.0, -20.0, 300.0,\n        -40.0,   5.0,  -6.0);", printed)
+        self.assertIn("    Sample value =\n    {\n        .Point", printed)
 
     def test_format_check_and_write(self):
         self.write("format.lusl", "static const uint32 COUNT=4;\n")
