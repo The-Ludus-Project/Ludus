@@ -21,10 +21,13 @@ from __future__ import annotations
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from .errors import INVALID_PROJECT, MANIFEST_INVALID, ToolingError
 from .identity import MANIFEST_RELPATH, SdkIdentity, load_prefix_manifest
+
+if TYPE_CHECKING:
+    from .sdkstore import SdkStore
 
 # Pin states reported to the CLI and Editor. The strings are protocol values.
 PIN_CURRENT = "current"
@@ -77,25 +80,25 @@ def editor_install_root(tooling_root: Path) -> Path:
     return (Path(tooling_root) / EDITOR_INSTALL_RELPATH).resolve()
 
 
-def is_tooling_store_entry(prefix: Path) -> bool:
-    """True for a shared SDK store entry that the tooling published from a checkout."""
+def is_tooling_store_entry(prefix: Path, store: Optional[SdkStore] = None) -> bool:
+    """True for an entry of ``store`` (default: the shared SDK store) that the tooling published from a checkout."""
     from .sdkstore import ORIGIN_TOOLING, SdkStore, origin_of
     try:
-        if Path(prefix).resolve().parent != SdkStore().sdk_root.resolve():
+        if Path(prefix).resolve().parent != (store or SdkStore()).sdk_root.resolve():
             return False
     except OSError:
         return False
     return origin_of(prefix).get("kind") == ORIGIN_TOOLING
 
 
-def is_editor_owned(prefix: Path, tooling_root: Path) -> bool:
+def is_editor_owned(prefix: Path, tooling_root: Path, store: Optional[SdkStore] = None) -> bool:
     """True when the tooling manages ``prefix``: an install directly below the
-    checkout's out/install, or a store entry the tooling published."""
+    checkout's out/install, or an entry of ``store`` the tooling published."""
     try:
         resolved = Path(prefix).resolve()
     except OSError:
         return False
-    return resolved.parent == editor_install_root(tooling_root) or is_tooling_store_entry(resolved)
+    return resolved.parent == editor_install_root(tooling_root) or is_tooling_store_entry(resolved, store)
 
 
 def checkout_of_install(prefix: Path) -> Optional[Path]:
@@ -171,9 +174,9 @@ class EnginePin:
 
 
 def classify_pin(prefix: Path, identity: Optional[SdkIdentity], *, tooling_root: Path,
-                 editor_revision: str, problem: str = "") -> EnginePin:
+                 editor_revision: str, problem: str = "", store: Optional[SdkStore] = None) -> EnginePin:
     """Classify one selected install against the tooling checkout revision."""
-    owned = is_editor_owned(prefix, tooling_root)
+    owned = is_editor_owned(prefix, tooling_root, store)
     short_editor = editor_revision[:MINIMUM_REVISION_PREFIX]
     if identity is None:
         # A broken selection inside this checkout's outputs (typically a
@@ -225,8 +228,11 @@ def selected_override_prefix(project_path: Path, profile: Optional[str] = None) 
 
 
 def diagnose_engine_pin(project_path: Path, *, tooling_root: Path, profile: Optional[str] = None,
-                        editor_revision: Optional[str] = None) -> Optional[EnginePin]:
+                        editor_revision: Optional[str] = None,
+                        store: Optional[SdkStore] = None) -> Optional[EnginePin]:
     """Compare the project's selected engine with this editor's engine; never raises or writes.
+
+    ``store`` is the SDK store of the calling operation (default: the shared store).
 
     Returns None when the project selects no local install (for example a locked
     release from the shared store) or cannot be read; setup checks report those.
@@ -234,6 +240,7 @@ def diagnose_engine_pin(project_path: Path, *, tooling_root: Path, profile: Opti
     from .operations import resolve_project
     from .sdkstore import SdkStore
 
+    store = store or SdkStore()
     revision = checkout_revision(Path(tooling_root)) if editor_revision is None else editor_revision
     try:
         prefix = selected_override_prefix(project_path, profile)
@@ -243,15 +250,16 @@ def diagnose_engine_pin(project_path: Path, *, tooling_root: Path, profile: Opti
         return None
     problem = describe_prefix_problem(prefix)
     if problem:
-        return classify_pin(prefix, None, tooling_root=tooling_root, editor_revision=revision, problem=problem)
+        return classify_pin(prefix, None, tooling_root=tooling_root, editor_revision=revision, problem=problem,
+                            store=store)
     try:
-        resolved = resolve_project(Path(project_path), store=SdkStore(), profile=profile,
+        resolved = resolve_project(Path(project_path), store=store, profile=profile,
                                    enforce_host_toolchain=False)
     except ToolingError as exc:
         return classify_pin(prefix, None, tooling_root=tooling_root, editor_revision=revision,
-                            problem=f"The selected engine install does not match this project: {exc.message}")
+                            problem=f"The selected engine install does not match this project: {exc.message}", store=store)
     return classify_pin(resolved.resolution.prefix, resolved.resolution.identity, tooling_root=tooling_root,
-                        editor_revision=revision)
+                        editor_revision=revision, store=store)
 
 
 def should_refresh_automatically(pin: Optional[EnginePin]) -> bool:

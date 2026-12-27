@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
 from . import descriptor as desc
 from .buildlock import BuildTreeLock
@@ -31,6 +31,9 @@ from .identity import SdkIdentity, load_prefix_manifest
 from .lockfile import Lock, LocalSettings, unresolved_lock
 from .templates import (ProjectInputs, Template, TemplateFile, get_template, publish_project, render_files,
                         stage_project)
+
+if TYPE_CHECKING:
+    from .sdkstore import SdkStore
 
 DESCRIPTOR_NAME = "ludus.project.json"
 LOCK_NAME = "ludus.lock.json"
@@ -42,6 +45,8 @@ class CreateResult:
     destination: Path
     descriptor: desc.Descriptor
     lock: Lock
+    # Set when the SDK store could not record that the project uses its engine; names the repair.
+    engine_warning: str = ""
 
 
 def _canonical_descriptor_json(d: desc.Descriptor) -> str:
@@ -81,8 +86,14 @@ def create_project(
     ci: Optional[str] = None,
     tools_ref: Optional[str] = None,
     platforms: Optional[Sequence[str]] = None,
+    store: Optional[SdkStore] = None,
 ) -> CreateResult:
     """Create a new version-2 project at an absent destination, atomically.
+
+    ``store`` is the SDK store of the calling operation (default: the shared
+    store). When ``local_sdk_prefix`` is one of its entries, the entry is
+    recorded as the published project's engine; ``verify_staged`` must use the
+    same store.
 
     ``platforms`` names the native target platforms recorded in
     ``ludus.platforms.json``; without it the project targets this host's
@@ -174,29 +185,37 @@ def create_project(
         )
         extra.append(TemplateFile(LOCAL_SETTINGS_RELPATH, settings.serialize().decode("utf-8")))
 
+    from .sdkstore import SdkStore
+    from .templates import discard_staging
+
+    store = store or SdkStore()
     staged = stage_project(rendered, destination, extra_files=extra, cancel_check=cancel_check)
-    if cancel_check is not None or verify_staged is not None:
-        try:
-            if verify_staged is not None:
-                verify_staged(staged.staging)
-                # Build trees and presets contain staging paths. Regenerate at
-                # the published location on first configure, never reuse them.
-                import shutil
-                shutil.rmtree(staged.staging / "out", ignore_errors=True)
-            if cancel_check is not None:
-                cancel_check()
-        except BaseException:
-            from .templates import discard_staging
-
-            discard_staging(staged)
-            raise
-    published = publish_project(staged)
-    if local_sdk_prefix is not None:
-        from .sdkstore import SdkStore
-
-        # A store entry a project selects is never removed while the project selects it.
-        SdkStore().record_reference(Path(local_sdk_prefix), published)
-    return CreateResult(destination=published, descriptor=descriptor, lock=lock)
+    engine_warning = ""
+    try:
+        if verify_staged is not None:
+            verify_staged(staged.staging)
+            # Build trees and presets contain staging paths. Regenerate at
+            # the published location on first configure, never reuse them.
+            import shutil
+            shutil.rmtree(staged.staging / "out", ignore_errors=True)
+        if cancel_check is not None:
+            cancel_check()
+        if local_sdk_prefix is None:
+            published = publish_project(staged)
+        else:
+            # The staged project already selects the engine: record its final path and
+            # publish it together, so the engine cannot be removed in between.
+            with store.select_engine(Path(local_sdk_prefix), destination):
+                published = publish_project(staged)
+            engine_warning = store.unrecorded_warning(Path(local_sdk_prefix), published)
+    except BaseException:
+        discard_staging(staged)
+        raise
+    finally:
+        # Verification recorded the staging path, which protected the engine until now.
+        if local_sdk_prefix is not None:
+            store.forget_reference(Path(local_sdk_prefix), staged.staging)
+    return CreateResult(destination=published, descriptor=descriptor, lock=lock, engine_warning=engine_warning)
 
 
 def _new_descriptor(name: str, target: str, preset: str, engine_version: str, components: list[str],
