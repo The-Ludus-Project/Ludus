@@ -157,6 +157,8 @@ struct Limb final
     Vector3 Lower{};
     float32 First = 0;
     float32 Second = 0;
+    float32 MinimumReach = 0;
+    float32 MaximumReach = 0;
     Quaternion Parent{};
     Quaternion Start{};
     Quaternion Middle{};
@@ -199,9 +201,10 @@ void UpdateContact(const SolverSettings& settings,
     outNormal = Rotate(Conjugate(frame.Rotation), inoutHistory.NormalWorld);
     inoutGoal.Rotation = LimitSwing(Rotate(limb.End, settings.UpLocal), outNormal, settings.SwingLimit) * limb.End;
     const Vector3 tip = inoutGoal.Point - Rotate(inoutGoal.Rotation, settings.OffsetLocal);
-    const float32 reach = limb.First + limb.Second + settings.ReachSlack;
+    const float32 distance = Length(tip - limb.Root);
     if (isSame == false || query.Window <= EXIT_WINDOW ||
-        query.RelativeSpeed > settings.CaptureSpeed * RELEASE_SPEED_FACTOR || Length(tip - limb.Root) > reach)
+        query.RelativeSpeed > settings.CaptureSpeed * RELEASE_SPEED_FACTOR ||
+        distance < limb.MinimumReach - settings.ReachSlack || distance > limb.MaximumReach + settings.ReachSlack)
     {
         inoutHistory.Phase = ContactPhase::Releasing;
     }
@@ -259,8 +262,8 @@ Vector3 SelectBend(const SolverSettings& settings,
 float32
 SelectDistance(const Limb& limb, float32 requested, const SolverSettings& settings, ModifierReport& outReport) noexcept
 {
-    const float32 maximum = limb.First + limb.Second;
-    const float32 minimum = math::Abs(limb.First - limb.Second);
+    const float32 maximum = limb.MaximumReach;
+    const float32 minimum = limb.MinimumReach;
     if (requested > maximum || requested < minimum)
     {
         outReport.Result = SolveResult::Unreachable;
@@ -436,7 +439,9 @@ AnimationStatus SolveConstraint(const Skeleton& skeleton,
     limb.Lower = Rotate(limb.Middle, inoutPose.GetJoints()[tip].Translation);
     limb.First = Length(limb.Upper);
     limb.Second = Length(limb.Lower);
-    if (math::IsFinite(limb.First + limb.Second) == false)
+    limb.MinimumReach = math::Abs(limb.First - limb.Second);
+    limb.MaximumReach = limb.First + limb.Second;
+    if (math::IsFinite(limb.MaximumReach) == false)
     {
         return AnimationStatus::OutOfRange;
     }

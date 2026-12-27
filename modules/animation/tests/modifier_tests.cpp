@@ -300,6 +300,28 @@ TEST_CASE("A planted offset sole follows a moving platform until the ankle limit
     REQUIRE(rig.Component.GetJoints()[3].Translation == Vector3{-0.25F, -2, 0});
 }
 
+TEST_CASE("Moving support releases inside the folded reach of an unequal leg", "[animation][modifiers]")
+{
+    Rig rig;
+    constexpr float32 SLACK = 0.125F;
+    REQUIRE(rig.Authored.TrySetJoint(3, { .Translation = -Y * 0.5F }) == AnimationStatus::Success);
+    rig.Prepare({ .Id = 1, .Kind = ModifierKind::Contact, .Joints = LEFT, .Settings = { .ReachSlack = SLACK } });
+    ModifierInput input{};
+    ContactQuery& query = input.Query;
+    const Vector3 hip = rig.Authored.GetJoints()[1].Translation;
+    query = { .HasHit = true, .Tick = 1, .PointWorld = hip - Y, .Window = 1 };
+    REQUIRE(rig.Run(input).Phase == ContactPhase::Planted);
+    ++query.Tick;
+    query.PlatformToWorld.Translation = Y * (0.5F + SLACK);
+    const ModifierReport boundary = rig.Run(input);
+    REQUIRE(boundary.Phase == ContactPhase::Planted);
+    REQUIRE(boundary.Result == SolveResult::Unreachable);
+    REQUIRE(math::Abs(boundary.PositionError - SLACK) < ERROR_LIMIT);
+    ++query.Tick;
+    query.PlatformToWorld.Translation = Y * (0.5F + 2 * SLACK);
+    REQUIRE(rig.Run(input).Phase == ContactPhase::Free);
+}
+
 TEST_CASE("Contact releases an unreachable ankle, replants and resets across a teleport", "[animation][modifiers]")
 {
     Rig rig;

@@ -1524,8 +1524,11 @@ then falls back to the reference. There is no general anatomical rig fitter.
 For a foot or hand, supply an owned, current-tick `ContactQuery`. A window
 of at least 0.6 and relative speed at or below `CaptureSpeed` capture the
 point and normal in platform space. A window of 0.4 or less, speed above
-twice that threshold, excessive reach, stale or missing ground, or a changed
-platform identity releases the anchor over `RampSeconds`. A lost platform
+twice that threshold, stale or missing ground, or a changed platform identity
+releases the anchor over `RampSeconds`. Release also starts when the required
+ankle or wrist lies outside the chain's reach by more than `ReachSlack`.
+The minimum reach is the absolute difference between the bone lengths and
+the maximum is their sum. A lost platform
 uses its last known world anchor during release. Supply the sole offset
 and local normal. `SwingLimit` bounds tilt from authored component orientation.
 The solver compensates the ankle position for the rotated sole offset.
