@@ -167,10 +167,20 @@ function. FreeType sorts font tables, glyph names and kerning pairs,
 so a font would need millions of such records to reach the threshold.
 Rebuild such a payload with the current pin.
 
+### Upgrade an existing checkout
+
+Rerun `./init.sh --cli web-emscripten-development --preset-only`, or
+`python3 scripts/build-web-editor --bootstrap` for the Editor. An SDK manager
+installs only the releases it was published with, so both commands first replace a
+manager that does not list the pinned release, using the pinned and verified
+archive. The web presets then configure from a fresh cache, because CMake keeps the
+previous compiler's results. A manual setup needs the archive extracted again as in
+the [probe guide](../development/tools/webgpu-probe.md#prepare-the-tools).
+
 ### Rollback
 
-Restore these six values in `config/web_toolchain.json`, then prepare the SDK
-again:
+Restore these six values in `config/web_toolchain.json`, then
+[prepare the SDK again](#upgrade-an-existing-checkout):
 
 | Key | Previous value |
 | --- | --- |

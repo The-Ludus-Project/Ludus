@@ -17,6 +17,7 @@ import urllib.request
 
 import host_luslc
 import managed_venv
+import web_sdk
 from web_package import EDITOR_MAXIMUM_MEMORY_PAGES, SDK_NOTICES, PORT_NOTICES, validate_wasm
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -180,16 +181,10 @@ def describe_qt_source_changes(source: Path) -> str:
 
 def prepare_sdk(lock, tools: Path):
     sdk = ROOT / "out/host-tools/emsdk"
-    if not (sdk / "emsdk").is_file():
-        if sdk.exists():
-            raise ValueError("Incomplete SDK directory: " + str(sdk))
-        archive = tools / "emsdk.tar.gz"
-        download(lock["emsdk_archive"], archive, lock["emsdk_archive_sha256"])
-        extracted = tools / "emsdk-source"
-        extract(archive, extracted)
-        shutil.move(str(extracted / ("emsdk-" + lock["emscripten"])), sdk)
-    run([sdk / "emsdk", "install", lock["emscripten"]])
-    run([sdk / "emsdk", "activate", lock["emscripten"]])
+    try:
+        web_sdk.install(sdk, lock, tools / "emsdk.tar.gz", run=run)
+    except RuntimeError as error:
+        raise ValueError(str(error)) from error
 
 
 def sdk_environment(sdk: Path, lock: dict) -> dict:
