@@ -216,7 +216,7 @@ public:
     }
 
 private:
-    // Replay a published cut in the acceptance fixture without exposing device handles to callers.
+    /// Allow the SDK acceptance fixture to replay a published cut without exposing device handles to callers.
     friend struct testing::TerrainCutReplay;
 
     /// One distinct palette: its material table entries and binding resources.
