@@ -799,6 +799,8 @@ def run_scenario(scenario: Scenario, build_dir: Path, output_dir: Path,
     result: dict[str, object] = {
         "id": scenario.id, "owner": scenario.owner, "description": scenario.description,
         "command": [scenario.executable, *scenario.arguments], "warmup": scenario.warmup,
+        "fixture": {"target": scenario.target, "cmake_options": dict(scenario.cmake_options),
+                    "parser": scenario.parser, "requires": list(scenario.requires), "trace": scenario.trace},
         "repetitions": count, "status": "failed", "metrics": {}, "trace": None, "logs": [],
     }
     if scenario.environment:
