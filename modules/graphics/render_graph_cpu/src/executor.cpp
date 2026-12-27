@@ -195,6 +195,11 @@ constexpr uint32 NO_SCRATCH = static_cast<uint32>(-1);
     return status;
 }
 
+#if defined(LUDUS_COMPILER_MSVC)
+#    pragma warning(push)
+// C4324 describes the deliberate padding that aligns the global parameter block for the kernel.
+#    pragma warning(disable : 4324)
+#endif
 /// Host objects of one executing pass: the kernel's globals block, texture views and storage-texture working texels.
 class BoundPass final
 {
@@ -344,6 +349,9 @@ private:
     StaticArray<internal::StorageTextureView, MAX_CPU_BINDINGS> mStorageTextures{};
     StaticArray<uint32, MAX_CPU_BINDINGS> mScratch{};
 };
+#if defined(LUDUS_COMPILER_MSVC)
+#    pragma warning(pop)
+#endif
 
 /// End every use of a pass. The dispatch has been joined, so its storage may be reused.
 void EndPassUses(CpuResourceStore& inoutStore, const CpuPass& pass) noexcept

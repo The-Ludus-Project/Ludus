@@ -196,6 +196,59 @@ TEST_CASE("A compiled kernel handles partial groups and ordered passes", "[rende
     }
 }
 
+TEST_CASE("Compiled groups keep scratch and live lanes across repeated barriers", "[render-graph-cpu][compiled][race]")
+{
+    constexpr uint32 GROUP_COUNT = 126;
+    constexpr uint32 LANES = 8;
+    constexpr uint32 ACTIVE = 1003;
+    constexpr uint32 COUNT = GROUP_COUNT * LANES;
+    const LoadedKernel reduce({"reduce_groups"});
+    for (const uint32 workerCount : WORKER_COUNTS)
+    {
+        CAPTURE(workerCount);
+        Harness harness(workerCount);
+        const CpuResource totals = MakeBuffer(harness.Store, GROUP_COUNT * sizeof(uint32));
+        const CpuResource values = MakeBuffer(harness.Store, COUNT * sizeof(uint32));
+        CpuPassBinding bindings[MAX_CPU_BINDINGS];
+        reduce.Bind(bindings, "totals", { .Resource = totals, .WriteVersion = 1 });
+        reduce.Bind(bindings, "values", { .Resource = values, .WriteVersion = 1 });
+        const CpuPass pass = reduce.MakePass(bindings, {GROUP_COUNT});
+        const CpuResourceVersion exports[] = {{totals, 1}, {values, 1}};
+        REQUIRE(harness.Run({&pass, 1}, exports) == CpuGraphStatus::Success);
+        const Array<uint32> sums = ReadVersion<uint32>(harness.Store, exports[0], GROUP_COUNT);
+        const Array<uint32> exchanged = ReadVersion<uint32>(harness.Store, exports[1], COUNT);
+        for (uint32 group = 0; group < GROUP_COUNT; ++group)
+        {
+            const uint32 begin = group * LANES;
+            const uint32 end = begin + LANES < ACTIVE ? begin + LANES : ACTIVE;
+            const uint32 count = end - begin;
+            CHECK(sums[group] == count * (begin + 1 + end) / 2 + end + count);
+        }
+        for (uint32 index = 0; index < COUNT; ++index)
+        {
+            const uint32 neighbor = index ^ 1U;
+            CHECK(exchanged[index] == (neighbor < ACTIVE ? neighbor + 1 : 0) + (index < ACTIVE ? 2 * (index + 1) : 0));
+        }
+    }
+}
+
+TEST_CASE("A lane leaving a compiled group early fails without publication", "[render-graph-cpu][compiled]")
+{
+    const LoadedKernel divergent({"divergent_group"});
+    for (const uint32 workerCount : WORKER_COUNTS)
+    {
+        Harness harness(workerCount);
+        const CpuResource result = MakeBuffer(harness.Store, 4 * sizeof(uint32));
+        CpuPassBinding bindings[MAX_CPU_BINDINGS];
+        divergent.Bind(bindings, "resultWords", { .Resource = result, .WriteVersion = 1 });
+        const CpuPass pass = divergent.MakePass(bindings, {1});
+        const CpuResourceVersion exports[] = {{result, 1}};
+        CHECK(harness.Run({&pass, 1}, exports) == CpuGraphStatus::AccessViolation);
+        CHECK(harness.Report.AccessFailureCount == 1);
+        CHECK(harness.Store.GetLatestVersion(result) == 0);
+    }
+}
+
 TEST_CASE("Compiled atomics on every storage form lose no update", "[render-graph-cpu][compiled][race]")
 {
     constexpr uint32 GROUP_COUNT = 3000;

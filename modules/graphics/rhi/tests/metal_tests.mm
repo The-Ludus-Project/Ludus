@@ -1129,14 +1129,17 @@ bool IsParavirtualLibraryTrace(NSString* bundle, const rhi::AdapterInfo& adapter
 }
 } // namespace
 
-TEST_CASE("Metal compiles compute libraries for size with safe math", "[rhi][macos]")
+TEST_CASE("Metal compiles compute libraries with safe math at the requested level", "[rhi][macos]")
 {
     // Both compute library paths (raster compute stages and the native ray library) configure their options here.
     // Size keeps the reference optical kernel's compile under the compiler service's 500 MB soft memory limit.
     MTLCompileOptions* options = [MTLCompileOptions new];
     REQUIRE(options.optimizationLevel == MTLLibraryOptimizationLevelDefault);
-    ludus::graphics::rhi::internal::ConfigureMetalComputeLibrary(options);
+    // Render-graph ray kernels keep state across noinline calls, which the size level corrupted on an Apple M5.
+    ludus::graphics::rhi::internal::ConfigureMetalComputeLibrary(options, MTLLibraryOptimizationLevelSize);
     CHECK(options.optimizationLevel == MTLLibraryOptimizationLevelSize);
+    ludus::graphics::rhi::internal::ConfigureMetalComputeLibrary(options, MTLLibraryOptimizationLevelDefault);
+    CHECK(options.optimizationLevel == MTLLibraryOptimizationLevelDefault);
     if (@available(macOS 15.0, *)) // ludus-style: magic-number Metal mathMode availability version
     {
         CHECK(options.mathMode == MTLMathModeSafe);

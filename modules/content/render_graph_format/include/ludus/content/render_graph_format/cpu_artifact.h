@@ -18,9 +18,9 @@ namespace ludus::content::render_graph_format
 {
 /// Version of the CPU artifact package metadata schema (`plan.json`). Version 2 adds `layout.bin` to each program.
 inline constexpr foundation::uint32 CPU_ARTIFACT_VERSION = 2;
-/// Version of the private host-call adapter ABI between Ludus and compiled kernels. Version 2 adds texture and
-/// sampler globals and requires the checked kernel prelude, which exports CPU_KERNEL_FAILURE_SYMBOL.
-inline constexpr foundation::uint32 CPU_ADAPTER_VERSION = 2;
+/// Version of the private host-call adapter ABI between Ludus and compiled kernels. Version 3 requires group-local
+/// scratch and phased execution for synchronized compute kernels. Rebuild older CPU packages.
+inline constexpr foundation::uint32 CPU_ADAPTER_VERSION = 3;
 /// Version of CpuDispatchRecord and CpuBufferDescriptor.
 inline constexpr foundation::uint32 CPU_DISPATCH_VERSION = 1;
 /// Number of spatial axes in a workgroup launch range (X, Y, Z).

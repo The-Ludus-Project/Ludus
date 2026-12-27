@@ -98,7 +98,8 @@ def ignored_completion(client, run_id: int, base: str) -> str | None:
     return None
 
 
-def decide(client, *, current_run_id: int, completed_run_id: int | None = None) -> tuple[bool, str]:
+def decide(client, *, current_run_id: int, completed_run_id: int | None = None,
+           now: datetime | None = None) -> tuple[bool, str]:
     """Return whether to request a batch now, and the reason to report."""
     base = client.head("main")
     candidate = client.head("develop")
@@ -127,7 +128,7 @@ def decide(client, *, current_run_id: int, completed_run_id: int | None = None) 
             return False, describe_unfixed(run["id"], unfixed)
         return True, f"Batch {run['id']} is red and merged pull requests declare every failed job fixed."
 
-    awaited = batch_ci.run_awaiting_retry(client, current_run_id)
+    awaited = batch_ci.run_awaiting_retry(client, current_run_id, now=now)
     if awaited is not None:
         return False, f"{batch_ci.describe_awaited_run(awaited)} and is about to retry them."
     for run in runs:

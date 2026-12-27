@@ -51,6 +51,8 @@ public:
         mHasFreeHand = true;
         mHasHelper = true;
         mCompletedSteps = 0;
+        mStepFeedback = AssistedStepResult::None;
+        mStanceFeedback = StanceResult::None;
         return true;
     }
 
@@ -68,6 +70,7 @@ public:
         }
         mRoom = room;
         mShouldWaitForStepRelease = mIsStepHeld;
+        mStepFeedback = AssistedStepResult::None;
         return true;
     }
 
@@ -114,6 +117,12 @@ public:
         }
         input.AssistedStep = MakeContext(mHasHelper == true && mHasFreeHand == true);
         mUpdate = mWalk.Advance(input, deltaSeconds);
+        // Keep feedback through idle ticks without changing the controller's one-shot results.
+        if (mUpdate.AssistedStep != AssistedStepResult::None || mUpdate.StanceChange != StanceResult::None)
+        {
+            mStepFeedback = mUpdate.AssistedStep;
+            mStanceFeedback = mStepFeedback == AssistedStepResult::None ? mUpdate.StanceChange : StanceResult::None;
+        }
         if (mUpdate.AssistedStep == AssistedStepResult::Completed)
         {
             ++mCompletedSteps;
@@ -155,11 +164,19 @@ public:
     }
     LUDUS_INLINE void SetHelperAvailable(bool hasHelper) noexcept
     {
-        mHasHelper = hasHelper;
+        if (mHasHelper != hasHelper)
+        {
+            mHasHelper = hasHelper;
+            mStepFeedback = AssistedStepResult::None;
+        }
     }
     LUDUS_INLINE void SetFreeHand(bool hasFreeHand) noexcept
     {
-        mHasFreeHand = hasFreeHand;
+        if (mHasFreeHand != hasFreeHand)
+        {
+            mHasFreeHand = hasFreeHand;
+            mStepFeedback = AssistedStepResult::None;
+        }
     }
     [[nodiscard]] LUDUS_INLINE bool HasHelper() const noexcept
     {
@@ -168,6 +185,14 @@ public:
     [[nodiscard]] LUDUS_INLINE bool HasFreeHand() const noexcept
     {
         return mHasFreeHand;
+    }
+    [[nodiscard]] LUDUS_INLINE AssistedStepResult GetStepFeedback() const noexcept
+    {
+        return mStepFeedback;
+    }
+    [[nodiscard]] LUDUS_INLINE StanceResult GetStanceFeedback() const noexcept
+    {
+        return mStanceFeedback;
     }
     [[nodiscard]] LUDUS_INLINE const WalkingUpdate& GetUpdate() const noexcept
     {
@@ -187,6 +212,8 @@ private:
     Room mRoom;
     WalkingDimensions mDimensions;
     WalkingUpdate mUpdate;
+    AssistedStepResult mStepFeedback = AssistedStepResult::None;
+    StanceResult mStanceFeedback = StanceResult::None;
     camera::CameraControlView mAim;
     usize mCompletedSteps = 0;
     bool mIsPreviewOpen = false;
