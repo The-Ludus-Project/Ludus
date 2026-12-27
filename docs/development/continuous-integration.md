@@ -142,6 +142,49 @@ history into `develop` through an integration PR using a merge commit. Squashing
 or rebasing that PR discards the ancestry link; promotion rejects a candidate
 that diverges from `main`, even when the files contain the same repair.
 
+### Check changed Editor sources for WebAssembly
+
+Use the [advisory check](https://github.com/The-Ludus-Project/Ludus/issues/4269)
+when editing `apps/editor`. A native build can accept a conversion that fails
+with 32-bit Qt. Start with a clean Linux x64 checkout, Python 3.12, Git,
+Clang 23 and LLD 23. Fetch `origin/develop` and run the first command on your
+branch. Repeat without `--bootstrap` once the kit is installed.
+
+```sh
+python3 scripts/build-web-editor --bootstrap --check-changed "$(git merge-base origin/develop HEAD)"
+python3 scripts/build-web-editor --check-changed "$(git merge-base origin/develop HEAD)"
+```
+
+The base is an explicit commit. The check includes working tree edits and
+untracked, non-ignored Editor files. On a merge commit use `HEAD^1` to check
+the integrated change against its first parent. For each changed C or C++
+source, the command prints the matching objects from the [browser Editor
+configuration](browser-editor.md#reproduce-the-pages-payload). Ninja builds
+those targets with the pinned Qt and Emscripten kit, generated headers,
+release flags and warnings as errors. Each check reconfigures
+`out/build/web-editor-check` and rebuilds the selected objects. Ninja can reuse
+up-to-date prerequisites. Qt metadata generation skips linked libraries while
+retaining its explicit file dependencies. The viewport needs host shader
+compilers, so bootstrap installs them. The check skips the separate sample
+players and their Luau provider.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | All changed Editor paths had browser compile commands and produced objects. |
+| 1 | Setup, generation or compilation failed. Check the first failing command and diagnostic. |
+| 2 | Incomplete. The report lists uncovered paths, including headers, deleted files and native-only sources. Mixed changes still build every matched object. |
+| 3 | No Editor paths changed. No compilation ran. |
+
+A header edit does not select its consumers. Use the full build for those,
+changes outside the Editor, linking and packaging. Native checks and the full
+browser batch still run under their existing rules.
+
+Record the reported setup and object times separately for cold and warm Qt
+runs. The [pilot budget](../architecture/engineering-quality.md#reliability-backlog-and-decision-criteria)
+allows five extra runner minutes per applicable PR. Building Qt alone exceeded
+that in the [cold terrain run](https://github.com/The-Ludus-Project/Ludus/actions/runs/51815239532/job/160189567809).
+Keep this command local pending review of cache availability and runner cost.
+
 ### Batch workflow definitions
 
 Because a batch runs `main`'s workflow files against the candidate's sources, any
