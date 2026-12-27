@@ -121,6 +121,7 @@ int main()
 {
     logging::LogSystem::Initialize({ .EnableFile = false, .EnableDebugger = false, .Directory = {} });
     const bool isMatch = CheckFreeFall();
+    const bool isConsoleHealthy = logging::LogSystem::Health().ConsoleHealthy;
     logging::LogSystem::Shutdown();
-    return isMatch == true ? 0 : 1;
+    return isMatch == true && isConsoleHealthy == true ? 0 : 1;
 }

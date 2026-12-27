@@ -18,6 +18,9 @@
 
 #include <emscripten.h>
 
+// Small headless SDK consumers may have no other reference that pulls in the string decoder.
+EM_JS_DEPS(LudusWriteConsole, "$UTF8ToString");
+
 // Foreign console callbacks can throw or reenter wasm. Catch only at the JS
 // boundary; C++ remains exception-free. Each borrowed string has an explicit
 // byte limit, and no borrowed pointer escapes this synchronous call.
