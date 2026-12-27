@@ -487,7 +487,8 @@ QList<WorldMapFeature> CollectWorldMapFeatures(const WorldDocument& world,
             const math::Vector3 positionWorld = math::TransformPoint(
                 parentToWorld,
                 WorldDocument::MakeSceneMeshToParent(world.GetObjectPlacement(entity)).Translation);
-            feature.PositionPlan = QPointF(positionWorld.X, positionWorld.Z);
+            feature.PositionPlan =
+                QPointF(static_cast<float64>(positionWorld.X), static_cast<float64>(positionWorld.Z));
             hasPosition = true;
         }
         else if (placement.isEmpty() == false)
