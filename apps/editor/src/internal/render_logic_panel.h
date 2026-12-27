@@ -53,7 +53,7 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
 
 private:
-    [[nodiscard]] bool canDrop(const QMimeData& data, QPoint position) const;
+    [[nodiscard]] bool canDrop(const QMimeData& dragged, QPoint position) const;
 
     bool mIsEvents;
 };
