@@ -37,7 +37,7 @@ from .errors import ToolingError
 
 # Mirrors modules/content/render_graph_format/include/ludus/content/render_graph_format/cpu_artifact.h.
 CPU_ARTIFACT_VERSION = 2
-CPU_ADAPTER_VERSION = 2
+CPU_ADAPTER_VERSION = 3
 CPU_DISPATCH_VERSION = 1
 CPU_GROUP_RANGE_DIMENSIONS = 3
 MAX_CPU_BINDINGS = 32
@@ -278,8 +278,8 @@ def host_profile(*, os_name=None, architecture=None, abi=None, isa=None, pointer
         'hardware_ray_queries': False,
         'hardware_ray_pipeline': False,
         'storage_atomics': True,
-        'group_barriers': False,
-        'group_atomics': False,
+        'group_barriers': True,
+        'group_atomics': True,
         'derivatives': False,
         'metalfx_spatial': False,
     }
@@ -492,9 +492,8 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
                             'symbol': match[0],
                         })
 
-    # Slang's C++ target gives every lane its own copy of a groupshared variable. That matches the shader only while
-    # no lane observes another lane's value, which needs a barrier or an atomic update. A lexical scan cannot tell
-    # which operand an atomic call updates, so any atomic beside reachable groupshared storage is a group atomic.
+    # A lexical scan cannot tell which operand an atomic updates. Conservatively require
+    # group atomics whenever an atomic call accompanies reachable groupshared storage.
     for name, (is_group_shared, is_atomic, source, line) in sorted(reachable_storage.items()):
         finding = {'source': source, 'line': line, 'symbol': name}
         if is_group_shared and (is_atomic or findings['storage_atomics']):
@@ -775,6 +774,8 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                 }
             record = program_records[pid]
             reqs = record['requirements']
+            # Raster wrappers evaluate a single value with no authored workgroup.
+            group_host = host if record['stage'] == 'compute' else {'supported_features': {}}
             for key in PROGRAM_REQUIREMENTS:
                 if reqs[key]:
                     pass_requirements[key] = True
@@ -786,15 +787,14 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                 repair='select a CPU or GPU with native binary64 support, or author float32 arithmetic explicitly')
             _check_feature_requirement(
                 violations, configuration=configuration, node=node_id, program_id=pid, source=record['source'],
-                requirements={**reqs, 'evidence': record['evidence']}, host=host, feature='group_barriers',
+                requirements={**reqs, 'evidence': record['evidence']}, host=group_host, feature='group_barriers',
                 label='group_barriers',
-                repair='remove groupshared barriers or select a GPU target until phased CPU lowering is supported')
+                repair='use a compute stage on a host supporting group barriers')
             _check_feature_requirement(
                 violations, configuration=configuration, node=node_id, program_id=pid, source=record['source'],
-                requirements={**reqs, 'evidence': record['evidence']}, host=host, feature='group_atomics',
+                requirements={**reqs, 'evidence': record['evidence']}, host=group_host, feature='group_atomics',
                 label='group_atomics',
-                repair='move the atomic counter from groupshared memory to a storage buffer, or select a GPU target '
-                       'until CPU kernels share group memory between lanes')
+                repair='use a compute stage on a host supporting group atomics')
             _check_feature_requirement(
                 violations, configuration=configuration, node=node_id, program_id=pid, source=record['source'],
                 requirements={**reqs, 'evidence': record['evidence']}, host=host, feature='storage_atomics',
@@ -880,7 +880,14 @@ def cpu_atomic_source():
                   f'    void LudusCpuInterlocked{store}(uint offset, {operands}) {{ {function}(offset, {call}); }}',
                   f'    void LudusCpuInterlocked{name}(uint offset, {operands}, out uint outOriginal)'
                   f' {{ outOriginal = {function}(offset, {call}); }}']
-    lines += ['}', '#define Atomic LudusCpuAtomic']
+    lines += ['}', '#define Atomic LudusCpuAtomic',
+              'void LudusCpuGroupSync() { __target_switch { case cpp: '
+              '__intrinsic_asm "::ludus_cpu_kernel::Sync()"; } }',
+              'void LudusCpuFence() { __target_switch { case cpp: '
+              '__intrinsic_asm "::ludus_cpu_kernel::Fence()"; } }']
+    for scope in ('Group', 'Device', 'All'):
+        lines += [f'#define {scope}MemoryBarrierWithGroupSync LudusCpuGroupSync',
+                  f'#define {scope}MemoryBarrier LudusCpuFence']
     for name in [item[0] for item in ATOMIC_OPERATIONS] + ['CompareExchange', 'CompareStore']:
         lines.append(f'#define Interlocked{name} LudusCpuInterlocked{name}')
     return '\n'.join(lines) + '\n'
@@ -1073,8 +1080,10 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
                  f"expected compute entry '{entry}'")
     _require_cpu(point.get('threadGroupSize') == list(workgroup_size), 'Reflection', where,
                  f"threadGroupSize {point.get('threadGroupSize')} does not match expected {list(workgroup_size)}")
+    # Slang derives these system values from ComputeThreadVaryingInput, without entry parameter storage.
+    system_values = ('SV_DISPATCHTHREADID', 'SV_GROUPID', 'SV_GROUPTHREADID', 'SV_GROUPINDEX')
     for parameter in point.get('parameters', ()):
-        _require_cpu(parameter.get('semanticName') == 'SV_DISPATCHTHREADID', 'Reflection', where,
+        _require_cpu(parameter.get('semanticName') in system_values, 'Reflection', where,
                      f"unsupported entry parameter semantic '{parameter.get('semanticName')}'")
     parameters = raw_reflection.get('parameters', [])
     _require_cpu(type(parameters) is list, 'Reflection', where, 'reflection parameters must be a list')
@@ -1309,6 +1318,123 @@ def resolve_downstream_compiler(compiler, host, *, cancel=None):
               f'on PATH reports that version; {DOWNSTREAM_REPAIR}')
 
 
+# Slang v2026.1.2 emits each groupshared global as a pointer in KernelContext, initialized with
+# the address of a lane-local variable. Ordinary static shader variables are by value and must stay
+# private. Check both sides of each binding before replacing the local with a reference to group data.
+_CONTEXT = re.compile(r'^struct KernelContext_\d+\n\{\n(.*?)^\};', re.M | re.S)
+_SHARED_BINDING = re.compile(r'^    \(&kernelContext_\d+\)->(\w+) = &(\w+);$', re.M)
+_SYNC = '::ludus_cpu_kernel::Sync();'
+
+
+def _lower_cpu_group(code, entry, size, program_id, host):
+    """Adapt the pinned cpp emitter's lane and group functions, retaining its range ABI."""
+    def require(condition, reason):
+        _require_cpu(condition, 'Admission', program_id, f'CPU workgroup: {reason}; use the pinned Slang '
+                     'compiler and put synchronization directly in the compute entry point')
+
+    contexts = _CONTEXT.findall(code)
+    fields = {}
+    for context in contexts:
+        for line in context.splitlines():
+            if '*' in line and 'GlobalParams_' not in line:
+                field = re.fullmatch(r'    ([\w<>, ]+?) *\* (\w+);', line)
+                require(field is not None, 'unsupported kernel context pointer')
+                fields[field[2]] = field[1]
+    bindings = _SHARED_BINDING.findall(code)
+    phased = _SYNC in code
+    if not fields and not bindings and not phased:
+        return code, False
+
+    require(entry == 'rgEntry', 'synchronization requires a compute program')
+    require(len(contexts) <= 1 and len(bindings) == len(fields) and
+            set(fields) == {field for field, _ in bindings}, 'unrecognized group storage')
+    require(len(size) == 3 and all(type(axis) is int and axis > 0 for axis in size), 'invalid group dimensions')
+    x, y, z = size
+    count = x * y * z
+    require(count <= min(DEFAULT_MAX_WORKGROUP_INVOCATIONS, host['max_workgroup_invocations']),
+            'group exceeds the CPU lane limit')
+    require(not phased or host['supported_features'].get('group_barriers', False), 'host disallows barriers')
+    # The lane must keep its own varying input alive across suspension. The other two pointers
+    # refer to the caller's pass bindings, which remain leased through the entire group range.
+    signature = re.search(rf'^void _{entry}\(void\* (\w+), void\* (\w+), void\* (\w+)\)\n\{{\n', code, re.M)
+    require(signature is not None, 'unknown lane signature')
+    end = code.find('\n}\n', signature.end())
+    exported = f'SLANG_PRELUDE_EXPORT\nvoid {entry}('
+    launch = code.find(exported, end)
+    require(end >= 0 and launch > end and f'{entry}_Group(&groupVaryingInput, entryPointParams, globalParams);'
+            in code[launch:], 'unknown range launcher')
+    body = code[signature.end():end]
+    require(body.count(_SYNC) == code.count(_SYNC), 'barrier in an out-of-line helper')
+    require(_SHARED_BINDING.findall(body) == bindings, 'group storage outside the lane entry')
+    members = []
+    for field, local in bindings:
+        members.append(f'{fields[field]} {local};')
+        body, matches = re.subn(rf'^    {re.escape(fields[field])} +{local};$',
+                                f'    {fields[field]}& {local} = sharedData.{local};', body, flags=re.M)
+        require(matches == 1, f'unknown storage declaration for {field}')
+
+    result = 'void'
+    setup = run = assign = ''
+    if phased:
+        # Use static site IDs as well as the dynamic iteration count. Each resume advances
+        # precisely one phase, including for loops with lane-local state live across iterations.
+        result = '::ludus_cpu_kernel::Lane'
+        body = re.sub(r'\breturn;', 'co_return;', body)
+        sites = iter(range(1, body.count(_SYNC) + 1))
+        body = re.sub(re.escape(_SYNC), lambda _: f'co_yield {next(sites)}u;', body)
+        setup = f'::ludus_cpu_kernel::Group<{count}> group;'
+        assign = 'group.Lanes[index] = '
+        run = 'group.Run();'
+
+    lowered = f"""
+struct LudusCpuShared
+{{
+    {' '.join(members)}
+}};
+static_assert(sizeof(LudusCpuShared) <= 32768, "CPU group scratch exceeds 32 KiB");
+
+static {result} _{entry}(ComputeThreadVaryingInput laneInput, void* {signature[2]}, void* {signature[3]},
+                      LudusCpuShared& sharedData)
+{{
+    void* {signature[1]} = &laneInput;
+{body}
+}}
+
+static void {entry}_Group(ComputeVaryingInput* varyingInput, void* entryPointParams, void* globalParams)
+{{
+    LudusCpuShared sharedData = {{}};
+    {setup}
+    for (uint32_t index = 0; index < {count}; ++index)
+    {{
+        ComputeThreadVaryingInput lane = {{}};
+        lane.groupID = varyingInput->startGroupID;
+        lane.groupThreadID.x = index % {x};
+        lane.groupThreadID.y = (index / {x}) % {y};
+        lane.groupThreadID.z = index / {x * y};
+        {assign}_{entry}(lane, entryPointParams, globalParams, sharedData);
+    }}
+    {run}
+}}
+"""
+    return code[:signature.start()] + lowered + code[launch:], phased
+
+
+def _adapt_cpu_range(code, entry, program_id):
+    """Match CpuKernelFunction exactly, including when UBSan checks indirect calls."""
+    # The host passes CpuGroupRange, not an instance of Slang's ComputeVaryingInput.
+    # Copy the six words into the emitter's own type instead of aliasing the two.
+    signature = (f'void {entry}(ComputeVaryingInput* varyingInput, void* entryPointParams, void* globalParams)\n'
+                 '{\n    ComputeVaryingInput vi = *varyingInput;')
+    _require_cpu(code.count(signature) == 1, 'Compiler', program_id,
+                 'unknown CPU range entry ABI; use the pinned Slang compiler')
+    return code.replace(signature, f'''void {entry}(void* groupRange, void* entryPointParams, void* globalParams)
+{{
+    static_assert(sizeof(ComputeVaryingInput) == 2 * {CPU_GROUP_RANGE_DIMENSIONS} * sizeof(uint32_t),
+                  "CPU group range layout changed");
+    ComputeVaryingInput vi;
+    memcpy(&vi, groupRange, sizeof(vi));''')
+
+
 def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, snapshot, work, compiler,
                        host, cancel, prelude):
     source_dir = work / 'source'
@@ -1321,30 +1447,39 @@ def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, 
     artifact_path = output_dir / artifact_name
     reflection_path = output_dir / 'reflection.json'
     depfile_path = output_dir / 'stage.d'
-    command = [
-        str(compiler),
-        str(wrapper_path),
-        '-stage', 'compute',
-        '-entry', entry,
-        '-target', host['target_format'],
-        '-fp-mode', host['fp_mode'],
-        f'-O{host["optimization"]}',
-        '-o', str(artifact_path),
-        '-reflection-json', str(reflection_path),
-        '-depfile', str(depfile_path),
-        *_prelude_arguments(prelude, host),
-    ]
-    build.checkpoint(cancel)
-    try:
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=STAGE_TIMEOUT_SECONDS, check=False)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        _fail_cpu('Compiler', program['id'], f'CPU shader compilation failed to execute: {error}')
-    if completed.returncode != 0:
-        output_text = (completed.stderr or '') + (completed.stdout or '')
-        diagnostics = build.map_shader_diagnostics(output_text, program, CPU_TARGET, closure, compiled)
-        location = next((item['location'] for item in diagnostics if 'location' in item), {'source': _program_source_label(program)})
-        _fail_cpu('Compiler', program['id'], output_text.strip() or f'slangc exited with {completed.returncode}',
-                  diagnostics=diagnostics, location=location)
+
+    def compile_stage(command):
+        build.checkpoint(cancel)
+        try:
+            completed = subprocess.run(command, capture_output=True, text=True, timeout=STAGE_TIMEOUT_SECONDS, check=False)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            _fail_cpu('Compiler', program['id'], f'CPU shader compilation failed to execute: {error}')
+        if completed.returncode != 0:
+            output_text = (completed.stderr or '') + (completed.stdout or '')
+            diagnostics = build.map_shader_diagnostics(output_text, program, CPU_TARGET, closure, compiled)
+            location = next((item['location'] for item in diagnostics if 'location' in item), {'source': _program_source_label(program)})
+            _fail_cpu('Compiler', program['id'], output_text.strip() or f'slangc exited with {completed.returncode}',
+                      diagnostics=diagnostics, location=location)
+
+    # Inspect emitted storage even when a macro or include hid it from the source feature scan.
+    # Keep slangc in charge of both downstream compiler selection and target-specific library flags.
+    cpp_path = work / 'kernel.cpp'
+    options = ['-stage', 'compute', '-entry', entry, '-fp-mode', host['fp_mode'], f'-O{host["optimization"]}']
+    compile_stage([str(compiler), str(wrapper_path), *options, '-target', 'cpp', '-o', str(cpp_path),
+                   '-reflection-json', str(reflection_path), '-depfile', str(depfile_path)])
+    build.verify_shader_dependencies(depfile_path, closure, source_dir, wrapper_path, program['id'])
+    depfile_path.unlink()
+    code, phased = _lower_cpu_group(cpp_path.read_text(encoding='utf-8'), entry, workgroup_size, program['id'], host)
+    cpp_path.write_text(_adapt_cpu_range(code, entry, program['id']), encoding='utf-8')
+    flags = _prelude_arguments(prelude, host)
+    if phased:
+        if host['os'] == 'windows':
+            flags += ['-Xvisualstudio', '/std:c++20', '-Xvisualstudio', '/DLUDUS_CPU_PHASED']
+        else:
+            flags += ['-Xgenericcpp', '-std=c++20', '-Xgenericcpp', '-DLUDUS_CPU_PHASED',
+                      '-Xgenericcpp', '-fno-exceptions']
+    compile_stage([str(compiler), '-lang', 'cpp', str(cpp_path), *options, '-pass-through', 'genericcpp',
+                   '-target', host['target_format'], '-o', str(artifact_path), *flags])
     build.require(artifact_path.is_file(), 'Compiler', program['id'], 'CPU compiler produced no artifact library')
     artifact_bytes = artifact_path.stat().st_size
     _require_cpu(artifact_bytes <= host['max_artifact_bytes'], 'Capacity', program['id'],
@@ -1354,8 +1489,6 @@ def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, 
     _require_cpu(CPU_KERNEL_FAILURE_SYMBOL.encode('ascii') in artifact_path.read_bytes(), 'Compiler', program['id'],
                  'the host C++ compiler ignored the checked kernel prelude; install the C++ compiler that the pinned '
                  'slangc selects by default (GCC or Clang on macOS and Linux, Visual Studio on Windows)')
-    build.verify_shader_dependencies(depfile_path, closure, source_dir, wrapper_path, program['id'])
-    depfile_path.unlink()
     (output_dir / 'wrapper.slang').write_text(wrapper_source, encoding='utf-8')
     return output_dir, artifact_name, reflection_path
 
