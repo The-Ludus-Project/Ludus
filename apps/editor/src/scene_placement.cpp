@@ -1,6 +1,7 @@
 #include "internal/scene_placement.h"
 
 #include "internal/light_switches.h"
+#include "internal/render_scene.h"
 
 #include <ludus/content/scene_cook/scene_assets.h>
 #include <ludus/content/scene_format/luscn.h>

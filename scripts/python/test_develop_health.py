@@ -1,6 +1,7 @@
 """Exercise the develop health gate: red batches admit only proven fixes."""
 from __future__ import annotations
 
+from itertools import count
 import json
 import os
 from pathlib import Path
@@ -20,8 +21,11 @@ CANDIDATE = "b" * 40
 FAILED = ("native / ASan and UBSan", "native / Development and SDK", "native / Ubuntu Clang")
 
 
-def job(name, conclusion, identifier=1):
-    return {"id": identifier, "name": name, "conclusion": conclusion}
+JOB_IDS = count(1000)
+
+
+def job(name, conclusion, identifier=None):
+    return {"id": identifier or next(JOB_IDS), "name": name, "conclusion": conclusion, "runner_name": ""}
 
 
 def no_op_jobs():
@@ -47,6 +51,9 @@ class FakeGitHub:
         self.responses[f"actions/workflows/{workflow}/runs?{query}"] = {"workflow_runs": runs}
 
     def add_jobs(self, run_id, jobs):
+        for entry in jobs:
+            if entry.get("conclusion") == "cancelled":
+                self.responses[f"check-runs/{entry['id']}/annotations?per_page=50"] = []
         self.responses[f"actions/runs/{run_id}/jobs?filter=latest&per_page=100&page=1"] = {
             "total_count": len(jobs), "jobs": jobs}
 
@@ -98,13 +105,14 @@ class HealthTests(unittest.TestCase):
         gate = job("native / Ubuntu Clang", "failure")
         ended = [*validated_jobs(failed=("windows / MSBuild",)), lost, gate]
         health = develop_health.classify_batch({"id": 5, "conclusion": "cancelled"}, ended)
-        self.assertEqual(health.failed_jobs, ("native / Ubuntu Clang", "windows / MSBuild"))
-        # Lost runners alone prove nothing, and neither does a run that a person cancelled.
+        self.assertEqual(health.failed_jobs, ("windows / MSBuild",))
+        # Cancellation never erases an independent failure.
         only_lost = [*validated_jobs(failed=()), lost, gate]
         self.assertIsNone(develop_health.classify_batch({"id": 5, "conclusion": "cancelled"}, only_lost))
         by_hand = [entry for entry in ended if entry["name"] != "Promote validated candidate"]
         by_hand.append(job("Promote validated candidate", "cancelled"))
-        self.assertIsNone(develop_health.classify_batch({"id": 5, "conclusion": "cancelled"}, by_hand))
+        self.assertEqual(develop_health.classify_batch({"id": 5, "conclusion": "cancelled"}, by_hand).failed_jobs,
+                         ("windows / MSBuild",))
 
     def test_no_op_ticks_are_skipped_and_the_latest_validated_batch_decides(self):
         client = FakeGitHub()
@@ -113,7 +121,7 @@ class HealthTests(unittest.TestCase):
         health = develop_health.read_health(client)
         self.assertEqual(health.run_id, 20)
         self.assertTrue(health.is_red)
-        self.assertEqual(health.failed_jobs, tuple(sorted(FAILED)))
+        self.assertEqual(health.failed_jobs, tuple(sorted(set(FAILED) - batch_ci.AGGREGATE_JOBS)))
 
     def test_a_batch_that_only_lost_jobs_or_was_cancelled_by_hand_proves_nothing(self):
         gate = job("native / Ubuntu Clang", "failure")
@@ -124,7 +132,7 @@ class HealthTests(unittest.TestCase):
         lost = [job("native / macOS native backends and diagnostics", "cancelled", 22), gate,
                 job("Promote validated candidate", "skipped")]
         failure = job("native / Editor, shader worker and unit tests", "failure")
-        annotation = {"message": f"The job {batch_ci.ACQUISITION_FAILURE} of type hosted even after multiple attempts"}
+        annotation = {"annotation_level": "failure", "message": batch_ci.ACQUISITION_MESSAGE}
         for conclusion, jobs in (("cancelled", by_hand), ("failure", lost), ("failure", lost[:1])):
             for extra, expected in (([], 5), ([failure], 7)):
                 with self.subTest(conclusion=conclusion, jobs=len(jobs), latest=expected):
@@ -139,7 +147,7 @@ class HealthTests(unittest.TestCase):
         # Cancelling a run cancels its promotion job; only a run that ended by itself skips it.
         cancelled = {"id": 3, "conclusion": "cancelled"}
         jobs = [dict(entry, conclusion="cancelled") if entry["name"] == batch_ci.PROMOTION_JOB else entry
-                for entry in validated_jobs()]
+                for entry in validated_jobs(failed=())]
         self.assertIsNone(develop_health.classify_batch(cancelled, jobs))
         capture_failed = [job("Capture develop candidate", "failure"), job("native / Classify changes", "skipped")]
         self.assertIsNone(develop_health.classify_batch({"id": 4, "conclusion": "failure"}, capture_failed))
@@ -156,11 +164,11 @@ class HealthTests(unittest.TestCase):
         self.assertTrue(health.is_red)
         self.assertEqual(health.failed_jobs,
                          ("native / Clang static analysis (0)", "windows / MSVC host and D3D12 / MSBuild"))
-        # The stop job also proves nothing when it never ran or nothing had failed.
+        # Stopping never creates or erases an independent failure.
         for stop in ("skipped", None):
             stopped = [dict(entry, conclusion=stop) if entry["name"] == batch_ci.STOP_JOB else entry
                        for entry in jobs]
-            self.assertIsNone(develop_health.classify_batch(run, stopped))
+            self.assertEqual(develop_health.classify_batch(run, stopped), health)
         only_cancelled = [entry for entry in jobs if entry["conclusion"] not in {"failure", "timed_out"}]
         self.assertIsNone(develop_health.classify_batch(run, only_cancelled))
         # A stopped batch is the latest validated one, ahead of an older green run.
@@ -174,11 +182,11 @@ class HealthTests(unittest.TestCase):
         health = develop_health.classify_batch({"id": 5, "conclusion": "failure"}, jobs)
         self.assertFalse(health.is_red)
 
-    def test_timed_out_and_cancelled_suites_count_as_failed(self):
+    def test_timed_out_suites_reject_without_treating_cancellations_as_failures(self):
         jobs = [job("native / ASan and UBSan", "timed_out"), job("browser / compile-and-package", "cancelled"),
                 job("sdk / Host tooling (ludus_tools) unit tests", "success")]
         health = develop_health.classify_batch({"id": 6, "conclusion": "failure"}, jobs)
-        self.assertEqual(health.failed_jobs, ("browser / compile-and-package", "native / ASan and UBSan"))
+        self.assertEqual(health.failed_jobs, ("native / ASan and UBSan",))
 
     def test_cancelled_suite_counts_only_when_github_reports_an_execution_timeout(self):
         client = FakeGitHub()
@@ -254,7 +262,7 @@ class HealthTests(unittest.TestCase):
 
 
 class GateTests(unittest.TestCase):
-    RED = develop_health.Health(20, "https://example.test/runs/20", tuple(sorted(FAILED)))
+    RED = develop_health.Health(20, "https://example.test/runs/20", tuple(sorted(set(FAILED) - batch_ci.AGGREGATE_JOBS)))
 
     def setUp(self):
         self.client = FakeGitHub()
@@ -303,7 +311,7 @@ class GateTests(unittest.TestCase):
         is_open, lines = self.evaluate(body="Adds a feature.")
         self.assertFalse(is_open)
         report = "\n".join(lines)
-        for name in FAILED:
+        for name in self.RED.failed_jobs:
             self.assertIn(name, report)
         self.assertIn("Batch-Fix:", report)
 
@@ -488,14 +496,60 @@ class ReevaluateTests(unittest.TestCase):
         self.refresh(attempt=2)
         self.assertEqual(self.client.posts, [])
 
-    def test_manual_cancellation_withdraws_a_running_rejection(self):
+    def test_cancelled_capacity_loss_keeps_previous_health_without_refreshing(self):
+        self.run.update(conclusion="cancelled", updated_at=self.CHANGE)
+        lost = job("native / macOS", "cancelled", 701)
+        self.client.add_batches((40, "cancelled", [lost, job("native / Ubuntu Clang", "failure"),
+                                                    job(batch_ci.PROMOTION_JOB, "skipped")]),
+                                (30, "success", validated_jobs((), True)))
+        self.client.responses["check-runs/701/annotations?per_page=50"] = [
+            {"annotation_level": "failure", "message": batch_ci.ACQUISITION_MESSAGE}]
+        self.assertEqual(develop_health.read_health(self.client).run_id, 30)
+        self.assertEqual(self.refresh()[0], 0)
+        self.assertEqual(self.client.posts, [])
+
+    def test_annotated_timeout_sets_refresh_time_even_with_later_aggregate_failure(self):
+        timeout = job(FAILED[0], "cancelled", 701) | {
+            "runner_name": "hosted", "completed_at": self.CHANGE,
+            "steps": [{"started_at": self.EARLY, "conclusion": "cancelled"}]}
+        gate = job("native / Ubuntu Clang", "failure") | {"completed_at": self.END}
+        self.client.add_batches((40, "cancelled", [timeout, gate]))
+        self.client.responses["check-runs/701/annotations?per_page=50"] = [
+            {"annotation_level": "failure", "message": "The job has exceeded the maximum execution time of 1m0s"}]
+        self.client.responses[self.client.RUNNING] = {"workflow_runs": [self.run]}
+        self.assertEqual(self.refresh()[0], 0)
+        self.result.update(started_at=self.START, conclusion="failure")
+        self.client.responses[self.client.RUNNING] = {"workflow_runs": []}
+        self.assertIn("p95=60s", self.refresh()[1])
+        self.assertEqual(self.client.posts, ["actions/jobs/601/rerun"])
+
+    def test_interrupted_rerun_without_rejection_restores_previous_health(self):
+        self.run.update(run_attempt=2, conclusion="cancelled", updated_at=self.CHANGE)
+        self.client.responses["actions/runs/40/attempts/1/jobs?per_page=100&page=1"] = {
+            "total_count": 1, "jobs": [self.failure]}
+        interrupted = [job(FAILED[0], "cancelled"), job(batch_ci.PROMOTION_JOB, "cancelled")]
+        self.client.add_batches((40, "cancelled", interrupted),
+                                (30, "success", validated_jobs((), True)))
+        self.client.responses[self.client.batch_page(1)]["workflow_runs"][0]["run_attempt"] = 2
+        self.assertEqual(self.refresh(attempt=2)[0], 0)
+        self.assertEqual(self.client.posts, ["actions/jobs/601/rerun"])
+        # A prior acquisition loss never made the gate red.
+        self.client.responses["actions/runs/40/attempts/1/jobs?per_page=100&page=1"]["jobs"] = [
+            job("native / macOS", "cancelled", 702)]
+        self.client.responses["check-runs/702/annotations?per_page=50"] = [
+            {"annotation_level": "failure", "message": batch_ci.ACQUISITION_MESSAGE}]
+        self.assertEqual(self.refresh(attempt=2)[0], 0)
+        self.assertEqual(len(self.client.posts), 1)
+
+    def test_manual_cancellation_retains_an_independent_failure(self):
         self.run.update(conclusion="cancelled", updated_at=self.CHANGE)
         self.result["conclusion"] = "failure"
         self.client.add_batches((40, "cancelled", [self.failure, job(batch_ci.PROMOTION_JOB, "cancelled")]),
                                 (30, "success", validated_jobs((), True)))
+        self.assertEqual(develop_health.read_health(self.client).failed_jobs, (FAILED[0],))
         self.refresh()
         self.assertEqual(self.client.posts, ["actions/jobs/601/rerun"])
-        self.result.update(started_at=self.START, conclusion="success")
+        self.result.update(started_at=self.START, conclusion="failure")
         self.refresh()
         self.assertEqual(len(self.client.posts), 1)
 

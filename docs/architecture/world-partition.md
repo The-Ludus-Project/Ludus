@@ -1,9 +1,9 @@
 # Partitioning and streaming an outdoor World
 
-**Integration contract.** The [cell cook](#cook-a-world-into-cells) and its
-[manifest](#cooked-cell-manifest) are implemented. Loading, distant clusters
-and viewport inspection are proposed. A resident scene and a partitioned World
-share source identities, cooked terrain, physical queries and save semantics.
+**Integration contract.** The [cell cook](#cook-a-world-into-cells), its
+[manifest](#cooked-cell-manifest) and [static cluster handoff](#distant-clusters-and-inspection)
+are implemented. Coordinated loading and viewport inspection are proposed.
+A resident scene and a partitioned World share source identities, cooked terrain, physical queries and save semantics.
 The [landscape workflow](open-world.md#streaming-and-scale) selects a
 qualified loading policy. Keep small scenes resident when their full
 dependency set fits. The [two-cell gameplay fixture](https://github.com/The-Ludus-Project/Ludus/issues/1214)
@@ -208,15 +208,105 @@ Share bounds, selection and coordinates with the
 cache separate from activation. Zooming out to see the whole region must
 not request every physical page or activate every agent.
 
-Cook conservative bounds, source membership, error estimates and replacement
-dependencies for static clusters. Keep dynamic actors and interactive state
-outside combined geometry. Choose the representation per view using projected
-error and hysteresis. Replace a parent only when the complete required child
-set is ready for that view. Coarsen under the same coverage rule. Picking
-resolves to source IDs or requests local detail. Collision never follows a
-visual transition. Invalidate the affected ancestor chain on an edit and check
-against a clean cook. A [textured proxy trial](https://github.com/The-Ludus-Project/Ludus/issues/1682)
-may inform the representation independently.
+### Publish static scenery per camera
+
+Use `Ludus::WorldCells` and `Ludus::GraphicsRenderer` for the opt-in raster path.
+Include `ludus/content/world_cells/static_clusters.h` and
+`ludus/graphics/renderer/static_cluster_view.hpp`. No change to LUWCM is needed.
+
+1. Resolve each static, opaque, noninteractive object with
+   `WorldCellManifestView::TryFindObject`. Pass its object index, a stable nonzero
+   picking ID and the world-space deviation of its authored mesh LOD in metres
+   to `StaticClusterTree::Cook`. Include both mesh extents in the object's World
+   bounds when cooking cells. Omit actors, interactive props and global objects.
+   Cell residency alone says nothing about mobility.
+2. Keep the tree across edits. The cook sorts owners by interleaved signed cell
+   coordinates, then by manifest object index. Each cell contributes one leaf,
+   including a boundary-spanning member only at its owner. Each internal node
+   splits at the highest differing address bit. The cook scans the new membership
+   and reuses unchanged bounds and maximum errors by cell range. A move across
+   a seam invalidates both paths. `outRebuilt` counts recomputed aggregates.
+   Allocation or validation failure leaves the previous tree available.
+3. Fill one `StaticClusterBinding` per member in `GetMembers()` order. Keep the
+   same `SceneItem::SourceId`, transform and material at both levels. Set
+   `Geometry` to the full mesh and `LodGeometry` to the coarse mesh. Mark
+   availability independently. A group uses one coarse instance per source.
+   Compatible instances batch into indexed draws during ordinary view preparation.
+   Heterogeneous groups can still require several draws. The
+   [textured proxy trial](https://github.com/The-Ludus-Project/Ludus/issues/1682)
+   remains separate.
+4. Keep a `StaticClusterView` and empty `Snapshot` per camera. Establish an initial
+   ready view before streaming. Between frames call
+   `selection.Publish(renderer, tree, bindings, view, errorPixels, snapshot, report)`.
+   Pass ordinary actors and props as the optional final span of scene items.
+   Use the same World frame, projection and physical viewport for selection and
+   `PrepareView`. Enable LOD and set `LodWidth` and `LodHeight`. With a target
+   of 2 pixels and `LodHysteresis` of 0.1, split above 2.2 pixels and merge at
+   or below 1.8 pixels. The projection bounds per-axis displacement using all
+   eight box corners, including perspective divide. Boxes crossing the eye
+   plane refine. Reference and shadow cameras require full detail.
+5. A selected node replaces its entire descendant run. Each leaf can refine to
+   individual full meshes. Publication requires every selected dependency and
+   a spare snapshot slot. On `NotReady` or `Failed`, inspect `BlockedSource` and
+   `IsCoarseBlocked`, retry the load or repair the asset, and keep drawing the
+   accepted snapshot. A rejected snapshot preserves history too. Release the
+   last snapshot through the renderer when retiring the camera.
+
+Use the source ID in `ViewReport` to look up the member and its persistent
+object ID in the matching manifest. Neither switching meshes nor releasing
+a visual snapshot changes a collision shape, gameplay owner or physical pin.
+The loader owns request generations and the supplied mesh handles. It must
+discard stale completions and keep the previous manifest available for picks
+until its snapshot retires.
+
+### Check coverage and cost
+
+Run `ludus_world_cell_cook_tests` for incremental and clean comparisons.
+With native offline shader tools on Linux or macOS, build
+`ludus_static_cluster_tests` and run `ctest -R ludus_static_cluster_pixels -V`.
+The two cameras approach and retreat across a grove of eight trees in four
+cells. The test withholds and fails dependencies in each direction, verifies
+the actual draw list and compares near and far frames with full meshes.
+Set `LUDUS_CLUSTER_CAPTURE` to a writable file to save four consecutive
+640 × 320 RGBA8 frames in near then far order, each control followed by
+its clustered view. Frame cost is median wall time through submission
+completion after warmup, excluding readback. Resource counts use logical
+mesh bytes and separately report reserved hierarchy and view storage.
+This fixture measures the handoff. It does not qualify the
+[landscape traversal budgets](world-budgets.md).
+
+#### Eight-tree Vulkan comparison
+
+The physical Intel UHD Graphics 620 run used a 2 px target, 10% hysteresis
+and 12.5 mm maximum authored deviation. All nine runs produced identical
+readbacks. Compare full meshes on the left with cluster selection on the
+right. The top pair is at 1 m, the bottom pair at 2.5 m. Inspect the tips of
+the branches and the spacing of all eight trunks.
+
+![Matched near and far views of eight fir trees, full meshes beside cluster selection](../assets/renderer/static-cluster-grove.png)
+
+| Distance | Draws, full / clustered | Maximum projected bound | Changed pixels of 204,800 | Frame time, full / clustered |
+| --- | --- | --- | --- | --- |
+| 1 m | 8 / 8 | 0 px | 0 | 0.215 / 0.241 ms |
+| 2.5 m | 8 / 1 | 1.4304 px | 165 | 0.284 / 0.235 ms |
+
+Each frame time is the median of nine runs of 15 measured frames after
+one warmup per camera and variant. It includes snapshot creation or replacement,
+view preparation, drawing, test assertions and waiting for completion. Individual
+runs varied enough that the timing difference does not establish a speedup.
+At 2 m on approach the coarse group held. On retreat only the inner cells
+merged, giving four full draws and one instanced draw. Both views retained
+their accepted coverage through pending and failed replacements.
+
+Both variants use the same cell cook (median 74.154 µs). The hierarchy
+added 2.558 µs to build and reserved 1,400 bytes, plus 1,742 bytes per
+camera for selection. The full meshes occupied 13,216 logical RHI bytes.
+The shared mesh added 1,100 bytes for 14,316 bytes at overlap. Both levels
+stayed resident for this comparison. The figures exclude driver allocations,
+shared renderer pools and caller-owned binding arrays. See the
+[GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger) for device coverage.
+
+### Inspect cells (proposed)
 
 Selecting a cell in the editor shows demand source, desired and actual
 state, revision, dependency chain, resident bytes, outstanding leases and

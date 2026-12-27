@@ -24,6 +24,7 @@ on:
 permissions:
   contents: read
   actions: read
+  checks: read
 
 jobs:
   report:
@@ -47,4 +48,10 @@ jobs:
           BATCH_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
           BATCH_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.run_attempt }}
         run: |
-          python3 scripts/python/batch_outcome.py "$BATCH_RUN_ID" "$BATCH_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/python/batch_outcome.py "$BATCH_RUN_ID" "$BATCH_RUN_ATTEMPT" --record batch-outcome.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish read-only batch evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: batch-outcome
+          path: batch-outcome.json
+          if-no-files-found: error

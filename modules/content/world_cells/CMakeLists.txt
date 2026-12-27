@@ -6,11 +6,13 @@ add_library(ludus_world_cells STATIC
     src/world_cell_validation.cpp
     src/world_cell_encoding.cpp
     src/world_cell_comparison.cpp
+    src/static_clusters.cpp
 )
 add_library(Ludus::WorldCells ALIAS ludus_world_cells)
 set_target_properties(ludus_world_cells PROPERTIES EXPORT_NAME WorldCells)
 target_sources(ludus_world_cells PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
-    FILES include/ludus/content/world_cells/world_cells.h)
+    FILES include/ludus/content/world_cells/world_cells.h
+        include/ludus/content/world_cells/static_clusters.h)
 target_link_libraries(ludus_world_cells
     PUBLIC Ludus::FoundationBase Ludus::FoundationContainers Ludus::FoundationMath Ludus::Content
         Ludus::WorldCellFormat)

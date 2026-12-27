@@ -43,7 +43,17 @@ def main():
             f'list(APPEND CMAKE_MODULE_PATH "{Path(source).as_posix()}/cmake")\n'
             f'include("{(helper.parent / "EditorPrecompiledHeaders.cmake").as_posix()}")\n'
             "set(LUDUS_EDITOR_PRECOMPILED_HEADER_NAMES fixture.hpp)\n"
-            "ludus_editor_apply_precompiled_headers(ludus_editor_tests ludus_existing_tests)\n"
+            # Inspect the native code editor's private additions without requiring Qt in the fixture.
+            "add_library(ludus_editor_code OBJECT EXCLUDE_FROM_ALL main.cpp second.cpp)\n"
+            "ludus_editor_apply_precompiled_headers(ludus_editor_code ludus_editor_tests ludus_existing_tests)\n"
+            "get_target_property(code_headers ludus_editor_code PRECOMPILE_HEADERS)\n"
+            "if(LUDUS_EDITOR_PRECOMPILED_HEADERS AND NOT EMSCRIPTEN)\n"
+            '  if(NOT code_headers MATCHES "QFuture" OR NOT code_headers MATCHES "QThread")\n'
+            '    message(FATAL_ERROR "The native code editor should precompile its Qt worker headers")\n'
+            "  endif()\n"
+            'elseif(code_headers MATCHES "QFuture|QThread")\n'
+            '  message(FATAL_ERROR "Worker headers require native editor PCH support")\n'
+            "endif()\n"
             "get_target_property(single ludus_existing_tests PRECOMPILE_HEADERS)\n"
             "if(single)\n"
             '  message(FATAL_ERROR "A header listed beside one source must not trigger a PCH")\n'

@@ -1,5 +1,6 @@
 #include "internal/world_play_sequence.h"
 
+#include "internal/builtin_world.h"
 #include "internal/project_files.h"
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
@@ -35,6 +36,35 @@ QJsonArray EncodeFrame(const math::Affine3& frame)
     numbers.append(static_cast<float64>(frame.Translation.Y));
     numbers.append(static_cast<float64>(frame.Translation.Z));
     return numbers;
+}
+
+bool HasRigidParentFrame(const math::Affine3& frame) noexcept
+{
+    if (math::IsFinite(frame) == false)
+    {
+        return false;
+    }
+    const auto widen = [](math::Vector3 value) noexcept {
+        return math::Vector3d{static_cast<float64>(value.X),
+                              static_cast<float64>(value.Y),
+                              static_cast<float64>(value.Z)};
+    };
+    const math::Vector3d column0 = widen(frame.Columns[0]);
+    const math::Vector3d column1 = widen(frame.Columns[1]);
+    const math::Vector3d column2 = widen(frame.Columns[2]);
+    const float64 lengthSquared0 = math::Dot(column0, column0);
+    const float64 lengthSquared1 = math::Dot(column1, column1);
+    const float64 lengthSquared2 = math::Dot(column2, column2);
+    constexpr float64 FRAME_TOLERANCE = 1.0e-3;
+    if (lengthSquared0 <= 0.0 || math::IsFinite(lengthSquared0) == false ||
+        math::Abs(lengthSquared1 - lengthSquared0) > FRAME_TOLERANCE * lengthSquared0 ||
+        math::Abs(lengthSquared2 - lengthSquared0) > FRAME_TOLERANCE * lengthSquared0)
+    {
+        return false;
+    }
+    return math::Abs(math::Dot(column0, column1)) <= FRAME_TOLERANCE * lengthSquared0 &&
+           math::Abs(math::Dot(column1, column2)) <= FRAME_TOLERANCE * lengthSquared0 &&
+           math::Abs(math::Dot(column2, column0)) <= FRAME_TOLERANCE * lengthSquared0;
 }
 
 bool TryParseUuid(const QString& text, identity::Uuid& outUuid)
@@ -124,6 +154,7 @@ bool EncodeWorldPlaySequences(const QString& root,
         objectIndices.insert(scene.Objects.at(index).Id, index);
     }
     QSet<qsizetype> animatedObjects;
+    const QSet<QString> colliders = GetWorldStaticColliderEntityIds(world);
     QByteArray worldDigest;
     for (qsizetype index = 0; index < inoutEntities.size(); ++index)
     {
@@ -223,6 +254,17 @@ bool EncodeWorldPlaySequences(const QString& root,
             if (components.contains(QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_SURFACE.data())) == true)
             {
                 outError = prefix + QStringLiteral("Remove Fluid Surface from the animated assembly.");
+                return false;
+            }
+            const QString objectId = scene.Objects.at(objectIndex).Id;
+            if (colliders.contains(objectId) == true &&
+                (HasRigidParentFrame(pivotToWorld) == false || HasRigidParentFrame(restFrameToWorld) == false))
+            {
+                outError = prefix +
+                           QStringLiteral("Static Collider %1 cannot follow a non-uniformly scaled or sheared parent. "
+                                          "Set the parent's scale to uniform values (such as 1, 1, 1), or remove "
+                                          "Static Collider from that part.")
+                               .arg(world.GetQualifiedEntityName(objectId));
                 return false;
             }
             animatedObjects.insert(objectIndex);

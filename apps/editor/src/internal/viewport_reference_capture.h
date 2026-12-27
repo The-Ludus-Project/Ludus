@@ -22,8 +22,6 @@
 #include <ludus/graphics/renderer/reference_path_trace.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 
-#include "internal/render_scene.h"
-
 #include <QByteArray>
 #include <QImage>
 #include <QSize>
@@ -34,6 +32,8 @@
 
 namespace ludus::editor
 {
+struct RenderScene;
+
 class PreviewGpuGeneration;
 
 /// Smallest admitted long side of a reference image, in physical pixels.

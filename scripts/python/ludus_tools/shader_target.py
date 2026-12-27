@@ -61,10 +61,7 @@ class SourceFiles:
 
     def add(self, name):
         """The index of the file `name` (escapes decoded) names, adding it when it is new."""
-        return self.add_path(ESCAPE.sub(r'\1', name))
-
-    def add_path(self, name):
-        path = Path(name)
+        path = Path(ESCAPE.sub(r'\1', name))
         relative = None
         if path.is_absolute() is False:
             relative = path.as_posix()
@@ -180,6 +177,12 @@ def map_spirv_lines(text, source_root, editable):
     return sources.files, lines
 
 
+def decode_llvm_string(value):
+    """LLVM assembly escapes bytes with two hex digits and backslashes with a pair."""
+    return re.sub(rb'\\([0-9A-Fa-f]{2}|\\)', lambda match: b'\\' if match[1] == b'\\'
+                  else bytes.fromhex(match[1].decode()), value.encode()).decode('utf-8', errors='replace')
+
+
 def dxil_location(metadata, identity):
     """Resolve the innermost source scope. An inlinedAt call site does not own the instruction."""
     location = metadata.get(identity, '')
@@ -198,26 +201,27 @@ def dxil_location(metadata, identity):
             filename = re.search(r'filename: "((?:[^"\\]|\\.)*)"', node)
             if not filename:
                 return None
-            # LLVM strings escape bytes with two hex digits and backslashes with a pair.
-            path = re.sub(rb'\\([0-9A-Fa-f]{2}|\\)', lambda match: b'\\' if match[1] == b'\\'
-                          else bytes.fromhex(match[1].decode()), filename[1].encode())
-            return path.decode('utf-8', errors='replace').replace('\\', '/'), int(line[1])
+            return filename[1], int(line[1])
         scope = re.search(r'\bscope: !(\d+)', node)
     return None
 
 
 def map_dxil_lines(text, information, source_root, editable):
-    """Attach explicit DXC locations to the corresponding rows of the plain disassembly."""
-    sources = SourceFiles(source_root, editable)
+    """Attach explicit DXC locations to the corresponding rows of the plain disassembly.
+
+    A location is a line of the HLSL embedded in the debug module; that text's `#line`
+    directives name the package source.
+    """
+    source = information['source']
+    files, generated = map_line_directives(decode_llvm_string(source['text']), source_root, editable)
     lines = [None] * len(text.split('\n'))
     for index, identity in information['locations'].items():
         location = dxil_location(information['metadata'], identity)
-        if location:
-            path, number = location
-            lines[int(index)] = sources.entry(sources.add_path(path), number)
+        if location and location[0] == source['name'] and 1 <= location[1] <= len(generated):
+            lines[int(index)] = generated[location[1] - 1]
     build.require(any(lines), 'Source', 'dxil',
                   'DXC emitted no usable source locations. Choose another Target Code profile.')
-    return sources.files, lines
+    return files, lines
 
 
 def target_profiles(value, target):

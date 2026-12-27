@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+from itertools import count
 from pathlib import Path
 import re
 import unittest
@@ -21,8 +22,11 @@ SDK = "native / Development and SDK"
 GATE = "native / Ubuntu Clang"
 
 
+JOB_IDS = count(1)
+
+
 def job(name, conclusion="success", **fields):
-    return {"id": 1, "name": name, "conclusion": conclusion, "runner_name": "GitHub Actions 1",
+    return {"id": next(JOB_IDS), "name": name, "conclusion": conclusion, "runner_name": "GitHub Actions 1",
             "completed_at": CAPTURED, "status": "completed" if conclusion else "in_progress", **fields}
 
 
@@ -76,7 +80,7 @@ class Client:
             page, size = int(path.rsplit("=", 1)[1]), batch_start.PULL_REQUEST_PAGE_SIZE
             return self.pulls[(page - 1) * size:page * size]
         if path.startswith("check-runs/"):
-            return [{"message": message} for message in self.annotations]
+            return [{"message": message, "annotation_level": "failure"} for message in self.annotations]
         raise AssertionError(path)
 
     get = request
@@ -149,8 +153,10 @@ class DecisionTests(unittest.TestCase):
         self.assertTrue(self.decide(Client(idle(43, head_sha="b" * 40)), completed=43)[0])
 
     def test_a_batch_cancelled_by_hand_starts_nothing_and_does_not_count_as_red(self):
-        by_hand = batch(42, job(SDK, "failure"), job(EDITOR, "cancelled"), conclusion="cancelled", promotion="cancelled")
-        self.assert_waits(Client(by_hand), "cancelled by hand", completed=42)
+        by_hand = batch(42, job(SDK, "success"), job(EDITOR, "cancelled"), conclusion="cancelled", promotion="cancelled")
+        self.assert_waits(Client(by_hand), "interrupted", completed=42)
+        rejected = dict(by_hand, jobs=[*by_hand["jobs"], job(SDK, "failure")])
+        self.assert_waits(Client(rejected), SDK, completed=42)
         self.assertTrue(self.decide(Client(by_hand))[0])
         # The batch before it still decides.
         self.assert_waits(Client(by_hand, batch(41, job(EDITOR, "failure"))), EDITOR)
@@ -162,12 +168,12 @@ class DecisionTests(unittest.TestCase):
         self.assertTrue(self.decide(Client(stopped, pulls=[merged(SDK)]), completed=42)[0])
 
     def test_a_pending_runner_retry_keeps_the_slot_and_lost_runners_need_no_fix(self):
-        lost = batch(42, job(EDITOR, "cancelled", runner_name=""), job(GATE, "failure"), conclusion="cancelled")
+        lost = batch(42, job("native / macOS", "cancelled", runner_name=""), job(GATE, "failure"), conclusion="cancelled")
         with mock.patch("batch_ci.run_awaiting_retry", return_value=42) as awaited:
-            self.assert_waits(Client(lost), "about to retry", completed=42)
+            self.assert_waits(Client(lost, annotations=[batch_ci.ACQUISITION_MESSAGE]), "about to retry", completed=42)
             awaited.assert_called_once_with(mock.ANY, 1000)
         with mock.patch("batch_ci.run_awaiting_retry", return_value=None):
-            self.assertTrue(self.decide(Client(lost), completed=42)[0])
+            self.assertTrue(self.decide(Client(lost, annotations=[batch_ci.ACQUISITION_MESSAGE]), completed=42)[0])
             # A real failure beside the lost runner still needs its fix.
             red = dict(lost, jobs=[*lost["jobs"], job(SDK, "failure")])
             self.assert_waits(Client(red), f"Batch-Fix for: {SDK}.")

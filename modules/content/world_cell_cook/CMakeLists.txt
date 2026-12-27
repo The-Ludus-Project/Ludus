@@ -24,6 +24,7 @@ if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_world_cell_cook_tests
         tests/world_cell_test_world.cpp
+        tests/static_cluster_tests.cpp
         tests/world_cell_partition_tests.cpp
         tests/world_cell_cook_tests.cpp
         tests/world_cell_repair_tests.cpp

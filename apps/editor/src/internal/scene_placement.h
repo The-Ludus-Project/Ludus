@@ -2,13 +2,13 @@
 
 #include <ludus/foundation/base/types.h>
 
-#include "internal/render_scene.h"
-
 #include <QJsonObject>
 #include <QString>
 
 namespace ludus::editor
 {
+struct RenderScene;
+
 // Transform-only scene publication: a placement edit derives the presented scene with the
 // cook's own object transforms instead of re-cooking the level. The authoritative cook
 // still runs afterwards (LevelWorkspace::PublishPlacement) and confirms the result.
