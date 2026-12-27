@@ -639,6 +639,11 @@ Sequence**. A new clip spans two seconds on the flick timebase. The outline
 lists tracks and keys as text beside a canvas that shows the keys on a time ruler.
 The World and its undo history stay unchanged while a sequence is edited.
 
+![Sequencer above the World viewport: a track outline and time ruler, a refused key time with two repair buttons, and the crate drawn at its sampled pose](../assets/editor/sequence-timeline.png)
+
+*Key time 0 s was refused because another key holds it. The typed value and the
+last accepted preview stay, and the repairs appear beside the field.*
+
 **Key an object.** Select an entity with a transform, move the playhead and pose
 it with the viewport's Move, Rotate or Scale tool. **Set Key** stores the shown
 channel at the playhead; seeking first returns to the authored sequence pose.
