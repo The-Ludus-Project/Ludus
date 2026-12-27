@@ -1000,14 +1000,15 @@ Status GameWorld::advanceWater(WaterTickProgress& outProgress) noexcept
     }
     return mWater.Advance(TICK_SECONDS, outProgress);
 }
-void GameWorld::Stage(EventKind kind, Vec2 anchor) noexcept
+void GameWorld::stageEvent(EventKind kind, Vec2 anchorWorld, EntityId target) noexcept
 {
-    if (mStagedCount == 64)
+    if (mStagedCount == PRESENTATION_CAPACITY)
     {
         ++mDroppedPresentation;
         return;
     }
-    mStaged[mStagedCount] = {mRegistry.GetWorld(), mTick + 1, static_cast<uint64>(mStagedCount), kind, anchor};
+    mStaged[mStagedCount] =
+        {mRegistry.GetWorld(), mTick + 1, static_cast<uint64>(mStagedCount), kind, anchorWorld, target};
     ++mStagedCount;
 }
 Status GameWorld::Damage(EntityId entity) noexcept
@@ -1019,7 +1020,7 @@ Status GameWorld::Damage(EntityId entity) noexcept
     }
     --health->Current;
     const Vec2 position = mTransforms.Find(entity)->Current;
-    Stage(EventKind::Damage, position);
+    stageEvent(EventKind::Damage, position, entity);
     if (health->Current == 0)
     {
         const auto status = QueueDestroy(entity);
@@ -1027,7 +1028,7 @@ Status GameWorld::Damage(EntityId entity) noexcept
         {
             return status;
         }
-        Stage(EventKind::Death, position);
+        stageEvent(EventKind::Death, position);
     }
     return Status::Success;
 }
@@ -1125,7 +1126,7 @@ Status GameWorld::applyGameplay(TickInput input, const PlayerPose& pose, Name& i
             {
                 inoutNextLevel = exit->NextLevel;
             }
-            Stage(EventKind::Exit, mTransforms.Find(entity)->Current);
+            stageEvent(EventKind::Exit, mTransforms.Find(entity)->Current);
         }
     }
     // Decide harvests and due regrows from authoritative state; Commit applies them.
@@ -1265,7 +1266,7 @@ Status GameWorld::Commit() noexcept
                 return status;
             }
             mOutcomes[mOutcomeCount++] = {command.Request, entity};
-            Stage(EventKind::Spawn, command.Spawn.Position);
+            stageEvent(EventKind::Spawn, command.Spawn.Position);
         }
         else
         {
@@ -1473,7 +1474,7 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
     // Optional cosmetics may be dropped, required level outcome lives in state.
     for (usize index = 0; index < mStagedCount; ++index)
     {
-        if (mOutboxCount == 64)
+        if (mOutboxCount == PRESENTATION_CAPACITY)
         {
             ++mDroppedPresentation;
         }

@@ -672,6 +672,31 @@ outside an idle boundary or while commands/completions await the next tick.
 A replay file format and
 cross-platform floating-point determinism are future work.
 
+## Gameplay audio
+
+On Linux and macOS, use the [Audio Content sample](../architecture/audio-authoring.md)
+to supply an authored impact sound. The default player opens no audio device.
+
+```bash
+python3 examples/audio-content/generate_fixtures.py out/world-audio
+out/build/linux-clang-development/apps/world_demo/ludus_world_demo --gameplay-audio out/world-audio
+```
+
+Let the guard approach and hit the player, or press **Space** within melee reach.
+Each committed damage event requests `sound/impact` from the directory's
+`catalog.json`. The sample routes it to the `sfx` bus and `impacts` group.
+If the device or cue is unavailable, play continues silently. Run the
+[room pilot](#optional-room-audio-pilot) separately to hear its labels in isolation.
+
+The player delivers all completed ticks before acquiring an image, including on
+a skipped frame. The cue's cooldown uses the originating 60 Hz tick. A second
+hit can therefore be intentionally suppressed by the authored policy. Rejected
+requests are counted and dropped without retry. Point sounds use the copied hit
+position, with the listener at the room origin facing north. One-shots can
+finish after the target dies. If the definition loops, one loop per target stays
+at the hit position until removal, pause or level replacement. **N** while
+paused consumes hits silently. Resuming allows new hits without replaying old ones.
+
 ## Optional room audio pilot
 
 The Linux and macOS players can speak a nearby landmark on request. Ordinary

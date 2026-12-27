@@ -153,8 +153,9 @@ constexpr ludus::foundation::usize MAX_TRACE_PATH_BYTES = 4096;
 constexpr std::string_view PLAYER_OPTIONS =
     "Use --headless, --follow-camera, --sequence, --frames N, --frame-rate N, --pacing-report, --pacing-trace, "
     "--pacing-slowdown, --startup-report, "
-#if defined(LUDUS_WORLD_ROOM_CUES)
-    "--room-cues scan|list|both, --cue-companion static|active|visual, --empty-tone, --cue-sound overlap|short|long, "
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
+    "--gameplay-audio DIRECTORY, --room-cues scan|list|both, --cue-companion static|active|visual, --empty-tone, "
+    "--cue-sound overlap|short|long, "
 #endif
 #if defined(LUDUS_WORLD_LIVE_GRAPH)
     "--live-graph DIRECTORY, "
@@ -164,7 +165,11 @@ constexpr std::string_view PLAYER_OPTIONS =
 // The accepted form of an option that takes values, or empty for a flag or an unknown argument.
 [[nodiscard]] std::string_view GetOptionValueForm(std::string_view option) noexcept
 {
-#if defined(LUDUS_WORLD_ROOM_CUES)
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
+    if (option == "--gameplay-audio")
+    {
+        return "--gameplay-audio DIRECTORY";
+    }
     if (option == "--room-cues")
     {
         return "--room-cues scan|list|both";
@@ -452,8 +457,9 @@ int main(int argc, char** argv)
     usize levelSize = 0;
     LevelReadTiming levelReadTiming;
     filesystem::ProviderHandle levelStorage;
-#if defined(LUDUS_WORLD_ROOM_CUES)
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
     CueOptions cueOptions;
+    std::string_view gameplayAudioRoot;
 #endif
 #if defined(LUDUS_WORLD_LIVE_GRAPH)
     std::string_view liveGraphDirectory;
@@ -496,7 +502,18 @@ int main(int argc, char** argv)
             liveGraphDirectory = directory;
         }
 #endif
-#if defined(LUDUS_WORLD_ROOM_CUES)
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
+        else if (flag == "--gameplay-audio")
+        {
+            const std::string_view directory(argv[++argument]);
+            if (directory.empty() == true || gameplayAudioRoot.empty() == false)
+            {
+                LUDUS_LOG_ERROR(logging::LOG_CORE,
+                                "Use --gameplay-audio DIRECTORY once with the directory containing catalog.json.");
+                return 1;
+            }
+            gameplayAudioRoot = directory;
+        }
         else if (flag == "--empty-tone")
         {
             cueOptions.HasEmptyTone = true;
@@ -689,7 +706,12 @@ int main(int argc, char** argv)
     const CameraMode cameraMode = shouldPlaySequence == true   ? CameraMode::Sequence
                                   : shouldFollowPlayer == true ? CameraMode::Follow
                                                                : CameraMode::Fixed;
-#if defined(LUDUS_WORLD_ROOM_CUES)
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
+    if (gameplayAudioRoot.empty() == false && (headless == true || cueOptions.Mode != CueMode::Off))
+    {
+        LUDUS_LOG_ERROR(logging::LOG_CORE, "Run --gameplay-audio DIRECTORY in a native window without --room-cues.");
+        return 1;
+    }
     if (cueOptions.Mode == CueMode::Off &&
         (cueOptions.HasEmptyTone == true || cueOptions.Companion != CueCompanion::Off ||
          cueOptions.Sound != RoomSound::Quiet))
@@ -882,10 +904,25 @@ int main(int argc, char** argv)
     emscripten_set_main_loop(Frame, 0, true);
 #else
     Application application;
-#    if defined(LUDUS_WORLD_ROOM_CUES)
+#    if defined(LUDUS_WORLD_NATIVE_AUDIO)
     // No device or mixer storage until Initialize. The owner outlives every frame and Shutdown.
     ludus::audio::AudioSystem audioSystem;
     RoomCues cues(audioSystem, cueOptions);
+    ludus::foundation::UniquePtr<GameplayAudio, ludus::foundation::DomainDeleter<GameplayAudio>> gameplayAudio;
+    if (gameplayAudioRoot.empty() == false)
+    {
+        if (ludus::foundation::TryCreateOwned(ludus::foundation::GetSystemAllocationDomain(),
+                                              gameplayAudio,
+                                              audioSystem) != ludus::foundation::OwnershipStatus::Ok)
+        {
+            LUDUS_LOG_WARN(logging::LOG_CORE,
+                           "Cannot allocate gameplay audio. Free memory and relaunch. Play continues silently.");
+        }
+        else if (gameplayAudio->Prepare(gameplayAudioRoot, ludus::audio::Mode::Device) == true)
+        {
+            application.SetGameplayAudio(*gameplayAudio);
+        }
+    }
     if (cueOptions.Mode != CueMode::Off)
     {
         ludus::audio::SystemConfig deviceConfig;
@@ -985,7 +1022,8 @@ int main(int argc, char** argv)
         (void)ludus::foundation::profiling::RecordMemoryGauges();
     }
     application.Shutdown();
-#    if defined(LUDUS_WORLD_ROOM_CUES)
+#    if defined(LUDUS_WORLD_NATIVE_AUDIO)
+    gameplayAudio.Reset();
     if (audioSystem.GetMode() == ludus::audio::Mode::Device)
     {
         (void)audioSystem.BeginShutdown();

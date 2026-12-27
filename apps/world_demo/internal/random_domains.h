@@ -20,6 +20,8 @@ inline constexpr foundation::uint32 RANDOM_DOMAIN_SCATTER_REGROW = 4;
 inline constexpr foundation::uint32 RANDOM_DOMAIN_SCATTER_COSMETIC = 5;
 /// Position and travel of particles from a committed Spawn event.
 inline constexpr foundation::uint32 RANDOM_DOMAIN_SPAWN_DUST = 6;
+/// Authored damage sound variation per committed tick and event.
+inline constexpr foundation::uint32 RANDOM_DOMAIN_DAMAGE_SOUND = 7;
 /// The manifest, checked at compile time against the game ID range.
 inline constexpr foundation::math::RandomDomain RANDOM_DOMAINS[] = {
     { .Id = RANDOM_DOMAIN_SCATTER_PLACEMENT, .Label = "scatter.placement" },
@@ -28,6 +30,7 @@ inline constexpr foundation::math::RandomDomain RANDOM_DOMAINS[] = {
     { .Id = RANDOM_DOMAIN_SCATTER_REGROW, .Label = "scatter.regrow" },
     { .Id = RANDOM_DOMAIN_SCATTER_COSMETIC, .Label = "scatter.cosmetic" },
     { .Id = RANDOM_DOMAIN_SPAWN_DUST, .Label = "spawn.dust" },
+    { .Id = RANDOM_DOMAIN_DAMAGE_SOUND, .Label = "damage.sound" },
 };
 static_assert(foundation::math::CheckRandomDomains(RANDOM_DOMAINS, foundation::math::RandomDomainOwner::Game).Status ==
                   foundation::math::MathStatus::Success,
