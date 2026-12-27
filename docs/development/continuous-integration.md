@@ -1101,7 +1101,7 @@ on Linux and Intel macOS but not on ARM.
 Hosted ARM capacity can still run out; see
 [retry jobs that found no runner](#retry-jobs-that-found-no-runner). Host tooling, the Linux
 wiki call, Intel documentation tools and Windows threading start at candidate capture
-alongside the browser, Windows and recovery workflows. Intel documentation tools have 25 minutes for the cold Doxygen
+alongside the browser, Windows and recovery workflows. Intel documentation tools have 28 minutes for the cold Doxygen
 source build and the same reference and offline checks as ARM. The Linux call builds and verifies the public API
 and the browser editor, checks sample playback and uploads the Pages artifact.
 Promotion waits for both wiki calls and Windows threading. Only the
