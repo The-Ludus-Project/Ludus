@@ -566,8 +566,11 @@ and `PrepareView` on the portable raster profile.
 
 Set `EnableLod`, `LodWidth` and `LodHeight` from the physical viewport.
 For standalone views, pass the last accepted view of the same snapshot
-in `PreviousFoliageView`. Camera-only graph updates carry it automatically.
-Keep that view until its replacement is ready. Density affects only stands
+in `PreviousFoliageView`. For camera-only graph updates, keep a stable
+nonzero content revision until a non-camera input changes. The graph
+then carries the previous view automatically. A zero revision requests
+a fresh snapshot and loses the LOD history. Keep the accepted view
+until its replacement is ready. Density affects only stands
 extracted with `IsCosmetic`. `FoliageDensity` caps the fraction retained.
 A positive `FoliageDensityPixels` also caps it by projected diameter divided
 by that threshold. Light views retain the full authored casters. The
@@ -683,6 +686,13 @@ the driver reported 4,627,228 fragment invocations and the same number
 of passing samples for 3,655,703 final green pixels, a ratio of 1.27.
 The equal counters do not resolve rejected texture samples. Use the
 reported fragment work per final pixel as an overlap indicator.
+
+In a second run, a four-page burst changed yaw around the central seam.
+F1 retained the old snapshot and rebuilt both species, keeping every
+root and rank fixed. The full rebuild and validation took 279 ms on
+the loaded host, including encoding, decoding, negative budget tests
+and identity checks. This is an end-to-end test duration. Incremental
+page streaming belongs to [F5](https://github.com/The-Ludus-Project/Ludus/issues/1701).
 
 ### Grass transitions and rank decision
 

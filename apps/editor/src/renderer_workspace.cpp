@@ -7477,6 +7477,7 @@ void RendererWorkspace::ServicePreview()
             view.LightingViewSourceId = mPreviewSourceOrNull->GetLightingViewSourceId();
             if (hasView == true &&
                 (hasChangedScene == true || AreMatricesEqual(view.WorldToClip, mPreviewWorldToClip) == false ||
+                 view.LodWidth != mScriptView.LodWidth || view.LodHeight != mScriptView.LodHeight ||
                  view.RasterExposureStops != mPreviewExposureStops || view.Exposure != mPreviewExposureMode ||
                  view.ExposureValue100 != mPreviewExposureValue100 || view.LightingView != mPreviewLightingView ||
                  view.ShouldShowWorkLight != mShouldShowPreviewWorkLight ||

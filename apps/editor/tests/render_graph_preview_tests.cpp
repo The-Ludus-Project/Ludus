@@ -997,6 +997,8 @@ TEST_CASE("World extraction keeps the stand across camera changes and a rejected
     RenderGraphExtraction extracted;
     QString error;
     REQUIRE(MakeRenderGraphExtraction(scene, camera, 1, extracted, error) == true);
+    // Match RendererWorkspace. A zero content revision requests a new snapshot on every update.
+    extracted.ContentRevision = extracted.Revision;
     REQUIRE(extracted.Items.size() == 1);
     REQUIRE(extracted.Items.at(0).FoliageOrNull != nullptr);
     scene.Objects[0].FoliageLodMesh = 2;
