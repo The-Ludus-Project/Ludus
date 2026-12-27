@@ -688,6 +688,7 @@ add_library(ludus_editor_code STATIC
     src/internal/code_document_controller.h src/code_document_controller.cpp
     src/internal/code_formatter.h src/code_formatter.cpp
     src/internal/lusl_formatting.h src/lusl_formatting.cpp
+    src/internal/slang_formatting.h src/slang_formatting.cpp
     src/internal/language_profiles.h src/language_profiles.cpp
     src/internal/in_process_language_server.h
     src/internal/lusl_language_server.h src/lusl_language_server.cpp
@@ -1849,7 +1850,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_SCENE_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_shader.luslh\""
         "LUDUS_MATH_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/foundation_math.luslh\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
-        "LUDUS_FORMATTER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/formatter_fixture.py\"")
+        "LUDUS_FORMATTER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/formatter_fixture.py\""
+        "LUDUS_TEST_TOOLING_ROOT=\"${PROJECT_SOURCE_DIR}\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
         "LUDUS_TEST_CMAKE=\"${CMAKE_COMMAND}\""
         "LUDUS_TEST_NINJA=\"${CMAKE_MAKE_PROGRAM}\""

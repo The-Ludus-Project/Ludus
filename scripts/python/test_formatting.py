@@ -13,6 +13,8 @@ import engine
 import formatting
 from formatting import FormattingError, format_source, significant_tokens
 import pre_commit
+# CI runs this module by name; discovering it also runs the shared Slang adapter's cases.
+from test_slang_format import FormatterTests, SharedCaseTests, StandInTests, TranslationTests  # noqa: F401
 
 
 ROOT = Path(__file__).resolve().parents[2]

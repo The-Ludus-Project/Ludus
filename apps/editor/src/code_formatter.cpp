@@ -10,13 +10,19 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QPointer>
 #include <QSettings>
 #include <QStandardPaths>
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_WASM)
+#    include <signal.h>
+#    include <sys/types.h>
+#endif
 
 // Thanks to LLVM, "ClangFormat", Standalone Tool, and "Clang-Format Style
 // Options": use stdin and byte-based replacement XML, keeping files and undo
 // publication owned by Ludus. Parsing yields between slices rather than blocking
-// the GUI. Slang support is a conservative C++-syntax profile, not a Slang parser.
+// the GUI. Slang uses the adapter in slang_formatting.cpp.
 // https://clang.llvm.org/docs/ClangFormat.html#standalone-tool
 // https://clang.llvm.org/docs/ClangFormatStyleOptions.html
 namespace ludus::editor
@@ -156,6 +162,7 @@ CodeFormatter::CodeFormatter(CodeDocumentController& inoutDocument, QObject* par
     connect(&mProcess, &QProcess::started, this, [this]() {
         if (mPhase == Phase::Format)
         {
+            mProcess.write(mTool.InputHeader);
             mProcess.write(mCapture.Text);
         }
         mProcess.closeWriteChannel();
@@ -184,6 +191,22 @@ CodeFormatter::~CodeFormatter()
     disconnect();
 #if !defined(Q_OS_WASM)
     mProcess.disconnect(this);
+    stopProcess();
+#endif
+}
+
+void CodeFormatter::stopProcess()
+{
+#if !defined(Q_OS_WASM)
+#    if defined(Q_OS_UNIX)
+    // The Slang adapter leads its own process group, so its clang-format stops with it. Other tools lead
+    // no group and this signal finds nothing.
+    const int64 process = mProcess.processId();
+    if (process > 0)
+    {
+        static_cast<void>(::kill(static_cast<pid_t>(-process), SIGKILL));
+    }
+#    endif
     mProcess.kill();
 #endif
 }
@@ -207,9 +230,9 @@ QString CodeFormatter::GetMessage() const
     return mMessage;
 }
 
-bool CodeFormatter::Start(const CodeFormatterTool& tool)
+bool CodeFormatter::canStart(const CodeFormatterTool& tool)
 {
-    if (IsAvailable() == false || IsRunning() == true || mDocument.IsBound() == false || tool.Program.isEmpty() == true)
+    if (IsAvailable() == false || mDocument.IsBound() == false || tool.Program.isEmpty() == true)
     {
         mMessage = QStringLiteral("Formatting is unavailable; choose the pinned formatter executable.");
         return false;
@@ -217,6 +240,35 @@ bool CodeFormatter::Start(const CodeFormatterTool& tool)
     if (tool.TimeoutMilliseconds <= 0)
     {
         mMessage = QStringLiteral("Formatting needs a positive deadline; source was retained.");
+        return false;
+    }
+    return true;
+}
+
+bool CodeFormatter::Request(const CodeFormatterTool& tool)
+{
+    if (IsRunning() == false)
+    {
+        return Start(tool);
+    }
+    if (canStart(tool) == false)
+    {
+        return false;
+    }
+    mPendingTool = tool;
+    mHasPendingTool = true;
+    return true;
+}
+
+bool CodeFormatter::Start(const CodeFormatterTool& tool)
+{
+    if (IsRunning() == true)
+    {
+        mMessage = QStringLiteral("Formatting is already running for this source.");
+        return false;
+    }
+    if (canStart(tool) == false)
+    {
         return false;
     }
     mCapture = mDocument.Capture();
@@ -236,6 +288,8 @@ bool CodeFormatter::Start(const CodeFormatterTool& tool)
 
 void CodeFormatter::Cancel()
 {
+    mHasPendingTool = false;
+    mPendingTool = {};
     if (IsRunning() == true)
     {
         finish(false, QStringLiteral("Formatting cancelled; source was retained."));
@@ -255,7 +309,7 @@ void CodeFormatter::finish(bool isSuccessful, const QString& message)
     if (mProcess.state() != QProcess::NotRunning)
     {
         mPhase = Phase::Stopping;
-        mProcess.kill();
+        stopProcess();
         // Reaping is asynchronous. A new request cannot share this process yet.
         return;
     }
@@ -265,7 +319,20 @@ void CodeFormatter::finish(bool isSuccessful, const QString& message)
     mReader.clear();
     mCapture.Text.clear();
     mResult = {};
+    const QPointer<CodeFormatter> self(this);
     Q_EMIT Finished(isSuccessful, mMessage);
+    // A listener can close the document, request again or cancel the pending request.
+    if (self.isNull() == true || mHasPendingTool == false || IsRunning() == true)
+    {
+        return;
+    }
+    const CodeFormatterTool pending = mPendingTool;
+    mHasPendingTool = false;
+    mPendingTool = {};
+    if (Start(pending) == false)
+    {
+        Q_EMIT Finished(false, mMessage);
+    }
 }
 
 void CodeFormatter::readOutput()
@@ -580,13 +647,18 @@ void CodeFormatter::publish()
         .Transaction = {},
     };
     const CodeEditStatus status = mDocument.ApplyEditSet(mResult.Identity, set);
+    QString warning;
+    if (mTool.ShouldReportWarnings == true && mErrors.isEmpty() == false)
+    {
+        warning = QLatin1Char(' ') + QString::fromUtf8(mErrors).section(QLatin1Char('\n'), 0, 0).trimmed();
+    }
     finish(status == CodeEditStatus::Ok,
            status == CodeEditStatus::Ok
-               ? QStringLiteral("Source formatted; Save publishes the draft.")
+               ? QStringLiteral("Source formatted; Save publishes the draft.") + warning
                : QStringLiteral("Formatting result was rejected because the source changed or output was invalid."));
 }
 
-CodeFormatterTool MakeShaderFormatter(const QString& program, const QString& sourcePath)
+CodeFormatterTool MakeNativeCodeFormatter(const QString& program, const QString& sourcePath)
 {
     return {program,
             {QStringLiteral("--style=file"),

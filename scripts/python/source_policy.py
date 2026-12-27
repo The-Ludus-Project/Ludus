@@ -544,7 +544,7 @@ def changed_sources(root: Path, base: str, head: str | None = None) -> tuple[str
         if (
             not path.parts
             or (path.parts[0] not in ROOTS and name != "CMakeLists.txt")
-            or (path.suffix not in CPP | {".slang"} and not is_cmake_source(name))
+            or (path.suffix not in CPP | {".slang", ".slangh"} and not is_cmake_source(name))
         ):
             continue
         selected.append(name)

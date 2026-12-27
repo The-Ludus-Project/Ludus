@@ -1,0 +1,184 @@
+{
+  "revision": "0cb01cf8cc1cef130842218a46b83d1259295b8a",
+  "adapter_sha256": "3a9121337fe8780b61e1ac3599a643d76b46f68951d92619e35f06bc09a6fe26",
+  "clang_format": "Ubuntu clang-format version 23.1.8 (++20261215074230+8bd1f7f0e771-1~exp1~20261215074251.108)",
+  "python": "3.13.18",
+  "platform": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
+  "processors": 4,
+  "load_average": 3.78,
+  "process startup": {
+    "clang-format --version": {
+      "samples": 100,
+      "p50_ms": 12.02,
+      "p95_ms": 12.77,
+      "p99_ms": 13.4,
+      "max_ms": 13.4
+    },
+    "adapter --version": {
+      "samples": 100,
+      "p50_ms": 52.18,
+      "p95_ms": 53.33,
+      "p99_ms": 53.9,
+      "max_ms": 53.9
+    },
+    "luslc --show-style": {
+      "samples": 100,
+      "p50_ms": 1.61,
+      "p95_ms": 1.74,
+      "p99_ms": 1.84,
+      "max_ms": 1.84
+    }
+  },
+  "documents": [
+    {
+      "document": "modules/graphics/renderer/shaders/probe_ray_query.slang",
+      "lines": 48,
+      "bytes": 1740,
+      "sha256": "3de32c6bf5b6bd4c2596772f670f5924d04a2b0ffd8b1906cfc0a2d2ca142445",
+      "cases": {
+        "clang-format process": {
+          "samples": 100,
+          "p50_ms": 13.68,
+          "p95_ms": 14.46,
+          "p99_ms": 14.71,
+          "max_ms": 14.71,
+          "peak_kib": 67620
+        },
+        "editor request (adapter process)": {
+          "samples": 100,
+          "p50_ms": 55.46,
+          "p95_ms": 57.05,
+          "p99_ms": 57.56,
+          "max_ms": 57.56,
+          "peak_kib": 67776
+        },
+        "warm adapter, clang-format process": {
+          "samples": 100,
+          "p50_ms": 14.91,
+          "p95_ms": 15.76,
+          "p99_ms": 16.06,
+          "max_ms": 16.06
+        },
+        "warm library worker": {
+          "samples": 100,
+          "p50_ms": 0.52,
+          "p95_ms": 0.58,
+          "p99_ms": 0.59,
+          "max_ms": 0.59
+        },
+        "warm adapter, warm library worker": {
+          "samples": 100,
+          "p50_ms": 1.76,
+          "p95_ms": 2.0,
+          "p99_ms": 2.07,
+          "max_ms": 2.07
+        }
+      }
+    },
+    {
+      "document": "modules/graphics/renderer/shaders/renderer_atmosphere.slang",
+      "lines": 396,
+      "bytes": 22951,
+      "sha256": "c1872f683427f67ae1b7042ee0cd4d6c0c4bb51d0605511d33558c04dfca577c",
+      "cases": {
+        "clang-format process": {
+          "samples": 100,
+          "p50_ms": 19.28,
+          "p95_ms": 20.01,
+          "p99_ms": 20.3,
+          "max_ms": 20.3,
+          "peak_kib": 69308
+        },
+        "editor request (adapter process)": {
+          "samples": 100,
+          "p50_ms": 72.5,
+          "p95_ms": 74.76,
+          "p99_ms": 76.32,
+          "max_ms": 76.32,
+          "peak_kib": 69220
+        },
+        "warm adapter, clang-format process": {
+          "samples": 100,
+          "p50_ms": 32.41,
+          "p95_ms": 33.15,
+          "p99_ms": 34.35,
+          "max_ms": 34.35
+        },
+        "warm library worker": {
+          "samples": 100,
+          "p50_ms": 4.4,
+          "p95_ms": 4.49,
+          "p99_ms": 4.53,
+          "max_ms": 4.53
+        },
+        "warm adapter, warm library worker": {
+          "samples": 100,
+          "p50_ms": 17.98,
+          "p95_ms": 18.64,
+          "p99_ms": 21.29,
+          "max_ms": 21.29
+        }
+      }
+    },
+    {
+      "document": "modules/graphics/renderer/shaders/renderer_lit.slang",
+      "lines": 1656,
+      "bytes": 83692,
+      "sha256": "eca06c8077109c11edcd26920ec2dcf23a00dec8ef08ad68ce3bd52dbe476465",
+      "cases": {
+        "clang-format process": {
+          "samples": 100,
+          "p50_ms": 58.3,
+          "p95_ms": 59.44,
+          "p99_ms": 59.97,
+          "max_ms": 59.97,
+          "peak_kib": 76712
+        },
+        "editor request (adapter process)": {
+          "samples": 100,
+          "p50_ms": 162.04,
+          "p95_ms": 164.94,
+          "p99_ms": 188.43,
+          "max_ms": 188.43,
+          "peak_kib": 78424
+        },
+        "warm adapter, clang-format process": {
+          "samples": 100,
+          "p50_ms": 118.89,
+          "p95_ms": 122.36,
+          "p99_ms": 124.73,
+          "max_ms": 124.73
+        },
+        "warm library worker": {
+          "samples": 100,
+          "p50_ms": 40.36,
+          "p95_ms": 41.65,
+          "p99_ms": 42.24,
+          "max_ms": 42.24
+        },
+        "warm adapter, warm library worker": {
+          "samples": 100,
+          "p50_ms": 100.83,
+          "p95_ms": 104.87,
+          "p99_ms": 111.17,
+          "max_ms": 111.17
+        }
+      }
+    }
+  ],
+  "library_worker": {
+    "peak_kib": 19980,
+    "bytes": 3374744
+  },
+  "recovery": {
+    "cancellation": {
+      "samples": 20,
+      "p50_ms": 0.67,
+      "p95_ms": 1.17,
+      "p99_ms": 1.17,
+      "max_ms": 1.17
+    },
+    "deadline_ms": 250,
+    "deadline_total_ms": 292.1
+  }
+}
