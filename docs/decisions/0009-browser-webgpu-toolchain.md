@@ -106,6 +106,8 @@ passed its first checks, so the fallback candidates 6.0.13 and 5.0.7 were not bu
 | The runtime symbol `_wasmWorkersID` is gone | The audio host could not name its worker | `modules/audio/src/browser/host.js` keeps its own counter |
 | MEMFS file `contents` must be a `Uint8Array` | Truncating a never-read file in an opened project folder threw | `apps/editor/browser/host_folder.js` stores an empty array instead of `null`; `tools/web-browser-tests/host_folder_fs.mjs` covers it |
 | `open` applies the process umask to created files | The folder mount's copy of that call differed | `host_folder.js` applies it too |
+| The compiler is Clang 24 | The Behavior admission profile accepted only Clang 22 | `config/behavior_profiles.json` lists 24, and 22 for the rollback |
+| libc++ includes fewer headers indirectly, and `.emscripten` paths start with `$CFGDIR` | Qt 6.10.3 did not build, and could not find the compiler when an application configured | Three [changes to the Qt source](../development/browser-editor.md#ludus-changes-to-qt) in `scripts/python/editor_web.py` |
 | `em++` no longer passes the deprecated `EMSCRIPTEN` macro; `emscripten.h` defines it | Analysis passed a macro that the compiler does not | The analysis commands in `scripts/python/web_build.py` and `scripts/webgpu-probe` drop it |
 
 ### Browser minimums

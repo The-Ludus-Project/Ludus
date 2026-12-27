@@ -97,6 +97,14 @@ read `className` from its missing first element; that `TypeError` also ended
 the event loop. Such an event now counts as not targeted at a Qt element, so Qt
 skips pointer capture for it. Qt 6.11 already returns false there (qtbase
 [01d48cd89c](https://code.qt.io/cgit/qt/qtbase.git/commit/?id=01d48cd89c)).
+The third and fourth changes add standard headers that the libc++ of Emscripten 7.0.5 no
+longer includes indirectly: `<stdlib.h>` for `getenv` in `qsimd.cpp`, as Qt 6.11.3
+has, and `<exception>` for `std::terminate` in `removed_api.cpp`.
+
+The fifth change lets Qt find the compiler. The SDK manager of Emscripten 7.0.5 writes
+its configuration file with paths relative to `$CFGDIR`, and Qt read that prefix as
+part of the path. Qt 6.11.3 needs the same change.
+
 Any JavaScript exception thrown while Qt sends a browser event stops the editor
 the same way, so verify event handling in a browser when changing the Qt pin.
 

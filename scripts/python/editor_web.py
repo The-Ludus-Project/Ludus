@@ -83,6 +83,42 @@ QT_SOURCE_CHANGES = (
                        "        return false;\n"
                        "    QString topElementClassName = QString::fromEcmaString(path[0][\"className\"]);\n",
     },
+    {
+        # Ludus change. The libc++ of Emscripten 7.0.5 no longer includes <stdlib.h> for this file,
+        # so getenv() is undeclared. Qt 6.11.3 has the same include.
+        "path": "src/corelib/global/qsimd.cpp",
+        "original": "#include <stdio.h>\n"
+                    "#include <string.h>\n",
+        "replacement": "#include <stdio.h>\n"
+                       "#include <stdlib.h>\n"
+                       "#include <string.h>\n",
+    },
+    {
+        # Ludus change. The same libc++ no longer includes <exception> for this file, so
+        # std::terminate() is undeclared.
+        "path": "src/corelib/compat/removed_api.cpp",
+        "original": "#include \"qexceptionhandling.h\"\n"
+                    "\n"
+                    "QT_BEGIN_NAMESPACE\n",
+        "replacement": "#include \"qexceptionhandling.h\"\n"
+                       "\n"
+                       "#include <exception>\n"
+                       "\n"
+                       "QT_BEGIN_NAMESPACE\n",
+    },
+    {
+        # Ludus change. Qt reads the compiler directory from the SDK's .emscripten file and expects
+        # emsdk_path + '/upstream/emscripten'. The emsdk of 7.0.5 writes '$CFGDIR/upstream/emscripten',
+        # where $CFGDIR is that file's directory, and Qt then runs a compiler path that does not
+        # exist when an application configures. Qt 6.11.3 reads the file the same way.
+        "path": "cmake/QtPublicWasmToolchainHelpers.cmake",
+        "original": "    string(REPLACE \"'\" \"\" EMROOT_PATH \"${EMROOT2}\")\n"
+                    "\n",
+        "replacement": "    string(REPLACE \"'\" \"\" EMROOT_PATH \"${EMROOT2}\")\n"
+                       "    # Ludus: newer SDKs write the path relative to $CFGDIR, the directory of this file.\n"
+                       "    string(REPLACE \"$CFGDIR\" \"\" EMROOT_PATH \"${EMROOT_PATH}\")\n"
+                       "\n",
+    },
 )
 
 
@@ -175,7 +211,8 @@ def qt_build(cmake, ninja, source, build, prefix, host, env):
     # Static, exception-free, single-threaded Qt plus Asyncify supports the current
     # workspace's modal dialogs without requiring cross-origin isolation headers.
     # https://doc.qt.io/qt-6.10/wasm.html
-    argv = [cmake, "-S", source, "-B", build, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}",
+    # This runs only when the Qt or SDK identity changed: a kept cache would describe the old compiler.
+    argv = [cmake, "--fresh", "-S", source, "-B", build, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}",
             f"-DCMAKE_TOOLCHAIN_FILE={ROOT / 'out/host-tools/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake'}",
             f"-DQT_HOST_PATH={host}", f"-DCMAKE_INSTALL_PREFIX={prefix}", "-DCMAKE_BUILD_TYPE=MinSizeRel",
             "-DBUILD_SHARED_LIBS=OFF", "-DQT_BUILD_TESTS=OFF", "-DQT_BUILD_EXAMPLES=OFF",

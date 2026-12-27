@@ -152,6 +152,12 @@ class QtSourceChangeTests(unittest.TestCase):
         guard = text.index('if (path["length"].as<int>() == 0)')
         self.assertLess(guard, text.index('path[0]["className"]'))
 
+    def test_used_standard_functions_have_their_headers(self):
+        apply_qt_source_changes(self.source)
+        for path, header in (("src/corelib/global/qsimd.cpp", "#include <stdlib.h>"),
+                             ("src/corelib/compat/removed_api.cpp", "#include <exception>")):
+            self.assertIn(header, (self.source / path).read_text())
+
     def test_unknown_source_is_refused_unchanged(self):
         change = QT_SOURCE_CHANGES[0]
         path = self.source / change["path"]
