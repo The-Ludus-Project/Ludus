@@ -1345,6 +1345,8 @@ Two calls in one invocation cancel each other.
    broken field, pick a replacement, apply and save. A rejected Raster update
    preserves the previous ownership and switch state.
 
+![Flashlight Properties after reopening the World, with the Cube pickup, right shoulder mount, Lantern action and On when collected selected](../assets/editor/flashlight.png)
+
 The built-in player has one flashlight slot per session. For a
 [World route](#connect-prepared-worlds-through-a-doorway), bind the destination
 player and its own spotlight in each World. In a World without the prop, check
