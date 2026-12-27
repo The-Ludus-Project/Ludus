@@ -553,6 +553,8 @@ add_subdirectory(modules/localization/content)
 # LUSCN cooked scene format contract shared by SceneCook, the Editor and Resources.
 add_subdirectory(modules/content/scene_format)
 add_subdirectory(modules/content/render_graph_format)
+# Render-graph compute execution over host memory (#4172); Foundation and the graph format only, native and web.
+add_subdirectory(modules/graphics/render_graph_cpu)
 # LUGEO cooked geometry format contract shared by GeometryContent's cooker,
 # the Editor composer and GeometryContent's loader (curves and surfaces, G5).
 add_subdirectory(modules/content/geometry_format)
@@ -842,7 +844,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
@@ -1047,7 +1049,7 @@ if(TARGET Ludus::GameHost)
     install(FILES apps/game_host/main.cpp
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus" RENAME LudusGameHostMain.cpp)
 endif()
-install(FILES modules/graphics/rhi/shaders/metal_ray_pipeline_layout.h modules/graphics/renderer/shaders/native_metal_ray.slang modules/graphics/rhi/shaders/raster_bindings.slang modules/graphics/rhi/shaders/runtime_bindings.slang modules/graphics/rhi/shaders/ray_query.slang cmake/shaders/compile_ray.py cmake/shaders/compile_shader.py cmake/shaders/lower_lusl.py cmake/shaders/compile_raster.py cmake/shaders/compile_graph_stage.py cmake/shaders/compile_metal_ray.py cmake/shaders/native_worker.py cmake/shaders/cook_texture.py config/shader_toolchain.json config/spirv_cross_toolchain.json DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
+install(FILES modules/graphics/rhi/shaders/metal_ray_pipeline_layout.h modules/graphics/renderer/shaders/native_metal_ray.slang modules/graphics/rhi/shaders/raster_bindings.slang modules/graphics/rhi/shaders/runtime_bindings.slang modules/graphics/rhi/shaders/ray_query.slang cmake/shaders/compile_ray.py cmake/shaders/compile_shader.py cmake/shaders/lower_lusl.py cmake/shaders/compile_raster.py cmake/shaders/compile_graph_stage.py cmake/shaders/compile_metal_ray.py cmake/shaders/native_worker.py cmake/shaders/cook_texture.py cmake/shaders/cpu_kernel_prelude.h config/shader_toolchain.json config/spirv_cross_toolchain.json DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
 
 install(FILES third_party/xxhash/LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/${LUDUS_ENGINE_PACKAGE_NAME}/licenses" RENAME xxhash-LICENSE)
 

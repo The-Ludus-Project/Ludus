@@ -7,7 +7,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/LudusRendererShaders.cmake")
 function(_ludus_render_graph_helper_files out)
     ludus_get_renderer_shader_roots(renderer_directory renderer_includes)
     file(READ "${renderer_directory}/recipes.json" renderer_recipes)
-    set(helper_files compile_shader.py compile_raster.py compile_graph_stage.py compile_metal_ray.py native_worker.py
+    set(helper_files compile_shader.py compile_raster.py compile_graph_stage.py compile_metal_ray.py native_worker.py cpu_kernel_prelude.h
         recipes.json renderer_environment_layout.h probe_volume_layout.h renderer_gpu_preview_layout.h native_metal_ray.slang
         renderer_clear_coat_trial.lusl renderer_lit.luslh renderer_lit_bindings.slang renderer_deferred_lighting_bindings.slang lighting_layout.luslh
         renderer_environment_layout.luslh probe_volume_layout.luslh deferred_layout.luslh deferred_binding_slots.luslh

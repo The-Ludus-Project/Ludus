@@ -36,12 +36,30 @@ from .buildlock import BuildTreeLock
 from .errors import ToolingError
 
 # Mirrors modules/content/render_graph_format/include/ludus/content/render_graph_format/cpu_artifact.h.
-CPU_ARTIFACT_VERSION = 1
-CPU_ADAPTER_VERSION = 1
+CPU_ARTIFACT_VERSION = 2
+CPU_ADAPTER_VERSION = 2
 CPU_DISPATCH_VERSION = 1
 CPU_GROUP_RANGE_DIMENSIONS = 3
 MAX_CPU_BINDINGS = 32
 MAX_CPU_ARTIFACT_BYTES = build.MAX_ARTIFACT_BYTES
+CPU_LAYOUT_MAGIC = 0x4C4B434C
+CPU_LAYOUT_VERSION = 1
+CPU_PARAMETER_NAME_BYTES = 64
+CPU_LAYOUT_HEADER_BYTES = 72
+CPU_PARAMETER_RECORD_BYTES = 96
+MAX_CPU_GLOBAL_BYTES = 512
+CPU_KERNEL_FAILURE_SYMBOL = 'LudusCpuTakeAccessFailures'
+# CpuParameterKind, CpuResourceAccess, CpuComponentType and CpuTextureFormat values of that header.
+CPU_PARAMETER_KINDS = {'ConstantBuffer': 0, 'StructuredBuffer': 1, 'ByteAddressBuffer': 2, 'Texture2D': 3,
+                       'StorageTexture2D': 4, 'Sampler': 5}
+CPU_RESOURCE_ACCESSES = {'read': 0, 'readWrite': 1, 'constant': 2}
+CPU_COMPONENT_TYPES = {None: 0, 'float32': 1, 'uint32': 2}
+CPU_TEXTURE_FORMATS = {None: 0, 'rgba8': 1, 'rgba16f': 2, 'rgba32f': 3, 'r32f': 4, 'r32ui': 5, 'rgba32ui': 6}
+_LAYOUT_HEADER = struct.Struct('<10I32s')
+_PARAMETER_RECORD = struct.Struct(f'<8I{CPU_PARAMETER_NAME_BYTES}s')
+LAYOUT_FILE_NAME = 'layout.bin'
+# Force-included before Slang's generated C++; it checks every buffer and array index.
+KERNEL_PRELUDE_NAME = 'cpu_kernel_prelude.h'
 
 CPU_TARGET = 'cpu'
 CPU_PACKAGE_KIND = 'CpuArtifactPackage'
@@ -63,6 +81,7 @@ TRUST_ALGORITHM = 'hmac-sha256'
 TRUST_FILE_NAME = 'trust.json'
 STAGE_TIMEOUT_SECONDS = 120
 HEX_DIGEST_PATTERN = re.compile(r'^[a-f0-9]{64}$')
+PROGRAM_REQUIREMENTS = ('float64', 'group_barriers', 'storage_atomics', 'group_atomics', 'derivatives')
 PORTABLE_BUILT_INS = frozenset(('Clear', 'Accumulate', 'ToneMap', 'Upscale', 'Antialias', 'Raster', 'RayTracing',
                                 'Present', 'Export'))
 
@@ -143,6 +162,12 @@ SCHEMA_SCALARS = {
     'Int4': ('int32', 4),
 }
 
+# Slang's C++ target implements neither Interlocked functions nor Atomic<T> (error 36107). These generated
+# equivalents call cpu_kernel_prelude.h, so authored and engine shader sources compile unchanged.
+ATOMIC_OPERATIONS = (('Add', 'add'), ('And', 'and'), ('Or', 'or'), ('Xor', 'xor'), ('Min', 'min'), ('Max', 'max'),
+                     ('Exchange', 'exchange'))
+ATOMIC_SCALARS = ('uint', 'int')
+
 # Semantic feature probes evaluated only on reachable shader definitions.
 _COMMENTS_AND_STRINGS = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', re.S)
 _FLOAT64_TOKEN = re.compile(r'\b(?:double(?:[234](?:x[234])?)?|float64(?:x[234])?|Complex64|asdouble)\b')
@@ -151,6 +176,10 @@ _BARRIER_TOKEN = re.compile(
     r'DeviceMemoryBarrierWithGroupSync|GroupMemoryBarrier|AllMemoryBarrier|DeviceMemoryBarrier)\b')
 _ATOMIC_TOKEN = re.compile(
     r'\bInterlocked(?:Add|And|Or|Xor|Min|Max|Exchange|CompareExchange|CompareStore)\b')
+_ATOMIC_STORAGE_TOKEN = re.compile(r'\bAtomic\s*<')
+_GROUP_SHARED_DECLARATION = re.compile(r'\bgroupshared\s+([^;=\[]*?)\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^;]*?\]\s*)*[;=]')
+_ATOMIC_BUFFER_DECLARATION = re.compile(
+    r'\bRWStructuredBuffer\s*<\s*Atomic\s*<[^<>]*>\s*>\s*([A-Za-z_][A-Za-z0-9_]*)')
 _DERIVATIVE_TOKEN = re.compile(r'\b(?:ddx|ddy|ddx_coarse|ddx_fine|ddy_coarse|ddy_fine|fwidth)\b')
 _IDENTIFIER_TOKEN = re.compile(r'\b[A-Za-z_][A-Za-z0-9_]*\b')
 _FUNCTION_HEAD = re.compile(
@@ -248,6 +277,7 @@ def host_profile(*, os_name=None, architecture=None, abi=None, isa=None, pointer
         'raster_stage_wrappers': True,
         'hardware_ray_queries': False,
         'hardware_ray_pipeline': False,
+        'storage_atomics': True,
         'group_barriers': False,
         'group_atomics': False,
         'derivatives': False,
@@ -357,9 +387,34 @@ def _extract_definitions(closure, snapshot):
     return functions, structs, constants
 
 
+def _collect_global_storage(closure, snapshot):
+    """Name the globals whose declaration decides an atomic update's storage class.
+
+    Returns {name: (is_group_shared, is_atomic, source, line)} for `groupshared` variables and for buffers
+    of Atomic<T>, whose method calls (`counters[0].add(1)`) carry no Interlocked token.
+    """
+    storage = {}
+    for relative in closure:
+        raw = snapshot.files.get(relative)
+        if raw is None or relative.endswith(_NON_CODE_FILES):
+            continue
+        try:
+            text = _strip_comments_and_strings(raw.decode('utf-8'))
+        except UnicodeError:
+            continue
+        for match in _GROUP_SHARED_DECLARATION.finditer(text):
+            is_atomic = _ATOMIC_STORAGE_TOKEN.search(match[1]) is not None
+            storage[match[2]] = (True, is_atomic, relative, text.count('\n', 0, match.start()) + 1)
+        for match in _ATOMIC_BUFFER_DECLARATION.finditer(text):
+            storage.setdefault(match[1], (False, True, relative, text.count('\n', 0, match.start()) + 1))
+    return storage
+
+
 def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
     """Derive semantic feature requirements by walking only definitions reachable from entry_names."""
     functions, structs, constants = _extract_definitions(closure, snapshot)
+    global_storage = _collect_global_storage(closure, snapshot)
+    reachable_storage = {}
     queue = [name for name in entry_names if name in functions]
     visited_functions = set()
     visited_structs = set()
@@ -367,6 +422,7 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
     findings = {
         'float64': [],
         'group_barriers': [],
+        'storage_atomics': [],
         'group_atomics': [],
         'derivatives': [],
     }
@@ -380,10 +436,12 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
     def check_snippet(source, base_line, snippet):
         record('float64', source, base_line, snippet, _FLOAT64_TOKEN)
         record('group_barriers', source, base_line, snippet, _BARRIER_TOKEN)
-        record('group_atomics', source, base_line, snippet, _ATOMIC_TOKEN)
+        record('storage_atomics', source, base_line, snippet, _ATOMIC_TOKEN)
         if stage == 'fragment':
             record('derivatives', source, base_line, snippet, _DERIVATIVE_TOKEN)
         for identifier in set(_IDENTIFIER_TOKEN.findall(snippet)):
+            if identifier in global_storage:
+                reachable_storage[identifier] = global_storage[identifier]
             if identifier in functions and identifier not in visited_functions:
                 queue.append(identifier)
             if identifier in structs and identifier not in visited_structs:
@@ -417,10 +475,11 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
             except UnicodeError:
                 continue
             if any(re.search(r'\b' + re.escape(entry) + r'\b', text) for entry in entry_names):
+                reachable_storage.update({name: value for name, value in global_storage.items() if value[2] == relative})
                 for feature, pattern in (
                     ('float64', _FLOAT64_TOKEN),
                     ('group_barriers', _BARRIER_TOKEN),
-                    ('group_atomics', _ATOMIC_TOKEN),
+                    ('storage_atomics', _ATOMIC_TOKEN),
                     ('derivatives', _DERIVATIVE_TOKEN if stage == 'fragment' else None),
                 ):
                     if pattern is None:
@@ -433,9 +492,20 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
                             'symbol': match[0],
                         })
 
+    # Slang's C++ target gives every lane its own copy of a groupshared variable. That matches the shader only while
+    # no lane observes another lane's value, which needs a barrier or an atomic update. A lexical scan cannot tell
+    # which operand an atomic call updates, so any atomic beside reachable groupshared storage is a group atomic.
+    for name, (is_group_shared, is_atomic, source, line) in sorted(reachable_storage.items()):
+        finding = {'source': source, 'line': line, 'symbol': name}
+        if is_group_shared and (is_atomic or findings['storage_atomics']):
+            findings['group_atomics'].append(finding)
+        elif is_atomic and not is_group_shared:
+            findings['storage_atomics'].append(finding)
+
     return {
         'float64': bool(findings['float64']),
         'group_barriers': bool(findings['group_barriers']),
+        'storage_atomics': bool(findings['storage_atomics']),
         'group_atomics': bool(findings['group_atomics']),
         'derivatives': bool(findings['derivatives']),
         'evidence': {key: value[0] for key, value in findings.items() if value},
@@ -525,6 +595,7 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
         'hardware_ray_pipeline': False,
         'software_ray_queries': False,
         'group_barriers': False,
+        'storage_atomics': False,
         'group_atomics': False,
         'derivatives': False,
         'built_ins': [],
@@ -570,6 +641,7 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
             'hardware_ray_pipeline': False,
             'software_ray_queries': False,
             'group_barriers': False,
+            'storage_atomics': False,
             'group_atomics': False,
             'derivatives': False,
         }
@@ -690,7 +762,7 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                     'workgroup_size': _program_workgroup_size(program),
                     'source': program_source,
                     'compiled_source': program['source'],
-                    'requirements': {key: reqs[key] for key in ('float64', 'group_barriers', 'group_atomics', 'derivatives')},
+                    'requirements': {key: reqs[key] for key in PROGRAM_REQUIREMENTS},
                     'evidence': reqs['evidence'],
                     'source_map': {
                         'source': program_source,
@@ -703,7 +775,7 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                 }
             record = program_records[pid]
             reqs = record['requirements']
-            for key in ('float64', 'group_barriers', 'group_atomics', 'derivatives'):
+            for key in PROGRAM_REQUIREMENTS:
                 if reqs[key]:
                     pass_requirements[key] = True
                     aggregated[key] = True
@@ -721,7 +793,13 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                 violations, configuration=configuration, node=node_id, program_id=pid, source=record['source'],
                 requirements={**reqs, 'evidence': record['evidence']}, host=host, feature='group_atomics',
                 label='group_atomics',
-                repair='remove interlocked group atomics or select a GPU target until CPU atomics are supported')
+                repair='move the atomic counter from groupshared memory to a storage buffer, or select a GPU target '
+                       'until CPU kernels share group memory between lanes')
+            _check_feature_requirement(
+                violations, configuration=configuration, node=node_id, program_id=pid, source=record['source'],
+                requirements={**reqs, 'evidence': record['evidence']}, host=host, feature='storage_atomics',
+                label='storage_atomics',
+                repair='remove the Interlocked update or select a device with storage atomics')
             _check_feature_requirement(
                 violations, configuration=configuration, node=node_id, program_id=pid, source=record['source'],
                 requirements={**reqs, 'evidence': record['evidence']}, host=host, feature='derivatives',
@@ -758,9 +836,59 @@ def _raise_if_violations(analysis):
               diagnostics=violations, location=violations[0]['location'])
 
 
+def cpu_atomic_source():
+    """Return Slang declarations that implement Interlocked functions and Atomic<T> for the C++ target."""
+    lines = ['// Generated CPU atomics; see cmake/shaders/cpu_kernel_prelude.h.', 'struct LudusCpuAtomic<T>', '{',
+             '    T Value;', '};']
+    for scalar in ATOMIC_SCALARS:
+        methods = []
+        for name, method in ATOMIC_OPERATIONS:
+            function = f'LudusCpuAtomic{name}'
+            interlocked = f'LudusCpuInterlocked{name}'
+            lines += [f'{scalar} {function}(__ref {scalar} destination, {scalar} value)',
+                      '{', '    __target_switch', '    {', '    case cpp:',
+                      f'        __intrinsic_asm "::ludus_cpu_kernel::Atomic{name}($0, $1)";', '    }', '}',
+                      f'void {interlocked}(__ref {scalar} destination, {scalar} value) {{ {function}(destination, value); }}',
+                      f'void {interlocked}(__ref {scalar} destination, {scalar} value, out {scalar} outOriginal)'
+                      f' {{ outOriginal = {function}(destination, value); }}']
+            methods.append(f'    [mutating] {scalar} {method}({scalar} value) {{ return {function}(this.Value, value); }}')
+        exchange = 'LudusCpuAtomicCompareExchange'
+        lines += [f'{scalar} {exchange}(__ref {scalar} destination, {scalar} comparison, {scalar} value)',
+                  '{', '    __target_switch', '    {', '    case cpp:',
+                  '        __intrinsic_asm "::ludus_cpu_kernel::AtomicCompareExchange($0, $1, $2)";', '    }', '}',
+                  f'void LudusCpuInterlockedCompareExchange(__ref {scalar} destination, {scalar} comparison, '
+                  f'{scalar} value, out {scalar} outOriginal) {{ outOriginal = {exchange}(destination, comparison, value); }}',
+                  f'void LudusCpuInterlockedCompareStore(__ref {scalar} destination, {scalar} comparison, {scalar} value)'
+                  f' {{ {exchange}(destination, comparison, value); }}',
+                  f'extension LudusCpuAtomic<{scalar}>', '{', *methods,
+                  f'    [mutating] {scalar} compareExchange({scalar} comparison, {scalar} value)'
+                  f' {{ return {exchange}(this.Value, comparison, value); }}',
+                  f'    [mutating] {scalar} sub({scalar} value) {{ return LudusCpuAtomicAdd(this.Value, {scalar}(0) - value); }}',
+                  f'    [mutating] {scalar} load() {{ return LudusCpuAtomicOr(this.Value, {scalar}(0)); }}',
+                  f'    [mutating] void store({scalar} value) {{ LudusCpuAtomicExchange(this.Value, value); }}', '}']
+    # Raw buffers call the same operations as methods on a byte offset; HLSL defines them for unsigned words.
+    lines += ['extension RWByteAddressBuffer', '{']
+    for name, operands, call in (
+            *((name, 'uint value', 'value') for name, _ in ATOMIC_OPERATIONS),
+            ('CompareExchange', 'uint comparison, uint value', 'comparison, value')):
+        values = ', '.join(f'${index + 2}' for index in range(call.count(',') + 1))
+        function = f'LudusCpuRaw{name}'
+        store = 'CompareStore' if name == 'CompareExchange' else name
+        lines += [f'    uint {function}(uint offset, {operands})', '    {', '        __target_switch', '        {',
+                  '        case cpp:', f'            __intrinsic_asm "::ludus_cpu_kernel::Atomic{name}'
+                  f'(::ludus_cpu_kernel::GetRawWord($0, $1), {values})";', '        }', '    }',
+                  f'    void LudusCpuInterlocked{store}(uint offset, {operands}) {{ {function}(offset, {call}); }}',
+                  f'    void LudusCpuInterlocked{name}(uint offset, {operands}, out uint outOriginal)'
+                  f' {{ outOriginal = {function}(offset, {call}); }}']
+    lines += ['}', '#define Atomic LudusCpuAtomic']
+    for name in [item[0] for item in ATOMIC_OPERATIONS] + ['CompareExchange', 'CompareStore']:
+        lines.append(f'#define Interlocked{name} LudusCpuInterlocked{name}')
+    return '\n'.join(lines) + '\n'
+
+
 def cpu_stage_wrapper(program, schemas):
     """Wrap authored vertex/fragment bodies as host-callable compute kernels; keep compute intact."""
-    base_source = build.shader_source(program, schemas)
+    base_source = cpu_atomic_source() + build.shader_source(program, schemas)
     stage = program['stage']
     if stage == 'compute':
         return base_source, 'rgEntry', _program_workgroup_size(program)
@@ -817,6 +945,37 @@ def _expected_type_layout(reflected_type, where):
             'elementCount': count,
             'elementType': element['scalarType'],
             'byteSize': element['byteSize'] * count,
+            'alignment': element['alignment'],
+        }
+    if kind == 'matrix':
+        rows = reflected_type.get('rowCount')
+        columns = reflected_type.get('columnCount')
+        _require_cpu(type(rows) is int and type(columns) is int and 1 <= rows <= 4 and 1 <= columns <= 4,
+                     'Reflection', where, f'invalid matrix shape {rows}x{columns}')
+        element = _expected_type_layout(reflected_type.get('elementType'), where)
+        _require_cpu(element['kind'] == 'scalar', 'Reflection', where, 'matrix element must be scalar')
+        return {
+            'kind': 'matrix',
+            'rowCount': rows,
+            'columnCount': columns,
+            'elementType': element['scalarType'],
+            'byteSize': element['byteSize'] * rows * columns,
+            'alignment': element['alignment'],
+        }
+    if kind == 'array':
+        count = reflected_type.get('elementCount')
+        element = _expected_type_layout(reflected_type.get('elementType'), where)
+        stride = (element['byteSize'] + element['alignment'] - 1) // element['alignment'] * element['alignment']
+        # An unsized array reflects a zero count; it has no host size to check against.
+        _require_cpu(type(count) is int and count > 0, 'Reflection', where, f'invalid array length {count}')
+        _require_cpu(reflected_type.get('uniformStride') == stride, 'Reflection', where,
+                     f"array stride {reflected_type.get('uniformStride')} does not match {stride}")
+        return {
+            'kind': 'array',
+            'elementCount': count,
+            'elementType': element,
+            'stride': stride,
+            'byteSize': stride * count,
             'alignment': element['alignment'],
         }
     if kind == 'struct':
@@ -876,6 +1035,31 @@ def _check_schema_matches_struct(layout, schema, where):
                          f"expected vector {scalar}x{count} for schema field '{expected['id']}'")
 
 
+def _expected_texel(kind_info, where):
+    """Return (component type, component count) of a texture's shader-visible texel."""
+    texel = _expected_type_layout(kind_info.get('resultType'), where)
+    _require_cpu(texel['kind'] in ('scalar', 'vector'), 'Reflection', where, 'texture texel must be a scalar or vector')
+    component = texel['scalarType'] if texel['kind'] == 'scalar' else texel['elementType']
+    _require_cpu(component in ('float32', 'uint32'), 'Reflection', where,
+                 f"unsupported texel component '{component}'; CPU textures hold float or uint components")
+    return component, texel.get('elementCount', 1)
+
+
+def encode_cpu_layout(layout, layout_digest):
+    """Serialize a verified host layout as the `layout.bin` records that the C++ executor reads."""
+    parameters = layout['parameters']
+    data = _LAYOUT_HEADER.pack(
+        CPU_LAYOUT_MAGIC, CPU_LAYOUT_VERSION, CPU_ADAPTER_VERSION, layout['pointer_bytes'], len(parameters),
+        layout['global_bytes'], *layout['workgroup_size'], 0, bytes.fromhex(layout_digest))
+    for parameter in parameters:
+        texel = parameter.get('texel', {})
+        data += _PARAMETER_RECORD.pack(
+            CPU_PARAMETER_KINDS[parameter['kind']], CPU_RESOURCE_ACCESSES[parameter['access']], parameter['offset'],
+            parameter['size'], parameter['stride'], CPU_COMPONENT_TYPES[texel.get('component')], texel.get('count', 0),
+            CPU_TEXTURE_FORMATS[texel.get('format')], parameter['name'].encode('utf-8'))
+    return data
+
+
 def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, program, host):
     """Independently validate Slang's CPU reflection JSON and return a portable host_layout descriptor."""
     where = program['id']
@@ -894,8 +1078,12 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
                      f"unsupported entry parameter semantic '{parameter.get('semanticName')}'")
     parameters = raw_reflection.get('parameters', [])
     _require_cpu(type(parameters) is list, 'Reflection', where, 'reflection parameters must be a list')
+    _require_cpu(len(parameters) <= host['max_bindings'], 'Reflection', where,
+                 f"{len(parameters)} globals exceed the limit of {host['max_bindings']} bindings; "
+                 'remove unused resources from the shader')
     entry_bindings = point.get('bindings', [])
-    _require_cpu(entry_bindings == [{'name': p['name'], 'binding': p['binding']} for p in parameters],
+    # A storage texture repeats its declared image format in the entry binding.
+    _require_cpu(entry_bindings == [{key: p[key] for key in ('name', 'binding', 'format') if key in p} for p in parameters],
                  'Reflection', where, 'entry point bindings disagree with global parameters')
 
     declared_constants = {binding['id']: schemas[binding['schema']] for binding in program.get('bindings', ())}
@@ -909,6 +1097,8 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
         _require_cpu(type(name) is str and name and name not in seen_names, 'Reflection', where,
                      f"duplicate or invalid parameter name '{name}'")
         seen_names.add(name)
+        _require_cpu(len(name.encode('utf-8')) < CPU_PARAMETER_NAME_BYTES, 'Reflection', where,
+                     f"parameter name '{name}' exceeds {CPU_PARAMETER_NAME_BYTES - 1} bytes; shorten it")
         param_where = f'{where}.{name}'
         binding = parameter.get('binding', {})
         _require_cpu(binding.get('kind') == 'uniform', 'Reflection', param_where, 'global must have uniform host binding')
@@ -916,6 +1106,8 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
         size = binding.get('size')
         kind_info = parameter.get('type', {})
         kind = kind_info.get('kind')
+        shape = kind_info.get('baseShape')
+        texel = None
         if kind == 'constantBuffer':
             expected_size = host['pointer_bytes']
             _require_cpu(type(offset) is int and offset >= 0 and offset % host['pointer_bytes'] == 0 and
@@ -926,8 +1118,9 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
             if name in declared_constants:
                 _check_schema_matches_struct(element_layout, declared_constants[name], param_where)
             access = 'constant'
+            parameter_kind = 'ConstantBuffer'
             normalized_type = element_layout
-        elif kind == 'resource' and kind_info.get('baseShape') == 'structuredBuffer':
+        elif kind == 'resource' and shape == 'structuredBuffer':
             _require_cpu(type(offset) is int and offset >= 0 and offset % host['pointer_bytes'] == 0 and
                          size == buffer_slot_size,
                          'Reflection', param_where,
@@ -939,28 +1132,65 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
                 _check_schema_matches_struct(element_layout, schemas[program['input']], param_where)
             elif name == 'outputValues' and program['stage'] == 'vertex' and program['output'] in schemas:
                 _check_schema_matches_struct(element_layout, schemas[program['output']], param_where)
+            parameter_kind = 'StructuredBuffer'
             normalized_type = element_layout
+        elif kind == 'resource' and shape == 'byteAddressBuffer':
+            _require_cpu(type(offset) is int and offset >= 0 and offset % host['pointer_bytes'] == 0 and
+                         size == buffer_slot_size,
+                         'Reflection', param_where,
+                         f'raw buffer global must have size {buffer_slot_size} aligned to {host["pointer_bytes"]}')
+            access = kind_info.get('access', 'read')
+            _require_cpu(access in ('read', 'readWrite'), 'Reflection', param_where, f"unsupported access '{access}'")
+            parameter_kind = 'ByteAddressBuffer'
+            normalized_type = {'kind': 'bytes', 'byteSize': 1, 'alignment': 1}
+        elif kind == 'resource' and shape == 'texture2D' and not kind_info.get('array') and not kind_info.get('multisample'):
+            _require_cpu(type(offset) is int and offset >= 0 and offset % host['pointer_bytes'] == 0 and
+                         size == host['pointer_bytes'],
+                         'Reflection', param_where,
+                         f'texture global must have size {host["pointer_bytes"]} aligned to {host["pointer_bytes"]}')
+            access = kind_info.get('access', 'read')
+            _require_cpu(access in ('read', 'readWrite'), 'Reflection', param_where, f"unsupported access '{access}'")
+            parameter_kind = 'StorageTexture2D' if access == 'readWrite' else 'Texture2D'
+            component, count = _expected_texel(kind_info, param_where)
+            texture_format = parameter.get('format')
+            _require_cpu(texture_format in CPU_TEXTURE_FORMATS, 'Reflection', param_where,
+                         f"unsupported storage format '{texture_format}'; expected one of "
+                         f"{sorted(item for item in CPU_TEXTURE_FORMATS if item)}")
+            texel = {'component': component, 'count': count, 'format': texture_format}
+            normalized_type = None
+        elif kind == 'samplerState':
+            _require_cpu(type(offset) is int and offset >= 0 and offset % host['pointer_bytes'] == 0 and
+                         size == host['pointer_bytes'],
+                         'Reflection', param_where,
+                         f'sampler global must have size {host["pointer_bytes"]} aligned to {host["pointer_bytes"]}')
+            access = 'read'
+            parameter_kind = 'Sampler'
+            normalized_type = None
         else:
             _fail_cpu('Reflection', param_where, f"unsupported global resource shape '{kind_info}'")
         end = offset + size
         _require_cpu(all(end <= start or offset >= prior_end for start, prior_end in occupied_globals),
                      'Reflection', param_where, 'global parameter bindings overlap')
         occupied_globals.append((offset, end))
-        normalized_parameters.append({
-            'name': name,
-            'access': access,
-            'offset': offset,
-            'size': size,
-            'element': normalized_type,
-        })
+        record = {'name': name, 'kind': parameter_kind, 'access': access, 'offset': offset, 'size': size, 'stride': 0}
+        if normalized_type is not None:
+            alignment = normalized_type['alignment']
+            record['stride'] = (normalized_type['byteSize'] + alignment - 1) // alignment * alignment
+            record['element'] = normalized_type
+        if texel is not None:
+            record['texel'] = texel
+        normalized_parameters.append(record)
 
     layout = {
         'adapter_version': CPU_ADAPTER_VERSION,
         'pointer_bytes': host['pointer_bytes'],
         'entry': entry,
         'workgroup_size': list(workgroup_size),
+        'global_bytes': max((end for _, end in occupied_globals), default=0),
         'parameters': normalized_parameters,
     }
+    _require_cpu(layout['global_bytes'] <= MAX_CPU_GLOBAL_BYTES, 'Reflection', where,
+                 f"global parameter block of {layout['global_bytes']} bytes exceeds {MAX_CPU_GLOBAL_BYTES}")
     return layout, build.identity(layout)
 
 
@@ -997,7 +1227,20 @@ def _cpu_tool_identity(helper, compiler, *, luslc=None, hash_file=build.file_has
     self_path = Path(__file__).resolve()
     paths['generator/render_graph_cpu.py'] = self_path
     hashes['generator/render_graph_cpu.py'] = hash_file(self_path)
+    prelude_path = helper / KERNEL_PRELUDE_NAME
+    _require_cpu(prelude_path.is_file(), 'Configuration', KERNEL_PRELUDE_NAME,
+                 'the helper directory has no CPU kernel prelude; select the shaders directory of a current SDK')
+    paths[f'helper/{KERNEL_PRELUDE_NAME}'] = prelude_path
+    hashes[f'helper/{KERNEL_PRELUDE_NAME}'] = hash_file(prelude_path)
     return hashes, paths
+
+
+def _prelude_arguments(prelude, host):
+    """Return slangc arguments that force-include the checked prelude in the downstream C++ compiler."""
+    if host['os'] == 'windows':
+        return ['-Xvisualstudio', f'/FI{prelude}']
+    # Slang passes these options to whichever GCC or Clang driver it selects.
+    return ['-Xgenericcpp', '-include', '-Xgenericcpp', str(prelude)]
 
 
 def _read_driver_identity(executable):
@@ -1067,7 +1310,7 @@ def resolve_downstream_compiler(compiler, host, *, cancel=None):
 
 
 def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, snapshot, work, compiler,
-                       host, cancel):
+                       host, cancel, prelude):
     source_dir = work / 'source'
     compiled = build.stage_shader_sources(source_dir, closure, snapshot, program.get('source_overrides', {}), program['id'])
     wrapper_path = source_dir / 'wrapper.slang'
@@ -1089,6 +1332,7 @@ def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, 
         '-o', str(artifact_path),
         '-reflection-json', str(reflection_path),
         '-depfile', str(depfile_path),
+        *_prelude_arguments(prelude, host),
     ]
     build.checkpoint(cancel)
     try:
@@ -1105,6 +1349,11 @@ def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, 
     artifact_bytes = artifact_path.stat().st_size
     _require_cpu(artifact_bytes <= host['max_artifact_bytes'], 'Capacity', program['id'],
                  f"CPU artifact size {artifact_bytes} exceeds limit {host['max_artifact_bytes']} bytes")
+    # Without the prelude every index is unchecked. slangc ignores options for a compiler it did not select, so
+    # check the result instead of the command.
+    _require_cpu(CPU_KERNEL_FAILURE_SYMBOL.encode('ascii') in artifact_path.read_bytes(), 'Compiler', program['id'],
+                 'the host C++ compiler ignored the checked kernel prelude; install the C++ compiler that the pinned '
+                 'slangc selects by default (GCC or Clang on macOS and Linux, Visual Studio on Windows)')
     build.verify_shader_dependencies(depfile_path, closure, source_dir, wrapper_path, program['id'])
     depfile_path.unlink()
     (output_dir / 'wrapper.slang').write_text(wrapper_source, encoding='utf-8')
@@ -1125,7 +1374,7 @@ def _checked_cpu_cache(path, expected_identity, host):
                     build.digest(build.read(path / relative, host['max_artifact_bytes'])) != expected_hash):
                 return None
         descriptor = build.document(build.read(path / 'stage.json'), 'cached cpu stage')
-        if descriptor != meta['result'] or not {'stage.json', 'reflection.json', 'wrapper.slang', descriptor['artifact']} <= set(meta['files']):
+        if descriptor != meta['result'] or not {'stage.json', LAYOUT_FILE_NAME, 'reflection.json', 'wrapper.slang', descriptor['artifact']} <= set(meta['files']):
             return None
         return descriptor
     except (ToolingError, KeyError, TypeError, OSError):
@@ -1165,7 +1414,8 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
     hash_file = build.ToolFileHashes()
     tool_hashes, tool_paths = _cpu_tool_identity(helper, compiler, luslc=snapshot.language_tool, hash_file=hash_file)
     prelude_digest = build.identity({
-        name: tool_hashes[f'helper/{name}'] for name in build.HELPERS if f'helper/{name}' in tool_hashes
+        name: tool_hashes[f'helper/{name}'] for name in (*build.HELPERS, KERNEL_PRELUDE_NAME)
+        if f'helper/{name}' in tool_hashes
     })
 
     downstream_compiler, downstream_path = resolve_downstream_compiler(compiler, resolved_host, cancel=cancel)
@@ -1226,7 +1476,7 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
                 work = stage_root / f'compile-{len(descriptors)}-{misses}'
                 artifacts, artifact_name, reflection_path = _compile_cpu_stage(
                     program, wrapper_source, entry, workgroup_size, closure, snapshot, work, compiler,
-                    resolved_host, cancel)
+                    resolved_host, cancel, helper / KERNEL_PRELUDE_NAME)
                 raw_reflection = build.document(build.read(reflection_path, resolved_host['max_artifact_bytes']),
                                                 f'{pid} reflection')
                 host_layout, layout_digest = verify_host_reflection(
@@ -1254,6 +1504,7 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
                     'requirements': program_record['requirements'],
                     'key': key,
                 }
+                (artifacts / LAYOUT_FILE_NAME).write_bytes(encode_cpu_layout(host_layout, layout_digest))
                 (artifacts / 'stage.json').write_bytes(build.encoded(descriptor))
                 files = {
                     path.name: build.digest(build.read(path, resolved_host['max_artifact_bytes']))
@@ -1296,7 +1547,7 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
                     'workgroup_size': program_record['workgroup_size'],
                     'key': key,
                     'source_map': program_record['source_map'],
-                    'bindings': program.get('bindings', []),
+                    'bindings': programs[pid].get('bindings', []),
                     'requirements': program_record['requirements'],
                     'layout_digest': descriptors[key]['layout_digest'],
                 })
@@ -1587,7 +1838,8 @@ def admit_cpu_package(path, *, host, trust_policy=None, expected_plan_digest=Non
         for feature, repair in (
             ('float64', 'select a CPU with native binary64 support or author float32 arithmetic'),
             ('group_barriers', 'remove groupshared barriers or select a GPU target'),
-            ('group_atomics', 'remove interlocked group atomics or select a GPU target'),
+            ('storage_atomics', 'remove the Interlocked update or select a device with storage atomics'),
+            ('group_atomics', 'move the atomic from groupshared memory to a storage buffer or select a GPU target'),
             ('derivatives', 'remove fragment derivatives or select a GPU target'),
         ):
             if reqs.get(feature) and not host['supported_features'].get(feature, False):
@@ -1625,11 +1877,14 @@ def admit_cpu_package(path, *, host, trust_policy=None, expected_plan_digest=Non
             'output': program['source_map']['output_schema'],
             'bindings': program.get('bindings', []),
         }
-        _, layout_digest = verify_host_reflection(
+        host_layout, layout_digest = verify_host_reflection(
             raw_reflection, entry=program['entry'], workgroup_size=program['workgroup_size'],
             schemas=schemas, program=program_meta, host=host)
         _require_cpu(layout_digest == program['layout_digest'], 'Incompatible', program['id'],
                      'reflected host layout digest mismatch')
+        _require_cpu(build.read(stage_dir / LAYOUT_FILE_NAME, MAX_CPU_ARTIFACT_BYTES) ==
+                     encode_cpu_layout(host_layout, layout_digest),
+                     'Incompatible', program['id'], 'serialized host layout does not match the reflected layout')
         admitted_programs[key] = descriptor
 
     return {

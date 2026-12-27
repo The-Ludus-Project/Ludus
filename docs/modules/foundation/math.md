@@ -342,6 +342,12 @@ operation for GPU callers; its output is zeroed/partial on failure.
 The [one-more-vertex graph](../../development/render-graph-authoring.md#sample-one-more-vertex-with-a-geometry-hierarchy)
 uses these axes for seven-point spatial importance evaluation.
 
+### Half-precision values
+
+`half_float.hpp` converts between binary32 and the IEEE 754 binary16 bit pattern.
+`EncodeHalfFloat` rounds to nearest with ties to even, keeps subnormals and signed zero,
+and returns infinity above the finite range. `DecodeHalfFloat` is exact.
+
 ### Integer-weighted choices
 
 Use `TryNextWeightedIndex` from `random.hpp` for an ordered table of
