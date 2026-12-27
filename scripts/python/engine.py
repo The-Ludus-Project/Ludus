@@ -2920,6 +2920,12 @@ def install_windows_runtime_sdk(root: Path, preset: str, *, behavior: bool = Fal
     return 0
 
 
+def verify_wildlife_replay(play: str, installed: str) -> None:
+    """Both programs emit one completed-tick checkpoint digest per line, in tick order."""
+    if not play.strip() or play != installed:
+        raise EngineError("Wildlife traces differ or are empty. Compare the Play and SDK --trace output.")
+
+
 def command_install_sdk(args: argparse.Namespace) -> int:
     root = repo_root()
     preset = args.preset
@@ -2974,6 +2980,11 @@ def command_install_sdk(args: argparse.Namespace) -> int:
     run([consumer_build / "ludus_sdk_game_checkpoint"], cwd=root, env=tool_env(root))
     run([consumer_build / "ludus_sdk_weather_player"], cwd=root, env=tool_env(root))
     run([consumer_build / "ludus_sdk_climate_player"], cwd=root, env=tool_env(root))
+    cmake_build(root, preset, ["--target", "ludus_wildlife_player"])
+    play = build_dir / "apps" / "first_person_player" / "ludus_wildlife_player"
+    reference = run([play, "--trace"], cwd=root, env=tool_env(root), capture=True)
+    wildlife = run([consumer_build / "ludus_sdk_wildlife_player", "--trace"], cwd=root, env=tool_env(root), capture=True)
+    verify_wildlife_replay(reference.stdout, wildlife.stdout)
     run([consumer_build / "fixed_tick" / "ludus_sdk_fixed_tick"], cwd=root, env=tool_env(root))
     run([consumer_build / "gameplay_agents" / "ludus_world_agent_replay"], cwd=root, env=tool_env(root))
     run([consumer_build / "gameplay_agents" / "waypoints" / "ludus_gameplay_waypoint_replay"],

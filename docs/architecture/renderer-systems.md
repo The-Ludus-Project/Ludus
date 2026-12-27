@@ -9289,6 +9289,11 @@ covariance, and the deterministic kernel measures the underlying model limit.
 | −45° | G | 0.90 ± 8.77 | 3.21 ± 10.31 | 0.2007 ± 0.0208 |
 | −45° | B | 0.36 ± 2.00 | 0.35 ± 6.68 | 0.1367 ± 0.0068 |
 
+The [Vulkan run on Intel UHD Graphics 620](https://github.com/The-Ludus-Project/Ludus/issues/3132#issuecomment-8127531723)
+used the same six seeds and 32 samples per probe. All 27 matched comparisons
+passed, and both tracers passed the normal and mirrored controls. Across RGB and all three
+angles, the largest absolute CPU–GPU differences were 0.000124 mm in centroid,
+0.000207 percentage points in imbalance and `2.58e-6` sr⁻¹ in raw disk radiance.
 
 The independent directional walk used 12 batches of 262,144 photons for each
 channel and incidence. The two six-batch halves differed by at most 0.106 mm

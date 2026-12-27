@@ -48,11 +48,12 @@ struct PackContents final
     }
 };
 
-/// Choose the oldest version of every required pack that satisfies all requirements.
+/// Select releases satisfying the declared requirements and any pins in the requested order.
 /// @param outSelection Selected entries by pack ID, borrowed from the library; written when no finding blocks.
 [[nodiscard]] bool SelectPacks(const EnvironmentProject& project,
                                const EnvironmentPackLibrary& library,
                                foundation::Array<const EnvironmentPackEntry*>& outSelection,
+                               EnvironmentVersionPreference preference,
                                FindingCollector& inoutFindings) noexcept;
 
 /// Read and check every file the entry's manifest names.
@@ -88,4 +89,16 @@ struct PackContents final
 /// Find an inventory record; null when the catalog does not hold the resource.
 [[nodiscard]] const procedural::BiomeAssetRecord*
 FindInventoryRecord(const foundation::Array<procedural::BiomeAssetRecord>& inventory, std::string_view id) noexcept;
+
+/// Check that the full selected closure matches the exact pins, when present.
+[[nodiscard]] bool VerifyPins(const EnvironmentProject& project,
+                              const foundation::Array<PackContents>& packs,
+                              FindingCollector& inoutFindings) noexcept;
+
+/// Merge embedded palette slots below local overrides and substitute the selected recipe before validation.
+[[nodiscard]] bool ApplyPresetSources(const EnvironmentProject& project,
+                                      foundation::Array<PackContents>& inoutPacks,
+                                      procedural::BiomePalette& inoutOverrides,
+                                      PackIdentifier& outRecipe,
+                                      FindingCollector& inoutFindings) noexcept;
 } // namespace ludus::content::environment_pack
