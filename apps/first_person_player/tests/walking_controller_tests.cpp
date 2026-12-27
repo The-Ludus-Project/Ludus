@@ -641,4 +641,12 @@ TEST_CASE("A tilted collider group reclassifies walkable surfaces from world nor
     float64 dropMetres = 0;
     REQUIRE(controller.FindFloorBelow(dropMetres) == true);
     CHECK(dropMetres == Catch::Approx(0.2).margin(CONTACT_MARGIN_METRES));
+
+    // Translating the deck below the authored world floor updates mLowestWorldY for FindFloorBelow.
+    REQUIRE(controller.SetGroupPose(PANEL_GROUP, { .TranslationWorld = {0, -6, 0}, .Rotation = pitch }) == true);
+    REQUIRE(controller.Place({0.0, -3.5, 1.0}) == WalkingController::StartStatus::Ready);
+    dropMetres = 0;
+    REQUIRE(controller.FindFloorBelow(dropMetres) == true);
+    CHECK(dropMetres ==
+          Catch::Approx(-3.5 - WalkingDimensions{}.Standing.EyeHeightMetres + 6.0).margin(CONTACT_MARGIN_METRES));
 }

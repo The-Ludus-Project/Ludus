@@ -220,10 +220,30 @@ TEST_CASE("Sequence door collision follows accepted pose, rolls back cleanly, an
     CHECK(scene.Items[0].MeshToWorld == leaf.MeshToWorld);
     CHECK(walk.HasLineOfSight({3.5, 1.6, 0.0}) == false);
 
-    // Restart and open fully to 90 degrees: player can now walk through the clear opening.
+    // Stand inside the 45-degree intermediate swing (outside both 0 and 90 degrees): playback freezes instead of
+    // jumping through the player at later timestamps, then resumes once the player clears.
+    const math::Vector3d intermediateEyeWorld{
+        2.0 + 0.5 * static_cast<float64>(math::Cos(math::DegreesToRadians(45.0F))),
+        1.6,
+        -0.5 + 0.5 * static_cast<float64>(math::Sin(math::DegreesToRadians(45.0F)))};
     interaction.SimulationSeconds = 1.0;
+    REQUIRE(walk.Place(intermediateEyeWorld) == WalkingController::StartStatus::Ready);
     REQUIRE(player.Interact(interaction) == true);
+    CHECK(player.Stage(1.5, scene, walk) == false);
+    CHECK(scene.Items[0].MeshToWorld == leaf.MeshToWorld);
+    CHECK(player.Stage(2.0, scene, walk) == false);
+    CHECK(scene.Items[0].MeshToWorld == leaf.MeshToWorld);
+    CHECK(player.HasCompletedClip() == false);
+
+    // Step clear: the clip resumes at the frozen 45-degree pose rather than jumping directly to 90 degrees.
+    REQUIRE(walk.Place(EYE_START) == WalkingController::StartStatus::Ready);
     REQUIRE(player.Stage(2.0, scene, walk) == true);
+    CHECK(scene.Items[0].MeshToWorld.Columns[0].X == Catch::Approx(math::Cos(math::DegreesToRadians(45.0F))));
+    player.Finish(true, scene, walk);
+    CHECK(player.HasCompletedClip() == false);
+
+    // Now advance to 90 degrees (0.5 s after resuming at t = 2.0): player can walk through the clear opening.
+    REQUIRE(player.Stage(2.5, scene, walk) == true);
     player.Finish(true, scene, walk);
     const math::Affine3 openPose = scene.Items[0].MeshToWorld;
     CHECK(walk.HasLineOfSight({3.5, 1.6, 0.0}) == true);
@@ -236,14 +256,14 @@ TEST_CASE("Sequence door collision follows accepted pose, rolls back cleanly, an
 
     // Stand in the closed doorway while the clip is closing: render and collision pause together at the open pose.
     REQUIRE(walk.Place({2.0, 1.6, 0.0}) == WalkingController::StartStatus::Ready);
-    CHECK(player.Stage(3.0, scene, walk) == false);
+    CHECK(player.Stage(3.5, scene, walk) == false);
     CHECK(scene.Items[0].MeshToWorld == openPose);
     CHECK(walk.HasLineOfSight({3.5, 1.6, 0.0}) == true);
     CHECK(player.HasCompletedClip() == false);
 
     // Step clear of the doorway: the clip completes closing and blocks the doorway again.
     REQUIRE(walk.Place(EYE_START) == WalkingController::StartStatus::Ready);
-    REQUIRE(player.Stage(3.1, scene, walk) == true);
+    REQUIRE(player.Stage(3.6, scene, walk) == true);
     player.Finish(true, scene, walk);
     CHECK(player.HasCompletedClip() == true);
     CHECK(scene.Items[0].MeshToWorld.Columns[0].X == Catch::Approx(1.0F));

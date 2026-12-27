@@ -207,6 +207,8 @@ struct PlayerSequences::State final
         uint32 TicksPerSecond = 0;
         uint32 ColliderGroup = 0;
         float64 StartedSeconds = 0;
+        float64 BlockedAtSeconds = 0;
+        float64 StagedSimulationSeconds = 0;
         bool IsRunning = false;
         bool IsFinished = false;
         bool IsBlocked = false;
@@ -354,8 +356,9 @@ bool PlayerSequences::Stage(float64 simulationSeconds,
             continue;
         }
         const uint64 span = clip.LastTick - clip.FirstTick;
+        const float64 sampleSeconds = clip.IsBlocked == true ? clip.BlockedAtSeconds : simulationSeconds;
         const float64 ticks =
-            math::Max(simulationSeconds - clip.StartedSeconds, 0.0) * static_cast<float64>(clip.TicksPerSecond);
+            math::Max(sampleSeconds - clip.StartedSeconds, 0.0) * static_cast<float64>(clip.TicksPerSecond);
         const uint64 offset = ticks >= static_cast<float64>(span) ? span : static_cast<uint64>(ticks);
         sequencer::SequenceObjectSample sample;
         if (sequencer::TryEvaluateSequenceObject(clip.Sampler, clip.Binding, {clip.FirstTick + offset}, sample) !=
@@ -395,14 +398,20 @@ bool PlayerSequences::Stage(float64 simulationSeconds,
                 if (clip.IsBlocked == false)
                 {
                     clip.IsBlocked = true;
+                    clip.BlockedAtSeconds = simulationSeconds;
                     LUDUS_LOG_INFO(LOG_SEQUENCE,
                                    "{} / Interact Sequence paused while the player blocks the moving collider.",
                                    clip.Source->Entity);
                 }
                 continue;
             }
-            clip.IsBlocked = false;
+            if (clip.IsBlocked == true)
+            {
+                clip.StartedSeconds += math::Max(simulationSeconds - clip.BlockedAtSeconds, 0.0);
+                clip.IsBlocked = false;
+            }
             clip.StagedPose = candidatePose;
+            clip.StagedSimulationSeconds = simulationSeconds;
         }
         bool hasChangedPose = false;
         for (State::Part& part : clip.Parts)
@@ -471,6 +480,7 @@ void PlayerSequences::Finish(bool hasAcceptedScene,
             if (clip.IsBlocked == false)
             {
                 clip.IsBlocked = true;
+                clip.BlockedAtSeconds = clip.StagedSimulationSeconds;
                 LUDUS_LOG_INFO(LOG_SEQUENCE,
                                "{} / Interact Sequence paused while the player blocks the moving collider.",
                                clip.Source->Entity);

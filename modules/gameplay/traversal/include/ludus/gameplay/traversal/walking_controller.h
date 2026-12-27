@@ -301,6 +301,7 @@ private:
     [[nodiscard]] static StartStatus cookSet(foundation::BorrowedView<const StaticColliderInstance> instances,
                                              ColliderSet& inoutSet) noexcept;
     [[nodiscard]] const ColliderSet* findGroupOrNull(foundation::uint32 group) const noexcept;
+    void refreshLowestWorldY() noexcept;
     [[nodiscard]] bool hasGeometry() const noexcept;
     [[nodiscard]] static Hit chooseNearest(const Hit& first, const Hit& second) noexcept;
     [[nodiscard]] static Hit castMesh(const physics::collision::TriangleMesh& mesh,

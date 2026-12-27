@@ -168,6 +168,27 @@ bool HasNonIdentityGroupPose(const ColliderGroupPose& pose) noexcept
            HasGroupRotation(pose.Rotation) == true;
 }
 
+float64 ComputeTransformedMinY(const math::Aabb3& bounds, const ColliderGroupPose& pose) noexcept
+{
+    const math::Vector3d corners[]{
+        {static_cast<float64>(bounds.Min.X), static_cast<float64>(bounds.Min.Y), static_cast<float64>(bounds.Min.Z)},
+        {static_cast<float64>(bounds.Max.X), static_cast<float64>(bounds.Min.Y), static_cast<float64>(bounds.Min.Z)},
+        {static_cast<float64>(bounds.Min.X), static_cast<float64>(bounds.Max.Y), static_cast<float64>(bounds.Min.Z)},
+        {static_cast<float64>(bounds.Max.X), static_cast<float64>(bounds.Max.Y), static_cast<float64>(bounds.Min.Z)},
+        {static_cast<float64>(bounds.Min.X), static_cast<float64>(bounds.Min.Y), static_cast<float64>(bounds.Max.Z)},
+        {static_cast<float64>(bounds.Max.X), static_cast<float64>(bounds.Min.Y), static_cast<float64>(bounds.Max.Z)},
+        {static_cast<float64>(bounds.Min.X), static_cast<float64>(bounds.Max.Y), static_cast<float64>(bounds.Max.Z)},
+        {static_cast<float64>(bounds.Max.X), static_cast<float64>(bounds.Max.Y), static_cast<float64>(bounds.Max.Z)},
+    };
+    float64 lowestWorldY = static_cast<float64>(collision::MAX_COORDINATE_METERS);
+    for (const math::Vector3d corner : corners)
+    {
+        const math::Vector3d posed = pose.TranslationWorld + RotateVector(pose.Rotation, corner);
+        lowestWorldY = math::Min(lowestWorldY, posed.Y);
+    }
+    return lowestWorldY;
+}
+
 /// Cook one partition. An empty or entirely degenerate partition stays uncooked.
 WalkingController::StartStatus CookPartition(BorrowedView<const math::Vector3> positionsWorld,
                                              BorrowedView<const uint32> indices,
@@ -373,7 +394,6 @@ WalkingController::StartStatus WalkingController::build(BorrowedView<const Stati
     {
         return StartStatus::NoGeometry;
     }
-    float64 lowestWorldY = static_cast<float64>(collision::MAX_COORDINATE_METERS);
     for (ColliderSet& set : mColliders)
     {
         const StartStatus cooked = cookSet(instances, set);
@@ -381,16 +401,8 @@ WalkingController::StartStatus WalkingController::build(BorrowedView<const Stati
         {
             return cooked;
         }
-        if (set.Support.IsCooked() == true)
-        {
-            lowestWorldY = math::Min(lowestWorldY, static_cast<float64>(set.Support.GetBoundsMesh().Min.Y));
-        }
-        if (set.Obstacle.IsCooked() == true)
-        {
-            lowestWorldY = math::Min(lowestWorldY, static_cast<float64>(set.Obstacle.GetBoundsMesh().Min.Y));
-        }
     }
-    mLowestWorldY = lowestWorldY;
+    refreshLowestWorldY();
     return StartStatus::Ready;
 }
 
@@ -549,6 +561,33 @@ const WalkingController::ColliderSet* WalkingController::findGroupOrNull(uint32 
     return nullptr;
 }
 
+void WalkingController::refreshLowestWorldY() noexcept
+{
+    float64 lowestWorldY = static_cast<float64>(collision::MAX_COORDINATE_METERS);
+    for (const ColliderSet& set : mColliders)
+    {
+        if (set.IsEnabled == false)
+        {
+            continue;
+        }
+        if (set.Support.IsCooked() == true)
+        {
+            const float64 minY = set.HasNonIdentityPose == false
+                                     ? static_cast<float64>(set.Support.GetBoundsMesh().Min.Y)
+                                     : ComputeTransformedMinY(set.Support.GetBoundsMesh(), set.Pose);
+            lowestWorldY = math::Min(lowestWorldY, minY);
+        }
+        if (set.Obstacle.IsCooked() == true)
+        {
+            const float64 minY = set.HasNonIdentityPose == false
+                                     ? static_cast<float64>(set.Obstacle.GetBoundsMesh().Min.Y)
+                                     : ComputeTransformedMinY(set.Obstacle.GetBoundsMesh(), set.Pose);
+            lowestWorldY = math::Min(lowestWorldY, minY);
+        }
+    }
+    mLowestWorldY = lowestWorldY;
+}
+
 bool WalkingController::hasGeometry() const noexcept
 {
     for (const ColliderSet& set : mColliders)
@@ -582,6 +621,7 @@ bool WalkingController::SetGroupEnabled(uint32 group, bool isEnabled) noexcept
                 return false;
             }
         }
+        refreshLowestWorldY();
         return true;
     }
     return false;
@@ -671,6 +711,7 @@ bool WalkingController::SetGroupPose(uint32 group, const ColliderGroupPose& pose
                 return false;
             }
         }
+        refreshLowestWorldY();
         return true;
     }
     return false;
