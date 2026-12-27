@@ -157,13 +157,15 @@ void EditSeam(WorldVoxelPanel& inoutPanel)
     REQUIRE(inoutPanel.GetSession().GetLastReport().RebuiltChunkCount == 2);
 }
 
-void ChooseDecision(QWidget& inoutParent, QMessageBox::StandardButton choice, const QString& corruptPath = {})
+void ChooseDecision(WorldVoxelPanel& inoutPanel, QMessageBox::StandardButton choice, const QString& corruptPath = {})
 {
-    QTimer::singleShot(0, &inoutParent, [choice, corruptPath]() {
+    const QString asset = inoutPanel.GetSession().GetProjectRelativePath();
+    REQUIRE(asset.isEmpty() == false);
+    QTimer::singleShot(0, &inoutPanel, [choice, corruptPath, asset]() {
         QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         REQUIRE(boxOrNull != nullptr);
         CHECK(boxOrNull->defaultButton() == boxOrNull->button(QMessageBox::Cancel));
-        CHECK(boxOrNull->text().contains(QStringLiteral("grid.luvox")) == true);
+        CHECK(boxOrNull->text().contains(asset) == true);
         REQUIRE(boxOrNull->button(choice) != nullptr);
         if (corruptPath.isEmpty() == false)
         {
