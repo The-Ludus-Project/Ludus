@@ -62,7 +62,7 @@ def analysis_commands(root: Path, entries: list[dict], tidy: str, sysroot: Path,
                 index += 2
                 continue
             if flag == "-sWASM_WORKERS=1":
-                # em++ 4.0.23 expands this driver setting before calling Clang.
+                # em++ 7.0.5 expands this driver setting before calling Clang.
                 flags.extend(("-matomics", "-mbulk-memory", "-D__EMSCRIPTEN_SHARED_MEMORY__=1",
                               "-D__EMSCRIPTEN_WASM_WORKERS__=1"))
             elif flag not in ("-c", entry["file"]) and not flag.startswith("--use-port="):
@@ -74,7 +74,7 @@ def analysis_commands(root: Path, entries: list[dict], tidy: str, sysroot: Path,
         # the old opt-in flag; keep C++23 and error checks without that override.
         # https://releases.llvm.org/19.1.0/tools/clang/docs/ReleaseNotes.html#c-language-changes
         flags += ["-I" + str(sysroot.parent / "ports/emdawnwebgpu/emdawnwebgpu_pkg/webgpu/include"),
-                  "--target=wasm32-unknown-emscripten", f"--sysroot={sysroot}", "-DEMSCRIPTEN",
+                  "--target=wasm32-unknown-emscripten", f"--sysroot={sysroot}",
                   "-isystem", str(sysroot / "include/c++/v1"),
                   "-isystem", str(sysroot / "include/compat")]
         commands.append([tidy, "--warnings-as-errors=*", str(source), "--", *flags])
