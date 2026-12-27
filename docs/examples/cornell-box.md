@@ -10,8 +10,8 @@ You only edit the sample; the engine stays unchanged.
 The starting scene is an open room with a red left wall, green right wall, two
 white blocks and a ceiling light. Geometry and direct lighting live in a
 [LUSL](../modules/tooling/shader-language.md) shader drawn through Ludus's public
-fullscreen API. Mesh loading, general mesh
-rendering and path tracing are future work. There is no indirect illumination,
+fullscreen API. For imported geometry and path tracing, see the
+[reference scene](reference-scene.md). There is no indirect illumination,
 color bleeding or progressive accumulation; a small constant ambient term keeps
 unlit faces visible. Sixteen fixed light samples give stable but stepped shadows.
 
@@ -27,7 +27,7 @@ for the numbered lessons. The screenshots show the sample running on macOS Metal
 Window decoration and small GPU differences can vary.
 
 Use a Ludus checkout that contains `examples/cornell-box`. This sample is not yet
-an option in **New Project**; that dialog creates the minimal native template.
+an option in **New Project**.
 For this lesson, open the included sample. It consumes an installed SDK and does
 not compile engine sources into the application.
 

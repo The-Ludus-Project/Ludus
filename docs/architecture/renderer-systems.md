@@ -4536,26 +4536,45 @@ ctest --preset macos-clang-development -R 'RT1 white furnace sphere' --verbose
 `CopyReferencePixels` copies raw linear means and committed counts without
 exposure/tonemapping. `CopyReferencePixelRange` copies a run of the same pixels, so an
 interactive caller can spread a large image over several frames, as the
-[Editor's Reference window](render-graph-frame-capture.md#rt1-display-refresh) does. `EncodeReferenceHdr` writes `256 + Width*Height*16` bytes:
-magic `LUHDR01\0`, little-endian version/profile/sampler/header sizes at bytes
-8/12/16/20, width/height/target/depth/roulette/flags at 24–44, seed/revision and two
-64-bit scene digest words at 48–72, secondary range/mip/light count at 80–88,
-column-major world-to-clip floats at 96–159, eye at 160–171 and environment at
-172–183. Optical wavelength in metres occupies byte 92 (zero for geometric transport);
-remaining header bytes are reserved zero. Flags encode CPU (1), center
-rays (2), orthographic (4), reverse-Z (8), infinite far (16), partial (32),
-GPU compute (64), resampled light sampling (128), scalar optical connections (256), an
-absorbing medium (512, with its absorption at bytes 184–195 and boundary triangle count at 196) and the
-[multiple-scattering GGX profile](#multiple-scattering-ggx-profile) (1024); neither
-traversal bit marks native queries. The sampler field is 1 for `UniformArea`,
-2 and 3 for the resampled modes with flag 128, and 4 for
-`SeparateDirectional` without that flag. `scripts/reference-hdr` rejects other pairings and records
-`light_sampling` in its manifest, with `center_rays` for flag 2 and `material_profile` for flag 1024.
-The scalar optical connection profile and its CPU/GPU contract are described in
-[render-graph authoring](../development/render-graph-authoring.md#trace-scene-optical-connections).
-Each top-left ordered pixel contains three FP32 mean RGB channels and a uint32
-committed count. The light count/digest identify the retained scene; applications
-must save original light/asset inputs for independent scene reconstruction.
+[Editor's Reference window](render-graph-frame-capture.md#rt1-display-refresh) does.
+[`EncodeReferenceHdr`](../../modules/graphics/renderer/src/internal/reference_services.h)
+writes `256 + Width*Height*16` little-endian bytes. Pixels start at the top left
+in row order. Each holds three FP32 mean RGB channels and a uint32 committed
+count. Keep the original scene, lights and capture settings for reconstruction.
+For example, the polarimetric flag alone cannot recover an analyzer axis.
+
+| Header bytes (inclusive) | Contents in order |
+| --- | --- |
+| 0–7 | Magic `LUHDR01\0` |
+| 8–23 | Four uint32 values for schema, lighting profile, sampler and header size |
+| 24–47 | Six uint32 values for width, height, target samples, maximum depth, roulette depth and flags |
+| 48–79 | Four uint64 values for seed, revision, low scene digest word and high scene digest word |
+| 80–95 | FP32 secondary range at 80, uint32 texture mip and light count at 84 and 88, FP32 optical wavelength in metres at 92 (zero for geometric transport) |
+| 96–183 | FP32 column-major world-to-clip matrix at 96, camera position at 160 and RGB environment at 172 |
+| 184–215 | [Medium](#homogeneous-absorbing-medium-reference) absorption RGB at 184, boundary triangle count at 196, scattering RGB at 200 and phase at 212. Coefficients are FP32 per metre. Count and phase are uint32. Absent fields are zero. |
+| 216–255 | Reserved, written as zero |
+
+Flags 1 and 64 select CPU oracle and GPU compute respectively. Native
+queries clear both bits. Camera flags are center rays (2), orthographic (4),
+reverse-Z (8) and infinite far (16). Flag 32 marks a partial capture, 512 a
+bounded medium and 1024 the [multiple-scattering GGX profile](#multiple-scattering-ggx-profile).
+Samplers 1 (`UniformArea`) and 4 (`SeparateDirectional`) clear flag 128.
+Resampled modes 2 and 3 set it. `scripts/reference-hdr` checks these pairings
+and reports `light_sampling`, `center_rays` and `material_profile`.
+
+Flag 256 selects [optical connections](../development/render-graph-authoring.md#trace-scene-optical-connections)
+with a positive wavelength, sampler 1 and CPU oracle or GPU compute. The
+writer records one choice per row. The [capture description](../../modules/graphics/renderer/include/ludus/graphics/renderer/reference.hpp)
+defines which combinations the renderer supports.
+
+| Optical setting | Default when clear | Flag values |
+| --- | --- | --- |
+| Connection | Angular spectrum | 2048 single-edge UTD, 4096 Fraunhofer, 32768 multiple-edge UTD |
+| Spectrum | Monochromatic | 8192 visible |
+| Path sampling | Camera subpaths | 16384 bidirectional with one light vertex, 262144 bidirectional with longer light subpaths |
+| Light sampling | Classical | 65536 wave terms |
+| Polarization | Scalar | 131072 polarimetric |
+| Edge boundary | Absorbing | 524288 conducting |
 
 The independent [installed SDK fixture](../../tests/sdk_consumer/reference_capture.cpp)
 uses only public APIs and FoundationFilesystem atomic publication. Configure
@@ -4568,9 +4587,28 @@ without changing radiance with:
 python scripts/reference-hdr out/reference.luhdr --pfm out/reference.pfm --manifest out/reference.json
 ```
 
-PFM rows are flipped to its bottom-up convention; JSON retains counts, settings,
-digest and capture SHA-256. Partial files remain visibly marked. Invalid headers,
-counts and negative/nonfinite pixels are rejected.
+PFM rows are flipped to its bottom-up convention. JSON retains sample count
+extrema, settings, digest and capture SHA-256. Partial files remain visibly
+marked. The decoder checks header fields, sample counts and finite,
+nonnegative RGB.
+
+**Reader limitation ([#4263](https://github.com/The-Ludus-Project/Ludus/issues/4263)).** The [Python decoder](../../scripts/python/capture_hdr.py)
+shared by `scripts/reference-hdr` and `scripts/compare-render` rejects any
+bit outside the mask `0x7fff`. In a synthetic decoder check, GPU optical flags `64 | 256`
+and `64 | 256 | 2048` passed. Changing the operator to `64 | 256 | 32768`
+produced `Unsupported capture profile/header`. This check exercised the file
+reader only. Its operator labels also lack multiple-edge UTD, so widening
+the accepted mask alone would mislabel that capture as angular spectrum.
+
+**Acceptance for offline parity.** Feed both tools native CPU and GPU files
+for each supported option above, including a polarimetric medium and an
+older geometric control. Check decoded RGB and counts against
+`CopyReferencePixels` and the named settings against the capture request.
+Pair each rejected combination with a valid case carrying the same bit.
+For example, multiple-edge UTD must decode in vacuum and reject with a
+medium. Also reject unknown bits and two simultaneous connection operators.
+Keep parity unresolved if either traversal loses samples, settings or an
+entire capture during import.
 
 #### Advisory RT1 receiver bias trial
 
@@ -6055,6 +6093,29 @@ isolates partitioning from compiler changes. Each run records executable hashes.
 Benchmark mode omits the
 small CPU-oracle render; run the ordinary regression separately. GPU timings must
 be available; the harness never substitutes CPU time for missing GPU measurements.
+
+**Reviewing saved opacity measurements ([#4265](https://github.com/The-Ludus-Project/Ludus/issues/4265)).** The native producer checks the
+sample count before saving. Static review of the [offline comparison](../../scripts/python/compare_ray_opacity.py)
+found that it ignores this count and omits a scene's linear comparison if
+even one raw file is missing. Its [percentile fixture](../../scripts/python/test_compare_ray_opacity.py)
+uses zero-filled records, so two unsampled images can give zero linear
+error. The runner also accepts an existing output directory.
+A successful command alone does not establish fresh, complete evidence.
+
+Use these acceptance checks for a new layout comparison.
+
+1. Start in a new directory. Bind each scene, layout and run to its executable
+   hash and adapter. Require both current raw files, 48 samples at every pixel,
+   finite RGB and 40 finite positive GPU intervals per run. A missing file,
+   stale run, zero count or nonfinite interval invalidates the pair. Label
+   historical display-only comparisons separately.
+2. Run the 64×64 CPU and GPU reference checks above. Keep the paired linear
+   errors alongside the display differences. Stop if either reference fails,
+   even when both layouts produce identical display bytes.
+3. Compare both run orders on the same idle adapter and repeat the baseline
+   against itself. Report per-run medians and p95. Leave a speedup unresolved
+   if its direction reverses with order or its magnitude falls within the
+   variation of the repeated baseline or unchanged scenes.
 
 On 2026-10-26, an 8-core Apple M5 GPU on macOS 26.6, Clang 23.1.3 and the
 Development profile produced the following original-executable comparison. The

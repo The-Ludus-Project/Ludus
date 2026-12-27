@@ -914,8 +914,9 @@ met only in the batch, even when that test took a fraction of a second. Batch
 44365236406 failed on a Shader API test that #1905 had made stale; the test took
 0.06 s, and it failed on every platform.
 
-`config/pull_request_tests.txt` lists the unit and Editor CTest entries that
-were selected for short runtimes in the batch's Linux Editor job.
+[`config/pull_request_tests.txt`](../../config/pull_request_tests.txt) lists
+the unit and Editor CTest entries selected for short runtimes in the batch's
+Linux Editor job.
 Use the file for current membership and CTest output for observed cost.
 The **Run quick unit and Editor tests** step runs them on every tier,
 right after the generated-source check, with `--tests-from-file` and a `--timeout`
