@@ -61,4 +61,36 @@ SequenceStatus TryGetSequenceFrameTime(const SequenceFrameSchedule& schedule,
     outTime = {wholeTicks, numerator / divisor, rate.Numerator / divisor};
     return SequenceStatus::Success;
 }
+
+SequenceStatus TryConvertSequenceTick(foundation::uint64 tick,
+                                      foundation::uint32 fromTicksPerSecond,
+                                      foundation::uint32 toTicksPerSecond,
+                                      foundation::uint64& outTick,
+                                      foundation::uint64& outNearestTick) noexcept
+{
+    if (fromTicksPerSecond == 0 || toTicksPerSecond == 0)
+    {
+        return SequenceStatus::InvalidArgument;
+    }
+    // Only multiples of from / gcd(from, to) name a whole tick of the new timebase.
+    const foundation::uint32 divisor = ComputeGreatestCommonDivisor(fromTicksPerSecond, toTicksPerSecond);
+    const foundation::uint64 step = fromTicksPerSecond / divisor;
+    const foundation::uint64 remainder = tick % step;
+    if (remainder != 0)
+    {
+        const foundation::uint64 earlier = tick - remainder;
+        foundation::uint64 later = 0;
+        const bool isLaterNearer = step - remainder < remainder && foundation::TryAdd(earlier, step, later) == true;
+        outNearestTick = isLaterNearer == true ? later : earlier;
+        return SequenceStatus::InvalidKeys;
+    }
+    foundation::uint64 converted = 0;
+    if (foundation::TryMultiply(tick / step, foundation::uint64{toTicksPerSecond / divisor}, converted) == false)
+    {
+        return SequenceStatus::OutOfRange;
+    }
+    outTick = converted;
+    outNearestTick = tick;
+    return SequenceStatus::Success;
+}
 } // namespace ludus::gameplay::sequencer

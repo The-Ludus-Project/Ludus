@@ -14,6 +14,7 @@ namespace
 namespace camera = gameplay::camera;
 namespace math = foundation::math;
 namespace rhi = graphics::rhi;
+namespace sequencer = gameplay::sequencer;
 namespace rr = graphics::renderer;
 using foundation::float32;
 using foundation::uint32;
@@ -101,11 +102,55 @@ Status RasterSequenceFrameRenderer::Initialize(rr::Renderer& inoutRenderer,
                                                rhi::DeviceHandle device,
                                                rhi::SurfaceHandle surface,
                                                foundation::BorrowedView<const rr::SceneItem> items,
+                                               foundation::BorrowedView<const RasterSequenceBinding> bindings,
                                                const RasterSequenceSettings& settings) noexcept
 {
     if (mRendererOrNull != nullptr)
     {
         return Status::InvalidState;
+    }
+    if (items.IsValid() == false || bindings.IsValid() == false)
+    {
+        return Status::InvalidDescription;
+    }
+    usize targetCount = 0;
+    for (const RasterSequenceBinding& binding : bindings)
+    {
+        if (binding.ItemIndex >= items.GetSize() || binding.TargetIndex == sequencer::SEQUENCE_NO_INDEX ||
+            math::IsFinite(binding.ItemToTarget) == false)
+        {
+            return Status::InvalidDescription;
+        }
+        targetCount = binding.TargetIndex >= targetCount ? binding.TargetIndex + 1 : targetCount;
+    }
+    foundation::Array<rr::SceneItem> baseItems;
+    foundation::Array<rr::SceneItem> posedItems;
+    foundation::Array<RasterSequenceBinding> ownedBindings;
+    foundation::Array<usize> itemBindings;
+    foundation::Array<usize> targetOverrides;
+    if (bindings.GetSize() != 0)
+    {
+        if (baseItems.TryEnsureCapacity(items.GetSize()) == false ||
+            posedItems.TryEnsureCapacity(items.GetSize()) == false ||
+            ownedBindings.TryEnsureCapacity(bindings.GetSize()) == false ||
+            itemBindings.TryResize(items.GetSize(), sequencer::SEQUENCE_NO_INDEX) == false ||
+            targetOverrides.TryResize(targetCount, sequencer::SEQUENCE_NO_INDEX) == false)
+        {
+            return Status::CapacityExceeded;
+        }
+        for (const rr::SceneItem& item : items)
+        {
+            (void)baseItems.TryAdd(item);
+        }
+        for (const RasterSequenceBinding& binding : bindings)
+        {
+            if (itemBindings[binding.ItemIndex] != sequencer::SEQUENCE_NO_INDEX)
+            {
+                return Status::InvalidDescription;
+            }
+            itemBindings[binding.ItemIndex] = ownedBindings.GetSize();
+            (void)ownedBindings.TryAdd(binding);
+        }
     }
     rr::Snapshot snapshot;
     const Status created = inoutRenderer.CreateSnapshot(items.GetDataOrNull(), items.GetSize(), snapshot);
@@ -117,13 +162,75 @@ Status RasterSequenceFrameRenderer::Initialize(rr::Renderer& inoutRenderer,
     mDevice = device;
     mSurface = surface;
     mSnapshot = snapshot;
+    mItems = foundation::Move(baseItems);
+    mPosedItems = foundation::Move(posedItems);
+    mBindings = foundation::Move(ownedBindings);
+    mItemBindings = foundation::Move(itemBindings);
+    mTargetOverrides = foundation::Move(targetOverrides);
     mSettings = settings;
     mPhase = Phase::Idle;
     return Status::Ready;
 }
 
+SequenceCaptureStatus RasterSequenceFrameRenderer::poseScene(
+    foundation::BorrowedView<const sequencer::SequenceTargetOverride> overrides) noexcept
+{
+    for (usize& target : mTargetOverrides)
+    {
+        target = sequencer::SEQUENCE_NO_INDEX;
+    }
+    for (usize index = 0; index < overrides.GetSize(); ++index)
+    {
+        const usize target = overrides[index].TargetIndex;
+        if (target >= mTargetOverrides.GetSize())
+        {
+            return SequenceCaptureStatus::UnsupportedAnimation;
+        }
+        mTargetOverrides[target] = index;
+    }
+    if (mBindings.GetSize() == 0)
+    {
+        return SequenceCaptureStatus::Success;
+    }
+    // Always start from the base items: the previous frame's pose is never an input.
+    mPosedItems.Clear();
+    for (usize index = 0; index < mItems.GetSize(); ++index)
+    {
+        rr::SceneItem item = mItems[index];
+        const usize bindingIndex = mItemBindings[index];
+        if (bindingIndex != sequencer::SEQUENCE_NO_INDEX)
+        {
+            const RasterSequenceBinding& binding = mBindings[bindingIndex];
+            const usize overrideIndex = mTargetOverrides[binding.TargetIndex];
+            if (overrideIndex != sequencer::SEQUENCE_NO_INDEX)
+            {
+                const sequencer::SequenceTargetOverride& target = overrides[overrideIndex];
+                if (target.IsVisible == false)
+                {
+                    continue;
+                }
+                if (target.HasTransform == true)
+                {
+                    item.Transform = math::Compose(target.LocalToWorld, binding.ItemToTarget);
+                }
+            }
+        }
+        // Capacity for every item was reserved by Initialize.
+        if (mPosedItems.TryAdd(item) == false)
+        {
+            return SequenceCaptureStatus::OutOfMemory;
+        }
+    }
+    return mRendererOrNull->ReplaceSnapshot(mPosedItems.GetData(), mPosedItems.GetSize(), mSnapshot) == Status::Ready
+               ? SequenceCaptureStatus::Success
+               : SequenceCaptureStatus::RenderFailed;
+}
+
 SequenceCaptureStatus
-RasterSequenceFrameRenderer::Begin(const SequenceCaptureFrame& frame, uint32 width, uint32 height) noexcept
+RasterSequenceFrameRenderer::Begin(const SequenceCaptureFrame& frame,
+                                   foundation::BorrowedView<const sequencer::SequenceTargetOverride> overrides,
+                                   uint32 width,
+                                   uint32 height) noexcept
 {
     if (mRendererOrNull == nullptr || (mPhase != Phase::Idle && mPhase != Phase::Complete))
     {
@@ -133,6 +240,11 @@ RasterSequenceFrameRenderer::Begin(const SequenceCaptureFrame& frame, uint32 wid
     if (TryBuildSequenceView(frame.Camera, width, height, view) != Status::Ready)
     {
         return SequenceCaptureStatus::InvalidArgument;
+    }
+    const SequenceCaptureStatus posed = poseScene(overrides);
+    if (posed != SequenceCaptureStatus::Success)
+    {
+        return posed;
     }
     if (mHasViewport == false || mWidth != width || mHeight != height)
     {
@@ -412,6 +524,11 @@ void RasterSequenceFrameRenderer::Reset() noexcept
     mSurface = {};
     mCompletion = {};
     mPixels.Clear();
+    mItems.Clear();
+    mPosedItems.Clear();
+    mBindings.Clear();
+    mItemBindings.Clear();
+    mTargetOverrides.Clear();
     mRowsPerBand = 0;
     mWidth = 0;
     mHeight = 0;

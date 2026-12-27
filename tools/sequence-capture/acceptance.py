@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SQ1 acceptance for ludus-sequence-capture (docs/architecture/sequencer-cinematics.md).
+"""SQ1 and object-track acceptance for ludus-sequence-capture (docs/architecture/sequencer-cinematics.md).
 
 Runs the installed or built CLI on the corridor fixture without a display server and checks,
 independently of the engine:
@@ -11,8 +11,10 @@ independently of the engine:
   cut, using a separate pinhole projection and a raster tolerance;
 * the same ordinals captured on their own match the complete run;
 * an intentionally misoriented shot fails the same landmark check (the control);
-* rerunning into a used directory, an object track and (on Linux) a missing Vulkan driver are
-  refused without committing images.
+* concurrent object tracks move, turn and hide corridor boxes in the images at exact frame times,
+  and never carry a pose from one frame into another;
+* rerunning into a used directory, a track bound to a missing object and (on Linux) a missing
+  Vulkan driver are refused without committing images.
 
 Usage: acceptance.py CLI FIXTURE_DIRECTORY WORK_DIRECTORY
 
@@ -46,6 +48,8 @@ FRAME_COUNT = 96
 CUT_ORDINAL = 48
 TICKS_PER_SECOND = 48000
 FRAMES_PER_SECOND = 24
+# corridor_objects.luseq.json uses the default sequence timebase.
+FLICKS_PER_SECOND = 705_600_000
 ENTRANCE_CAMERA = 1
 TARGET_CAMERA = 2
 LANDMARK_CENTER = (1.0, 1.0, -5.0)
@@ -53,6 +57,8 @@ LANDMARK_CENTER = (1.0, 1.0, -5.0)
 # the box's perspective asymmetry (under half a pixel here) and 8-bit coverage.
 LANDMARK_TOLERANCE_PIXELS = 2.0
 # Fewest red pixels that identify the landmark; it covers about 50 pixels at the cut.
+# A silhouette edge lands within the pixel that holds its projection.
+EDGE_TOLERANCE_PIXELS = 1.5
 MINIMUM_LANDMARK_PIXELS = 20
 POSITION_TOLERANCE = 1e-9
 LENS_TOLERANCE = 1e-6
@@ -133,9 +139,9 @@ def rotate(quaternion: tuple[float, ...], vector: tuple[float, float, float]) ->
     return (vx + 2 * (w * cx + ddx), vy + 2 * (w * cy + ddy), vz + 2 * (w * cz + ddz))
 
 
-def project(ordinal: int, point: tuple[float, float, float]) -> tuple[float, float]:
+def project(ordinal: int, point: tuple[float, float, float], camera=None) -> tuple[float, float]:
     """Pinhole projection to top-left pixel coordinates, independent of the engine's matrices."""
-    _, position, orientation, fov = expected_camera(ordinal)
+    _, position, orientation, fov = camera if camera is not None else expected_camera(ordinal)
     inverse = (-orientation[0], -orientation[1], -orientation[2], orientation[3])
     relative = tuple(point[i] - position[i] for i in range(3))
     x, y, z = rotate(inverse, relative)
@@ -161,6 +167,50 @@ def find_landmark(pixels: bytes) -> tuple[int, float, float]:
     if count == 0:
         return 0, math.nan, math.nan
     return count, sum_x / count, sum_y / count
+
+
+def object_camera(ordinal: int) -> tuple[int, tuple[float, float, float], tuple[float, ...], float]:
+    """Camera of corridor_objects.luseq.json: a four-unit approach over four seconds."""
+    return ENTRANCE_CAMERA, (0.0, 1.5, 10 - 4 * ordinal / FRAME_COUNT), (0.0, 0.0, 0.0, 1.0), 1.0
+
+
+def object_landmark(ordinal: int) -> tuple[float, float, float]:
+    """Landmark center from the fixture's linear translation keys."""
+    fraction = ordinal / FRAME_COUNT
+    return 1 - 2 * fraction, 1 + 1.5 * fraction, -5.0
+
+
+def count_pixels(pixels: bytes, matches) -> int:
+    return sum(1 for index in range(WIDTH * HEIGHT) if matches(*pixels[index * 4 : index * 4 + 3]))
+
+
+def object_near_corners(ordinal: int) -> list[tuple[float, float, float]]:
+    """Corners of the near unit box, which the fixture turns by 270 degrees through a 135-degree middle key."""
+    angle = math.radians(270 * ordinal / FRAME_COUNT)
+    center = (-1.5, 0.5, 4.0)
+    return [
+        (
+            center[0] + x * math.cos(angle) + z * math.sin(angle),
+            center[1] + y,
+            center[2] - x * math.sin(angle) + z * math.cos(angle),
+        )
+        for x in (-0.5, 0.5)
+        for y in (-0.5, 0.5)
+        for z in (-0.5, 0.5)
+    ]
+
+
+def right_edge(pixels: bytes, matches) -> int:
+    """Right border, in pixels, of the last column holding a matching pixel."""
+    return 1 + max(index % WIDTH for index in range(WIDTH * HEIGHT) if matches(*pixels[index * 4 : index * 4 + 3]))
+
+
+def is_cyan(red: int, green: int, blue: int) -> bool:
+    return red <= 100 and green >= 170 and blue >= 170
+
+
+def is_yellow(red: int, green: int, blue: int) -> bool:
+    return red >= 170 and green >= 170 and blue <= 100
 
 
 def landmark_error(directory: Path, ordinal: int) -> float:
@@ -287,34 +337,59 @@ class SequenceCaptureAcceptance(unittest.TestCase):
         self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
         self.assertEqual({path.name: path.read_bytes() for path in self.full.iterdir()}, before)
 
-    def test_object_track_is_unsupported(self) -> None:
-        document = json.loads((self.fixtures / "corridor.luseq.json").read_text(encoding="utf-8"))
-        document["bindings"].append(
-            {
-                "id": 3,
-                "label": "Crate",
-                "kind": "world-object",
-                "object": "5d1f0e7a-93c2-4b8e-a4f6-1e2d3c4b5a69",
-                "subobject": 0,
-            }
+    def test_object_tracks_pose_every_image(self) -> None:
+        output = self.make_directory("objects")
+        result = self.run_cli(self.fixtures / "corridor_objects.luseq.json", output, *DELAY_ARGUMENTS)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        manifest = self.read_manifest(output)
+        self.assertEqual(manifest["state"], "complete")
+        self.assertEqual([frame["ordinal"] for frame in manifest["frames"]], list(range(FRAME_COUNT)))
+        self.assertEqual(manifest["ticks_per_second"], FLICKS_PER_SECOND)
+        self.assertEqual({frame["objects"]["count"] for frame in manifest["frames"]}, {3})
+        for ordinal in [0, 1, CUT_ORDINAL - 1, CUT_ORDINAL, 80, FRAME_COUNT - 1]:
+            frame = manifest["frames"][ordinal]
+            time = frame["time"]
+            ticks = time["tick"] + Fraction(time["numerator"], time["denominator"])
+            self.assertEqual(ticks, Fraction(ordinal * FLICKS_PER_SECOND, FRAMES_PER_SECOND))
+            _, _, pixels = read_png(output / frame["file"])
+            count, x, y = find_landmark(pixels)
+            self.assertGreaterEqual(count, MINIMUM_LANDMARK_PIXELS, ordinal)
+            expected = project(ordinal, object_landmark(ordinal), object_camera(ordinal))
+            self.assertLessEqual(math.dist((x, y), expected), LANDMARK_TOLERANCE_PIXELS, ordinal)
+            # The far object is drawn until the exact frame of its Step key.
+            if ordinal < CUT_ORDINAL:
+                self.assertGreater(count_pixels(pixels, is_cyan), MINIMUM_LANDMARK_PIXELS, ordinal)
+            else:
+                self.assertEqual(count_pixels(pixels, is_cyan), 0, ordinal)
+            # The turned near box ends where its outermost corner projects; a quarter turn would look unturned.
+            corners = [project(ordinal, corner, object_camera(ordinal)) for corner in object_near_corners(ordinal)]
+            self.assertAlmostEqual(
+                right_edge(pixels, is_yellow), max(corner[0] for corner in corners), delta=EDGE_TOLERANCE_PIXELS
+            )
+        # The last frame alone matches the complete run: no pose is inherited from earlier frames.
+        alone = self.make_directory("objects-alone")
+        result = self.run_cli(
+            self.fixtures / "corridor_objects.luseq.json", alone, "--first", str(FRAME_COUNT - 1), "--count", "1"
         )
-        document["tracks"].append(
-            {
-                "id": 11,
-                "label": "Slide",
-                "binding": 3,
-                "channel": "translation",
-                "enabled": True,
-                "keys": [{"tick": 0, "interpolation": "linear", "value": [0, 0, 0]}],
-            }
-        )
-        directory = self.make_directory("object")
-        sequence = directory / "object.luseq.json"
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        single = self.read_manifest(alone)["frames"][0]
+        reference = manifest["frames"][FRAME_COUNT - 1]
+        self.assertEqual(single["objects"], reference["objects"])
+        _, _, first = read_png(alone / single["file"])
+        _, _, second = read_png(output / reference["file"])
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(first, second)), 1)
+
+    def test_missing_object_is_refused(self) -> None:
+        document = json.loads((self.fixtures / "corridor_objects.luseq.json").read_text(encoding="utf-8"))
+        next(row for row in document["bindings"] if row["id"] == 2)["object"] = "1f7c4a52-6b0e-4d39-8a51-90c3b2e7d614"
+        directory = self.make_directory("missing")
+        sequence = directory / "missing.luseq.json"
         sequence.write_text(json.dumps(document), encoding="utf-8")
-        output = self.make_directory("object-output")
+        output = self.make_directory("missing-output")
         result = self.run_cli(sequence, output)
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertIn("Track 11", result.stdout + result.stderr)
+        self.assertIn("Binding 2", result.stdout + result.stderr)
+        self.assertIn("Rebind", result.stdout + result.stderr)
         self.assertEqual(list(output.iterdir()), [])
 
     def test_bare_and_fractional_rates_parse(self) -> None:
