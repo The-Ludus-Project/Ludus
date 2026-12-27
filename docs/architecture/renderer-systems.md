@@ -4560,12 +4560,14 @@ For example, the polarimetric flag alone cannot recover an analyzer axis.
 | 80–95 | FP32 secondary range at 80, uint32 texture mip and light count at 84 and 88, FP32 optical wavelength in metres at 92 (zero for geometric transport) |
 | 96–183 | FP32 column-major world-to-clip matrix at 96, camera position at 160 and RGB environment at 172 |
 | 184–215 | [Medium](#homogeneous-absorbing-medium-reference) absorption RGB at 184, boundary triangle count at 196, scattering RGB at 200 and phase at 212. Coefficients are FP32 per metre. Count and phase are uint32. Absent fields are zero. |
-| 216–255 | Reserved, written as zero |
+| 216–231 | [Thin lens](#thin-lens-camera-rays): FP32 aperture diameter and focus distance in world units at 216 and 220 (zero focus is infinity), uint32 blade count at 224 and FP32 blade rotation in radians at 228. Zero without flag 1048576. |
+| 232–255 | Reserved, written as zero |
 
 Flags 1 and 64 select CPU oracle and GPU compute respectively. Native
 queries clear both bits. Camera flags are center rays (2), orthographic (4),
 reverse-Z (8) and infinite far (16). Flag 32 marks a partial capture, 512 a
-bounded medium and 1024 the [multiple-scattering GGX profile](#multiple-scattering-ggx-profile).
+bounded medium, 1024 the [multiple-scattering GGX profile](#multiple-scattering-ggx-profile)
+and 1048576 a [thin lens](#thin-lens-camera-rays).
 Samplers 1 (`UniformArea`) and 4 (`SeparateDirectional`) clear flag 128.
 Resampled modes 2 and 3 set it. `scripts/reference-hdr` checks these pairings
 and reports `light_sampling`, `center_rays` and `material_profile`.
@@ -4602,7 +4604,7 @@ nonnegative RGB.
 
 **Reader limitation ([#4263](https://github.com/The-Ludus-Project/Ludus/issues/4263)).** The [Python decoder](../../scripts/python/capture_hdr.py)
 shared by `scripts/reference-hdr` and `scripts/compare-render` rejects any
-bit outside the mask `0x7fff`. In a synthetic decoder check, GPU optical flags `64 | 256`
+bit outside the mask `0x7fff` except the thin-lens flag. In a synthetic decoder check, GPU optical flags `64 | 256`
 and `64 | 256 | 2048` passed. Changing the operator to `64 | 256 | 32768`
 produced `Unsupported capture profile/header`. This check exercised the file
 reader only. Its operator labels also lack multiple-edge UTD, so widening

@@ -80,10 +80,10 @@ math::Vector4 GpuVector(math::Vector3 value, float32 w = 0) noexcept
 }
 // AreSceneCapturesEqual and WriteGpuPreviewCaptureUniform together name every field; classify a new
 // ReferenceCaptureDescription field in one of them. The description holds borrowed pointers and counts, so its size
-// follows the pointer width: 288 bytes on 64-bit targets and 248 bytes on 32-bit targets such as wasm32
+// follows the pointer width: 312 bytes on 64-bit targets and 272 bytes on 32-bit targets such as wasm32
 // (eight-byte aligned).
-constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT = 288;
-constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_32_BIT = 248;
+constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT = 312;
+constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_32_BIT = 272;
 constexpr usize POINTER_BYTES_64_BIT = 8;
 constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES = sizeof(void*) == POINTER_BYTES_64_BIT
                                                          ? EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT
@@ -103,8 +103,8 @@ bool AreSceneCapturesEqual(const ReferenceCaptureDescription& left, const Refere
            left.EnvironmentCoherenceWidthMeters == right.EnvironmentCoherenceWidthMeters &&
            left.EnvironmentTextureOrNull == right.EnvironmentTextureOrNull && left.Lights == right.Lights &&
            left.LightCount == right.LightCount && left.TextureMip == right.TextureMip && left.Seed == right.Seed &&
-           left.CenterRays == right.CenterRays && left.LightSampling == right.LightSampling &&
-           left.MaterialProfile == right.MaterialProfile &&
+           left.CenterRays == right.CenterRays && left.Lens == right.Lens &&
+           left.LightSampling == right.LightSampling && left.MaterialProfile == right.MaterialProfile &&
            left.OpticalWavelengthWorld == right.OpticalWavelengthWorld &&
            left.OpticalConnection == right.OpticalConnection && left.OpticalSpectrum == right.OpticalSpectrum &&
            left.OpticalPathSampling == right.OpticalPathSampling &&
@@ -2271,6 +2271,11 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     }
     // The GPU preview shades single-scattering GGX only; the RT1 profile is not silently replaced.
     if (description.MaterialProfile != ReferenceMaterialProfile::SingleScattering)
+    {
+        return Status::Unsupported;
+    }
+    // It also traces pinhole camera rays; a sharp image must not stand in for a defocused capture.
+    if (description.Lens.ApertureDiameterWorld != 0)
     {
         return Status::Unsupported;
     }

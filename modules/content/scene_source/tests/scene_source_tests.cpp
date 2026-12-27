@@ -615,6 +615,55 @@ TEST_CASE("Scene source rejects out-of-range materials and cameras", "[scene-sou
                    "camera.up");
 }
 
+TEST_CASE("Scene source cameras take a physical block instead of or beside a field of view", "[scene-source][physical]")
+{
+    namespace camera = ludus::gameplay::camera;
+    constexpr std::string_view FOV = R"("vertical_fov_degrees": 45)";
+    SceneSource scene;
+    SceneSourceError error;
+    REQUIRE(ParseSceneSource(MakeDocument(VALID_OBJECTS), scene, error) == SceneSourceStatus::Success);
+    CHECK(scene.Camera.HasPhysicalSettings == false);
+
+    // A focal length replaces the field of view: 2 atan(12 / 50) behind a 24 mm high sensor.
+    REQUIRE(ParseSceneSource(
+                ReplaceInValid(FOV, R"("physical": {"lens": {"focal_length_mm": 50, "focus_distance": "infinity"}})"),
+                scene,
+                error) == SceneSourceStatus::Success);
+    CHECK(scene.Camera.HasPhysicalSettings == true);
+    CHECK(scene.Camera.Physical.Lens.Authority == camera::CameraFieldOfViewAuthority::FocalLength);
+    CHECK(scene.Camera.Physical.Lens.IsFocusedAtInfinity == true);
+    CHECK(math::Abs(scene.Camera.VerticalFovRadians - 2 * math::Atan2(12.0, 50.0)) < 1e-6);
+
+    // Without a focal length the block adds aperture, shutter and exposure to the authored field of view.
+    REQUIRE(
+        ParseSceneSource(ReplaceInValid(FOV, R"("vertical_fov_degrees": 45, "physical": {"lens": {"f_number": 1.4}})"),
+                         scene,
+                         error) == SceneSourceStatus::Success);
+    CHECK(scene.Camera.HasPhysicalSettings == true);
+    CHECK(scene.Camera.Physical.Lens.FNumber == 1.4F);
+    CHECK(scene.Camera.Physical.Lens.VerticalFov ==
+          static_cast<ludus::foundation::float32>(scene.Camera.VerticalFovRadians));
+    CHECK(math::Abs(scene.Camera.VerticalFovRadians - math::DegreesToRadians(45.0)) < 1e-12);
+
+    RequireFailure(ReplaceInValid(FOV, R"("vertical_fov_degrees": 45, "physical": {"lens": {"focal_length_mm": 50}})"),
+                   SceneSourceStatus::InvalidValue,
+                   "camera.physical.lens.focal_length_mm: conflicts with the camera's vertical_fov_degrees; remove one "
+                   "of the two");
+    RequireFailure(ReplaceInValid(FOV, R"("physical": {})"),
+                   SceneSourceStatus::Malformed,
+                   "camera.physical.lens.focal_length_mm: is missing; add it, or give the camera a "
+                   "vertical_fov_degrees");
+    RequireFailure(ReplaceInValid(FOV, R"("vertical_fov_degrees": 45, "physical": {"lens": {"f_number": 0}})"),
+                   SceneSourceStatus::InvalidValue,
+                   "camera.physical.lens.f_number: 0 is outside 0.1 to 1000");
+    RequireFailure(ReplaceInValid(FOV, R"("vertical_fov_degrees": 45, "physical": 3)"),
+                   SceneSourceStatus::Malformed,
+                   "camera.physical: must be an object");
+    RequireFailure(ReplaceInValid(R"(, "vertical_fov_degrees": 45)", ""),
+                   SceneSourceStatus::Malformed,
+                   "camera.vertical_fov_degrees: missing member");
+}
+
 TEST_CASE("Scene source rejects unresolved references and invalid polygons", "[scene-source]")
 {
     RequireFailure(ReplaceInValid(R"("material": "Wall")", R"("material": "Floor")"),

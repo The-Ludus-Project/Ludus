@@ -1,3 +1,4 @@
+#include "aperture.slang"
 #include "coated_diffuse.slang"
 #include "dielectric.slang"
 #include "lighting_layout.h"
@@ -456,6 +457,33 @@ Hit TraceScene(Ray ray, bool isVisibility)
 #endif
 
 // --- Camera (CameraRay/GenerateReferencePrimary) -----------------------------
+// Replace a pinhole ray by the thin-lens ray of the same film point (BendReferenceCameraRay in reference_scene.cpp).
+bool BendCameraRay(uint pixel, uint sample, inout Ray inoutRay)
+{
+    uint lensWord = Band.z - 1;
+    float4 axisXAndRadius = SceneValue(lensWord + LUDUS_REFERENCE_LENS_AXIS_X_WORD);
+    float4 axisYAndInverseFocus = SceneValue(lensWord + LUDUS_REFERENCE_LENS_AXIS_Y_WORD);
+    float4 forwardAndBlades = SceneValue(lensWord + LUDUS_REFERENCE_LENS_FORWARD_WORD);
+    float forwardCosine = dot(inoutRay.DirectionWorld, forwardAndBlades.xyz);
+    if (forwardCosine <= 0)
+        return false;
+    float2 lensSample = float2(RandomValue(pixel, sample, LUDUS_REFERENCE_LENS_FIRST_DIMENSION),
+                               RandomValue(pixel, sample, LUDUS_REFERENCE_LENS_FIRST_DIMENSION + 1));
+    float2 aperturePoint = SampleUnitAperture(uint(forwardAndBlades.w), lensSample) * axisXAndRadius.w;
+    float3 lensOffsetWorld = axisXAndRadius.xyz * aperturePoint.x + axisYAndInverseFocus.xyz * aperturePoint.y;
+    float3 slopeWorld = inoutRay.DirectionWorld / forwardCosine - lensOffsetWorld * axisYAndInverseFocus.w;
+    float3 originWorld = inoutRay.OriginWorld + lensOffsetWorld;
+    float distanceScale = forwardCosine * length(slopeWorld);
+    if (IsWithinWorld(originWorld) == false || isfinite(distanceScale) == false)
+        return false;
+    inoutRay.OriginWorld = originWorld;
+    inoutRay.DirectionWorld = NormalizeOrZero(slopeWorld);
+    inoutRay.MinimumDistanceWorld *= distanceScale;
+    inoutRay.MaximumDistanceWorld = (Sampling.z & INFINITE_FAR_FLAG) == 0
+                                        ? inoutRay.MaximumDistanceWorld * distanceScale
+                                        : inoutRay.MaximumDistanceWorld + axisXAndRadius.w;
+    return isfinite(inoutRay.MaximumDistanceWorld);
+}
 bool GenerateCameraRay(uint pixel, uint sample, out Ray outRay)
 {
     uint firstProbeWord = asuint(Options.w);
@@ -527,7 +555,7 @@ bool GenerateCameraRay(uint pixel, uint sample, out Ray outRay)
     outRay.DirectionWorld = directionWorld;
     outRay.MinimumDistanceWorld = minimumWorld;
     outRay.MaximumDistanceWorld = distanceWorld;
-    return true;
+    return Band.z == 0 ? true : BendCameraRay(pixel, sample, outRay);
 }
 
 // --- Sampling ---------------------------------------------------------------

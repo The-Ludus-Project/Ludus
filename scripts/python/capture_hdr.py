@@ -64,7 +64,7 @@ def decode(data, *, keep_pixels=True):
     schema, profile, sampler, header, width, height, target, depth, roulette, flags = struct.unpack_from('<10I', data, 8)
     # Sampler 1 is UniformArea light sampling; flag 128 marks the resampled samplers, 2 for
     # ResampledProjectedSolidAngle and 3 for ResampledFormFactor. Sampler 4 separates directional lights.
-    if (schema, header) != (1, HEADER_BYTES) or profile not in (1, 2, 3, 4, 5, 6, 7, 8) or not width or not height or flags & ~32767 or (flags & 1 and flags & 64):
+    if (schema, header) != (1, HEADER_BYTES) or profile not in (1, 2, 3, 4, 5, 6, 7, 8) or not width or not height or flags & ~(32767 | 1048576) or (flags & 1 and flags & 64):
         raise ValueError('Unsupported capture profile/header')
     if (sampler, bool(flags & 128)) not in ((1, False), (2, True), (3, True), (4, False)):
         raise ValueError('Unsupported sampler version or light-sampling flag')
@@ -108,6 +108,16 @@ def decode(data, *, keep_pixels=True):
             raise ValueError('Medium captures require CPU oracle or GPU compute and supported optical connections')
     elif medium_triangles != 0 or any(absorption) or any(scattering) or phase != 0:
         raise ValueError('Medium fields without the medium flag')
+    # Flag 1048576 marks ReferenceThinLens: FP32 aperture diameter and focus distance at 216 and 220 in world units (zero
+    # focus is infinity), the uint32 blade count at 224 and the FP32 blade rotation in radians at 228.
+    aperture, focus = struct.unpack_from('<2f', data, 216)
+    blades, rotation = struct.unpack_from('<If', data, 224)
+    if flags & 1048576:
+        if not (0 < aperture < math.inf and 0 <= focus < math.inf and math.isfinite(rotation)) \
+                or (blades != 0 and not 3 <= blades <= 32) or flags & 4:
+            raise ValueError('Invalid thin-lens aperture, focus, blades or projection')
+    elif aperture != 0 or focus != 0 or blades != 0 or rotation != 0:
+        raise ValueError('Lens fields without the thin-lens flag')
     minimum, maximum, pixels = read_pixels(data, 16777215, keep_pixels)
     if not flags & 32 and minimum < target:
         raise ValueError('Complete capture has uncommitted pixels')
@@ -126,6 +136,8 @@ def decode(data, *, keep_pixels=True):
                     light_sampling={1: 'uniform_area', 2: 'resampled_projected_solid_angle',
                                     3: 'resampled_form_factor', 4: 'separate_directional'}[sampler],
                     material_profile='multiple_scattering_ggx' if flags & 1024 else 'single_scattering',
+                    thin_lens=dict(aperture_diameter_world=aperture, focus_distance_world=focus or None,
+                                   blade_count=blades, blade_rotation_radians=rotation) if flags & 1048576 else None,
                     center_rays=bool(flags & 2), partial=bool(flags & 32), minimum_samples=minimum, maximum_samples=maximum,
                     secondary_distance=struct.unpack_from('<f', data, 80)[0], texture_mip=struct.unpack_from('<I', data, 84)[0],
                     light_count=struct.unpack_from('<I', data, 88)[0], world_to_clip=list(struct.unpack_from('<16f', data, 96)),

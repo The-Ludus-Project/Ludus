@@ -2,6 +2,7 @@
 // OBJ/MTL, Ludus scene source or voxel asset) builds SceneIR -> budget plan -> LUSCN v6 bundle and a deterministic
 // import report. See docs/development/best-effort-scene-import.md.
 
+#include <ludus/content/camera_source/physical_camera_source.h>
 #include <ludus/content/content.h>
 #include <ludus/content/scene_cook/best_effort_import.h>
 #include <ludus/content/scene_cook/limits.h>
@@ -30,6 +31,7 @@
 #include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/foundation/parsing/json.hpp>
 #include <ludus/foundation/parsing/parsing.hpp>
 
 namespace ludus::content::scene_cook
@@ -1420,6 +1422,7 @@ void ResolveCamera(const SceneIr& scene,
         return;
     }
     outIsFramed = true;
+    outCamera.HasPhysicalSettings = false;
     math::Vector3d low{1e300, 1e300, 1e300};
     math::Vector3d high{-1e300, -1e300, -1e300};
     for (const CookedMesh& mesh : meshes)
@@ -1666,6 +1669,60 @@ struct ReportFacts final
     const CookedLighting* LightingOrNull = nullptr;
 };
 
+/// Write a parsed physical camera block, whose values are objects, numbers and strings, in the report's style.
+void WriteCameraValue(foundation::parsing::JsonValue value, detail::PythonJsonWriter& inoutJson) noexcept
+{
+    std::string_view text;
+    int64 whole = 0;
+    float64 number = 0.0;
+    if (value.String(text) == true)
+    {
+        inoutJson.WriteString(text);
+        return;
+    }
+    if (value.SignedInteger(whole) == true)
+    {
+        inoutJson.WriteInteger(whole);
+        return;
+    }
+    if (value.Number(number) == true)
+    {
+        inoutJson.WriteFloat(number);
+        return;
+    }
+    inoutJson.BeginObject();
+    for (usize i = 0; i < value.MemberCount(); ++i)
+    {
+        std::string_view key;
+        foundation::parsing::JsonValue member;
+        if (value.MemberAt(i, key, member) == true)
+        {
+            inoutJson.WriteKey(key);
+            WriteCameraValue(member, inoutJson);
+        }
+    }
+    inoutJson.EndObject();
+}
+
+/// Write valid settings as the `physical` member of the report's camera; false when memory runs out.
+[[nodiscard]] bool WritePhysicalSettings(const gameplay::camera::PhysicalCameraSettings& settings,
+                                         detail::PythonJsonWriter& inoutJson) noexcept
+{
+    foundation::StaticArray<uint8, camera_source::MAX_PHYSICAL_CAMERA_JSON_BYTES> storage{};
+    std::string_view text;
+    foundation::parsing::JsonDocument document;
+    foundation::parsing::ParseError error;
+    if (camera_source::WritePhysicalCamera(settings, {storage.GetData(), storage.GetSize()}, text) !=
+            camera_source::PhysicalCameraSourceStatus::Success ||
+        document.Read(text, error) != foundation::parsing::ParseStatus::Ok)
+    {
+        return false;
+    }
+    inoutJson.WriteKey(camera_source::PHYSICAL_CAMERA_MEMBER);
+    WriteCameraValue(document.Root(), inoutJson);
+    return true;
+}
+
 /// Deterministic report: fixed key order, root-relative paths, Python-repr floats.
 void WriteReport(const SceneIr& scene,
                  const CookPlan& plan,
@@ -1766,6 +1823,9 @@ void WriteReport(const SceneIr& scene,
     json.WriteKey("vertical_fov_degrees");
     json.WriteFloat(
         static_cast<float64>(static_cast<float32>(math::RadiansToDegrees(facts.CameraOrNull->VerticalFov))));
+    // The bundle stores only the field of view; the level takes the settings from here.
+    const bool isCameraComplete = facts.CameraOrNull->HasPhysicalSettings == false ||
+                                  WritePhysicalSettings(facts.CameraOrNull->Physical, json) == true;
     json.EndObject();
 
     json.WriteKey("environment");
@@ -1939,6 +1999,11 @@ void WriteReport(const SceneIr& scene,
     writeCount("errors", summary.Errors);
     json.EndObject();
     writer.Append('\n');
+    if (isCameraComplete == false)
+    {
+        // Callers reject an empty report, so the import fails instead of losing authored settings.
+        outReport.Clear();
+    }
 }
 
 void CountDiagnostics(const DiagnosticLog& log, ImportSummary& inoutSummary) noexcept

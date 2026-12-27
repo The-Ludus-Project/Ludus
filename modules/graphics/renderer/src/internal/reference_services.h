@@ -171,6 +171,14 @@ constexpr uint32 HDR_POLARIMETRIC_FLAG = 131072;
 constexpr uint32 HDR_LIGHT_SUBPATHS_FLAG = 262144;
 /// LUHDR01 flags bit identifying ReferenceOpticalEdgeBoundary::Conducting; always set with HDR_OPTICAL_FLAG.
 constexpr uint32 HDR_CONDUCTING_EDGE_FLAG = 524288;
+/// LUHDR01 flags bit identifying a ReferenceThinLens with a positive aperture.
+constexpr uint32 HDR_THIN_LENS_FLAG = 1048576;
+/// Lens fields of the LUHDR01 header, zero without HDR_THIN_LENS_FLAG: aperture diameter and focus distance in world
+/// units (zero focus is infinity), the blade count (uint32) and the blade rotation in radians.
+constexpr usize HDR_LENS_APERTURE_OFFSET = 216;
+constexpr usize HDR_LENS_FOCUS_OFFSET = 220;
+constexpr usize HDR_LENS_BLADE_COUNT_OFFSET = 224;
+constexpr usize HDR_LENS_BLADE_ROTATION_OFFSET = 228;
 constexpr usize HDR_SCENE_FINGERPRINT_OFFSET = 64;
 constexpr usize HDR_OPTICAL_WAVELENGTH_OFFSET = 92;
 
@@ -429,6 +437,22 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
         uniform.Tile[1] = static_cast<uint32>(sceneStart);
         uniform.Tile[2] = static_cast<uint32>(first);
     }
+    uint32 lensWord = 0;
+    if (inoutJob.Lens.RadiusWorld > 0)
+    {
+        const usize first = data.GetSize();
+        if (first >= ~uint32{0} - LUDUS_REFERENCE_LENS_WORDS ||
+            data.TryResize(first + LUDUS_REFERENCE_LENS_WORDS) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        const internal::ReferenceLensFrame& lens = inoutJob.Lens;
+        data[first + LUDUS_REFERENCE_LENS_AXIS_X_WORD] = GpuVector(lens.AxisXWorld, lens.RadiusWorld);
+        data[first + LUDUS_REFERENCE_LENS_AXIS_Y_WORD] = GpuVector(lens.AxisYWorld, lens.InverseFocusDistanceWorld);
+        data[first + LUDUS_REFERENCE_LENS_FORWARD_WORD] =
+            GpuVector(lens.ForwardWorld, static_cast<float32>(lens.BladeCount));
+        lensWord = static_cast<uint32>(first) + 1;
+    }
     const usize packedBytes = (data.GetSize() + texels.GetSize()) * sizeof(math::Vector4);
     const usize pixels = usize(inoutJob.Description.Width) * inoutJob.Description.Height;
     usize zeroBytes = 0;
@@ -449,6 +473,7 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
     inputs.Texels = texelView;
     inputs.Parameters = {reinterpret_cast<const uint8*>(&uniform), sizeof(uniform)};
     inputs.Zeros = {zeros.GetData(), zeros.GetSize()};
+    inputs.LensWord = lensWord;
     inputs.CpuByteLimit = cpuRemaining - packedBytes - math::Min(zeroBytes, cpuRemaining - packedBytes);
     inputs.GpuByteLimit = gpuRemaining;
     return internal::CreateReferenceComputeJob(inputs, inoutJob);
@@ -509,7 +534,7 @@ bool SameReferenceIntegral(const ReferenceJob& a,
         d.Width != b.Width || d.Height != b.Height || d.MaxDepth != b.MaxDepth || d.RouletteDepth != b.RouletteDepth ||
         d.SecondaryDistance != b.SecondaryDistance || d.Environment != b.Environment ||
         a.EnvironmentOrNull != Access::GetEnvironment(b.EnvironmentTextureOrNull) || d.TextureMip != b.TextureMip ||
-        d.Seed != b.Seed || d.CenterRays != b.CenterRays || d.LightSampling != b.LightSampling ||
+        d.Seed != b.Seed || d.CenterRays != b.CenterRays || d.Lens != b.Lens || d.LightSampling != b.LightSampling ||
         d.MaterialProfile != b.MaterialProfile || d.OpticalWavelengthWorld != b.OpticalWavelengthWorld ||
         d.OpticalConnection != b.OpticalConnection || d.OpticalSpectrum != b.OpticalSpectrum ||
         d.OpticalPathSampling != b.OpticalPathSampling || d.OpticalLightSampling != b.OpticalLightSampling ||
@@ -551,6 +576,25 @@ bool SameReferenceIntegral(const ReferenceJob& a,
     }
     return true;
 }
+[[nodiscard]] bool IsReferenceLensValid(const ReferenceCaptureDescription& description) noexcept
+{
+    const ReferenceThinLens& lens = description.Lens;
+    if (math::IsFinite(lens.ApertureDiameterWorld) == false || lens.ApertureDiameterWorld < 0)
+    {
+        return false;
+    }
+    if (lens.ApertureDiameterWorld == 0)
+    {
+        return true;
+    }
+    const bool isFocusValid = lens.IsFocusedAtInfinity == true ||
+                              (math::IsFinite(lens.FocusDistanceWorld) == true && lens.FocusDistanceWorld > 0 &&
+                               math::IsFinite(1 / lens.FocusDistanceWorld) == true);
+    const bool isShapeValid = lens.BladeCount == 0 || (lens.BladeCount >= MIN_REFERENCE_APERTURE_BLADES &&
+                                                       lens.BladeCount <= MAX_REFERENCE_APERTURE_BLADES);
+    return isFocusValid == true && isShapeValid == true && math::IsFinite(lens.BladeRotationRadians) == true &&
+           description.OrthographicCamera == false && description.ProbeRays.IsEmpty() == true;
+}
 Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightSelection& lights) noexcept
 {
     if (d.Width == 0 || d.Height == 0 || d.Width > 16384 || d.Height > 16384 || d.TargetSamples == 0 ||
@@ -563,6 +607,10 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
     }
     if (math::IsFinite(d.EnvironmentCoherenceWidthMeters) == false || d.EnvironmentCoherenceWidthMeters < 0 ||
         d.EnvironmentCoherenceWidthMeters > MAX_DISTANT_COHERENCE_WIDTH_METERS)
+    {
+        return Status::InvalidDescription;
+    }
+    if (IsReferenceLensValid(d) == false)
     {
         return Status::InvalidDescription;
     }
@@ -2804,7 +2852,8 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
         (job.Description.OpticalPolarization == ReferenceOpticalPolarization::Polarimetric ? HDR_POLARIMETRIC_FLAG
                                                                                            : 0U) |
         (job.Description.OpticalEdgeBoundary == ReferenceOpticalEdgeBoundary::Conducting ? HDR_CONDUCTING_EDGE_FLAG
-                                                                                         : 0U);
+                                                                                         : 0U) |
+        (job.Description.Lens.ApertureDiameterWorld > 0 ? HDR_THIN_LENS_FLAG : 0U);
     Put32(output + 44, flags);
     Put64(output + 48, job.Description.Seed);
     Put64(output + 56, job.Info.Revision);
@@ -2840,6 +2889,14 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
         PutFloat(output + HDR_MEDIUM_SCATTERING_OFFSET + sizeof(float32), job.Medium.ScatteringPerWorld.Y);
         PutFloat(output + HDR_MEDIUM_SCATTERING_OFFSET + 2 * sizeof(float32), job.Medium.ScatteringPerWorld.Z);
         Put32(output + HDR_MEDIUM_PHASE_OFFSET, static_cast<uint32>(job.Medium.Phase));
+    }
+    if (job.Description.Lens.ApertureDiameterWorld > 0)
+    {
+        const ReferenceThinLens& lens = job.Description.Lens;
+        PutFloat(output + HDR_LENS_APERTURE_OFFSET, lens.ApertureDiameterWorld);
+        PutFloat(output + HDR_LENS_FOCUS_OFFSET, lens.IsFocusedAtInfinity == true ? 0 : lens.FocusDistanceWorld);
+        Put32(output + HDR_LENS_BLADE_COUNT_OFFSET, lens.BladeCount);
+        PutFloat(output + HDR_LENS_BLADE_ROTATION_OFFSET, lens.BladeCount == 0 ? 0 : lens.BladeRotationRadians);
     }
     for (usize i = 0; i < job.Pixels.GetSize(); ++i)
     {

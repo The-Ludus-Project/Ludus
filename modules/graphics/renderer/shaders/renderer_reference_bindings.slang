@@ -9,6 +9,7 @@
 // Slang resolves in any order.
 #pragma once
 
+#include "aperture.slang"
 #include "coated_diffuse.slang"
 #include "dielectric.slang"
 #include "lighting_layout.h"

@@ -9,6 +9,7 @@
 #include "python_json.h"
 #include "uuid.h"
 
+#include <ludus/content/camera_source/physical_camera_source.h>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material_program.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -790,6 +791,34 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
     return replacement == NO_JSON_NODE ? source : tree.GetText(replacement);
 }
 
+/// Validate the optional physical settings of a level camera whose resolved vertical field of view is `verticalFov`.
+[[nodiscard]] bool
+ValidatePhysicalCamera(const JsonTree& tree, JsonIndex physical, float32 verticalFov, Failure& inoutFailure) noexcept
+{
+    Array<uint8> bytes;
+    if (WriteCanonical(tree, physical, bytes, inoutFailure) == false)
+    {
+        return false;
+    }
+    gameplay::camera::PhysicalCameraSettings settings;
+    camera_source::PhysicalCameraSourceError error;
+    if (camera_source::ParsePhysicalCamera({reinterpret_cast<const char*>(bytes.GetData()), bytes.GetSize()},
+                                           { .Role = camera_source::VerticalFovRole::Derived, .Radians = verticalFov },
+                                           settings,
+                                           error) == camera_source::PhysicalCameraSourceStatus::Success)
+    {
+        return true;
+    }
+    importers::MessageBuilder message;
+    message.Append("Invalid camera.")
+        .Append(camera_source::PHYSICAL_CAMERA_MEMBER)
+        .Append(error.Member.IsEmpty() == true ? "" : ".")
+        .Append(error.Member.GetView())
+        .Append(": ")
+        .Append(error.Message.GetView());
+    return inoutFailure.FailInvalid(message.GetView());
+}
+
 /// validate_level(value).
 [[nodiscard]] bool ValidateLevelNode(const JsonTree& tree, JsonIndex level, Failure& inoutFailure) noexcept
 {
@@ -1028,7 +1057,14 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
     }
     static constexpr std::string_view CAMERA_KEYS[] = {"eye", "target", "up", "fov"};
     const JsonIndex camera = tree.GetMember(level, "camera");
-    if (tree.HasExactKeys(camera, CAMERA_KEYS) == false)
+    static constexpr std::string_view PHYSICAL_CAMERA_KEYS[] = {"eye",
+                                                                "target",
+                                                                "up",
+                                                                "fov",
+                                                                camera_source::PHYSICAL_CAMERA_MEMBER};
+    const JsonIndex physical = tree.GetMember(camera, camera_source::PHYSICAL_CAMERA_MEMBER);
+    if ((physical == NO_JSON_NODE ? tree.HasExactKeys(camera, CAMERA_KEYS)
+                                  : tree.HasExactKeys(camera, PHYSICAL_CAMERA_KEYS)) == false)
     {
         return inoutFailure.FailInvalid("Invalid camera fields");
     }
@@ -1042,6 +1078,11 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
         IsLessPython(MakeNumber(int64{0}), fov) == false || IsLessPython(fov, MakeNumber(std::numbers::pi)) == false)
     {
         return inoutFailure.FailInvalid("Invalid camera");
+    }
+    if (physical != NO_JSON_NODE &&
+        ValidatePhysicalCamera(tree, physical, static_cast<float32>(fov.ToFloat()), inoutFailure) == false)
+    {
+        return false;
     }
     const JsonIndex imports = tree.GetMember(level, "imports");
     bool areImportsValid =
@@ -4047,8 +4088,10 @@ struct BuildRecord final
     return tree.IsOk() == true ? true : inoutFailure.FailOutOfMemory();
 }
 
-/// {"eye", "target", "up", "fov"} from the bundle camera floats.
-[[nodiscard]] JsonIndex AddCamera(JsonTree& inoutTree, const float64 (&camera)[CAMERA_FLOATS]) noexcept
+/// {"eye", "target", "up", "fov"} from the bundle camera floats, and the "physical" settings that the import report of
+/// manifest carries because a bundle does not store them.
+[[nodiscard]] JsonIndex
+AddCamera(JsonTree& inoutTree, const float64 (&camera)[CAMERA_FLOATS], const Document& manifest) noexcept
 {
     const JsonIndex result = inoutTree.AddObject();
     const std::string_view fields[3] = {"eye", "target", "up"};
@@ -4062,6 +4105,15 @@ struct BuildRecord final
         inoutTree.SetMember(result, fields[field], values);
     }
     inoutTree.SetMember(result, "fov", inoutTree.AddFloat(camera[CAMERA_FLOATS - 1]));
+    const JsonIndex report = manifest.Tree.GetMember(manifest.Root, "import_report");
+    const JsonIndex reportCamera = report == NO_JSON_NODE ? NO_JSON_NODE : manifest.Tree.GetMember(report, "camera");
+    const JsonIndex physical = reportCamera == NO_JSON_NODE
+                                   ? NO_JSON_NODE
+                                   : manifest.Tree.GetMember(reportCamera, camera_source::PHYSICAL_CAMERA_MEMBER);
+    if (physical != NO_JSON_NODE)
+    {
+        inoutTree.SetMember(result, camera_source::PHYSICAL_CAMERA_MEMBER, inoutTree.CopyFrom(manifest.Tree, physical));
+    }
     return result;
 }
 
@@ -4580,7 +4632,7 @@ struct StoredParts final
         manifest.Append(templateObjects, item);
     }
     manifest.SetMember(templateRoot, "objects", templateObjects);
-    manifest.SetMember(templateRoot, "camera", AddCamera(manifest, parts.Camera));
+    manifest.SetMember(templateRoot, "camera", AddCamera(manifest, parts.Camera, inoutManifest));
     manifest.SetMember(inoutManifest.Root, "template", templateRoot);
     if (format::HasLightingRecords(parts.Version) == true)
     {
@@ -4651,6 +4703,7 @@ GetSourceMaterialNames(const BundleParts& parts, Array<std::string_view>& outNam
 /// Append the imported objects and provenance, using the source camera for the first import.
 [[nodiscard]] bool MergeCandidate(const BundleParts& parts,
                                   const StoredParts& stored,
+                                  const Document& manifest,
                                   const AssetOptions& options,
                                   Document& inoutLevel,
                                   Failure& inoutFailure) noexcept
@@ -4702,7 +4755,7 @@ GetSourceMaterialNames(const BundleParts& parts, Array<std::string_view>& outNam
     }
     if (isFirstImport == true)
     {
-        tree.SetMember(inoutLevel.Root, "camera", AddCamera(tree, parts.Camera));
+        tree.SetMember(inoutLevel.Root, "camera", AddCamera(tree, parts.Camera, manifest));
     }
     bool isImported = false;
     for (usize i = 0; i < tree.GetCount(imports); ++i)
@@ -5071,7 +5124,7 @@ ComputeSourceDigest(const JsonTree& manifest, JsonIndex root, HexDigest& outHex,
         FindPreviousNamespace(root, current, origin.GetView(), space, inoutFailure) == false ||
         StoreParts(root, parts, cooked, manifest, origin.GetView(), space, build, current, stored, inoutFailure) ==
             false ||
-        MergeCandidate(parts, stored, options, outPrepared.Level, inoutFailure) == false)
+        MergeCandidate(parts, stored, manifest, options, outPrepared.Level, inoutFailure) == false)
     {
         return false;
     }

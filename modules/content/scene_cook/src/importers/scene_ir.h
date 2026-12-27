@@ -23,6 +23,7 @@
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/strings/string.hpp>
+#include <ludus/gameplay/camera/physical_camera.hpp>
 
 namespace ludus::content::scene_cook::importers
 {
@@ -266,7 +267,7 @@ struct IrInstance final
     math::Matrix4d Transform = math::Matrix4d::Identity();
 };
 
-/// Camera derived from the pbrt Camera directive.
+/// Camera of the source scene.
 struct IrCamera final
 {
     bool IsPresent = false;
@@ -281,6 +282,11 @@ struct IrCamera final
     /// Declared clip distances in source units (zero far = infinite); not stored by LUSCN v6.
     float64 NearClip = 0.0;
     float64 FarClip = 0.0;
+    /// Whether the source has physical camera settings. LUSCN stores only VerticalFov; the import report carries the
+    /// settings to the World level's camera.
+    bool HasPhysicalSettings = false;
+    /// Valid settings when HasPhysicalSettings.
+    gameplay::camera::PhysicalCameraSettings Physical{};
 };
 
 /// Environment fallback for infinite lights.

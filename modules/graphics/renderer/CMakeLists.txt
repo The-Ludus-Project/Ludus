@@ -697,7 +697,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     # Lavapipe was still compiling or executing the first wave parity dispatch at the 120 s deadline.
     set_source_files_properties(tests/reference_compute_tests.cpp tests/render_graph_clear_glass_tests.cpp
         tests/wave_tracing_parity_tests.cpp
-        tests/gpu_random_tests.cpp tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp tests/anisotropic_ggx_gpu_tests.cpp
+        tests/gpu_random_tests.cpp tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp tests/aperture_gpu_tests.cpp tests/anisotropic_ggx_gpu_tests.cpp
         tests/restir_selection_tests.cpp tests/wave_polarization_sweep_gpu_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp
         PROPERTIES COMPILE_DEFINITIONS
@@ -905,6 +905,13 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         INCLUDES "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
         DEPENDS "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/orthonormal_basis_gpu_layout.h")
+    target_sources(ludus_renderer_render_tests PRIVATE tests/aperture_gpu_tests.cpp)
+    # FoundationMath's shader aperture mapping, which the reference path tracer's thin lens samples.
+    ludus_compile_shader(TARGET ludus_renderer_render_tests NAME aperture_gpu
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/aperture_gpu.slang" COMPUTE ComputeMain
+        INCLUDES "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+        DEPENDS "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/aperture.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/aperture_gpu_layout.h")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME pairwise_reuse
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/pairwise_reuse.slang" COMPUTE ComputeMain
         INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"

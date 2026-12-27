@@ -318,8 +318,9 @@ struct ReferenceComputeParameters final
     StaticArray<uint8, LUDUS_GPU_PREVIEW_PARAMETERS_BYTES> Scene{};
     uint32 FirstRow = 0;
     uint32 EndRow = 0;
-    uint32 ReservedX = 0;
-    uint32 ReservedY = 0;
+    /// One-based start of the LUDUS_REFERENCE_LENS_WORDS thin-lens words; zero for a pinhole.
+    uint32 LensWord = 0;
+    uint32 Reserved = 0;
 };
 static_assert(sizeof(ReferenceComputeParameters) == LUDUS_GPU_PREVIEW_PARAMETERS_BYTES + sizeof(math::Vector4));
 
@@ -364,6 +365,23 @@ struct ReferenceAnalyticSurface final
     uint32 SurfaceIndex = 0;           ///< Scene.Instances entry that holds the material.
     uint32 MaterialKind = 0;           ///< LUDUS_SCENE_MATERIAL_KIND_*.
 };
+/// Aperture plane of a thin-lens capture, prepared once from the camera matrix and packed for the GPU kernel in the
+/// order of LUDUS_REFERENCE_LENS_*_WORD.
+struct ReferenceLensFrame final
+{
+    /// Unit axis from the pupil's centre to its first blade vertex.
+    math::Vector3 AxisXWorld{};
+    /// Unit axis completing the aperture plane, towards the image's top for an unrotated aperture.
+    math::Vector3 AxisYWorld{};
+    /// Unit view axis, normal to the aperture and focus planes.
+    math::Vector3 ForwardWorld{};
+    /// Pupil radius in world units; zero for a pinhole.
+    float32 RadiusWorld = 0;
+    /// Reciprocal focus distance along the view axis; zero when focused at infinity.
+    float32 InverseFocusDistanceWorld = 0;
+    /// Blade count; zero for a circular aperture.
+    uint32 BladeCount = 0;
+};
 struct ReferenceJob final
 {
     rhi::DeviceHandle Device;
@@ -391,6 +409,8 @@ struct ReferenceJob final
     /// Clip to eye-relative world: world axes with the origin at Description.CameraPosition. Camera rays are built
     /// from it and translated last, so a camera far from the world origin keeps its pixel-scale ray directions.
     math::Matrix4 ClipToEye;
+    /// Aperture plane of Description.Lens in world axes; a zero radius is a pinhole.
+    ReferenceLensFrame Lens;
     math::RandomKey Key;
     ReferenceSceneData Scene;
     ReferenceStrandScene StrandScene;
@@ -537,6 +557,8 @@ static_assert(LUDUS_REFERENCE_MEDIUM_FIRST_DIMENSION + LUDUS_REFERENCE_MEDIUM_DI
                       1 <=
                   math::RandomMaxDimension,
               "every medium scattering dimension must fit addressed-random layout v1");
+static_assert(LUDUS_REFERENCE_LENS_FIRST_DIMENSION + LUDUS_REFERENCE_LENS_DIMENSIONS - 1 <= math::RandomMaxDimension,
+              "the lens dimensions must fit addressed-random layout v1");
 static_assert(LUDUS_REFERENCE_MEDIUM_DISK_FIRST_SLOT + LUDUS_REFERENCE_DIRECTIONAL_DISK_DIMENSIONS <=
                       LUDUS_REFERENCE_MEDIUM_DIRECTIONAL_SLOT &&
                   LUDUS_REFERENCE_MEDIUM_DIRECTIONAL_SLOT < LUDUS_REFERENCE_MEDIUM_DIMENSIONS,
@@ -752,6 +774,8 @@ struct ReferenceComputeInputs final
     BorrowedView<const uint8> Parameters;
     /// Zero bytes covering the accumulation and status buffers' initial contents.
     BorrowedView<const uint8> Zeros;
+    /// ReferenceComputeParameters::LensWord of the packed scene.
+    uint32 LensWord = 0;
     /// Remaining renderer CPU bytes for the job's own state and readback scratch.
     usize CpuByteLimit = 0;
     /// Remaining GpuByteBudget bytes for the job's buffers.

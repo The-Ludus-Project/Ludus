@@ -313,6 +313,7 @@ extern slang "renderer_reference_bindings.slang"
     float32x3 TransportSubsurfaceView(in float32x3 entryViewWorld,
                                       in float32x3 entryNormalWorld,
                                       in float32x3 exitNormalWorld);
+    float32x2 SampleUnitAperture(in uint32 bladeCount, in float32x2 unitSample);
     bool TryAddReservoirCandidate(inout WeightedReservoir inoutReservoir,
                                   in float32 weight,
                                   in float32 ticket,
