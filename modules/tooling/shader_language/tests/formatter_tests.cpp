@@ -442,6 +442,9 @@ TEST_CASE("LUSL call packing wraps outside first and aligns only within the limi
         "Outer(alpha, Inner(firstValue, secondValue, thirdValue), beta);",
         "Outer(alpha,\n      Inner(firstValue,\n            secondValue,\n            thirdValue), beta);\n",
         "32");
+    RequireFormatted("Outer(longArgument => value, a = Inner(x, yyyyyyyy));",
+                     "Outer(\n    longArgument => value,\n    a = Inner(x,\n              yyyyyyyy));\n",
+                     "27");
     constexpr std::string_view MIXED = "Fail(queries<=>queries,reason=INVALID,area=>sensorArea);";
     RequireFormatted(MIXED,
                      "Fail(queries <=> queries,\n     reason   = INVALID,\n     area     => sensorArea);\n",

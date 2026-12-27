@@ -25,6 +25,8 @@ struct LayoutCell final
     foundation::usize FlatEnd = 0;
     foundation::usize Close = 0;
     foundation::usize Spare = 0;
+    /// Opening parenthesis that moves this continuation when padded. Call openers always follow a name.
+    foundation::usize AlignedTo = 0;
     bool ShouldStartLine = false;
     bool HasSpace = false;
     bool IsCall = false;

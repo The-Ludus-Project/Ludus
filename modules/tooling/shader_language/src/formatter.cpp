@@ -134,14 +134,7 @@ public:
         }
         if (mIndentation.Calls.Limit != 0)
         {
-            for (const AlignedBinding& binding : mAlignedBindings)
-            {
-                BindingGroup& group = mBindingGroups[binding.Group];
-                if (group.EqualsColumn - binding.EqualsColumn > mLayout.Cells[binding.Operator].Spare)
-                {
-                    group.CanPad = false;
-                }
-            }
+            limitPaddings();
         }
         for (const AlignedBinding& binding : mAlignedBindings)
         {
@@ -423,6 +416,45 @@ private:
     }
 
     // ----- Binding alignment ---------------------------------------------------------------------
+
+    // Reserve padding from right to left. If a child wraps beneath its opening parenthesis,
+    // padding before that parenthesis moves every aligned child line by the same amount.
+    void limitPaddings() noexcept
+    {
+        usize remaining = mAlignedBindings.GetSize();
+        usize spare = mIndentation.Calls.Limit;
+        for (usize end = mLayout.Cells.GetSize(); end > 0 && remaining != 0; --end)
+        {
+            const usize index = end - 1;
+            const internal::LayoutCell& cell = mLayout.Cells[index];
+            if (cell.Spare < spare)
+            {
+                spare = cell.Spare;
+            }
+            if (mAlignedBindings[remaining - 1].Operator == index)
+            {
+                const AlignedBinding& binding = mAlignedBindings[--remaining];
+                BindingGroup& group = mBindingGroups[binding.Group];
+                const usize padding = group.EqualsColumn - binding.EqualsColumn;
+                if (padding > spare)
+                {
+                    group.CanPad = false;
+                }
+                else if (group.CanPad == true)
+                {
+                    spare -= padding;
+                }
+            }
+            if (cell.ShouldStartLine == true)
+            {
+                if (cell.AlignedTo != 0 && mLayout.Cells[cell.AlignedTo].Spare > spare)
+                {
+                    mLayout.Cells[cell.AlignedTo].Spare = spare;
+                }
+                spare = mIndentation.Calls.Limit;
+            }
+        }
+    }
 
     /// Columns before the `=` of a binding operator, or false when `index` is no such operator.
     [[nodiscard]] bool isBindingOperator(usize index, usize& outLeadingBytes) const noexcept

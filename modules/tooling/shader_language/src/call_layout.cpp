@@ -43,6 +43,7 @@ struct Line final
 {
     usize Column = 0;
     usize Indent = 0;
+    usize AlignedTo = 0;
     usize Breaks = 0;
     usize Overflow = 0;
 
@@ -74,6 +75,7 @@ public:
             if (cell.ShouldStartLine == true)
             {
                 line.Indent = cell.Indent;
+                line.AlignedTo = 0;
                 line.Column = cell.Indent;
             }
             else if (cell.HasSpace == true)
@@ -222,6 +224,9 @@ private:
             return;
         }
         const bool shouldIndent = needsShallowerAnchor(open, inoutLine, suffix);
+        // A fallback is relative to the indent of the opener's line. That line can itself
+        // depend on a padded ancestor, including through several nested fallback levels.
+        const usize alignedTo = shouldIndent == true ? inoutLine.AlignedTo : open;
         const usize indent = shouldIndent == true ? inoutLine.Indent + mStyle.Continuation : inoutLine.Column;
         for (usize first = open + 1; first < close;)
         {
@@ -234,6 +239,8 @@ private:
             if ((isFirst == true && shouldIndent == true) || (isFirst == false && isTooLong == true))
             {
                 wrap(first, indent, inoutLine);
+                mCells[first].AlignedTo = alignedTo;
+                inoutLine.AlignedTo = alignedTo;
             }
             else
             {
@@ -266,6 +273,7 @@ private:
     {
         for (usize i = open + 1; i <= mCells[open].Close; ++i)
         {
+            mCells[i].AlignedTo = 0;
             mCells[i].IsPlanned = true;
             mCells[i].ShouldStartLine = false;
         }
@@ -283,6 +291,11 @@ private:
         const usize close = mCells[open].Close;
         usize end = close + 1;
         while (end < mCells.GetSize() && mCells[end].ShouldStartLine == false && mCells[end].IsCall == false)
+        {
+            ++end;
+        }
+        // A following call may break after its opening parenthesis, never before it.
+        if (end < mCells.GetSize() && mCells[end].ShouldStartLine == false)
         {
             ++end;
         }
