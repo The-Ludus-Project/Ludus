@@ -174,6 +174,27 @@ TEST_CASE("Default raster draws cooked roots with the individual draws' color an
         CHECK(fixture.Pixels == expectedColor);
         CHECK(depth == expectedDepth);
     }
+    const uint64 accepted = fixture.Graph.GetDrawableSceneRevision();
+    const StaticArray<uint8, PIXEL_BYTES> beforeProbes = fixture.Pixels;
+    fixture.Cameras[0].DiffuseBounce = renderer::ScreenSpaceDiffuse::DynamicProbes;
+    for (const bool isCameraOnly : {false, true})
+    {
+        renderer::RenderGraphReport report;
+        ++revision;
+        const usize count = isCameraOnly == true ? 0 : 1;
+        REQUIRE(fixture.Graph.Update({fixture.Meshes.GetData(), count},
+                                     {&batch, count},
+                                     {fixture.Cameras.GetData(), 1},
+                                     revision,
+                                     renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                     report,
+                                     &inputs,
+                                     isCameraOnly == true ? accepted : revision) == rhi::RasterStatus::Unsupported);
+        CHECK(fixture.Graph.GetDrawableSceneRevision() == accepted);
+        ReadGraphColorFrame(fixture, 0);
+        CHECK(fixture.Pixels == beforeProbes);
+    }
+    fixture.Cameras[0].DiffuseBounce = renderer::ScreenSpaceDiffuse::Off;
     texel[3] = 0;
     draw({&batch, 1});
     CHECK(fixture.Pixels[center] == fixture.Pixels[0]);

@@ -1400,6 +1400,7 @@ struct RenderGraph::State final
         bool HasEncodedModel = false;
         core::UniquePtr<internal::ForwardSceneGeneration> ForwardGeneration;
         internal::DynamicDiffuse Probes;
+        bool HasFoliage = false;
         StaticArray<StaticArray<Mesh, format::MAX_MESHES>, format::TECHNIQUE_COUNT> Meshes{};
         StaticArray<bool, format::MAX_MESHES> HasMeshes{};
         StaticArray<StaticArray<UniformSet, format::MAX_UNIFORM_SETS>, format::TECHNIQUE_COUNT> UniformSets{};
@@ -4406,8 +4407,22 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         (hasRevisions == true ? state.Current->Revisions == revisions
                               : contentRevision != 0 && state.Current->ContentRevision == contentRevision) &&
         (hasWorldTables == false || internal::AreRayAtmospheresEqual(state.Current->RayAtmosphere, rayAtmosphere));
+    bool hasDynamicProbes = false;
+    for (const ViewDescription& camera : cameras)
+    {
+        if (camera.DiffuseBounce == ScreenSpaceDiffuse::DynamicProbes)
+        {
+            hasDynamicProbes = true;
+            break;
+        }
+    }
     if (canReuse == true && state.Resizing.Get() == nullptr && state.Pending.Get() == nullptr)
     {
+        // Camera-only updates can omit the item table. The probe builder expands only MeshToWorld.
+        if (state.Current->HasFoliage == true && hasDynamicProbes == true)
+        {
+            return Status::Unsupported;
+        }
         if (state.PendingCamera.Get() != nullptr)
         {
             return Status::NotReady;
@@ -4514,17 +4529,21 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         }
     }
     LUDUS_PROFILE_SCOPE(RenderGraphBuildScene);
+    bool hasFoliage = false;
     state.Step = RenderGraphFailureStage::ItemValues;
     for (usize itemIndex = 0; itemIndex < items.GetSize(); ++itemIndex)
     {
         const RenderGraphItem& item = items[itemIndex];
-        if (item.FoliageOrNull != nullptr && (renderer::GetWorldFeatureSupport(state.Programs, WorldFeature::Foliage) !=
-                                                  WorldFeatureSupport::Supported ||
-                                              state.HasForwardProfile() == false ||
-                                              state.IsUsed[static_cast<usize>(format::Technique::RayTracing)] == true ||
-                                              state.HasVisibilityInputs == true))
+        if (item.FoliageOrNull != nullptr)
         {
-            return Status::Unsupported;
+            hasFoliage = true;
+            if (hasDynamicProbes == true || state.HasForwardProfile() == false || hasRayPasses == true ||
+                state.HasVisibilityInputs == true ||
+                renderer::GetWorldFeatureSupport(state.Programs, WorldFeature::Foliage) !=
+                    WorldFeatureSupport::Supported)
+            {
+                return Status::Unsupported;
+            }
         }
         if (item.SourceId == 0 || item.MeshIndex >= meshes.GetSize() || item.Uniforms.IsValid() == false)
         {
@@ -4772,6 +4791,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     candidate->Revision = sceneRevision;
     candidate->Members = state.LatestMembers;
     candidate->ContentRevision = contentRevision;
+    candidate->HasFoliage = hasFoliage;
     candidate->Revisions = revisions;
     candidate->RayAtmosphere = rayAtmosphere;
     candidate->CoveragePolicy = policy;
@@ -4866,16 +4886,12 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         {
             return prepared;
         }
-        for (const ViewDescription& camera : cameras)
+        if (hasDynamicProbes == true)
         {
-            if (camera.DiffuseBounce == ScreenSpaceDiffuse::DynamicProbes)
+            const Status probes = candidate->Probes.Prepare(state.Device, source);
+            if (IsAccepted(probes) == false)
             {
-                const Status probes = candidate->Probes.Prepare(state.Device, source);
-                if (IsAccepted(probes) == false)
-                {
-                    return probes;
-                }
-                break;
+                return probes;
             }
         }
     }

@@ -559,7 +559,9 @@ The default material graph accepts rigid opaque and masked parts. Keep
 the default solid draw family and set `SceneShaderMaterial::IsAlphaMasked`
 and `AlphaCutoff` on a leaf material. The separate static masked technique
 requires its own per-draw uniforms and is outside this profile. Ray and
-visibility-buffer graphs reject the stand. Query
+visibility-buffer graphs reject the stand. Dynamic diffuse probes also
+return `Unsupported` because their geometry builder cannot yet expand the
+placement transforms. Turn off dynamic probes before submitting the stand. Query
 `GetWorldFeatureSupport(programs, WorldFeature::Foliage)` before submitting.
 A lower-level player sets `SceneItem::Foliage` and uses `CreateSnapshot`
 and `PrepareView` on the portable raster profile.
