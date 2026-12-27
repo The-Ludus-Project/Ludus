@@ -277,7 +277,7 @@ class GateTests(unittest.TestCase):
 
     def add_evidence(self, workflow, jobs, head_sha=HEAD):
         self.client.add_runs(workflow, f"event=workflow_dispatch&head_sha={HEAD}&per_page={develop_health.MAX_EVIDENCE_RUNS}",
-                             [{"id": 50, "head_sha": head_sha}])
+                             [{"id": 50, "head_sha": head_sha, "status": "completed"}])
         self.client.add_jobs(50, jobs)
 
     def test_workflow_distinguishes_denial_from_unavailable_or_stale_metadata(self):
@@ -347,10 +347,37 @@ class GateTests(unittest.TestCase):
     def test_newer_failed_evidence_supersedes_success_but_other_scopes_do_not(self):
         self.add_evidence("ci.yml", [job("ASan and UBSan", "success")])
         query = f"event=workflow_dispatch&head_sha={HEAD}&per_page={develop_health.MAX_EVIDENCE_RUNS}"
-        self.client.add_runs("ci.yml", query, [{"id": identifier, "head_sha": HEAD} for identifier in (50, 51)])
+        self.client.add_runs("ci.yml", query, [{"id": identifier, "head_sha": HEAD, "status": "completed"}
+                                               for identifier in (50, 51)])
         for result in ("failure", None, "skipped"):
             self.client.add_jobs(51, [job("ASan and UBSan", result)])
             self.assertEqual(self.evaluate(body="Batch-Fix: native / ASan and UBSan")[0], result == "skipped")
+
+    def test_unresolved_dispatch_scope_cannot_reuse_older_success(self):
+        name = "ASan and UBSan"
+        declaration = f"Batch-Fix: native / {name}"
+        self.add_evidence("ci.yml", [job(name, "success")])
+        query = f"event=workflow_dispatch&head_sha={HEAD}&per_page={develop_health.MAX_EVIDENCE_RUNS}"
+        latest = {"id": 51, "head_sha": HEAD, "status": "queued", "run_attempt": 2}
+        self.client.add_runs("ci.yml", query, [{"id": 50, "head_sha": HEAD, "status": "completed"}, latest])
+        for jobs in ([], [job("Classify changes", None)], [job(name, "success") | {"run_attempt": 1}]):
+            self.client.add_jobs(51, jobs)
+            with self.subTest(jobs=jobs), self.assertRaisesRegex(develop_health.HealthError, "51"):
+                self.evaluate(body=declaration)
+            latest["status"] = "in_progress"
+        self.client.add_jobs(51, [job(name, "skipped") | {"run_attempt": 2}])
+        self.assertTrue(self.evaluate(body=declaration)[0])
+        latest["status"] = "completed"
+        self.client.add_jobs(51, [job("Clang static analysis (0)", "success")])
+        self.assertTrue(self.evaluate(body=declaration)[0])
+        listing = self.client.responses[f"actions/workflows/ci.yml/runs?{query}"]
+        listing["total_count"] = 3
+        with self.assertRaises(develop_health.HealthError):
+            self.evaluate(body=declaration)
+        listing["total_count"] = 2
+        del latest["id"]
+        with self.assertRaises(develop_health.HealthError):
+            self.evaluate(body=declaration)
 
     def test_evidence_must_include_the_attempted_candidate(self):
         self.client.responses[f"compare/{CANDIDATE}...{HEAD}?per_page=1&page=2"] = {
@@ -360,9 +387,21 @@ class GateTests(unittest.TestCase):
         self.assertFalse(is_open)
         self.assertIn("Merge develop first", "\n".join(lines))
 
+    def test_unexpanded_skipped_matrix_preserves_other_shards_evidence(self):
+        name = "ASan and UBSan (1/4)"
+        self.add_evidence("ci.yml", [job(name, "success")])
+        query = f"event=workflow_dispatch&head_sha={HEAD}&per_page={develop_health.MAX_EVIDENCE_RUNS}"
+        self.client.add_runs("ci.yml", query, [{"id": 50, "head_sha": HEAD, "status": "completed"},
+                                               {"id": 51, "head_sha": HEAD, "status": "in_progress"}])
+        self.client.add_jobs(51, [job("Clang static analysis (0)", None),
+                                  job("ASan and UBSan (${{ matrix.shard }}/${{ strategy.job-total }})", "skipped")])
+        self.assertTrue(develop_health.has_evidence(self.client, "native", name, HEAD))
+        with self.assertRaises(develop_health.HealthError):
+            develop_health.has_evidence(self.client, "native", "Clang static analysis (1)", HEAD)
+
     def test_other_suites_dispatch_their_own_workflow(self):
         red = develop_health.Health(23, "u", ("wiki / Build and check wiki",))
-        self.add_evidence("wiki.yml", [])
+        self.add_evidence("wiki.yml", [job("Build and check wiki", "skipped")])
         is_open, lines = self.evaluate(body="Batch-Fix: wiki / Build and check wiki", health=red)
         self.assertFalse(is_open)
         self.assertIn("gh workflow run wiki.yml --ref codex/fix`", "\n".join(lines))
@@ -385,7 +424,7 @@ class GateTests(unittest.TestCase):
         # Until promotion, main's Development and SDK job still runs the Vulkan pixel programs.
         red = develop_health.Health(25, "u", ("native / Development and SDK",))
         body = "Batch-Fix: native / Development and SDK"
-        self.add_evidence("ci.yml", [])
+        self.add_evidence("ci.yml", [job("Development and SDK", "skipped")])
         with mock.patch.dict(develop_health.PENDING_PROMOTION_SUCCESSORS,
                              {("native", "Development and SDK"): "Vulkan pixels with validation layers"}), \
                 mock.patch.object(Path, "cwd", return_value=Path(__file__).resolve().parents[2]):
@@ -423,7 +462,10 @@ class ReevaluateTests(unittest.TestCase):
         self.client.add_runs(develop_health.GATE_WORKFLOW, develop_refresh.GATE_QUERY.format(HEAD),
                              [self.gate, dict(self.gate, id=61, pull_requests=[{"number": 8}]),
                               dict(self.gate, id=55)])
-        self.result = job("Develop health", "success", 601) | {"started_at": self.EARLY, "completed_at": self.END}
+        self.result = job("Develop health", "success", 601) | {
+            "run_attempt": 2, "started_at": self.EARLY, "completed_at": self.END}
+        self.result["steps"] = [{"name": "Read develop admission decision", "conclusion": "success"},
+                                {"name": "Enforce develop admission decision", "conclusion": "skipped"}]
         self.client.add_jobs(60, [self.result])
         self.failure = job(FAILED[0], "failure") | {"completed_at": self.CHANGE}
         self.client.add_batches((40, "failure", [self.failure]))
@@ -433,11 +475,16 @@ class ReevaluateTests(unittest.TestCase):
             status = develop_refresh.reevaluate(self.client, trigger, attempt, should_write=should_write, sleep=sleep)
         return status, "\n".join(summary.call_args.args[0])
 
+    def reject(self):
+        self.result["conclusion"] = "failure"
+        self.result["steps"][1]["conclusion"] = "failure"
+
     def test_stale_green_then_first_failure_late_failure_and_duplicate_completion(self):
         self.client.responses[self.client.RUNNING] = {"workflow_runs": [self.run]}
         self.assertEqual(self.refresh()[0], 0)
         self.assertEqual(self.client.posts, ["actions/jobs/601/rerun"])
-        self.result.update(started_at=self.START, conclusion="failure")
+        self.reject()
+        self.result.update(started_at=self.START)
         self.assertIn("p95=60s", self.refresh()[1])
         self.assertEqual(len(self.client.posts), 1)
         self.client.add_jobs(40, [self.failure, job(FAILED[1], "failure") | {"completed_at": self.END}])
@@ -469,6 +516,12 @@ class ReevaluateTests(unittest.TestCase):
         self.assertEqual(self.refresh()[0], 1)
         self.assertEqual(len(self.client.posts), 1)
 
+    def test_previous_gate_attempt_is_neither_sampled_nor_rerun(self):
+        self.result.update(started_at=self.START, run_attempt=1)
+        self.assertIn("busy", self.refresh(None, should_write=False)[1])
+        self.assertIn("busy", self.refresh()[1])
+        self.assertEqual(self.client.posts, [])
+
     def test_unknown_decision_is_not_counted_as_fresh_or_successful(self):
         self.result.update(started_at=self.START, conclusion="failure",
                            steps=[{"name": "Read develop admission decision", "conclusion": "failure"}])
@@ -476,6 +529,30 @@ class ReevaluateTests(unittest.TestCase):
         self.assertEqual(self.client.posts, [])
         self.refresh()
         self.assertEqual(self.client.posts, ["actions/jobs/601/rerun"])
+
+    def test_setup_failure_or_incomplete_steps_cannot_supply_refresh_latency(self):
+        self.result.update(started_at=self.START, conclusion="failure")
+        for steps in ([], [{"name": "Set up job", "conclusion": "failure"}],
+                      [{"name": "Read develop admission decision", "conclusion": "success"},
+                       {"name": "Enforce develop admission decision", "conclusion": "skipped"}]):
+            with self.subTest(steps=steps):
+                self.result["steps"] = steps
+                status, report = self.refresh(None, should_write=False)
+                self.assertEqual(status, 1)
+                self.assertIn("unknown", report)
+                self.assertNotIn("p95", report)
+        self.assertEqual(self.client.posts, [])
+        self.refresh()
+        self.assertEqual(self.client.posts, ["actions/jobs/601/rerun"])
+
+    def test_legacy_gate_failure_is_ambiguous_and_success_is_measurable(self):
+        step = {"name": "Admit only proven fixes while the latest batch is red", "conclusion": "failure"}
+        self.result.update(started_at=self.START, conclusion="failure", steps=[step])
+        self.assertIn("unknown", self.refresh(None, should_write=False)[1])
+        self.assertIn("unknown", self.refresh()[1])
+        self.assertEqual(self.client.posts, [])
+        self.result["conclusion"] = step["conclusion"] = "success"
+        self.assertIn("p95=60s", self.refresh(None, should_write=False)[1])
 
     def test_new_head_between_listing_and_write_never_reruns_old_head(self):
         original = self.client.get
@@ -518,7 +595,8 @@ class ReevaluateTests(unittest.TestCase):
             {"annotation_level": "failure", "message": "The job has exceeded the maximum execution time of 1m0s"}]
         self.client.responses[self.client.RUNNING] = {"workflow_runs": [self.run]}
         self.assertEqual(self.refresh()[0], 0)
-        self.result.update(started_at=self.START, conclusion="failure")
+        self.reject()
+        self.result.update(started_at=self.START)
         self.client.responses[self.client.RUNNING] = {"workflow_runs": []}
         self.assertIn("p95=60s", self.refresh()[1])
         self.assertEqual(self.client.posts, ["actions/jobs/601/rerun"])
@@ -543,18 +621,18 @@ class ReevaluateTests(unittest.TestCase):
 
     def test_manual_cancellation_retains_an_independent_failure(self):
         self.run.update(conclusion="cancelled", updated_at=self.CHANGE)
-        self.result["conclusion"] = "failure"
+        self.reject()
         self.client.add_batches((40, "cancelled", [self.failure, job(batch_ci.PROMOTION_JOB, "cancelled")]),
                                 (30, "success", validated_jobs((), True)))
         self.assertEqual(develop_health.read_health(self.client).failed_jobs, (FAILED[0],))
         self.refresh()
         self.assertEqual(self.client.posts, ["actions/jobs/601/rerun"])
-        self.result.update(started_at=self.START, conclusion="failure")
+        self.result.update(started_at=self.START)
         self.refresh()
         self.assertEqual(len(self.client.posts), 1)
 
     def test_recovery_and_manual_dispatch_reopen_blocked_pull_requests(self):
-        self.result["conclusion"] = "failure"
+        self.reject()
         self.client.add_batches((40, "success", validated_jobs((), True)), (30, "failure", validated_jobs()))
         self.client.responses[self.client.batch_page(1)]["workflow_runs"][0]["updated_at"] = self.CHANGE
         self.refresh()
@@ -680,6 +758,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("write", gate)
         self.assertIn("develop_health.py decide", gate)
         self.assertIn("name: Read develop admission decision", gate)
+        self.assertIn("name: Enforce develop admission decision", gate)
         self.assertIn("if: steps.decision.outputs.admitted != 'true'", gate)
         self.assertIn("exit 1", gate)
         ci = (self.ROOT / ".github/workflows" / develop_health.PULL_REQUEST_WORKFLOW).read_text(encoding="utf-8")
