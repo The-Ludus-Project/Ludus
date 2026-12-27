@@ -600,6 +600,12 @@ struct RenderGraphItem final
     foundation::math::Vector4 SurfaceTint{1, 1, 1, 1}; ///< Instance multiplier for the scene material profile.
     /// Transparent sort override. Lower layers draw first, then farther bounds centers within each layer.
     foundation::int32 SortLayer = 0;
+    /// Optional World stand for this static mesh part. Borrowed until Update returns.
+    const foundation::SharedPtr<const FoliageStand>* FoliageOrNull = nullptr;
+    /// Optional coarse single-part mesh with the same material. Used when FoliageLodPixels is positive.
+    foundation::uint32 FoliageLodMesh = 0;
+    /// Projected diameter in pixels below which the coarse mesh is eligible. Zero disables it.
+    foundation::float32 FoliageLodPixels = 0;
 };
 /// @brief Lets a large ray scene read the borrowed inputs of one RenderGraph::Update after Update returns.
 ///

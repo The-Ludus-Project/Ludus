@@ -1473,6 +1473,7 @@ struct RenderGraph::State final
         bool HasEncodedModel = false;
         core::UniquePtr<internal::ForwardSceneGeneration> ForwardGeneration;
         internal::DynamicDiffuse Probes;
+        bool HasFoliage = false;
         StaticArray<StaticArray<Mesh, format::MAX_MESHES>, format::TECHNIQUE_COUNT> Meshes{};
         StaticArray<bool, format::MAX_MESHES> HasMeshes{};
         StaticArray<StaticArray<UniformSet, format::MAX_UNIFORM_SETS>, format::TECHNIQUE_COUNT> UniformSets{};
@@ -1690,7 +1691,8 @@ struct RenderGraph::State final
             else
             {
                 ViewReport viewReport;
-                const ViewDescription view = MakeRasterPassView(candidate->Cameras[pass.Camera], Programs, pass);
+                ViewDescription view = MakeRasterPassView(candidate->Cameras[pass.Camera], Programs, pass);
+                view.PreviousFoliageView = Current->Views[i];
                 status =
                     GetContext(pass.Program).PrepareView(Current->Snapshots[i], view, candidate->Views[i], viewReport);
             }
@@ -4682,8 +4684,22 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         (hasRevisions == true ? state.Current->Revisions == revisions
                               : contentRevision != 0 && state.Current->ContentRevision == contentRevision) &&
         (hasWorldTables == false || internal::AreRayAtmospheresEqual(state.Current->RayAtmosphere, rayAtmosphere));
+    bool hasDynamicProbes = false;
+    for (const ViewDescription& camera : cameras)
+    {
+        if (camera.DiffuseBounce == ScreenSpaceDiffuse::DynamicProbes)
+        {
+            hasDynamicProbes = true;
+            break;
+        }
+    }
     if (canReuse == true && state.Resizing.Get() == nullptr && state.Pending.Get() == nullptr)
     {
+        // Camera-only updates can omit the item table. The probe builder expands only MeshToWorld.
+        if (state.Current->HasFoliage == true && hasDynamicProbes == true)
+        {
+            return Status::Unsupported;
+        }
         if (state.PendingCamera.Get() != nullptr)
         {
             return Status::NotReady;
@@ -4790,10 +4806,22 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         }
     }
     LUDUS_PROFILE_SCOPE(RenderGraphBuildScene);
+    bool hasFoliage = false;
     state.Step = RenderGraphFailureStage::ItemValues;
     for (usize itemIndex = 0; itemIndex < items.GetSize(); ++itemIndex)
     {
         const RenderGraphItem& item = items[itemIndex];
+        if (item.FoliageOrNull != nullptr)
+        {
+            hasFoliage = true;
+            if (hasDynamicProbes == true || state.HasForwardProfile() == false || hasRayPasses == true ||
+                state.HasVisibilityInputs == true ||
+                renderer::GetWorldFeatureSupport(state.Programs, WorldFeature::Foliage) !=
+                    WorldFeatureSupport::Supported)
+            {
+                return Status::Unsupported;
+            }
+        }
         if (item.SourceId == 0 || item.MeshIndex >= meshes.GetSize() || item.Uniforms.IsValid() == false)
         {
             return Status::InvalidDescription;
@@ -5040,6 +5068,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     candidate->Revision = sceneRevision;
     candidate->Members = state.LatestMembers;
     candidate->ContentRevision = contentRevision;
+    candidate->HasFoliage = hasFoliage;
     candidate->Revisions = revisions;
     candidate->RayAtmosphere = rayAtmosphere;
     candidate->CoveragePolicy = policy;
@@ -5135,16 +5164,12 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         {
             return prepared;
         }
-        for (const ViewDescription& camera : cameras)
+        if (hasDynamicProbes == true)
         {
-            if (camera.DiffuseBounce == ScreenSpaceDiffuse::DynamicProbes)
+            const Status probes = candidate->Probes.Prepare(state.Device, source);
+            if (IsAccepted(probes) == false)
             {
-                const Status probes = candidate->Probes.Prepare(state.Device, source);
-                if (IsAccepted(probes) == false)
-                {
-                    return probes;
-                }
-                break;
+                return probes;
             }
         }
     }

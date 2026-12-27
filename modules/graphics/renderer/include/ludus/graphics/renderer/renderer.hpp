@@ -11,6 +11,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/deferred_layout.h>
+#include <ludus/graphics/renderer/foliage.hpp>
 #include <ludus/graphics/renderer/gpu_preview.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/materials.hpp>
@@ -290,6 +291,8 @@ struct SceneItem final
     ludus::foundation::uint32 InstanceIndex = 0;
     /// Lower values draw first in a transparent render graph pass. Ignored by ordinary surface and overlay draws.
     ludus::foundation::int32 SortLayer = 0;
+    /// Optional shared World roots. Transform is then identity and Geometry denotes one mesh part.
+    foundation::SharedPtr<const FoliageStand> FoliageOrNull = nullptr;
 };
 /// Lighting term the clustered deferred resolve draws in place of its final colour, to see where each part of the
 /// lighting comes from (render-graph-authoring.md, "Lighting views"). Radiance views keep the pass's ToneMap
@@ -436,10 +439,28 @@ struct ViewDescription final
     /// Draw the assigned material when the view cannot use the water pass. RenderGraphReport signals the fallback.
     /// This does not relax explicit clear-glass requests.
     bool ShouldAllowOpaqueWaterFallback = false;
+    /// Fraction of cosmetic roots to keep, in [0,1]. Ignored by reference and light views.
+    foundation::float32 FoliageDensity = 1;
+    /// Thin below this projected diameter in pixels, or zero to apply only FoliageDensity.
+    foundation::float32 FoliageDensityPixels = 0;
+    /// Submit intersecting foliage pages whole for culling comparisons. Density and LOD still apply.
+    bool ShouldSubmitWholePages = false;
+    /// Optional last presented view of this snapshot, for per-placement LOD hysteresis.
+    PreparedView PreviousFoliageView{};
+    /// Standalone picking with renderer_flat or renderer_material on a black linear RGBA8 target.
+    /// RGB holds the one-based index into ViewReport detail output, least significant byte first.
+    /// Preserve the color view's geometry, alpha cutoffs, LOD, hysteresis and density inputs.
+    bool ShouldEncodePicking = false;
 };
 /// Packet counts and a diagnostic prefix, copied to caller storage; IDs follow draw/instance order.
 struct ViewReport final
 {
+    /// Number of foliage runs rejected before testing any roots.
+    foundation::uint32 CulledFoliagePages = 0;
+    /// Bytes uploaded for all submitted instance rows, excluding mesh buffers.
+    foundation::usize InstanceBytes = 0;
+    /// Optional per-instance picking output, using DetailCapacity. Non-foliage entries have domain zero.
+    FoliageKey* FoliageKeysOrNull = nullptr;
     /// Number of submitted snapshot objects.
     ludus::foundation::uint32 Submitted = 0;
     /// Retained visible objects, including overlays.
@@ -486,6 +507,14 @@ struct Limits final
     ludus::foundation::uint32 Views = 8;
     /// Maximum objects and draw packets per snapshot/view; must fit RHI DrawsPerFrame.
     ludus::foundation::uint32 Objects = 256;
+    /// Default maximum submitted foliage rows per view.
+    static constexpr foundation::uint32 DEFAULT_FOLIAGE_INSTANCES = 250000;
+    /// Default foliage upload ceiling in bytes.
+    static constexpr foundation::usize DEFAULT_FOLIAGE_UPLOAD_BYTES = foundation::usize{48} * 1024 * 1024;
+    /// Per-view foliage submissions, including repeated mesh parts. Independent of draw packet capacity.
+    foundation::uint32 FoliageInstances = DEFAULT_FOLIAGE_INSTANCES;
+    /// Maximum foliage instance upload bytes per view and per deferred shadow atlas.
+    foundation::usize FoliageUploadBytes = DEFAULT_FOLIAGE_UPLOAD_BYTES;
     /// Maximum retained target presentations, each consuming RHI buffers and binding sets.
     ludus::foundation::uint32 Presentations = 4;
     /// Maximum overlapping prewarmed shader/layout incarnations for reload.

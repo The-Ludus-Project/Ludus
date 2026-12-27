@@ -1,4 +1,5 @@
 #include "internal/render_graph_scene_resources.h"
+#include "internal/foliage.h"
 #include "internal/raster_mesh_light_grid.h"
 #include "internal/raster_mesh_light_shadows.h"
 #include "internal/raster_mesh_lights.h"
@@ -1416,7 +1417,7 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
         return Status::InvalidDescription;
     }
     // Reserve pin arrays before any acquisition, so failed allocation cannot leak pins. The probe atlas adds one pin.
-    if (candidate.MeshPins.TryEnsureCapacity(format::MAX_ITEMS) == false ||
+    if (candidate.MeshPins.TryEnsureCapacity(2 * format::MAX_ITEMS) == false ||
         candidate.TexturePins.TryEnsureCapacity(format::MAX_ITEMS * DRAW_TEXTURE_COUNT + 1) == false ||
         candidate.Items.TryEnsureCapacity(format::MAX_ITEMS) == false ||
         candidate.Descriptions.TryEnsureCapacity(format::MAX_ITEMS) == false ||
@@ -1606,6 +1607,42 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                 return status;
             }
             static_cast<void>(candidate.MeshPins.TryAdd(meshIndex));
+            Mesh coarse;
+            if (item.FoliageOrNull != nullptr)
+            {
+                if (item.FoliageOrNull->Get() == nullptr || item.MeshToWorld != math::Affine3::Identity() ||
+                    math::IsFinite(item.FoliageLodPixels) == false || item.FoliageLodPixels < 0)
+                {
+                    return Status::InvalidDescription;
+                }
+                if (material.IsRasterWater == true ||
+                    (material.ShouldRegisterRasterMeshLight == true && material.IsEmissionDisplayOnly == false &&
+                     material.Emission != math::Vector3{}) ||
+                    chartTexture != NO_RESOURCE || mesh.MaterialSlots.IsEmpty() == false)
+                {
+                    return Status::Unsupported;
+                }
+                if (item.FoliageLodPixels > 0)
+                {
+                    if (item.FoliageLodMesh >= scene.Meshes.GetSize())
+                    {
+                        return Status::InvalidDescription;
+                    }
+                    const RenderGraphMesh& farMesh = scene.Meshes[item.FoliageLodMesh];
+                    if (farMesh.Layout != RenderGraphLayout::Static || farMesh.MaterialSlots.IsEmpty() == false)
+                    {
+                        return Status::Unsupported;
+                    }
+                    usize farIndex = NO_RESOURCE;
+                    status = owner.AcquireMesh(farMesh.Geometry, farIndex);
+                    if (IsAccepted(status) == false)
+                    {
+                        return status;
+                    }
+                    static_cast<void>(candidate.MeshPins.TryAdd(farIndex));
+                    coarse = owner.Meshes[farIndex].Handle;
+                }
+            }
             if (owner.IsClustered == true)
             {
                 math::Aabb3 boundsMesh = math::EmptyAabb3();
@@ -1619,13 +1656,26 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                 {
                     return Status::InvalidDescription;
                 }
+                if (item.FoliageOrNull != nullptr)
+                {
+                    if (item.FoliageLodPixels > 0)
+                    {
+                        const MeshDescription& farGeometry = scene.Meshes[item.FoliageLodMesh].Geometry;
+                        for (usize vertex = 0; vertex < farGeometry.VertexCount; ++vertex)
+                        {
+                            const math::Vector3 positionMesh = farGeometry.Positions[vertex];
+                            boundsMesh = math::Merge(boundsMesh, {positionMesh, positionMesh});
+                        }
+                    }
+                    boundsWorld = GetStandBounds(**item.FoliageOrNull, GetFoliageRadius(boundsMesh));
+                }
                 candidate.BoundsWorld = math::Merge(candidate.BoundsWorld, boundsWorld);
                 const bool isRoomScaleItem = HasRoomScaleBounds(boundsWorld);
                 const bool hasAnchorPriority =
                     candidate.HasSkyAnchor == false ||
                     (isRoomScaleItem == true && candidate.HasRoomScaleItem == false) ||
                     (isRoomScaleItem == candidate.HasRoomScaleItem && item.SourceId < candidate.SkyAnchorSourceId);
-                if (owner.HasMeshLights == true && hasAnchorPriority == true &&
+                if (item.FoliageOrNull == nullptr && owner.HasMeshLights == true && hasAnchorPriority == true &&
                     TryFindSkyAnchor(geometry,
                                      item.MeshToWorld,
                                      boundsWorld,
@@ -1722,6 +1772,12 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
             SceneItem drawing;
             drawing.Geometry = owner.Meshes[meshIndex].Handle;
             drawing.Transform = item.MeshToWorld;
+            if (item.FoliageOrNull != nullptr)
+            {
+                drawing.FoliageOrNull = *item.FoliageOrNull;
+                drawing.LodGeometry = coarse;
+                drawing.LodPixels = item.FoliageLodPixels;
+            }
             drawing.SourceId = candidate.Items.GetSize() + 1;
             drawing.InstanceIndex = static_cast<uint32>(candidate.Items.GetSize());
             drawing.DrawIndex = static_cast<uint32>(item.MeshIndex);
@@ -1748,7 +1804,9 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                 description.ProbeVolume.IrradianceScale = probeVolume.IrradianceScale;
                 ++candidate.ProbeReceiverDraws;
             }
-            casterTriangles += geometry.IndexCount / TRIANGLE_CORNER_COUNT;
+            const usize repetitions =
+                drawing.FoliageOrNull.Get() != nullptr ? drawing.FoliageOrNull->Roots.GetSize() : 1;
+            casterTriangles += uint64{geometry.IndexCount / TRIANGLE_CORNER_COUNT} * repetitions;
             static_cast<void>(candidate.Items.TryAdd(drawing));
             static_cast<void>(candidate.Descriptions.TryAdd(description));
         }

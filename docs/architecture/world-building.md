@@ -131,7 +131,7 @@ simulation.
 sites and seasonal corridors with caps and exclusions
 ([implemented as WB08](environment-generation.md#wildlife-habitat-and-corridors-wb08-implemented)). Physical
 movement still needs collision checks. The [agent loop](gameplay-foundations.md#real-time-agent-simulation)
-[WB09](https://github.com/The-Ludus-Project/Ludus/issues/3490) schedules activity, tracks identities and handles blocked movement.
+[WB09](#fixed-tick-wildlife-wb09-implemented) schedules activity, tracks identities and handles blocked movement.
 A second camera cannot spawn a second population. Restore membership and
 progress after suspension and save/load. Projects decide what an encounter
 means to a player.
@@ -150,6 +150,68 @@ separate undoable edit. A transient storm never recooks the forest. The
 [Compare tab](../modules/gameplay/weather.md#compare-seasons-and-weather)
 implements this for calendar, weather and clouds; wet surfaces, snow and
 seasonal foliage are listed there as not simulated.
+
+### Fixed-tick wildlife (WB09, implemented)
+
+Link `Ludus::GameplayWildlife` and include
+`<ludus/gameplay/wildlife/population.h>`. One simulation thread owns a
+`gameplay::wildlife::Population` for a region. A habitat recipe on disk
+does not opt a project into simulation. The game chooses which plans to
+run and how to display the animals.
+
+1. Keep the [habitat plan](environment-generation.md#wildlife-habitat-and-corridors-wb08-implemented)
+   alive. Supply a `PopulationPolicy` per entry of `plan.GetSpecies()` in ID
+   order. Set the desired counts in spring, summer, autumn and winter order,
+   the number of movement updates per edge and whether this species is nocturnal.
+2. For a [generated climate](environment-generation.md#seasonal-climates-eg5-implemented)
+   copy its `StartSeason` and `SeasonTicks` into `RegionalCalendar`. Map each
+   climate season in profile order to a `BiomeSeason`. A profile called Dry
+   and Wet needs an explicit mapping just as a four-season profile does.
+   Set the day length and daylight duration in fixed ticks from dawn at
+   tick zero. Weather overrides and rendered sun angles leave this calendar alone.
+3. Call `TryStart(plan, calendar, policies, completedTick)`. Start at the
+   mounted weather tick. For first-person Play, bind the population to
+   `PlayerSimulation::WildlifeOrNull`, a sweep to `CanTraverseOrNull`, its
+   borrowed context to `WildlifeContextOrNull` and the query limit to
+   `WildlifeBudget` before `Start`. The [fixed simulation phase](frame-update.md)
+   advances wildlife once after weather and before presentation. A standalone
+   game calls `TryAdvance` for each consecutive completed tick instead.
+4. The sweep checks placement with a zero translation and each subsequent
+   segment with the animal's body. The game resolves ground height from
+   World X/Z metres. Reject an obstruction or missing collision data to
+   keep the last position. The next eligible update retries. Sample
+   `GetMembers()` from as many views as needed between ticks.
+
+A refuge key and ordinal identify an animal. The roster reserves the peak
+requested count in plan order, clipped by reachable refuge capacity,
+connected group limits and the species maximum. Reduce the desired counts
+if more than 64 identities remain. A lower seasonal count suspends the
+higher ordinals. A zero query budget still applies these caps. Admission
+and movement share a round-robin cursor. Deferred animals hold their
+position without accumulating movement debt. `GetTrace()` reports active
+animals, queries and deferrals. `GetReservedBytes()` excludes the borrowed
+plan and game-owned collision data.
+
+An active animal follows the first resolved corridor from its refuge for
+the current season in plan order. Each step uses a native waypoint action.
+An alternate follows the planner's detour. An unresolved corridor, even
+one retaining a route for inspection, cannot move an animal. Travellers
+reserve destination capacity and retrace the same path home when the
+season changes. This model covers excursions from a refuge. It does not
+chain migrations or simulate reproduction.
+
+Use `TrySetRetired` when unloading and returning. A returning animal must
+pass placement again. `TryClaimEncounter` succeeds once per identity in a
+session. Save game effects together with the bytes from `TrySave`. On load,
+start the same plan and policies, restore the collision world and call
+`TryRestore` before resuming at the saved tick. The checkpoint preserves
+membership, progress, deferral order and claims. A changed plan or calendar
+requires a fresh start. Restart explicitly with `TryStart`.
+
+The `ludus_wildlife_play` test follows deer and foxes through day, night,
+a blocked crossing and winter. The native SDK consumer
+`ludus_sdk_wildlife_player` runs the same inputs directly against the
+installed component. Their per-tick checkpoint digests exclude timing.
 
 ### Spatial ambience zones (WB10, implemented)
 

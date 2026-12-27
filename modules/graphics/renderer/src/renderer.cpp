@@ -29,6 +29,7 @@
 #include <new>
 
 #include "internal/environment_data.h"
+#include "internal/foliage.h"
 #include "internal/gpu_preview_data.h"
 #include "internal/ltc_table_data.h"
 #include "internal/mesh_ranges.h"
@@ -728,6 +729,8 @@ struct Renderer::State final
     };
     struct SnapshotRecord final : SlotIdentity
     {
+        usize RootCount = 0;
+        usize PartCount = 0;
         Array<Item> Items;
         Array<math::Aabb3> Groups;
         Array<bool> HasGroup;
@@ -755,6 +758,7 @@ struct Renderer::State final
         DepthConvention Depth = DepthConvention::Conventional;
         bool ShouldRenderWater = false;
         bool ShouldRenderGlass = false;
+        Array<internal::FoliageChoice> Choices;
         Array<Packet> Packets;
         internal::VisibleRanges VisibleBlocks;
         usize RangePacket = 0;
@@ -913,6 +917,13 @@ struct Renderer::State final
     Array<SnapshotRecord> SnapshotRecords;
     Array<ViewRecord> ViewRecords;
     // Reserved once: PrepareView must fit the browser's default 64 KiB stack.
+    struct RootIndex final
+    {
+        uint32 ItemIndex;
+        uint32 Placement;
+        bool IsCoarse;
+    };
+    Array<RootIndex> Order;
     Array<Candidate> Candidates, Scratch;
     Array<Instance> Instances;
     Array<math::FrustumRelation> GroupRelations;
@@ -930,6 +941,22 @@ struct Renderer::State final
     Limits Capacities;
     usize HostBytes = 0;
     Status ReserveStorage(const Limits&) noexcept;
+    Status MakeInstance(Snapshot handle,
+                        const Item& item,
+                        const math::Affine3& transform,
+                        const ViewDescription& description,
+                        math::Vector3 cameraForward,
+                        float32 debugDepthOffset,
+                        Instance& outInstance) noexcept;
+    Status AppendFoliage(Snapshot handle,
+                         const SnapshotRecord& snapshot,
+                         const ViewDescription& description,
+                         const math::Frustum& frustum,
+                         float32 debugDepthOffset,
+                         math::Vector3 cameraForward,
+                         usize opaqueCount,
+                         ViewRecord& inoutView,
+                         ViewReport& inoutReport) noexcept;
     core::UniquePtr<LightClusters> ClusterScratch;
     core::UniquePtr<LitMaterialScratch> LitScratch;
     core::UniquePtr<ShadowRegionScratch> ShadowScratch;
@@ -1189,7 +1216,8 @@ struct Renderer::State final
                 {
                     continue;
                 }
-                if (x.MeshSlot != y.MeshSlot || x.Input.Transform != y.Input.Transform)
+                if (x.MeshSlot != y.MeshSlot || x.Input.Transform != y.Input.Transform ||
+                    x.Input.FoliageOrNull.Get() != y.Input.FoliageOrNull.Get())
                 {
                     return false;
                 }
@@ -1264,6 +1292,7 @@ struct Renderer::State final
         {
             for (usize i = 0; i < scene.Count; ++i)
             {
+                scene.Items[i].Input.FoliageOrNull = nullptr;
                 const auto coarse = scene.Items[i].Input.LodGeometry;
                 if (Access::Owner(coarse) != 0)
                 {
@@ -4353,6 +4382,8 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
         return status;
     }
     auto& snapshot = mState->SnapshotRecords[slot];
+    snapshot.RootCount = 0;
+    snapshot.PartCount = 0;
     for (usize i = 0; i < count; ++i)
     {
         const SceneItem& item = items[i];
@@ -4458,7 +4489,25 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
             }
         }
         auto& destination = snapshot.Items[i];
+        if (item.FoliageOrNull.Get() != nullptr)
+        {
+            if (item.Transform != math::Affine3::Identity() || item.Pass != Layer::Opaque ||
+                mState->HasVisibilityInputs == true || mState->IsTransparent == true ||
+                (materialSlot != NO_MATERIAL && (mState->Materials[materialSlot].IsRasterWater == true ||
+                                                 mState->Materials[materialSlot].HasBake == true)))
+            {
+                return Status::Unsupported;
+            }
+            if (TryAdd(snapshot.RootCount, item.FoliageOrNull->Roots.GetSize(), snapshot.RootCount) == false ||
+                snapshot.RootCount > static_cast<usize>(~uint32{0}) - count)
+            {
+                return Status::CapacityExceeded;
+            }
+            ++snapshot.PartCount;
+        }
         destination.Input = item;
+        // Retain only after the whole snapshot validates.
+        destination.Input.FoliageOrNull = nullptr;
         destination.MeshSlot = Access::Slot(item.Geometry);
         destination.MaterialSlot = materialSlot;
         destination.UniformSlot = uniformSlot;
@@ -4502,8 +4551,9 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
     }
     for (usize i = 0; i < count; ++i)
     {
-        const auto& item = snapshot.Items[i];
-        if (item.Input.Pass == Layer::Opaque)
+        snapshot.Items[i].Input.FoliageOrNull = items[i].FoliageOrNull;
+        const State::Item& item = snapshot.Items[i];
+        if (item.Input.Pass == Layer::Opaque && item.Input.FoliageOrNull.Get() == nullptr)
         {
             const auto group = i / 16;
             auto& b = snapshot.Groups[group];
@@ -4579,6 +4629,252 @@ Status Renderer::ReplaceSnapshot(const SceneItem* items, usize count, Snapshot& 
     current = replacement;
     return Status::Ready;
 }
+// Ordinary objects and cooked roots share the vertex layout, lighting flags and shadow matching.
+Status Renderer::State::MakeInstance(Snapshot handle,
+                                     const Item& item,
+                                     const math::Affine3& transform,
+                                     const ViewDescription& description,
+                                     math::Vector3 cameraForward,
+                                     float32 debugDepthOffset,
+                                     Instance& outInstance) noexcept
+{
+    outInstance = {};
+    const math::Matrix4 meshToWorld = Matrix(transform);
+    const math::Matrix4 clip =
+        (item.Input.Pass == Layer::Opaque ? description.WorldToClip : description.OverlayToClip) * meshToWorld;
+    if (math::IsFinite(clip) == false)
+    {
+        return Status::InvalidDescription;
+    }
+    const math::Matrix4 rows = math::Transpose(clip);
+    for (usize row = 0; row < CLIP_ROW_COUNT; ++row)
+    {
+        outInstance.Rows[row] = rows.Columns[row];
+    }
+    outInstance.Color = item.MaterialSlot == NO_MATERIAL ? item.Input.Material.Color : math::Vector4{1, 1, 1, 1};
+    if (item.MaterialSlot != NO_MATERIAL && Materials[item.MaterialSlot].Clustered == true)
+    {
+        outInstance.Color.Y = description.Reference == true || description.DirectLighting == true ? 1.0F : 0.0F;
+    }
+    const math::Matrix4 worldRows = math::Transpose(meshToWorld);
+    for (usize row = 0; row < WORLD_ROW_COUNT; ++row)
+    {
+        outInstance.WorldRows[row] = worldRows.Columns[row];
+    }
+    outInstance.Eye = {description.CameraPosition.X, description.CameraPosition.Y, description.CameraPosition.Z, 1};
+    if (item.MaterialSlot != NO_MATERIAL && Materials[item.MaterialSlot].Lit == true)
+    {
+        const MaterialRecord& material = Materials[item.MaterialSlot];
+        math::Matrix3 normal;
+        if (math::TryNormalMatrix(transform, {}, normal) != math::MathStatus::Success)
+        {
+            return Status::InvalidDescription;
+        }
+        for (usize row = 0; row < WORLD_ROW_COUNT; ++row)
+        {
+            outInstance.NormalRows[row] = {normal.At(row, 0), normal.At(row, 1), normal.At(row, 2), 0};
+        }
+        // The transmission vertex layout carries optical parameters in the normal rows' spare components.
+        if (material.IsRasterWater == true && description.ShouldRenderRasterWater == true)
+        {
+            outInstance.NormalRows[2].W = 1;
+        }
+        else if (description.RasterClearGlassThicknessMetres > 0 && material.ClearGlassIndex > 0)
+        {
+            outInstance.NormalRows[0].W = material.ClearGlassIndex;
+            outInstance.NormalRows[1].W =
+                material.IsThinGlass == true ? 0 : description.RasterClearGlassThicknessMetres;
+        }
+        // Lit programs never read Color.ZW; debug-view programs map camera distance with it.
+        outInstance.Color.Z = description.DebugDepthRange.X + debugDepthOffset;
+        outInstance.Color.W = description.DebugDepthRange.Y + debugDepthOffset;
+        const BakedLighting& bake = material.Bake;
+        outInstance.Color.X = material.HasBake == true && bake.SourceId == item.Input.SourceId &&
+                                      bake.SceneRevision == item.Input.BakeSceneRevision &&
+                                      bake.DependencyRevision == item.Input.BakeDependencyRevision &&
+                                      bake.Transform == transform
+                                  ? 1.0F
+                                  : 0.0F;
+        if (material.ShadowSlot != NO_SHADOW)
+        {
+            outInstance.Eye.W = HasMatchingShadowCasters(material.ShadowSlot, handle) == true ? 1.0F : 0.0F;
+        }
+    }
+    if (description.OrthographicCamera == true)
+    {
+        outInstance.Eye.X = -cameraForward.X;
+        outInstance.Eye.Y = -cameraForward.Y;
+        outInstance.Eye.Z = -cameraForward.Z;
+        outInstance.Eye.W += 2;
+    }
+    return Status::Ready;
+}
+
+Status Renderer::State::AppendFoliage(Snapshot handle,
+                                      const SnapshotRecord& snapshot,
+                                      const ViewDescription& description,
+                                      const math::Frustum& frustum,
+                                      float32 debugDepthOffset,
+                                      math::Vector3 cameraForward,
+                                      usize opaqueCount,
+                                      ViewRecord& inoutView,
+                                      ViewReport& inoutReport) noexcept
+{
+    using internal::FoliageChoice;
+    const ViewRecord* previousOrNull = nullptr;
+    if (Access::Owner(description.PreviousFoliageView) != 0)
+    {
+        previousOrNull = Resolve(ViewRecords, Owner, description.PreviousFoliageView);
+        if (previousOrNull == nullptr || &SnapshotRecords[previousOrNull->SnapshotSlot] != &snapshot)
+        {
+            return Status::InvalidHandle;
+        }
+    }
+    // Reuse bounded scratch across frames. Charge the old allocation during growth as well.
+    const auto ensure = [this]<typename Element>(Array<Element>& inoutStorage, usize required) noexcept -> Status {
+        if (required <= inoutStorage.GetSize())
+        {
+            return Status::Ready;
+        }
+        usize bytes = 0;
+        if (TryMultiply(required, sizeof(Element), bytes) == false || bytes > Capacities.HostBytes - HostBytes)
+        {
+            return Status::CapacityExceeded;
+        }
+        const usize oldBytes = inoutStorage.GetCapacity() * sizeof(Element);
+        if (inoutStorage.TryEnsureCapacity(required) == false || inoutStorage.TryResize(required) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        HostBytes += bytes - oldBytes;
+        return Status::Ready;
+    };
+    Status status = ensure(inoutView.Choices, snapshot.RootCount);
+    if (status != Status::Ready)
+    {
+        return status;
+    }
+    usize offset = 0;
+    usize submitted = 0;
+    usize packets = 0;
+    for (usize index = 0; index < snapshot.Count; ++index)
+    {
+        const Item& item = snapshot.Items[index];
+        if (item.Input.FoliageOrNull.Get() == nullptr)
+        {
+            continue;
+        }
+        const FoliageStand& stand = *item.Input.FoliageOrNull;
+        const usize size = stand.Roots.GetSize();
+        const BorrowedView<const FoliageChoice> previous =
+            previousOrNull == nullptr
+                ? BorrowedView<const FoliageChoice>{}
+                : BorrowedView<const FoliageChoice>{previousOrNull->Choices.GetData() + offset, size};
+        internal::FoliageSelection selection;
+        status = internal::SelectFoliage(stand,
+                                         item.Bounds,
+                                         item.Input.LodPixels,
+                                         frustum,
+                                         description,
+                                         previous,
+                                         {inoutView.Choices.GetData() + offset, size},
+                                         selection);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        offset += size;
+        submitted += selection.Fine + selection.Coarse;
+        packets += description.Reference == true ? selection.Fine + selection.Coarse
+                                                 : usize{selection.Fine != 0} + usize{selection.Coarse != 0};
+        inoutReport.LodObjects += static_cast<uint32>(selection.Coarse);
+        inoutReport.CulledFoliagePages += selection.CulledPages;
+    }
+    const usize ordinaryCount = inoutReport.Visible;
+    const usize total = ordinaryCount + submitted;
+    if (submitted > Capacities.FoliageInstances || submitted > Capacities.FoliageUploadBytes / sizeof(Instance) ||
+        packets > inoutView.Packets.GetSize() - inoutView.DrawCount ||
+        ((inoutReport.SourceIdOutput != nullptr || inoutReport.SelectedLodOutput != nullptr ||
+          inoutReport.FoliageKeysOrNull != nullptr) &&
+         inoutReport.DetailCapacity < total))
+    {
+        return Status::CapacityExceeded;
+    }
+    status = ensure(Order, submitted);
+    if (status != Status::Ready)
+    {
+        return status;
+    }
+    status = ensure(Instances, total);
+    if (status != Status::Ready)
+    {
+        return status;
+    }
+    for (usize end = ordinaryCount; end > opaqueCount; --end)
+    {
+        Instances[end - 1 + submitted] = Instances[end - 1];
+    }
+    usize packet = inoutView.DrawCount;
+    while (packet > 0 && inoutView.Packets[packet - 1].Pass == Layer::Overlay)
+    {
+        --packet;
+        inoutView.Packets[packet + packets] = inoutView.Packets[packet];
+        inoutView.Packets[packet + packets].First += submitted;
+    }
+    inoutView.DrawCount += packets;
+    usize written = 0;
+    offset = 0;
+    for (usize index = 0; index < snapshot.Count; ++index)
+    {
+        const Item& item = snapshot.Items[index];
+        const SceneItem& source = item.Input;
+        if (source.FoliageOrNull.Get() == nullptr)
+        {
+            continue;
+        }
+        const FoliageStand& stand = *source.FoliageOrNull;
+        const FoliageChoice levels[]{FoliageChoice::Fine, FoliageChoice::Coarse};
+        for (const FoliageChoice level : levels)
+        {
+            const bool isCoarse = level == FoliageChoice::Coarse;
+            const usize mesh = isCoarse == true ? Access::Slot(source.LodGeometry) : item.MeshSlot;
+            const usize first = written;
+            for (usize root = 0; root < stand.Roots.GetSize(); ++root)
+            {
+                if (inoutView.Choices[offset + root] != level)
+                {
+                    continue;
+                }
+                const math::Affine3& transform = stand.Roots[root].Transform;
+                status = MakeInstance(handle,
+                                      item,
+                                      transform,
+                                      description,
+                                      cameraForward,
+                                      debugDepthOffset,
+                                      Instances[opaqueCount + written]);
+                if (status != Status::Ready)
+                {
+                    return status;
+                }
+                Order[written] = {static_cast<uint32>(index), static_cast<uint32>(root), isCoarse};
+                if (written == first || description.Reference == true)
+                {
+                    inoutView.Packets[packet++] =
+                        {mesh, opaqueCount + written, 1, Layer::Opaque, item.MaterialSlot, item.UniformSlot, {}};
+                }
+                else
+                {
+                    ++inoutView.Packets[packet - 1].Count;
+                }
+                ++written;
+            }
+        }
+        offset += stand.Roots.GetSize();
+    }
+    inoutReport.Visible = static_cast<uint32>(total);
+    return Status::Ready;
+}
 Status Renderer::PrepareView(Snapshot handle,
                              const ViewDescription& description,
                              PreparedView& output,
@@ -4597,6 +4893,15 @@ Status Renderer::PrepareView(Snapshot handle,
     if (snapshot == nullptr)
     {
         return Status::InvalidHandle;
+    }
+    if (snapshot->PartCount != 0 && Access::Owner(description.PreviousFoliageView) != 0)
+    {
+        // Never inherit a speculative LOD decision from a pending or failed replacement.
+        const Status previous = GetStatus(description.PreviousFoliageView);
+        if (previous != Status::Ready)
+        {
+            return previous == Status::Pending ? Status::NotReady : previous;
+        }
     }
     if (math::IsFinite(description.WorldToClip) == false || math::IsFinite(description.CullMargin) == false ||
         description.CullMargin < 0 || math::IsFinite(description.OverlayToClip) == false ||
@@ -4734,7 +5039,7 @@ Status Renderer::PrepareView(Snapshot handle,
             const auto& item = snapshot->Items[i];
             const bool isWaterCaster =
                 item.MaterialSlot != NO_MATERIAL && mState->Materials[item.MaterialSlot].IsRasterWater == true;
-            if (item.Input.Pass != pass ||
+            if (item.Input.FoliageOrNull.Get() != nullptr || item.Input.Pass != pass ||
                 (description.ShadowCasters == true && (pass == Layer::Overlay || isWaterCaster == true)))
             {
                 continue;
@@ -4762,84 +5067,22 @@ Status Renderer::PrepareView(Snapshot handle,
                 }
             }
             auto& candidate = candidates[count++];
-            candidate.Data = {};
             candidate.Item = i;
             candidate.MeshSlot = item.MeshSlot;
             candidate.MaterialSlot = item.MaterialSlot;
             candidate.UniformSlot = item.UniformSlot;
             candidate.Coarse = false;
             candidate.Terrain = {};
-            const auto clip = (pass == Layer::Opaque ? description.WorldToClip : description.OverlayToClip) *
-                              Matrix(item.Input.Transform);
-            if (math::IsFinite(clip) == false)
+            status = mState->MakeInstance(handle,
+                                          item,
+                                          item.Input.Transform,
+                                          description,
+                                          cameraForward,
+                                          debugDepthOffset,
+                                          candidate.Data);
+            if (status != Status::Ready)
             {
-                return Status::InvalidDescription;
-            }
-            const auto rows = math::Transpose(clip);
-            for (usize row = 0; row < 4; ++row)
-            {
-                candidate.Data.Rows[row] = rows.Columns[row];
-            }
-            candidate.Data.Color =
-                item.MaterialSlot == NO_MATERIAL ? item.Input.Material.Color : math::Vector4{1, 1, 1, 1};
-            if (item.MaterialSlot != NO_MATERIAL && mState->Materials[item.MaterialSlot].Clustered)
-            {
-                candidate.Data.Color.Y = description.Reference || description.DirectLighting ? 1.0F : 0.0F;
-            }
-            const auto worldRows = math::Transpose(Matrix(item.Input.Transform));
-            for (usize row = 0; row < 3; ++row)
-            {
-                candidate.Data.WorldRows[row] = worldRows.Columns[row];
-            }
-            candidate.Data.Eye = {description.CameraPosition.X,
-                                  description.CameraPosition.Y,
-                                  description.CameraPosition.Z,
-                                  1};
-            if (item.MaterialSlot != NO_MATERIAL && mState->Materials[item.MaterialSlot].Lit)
-            {
-                const auto& material = mState->Materials[item.MaterialSlot];
-                math::Matrix3 normal;
-                if (math::TryNormalMatrix(item.Input.Transform, {}, normal) != math::MathStatus::Success)
-                {
-                    return Status::InvalidDescription;
-                }
-                for (usize row = 0; row < 3; ++row)
-                {
-                    candidate.Data.NormalRows[row] = {normal.At(row, 0), normal.At(row, 1), normal.At(row, 2), 0};
-                }
-                // The transmission vertex layout carries optical parameters in the normal rows' spare components.
-                if (material.IsRasterWater == true && description.ShouldRenderRasterWater == true)
-                {
-                    candidate.Data.NormalRows[2].W = 1;
-                }
-                else if (description.RasterClearGlassThicknessMetres > 0 && material.ClearGlassIndex > 0)
-                {
-                    candidate.Data.NormalRows[0].W = material.ClearGlassIndex;
-                    candidate.Data.NormalRows[1].W =
-                        material.IsThinGlass == true ? 0 : description.RasterClearGlassThicknessMetres;
-                }
-                // Lit programs never read Color.ZW; debug-view programs map camera distance with it.
-                candidate.Data.Color.Z = description.DebugDepthRange.X + debugDepthOffset;
-                candidate.Data.Color.W = description.DebugDepthRange.Y + debugDepthOffset;
-                const auto& bake = material.Bake;
-                candidate.Data.Color.X = material.HasBake && bake.SourceId == item.Input.SourceId &&
-                                                 bake.SceneRevision == item.Input.BakeSceneRevision &&
-                                                 bake.DependencyRevision == item.Input.BakeDependencyRevision &&
-                                                 bake.Transform == item.Input.Transform
-                                             ? 1.0F
-                                             : 0.0F;
-                if (material.ShadowSlot != NO_SHADOW)
-                {
-                    candidate.Data.Eye.W =
-                        mState->HasMatchingShadowCasters(material.ShadowSlot, handle) == true ? 1.0F : 0.0F;
-                }
-            }
-            if (description.OrthographicCamera)
-            {
-                candidate.Data.Eye.X = -cameraForward.X;
-                candidate.Data.Eye.Y = -cameraForward.Y;
-                candidate.Data.Eye.Z = -cameraForward.Z;
-                candidate.Data.Eye.W += 2;
+                return status;
             }
             if (mState->IsTransparent == true && pass == Layer::Opaque)
             {
@@ -4966,20 +5209,20 @@ Status Renderer::PrepareView(Snapshot handle,
             first = last;
         }
     }
-    if ((report.SourceIdOutput != nullptr || report.SelectedLodOutput != nullptr) && report.DetailCapacity < count)
+    if ((report.SourceIdOutput != nullptr || report.SelectedLodOutput != nullptr ||
+         report.FoliageKeysOrNull != nullptr) &&
+        report.DetailCapacity < count)
     {
         return Status::CapacityExceeded;
     }
     ViewReport result;
+    result.FoliageKeysOrNull = report.FoliageKeysOrNull;
     result.SourceIdOutput = report.SourceIdOutput;
     result.SelectedLodOutput = report.SelectedLodOutput;
     result.DetailCapacity = report.DetailCapacity;
-    result.Reported = static_cast<uint32>(count < 256 ? count : 256);
     result.BoundsTests = boundsTests;
     result.CulledGroups = culledGroups;
-    result.Submitted = static_cast<uint32>(snapshot->Count);
     result.Visible = static_cast<uint32>(count);
-    result.Culled = result.Submitted - result.Visible;
     auto& instances = mState->Instances;
     view.DrawCount = 0;
     for (usize i = 0; i < count; ++i)
@@ -4987,11 +5230,6 @@ Status Renderer::PrepareView(Snapshot handle,
         const auto& candidate = candidates[i];
         const auto& item = snapshot->Items[candidate.Item].Input;
         instances[i] = candidate.Data;
-        if (i < result.Reported)
-        {
-            result.SourceIds[i] = item.SourceId;
-            result.SelectedLods[i] = candidate.Coarse;
-        }
         result.LodObjects += candidate.Coarse ? 1U : 0U;
         if (candidate.MaterialSlot != NO_MATERIAL && mState->Materials[candidate.MaterialSlot].Lit)
         {
@@ -5055,10 +5293,64 @@ Status Renderer::PrepareView(Snapshot handle,
             }
         }
     }
+    const usize ordinaryCount = count;
+    if (snapshot->RootCount != 0)
+    {
+        status = mState->AppendFoliage(handle,
+                                       *snapshot,
+                                       description,
+                                       frustum,
+                                       debugDepthOffset,
+                                       cameraForward,
+                                       opaqueCount,
+                                       view,
+                                       result);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        count = result.Visible;
+    }
+    result.Submitted = static_cast<uint32>(snapshot->Count - snapshot->PartCount + snapshot->RootCount);
+    result.Culled = result.Submitted - result.Visible;
+    if (description.ShouldEncodePicking == true)
+    {
+        constexpr uint32 CHANNEL_BITS = 8;
+        constexpr uint32 CHANNEL_MASK = (1U << CHANNEL_BITS) - 1;
+        constexpr uint32 MAX_PICK_INDEX = (1U << (CHANNEL_BITS * 3)) - 1;
+        if (count > MAX_PICK_INDEX)
+        {
+            return Status::CapacityExceeded;
+        }
+        if (description.WorldGrid.IsVisible == true || mState->HasVisibilityInputs == true ||
+            mState->IsTransparent == true || mState->FlatUniforms.Count != 0 || ordinaryCount != opaqueCount)
+        {
+            return Status::Unsupported;
+        }
+        for (usize draw = 0; draw < view.DrawCount; ++draw)
+        {
+            const State::Packet& packet = view.Packets[draw];
+            if (packet.MaterialSlot != NO_MATERIAL && mState->Materials[packet.MaterialSlot].Lit == true)
+            {
+                return Status::Unsupported;
+            }
+            // A negative W requests the material recipe's ID output after its usual alpha test.
+            const float32 mode = packet.MaterialSlot == NO_MATERIAL ? 1.0F : -1.0F;
+            for (usize i = packet.First; i < packet.First + packet.Count; ++i)
+            {
+                const uint32 id = static_cast<uint32>(i + 1);
+                instances[i].Color = {static_cast<float32>(id & CHANNEL_MASK) / CHANNEL_MASK,
+                                      static_cast<float32>((id >> CHANNEL_BITS) & CHANNEL_MASK) / CHANNEL_MASK,
+                                      static_cast<float32>(id >> (2 * CHANNEL_BITS)) / CHANNEL_MASK,
+                                      mode};
+            }
+        }
+    }
     status = Status::Ready;
     if (count != 0)
     {
-        const auto bytes = count * sizeof(Instance);
+        const usize bytes = count * sizeof(Instance);
+        result.InstanceBytes = bytes;
         if (description.ScheduledUpload)
         {
             status = rhi::RequestBufferUpload(mState->Device,
@@ -5097,15 +5389,41 @@ Status Renderer::PrepareView(Snapshot handle,
     result.Draws = static_cast<uint32>(view.DrawCount + (view.Grid.Get() == nullptr      ? 0
                                                          : view.Grid->IsAnalytic == true ? 2
                                                                                          : 1));
-    for (usize i = 0; i < count; ++i)
+    const usize foliageCount = count - ordinaryCount;
+    result.Reported = static_cast<uint32>(math::Min(count, sizeof(result.SourceIds) / sizeof(result.SourceIds[0])));
+    const usize details =
+        result.SourceIdOutput != nullptr || result.SelectedLodOutput != nullptr || result.FoliageKeysOrNull != nullptr
+            ? count
+            : result.Reported;
+    for (usize i = 0; i < details; ++i)
     {
+        const bool isRoot = i >= opaqueCount && i < opaqueCount + foliageCount;
+        const usize ordinary = i < opaqueCount + foliageCount ? i : i - foliageCount;
+        const usize itemIndex = isRoot == true ? mState->Order[i - opaqueCount].ItemIndex : candidates[ordinary].Item;
+        const SceneItem& source = snapshot->Items[itemIndex].Input;
+        const bool isCoarse = isRoot == true ? mState->Order[i - opaqueCount].IsCoarse : candidates[ordinary].Coarse;
+        if (i < result.Reported)
+        {
+            result.SourceIds[i] = source.SourceId;
+            result.SelectedLods[i] = isCoarse;
+        }
         if (result.SourceIdOutput != nullptr)
         {
-            result.SourceIdOutput[i] = snapshot->Items[candidates[i].Item].Input.SourceId;
+            result.SourceIdOutput[i] = source.SourceId;
         }
         if (result.SelectedLodOutput != nullptr)
         {
-            result.SelectedLodOutput[i] = candidates[i].Coarse;
+            result.SelectedLodOutput[i] = isCoarse;
+        }
+        if (result.FoliageKeysOrNull != nullptr)
+        {
+            FoliageKey key;
+            if (isRoot == true)
+            {
+                const FoliageStand::Root& root = source.FoliageOrNull->Roots[mState->Order[i - opaqueCount].Placement];
+                key = {source.FoliageOrNull->Domain, root.CellX, root.CellZ, root.Layer, root.Slot};
+            }
+            result.FoliageKeysOrNull[i] = key;
         }
     }
     report = result;
@@ -6371,6 +6689,7 @@ Status Renderer::prepareDeferredShadows(Snapshot snapshot,
     {
         // Each face lists the opaque items its frustum and its caster's range reach, with instance rows projecting
         // them into the face, grouped by mesh and masked material as the view packets are.
+        usize atlasRoots = 0;
         Array<Instance> instances;
         Array<internal::MeshLightShadowPacket> packets;
         Array<internal::MeshLightShadowFaceDraw> faces;
@@ -6385,6 +6704,7 @@ Status Renderer::prepareDeferredShadows(Snapshot snapshot,
                 return Status::InvalidDescription;
             }
             internal::MeshLightShadowFaceDraw draw;
+            usize faceRoots = 0;
             draw.Slot = slot;
             draw.FirstPacket = static_cast<uint32>(packets.GetSize());
             for (usize i = 0; i < snapshotOrNull->Count; ++i)
@@ -6397,70 +6717,123 @@ Status Renderer::prepareDeferredShadows(Snapshot snapshot,
                 {
                     continue;
                 }
-                math::FrustumRelation relation;
-                if (math::TryClassifyAabb(frustum, item.Bounds, 0, relation) != math::MathStatus::Success ||
-                    relation == math::FrustumRelation::Outside)
+                const auto appendCaster = [&](const math::Affine3& transform,
+                                              const math::Aabb3& bounds) noexcept -> Status {
+                    math::FrustumRelation relation;
+                    if (math::TryClassifyAabb(frustum, bounds, 0, relation) != math::MathStatus::Success ||
+                        relation == math::FrustumRelation::Outside)
+                    {
+                        return Status::Ready;
+                    }
+                    if (casterOrNull != nullptr)
+                    {
+                        const math::Vector3 positionWorld = casterOrNull->PositionWorld;
+                        const math::Vector3 nearestWorld{math::Clamp(positionWorld.X, bounds.Min.X, bounds.Max.X),
+                                                         math::Clamp(positionWorld.Y, bounds.Min.Y, bounds.Max.Y),
+                                                         math::Clamp(positionWorld.Z, bounds.Min.Z, bounds.Max.Z)};
+                        if (math::Length(nearestWorld - positionWorld) > casterOrNull->RangeMeters)
+                        {
+                            return Status::Ready;
+                        }
+                    }
+                    const math::Matrix4 meshToClip = worldToClip * Matrix(transform);
+                    if (math::IsFinite(meshToClip) == false)
+                    {
+                        return Status::InvalidDescription;
+                    }
+                    Instance instance{};
+                    const math::Matrix4 rows = math::Transpose(meshToClip);
+                    const math::Matrix4 worldRows = math::Transpose(Matrix(transform));
+                    for (usize row = 0; row < CLIP_ROW_COUNT; ++row)
+                    {
+                        instance.Rows[row] = rows.Columns[row];
+                    }
+                    for (usize row = 0; row < WORLD_ROW_COUNT; ++row)
+                    {
+                        instance.WorldRows[row] = worldRows.Columns[row];
+                    }
+                    instance.Color = {1, 1, 1, 1};
+                    if (casterOrNull != nullptr)
+                    {
+                        // A cube face stores linear depth (renderer_shadow_depth.slang, SelectShadowDepth). The flat
+                        // shadow fragment rebuilds it from its rasterized depth with the near distance and range in the
+                        // colour; masked shadow pipelines evaluate it exactly from the world position with the
+                        // projection's clip z row.
+                        instance.Color = {static_cast<float32>(LUDUS_LINEAR_SHADOW_DEPTH_TAG),
+                                          casterOrNull->NearMeters,
+                                          casterOrNull->RangeMeters,
+                                          1};
+                        // Column 2 of the transpose: the projection's clip z row.
+                        instance.Eye = math::Transpose(worldToClip).Columns[2];
+                    }
+                    if (item.Input.FoliageOrNull.Get() != nullptr)
+                    {
+                        if (faceRoots >= s.Capacities.FoliageInstances ||
+                            atlasRoots >= s.Capacities.FoliageUploadBytes / sizeof(Instance))
+                        {
+                            return Status::CapacityExceeded;
+                        }
+                        ++faceRoots;
+                        ++atlasRoots;
+                    }
+                    const uint32 first = static_cast<uint32>(instances.GetSize());
+                    if (instances.TryAdd(instance) == false)
+                    {
+                        return Status::OutOfMemory;
+                    }
+                    draw.Triangles += uint64{s.MeshRecords[item.MeshSlot].IndexCount} / TRIANGLE_INDEX_COUNT;
+                    if (packets.GetSize() > draw.FirstPacket &&
+                        packets[packets.GetSize() - 1].MeshSlot == item.MeshSlot &&
+                        packets[packets.GetSize() - 1].IsMasked == isMasked &&
+                        (isMasked == false || packets[packets.GetSize() - 1].MaterialSlot == item.MaterialSlot))
+                    {
+                        ++packets[packets.GetSize() - 1].Count;
+                    }
+                    else if (packets.TryAdd(
+                                 {item.MeshSlot, isMasked == true ? item.MaterialSlot : 0, isMasked, first, 1}) ==
+                             false)
+                    {
+                        return Status::OutOfMemory;
+                    }
+                    return Status::Ready;
+                };
+                if (item.Input.FoliageOrNull.Get() == nullptr)
                 {
+                    const Status appended = appendCaster(item.Input.Transform, item.Bounds);
+                    if (appended != Status::Ready)
+                    {
+                        return appended;
+                    }
                     continue;
                 }
-                if (casterOrNull != nullptr)
+                const FoliageStand& stand = *item.Input.FoliageOrNull;
+                const float32 radius = internal::GetFoliageRadius(item.Bounds);
+                for (const FoliageStand::Run& run : stand.Runs)
                 {
-                    const math::Vector3 positionWorld = casterOrNull->PositionWorld;
-                    const math::Vector3 nearestWorld{
-                        math::Clamp(positionWorld.X, item.Bounds.Min.X, item.Bounds.Max.X),
-                        math::Clamp(positionWorld.Y, item.Bounds.Min.Y, item.Bounds.Max.Y),
-                        math::Clamp(positionWorld.Z, item.Bounds.Min.Z, item.Bounds.Max.Z)};
-                    if (math::Length(nearestWorld - positionWorld) > casterOrNull->RangeMeters)
+                    math::FrustumRelation relation;
+                    if (math::TryClassifyAabb(frustum, internal::GetRunBounds(run, radius), 0, relation) !=
+                        math::MathStatus::Success)
+                    {
+                        return Status::InvalidDescription;
+                    }
+                    if (relation == math::FrustumRelation::Outside)
                     {
                         continue;
                     }
-                }
-                const math::Matrix4 meshToClip = worldToClip * Matrix(item.Input.Transform);
-                if (math::IsFinite(meshToClip) == false)
-                {
-                    return Status::InvalidDescription;
-                }
-                Instance instance{};
-                const math::Matrix4 rows = math::Transpose(meshToClip);
-                const math::Matrix4 worldRows = math::Transpose(Matrix(item.Input.Transform));
-                for (usize row = 0; row < CLIP_ROW_COUNT; ++row)
-                {
-                    instance.Rows[row] = rows.Columns[row];
-                }
-                for (usize row = 0; row < WORLD_ROW_COUNT; ++row)
-                {
-                    instance.WorldRows[row] = worldRows.Columns[row];
-                }
-                instance.Color = {1, 1, 1, 1};
-                if (casterOrNull != nullptr)
-                {
-                    // A cube face stores linear depth (renderer_shadow_depth.slang, SelectShadowDepth). The flat
-                    // shadow fragment rebuilds it from its rasterized depth with the near distance and range in the
-                    // colour; masked shadow pipelines evaluate it exactly from the world position with the
-                    // projection's clip z row.
-                    instance.Color = {static_cast<float32>(LUDUS_LINEAR_SHADOW_DEPTH_TAG),
-                                      casterOrNull->NearMeters,
-                                      casterOrNull->RangeMeters,
-                                      1};
-                    // Column 2 of the transpose: the projection's clip z row.
-                    instance.Eye = math::Transpose(worldToClip).Columns[2];
-                }
-                const uint32 first = static_cast<uint32>(instances.GetSize());
-                if (instances.TryAdd(instance) == false)
-                {
-                    return Status::OutOfMemory;
-                }
-                draw.Triangles += uint64{s.MeshRecords[item.MeshSlot].IndexCount} / TRIANGLE_INDEX_COUNT;
-                if (packets.GetSize() > draw.FirstPacket && packets[packets.GetSize() - 1].MeshSlot == item.MeshSlot &&
-                    packets[packets.GetSize() - 1].IsMasked == isMasked &&
-                    (isMasked == false || packets[packets.GetSize() - 1].MaterialSlot == item.MaterialSlot))
-                {
-                    ++packets[packets.GetSize() - 1].Count;
-                }
-                else if (packets.TryAdd(
-                             {item.MeshSlot, isMasked == true ? item.MaterialSlot : 0, isMasked, first, 1}) == false)
-                {
-                    return Status::OutOfMemory;
+                    for (usize root = run.First; root < run.First + run.Count; ++root)
+                    {
+                        const math::Affine3& transform = stand.Roots[root].Transform;
+                        math::Aabb3 bounds;
+                        if (math::TryTransformAabb(transform, item.Bounds, bounds) != math::MathStatus::Success)
+                        {
+                            return Status::InvalidDescription;
+                        }
+                        const Status appended = appendCaster(transform, bounds);
+                        if (appended != Status::Ready)
+                        {
+                            return appended;
+                        }
+                    }
                 }
             }
             draw.PacketCount = static_cast<uint32>(packets.GetSize()) - draw.FirstPacket;

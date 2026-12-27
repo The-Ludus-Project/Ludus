@@ -1540,7 +1540,8 @@ if(NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_application PUBLIC Ludus::ProceduralBiome)
     # Tools > Environment Packs: LA4 packs resolved and installed by Ludus::EnvironmentPack.
     ludus_editor_add_objects(ludus_editor_environment_packs
-        src/internal/environment_pack_workflow.h src/environment_pack_workflow.cpp)
+        src/internal/environment_pack_workflow.h src/environment_pack_workflow.cpp
+        src/internal/environment_preset_dialog.h src/environment_preset_dialog.cpp)
     target_link_libraries(ludus_editor_environment_packs PUBLIC Qt6::Widgets Ludus::EnvironmentPack
         Ludus::FoundationContainers)
     list(APPEND editor_application_objects ludus_editor_environment_packs)
@@ -2649,7 +2650,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
-    string(APPEND editor_shard_filter "~[ambience]~[world-switch]~[world-cells]~[world-query]")
+    string(APPEND editor_shard_filter "~[ambience]~[world-switch]~[world-cells]~[world-query]~[sequence-rebind]")
+    add_test(NAME ludus_editor_world_sequence_rebind COMMAND ludus_editor_tests "[sequence-rebind]")
+    set_tests_properties(ludus_editor_world_sequence_rebind PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_query COMMAND ludus_editor_tests "[world-query]")
     set_tests_properties(ludus_editor_world_query PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")

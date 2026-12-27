@@ -7,6 +7,15 @@ namespace ludus::graphics::renderer
 using namespace foundation;
 WorldFeatureSupport GetWorldFeatureSupport(const RenderGraphPrograms& programs, WorldFeature feature) noexcept
 {
+    if (feature == WorldFeature::Foliage)
+    {
+        const bool hasMaterialPass =
+            programs.HasClusteredDeferred == true || programs.ForwardVertex.Inputs.IsEmpty() == false;
+        return hasMaterialPass == true && programs.HasVisibilityBuffer == false &&
+                       programs.HasSceneShaderInterface == false
+                   ? WorldFeatureSupport::Supported
+                   : WorldFeatureSupport::NotRendered;
+    }
     // No raster pass draws an analytic surface, so its support follows the ray kernels' declared query providers.
     if (feature == WorldFeature::VoxelGrids)
     {
@@ -39,6 +48,7 @@ WorldFeatureSupport GetWorldFeatureSupport(const RenderGraphPrograms& programs, 
         case WorldFeature::CloudLayer:
         case WorldFeature::VoxelGrids:
         case WorldFeature::AnalyticSurfaces:
+        case WorldFeature::Foliage:
         case WorldFeature::DistanceFields:
             return WorldFeatureSupport::NotRendered;
     }
