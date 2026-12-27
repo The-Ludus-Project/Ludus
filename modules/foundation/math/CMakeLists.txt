@@ -43,6 +43,7 @@ target_sources(
         src/metropolis.cpp
         src/shading_normal.cpp
         src/elliptical_cone.cpp
+        src/half_float.cpp
     PUBLIC
         FILE_SET public_headers
         TYPE HEADERS
@@ -84,6 +85,7 @@ target_sources(
             include/ludus/foundation/math/metropolis.hpp
             include/ludus/foundation/math/shading_normal.hpp
             include/ludus/foundation/math/elliptical_cone.hpp
+            include/ludus/foundation/math/half_float.hpp
 )
 
 # Dependency direction: FoundationMath may use FoundationBase (types,
@@ -128,6 +130,7 @@ if(LUDUS_BUILD_TESTS)
     target_sources(
         ludus_foundation_math_tests
         PRIVATE
+            tests/half_float_tests.cpp
             tests/scalar_tests.cpp
             tests/double_float_tests.cpp
             tests/complex_tests.cpp
