@@ -313,6 +313,74 @@ the attempt marker. Measure hidden new failures and oldest waiting change
 alongside runner savings. Sparse ticks can make the actual delay much
 longer than the expiry. Leave scheduling unchanged during the trial.
 
+#### Scheduled capture replay
+
+**Keep the schedule unchanged.** The [offline replay](../development/continuous-integration.md#replay-scheduled-captures-without-starting-a-batch)
+for [#4271](https://github.com/The-Ludus-Project/Ludus/issues/4271) compared
+20 captures, including 11 scheduled runs, from December 24 to 26, 2026.
+The proposed delay would have hidden actionable failures. For example,
+[the Linux Editor job](https://github.com/The-Ludus-Project/Ludus/actions/runs/51922793372/job/160534124868)
+reported assertions in `code_document_tests.cpp:1405–1406` independently
+of the recurring WebAssembly compiler error. The next retained capture was
+6 h 39 min later. A two-hour expiry cannot create a scheduler event.
+
+| Scheduled run | Starter on observed history | Capture guards | One-tick model | New failing jobs hidden |
+| --- | --- | --- | --- | ---: |
+| 51815239532 | Start | Capture | Keep after both declarations for 51759136919 | 0 |
+| 51851525850 | Wait | Capture | Defer until the next opportunity, 4 h 10 min later | 0 |
+| 51879492022 | Wait | Capture | Keep after expiry | 0 |
+| 51922793372 | Wait | Capture | Defer until the next opportunity, 6 h 39 min later | 5 |
+| 51966794727 | Wait | Capture | Keep after expiry | 0 |
+
+Across all 20 captures the model also deferred
+[51486659444](https://github.com/The-Ludus-Project/Ludus/actions/runs/51486659444)
+and [51549028567](https://github.com/The-Ludus-Project/Ludus/actions/runs/51549028567).
+Those two would have hidden [shader target failures](https://github.com/The-Ludus-Project/Ludus/actions/runs/51486659444/job/159112371287)
+and [a build-time budget failure](https://github.com/The-Ludus-Project/Ludus/actions/runs/51549028567/job/159335860844).
+The four omitted runs reported 15 independent failed jobs. Eight were
+absent from the preceding failure set in the model. Multiple jobs can
+share a cause. Their absence from a later report cannot prove a repair.
+
+- **Runner cost.** The omitted first attempts consumed 4,690.85 known
+  suite runner minutes. Three job durations are unknown. This is gross
+  work removed in the replay. Queueing, coordinator work, retries,
+  replacement work and billing multipliers receive no savings credit.
+- **Wait.** Of 105 new merges, 23 waited longer for their first capture.
+  Nearest-rank p95 rose from 6 h 04 min to 10 h 14 min. Exclude 60 changes
+  already present in the preceding capture from both first-wait samples.
+  Across the 122 merges with observed promotion, p95 merge-to-promotion
+  was 45 h 14 min. The other 43 had no observed promotion. Counterfactual
+  promotion p95 is unknown because later repairs and queue times could
+  change. The model holds later opportunities and merges fixed to isolate
+  capture delay. It cannot show equivalent delivery time.
+
+**Partial repair control.** [#4251](https://github.com/The-Ludus-Project/Ludus/pull/4251)
+merged at 22:38 UTC after the Linux Editor and macOS sanitizer found the
+same tab-count assertion in [51999880000](https://github.com/The-Ludus-Project/Ludus/actions/runs/51999880000).
+Only Linux was declared. The [third sanitizer shard](https://github.com/The-Ludus-Project/Ludus/actions/runs/51999880000/job/160777754484)
+failed at 22:46, after that merge. At 23:06 the starter would still wait
+for macOS and that shard. Scheduled capture 52022263836 preserved independent
+checks of [Linux](https://github.com/The-Ludus-Project/Ludus/actions/runs/52022263836/job/160850046492),
+[macOS](https://github.com/The-Ludus-Project/Ludus/actions/runs/52022263836/job/160850046108)
+and [the shard](https://github.com/The-Ludus-Project/Ludus/actions/runs/52022263836/job/160850046607).
+All three passed. Other jobs rejected the candidate.
+
+**Reproduction and limits.** Join the comparison fixture above to
+`scripts/python/fixtures/batch_outcome/schedule.json` by run and attempt.
+The latter records the preceding rejection, workflow events and attempt
+update times, plus first-parent merges from `3db8efa78..cd57ea871`.
+Match each commit to its GitHub PR merge SHA and use `mergedAt`, the
+last edit after merge, and parsed `Batch-Fix` lines. A later edit makes
+historical declarations unknown for that interval, including the starter
+decision at 51999880000. Only completed attempts available by capture job
+completion enter the comparison. A later rerun cannot clear an earlier red
+result. Use the full paginated attempt-one job lists with
+`batch_telemetry.job_records` and `batch_ci.is_suite_job` for runtime totals.
+Reconcile independent failures with the comparison fixture before reducing
+the lists. This uses today's rules on historical inputs. For example, the
+current capacity guard would hold 51670749729 for 51655871011. The model
+credits no additional savings for that existing guard.
+
 #### Reliability backlog and decision criteria
 
 The two P1 investigations can proceed independently. Use the
