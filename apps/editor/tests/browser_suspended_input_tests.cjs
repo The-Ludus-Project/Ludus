@@ -122,3 +122,40 @@ test('page controls and dispatched clicks keep their browser default', () => {
   }
   loaded.input.end();
 });
+
+test('Qt retains the dispatched mouse target for a queued click and drag in order', () => {
+  const {input} = load();
+  const target = {classList: {contains: name => name === 'qt-window'}};
+  const queued = (type, buttons) => ({arg: pointer(type, [], {
+    target, currentTarget: target, pointerType: 'mouse', buttons, composedPath: () => [],
+  })});
+  const queue = [queued('pointerdown', 1), queued('pointermove', 1), queued('pointerup', 0),
+    {arg: key('keydown', 'a')}];
+  const order = queue.slice();
+  input.restoreMouseTargets(queue);
+  input.restoreMouseTargets(queue);
+  assert.deepEqual(queue, order);
+  for (const {arg} of queue.slice(0, 3)) assert.equal(arg.composedPath()[0], target);
+  assert.equal(queue.at(-1).arg.composedPath, undefined);
+});
+
+test('Qt leaves hover, foreign targets and live dispatch paths alone', () => {
+  const {input} = load();
+  const target = {classList: {contains: name => name === 'qt-window'}};
+  input.restoreMouseTargets(undefined); // Qt-free Wasm harness.
+  for (const extra of [
+    {type: 'pointermove', buttons: 0},
+    {isTrusted: false},
+    {pointerType: 'touch'},
+    {composedPath: undefined},
+    {target: {}},
+    {composedPath: () => [target]},
+  ]) {
+    const event = pointer('pointerdown', [], {
+      target, currentTarget: target, pointerType: 'mouse', composedPath: () => [], ...extra,
+    });
+    const original = event.composedPath;
+    input.restoreMouseTargets([{arg: event}]);
+    assert.equal(event.composedPath, original);
+  }
+});

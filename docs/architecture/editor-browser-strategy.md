@@ -146,7 +146,17 @@ itself and moves focus when it handles the click. Holding keys back and
 dispatching them later would let a queued click overtake them. IME composition
 keys, the copy, cut and paste shortcuts and clicks outside Qt's windows keep
 their default.
-`apps/editor/tests/browser_suspended_input_tests.cjs` covers the cancellation,
+
+Qt 6.11 copies the target during event dispatch but asks the original DOM
+event for its path later. Once dispatch ends, the path is empty and Qt can
+drop a queued click, leaving the following keys aimed at the previous field.
+Just before the folder call resumes, `suspended_input.js` restores the first
+path element on Qt's queued copies of trusted mouse presses, releases and
+drags that directly targeted a Qt window. It leaves the DOM events, hover,
+embedded controls and queue order alone. Recheck the private
+`qtSuspendResumeControl.pendingEvents` records and the window class when
+changing Qt.
+`apps/editor/tests/browser_suspended_input_tests.cjs` covers cancellation and target restoration,
 and the [World edit qualification](../development/tools/web-browser-tests.md#full-authoring-world-edit-qualification)
 types an edit while a folder write holds the editor suspended.
 Renames across mounts fail with `EXDEV`, which Qt turns into copies. Symbolic

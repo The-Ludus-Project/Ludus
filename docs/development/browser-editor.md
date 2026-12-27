@@ -70,7 +70,11 @@ target uses `CorePrivate` for the `qstdweb::EventCallback` compatibility
 wrapper in both `editor_files.cpp` and `browser_host_folder.cpp`. File imports
 check size before reading via `qstdweb::FileReader`. Qt owns suspend/resume
 dispatch. Neither adapter needs `GuiPrivate`. Recheck both in a browser on
-each Qt upgrade. Browser
+each Qt upgrade.
+
+Qt 6.11 offers a native browser file picker. The WebAssembly entry point sets
+`Qt::AA_DontUseNativeDialogs` before creating the application so **New World**
+and **Open World** still select paths in the mounted project. Browser
 downloads use a separate JavaScript bridge with copied bytes and explicit names.
 Project and scene folders do not use the import wrapper; they open in place
 through `browser/host_folder.js` (see [Project folders on disk](#project-folders-on-disk)),
@@ -98,8 +102,11 @@ It checks the remaining queue as it runs, so a nested event loop can drain
 events without its caller reading past the end. The
 [pointer target check](https://code.qt.io/cgit/qt/qtbase.git/commit/?id=e76143287b)
 compares the first path element with the window. After dispatch, the path is
-empty and the comparison fails safely. The Chromium folder test holds a
-project read open, checks that multiple pointer events have queued with empty
+empty and the comparison fails safely. Qt also ignores clicks with an empty
+path. The [suspended input bridge](../architecture/editor-browser-strategy.md#host-project-folders)
+preserves the target of a mouse click or drag while a folder call waits.
+The Chromium folder test holds a project read open, checks that multiple
+hover events have queued with empty
 paths, then resumes and verifies that the Editor drains the events and saves
 an edit to the folder.
 

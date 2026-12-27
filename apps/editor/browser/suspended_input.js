@@ -57,6 +57,24 @@ addToLibrary({
       }
     },
 
+    // Thanks to The Qt Company, qtbase 6.11 qtRegisterEventHandlerJs
+    // and QWasmWindow::processPointer. Qt copies the target during dispatch, but forwards
+    // composedPath() to the original event. After dispatch that returns [], so Qt drops
+    // the click and the following keys go to the wrong field. Keep the original target
+    // on Qt's queued copy only, without changing DOM events or reordering the queue.
+    // https://code.qt.io/cgit/qt/qtbase.git/tree/src/corelib/platform/wasm/qwasmsuspendresumecontrol.cpp?h=v6.11.3
+    restoreMouseTargets(queue) {
+      for (const {arg: event} of queue ?? []) {
+        if (event?.isTrusted !== true || event.pointerType !== 'mouse' ||
+            event.target !== event.currentTarget || !event.target?.classList?.contains('qt-window')) continue;
+        if (event.type !== 'pointerdown' && event.type !== 'pointerup' &&
+            !(event.type === 'pointermove' && event.buttons)) continue;
+        if (typeof event.composedPath === 'function' && event.composedPath().length === 0) {
+          event.composedPath = () => [event.target];
+        }
+      }
+    },
+
     // Call after waking that call: the instance has suspended again or returned.
     end() {
       LudusSuspendedInput.suspensions = Math.max(0, LudusSuspendedInput.suspensions - 1);
