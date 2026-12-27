@@ -1378,6 +1378,13 @@ fixture changes the offset, mount, intensity, range and each cone angle in
 separate comparisons. The wall must change brightness as the beam moves or
 its falloff changes.
 
+With Editor render preview enabled, the same test opens a copy of the hall
+without the Flashlight component. It attaches the component in Properties,
+sets the bindings and spotlight fields, saves and reopens the World and
+runs the player inside the World viewport. It sends **F** before pickup,
+**E** to collect and **F** to toggle. It measures the displayed wall for
+the baseline and each of the six edits.
+
 For a clean export, use a [macOS Release SDK](#hand-the-app-to-someone)
 with the Behavior provider, built with `-DLUDUS_COMPILED_LOG_LEVEL=2` so the
 test can read the rendered samples. From the repository root, run

@@ -1,6 +1,7 @@
 """Prepare two authored Worlds, relocate the Raster player and sample its presented flashlight."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -128,6 +129,19 @@ def verify(editor, player, package_directory):
         verify_settings(editor, executable, package_directory, root, route, cwd, frames)
 
 
+def verify_viewport(editor_tests, package_directory):
+    """Give the Qt test an unbound hall. The inspector authors the rule and all six beam settings."""
+    with tempfile.TemporaryDirectory(prefix="flashlight-viewport-") as directory:
+        hall = make_world(False, intensity=60, range_metres=7, inner_angle=4, outer_angle=12)
+        player = next(entity for entity in hall["entities"] if entity["id"] == "eye")
+        del player["components"]["flashlight"]
+        source = Path(directory) / "hall.world.json"
+        source.write_text(json.dumps(hall), encoding="utf-8")
+        environment = dict(os.environ, LUDUS_FLASHLIGHT_HALL=str(source),
+                           LUDUS_FLASHLIGHT_PACKAGE=str(read_package(package_directory)))
+        subprocess.run([editor_tests, "[.flashlight-viewport]"], env=environment, check=True, timeout=240)
+
+
 def verify_release(editor, sdk):
     """Export each Starting World, then replay both shipped snapshots through the extracted player."""
     from release_fixture import (extract_moved, file_digest, package, run_moved, world_release,
@@ -170,10 +184,13 @@ if __name__ == "__main__":
     parser.add_argument("player", type=Path, nargs="?")
     parser.add_argument("package_directory", type=Path, nargs="?")
     parser.add_argument("--release-sdk", type=Path)
+    parser.add_argument("--viewport-tests", type=Path)
     args = parser.parse_args()
-    if args.release_sdk and not args.player and not args.package_directory:
+    if args.release_sdk and not args.player and not args.package_directory and not args.viewport_tests:
         verify_release(args.editor.resolve(), args.release_sdk.resolve())
     elif args.player and args.package_directory and not args.release_sdk:
         verify(args.editor.resolve(), args.player.resolve(), args.package_directory.resolve())
+        if args.viewport_tests:
+            verify_viewport(args.viewport_tests.resolve(), args.package_directory.resolve())
     else:
         parser.error("Supply the player and package directory, or --release-sdk with a Behavior-enabled Release SDK")

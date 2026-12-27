@@ -380,11 +380,16 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
             set_tests_properties(ludus_first_person_world_door PROPERTIES TIMEOUT 180 LABELS "native;renderer")
             if(LUDUS_BUILD_EDITOR)
                 if(LUDUS_COMPILED_LOG_LEVEL LESS_EQUAL 2)
+                    set(flashlight_viewport_arguments)
+                    if(LUDUS_EDITOR_RENDER_PREVIEW)
+                        set(flashlight_viewport_arguments --viewport-tests "$<TARGET_FILE:ludus_editor_tests>")
+                    endif()
                     add_test(NAME ludus_first_person_flashlight
                         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/flashlight_fixture.py"
                             "$<TARGET_FILE:ludus_editor>" "$<TARGET_FILE:ludus_first_person_player>"
-                            "${world_behavior_directory}/light")
-                    set_tests_properties(ludus_first_person_flashlight PROPERTIES TIMEOUT 300 LABELS "native;editor;renderer;gpu")
+                            "${world_behavior_directory}/light" ${flashlight_viewport_arguments})
+                    set_tests_properties(ludus_first_person_flashlight PROPERTIES TIMEOUT 420
+                        ENVIRONMENT "QT_QPA_PLATFORM=cocoa" LABELS "native;editor;renderer;gpu")
                 endif()
                 add_test(NAME ludus_first_person_editor_behavior
                     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
