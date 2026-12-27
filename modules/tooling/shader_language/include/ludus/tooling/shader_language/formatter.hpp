@@ -20,7 +20,8 @@ struct FormatSpan final
     foundation::usize Size = 0;   ///< Number of bytes.
 };
 
-/// Replace a whitespace gap in the original snapshot with bytes borrowed from FormatResult::Text.
+/// Replace whitespace of the original snapshot with bytes borrowed from FormatResult::Text. An edit
+/// covers only the bytes that differ and never splits a CRLF pair.
 struct FormatEdit final
 {
     FormatSpan Original;                     ///< Range to remove from the original input.
@@ -52,7 +53,8 @@ struct FormatResult final
 /// formatting it again changes nothing. The style follows the repository's C++ formatting:
 /// four-space indentation, braces on their own lines, indented `case` labels, single spaces around
 /// binary operators, directives indented after `#` by conditional depth, and at most one blank
-/// line. Calls pack whole arguments at 120 columns. Comments and directives constrain reflow.
+/// line. Calls pack whole arguments at 120 columns. Comments and directives constrain reflow. Line
+/// breaks keep their LF or CRLF; an added one follows the first line break of the source.
 ///
 /// Deterministic and reentrant.
 /// @param text UTF-8 source without zero bytes, at most `shader_compiler::MAX_SOURCE_BYTES` bytes.
@@ -69,4 +71,62 @@ struct FormatStyle;
 /// style returns InvalidRequest and clears the output. The caller retains both inputs until return.
 [[nodiscard]] Status
 FormatSource(foundation::BorrowedView<const char> text, const FormatStyle& style, FormatResult& outResult) noexcept;
+
+/// Why FormatSelections left a source unchanged.
+enum class FormatRefusalReason : foundation::uint8
+{
+    /// Nothing was refused.
+    None,
+    /// No selection touches code, or every caret is between statements.
+    NoTarget,
+    /// A selection covers part of a statement or part of a bracket pair.
+    CrossesUnit,
+    /// The first line's indentation has to change with the lines below it but is not selected.
+    IndentationOutside,
+    /// The selected code lacks a bracket or terminator.
+    IncompleteUnit,
+};
+
+/// @brief What FormatSelections refused, and the selections that would work instead.
+struct FormatRefusal final
+{
+    /// Why nothing was formatted.
+    FormatRefusalReason Reason = FormatRefusalReason::None;
+    /// Index of the refused selection.
+    foundation::usize SelectionIndex = 0;
+    /// The whole statements to select instead, with the indentation that has to change. For
+    /// IncompleteUnit, the unfinished code. Empty for NoTarget.
+    FormatSpan Statement;
+    /// The declaration around `Statement`, or empty when there is no larger complete one.
+    FormatSpan Declaration;
+};
+
+/// @brief Explain a refusal and how to repair it, as one English sentence or two for the user.
+/// @param reason Reason to explain; None gives empty text.
+/// @return Text with static lifetime.
+[[nodiscard]] std::string_view DescribeFormatRefusal(FormatRefusalReason reason) noexcept;
+
+/// @brief Format complete statements of one LUSL source, chosen by selections and carets.
+///
+/// The whole source is laid out as FormatSource does, and only the whitespace of the chosen code
+/// changes. An empty selection is a caret: it chooses the innermost complete statement, declaration,
+/// enumerator, label, comment line or directive there, and may also move that code to its own line. On a header
+/// or brace it chooses the whole construct. A nonempty selection must cover complete units; no edit leaves its
+/// bounds. Overlapping choices are merged, and a caret between statements is ignored when another
+/// selection chooses code. Either every selection is formatted or none is.
+///
+/// Formatting the same code again changes nothing. Deterministic and reentrant.
+/// @param text UTF-8 source under the limits of FormatSource.
+/// @param style Resolved LUSL style.
+/// @param selections One or more half-open byte ranges of `text`, in any order, on UTF-8 boundaries.
+/// @param outRefusal Receives the reason and repair when a selection is refused; otherwise reset.
+/// @param outResult Receives the whole source with the chosen code formatted, and its edits.
+/// @return The same value as `outResult.Outcome`: Failed with a reason in `outRefusal` for a refused
+/// selection, Failed with diagnostics where FormatSource would fail, and InvalidRequest for an unusable
+/// style, no selection or a selection outside the source.
+[[nodiscard]] Status FormatSelections(foundation::BorrowedView<const char> text,
+                                      const FormatStyle& style,
+                                      foundation::BorrowedView<const FormatSpan> selections,
+                                      FormatRefusal& outRefusal,
+                                      FormatResult& outResult) noexcept;
 } // namespace ludus::tooling::shader_language
