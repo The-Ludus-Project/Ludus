@@ -601,9 +601,21 @@ the baseline; they must reuse addressed randomness and stable object identities.
 
 ### Key a hinge in the World viewport
 
-1. Select the hinge in the World hierarchy. Position the door mesh around its
-   authored pivot. For an imported assembly, parent parts such as the handle
-   to the hinge before creating the sequence.
+In a default World, keep the existing door leaf and handle in their closed
+poses. Choose **Add World Preset → Hinge** and use **Move** or the Transform
+inspector to place its origin on the door edge. The hinge has no mesh.
+Leave its scale at (1, 1, 1) so the assembly rotates rigidly.
+
+Select the leaf and handle together in the hierarchy, right-click the selection
+and choose **Set Parent (Keep World Pose) →** the hinge. The Editor converts
+both Transforms to parent-local coordinates in one World undo step. Each
+primitive keeps its mesh, material, scale and entity key. Use the same menu
+to move the selection to another hinge or back to **World Root**. Detach
+children before deleting their hinge. A missing parent, a cycle or an
+out-of-range local Transform leaves the previous World in place.
+
+1. Save the World and select the hinge in the hierarchy. For an imported
+   assembly, select the mesh with the authored pivot and its existing children.
 2. Open **Sequencer** in the World toolbar and select **New Sequence**. At tick zero,
    select **Set Rotation Key** to capture the closed pose.
 3. Move the playhead to the opening time. A new clip spans two seconds on
@@ -629,7 +641,8 @@ changes the viewport extraction for the selected tick. The World and its
 undo history retain the authored placement. Version-1 World bindings are
 pinned to the saved file, so save changes to a hinge's placement before
 creating a sequence for that revision. A version-2 sequence binds by the
-World and entity UUIDs. Use **Interact Sequence** to play the saved clip.
+World and entity UUIDs. Transform-only hinges support Sequencer preview.
+**Interact Sequence** in Play still requires an imported mesh target.
 
 ### Play a saved rotation on Interact
 

@@ -1,5 +1,4 @@
 #include "internal/world_properties.h"
-#include "internal/world_renderable.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -167,7 +166,7 @@ QString WorldDocument::GetQualifiedEntityName(const QString& key) const
             break;
         }
         path.prepend(entity.value(QStringLiteral("name")).toString());
-        current = ReadWorldSceneSlot(entity).value(QStringLiteral("parent")).toString();
+        current = GetHierarchyParent(entity);
     }
     return path.isEmpty() == true ? key : QStringLiteral("%1 (%2)").arg(path.join(QStringLiteral(" / ")), key);
 }

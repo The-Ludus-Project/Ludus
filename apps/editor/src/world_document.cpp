@@ -845,6 +845,19 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& outError, const
             components.append(mediumComponent);
             components.append(atmosphereComponent);
             AppendGiProbeComponents(components);
+            const QJsonObject parentProperty{
+                {QStringLiteral("id"), QStringLiteral("entity")},
+                {QStringLiteral("label"), QStringLiteral("Parent")},
+                {QStringLiteral("type"), QStringLiteral("entity")},
+                {QStringLiteral("default"), QString()},
+                {QStringLiteral("unit"), QString()},
+                {QStringLiteral("help"), QStringLiteral("Choose a hinge in the World hierarchy.")}};
+            components.append(
+                QJsonObject{{QStringLiteral("id"), QString(WORLD_TRANSFORM_PARENT)},
+                            {QStringLiteral("label"), QStringLiteral("Transform Parent")},
+                            {QStringLiteral("help"), QStringLiteral("The Transform is local to this hinge.")},
+                            {QStringLiteral("required"), false},
+                            {QStringLiteral("properties"), QJsonArray{parentProperty}}});
             components.append(QJsonObject{
                 {QStringLiteral("id"), GetStaticColliderComponentId()},
                 {QStringLiteral("label"), QStringLiteral("Static Collider")},
@@ -1480,6 +1493,10 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         {
             displayFixtureMeshes.insert(id);
         }
+    }
+    if (HasBuiltInSchema() == true && validateTransformParents(entities, GetKeyMember(hasUuidRecords), error) == false)
+    {
+        return false;
     }
     const QString terrainComponent = GetTerrainComponentId();
     const QString apertureComponent = GetApertureComponentId();

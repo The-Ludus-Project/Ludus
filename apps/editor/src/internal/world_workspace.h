@@ -628,6 +628,7 @@ private:
     void mapImportedMaterial(const QString& source, const QString& replacement, const QString& label);
     void bindViewportInteraction();
     void frameEntity(const QString& id);
+    void populateTransformParents(QMenu& inoutMenu);
     void showEntityMenu(const QPoint& positionGlobal, const QString& entityId);
     /// Hide or show entities as one undo step (SetWorldEntitiesVisible) and say what changed in the status line.
     /// Refused while inspector edits are pending.
