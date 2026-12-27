@@ -9471,24 +9471,37 @@ edits variables but cannot run events.
 **Evidence.** Two automated journeys, `[.render-logic-journey]`, start from a
 clean project. A test drives the forms, menus and keys above with Properties
 hidden, so the times measure the Editor and not a person. The sensor journey
-first gives the graph's targets a fixed size by editing the graph file. They ran with the Luau provider on an Apple M5 with Metal, macOS 26.6 and a
-device pixel ratio of 2 at commit `2be62c835` (2026-12-26). The Mac was busy with
-other builds and this was a debug Editor, so the times are upper bounds.
+first gives the graph's targets a fixed size by editing the graph file.
+
+At commit `935c91701` (2026-12-26) each journey created its project against an SDK
+installed outside the source tree. Project creation verified the setup, first
+build and tests before the clock started, and the Editor resolved the shader
+tools from that project's SDK selection. The debug Editor and the Luau provider
+came from the source build, which scripts require. The host was an Apple M5 with
+Metal, macOS 26.6 and a device pixel ratio of 2.
 
 | Exposure that follows a light | Seconds | Sum of a rendered sensor | Seconds |
 | --- | --- | --- | --- |
-| Template draws the World | 86.9 | Template draws the World | 107.8 |
-| Variable follows the light | 96.4 | Sensor graph draws | 122.5 |
-| Exposure is live | 174.0 | Sum is live | 156.6 |
-| Light and camera edits checked | 204.8 | Log added, sum follows the light | 191.9 |
-| Failed build recovered | 323.6 | Replay and return to live, complete | 273.9 |
-| Saved, conflict settled, reopened | 412.5 | | |
-| Narrow and idle views, complete | 434.0 | | |
+| Template draws the World | 30.0 | Template draws the World | 29.2 |
+| Variable follows the light | 36.0 | Sensor graph draws | 33.7 |
+| Exposure is live | 53.7 | Sum is live | 40.1 |
+| Light and camera edits checked | 57.6 | Log added, sum follows the light | 55.6 |
+| Failed build recovered | 81.1 | Replay and return to live, complete | 81.2 |
+| Saved, conflict settled, reopened | 90.4 | | |
+| Narrow and idle views, complete | 96.0 | | |
 
-A label or body edit built no shader, and an idle view drew no frame and ran no
-event. The test sends the input method events for the Korean names and the event that
-the author returned to the Editor. Nobody has typed with a live input method. The journeys need a display session:
-run them with `QT_QPA_PLATFORM=cocoa` and `LUDUS_RENDER_SCRIPT_WORKER`.
+- **No shader rebuild.** A label edit and then a body edit started 0 shader builds
+  and kept the presented graph.
+- **No idle refresh.** With nothing changing, the exposure view ran 0 events and
+  drew 0 frames in 2 seconds. The sensor view ran 0 events in the same time.
+- `ludus_render_graph_configuration_tests "Label and body edits build no shaders*"`
+  checks both without a display.
+
+The test sends the input method events for the Korean names and the event that the
+author returned to the Editor. Nobody has typed with a live input method. The
+journeys need a display session: run them with `QT_QPA_PLATFORM=cocoa` and
+`LUDUS_RENDER_SCRIPT_WORKER`. Set `LUDUS_SETUP_TEST_SDK` to an installed SDK prefix
+to use it; without it they take the shader helper from the build tree.
 
 ### Run a scalar callback in a source build
 
