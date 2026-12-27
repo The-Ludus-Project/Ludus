@@ -695,7 +695,9 @@ def wgsl_contract(code, reflected, stage):
     """
     verify_wgsl_finite_constants(code)
     if stage == 'vertex' and reflected['inputs']:
-        match = re.search(r'@vertex\s+fn\s+\w+\s*\(\s*\w+\s*:\s*(\w+)\s*\)', code)
+        # A stage that also fetches storage by vertex, such as palette skinning, adds the vertex index parameter.
+        match = re.search(r'@vertex\s+fn\s+\w+\s*\(\s*\w+\s*:\s*(\w+)\s*'
+                          r'(?:,\s*@builtin\(vertex_index\)\s*\w+\s*:\s*u32\s*)?\)', code)
         if match is None:
             raise RuntimeError('WGSL vertex input requires one reflected flat struct')
         structure = re.search(r'struct\s+' + re.escape(match[1]) + r'\s*\{([^}]+)\}', code)

@@ -61,6 +61,7 @@ checks it.
 | `dual-driver-selection` | Explicit Vulkan device creation selects each of two drivers exposing one physical GPU |
 | `detached-gpu-replay` | The native viewer reopens a verified bundle outside the producer tree and reproduces a checked output on the named capture route |
 | `async-compute-queue` | `DeviceFeatures::HasAsyncComputeQueue` is enabled and an asynchronous ordered graph matches its serial control |
+| `vertex-storage-buffers` | `RasterStorageCapabilities::MaxVertexStorageBuffers` is at least three, for palette skinning in the vertex stage |
 
 ## Skip a test on a missing capability
 
