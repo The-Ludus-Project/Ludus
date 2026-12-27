@@ -370,7 +370,7 @@ void PlayerAmbience::ReportRouteLoop([[maybe_unused]] uint32 frame) const noexce
                        voice.CursorFrame,
                        voice.StartFrame,
                        snapshot.StreamVoices,
-                       snapshot.AcceptedCommands,
+                       mSession->System.GetAppliedSequence(),
                        snapshot.StreamStarvations,
                        meter.PostPeakL,
                        meter.PostPeakR);
