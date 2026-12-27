@@ -227,8 +227,16 @@ def stale_capture(client: GitHub, base: str, candidate: str, *, retry: bool, is_
             "reason": f"{stale}; a new run from current main replaces this one."}
 
 
-def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = False, is_scheduled: bool = False,
-             awaited_retry: Callable[[], int | None] = lambda: None) -> dict:
+@dataclass(frozen=True)
+class CapturePlan:
+    base: str
+    candidate: str
+    previous: str | None
+
+
+def plan_snapshot(client: GitHub, expected_main: str, *, retry: bool, is_scheduled: bool,
+                  awaited_retry: Callable[[], int | None]) -> CapturePlan | dict:
+    """Evaluate capture guards without fetching, updating the marker or reporting validation."""
     base = client.head("main")
     candidate = client.head("develop")
     if base != validate_sha(expected_main):
@@ -246,6 +254,15 @@ def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = Fa
         return {"should_run": "false",
                 "reason": f"{describe_awaited_run(awaited)} and is about to retry them; "
                           "the retry starts the next batch when it ends."}
+    return CapturePlan(base, candidate, previous)
+
+
+def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = False, is_scheduled: bool = False,
+             awaited_retry: Callable[[], int | None] = lambda: None) -> dict:
+    plan = plan_snapshot(client, expected_main, retry=retry, is_scheduled=is_scheduled, awaited_retry=awaited_retry)
+    if not isinstance(plan, CapturePlan):
+        return plan
+    base, candidate, previous = plan.base, plan.candidate, plan.previous
     remote = f"https://github.com/{client.repository}.git"
     git(root, ["fetch", "--no-tags", remote, base, candidate], client.token)
     paths = git(root, ["diff", "--name-only", "--no-renames", "-z", f"{base}..{candidate}", "--"]).split("\0")
