@@ -687,7 +687,9 @@ private:
     /// Commit a new map area list as one undoable edit; false reports the reason.
     [[nodiscard]] bool
     commitMapAreas(const QList<WorldMapArea>& areas, const char* commandName, const QString& message);
-    void markInspectorPending(bool shouldPreview = true);
+    void markInspectorPending();
+    void markInspectorPendingWithoutPreview();
+    void setInspectorPending(bool shouldPreview);
     /// Offer Create Render Variable on a scalar field of the schema.
     void addRenderVariableMenu(QWidget& inoutField, const QString& component, const QString& property);
     void requestRenderVariable(const QString& component, const QString& property);

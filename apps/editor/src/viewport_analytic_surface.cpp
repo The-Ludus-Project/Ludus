@@ -1,4 +1,5 @@
 #include "internal/viewport_analytic_surface.h"
+#include "internal/render_scene.h"
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>

@@ -1,7 +1,5 @@
 #pragma once
 
-#include "internal/render_scene.h"
-
 #include <ludus/content/voxel/voxel_edit.h>
 #include <ludus/content/voxel/voxel_grid.h>
 #include <ludus/foundation/base/types.h>
@@ -15,6 +13,8 @@
 
 namespace ludus::editor
 {
+struct RenderScene;
+
 /// Most undo/redo steps retained by one open voxel editing session.
 inline constexpr foundation::usize MAX_VOXEL_UNDO_STEPS = 64;
 

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "mesh_silhouette.h"
-#include "render_scene.h"
 
+#include <ludus/content/voxel/voxel_raycast.h>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/containers/array.hpp>
@@ -17,6 +17,8 @@
 
 namespace ludus::editor
 {
+struct RenderScene;
+
 /// The non-mesh surface selected in a ray graph.
 struct AnalyticSurfacePick final
 {

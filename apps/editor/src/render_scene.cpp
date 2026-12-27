@@ -67,6 +67,12 @@
 
 namespace ludus::editor
 {
+RenderScene::~RenderScene() = default;
+RenderScene::RenderScene(const RenderScene& other) = default;
+RenderScene::RenderScene(RenderScene&& other) noexcept = default;
+RenderScene& RenderScene::operator=(const RenderScene& other) = default;
+RenderScene& RenderScene::operator=(RenderScene&& other) noexcept = default;
+
 namespace
 {
 using namespace foundation;

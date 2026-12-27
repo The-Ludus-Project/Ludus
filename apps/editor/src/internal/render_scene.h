@@ -1,5 +1,6 @@
 #pragma once
 
+#include "internal/preview_geometry.h"
 #include "internal/world_coverage.h"
 #include "internal/world_terrain_materials.h"
 
@@ -24,7 +25,6 @@
 #include <ludus/runtime/resources/scene.h>
 
 #include <QHash>
-#include <QImage>
 #include <QJsonObject>
 #include <QSet>
 #include <QVector>
@@ -47,23 +47,6 @@ enum class RenderSceneSource : foundation::uint8
     ProjectBindings,
     /// The World-demo game extracts its own frame (apps/world_demo render_items).
     WorldDemo,
-};
-// Private extraction adapter: project bindings name existing World properties.
-// Load validates every file before replacing output; no game code is executed.
-struct PreviewMesh final
-{
-    QString Id;
-    QVector<foundation::math::Vector3> Positions;
-    QVector<foundation::math::Vector2> Uvs;
-    QVector<foundation::math::Vector3> Normals;
-    QVector<foundation::uint32> Indices;
-};
-struct PreviewTexture final
-{
-    QString Id;
-    QImage Pixels;
-    /// Linear data (a cooked v6 surface map), uploaded as RGBA8 unorm rather than sRGB.
-    bool IsLinear = false;
 };
 /// Editor-only tint for a surface whose imported material needs a mapping.
 inline constexpr foundation::math::Vector4 UNRESOLVED_MATERIAL_TINT{1, 0, 1, 1};
@@ -276,8 +259,18 @@ struct PreviewAnalyticSurface final
 };
 using TerrainMaterialCache = QHash<QString, TerrainMaterialLayers>;
 
+// Private extraction adapter: project bindings name existing World properties.
+// Load validates every file before replacing output; no game code is executed.
 struct RenderScene final
 {
+    // Compile the nested Qt container copies and releases once for all scene consumers.
+    RenderScene() = default;
+    ~RenderScene();
+    RenderScene(const RenderScene& other);
+    RenderScene(RenderScene&& other) noexcept;
+    RenderScene& operator=(const RenderScene& other);
+    RenderScene& operator=(RenderScene&& other) noexcept;
+
     // Immutable decoded snapshot shared by every retained copy of the scene
     // (workspace, load job, preview residency, GPU generation, static-lighting
     // bake). The last holder to release it, on any thread, destroys it.

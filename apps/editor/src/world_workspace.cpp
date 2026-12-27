@@ -2005,7 +2005,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                           .arg(targets.size())
                     : QStringLiteral("Component added with project defaults."));
     });
-    connect(Apply_, &QPushButton::clicked, this, [this]() { requestApply(); });
+    connect(Apply_, &QPushButton::clicked, this, &WorldWorkspace::requestApply);
     connect(Reset_, &QPushButton::clicked, this, [this]() {
         DraftTimer_.stop();
         mIsApplyQueued = false;
@@ -3761,7 +3761,7 @@ void WorldWorkspace::addMaterialGroup()
         field->setProperty("initialRepeat", text);
         field->setToolTip(QStringLiteral("Raster only. Enter the tile width in World metres or zero for mesh UVs."));
         Fields_.insert(key, field);
-        connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(false); });
+        connect(field, &QLineEdit::textEdited, this, &WorldWorkspace::markInspectorPendingWithoutPreview);
         AddInspectorRow(*rows, QStringLiteral("Cliff repeat (m)"), *field);
     }
     if (materialOrNull != nullptr &&
@@ -3778,7 +3778,7 @@ void WorldWorkspace::addMaterialGroup()
         mode->setCurrentIndex(mode->findData(scene.value(QStringLiteral("emission_mode")).toString()));
         mode->setToolTip(QStringLiteral("Display-only keeps the authored glow in direct Raster views. "
                                         "It emits no light in reflections, bakes, or reference views."));
-        connect(mode, &QComboBox::currentIndexChanged, this, [this]() { markInspectorPending(); });
+        connect(mode, &QComboBox::currentIndexChanged, this, &WorldWorkspace::markInspectorPending);
         Fields_.insert(key, mode);
         AddInspectorRow(*rows, QStringLiteral("Emission mode"), *mode);
         if (Document_.HasBuiltInSchema() == true && materialOrNull->Emission != foundation::math::Vector3{})
@@ -3829,7 +3829,7 @@ void WorldWorkspace::addMaterialGroup()
             const QString fieldKey = QStringLiteral("scene/coating/") + property.GetName();
             field->setObjectName(QStringLiteral("worldField:") + fieldKey);
             Fields_.insert(fieldKey, field);
-            connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(false); });
+            connect(field, &QLineEdit::textEdited, this, &WorldWorkspace::markInspectorPendingWithoutPreview);
             AddInspectorRow(*rows, QString::fromUtf8(property.Label), *field);
         }
         if (localCoating.isEmpty() == true)
@@ -3958,7 +3958,7 @@ void WorldWorkspace::addHairCardControls(QFormLayout& inoutRows,
         const QString fieldKey = QStringLiteral("scene/hair_card/") + key;
         input->setObjectName(QStringLiteral("worldField:") + fieldKey);
         Fields_.insert(fieldKey, input);
-        connect(input, &QLineEdit::textEdited, this, [this]() { markInspectorPending(false); });
+        connect(input, &QLineEdit::textEdited, this, &WorldWorkspace::markInspectorPendingWithoutPreview);
         AddInspectorRow(inoutRows, QString::fromUtf8(field.Label), *input);
     }
     if (materialOrNull != nullptr && materialOrNull->IsAlphaMasked == true)
@@ -3973,7 +3973,7 @@ void WorldWorkspace::addHairCardControls(QFormLayout& inoutRows,
         const QString fieldKey = QStringLiteral("scene/hair_card/") + key;
         input->setObjectName(QStringLiteral("worldField:") + fieldKey);
         Fields_.insert(fieldKey, input);
-        connect(input, &QLineEdit::textEdited, this, [this]() { markInspectorPending(false); });
+        connect(input, &QLineEdit::textEdited, this, &WorldWorkspace::markInspectorPendingWithoutPreview);
         AddInspectorRow(inoutRows, MakeHairCardCutoffProperty().value(QStringLiteral("label")).toString(), *input);
     }
     QLabel* error = new QLabel(group);
@@ -4140,7 +4140,7 @@ void WorldWorkspace::addEyeControls(QFormLayout& inoutRows,
         SetCoatingInput(*input, eye.value(key));
         input->setObjectName(QStringLiteral("worldField:") + fieldKey);
         Fields_.insert(fieldKey, input);
-        connect(input, &QLineEdit::textEdited, this, [this]() { markInspectorPending(false); });
+        connect(input, &QLineEdit::textEdited, this, &WorldWorkspace::markInspectorPendingWithoutPreview);
         AddInspectorRow(inoutRows, MakeEyeNumberProperty(field).value(QStringLiteral("label")).toString(), *input);
     }
     QLabel* error = new QLabel(group);
@@ -4289,7 +4289,7 @@ void WorldWorkspace::addSkinControls(QFormLayout& inoutRows,
         const QString fieldKey = QStringLiteral("scene/skin/") + QString::fromLatin1(field.Key);
         input->setObjectName(QStringLiteral("worldField:") + fieldKey);
         Fields_.insert(fieldKey, input);
-        connect(input, &QLineEdit::textEdited, this, [this]() { markInspectorPending(false); });
+        connect(input, &QLineEdit::textEdited, this, &WorldWorkspace::markInspectorPendingWithoutPreview);
         AddInspectorRow(inoutRows, QString::fromUtf8(field.Label), *input);
     }
     // The base colour and roughness show the slot's own values, or the inherited material's until edited.
@@ -4320,7 +4320,7 @@ void WorldWorkspace::addSkinControls(QFormLayout& inoutRows,
         const QString fieldKey = QStringLiteral("scene/skin/") + QString::fromLatin1(field.Key);
         input->setObjectName(QStringLiteral("worldField:") + fieldKey);
         Fields_.insert(fieldKey, input);
-        connect(input, &QLineEdit::textEdited, this, [this]() { markInspectorPending(false); });
+        connect(input, &QLineEdit::textEdited, this, &WorldWorkspace::markInspectorPendingWithoutPreview);
         AddInspectorRow(inoutRows, QString::fromUtf8(field.Label), *input);
     }
     QLabel* error = new QLabel(group);
@@ -4508,7 +4508,7 @@ void WorldWorkspace::addProjectBrdfControls(QFormLayout& inoutRows,
         field->setObjectName(QStringLiteral("worldField:") + key);
         field->setProperty("initialRoughnessText", text);
         Fields_.insert(key, field);
-        connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(false); });
+        connect(field, &QLineEdit::textEdited, this, &WorldWorkspace::markInspectorPendingWithoutPreview);
         AddInspectorRow(inoutRows, QStringLiteral("Project BRDF roughness"), *field);
     }
     if (binding.isEmpty() == false)
@@ -5234,7 +5234,7 @@ void WorldWorkspace::addPropertyEditor()
     }
     mPropertyEditorOrNull = editor;
     Inspector_->addWidget(editor);
-    connect(editor, &WorldPropertyEditor::DraftChanged, this, [this]() { markInspectorPending(false); });
+    connect(editor, &WorldPropertyEditor::DraftChanged, this, &WorldWorkspace::markInspectorPendingWithoutPreview);
     connect(editor, &WorldPropertyEditor::Reordered, this, [this]() {
         Snapshot();
         Changed(QStringLiteral("List reordered. Undo restores the previous order."));
@@ -5334,7 +5334,7 @@ void WorldWorkspace::addImportedRenderableRows(InspectorSection& inoutSection,
                 }
 #endif
                 Fields_.insert(fieldKey, field);
-                connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(); });
+                connect(field, &QLineEdit::textEdited, this, &WorldWorkspace::markInspectorPending);
                 components.append(
                 {
                     .Name = QString(QChar('X' + axis)),
@@ -5500,7 +5500,7 @@ void WorldWorkspace::RenderInspector()
     Name_->setAccessibleName(QStringLiteral("Entity name"));
     AddInspectorRow(*nameLayout, QStringLiteral("Name"), *Name_);
     Inspector_->addWidget(form);
-    connect(Name_, &QLineEdit::textEdited, this, [this]() { markInspectorPending(); });
+    connect(Name_, &QLineEdit::textEdited, this, &WorldWorkspace::markInspectorPending);
     if (Document_.HasUuidRecords() == true)
     {
         QLabel* label = new QLabel(QStringLiteral("Label: %1").arg(Document_.GetEntityLabel(entity)));
@@ -5634,6 +5634,7 @@ void WorldWorkspace::RenderInspector()
         QVector<VectorGroup> vectorGroups;
         // Position, Rotation and Scale share one grid, which takes the place of the first of them to complete.
         TransformGrid* transformGridOrNull = nullptr;
+        const QJsonArray properties = component.value(QLatin1StringView("properties")).toArray();
         const QJsonObject binding = Document_.Schema().value(QStringLiteral("scene_transform")).toObject();
         if (binding.value(QStringLiteral("component")).toString() == cid)
         {
@@ -5680,7 +5681,7 @@ void WorldWorkspace::RenderInspector()
                                           triple.Prefix + QStringLiteral("z")};
                 QString unit;
                 qsizetype found = 0;
-                for (const QJsonValue candidate : component.value(QStringLiteral("properties")).toArray())
+                for (const QJsonValue candidate : properties)
                 {
                     const QJsonObject property = candidate.toObject();
                     if (members.contains(property.value(QStringLiteral("id")).toString()) == true &&
@@ -5711,7 +5712,7 @@ void WorldWorkspace::RenderInspector()
         for (const QString& member : colourMembers)
         {
             bool hasMember = false;
-            for (const QJsonValue candidate : component.value(QStringLiteral("properties")).toArray())
+            for (const QJsonValue candidate : properties)
             {
                 hasMember = hasMember == true ||
                             (candidate.toObject().value(QStringLiteral("id")).toString() == member &&
@@ -5733,46 +5734,48 @@ void WorldWorkspace::RenderInspector()
                 .IsColour = true,
             });
         }
-        for (const auto value : component.value(QStringLiteral("properties")).toArray())
+        for (const QJsonValue value : properties)
         {
-            const auto p = value.toObject();
-            const auto pid = p.value(QStringLiteral("id")).toString();
-            if (p.value(QStringLiteral("type")) == QJsonValue(WORLD_NUMBER_LIST_TYPE))
+            const QJsonObject property = value.toObject();
+            const QString propertyId = property.value(QLatin1StringView("id")).toString();
+            const QString type = property.value(QLatin1StringView("type")).toString();
+            if (type == WORLD_NUMBER_LIST_TYPE)
             {
                 continue;
             }
-            const auto type = p.value(QStringLiteral("type")).toString();
-            const QJsonValue authored = values.value(pid);
-            const QJsonValue current = authored.isUndefined() == true ? p.value(QStringLiteral("default")) : authored;
+            const QJsonValue authored = values.value(propertyId);
+            const QJsonValue fallback = property.value(QLatin1StringView("default"));
+            const QJsonValue current = authored.isUndefined() == true ? fallback : authored;
             if (type == GetWorldCoveragePropertyType())
             {
-                addCoverageRows(cid, pid, authored, *group, *rows);
+                addCoverageRows(cid, propertyId, authored, *group, *rows);
                 continue;
             }
             QWidget* field = nullptr;
-            if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light") && pid == WORLD_CELESTIAL_TIME)
+            if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light") &&
+                propertyId == WORLD_CELESTIAL_TIME)
             {
                 const QString timeZone =
                     values.value(WORLD_CELESTIAL_TIME_ZONE).toString(QString(WORLD_EARTH_UTC_TIME_ZONE));
                 WorldEarthTimeField* time = new WorldEarthTimeField(current.toDouble(), timeZone, *group);
-                time->setObjectName(QStringLiteral("worldField:") + FieldKey(cid, pid));
-                connect(time, &WorldEarthTimeField::Edited, this, [this]() { markInspectorPending(); });
-                Fields_.insert(FieldKey(cid, pid), time);
+                time->setObjectName(QStringLiteral("worldField:") + FieldKey(cid, propertyId));
+                connect(time, &WorldEarthTimeField::Edited, this, &WorldWorkspace::markInspectorPending);
+                Fields_.insert(FieldKey(cid, propertyId), time);
                 rows->addRow(time);
                 continue;
             }
             if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light") &&
-                pid == WORLD_CELESTIAL_TIME_ZONE)
+                propertyId == WORLD_CELESTIAL_TIME_ZONE)
             {
                 QComboBox* timeZone = MakeEarthTimeZoneField(current.toString(), *group);
-                connect(timeZone, &QComboBox::currentIndexChanged, this, [this]() { markInspectorPending(); });
+                connect(timeZone, &QComboBox::currentIndexChanged, this, &WorldWorkspace::markInspectorPending);
                 field = timeZone;
             }
             else if (type == QStringLiteral("boolean"))
             {
                 auto* check = new QCheckBox(group);
                 check->setChecked(current.toBool());
-                connect(check, &QCheckBox::toggled, this, [this]() { markInspectorPending(); });
+                connect(check, &QCheckBox::toggled, this, &WorldWorkspace::markInspectorPending);
                 field = check;
             }
             else if (type == QStringLiteral("enum") || type == QStringLiteral("entity") ||
@@ -5783,7 +5786,7 @@ void WorldWorkspace::RenderInspector()
                 choices->setMinimumContentsLength(12);
                 if (type == QStringLiteral("enum"))
                 {
-                    for (const auto choice : p.value(QStringLiteral("choices")).toArray())
+                    for (const QJsonValue choice : property.value(QStringLiteral("choices")).toArray())
                     {
                         choices->addItem(choice.toString(), choice.toString());
                     }
@@ -5792,11 +5795,12 @@ void WorldWorkspace::RenderInspector()
                 {
                     choices->addItem(QStringLiteral("None"), QString());
                     const bool isAtmosphereLight =
-                        Document_.HasBuiltInSchema() == true && IsWorldAtmosphereLightField(cid, pid);
+                        Document_.HasBuiltInSchema() == true && IsWorldAtmosphereLightField(cid, propertyId);
                     const bool isSwitchLight = Document_.HasBuiltInSchema() == true &&
-                                               cid == QStringLiteral("onInteract") && pid == QStringLiteral("light");
+                                               cid == QStringLiteral("onInteract") &&
+                                               propertyId == QStringLiteral("light");
                     const bool isFixtureMesh = Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light") &&
-                                               pid == WORLD_LIGHT_FIXTURE_MESH;
+                                               propertyId == WORLD_LIGHT_FIXTURE_MESH;
                     const auto candidates = type == QStringLiteral("entity")
                                                 ? Document_.Draft().value(QStringLiteral("entities")).toArray()
                                                 : Document_.Schema().value(QStringLiteral("assets")).toArray();
@@ -5811,7 +5815,7 @@ void WorldWorkspace::RenderInspector()
                     {
                         const auto entry = candidate.toObject();
                         if (type == QStringLiteral("asset") &&
-                            entry.value(QStringLiteral("kind")) != p.value(QStringLiteral("asset_kind")))
+                            entry.value(QStringLiteral("kind")) != property.value(QStringLiteral("asset_kind")))
                         {
                             continue;
                         }
@@ -5872,30 +5876,34 @@ void WorldWorkspace::RenderInspector()
                     }
                 }
                 choices->setCurrentIndex(choices->findData(current.toString()));
-                connect(choices, &QComboBox::currentIndexChanged, this, [this]() { markInspectorPending(); });
+                connect(choices, &QComboBox::currentIndexChanged, this, &WorldWorkspace::markInspectorPending);
                 field = choices;
             }
             else
             {
                 auto* text = new QLineEdit(Display(current), group);
-                connect(text, &QLineEdit::textEdited, this, [this]() { markInspectorPending(); });
+                connect(text, &QLineEdit::textEdited, this, &WorldWorkspace::markInspectorPending);
                 field = text;
             }
-            field->setObjectName(QStringLiteral("worldField:") + FieldKey(cid, pid));
+            field->setObjectName(QStringLiteral("worldField:") + FieldKey(cid, propertyId));
             field->setProperty("worldType", type);
-            field->setAccessibleName(p.value(QStringLiteral("label")).toString());
+            QString title = property.value(QLatin1StringView("label")).toString();
+            field->setAccessibleName(title);
 #if defined(Q_OS_WASM)
-            if (cid == QStringLiteral("renderable") && pid == QStringLiteral("r") &&
+            if (cid == QStringLiteral("renderable") && propertyId == QStringLiteral("r") &&
                 IsWorldEditMeasurementEnabled() != 0)
             {
                 new WorldControlPointTrace(*field, "worldTintRedPoint");
             }
 #endif
-            QString tooltip = p.value(QStringLiteral("help")).toString();
-            if (type == QStringLiteral("number") || type == QStringLiteral("integer"))
+            const bool isInteger = type == QLatin1StringView("integer");
+            const bool isNumber = isInteger == true || type == QLatin1StringView("number");
+            const QJsonValue low = property.value(QLatin1StringView("min"));
+            const QJsonValue high = property.value(QLatin1StringView("max"));
+            QString tooltip = property.value(QLatin1StringView("help")).toString();
+            if (isNumber == true)
             {
-                tooltip += QStringLiteral("\nRange: %1 to %2")
-                               .arg(Display(p.value(QStringLiteral("min"))), Display(p.value(QStringLiteral("max"))));
+                tooltip += QStringLiteral("\nRange: %1 to %2").arg(Display(low), Display(high));
                 // The field shows the number at the precision it was stored with; the tooltip keeps every digit.
                 if (current.isDouble() == true && FormatStoredNumber(current.toDouble()) != Display(current))
                 {
@@ -5903,23 +5911,21 @@ void WorldWorkspace::RenderInspector()
                 }
             }
             field->setToolTip(tooltip);
-            auto title = p.value(QStringLiteral("label")).toString();
-            const auto unit = p.value(QStringLiteral("unit")).toString();
+            const QString unit = property.value(QStringLiteral("unit")).toString();
             if (unit.isEmpty() == false)
             {
                 title += QStringLiteral(" (%1)").arg(unit);
             }
-            Fields_.insert(FieldKey(cid, pid), field);
-            if (type == QStringLiteral("number") || type == QStringLiteral("integer") ||
-                type == QStringLiteral("boolean"))
+            Fields_.insert(FieldKey(cid, propertyId), field);
+            if (isNumber == true || type == QLatin1StringView("boolean"))
             {
-                addRenderVariableMenu(*field, cid, pid);
+                addRenderVariableMenu(*field, cid, propertyId);
             }
             QLineEdit* textFieldOrNull = qobject_cast<QLineEdit*>(field);
             VectorGroup* groupOrNull = nullptr;
             for (VectorGroup& candidate : vectorGroups)
             {
-                if (textFieldOrNull != nullptr && candidate.Members.contains(pid) == true)
+                if (textFieldOrNull != nullptr && candidate.Members.contains(propertyId) == true)
                 {
                     groupOrNull = &candidate;
                 }
@@ -5927,30 +5933,26 @@ void WorldWorkspace::RenderInspector()
             if (groupOrNull == nullptr)
             {
                 QWidget* rowField = field;
-                const bool isNumber = type == QStringLiteral("number") || type == QStringLiteral("integer");
-                const QJsonValue low = p.value(QStringLiteral("min"));
-                const QJsonValue high = p.value(QStringLiteral("max"));
                 if (textFieldOrNull != nullptr && isNumber == true && low.isDouble() == true &&
                     high.isDouble() == true && ShouldUseSlider(low.toDouble(), high.toDouble(), unit) == true)
                 {
                     const SliderMapping mapping = MakeSliderMapping(low.toDouble(),
                                                                     high.toDouble(),
                                                                     GetScrubStep(unit, low.toDouble(), high.toDouble()),
-                                                                    type == QStringLiteral("integer"));
+                                                                    isInteger);
                     rowField = MakeSliderRow(*textFieldOrNull, mapping, group);
                 }
                 AddInspectorRow(*rows, title, *rowField);
                 continue;
             }
-            const foundation::float64 minimum = p.value(QStringLiteral("min")).toDouble();
-            const foundation::float64 maximum = p.value(QStringLiteral("max")).toDouble();
-            const qsizetype axis = groupOrNull->Members.indexOf(pid);
+            const foundation::float64 minimum = low.toDouble();
+            const foundation::float64 maximum = high.toDouble();
+            const qsizetype axis = groupOrNull->Members.indexOf(propertyId);
             if (groupOrNull->IsColour == false)
             {
                 // Position, Rotation and Scale read like a scene instance's: short numbers, X, Y and Z on one line.
                 ShowCompactNumber(*textFieldOrNull, current, textFieldOrNull->toolTip());
             }
-            const QJsonValue fallback = p.value(QStringLiteral("default"));
             if (fallback.isDouble() == true)
             {
                 groupOrNull->DefaultTexts.append(FormatCompactInspectorNumber(fallback.toDouble()));
@@ -5999,7 +6001,7 @@ void WorldWorkspace::RenderInspector()
                                                         *groupOrNull->Components.at(1).FieldOrNull,
                                                         *groupOrNull->Components.at(2).FieldOrNull,
                                                         colourRow);
-                connect(swatch, &ColourSwatch::Picked, this, [this]() { markInspectorPending(); });
+                connect(swatch, &ColourSwatch::Picked, this, &WorldWorkspace::markInspectorPending);
                 colourLayout->addWidget(swatch);
                 colourLayout->addWidget(vectorRow, 1);
                 vectorRow = colourRow;
@@ -6031,9 +6033,10 @@ void WorldWorkspace::RenderInspector()
                 rows->addRow(mLightFlickerEditorOrNull);
                 QCheckBox& flickerEnabled = mLightFlickerEditorOrNull->GetEnabledToggle();
                 const QString bakeTooltip = bakeOrNull->toolTip();
-                connect(mLightFlickerEditorOrNull, &WorldLightFlickerEditor::DraftChanged, this, [this]() {
-                    markInspectorPending(false);
-                });
+                connect(mLightFlickerEditorOrNull,
+                        &WorldLightFlickerEditor::DraftChanged,
+                        this,
+                        &WorldWorkspace::markInspectorPendingWithoutPreview);
                 const auto refresh = [staticTransformOrNull,
                                       bakeOrNull,
                                       enabledOrNull,
@@ -6434,7 +6437,17 @@ void WorldWorkspace::PickTint(const QString& id, const QJsonObject& binding)
             });
     picker->open();
 }
-void WorldWorkspace::markInspectorPending(bool shouldPreview)
+void WorldWorkspace::markInspectorPending()
+{
+    setInspectorPending(true);
+}
+
+void WorldWorkspace::markInspectorPendingWithoutPreview()
+{
+    setInspectorPending(false);
+}
+
+void WorldWorkspace::setInspectorPending(bool shouldPreview)
 {
     Pending_ = true;
     if (shouldPreview == true)
@@ -7005,7 +7018,7 @@ void WorldWorkspace::addCoverageRows(const QString& component,
     mode->setAccessibleName(QStringLiteral("Coverage"));
     mode->setToolTip(QStringLiteral("Masked objects are drawn only by the render graph's DefaultStaticMasked "
                                     "techniques, which discard uncovered fragments."));
-    connect(mode, &QComboBox::currentIndexChanged, this, [this]() { markInspectorPending(); });
+    connect(mode, &QComboBox::currentIndexChanged, this, &WorldWorkspace::markInspectorPending);
     Fields_.insert(key, mode);
     AddInspectorRow(inoutRows, QStringLiteral("Coverage"), *mode);
     for (const WorldCoverageValue& value : coverage.Values)
@@ -7022,7 +7035,7 @@ void WorldWorkspace::addCoverageRows(const QString& component,
             field->setAccessibleName(QStringLiteral("%1 component %2").arg(value.Name).arg(index + 1));
             field->setToolTip(
                 QStringLiteral("Per-draw value %1, which the render graph reads by name.").arg(value.Name));
-            connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(); });
+            connect(field, &QLineEdit::textEdited, this, &WorldWorkspace::markInspectorPending);
             Fields_.insert(valueKey, field);
             layout->addWidget(field, 1);
         }
