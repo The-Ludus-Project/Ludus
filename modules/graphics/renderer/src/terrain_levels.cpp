@@ -1,7 +1,11 @@
 #include "internal/terrain_levels.h"
+#include "internal/projected_error.h"
 
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/graphics/renderer/renderer.hpp>
+#include <ludus/graphics/terrain/terrain_lod.h>
 
 namespace ludus::graphics::renderer::internal
 {
@@ -9,7 +13,10 @@ using namespace foundation;
 namespace
 {
 constexpr uint32 INDICES_PER_CELL = 6;
-constexpr usize MIN_CELLS = 32;
+constexpr usize SECOND_TRIANGLE = INDICES_PER_CELL / 2;
+constexpr usize CANONICAL_SOUTH = SECOND_TRIANGLE + 1;
+// Five four-cell blocks admit a full perimeter, a half-rate ring and a quarter-rate centre.
+constexpr usize MIN_CELLS = 20;
 constexpr uint32 FAR_STEP = 4;
 constexpr uint32 MIDDLE_STEP = 2;
 
@@ -19,7 +26,8 @@ uint32 GetGridSize(BorrowedView<const math::Vector3> positions, BorrowedView<con
     {
         return 0;
     }
-    const uint32 edge = indices[1];
+    const bool isCanonical = indices[SECOND_TRIANGLE] == 0;
+    const uint32 edge = isCanonical == true ? indices[CANONICAL_SOUTH] : indices[1];
     // Indices have already been range checked. Bound the products before computing them.
     if (edge <= MIN_CELLS || edge > positions.GetSize() / edge ||
         static_cast<usize>(edge) * edge != positions.GetSize())
@@ -32,33 +40,21 @@ uint32 GetGridSize(BorrowedView<const math::Vector3> positions, BorrowedView<con
     {
         return 0;
     }
-    const math::Vector3 first = positions[0];
-    const float32 spacing = positions[1].X - first.X;
-    if (spacing <= 0)
-    {
-        return 0;
-    }
     usize next = 0;
-    for (uint32 row = 0; row < edge; ++row)
+    for (uint32 row = 0; row < cells; ++row)
     {
-        for (uint32 column = 0; column < edge; ++column)
+        for (uint32 column = 0; column < cells; ++column)
         {
             const uint32 corner = row * edge + column;
-            const math::Vector3 point = positions[corner];
-            if (point.X != first.X + static_cast<float32>(column) * spacing ||
-                point.Z != first.Z + static_cast<float32>(row) * spacing)
+            using Cell = StaticArray<uint32, INDICES_PER_CELL>;
+            const uint32 south = corner + edge;
+            const Cell pattern = isCanonical == true ? Cell{corner, south + 1, corner + 1, corner, south, south + 1}
+                                                     : Cell{corner, south, corner + 1, corner + 1, south, south + 1};
+            for (const uint32 index : pattern)
             {
-                return 0;
-            }
-            if (row < cells && column < cells)
-            {
-                const uint32 pattern[]{corner, corner + edge, corner + 1, corner + 1, corner + edge, corner + edge + 1};
-                for (const uint32 index : pattern)
+                if (indices[next++] != index)
                 {
-                    if (indices[next++] != index)
-                    {
-                        return 0;
-                    }
+                    return 0;
                 }
             }
         }
@@ -66,56 +62,6 @@ uint32 GetGridSize(BorrowedView<const math::Vector3> positions, BorrowedView<con
     return cells;
 }
 
-TerrainRange AppendLevel(uint32 cells, uint32 step, Array<uint32>& inoutIndices) noexcept
-{
-    const usize start = inoutIndices.GetSize();
-    const uint32 edge = cells + 1;
-    const auto append = [&](uint32 a, uint32 b, uint32 c) noexcept {
-        const uint32 triangle[]{a, b, c};
-        return inoutIndices.TryAddRange(triangle);
-    };
-    for (uint32 z = 0; z < cells; z += step)
-    {
-        for (uint32 x = 0; x < cells; x += step)
-        {
-            const uint32 first = z * edge + x;
-            const uint32 last = first + step * (edge + 1);
-            if (x != 0 && z != 0 && x + step != cells && z + step != cells)
-            {
-                if (append(first, first + step * edge, first + step) == false ||
-                    append(first + step, first + step * edge, last) == false)
-                {
-                    return {};
-                }
-                continue;
-            }
-            // Fan a border cell from its measured centre. Only outside edges
-            // use unit segments. Interior edges still match the coarse grid.
-            const uint32 center = first + (last - first) / 2;
-            const auto connect = [&](uint32 corner, uint32 delta, bool isBoundary, bool isReversed) noexcept {
-                const uint32 stride = isBoundary == true ? 1 : step;
-                for (uint32 i = 0; i < step; i += stride)
-                {
-                    const uint32 a = corner + i * delta;
-                    const uint32 b = a + stride * delta;
-                    if (append(center, isReversed == true ? b : a, isReversed == true ? a : b) == false)
-                    {
-                        return false;
-                    }
-                }
-                return true;
-            };
-            if (connect(first, edge, x == 0, false) == false ||
-                connect(first + step * edge, 1, z + step == cells, false) == false ||
-                connect(first + step, edge, x + step == cells, true) == false ||
-                connect(first, 1, z == 0, true) == false)
-            {
-                return {};
-            }
-        }
-    }
-    return {start * sizeof(uint32), static_cast<uint32>(inoutIndices.GetSize() - start)};
-}
 } // namespace
 
 TerrainLevels BuildTerrainLevels(BorrowedView<const math::Vector3> positions,
@@ -129,22 +75,26 @@ TerrainLevels BuildTerrainLevels(BorrowedView<const math::Vector3> positions,
     {
         return {};
     }
-    // Each coarse cell adds two triangles, a border cell adds two more,
-    // and each unit subdivision on its outer edge adds one.
-    constexpr usize SIDES = 4;
-    constexpr usize CORNERS = 3;
-    const auto count = [cells](usize step) noexcept {
-        const usize side = cells / step;
-        return CORNERS * (2 * side * side + 2 * SIDES * (side - 1) + SIDES * side * (step - 1));
-    };
-    const usize extra = count(MIDDLE_STEP) + count(FAR_STEP);
-    if (indices.GetSize() > indexLimit || extra > indexLimit - indices.GetSize() ||
-        outIndices.TryEnsureCapacity(indices.GetSize() + extra) == false || outIndices.TryAddRange(indices) == false)
+    if (indices.GetSize() >= indexLimit || outIndices.TryAddRange(indices) == false)
     {
         return {};
     }
-    const TerrainRange middle = AppendLevel(cells, MIDDLE_STEP, outIndices);
-    const TerrainRange far = AppendLevel(cells, FAR_STEP, outIndices);
+    using terrain::TerrainGridDiagonal;
+    const TerrainGridDiagonal diagonal =
+        indices[SECOND_TRIANGLE] == 0 ? TerrainGridDiagonal::MinimumToMaximum : TerrainGridDiagonal::EastToSouth;
+    const auto append = [&](uint32 stride) noexcept -> TerrainRange {
+        const usize start = outIndices.GetSize();
+        float64 error = 0;
+        if (terrain::TryAppendTerrainGridCut(positions, cells, diagonal, stride, indexLimit, outIndices, error) !=
+            terrain::TerrainRenderStatus::Success)
+        {
+            return {};
+        }
+        return {start * sizeof(uint32), static_cast<uint32>(outIndices.GetSize() - start), error};
+    };
+    const TerrainRange middle = append(MIDDLE_STEP);
+    TerrainRange far = middle.Count == 0 ? TerrainRange{} : append(FAR_STEP);
+    far.ErrorMetres = math::Max(middle.ErrorMetres, far.ErrorMetres);
     if (middle.Count == 0 || far.Count == 0)
     {
         outIndices.Clear();
@@ -155,15 +105,16 @@ TerrainLevels BuildTerrainLevels(BorrowedView<const math::Vector3> positions,
 
 TerrainRange SelectTerrainRange(const TerrainLevels& levels,
                                 const math::Aabb3& boundsWorld,
-                                math::Vector3 cameraWorld,
-                                uint32 heightPixels) noexcept
+                                const SceneItem& item,
+                                const ViewDescription& view) noexcept
 {
-    if (levels.Cells == 0)
+    if (levels.Cells == 0 || view.MaximumTerrainErrorMetres == 0)
     {
         return {};
     }
     const math::Vector3 low = boundsWorld.Min;
     const math::Vector3 high = boundsWorld.Max;
+    const math::Vector3 cameraWorld = view.CameraPosition;
     const math::Vector3 closest{math::Clamp(cameraWorld.X, low.X, high.X),
                                 math::Clamp(cameraWorld.Y, low.Y, high.Y),
                                 math::Clamp(cameraWorld.Z, low.Z, high.Z)};
@@ -172,11 +123,39 @@ TerrainRange SelectTerrainRange(const TerrainLevels& levels,
     // Keep more samples as viewport resolution grows. Distance is measured
     // from the nearest part of the tile so crossing its edge keeps both sides fine.
     constexpr float32 PIXELS_PER_SAMPLE = 4;
-    const float32 threshold = spacing * static_cast<float32>(heightPixels) / PIXELS_PER_SAMPLE;
-    if (threshold > 0 && distance > threshold)
+    const float32 threshold = spacing * static_cast<float32>(view.LodHeight) / PIXELS_PER_SAMPLE;
+    if (view.OrthographicCamera == false && (threshold <= 0 || distance <= threshold))
     {
-        return distance > 2 * threshold ? levels.Far : levels.Middle;
+        return {};
     }
-    return {};
+    const auto widen = [](math::Vector3 point) noexcept {
+        return math::Vector3d{static_cast<float64>(point.X),
+                              static_cast<float64>(point.Y),
+                              static_cast<float64>(point.Z)};
+    };
+    float64 pixelsPerMetre = 0;
+    if (TryGetPixelScale(widen(low), widen(high), view, pixelsPerMetre) == false)
+    {
+        return {};
+    }
+    const float64 scale = math::Length(widen(item.Transform.Columns[1]));
+    constexpr float64 REFINE_PIXELS = 2;
+    const float64 target =
+        item.PreviousLod == true ? REFINE_PIXELS : REFINE_PIXELS * (1 - static_cast<float64>(view.LodHysteresis));
+    const auto choose = [&](TerrainRange range) noexcept -> TerrainRange {
+        range.ErrorMetres *= scale;
+        range.ErrorPixels = range.ErrorMetres * pixelsPerMetre;
+        return range.ErrorMetres <= view.MaximumTerrainErrorMetres && range.ErrorPixels <= target ? range
+                                                                                                  : TerrainRange{};
+    };
+    if (view.OrthographicCamera == true || distance > 2 * threshold)
+    {
+        const TerrainRange far = choose(levels.Far);
+        if (far.Count != 0)
+        {
+            return far;
+        }
+    }
+    return choose(levels.Middle);
 }
 } // namespace ludus::graphics::renderer::internal

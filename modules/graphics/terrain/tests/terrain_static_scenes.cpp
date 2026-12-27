@@ -42,7 +42,7 @@ constexpr float32 BLEND_REPEAT_METRES = 4;
 constexpr float32 BLEND_EYE_HEIGHT_METRES = 100;
 constexpr float32 BLEND_FAR_METRES = 200;
 constexpr uint32 STITCH_CELLS = 20;
-constexpr uint32 STITCH_PAGES = 4;
+
 constexpr uint32 STITCH_WIDTH = STITCH_PAGES * STITCH_CELLS;
 constexpr uint32 STITCH_HOLE = 5;
 constexpr float32 STITCH_EYE_DISTANCE = 80;
@@ -290,20 +290,161 @@ SceneComparison CompareLagazuoiImage(BorrowedView<const uint8> pixels, BorrowedV
     return comparison;
 }
 
-bool TryBuildStitchScene(float32 eyeHeightMetres, TerrainScene& outScene) noexcept
+bool TerrainCutReplay::TryPrepare(rhi::DeviceHandle device,
+                                  const TerrainStaticRenderer& renderer,
+                                  const TerrainScene& scene) noexcept
 {
+    // Keep the ordinary buffers alive. Repack identical page-local vertices into one
+    // slice and relocate the actual selected triangle lists without their alignment padding.
+    const TerrainStaticRenderer::Revision& revision = renderer.mState.Published;
+    constexpr usize PATCH_VERTICES = (STITCH_CELLS + 1) * (STITCH_CELLS + 1);
+    constexpr usize VERTICES = PATCH_VERTICES * STITCH_PAGES;
+    static_assert(VERTICES <= 65535);
+    if (revision.VertexCount != PATCH_VERTICES || revision.Draws.GetSize() != STITCH_PAGES ||
+        revision.Palettes.GetSize() != 1 || scene.Weights.GetSize() != VERTICES)
+    {
+        return false;
+    }
+    Array<TerrainVertex> vertices;
+    Array<uint16> indices;
+    if (vertices.TryResize(VERTICES) == false)
+    {
+        return false;
+    }
+    const BorrowedView<const uint16> patterns = revision.Detail.GetIndices();
+    for (const TerrainLodDraw& draw : revision.Detail.GetDraws())
+    {
+        const usize base = draw.Patch * PATCH_VERTICES;
+        content_terrain::TerrainPage page;
+        if (draw.Patch >= STITCH_PAGES || TryReadFixturePage(scene.Fixture, draw.Patch, page) == false ||
+            TryPrepareTerrainPatchVertices(scene.Fixture.Manifest.GetLayout(),
+                                           page,
+                                           0,
+                                           0,
+                                           scene.Mesh,
+                                           scene.Anchor,
+                                           {scene.Weights.GetData() + base, PATCH_VERTICES},
+                                           {vertices.GetData() + base, PATCH_VERTICES}) != TerrainRenderStatus::Success)
+        {
+            return false;
+        }
+        for (usize i = 0; i < draw.IndexCount; ++i)
+        {
+            const uint16 index = patterns[draw.FirstIndex + i];
+            if (index >= PATCH_VERTICES || indices.TryAdd(static_cast<uint16>(base + index)) == false)
+            {
+                return false;
+            }
+        }
+    }
+    VertexCount = VERTICES;
+    IndexCount = static_cast<uint32>(indices.GetSize());
+    if (IndexCount == 0 || IndexCount != revision.Statistics.Triangles * 3)
+    {
+        return false;
+    }
+    // Index16 buffers must be four-byte aligned, but the padding is never drawn.
+    if (IndexCount % 2 != 0 && indices.TryAdd(0) == false)
+    {
+        return false;
+    }
+    const auto upload = [&](rhi::BufferRole role, const void* data, usize bytes, rhi::BufferHandle& outBuffer) {
+        const rhi::RasterStatus status =
+            rhi::CreateBuffer(device, {role, bytes}, {static_cast<const uint8*>(data), bytes}, outBuffer);
+        return status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Pending;
+    };
+    return upload(rhi::BufferRole::Vertex,
+                  vertices.GetData(),
+                  vertices.GetSize() * TERRAIN_VERTEX_STRIDE_BYTES,
+                  Vertices) &&
+           upload(rhi::BufferRole::Index16, indices.GetData(), indices.GetSize() * sizeof(uint16), Indices);
+}
+
+TerrainRenderStatus TerrainCutReplay::Record(rhi::DeviceHandle device,
+                                             const TerrainStaticRenderer& renderer) const noexcept
+{
+    const rhi::RasterVertexSlice slice{Vertices, 0, usize{VertexCount} * TERRAIN_VERTEX_STRIDE_BYTES};
+    rhi::RasterDraw draw;
+    draw.Pipeline = renderer.mState.Pipeline;
+    draw.Bindings = renderer.mState.Published.Palettes[0].Bindings;
+    draw.Vertices = {&slice, 1};
+    draw.Indices = Indices;
+    draw.IndexCount = IndexCount;
+    draw.VertexCount = VertexCount;
+    return rhi::DrawIndexed(device, draw) == rhi::RasterStatus::Ready ? TerrainRenderStatus::Success
+                                                                      : TerrainRenderStatus::DeviceFailure;
+}
+
+void TerrainCutReplay::Destroy(rhi::DeviceHandle device) noexcept
+{
+    static_cast<void>(rhi::Destroy(device, Indices));
+    static_cast<void>(rhi::Destroy(device, Vertices));
+    *this = {};
+}
+
+bool TryBuildStitchScene(usize frame, TerrainScene& outScene) noexcept
+{
+    if (frame >= STITCH_VIEWS)
+    {
+        return false;
+    }
+    const bool isSparse = frame == STITCH_FRAMES;
+    frame = isSparse == true ? STITCH_FRAMES - 1 : frame;
+    const float32 eyeHeightMetres = STITCH_HEIGHTS_METRES[frame % STITCH_ANGLES];
     TerrainScene scene;
     content_terrain::TerrainRevisionLayout layout;
-    layout.Revision = 1;
+    layout.Revision = 1 + frame / STITCH_ANGLES;
+    layout.Codec.QuantumMetres = 0x1p-10F;
     layout.PagesX = STITCH_PAGES;
     layout.PagesZ = 1;
     layout.CellsPerPage = STITCH_CELLS;
     constexpr usize SAMPLES = usize{STITCH_WIDTH + 1} * (STITCH_CELLS + 1);
     Array<float32> field;
-    if (field.TryResize(SAMPLES, 0) == false || TryCookField(layout, field.AsView(), scene.Fixture) == false ||
+    if (field.TryResize(SAMPLES, 0) == false)
+    {
+        return false;
+    }
+    // The peak crosses the 1:2 seam. The maximum Z slope stays below the
+    // shallowest view slope, so the projected outer rectangle has no folds.
+    constexpr uint32 RIDGE_RADIUS = 8;
+    constexpr uint32 RIDGE_X = STITCH_WIDTH / 2;
+    constexpr uint32 RIDGE_Z = STITCH_CELLS / 2;
+    constexpr float32 RISE_METRES = 0x1p-8F;
+    constexpr usize ROW = STITCH_WIDTH + 1;
+    for (uint32 z = 0; z <= 2 * RIDGE_RADIUS; ++z)
+    {
+        for (uint32 x = 0; x <= 2 * RIDGE_RADIUS; ++x)
+        {
+            const uint32 span = math::Min(math::Min(x, 2 * RIDGE_RADIUS - x), math::Min(z, 2 * RIDGE_RADIUS - z));
+            field[(RIDGE_Z + z - RIDGE_RADIUS) * ROW + RIDGE_X + x - RIDGE_RADIUS] =
+                static_cast<float32>(span) * RISE_METRES;
+        }
+    }
+    if (frame >= STITCH_ANGLES)
+    {
+        field[RIDGE_Z * ROW + RIDGE_X - 1] += RISE_METRES;
+    }
+    if (TryCookField(layout, field.AsView(), scene.Fixture) == false ||
         scene.Holes.TryResize(usize{STITCH_WIDTH} * STITCH_CELLS, 0) == false)
     {
         return false;
+    }
+    // Assign a unique palette channel to each page. Both paths bind the same four textures.
+    constexpr usize PATCH_SAMPLES = (STITCH_CELLS + 1) * (STITCH_CELLS + 1);
+    if (scene.Palettes.TryResize(STITCH_PAGES) == false ||
+        scene.Weights.TryResize(STITCH_PAGES * PATCH_SAMPLES) == false)
+    {
+        return false;
+    }
+    for (usize patch = 0; patch < STITCH_PAGES; ++patch)
+    {
+        scene.Palettes[patch].Count = STITCH_PAGES;
+        scene.Palettes[patch].MaterialIds = STITCH_IDS;
+        for (usize sample = 0; sample < PATCH_SAMPLES; ++sample)
+        {
+            scene.Weights[patch * PATCH_SAMPLES + sample].Channels[patch] =
+                content_terrain::TERRAIN_MATERIAL_WEIGHT_ONE;
+        }
     }
     scene.Holes[STITCH_HOLE * STITCH_CELLS + STITCH_HOLE] = 1;
     scene.Mesh = { .CellsPerPatch = STITCH_CELLS, .MaterialPhaseSamples = STITCH_WIDTH };
@@ -311,18 +452,14 @@ bool TryBuildStitchScene(float32 eyeHeightMetres, TerrainScene& outScene) noexce
     constexpr float32 HALF_WIDTH = STITCH_WIDTH * 0.5F;
     constexpr float32 HALF_DEPTH = STITCH_CELLS * 0.5F;
     const math::Vector3 offset{0, eyeHeightMetres, STITCH_EYE_DISTANCE};
-    const math::Vector3 target{HALF_WIDTH, 0, HALF_DEPTH};
+    const math::Vector3 target{isSparse == true ? HALF_WIDTH + STITCH_CELLS : HALF_WIDTH, 0, HALF_DEPTH};
+    const float32 extent = isSparse == true ? STITCH_CELLS - 1 : HALF_WIDTH;
     const float32 halfHeight = HALF_DEPTH * eyeHeightMetres / math::Length(offset);
     math::Matrix4 view;
     math::Matrix4 projection;
     if (math::TryLookAt(target + offset, target, {0, 1, 0}, view) != math::MathStatus::Success ||
-        math::TryOrthographicReverseZ(-HALF_WIDTH,
-                                      HALF_WIDTH,
-                                      -halfHeight,
-                                      halfHeight,
-                                      1,
-                                      BLEND_FAR_METRES,
-                                      projection) != math::MathStatus::Success)
+        math::TryOrthographicReverseZ(-extent, extent, -halfHeight, halfHeight, 1, BLEND_FAR_METRES, projection) !=
+            math::MathStatus::Success)
     {
         return false;
     }
@@ -331,7 +468,7 @@ bool TryBuildStitchScene(float32 eyeHeightMetres, TerrainScene& outScene) noexce
     return true;
 }
 
-SceneComparison CompareStitchImage(BorrowedView<const uint8> pixels) noexcept
+SceneComparison CompareStitchImage(BorrowedView<const uint8> pixels, bool isSparse) noexcept
 {
     SceneComparison comparison;
     if (pixels.IsValid() == false || pixels.GetSize() != SCENE_IMAGE_BYTES)
@@ -344,11 +481,15 @@ SceneComparison CompareStitchImage(BorrowedView<const uint8> pixels) noexcept
     {
         for (uint32 x = 0; x < SCENE_WIDTH; ++x)
         {
-            const bool isHole =
-                x * STITCH_WIDTH / SCENE_WIDTH == STITCH_HOLE && y * STITCH_CELLS / SCENE_HEIGHT == STITCH_HOLE;
+            const bool isHole = isSparse == false && x * STITCH_WIDTH / SCENE_WIDTH == STITCH_HOLE &&
+                                y * STITCH_CELLS / SCENE_HEIGHT == STITCH_HOLE;
             const uint8* pixel = pixels.GetDataOrNull() + (usize{y} * SCENE_WIDTH + x) * SCENE_CHANNELS;
-            const uint8 red = isHole == true ? 0 : OPAQUE;
-            if (GetChannelDifference(pixel[0], red) > EXACT_COLOR_TOLERANCE || pixel[1] != 0 || pixel[2] != 0)
+            const usize patch = isSparse == true ? 2 + x * 2 / SCENE_WIDTH : x * STITCH_PAGES / SCENE_WIDTH;
+            const SceneColor expected =
+                isHole == true ? SceneColor{{0, 0, 0, OPAQUE}} : LAGAZUOI_MATERIAL_COLORS[patch];
+            if (GetChannelDifference(pixel[0], expected[0]) > EXACT_COLOR_TOLERANCE ||
+                GetChannelDifference(pixel[1], expected[1]) > EXACT_COLOR_TOLERANCE ||
+                GetChannelDifference(pixel[2], expected[2]) > EXACT_COLOR_TOLERANCE)
             {
                 RecordMismatch(comparison, x, y, pixel);
             }

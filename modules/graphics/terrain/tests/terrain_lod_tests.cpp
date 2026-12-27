@@ -388,3 +388,82 @@ TEST_CASE("Changing interior relief leaves the quantized 2:1 ridge fixed across 
         }
     }
 }
+
+TEST_CASE("Cooked ridge and broad control meet the measured cut or report the budget miss", "[terrain][t3]")
+{
+    constexpr uint32 SIDE = 8;
+    constexpr usize ROW = SIDE + 1;
+    constexpr usize WIDTH = 2 * SIDE + 1;
+    constexpr usize COUNT = 2;
+    content_terrain::TerrainRevisionLayout layout;
+    layout.Revision = 1;
+    layout.RecipeVersion = 1;
+    layout.PagesX = COUNT;
+    layout.PagesZ = 1;
+    layout.CellsPerPage = SIDE;
+    layout.Codec.QuantumMetres = 0.125F;
+    StaticArray<float32, ROW * WIDTH> heights{};
+    // The left patch is zero on the entire boundary. A tent of the same
+    // height on the right is exactly linear between retained x=0,4,8.
+    heights[3 * WIDTH + 3] = 4.03F;
+    for (usize z = 0; z < ROW; ++z)
+    {
+        for (usize x = 0; x < ROW; ++x)
+        {
+            heights[z * WIDTH + SIDE + x] = static_cast<float32>(math::Min(x, SIDE - x));
+        }
+    }
+    CookedFixture fixture;
+    REQUIRE(TryCookField(layout, heights, fixture) == true);
+    StaticArray<TerrainLodPatch, COUNT> patches{};
+    for (usize i = 0; i < COUNT; ++i)
+    {
+        content_terrain::TerrainPage page;
+        REQUIRE(TryReadFixturePage(fixture, i, page) == true);
+        StaticArray<TerrainVertex, ROW * ROW> vertices{};
+        REQUIRE(TryPrepareTerrainPatchVertices(layout, page, 0, 0, { .CellsPerPatch = SIDE }, {}, {}, vertices) ==
+                TerrainRenderStatus::Success);
+        REQUIRE(TryMeasureTerrainLodPatch(SIDE, vertices, page.GetRecord().MaximumErrorMetres, patches[i]) ==
+                TerrainRenderStatus::Success);
+        // Independent overlay: every retained stride-two triangle on the left is flat.
+        // On the right no stride-two triangle crosses the tent crease, even when
+        // stitched. The coarsest control again has a flat retained surface.
+        CHECK(patches[i].ErrorsMetres[3] >= 4);
+        CHECK(patches[i].ErrorsMetres[3] < 4.04);
+    }
+    CHECK(patches[0].ErrorsMetres[1] >= 4.03);
+    CHECK(patches[1].ErrorsMetres[1] < 0.001);
+    TerrainLodHierarchy hierarchy;
+    REQUIRE(hierarchy.TryBuild(COUNT, patches) == TerrainRenderStatus::Success);
+    constexpr uint32 HEIGHT = 120;
+    constexpr StaticArray<float32, COUNT> DISTANCES{32, 64};
+    for (const float32 distance : DISTANCES)
+    {
+        // Horizontal sight line one metre above the flat control, looking along -Z.
+        const math::Matrix4 camera = MakeCamera({distance});
+        const TerrainLodView view{ .HeightPixels = HEIGHT, .MaximumErrorMetres = 0.04 };
+        REQUIRE(hierarchy.TrySelect(camera, view) == TerrainRenderStatus::Success);
+        CHECK(FindDraw(hierarchy, 0).Stride == 1);
+        CHECK(FindDraw(hierarchy, 0).StitchMask == TERRAIN_STITCH_EAST);
+        CHECK(FindDraw(hierarchy, 1).Stride == 2);
+        CHECK(hierarchy.GetStatistics().ErrorMetres <= view.MaximumErrorMetres);
+        CHECK(hierarchy.GetStatistics().ErrorPixels <= view.RefinePixels);
+        const math::Vector4 peak = camera * math::Vector4{3, 4, 3, 1};
+        const math::Vector4 base = camera * math::Vector4{3, 0, 3, 1};
+        const float32 displacement = math::Abs(peak.Y / peak.W - base.Y / base.W) * HEIGHT * 0.5F;
+        CHECK(static_cast<float64>(displacement) > view.RefinePixels);
+        TerrainLodView limited{ .HeightPixels = HEIGHT, .MaximumRefinements = 2 };
+        REQUIRE(hierarchy.TrySelect(camera, limited) == TerrainRenderStatus::Success);
+        const TerrainLodStatistics achieved = hierarchy.GetStatistics();
+        CHECK(achieved.IsBudgetLimited == true);
+        CHECK(achieved.Refinements <= limited.MaximumRefinements);
+        CHECK(achieved.ErrorPixels >= static_cast<float64>(displacement));
+        CHECK(achieved.ErrorMetres >= 4);
+        CHECK(FindDraw(hierarchy, 0).Stride == 4);
+        CHECK(FindDraw(hierarchy, 1).Stride == 4);
+        limited.MaximumErrorMetres = view.MaximumErrorMetres;
+        CHECK(hierarchy.TrySelect(camera, limited) == TerrainRenderStatus::CapacityExceeded);
+        CHECK(hierarchy.GetStatistics().ErrorPixels == achieved.ErrorPixels);
+        CHECK(FindDraw(hierarchy, 0).Stride == 4);
+    }
+}

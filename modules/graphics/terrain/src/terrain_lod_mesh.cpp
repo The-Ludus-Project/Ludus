@@ -154,7 +154,150 @@ struct Surface final
     }
     return error;
 }
+
+// Four cells admit two consecutive halvings. A patch's distance from the
+// perimeter determines its level, so every pair differs by at most one.
+constexpr uint32 GRID_PATCH_CELLS = 4;
+constexpr uint32 GRID_PATCH_EDGE = GRID_PATCH_CELLS + 1;
+constexpr usize GRID_PATCH_VERTICES = GRID_PATCH_EDGE * GRID_PATCH_EDGE;
+
+[[nodiscard]] uint32 GetGridStride(uint32 x, uint32 z, uint32 last, uint32 maximum) noexcept
+{
+    const uint32 distance = math::Min(math::Min(x, last - x), math::Min(z, last - z));
+    return math::Min(maximum, 1U << math::Min(distance, 2U));
+}
+
+[[nodiscard]] uint32 GetGridMask(uint32 x, uint32 z, uint32 last, uint32 maximum, uint32 stride) noexcept
+{
+    uint32 mask = 0;
+    if (x != 0 && GetGridStride(x - 1, z, last, maximum) > stride)
+    {
+        mask |= TERRAIN_STITCH_WEST;
+    }
+    if (x < last && GetGridStride(x + 1, z, last, maximum) > stride)
+    {
+        mask |= TERRAIN_STITCH_EAST;
+    }
+    if (z != 0 && GetGridStride(x, z - 1, last, maximum) > stride)
+    {
+        mask |= TERRAIN_STITCH_NORTH;
+    }
+    if (z < last && GetGridStride(x, z + 1, last, maximum) > stride)
+    {
+        mask |= TERRAIN_STITCH_SOUTH;
+    }
+    return mask;
+}
 } // namespace
+
+TerrainRenderStatus TryAppendTerrainGridCut(BorrowedView<const math::Vector3> positions,
+                                            uint32 cells,
+                                            TerrainGridDiagonal diagonal,
+                                            uint32 stride,
+                                            usize indexLimit,
+                                            Array<uint32>& inoutIndices,
+                                            float64& outErrorMetres) noexcept
+{
+    if (cells == 0 || cells % GRID_PATCH_CELLS != 0 || (stride != 2 && stride != GRID_PATCH_CELLS) ||
+        (diagonal != TerrainGridDiagonal::MinimumToMaximum && diagonal != TerrainGridDiagonal::EastToSouth))
+    {
+        return TerrainRenderStatus::InvalidArgument;
+    }
+    const uint32 row = cells + 1;
+    if (positions.IsValid() == false || row > ~uint32{0} / row || positions.GetSize() != row * row)
+    {
+        return TerrainRenderStatus::InvalidStorage;
+    }
+    const math::Vector3 origin = positions[0];
+    const float32 spacing = positions[1].X - origin.X;
+    if (spacing <= 0 || math::IsFinite(spacing) == false)
+    {
+        return TerrainRenderStatus::InvalidArgument;
+    }
+    const usize start = inoutIndices.GetSize();
+    const uint32 last = cells / GRID_PATCH_CELLS - 1;
+    const bool isMirrored = diagonal == TerrainGridDiagonal::EastToSouth;
+    StaticArray<TerrainVertex, GRID_PATCH_VERTICES> vertices{};
+    const Surface surface{GRID_PATCH_CELLS, vertices};
+    float64 error = 0;
+    float64 amplitude = 0;
+    for (uint32 z = 0; z <= last; ++z)
+    {
+        for (uint32 x = 0; x <= last; ++x)
+        {
+            const uint32 step = GetGridStride(x, z, last, stride);
+            const uint32 mask = GetGridMask(x, z, last, stride, step);
+            // Reflect the entire lattice, including stitch directions, to use the
+            // same overlay and winding rules for either authored diagonal.
+            const auto index = [&](Sample point) noexcept {
+                const uint32 column = x * GRID_PATCH_CELLS + point.X;
+                return (z * GRID_PATCH_CELLS + point.Z) * row + (isMirrored == true ? cells - column : column);
+            };
+            for (uint32 j = 0; j < GRID_PATCH_EDGE; ++j)
+            {
+                for (uint32 i = 0; i < GRID_PATCH_EDGE; ++i)
+                {
+                    const uint32 offset = index({i, j});
+                    const math::Vector3 point = positions[offset];
+                    if (math::IsFinite(point) == false)
+                    {
+                        inoutIndices.Resize(start);
+                        return TerrainRenderStatus::CoordinateOutOfRange;
+                    }
+                    if (point.X != origin.X + static_cast<float32>(offset % row) * spacing ||
+                        point.Z != origin.Z + static_cast<float32>(offset / row) * spacing)
+                    {
+                        inoutIndices.Resize(start);
+                        return TerrainRenderStatus::InvalidArgument;
+                    }
+                    vertices[j * GRID_PATCH_EDGE + i].PositionAnchor = point;
+                    amplitude = math::Max(amplitude, math::Abs(static_cast<float64>(point.Y)));
+                }
+            }
+            TerrainRenderStatus status = TerrainRenderStatus::Success;
+            const auto emit = [&](Sample a, Sample b, Sample c) noexcept {
+                const uint32 first = index(a);
+                const uint32 second = index(b);
+                const uint32 third = index(c);
+                if (first == second || first == third || second == third)
+                {
+                    return true;
+                }
+                if (indexLimit < TRIANGLE_CORNERS || inoutIndices.GetSize() > indexLimit - TRIANGLE_CORNERS)
+                {
+                    status = TerrainRenderStatus::CapacityExceeded;
+                    return false;
+                }
+                const StaticArray<uint32, TRIANGLE_CORNERS> triangle{first,
+                                                                     isMirrored == true ? third : second,
+                                                                     isMirrored == true ? second : third};
+                if (inoutIndices.TryAddRange(triangle) == false)
+                {
+                    status = TerrainRenderStatus::AllocationFailed;
+                    return false;
+                }
+                if (step > 1 || mask != 0)
+                {
+                    error = math::Max(error, MeasureTriangle(surface, a, b, c, mask == 0 ? HALF_STEPS : 1));
+                }
+                return true;
+            };
+            for (uint32 j = 0; j < GRID_PATCH_CELLS; j += step)
+            {
+                for (uint32 i = 0; i < GRID_PATCH_CELLS; i += step)
+                {
+                    if (VisitCell({i, j}, GRID_PATCH_CELLS, step, mask, emit) == false)
+                    {
+                        inoutIndices.Resize(start);
+                        return status;
+                    }
+                }
+            }
+        }
+    }
+    outErrorMetres = error + amplitude * FLOAT_ROUNDING + OVERLAY_ROUNDING_METRES;
+    return TerrainRenderStatus::Success;
+}
 
 TerrainRenderStatus TryMeasureTerrainLodPatch(uint32 cells,
                                               BorrowedView<const TerrainVertex> vertices,
