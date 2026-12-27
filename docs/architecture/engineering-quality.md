@@ -411,6 +411,137 @@ investigation in [#3548](https://github.com/The-Ludus-Project/Ludus/issues/3548)
 and the offline sanitizer ordering trial in [#2530](https://github.com/The-Ludus-Project/Ludus/issues/2530).
 Neither warrants a broader retry or a smaller test inventory.
 
+#### Linux sanitizer ordering replay
+
+**Keep the current order.** In [#2530](https://github.com/The-Ludus-Project/Ludus/issues/2530),
+the only deterministic failure would have surfaced **98.37 s later**.
+A timing-sensitive failure moved **64.16 s earlier** under the assumption
+that it still occurred. Neither failing test had failed before in this
+sample. There is no evidence here that prior failures predict the next
+one. Revisit a live trial only if independent later candidates show
+recurring deterministic failures and a consistent reduction in time to
+the first failure without delaying completion.
+
+The [recorded starts and results](../development/evidence/sanitizer-shard-3.csv)
+cover Linux **ASan and UBSan (3/4)** in the batch runs created from
+2026-12-26 00:00 through 2026-12-27 16:00 UTC. Two runs in the window
+([51998828481](https://github.com/The-Ludus-Project/Ludus/actions/runs/51998828481)
+and [52044911801](https://github.com/The-Ludus-Project/Ludus/actions/runs/52044911801))
+had no such job. The other eight are below. Counts include skips. Hosted
+time is CTest's reported real time for the shard. Modeled time sums the
+printed per-test seconds in either order. Both exclude build time and
+the separate sanitizer controls.
+
+| Shard job | Candidate | Results / roster | Skips | Outcome | Hosted (s) | Modeled, both orders (s) |
+| --- | --- | ---: | ---: | --- | ---: | ---: |
+| [160395556672](https://github.com/The-Ludus-Project/Ludus/actions/runs/51879492022/job/160395556672) | `32daec853` | 181 / 181 | 30 | Pass, initial history | 3972.28 | 3972.26 |
+| [160534124977](https://github.com/The-Ludus-Project/Ludus/actions/runs/51922793372/job/160534124977) | `62e79cf24` | 184 / 184 | 35 | Pass | 5513.05 | 5513.02 |
+| [160672680582](https://github.com/The-Ludus-Project/Ludus/actions/runs/51966794727/job/160672680582) | `75ef382d2` | 116 / 184 | 22 | Interrupted | — | — |
+| [160777754484](https://github.com/The-Ludus-Project/Ludus/actions/runs/51999880000/job/160777754484) | `05da36b8b` | 183 / 183 | 32 | Editor failure | 5139.32 | 5139.23 |
+| [160850046607](https://github.com/The-Ludus-Project/Ludus/actions/runs/52022263836/job/160850046607) | `cd57ea871` | 184 / 184 | 36 | Pass | 5351.89 | 5351.82 |
+| [161017426763](https://github.com/The-Ludus-Project/Ludus/actions/runs/52074660303/job/161017426763) | `7e078f462` | 144 / 184 | 35 | Interrupted | — | — |
+| [161086109417](https://github.com/The-Ludus-Project/Ludus/actions/runs/52087983308/job/161086109417) | `ef0743046` | 184 / 184 | 36 | Mip failure | 5463.89 | 5463.83 |
+| [161199959033](https://github.com/The-Ludus-Project/Ludus/actions/runs/52131622607/job/161199959033) | `0791667b9` | 72 / 185 | 12 | Interrupted | — | — |
+
+Measure from the first shard test start through the first **Failed**
+result. Hosted intervals use the log timestamps. Modeled intervals include
+the failing test's full duration. All passing controls finish without a
+failure in both orders.
+
+| First failure | Hosted (s) | Recorded order, position / modeled s | Trial, position / modeled s | Trial minus recorded (s) |
+| --- | ---: | ---: | ---: | ---: |
+| `ludus_editor_reference_measurements` | 5040.34 | 179 / 5040.27 | 182 / 5138.64 | +98.37 |
+| `ludus_rhi_mip_streaming_consumer` | 65.78 | 41 / 65.77 | 32 / 1.61 | −64.16 |
+
+The [Detector tab regression](https://github.com/The-Ludus-Project/Ludus/pull/4251)
+expected six tabs and got seven. The test was new to this shard's history,
+so the trial put it late. The [mip resource lifetime race](https://github.com/The-Ludus-Project/Ludus/pull/4302)
+had three earlier passes in complete jobs with a median of 0.20 s.
+Its low cost explains the apparent gain. Changing order could change
+whether the race manifests at all. Neither failure recurs in a later
+complete job in this sample.
+
+**Missing observations.** The three cancelled jobs stopped with CTest
+IDs 467, 579 and 291 in flight respectively. Their results and the next
+67, 39 and 112 tests are unknown. No failure was observed in those
+prefixes. The first two include a passing mip test. The last reached
+neither failing test. Exclude interrupted jobs from both history and
+replay. Filling a suffix from another revision could invent a result or
+even a test assignment.
+
+**Reproduce offline.** In each linked log, use only the
+`--tests-from-file` invocation. Pair each `Start` with its result by
+CTest ID, retaining the full name, status and seconds in start order.
+The CSV marks the final unmatched starts as `Interrupted`. Use the
+denominator on result lines for the actual roster. For example,
+`62e79cf24` selected 182 names and CTest added two audio fixture setups.
+
+The [workflow](https://github.com/The-Ludus-Project/Ludus/blob/ef0743046821bbd17833205e5b8d844dbd128c18/.github/workflows/ci.yml#L1220-L1224)
+runs four shards on separate runners. Within this shard the
+[Linux preset](https://github.com/The-Ludus-Project/Ludus/blob/ef0743046821bbd17833205e5b8d844dbd128c18/CMakePresets.json#L311-L316)
+uses one CTest worker. Starts and results alternate in registration order.
+Keep all `ludus_audio_` positions fixed to preserve the
+[fixture pairs](https://github.com/The-Ludus-Project/Ludus/blob/ef0743046821bbd17833205e5b8d844dbd128c18/apps/audio_content_demo/CMakeLists.txt#L8-L48).
+Serial execution preserves exclusive access, including the Editor lock.
+Each order runs every entry, including skips, to completion. The modeled
+completion delta is therefore zero by construction. It cannot predict
+cache effects, runner contention or hosted savings.
+
+Rank other names by most earlier failures, then shortest median earlier
+duration, then registration ID. Names without history follow measured
+names. Learn by exact name only from earlier complete jobs that finished
+before the next candidate ran. Skips consume time but supply no history.
+Run this Python 3 example from the repository root. Each output pair gives
+the first failure (position and seconds, or `None`) and total seconds,
+first for recorded order and then for the trial.
+
+```python
+import csv
+from collections import defaultdict
+from decimal import Decimal
+from itertools import groupby
+from statistics import median
+
+
+def replay(order):
+    elapsed = Decimal(0)
+    first = None
+    for position, row in enumerate(order, 1):
+        elapsed += Decimal(row["seconds"])
+        if row["result"] == "Failed" and first is None:
+            first = (position, elapsed)
+    return first, elapsed
+
+
+def priority(row):
+    samples = history.get(row["name"], [])
+    failures = sum(s["result"] == "Failed" for s in samples)
+    cost = median(Decimal(s["seconds"]) for s in samples) if samples else Decimal("Infinity")
+    return -failures, cost, int(row["ctest_id"])
+
+
+# Expected CTest totals for complete jobs only, in capture order.
+complete = {160395556672: 181, 160534124977: 184, 160777754484: 183,
+            160850046607: 184, 161086109417: 184}
+history = defaultdict(list)
+with open("docs/development/evidence/sanitizer-shard-3.csv", newline="") as source:
+    for job, records in groupby(csv.DictReader(source), key=lambda r: r["job"]):
+        rows = list(records)
+        if int(job) not in complete:
+            continue
+        if len(rows) != complete.pop(int(job)) or len({r["name"] for r in rows}) != len(rows):
+            raise ValueError(f"Check the roster for {job}")
+        movable = [r for r in rows if not r["name"].startswith("ludus_audio_")]
+        ranked = iter(sorted(movable, key=priority))
+        trial = [r if r["name"].startswith("ludus_audio_") else next(ranked) for r in rows]
+        print(job, replay(rows), replay(trial))
+        for row in rows:
+            if row["result"] != "Skipped":
+                history[row["name"]].append(row)
+if complete:
+    raise ValueError(f"Missing jobs: {list(complete)}")
+```
+
 ## 5. Correctness tools and rollout
 
 ### Static analysis
