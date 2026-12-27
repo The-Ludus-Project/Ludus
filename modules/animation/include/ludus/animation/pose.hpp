@@ -63,6 +63,7 @@ private:
     friend AnimationStatus
     TrySampleClip(const Clip& clip, foundation::float64 sampleTimeSeconds, LocalPose& inoutPose) noexcept;
     friend class CompressedClipDecoder;
+    friend class PosePlan;
     foundation::UniquePtr<detail::LocalPoseStorage> mStorage;
 };
 

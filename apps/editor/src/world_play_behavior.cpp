@@ -157,6 +157,100 @@ QString GetDoorRepair(const QJsonObject& door)
 }
 } // namespace
 
+QString FindFlashlightProblem(const WorldDocument& world, QString& outField, QString& outRepair)
+{
+    using namespace Qt::StringLiterals;
+    const QJsonArray entities = world.Draft().value("entities"_L1).toArray();
+    bool hasFlashlight = false;
+    for (const QJsonValue value : entities)
+    {
+        const QJsonObject owner = value.toObject();
+        const QJsonObject components = owner.value("components"_L1).toObject();
+        if (components.contains("flashlight"_L1) == false)
+        {
+            continue;
+        }
+        const QString key = world.GetEntityKey(owner);
+        const QJsonObject rule = components.value("flashlight"_L1).toObject();
+        const auto reject = [&](QLatin1StringView field, const QString& message) {
+            outField = field;
+            outRepair = QStringLiteral("%1 / Flashlight / %2: %3").arg(key, outField, message);
+            return key;
+        };
+        if (hasFlashlight == true || components.contains("interactBehavior"_L1) == true)
+        {
+            return reject("player"_L1,
+                          QStringLiteral("Keep one Flashlight per World on an entity without Interact Behavior."));
+        }
+        hasFlashlight = true;
+        if (world.Entity(rule.value("player"_L1).toString())
+                .value("components"_L1)
+                .toObject()
+                .contains("firstPersonPlayer"_L1) == false)
+        {
+            return reject("player"_L1, QStringLiteral("Choose the First Person Player whose view carries this light."));
+        }
+        const QString pickup = rule.value("pickup"_L1).toString();
+        const QJsonObject prop = world.Entity(pickup).value("components"_L1).toObject();
+        if (rule.value("carryOnly"_L1).toBool() == true)
+        {
+            if (pickup.isEmpty() == false)
+            {
+                return reject("pickup"_L1, QStringLiteral("Clear Pickup or uncheck Carry in only to collect it here."));
+            }
+        }
+        else if (prop.value("renderable"_L1).toObject().value("visible"_L1).toBool() == false ||
+                 prop.contains("transform"_L1) == false || prop.contains(GetStaticColliderComponentId()) == true ||
+                 prop.contains("interactSequence"_L1) == true)
+        {
+            return reject("pickup"_L1,
+                          QStringLiteral(
+                              "Choose a visible prop with a Transform, without Static Collider or Interact Sequence."));
+        }
+        const QString lightKey = rule.value("light"_L1).toString();
+        const QJsonObject target = world.Entity(lightKey);
+        const QJsonObject light = target.value("components"_L1).toObject().value("light"_L1).toObject();
+        if (CanToggleWorldLight(target) == false || light.value("kind"_L1).toString() != "spot"_L1 ||
+            light.value("flicker"_L1).toObject().value("enabled"_L1).toBool() == true ||
+            light.value(WORLD_LIGHT_FIXTURE_MESH).toString().isEmpty() == false)
+        {
+            return reject("light"_L1,
+                          QStringLiteral("Choose an enabled Spot Light with positive brightness, no bake, fixture mesh "
+                                         "or flicker. Current target: %1.")
+                              .arg(lightKey));
+        }
+        for (const QJsonValue other : entities)
+        {
+            const QJsonObject parts = other.toObject().value("components"_L1).toObject();
+            if (parts.value("interactBehavior"_L1).toObject().value("light"_L1).toString() == lightKey ||
+                parts.value("onInteract"_L1).toObject().value("light"_L1).toString() == lightKey)
+            {
+                return reject("light"_L1, QStringLiteral("Choose a dedicated Spot Light that no other rule controls."));
+            }
+        }
+    }
+    return {};
+}
+
+namespace
+{
+QJsonObject EncodeFlashlight(const QJsonObject& rule)
+{
+    using namespace Qt::StringLiterals;
+    constexpr foundation::float64 SHOULDER_METRES = 0.2;
+    const foundation::float64 shift =
+        rule.value("attachment"_L1).toString() == "Right shoulder"_L1 ? SHOULDER_METRES : 0;
+    return {{"player"_L1, rule.value("player"_L1)},
+            {"pickup"_L1, rule.value("pickup"_L1)},
+            {"action"_L1, rule.value("action"_L1)},
+            {"startsOn"_L1, rule.value("startsOn"_L1)},
+            {"offsetView"_L1,
+             QJsonArray{rule.value("offsetX"_L1).toDouble() + shift,
+                        rule.value("offsetY"_L1).toDouble() - shift,
+                        rule.value("offsetZ"_L1)}}};
+}
+} // namespace
+
 bool EncodeWorldPlayBehaviors(const WorldDocument& world,
                               const QByteArray& cookedPackage,
                               QJsonArray& inoutEntities,
@@ -165,6 +259,11 @@ bool EncodeWorldPlayBehaviors(const WorldDocument& world,
 {
     using namespace Qt::StringLiterals;
     const QString componentId = QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_BEHAVIOR.data());
+    QString field;
+    if (FindFlashlightProblem(world, field, outError).isEmpty() == false)
+    {
+        return false;
+    }
     const QJsonArray authoredEntities = world.Draft().value("entities"_L1).toArray();
     QHash<QString, QJsonObject> preparedById;
     for (const QJsonValue entity : inoutEntities)
@@ -178,11 +277,13 @@ bool EncodeWorldPlayBehaviors(const WorldDocument& world,
     {
         const QJsonObject entity = authoredEntities[index].toObject();
         const QJsonObject components = entity.value("components"_L1).toObject();
-        if (components.contains(componentId) == false)
+        const bool isFlashlight = components.contains("flashlight"_L1);
+        if (isFlashlight == false && components.contains(componentId) == false)
         {
             continue;
         }
-        const QJsonObject behavior = components.value(componentId).toObject();
+        const QJsonObject behavior = isFlashlight == true ? components.value("flashlight"_L1).toObject()
+                                                          : components.value(componentId).toObject();
         const QString key = world.GetEntityKey(entity);
         const QString assetText = behavior.value("asset"_L1).toString();
         constexpr foundation::int32 HEX_BASE = 16;
@@ -191,9 +292,9 @@ bool EncodeWorldPlayBehaviors(const WorldDocument& world,
         if (assetPattern.match(assetText).hasMatch() == false || asset == 0 || revision == 0)
         {
             outError =
-                QStringLiteral(
-                    "%1 / Interact Behavior: enter the entrypoint asset ID and revision from the script package.")
-                    .arg(key);
+                QStringLiteral("%1 / %2: enter the entrypoint asset ID and revision from the script package.")
+                    .arg(key,
+                         isFlashlight == true ? QStringLiteral("Flashlight") : QStringLiteral("Interact Behavior"));
             return false;
         }
         const QJsonObject target = preparedById.value(behavior.value("light"_L1).toString());
@@ -202,7 +303,10 @@ bool EncodeWorldPlayBehaviors(const WorldDocument& world,
             outError = QStringLiteral("%1 / Interact Behavior: choose an enabled World Light as the target.").arg(key);
             return false;
         }
-        const QJsonObject position = components.value("transform"_L1).toObject();
+        const QString pickup = behavior.value("pickup"_L1).toString();
+        const QJsonObject originComponents =
+            pickup.isEmpty() == true ? components : world.Entity(pickup).value("components"_L1).toObject();
+        const QJsonObject position = originComponents.value("transform"_L1).toObject();
         if (position.isEmpty() == true)
         {
             outError = QStringLiteral("%1 / Interact Behavior: add a Transform to place the interaction.").arg(key);
@@ -223,6 +327,10 @@ bool EncodeWorldPlayBehaviors(const WorldDocument& world,
                             {"light"_L1, target.value("lightSourceId"_L1)},
                             {"position"_L1, origin},
                             {"reach"_L1, reachMetres}};
+        if (isFlashlight == true)
+        {
+            binding.insert("flashlight"_L1, EncodeFlashlight(behavior));
+        }
         const QString doorField = QString::fromLatin1(content::scene_format::PLAYABLE_BEHAVIOR_DOOR.data());
         const QString door = behavior.value(doorField).toString();
         if (door.isEmpty() == false)

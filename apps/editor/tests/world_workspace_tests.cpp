@@ -126,6 +126,8 @@
 #include <ludus/foundation/math/geometry.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/transform.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/memory/allocation_domain.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
@@ -3677,6 +3679,201 @@ void CheckRotateFixtureTransforms(const math::Affine3& actual, const math::Affin
     }
 }
 } // namespace
+
+TEST_CASE("Hierarchy parenting preserves existing primitives and rejects cycles before viewport publication",
+          "[editor][world][shared-renderable][world-hinge]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    WorldWorkspace workspace;
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Create(QDir(root).filePath(QStringLiteral("hierarchy.world.json"))) == true);
+    const auto create = [&workspace](const QString& preset) {
+        QAction* actionOrNull = workspace.findChild<QAction*>(QStringLiteral("worldCreate") + preset);
+        REQUIRE(actionOrNull != nullptr);
+        actionOrNull->trigger();
+        return workspace.GetSelectedEntity();
+    };
+    const QString leaf = create(QStringLiteral("Cube"));
+    const QString handle = create(QStringLiteral("Sphere"));
+    const QString hinge = create(QStringLiteral("Hinge"));
+    const QString outer = create(QStringLiteral("Hinge"));
+    QMenu* menuOrNull = workspace.findChild<QMenu*>(QStringLiteral("worldEntityContextMenu"));
+    QMenu* parentsOrNull = workspace.findChild<QMenu*>(QStringLiteral("worldTransformParents"));
+    QTreeWidget* treeOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+    REQUIRE(menuOrNull != nullptr);
+    REQUIRE(parentsOrNull != nullptr);
+    REQUIRE(treeOrNull != nullptr);
+    const auto chooseParent = [menuOrNull, parentsOrNull](const QString& key) {
+        Q_EMIT menuOrNull->aboutToShow();
+        for (QAction* action : parentsOrNull->actions())
+        {
+            if (action->data().toString() == key)
+            {
+                action->trigger();
+                return;
+            }
+        }
+        FAIL("Missing hinge in Set Parent");
+    };
+    REQUIRE(treeOrNull->topLevelItemCount() == 4);
+    REQUIRE(workspace.SelectEntity(leaf) == true);
+    treeOrNull->topLevelItem(1)->setSelected(true);
+    REQUIRE(treeOrNull->selectedItems().size() == 2);
+    const QJsonObject before = workspace.Document().Draft();
+    chooseParent(hinge);
+    REQUIRE(treeOrNull->topLevelItemCount() == 2);
+    CHECK(treeOrNull->topLevelItem(0)->childCount() == 2);
+    CHECK(workspace.Document().GetHierarchyParent(workspace.Document().Entity(handle)) == hinge);
+    workspace.Undo();
+    CHECK(workspace.Document().Draft() == before);
+    workspace.Redo();
+    REQUIRE(workspace.SelectEntity(hinge) == true);
+    chooseParent(outer);
+    REQUIRE(workspace.SelectEntity(outer) == true);
+    RenderPreview& preview = workspace.GetRenderPreview();
+    REQUIRE(QTest::qWaitFor([&preview]() { return preview.Scene().Objects.size() == 2; }) == true);
+    const QByteArray identity = preview.Scene().Identity;
+    const QJsonObject accepted = workspace.Document().Draft();
+    QSignalSpy messages(&workspace, &WorldWorkspace::StatusMessage);
+    chooseParent(hinge);
+    REQUIRE(messages.isEmpty() == false);
+    CHECK(messages.last().at(0).toString().contains(QStringLiteral("cycle")) == true);
+    CHECK(workspace.Document().Draft() == accepted);
+    CHECK(preview.Scene().Identity == identity);
+    CHECK(preview.Scene().Objects.size() == 2);
+    workspace.Undo();
+    CHECK(workspace.Document().GetHierarchyParent(workspace.Document().Entity(hinge)).isEmpty() == true);
+}
+
+TEST_CASE("One meshless hinge keys two existing World primitives and preserves their full relative pose",
+          "[editor][world][shared-renderable][world-rotation-timeline][world-hinge]")
+{
+    using namespace Qt::StringLiterals;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument document;
+    REQUIRE(document.LoadSchema(schema, error) == true);
+    REQUIRE(document.New(error) == true);
+    const auto place = [&](const QString& preset, const QJsonObject& fields) {
+        QString id;
+        REQUIRE(CreateWorldObject(document, ludus::platform::GetSystemEntropySource(), preset, id, error) == true);
+        QJsonObject components = document.Entity(id).value("components"_L1).toObject();
+        QJsonObject transform = components.value("transform"_L1).toObject();
+        for (QJsonObject::const_iterator field = fields.constBegin(); field != fields.constEnd(); ++field)
+        {
+            transform.insert(field.key(), field.value());
+        }
+        components.insert("transform"_L1, transform);
+        REQUIRE(document.Edit(id, components, preset, error) == true);
+        return id;
+    };
+    const QString leaf = place(QStringLiteral("Cube"),
+                               {{"x"_L1, 3}, {"y"_L1, 3}, {"z"_L1, 4}, {"sx"_L1, 2}, {"sy"_L1, 3}, {"sz"_L1, 0.1}});
+    const QString handle = place(
+        QStringLiteral("Sphere"),
+        {{"x"_L1, 3.8}, {"y"_L1, 3.2}, {"z"_L1, 4.1}, {"rx"_L1, 30}, {"sx"_L1, 0.2}, {"sy"_L1, 0.1}, {"sz"_L1, 0.1}});
+    const QString hinge = place(QStringLiteral("Hinge"), {{"x"_L1, 2}, {"y"_L1, 3}, {"z"_L1, 4}, {"rz"_L1, 15}});
+    RenderScene before;
+    REQUIRE(RenderScene::Load(root, document, before, error) == true);
+    REQUIRE(before.Objects.size() == 2);
+    REQUIRE(document.SetTransformParent({leaf, handle}, hinge, error) == true);
+    const QJsonObject authored = document.Draft();
+    CHECK(document.SetTransformParent({leaf}, QStringLiteral("missing"), error) == false);
+    CHECK(document.RemoveEntity(hinge, error) == false);
+    CHECK(document.Draft() == authored);
+    const QString worldPath = QDir(root).filePath(QStringLiteral("room.world.json"));
+    Write(worldPath, document.Encode());
+    REQUIRE(document.Load(Read(worldPath), error) == true);
+    CHECK(document.Draft() == authored);
+    RenderScene scene;
+    REQUIRE(RenderScene::Load(root, document, scene, error) == true);
+    REQUIRE(scene.Objects.size() == 2);
+    for (qsizetype index = 0; index < scene.Objects.size(); ++index)
+    {
+        const PreviewObject& object = scene.Objects.at(index);
+        CHECK(object.Id == before.Objects.at(index).Id);
+        CHECK(object.Mesh == before.Objects.at(index).Mesh);
+        CHECK(object.Tint == before.Objects.at(index).Tint);
+        CheckRotateFixtureTransforms(object.Transform, before.Objects.at(index).Transform);
+    }
+    REQUIRE(document.SetTransformParent({leaf, handle}, {}, error) == true);
+    RenderScene detached;
+    REQUIRE(RenderScene::Load(root, document, detached, error) == true);
+    REQUIRE(detached.Objects.size() == 2);
+    CheckRotateFixtureTransforms(detached.Objects[0].Transform, before.Objects[0].Transform);
+    CheckRotateFixtureTransforms(detached.Objects[1].Transform, before.Objects[1].Transform);
+    REQUIRE(document.Undo() == true);
+    REQUIRE(document.Draft() == authored);
+    scene.Cameras = MakeInteractionScene().Cameras;
+    RenderPreview preview;
+    ConfigureInteractionPreview(preview, scene);
+    PreviewViewport viewport(&preview, nullptr, false);
+    ViewportObjectInteraction& interaction = viewport.GetObjectInteraction();
+    interaction.SetWorld(document, hinge, true);
+    interaction.SetActive(true);
+    interaction.SetTool(ViewportObjectInteraction::Tool::Rotate);
+    WorldRotationTimeline timeline(nullptr);
+    timeline.SetWorld(document, worldPath, root, viewport, preview, hinge, true);
+    QObject::connect(&interaction,
+                     &ViewportObjectInteraction::PlacementCommitted,
+                     &timeline,
+                     &WorldRotationTimeline::StageRotation);
+    QObject::connect(&interaction,
+                     &ViewportObjectInteraction::RotationGestureChanged,
+                     &timeline,
+                     &WorldRotationTimeline::UpdateGesture);
+    timeline.CreateSequence();
+    QPushButton* keyOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceKey"));
+    QSlider* scrubberOrNull = timeline.findChild<QSlider*>(QStringLiteral("worldSequenceScrubber"));
+    REQUIRE(keyOrNull != nullptr);
+    REQUIRE(scrubberOrNull != nullptr);
+    REQUIRE(keyOrNull->isEnabled() == true);
+    keyOrNull->click();
+    scrubberOrNull->setValue(60);
+    const QRectF frame{0, 0, 800, 600};
+    const qreal diagonal = 80 * math::Sqrt(0.5);
+    const QPointF ring = frame.center() + QPointF(diagonal, -diagonal);
+    REQUIRE(interaction.Press(ring, frame) == true);
+    REQUIRE(interaction.Move(ring + QPointF(-60, -60), true) == true);
+    REQUIRE(interaction.Release() == true);
+    keyOrNull->click();
+    const QString path = QDir(root).filePath(QStringLiteral("swing.luseq.json"));
+    REQUIRE(timeline.SaveSequence(path) == true);
+    timeline.StopPreview();
+    EditorSequenceSource saved;
+    REQUIRE(WorldRotationTimeline::ReadProjectSequence(root, path, saved, error) == true);
+    REQUIRE(saved.Document.Tracks.GetSize() == 1);
+    REQUIRE(saved.Document.RotationKeys.GetSize() == 2);
+    REQUIRE(timeline.OpenSequence(path, saved) == true);
+    math::Affine3 worldToLeaf;
+    REQUIRE(math::TryInverse(before.Objects[0].Transform, worldToLeaf) == math::MathStatus::Success);
+    const math::Affine3 handleToLeaf = math::Compose(worldToLeaf, before.Objects[1].Transform);
+    const math::Vector3 hingeWorld{2, 3, 4};
+    const math::Vector3 hingeLeaf = math::TransformPoint(worldToLeaf, hingeWorld);
+    float32 previousTravel = -1;
+    for (ludus::foundation::int32 step : {0, 30, 60})
+    {
+        scrubberOrNull->setValue(step);
+        const RenderScene sample = preview.MakeSequencePreviewScene();
+        const math::Affine3 leafToWorld = sample.Objects[0].Transform;
+        CHECK(math::Length(math::TransformPoint(leafToWorld, hingeLeaf) - hingeWorld) < 0.00001F);
+        CheckRotateFixtureTransforms(sample.Objects[1].Transform, math::Compose(leafToWorld, handleToLeaf));
+        const float32 travel = math::Length(leafToWorld.Translation - before.Objects[0].Transform.Translation);
+        CHECK(travel > previousTravel);
+        previousTravel = travel;
+    }
+    timeline.StopPreview();
+    CHECK(preview.MakeSequencePreviewScene().Objects[0].Transform == scene.Objects[0].Transform);
+    CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == scene.Objects[1].Transform);
+    CHECK(document.Draft() == authored);
+    CHECK(document.Encode() == Read(worldPath));
+}
 
 TEST_CASE("Nested World rotate rings follow projected mesh motion and preserve placement history",
           "[editor][world][object-interaction][gizmo][nested-rotate]")

@@ -229,11 +229,11 @@ TEST_CASE("World property plans own narrow values and history exposes qualified 
     CheckSerials(document);
     CHECK(document.GetHistory().GetCount() == 1);
     CHECK(document.GetHistory().Revision() == revision + 1);
-    const QVector<WorldPropertyChange>* recordedOrNull = document.GetHistory().GetChangeOrNull(0);
+    const WorldDocument::Change* recordedOrNull = document.GetHistory().GetChangeOrNull(0);
     REQUIRE(recordedOrNull != nullptr);
-    REQUIRE(recordedOrNull->size() == 2);
-    CHECK(recordedOrNull->at(0).Address == (WorldPropertyAddress{FIRST, COMPONENT, DISTANCE, {}}));
-    CHECK(recordedOrNull->at(1).Address == (WorldPropertyAddress{SECOND, COMPONENT, DISTANCE, {}}));
+    REQUIRE(recordedOrNull->Properties.size() == 2);
+    CHECK(recordedOrNull->Properties.at(0).Address == (WorldPropertyAddress{FIRST, COMPONENT, DISTANCE, {}}));
+    CHECK(recordedOrNull->Properties.at(1).Address == (WorldPropertyAddress{SECOND, COMPONENT, DISTANCE, {}}));
 
     // An unrelated document edit is another history step. History will not jump past it selectively.
     WriteSensorProperty(document, FIRST, SERIAL, QStringLiteral("updated"));

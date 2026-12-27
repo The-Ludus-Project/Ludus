@@ -295,6 +295,7 @@ public:
     /// Select one entity of the open World by ID, as a hierarchy click does.
     /// @return False when the World has no such entity (for example an imported scene object).
     [[nodiscard]] bool SelectEntity(const QString& id);
+    void RevealFlashlightField(const QString& entity, const QString& field);
     void RevealSwitchRule(const QString& entity, const QString& repair);
     void BeginSwitchTrace(const QString& world);
     void AppendSwitchTrace(const QString& chunk);
@@ -510,10 +511,13 @@ private:
     QString mTerrainPython;
     WorldTerrainPanel* mTerrainPanelOrNull = nullptr;
     WorldVoxelPanel* mVoxelPanelOrNull = nullptr;
-    foundation::usize mDocumentCursorAtVoxelEdit = 0;
+    [[nodiscard]] bool hasCurrentVoxelAsset() const;
+    [[nodiscard]] bool moveWorldHistory(foundation::usize cursor);
+    void importVoxelSource(const QString& source);
     void initializeVoxelAuthoring();
     void showVoxelAuthoring(const QString& key);
     void syncVoxelPanelToPreview();
+    void restoreVoxelPreview();
     /// The World Map beside the viewport and its header toggle; created by initializeWorldMap.
     WorldMapPanel* mMapPanelOrNull = nullptr;
     QToolButton* mMapToggleOrNull = nullptr;
@@ -627,6 +631,7 @@ private:
     void mapImportedMaterial(const QString& source, const QString& replacement, const QString& label);
     void bindViewportInteraction();
     void frameEntity(const QString& id);
+    void populateTransformParents(QMenu& inoutMenu);
     void showEntityMenu(const QPoint& positionGlobal, const QString& entityId);
     /// Hide or show entities as one undo step (SetWorldEntitiesVisible) and say what changed in the status line.
     /// Refused while inspector edits are pending.

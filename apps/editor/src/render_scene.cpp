@@ -2147,6 +2147,11 @@ bool RenderScene::Load(const QString& root,
                 {
                     return Fail(outError, name + QStringLiteral(": choose mapped mesh/texture, RGB in [0,1]."));
                 }
+                const QString parent = world.GetHierarchyParent(entity);
+                if (parent.isEmpty() == false)
+                {
+                    object.Transform = math::Compose(math::ToAffine3(world.GetHingeToWorld(parent)), object.Transform);
+                }
                 // A mapped coverage property, or the default World's built-in renderable field.
                 const bool hasMappedCoverage =
                     renderable.value(QStringLiteral("properties")).toObject().contains(GetWorldCoverageKey());

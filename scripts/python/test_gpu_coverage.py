@@ -12,6 +12,8 @@ import contextlib
 import io
 import json
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,7 +38,8 @@ def load_identity(name: str) -> dict[str, str]:
 
 def rows_for(log_text: str, identity: dict[str, str]) -> tuple[list[gpu_coverage.LedgerRow], list[str]]:
     capability_map = gpu_coverage.load_capabilities(gpu_coverage.DEFAULT_CAPABILITIES)
-    return gpu_coverage.build_rows(gpu_coverage.read_log(log_text), capability_map, identity)
+    coverage = gpu_coverage.build_coverage(gpu_coverage.read_log(log_text), capability_map, identity)
+    return coverage.rows, coverage.unclassified_skips
 
 
 class RecordedLogTests(unittest.TestCase):
@@ -169,8 +172,8 @@ class LogParsingTests(unittest.TestCase):
             "1/1 Test #1: ludus_other_test ....   Passed    1.00 sec",
         ])
         report = gpu_coverage.read_log(log)
-        self.assertEqual(report.tests["ludus_rhi_ray_queries"].unavailable, set())
-        self.assertEqual(report.tests["ludus_other_test"].unavailable, {"timestamp-queries"})
+        self.assertEqual(report.attempts[0].unavailable, set())
+        self.assertEqual(report.attempts[1].unavailable, {"timestamp-queries"})
 
     def test_disabled_test_is_not_evidence(self) -> None:
         log = "\n".join([
@@ -189,7 +192,7 @@ class LogParsingTests(unittest.TestCase):
     def test_adapter_named_in_the_log_must_match_the_identity(self) -> None:
         report = gpu_coverage.read_log("12:00:00.000 [Main] [INFO ] [RHI] Vulkan adapter: llvmpipe (LLVM 20.1.2, 256 bits)")
         self.assertEqual(len(gpu_coverage.check_adapters(report, self.IDENTITY)), 1)
-        identity = dict(self.IDENTITY, device="llvmpipe (LLVM 20.1.2, 256 bits)")
+        identity = dict(self.IDENTITY, adapter="software", device="llvmpipe (LLVM 20.1.2, 256 bits)")
         self.assertEqual(gpu_coverage.check_adapters(report, identity), [])
 
     def test_identity_requires_every_field_and_known_values(self) -> None:
@@ -206,6 +209,134 @@ class LogParsingTests(unittest.TestCase):
                 gpu_coverage.load_identity(path)
             path.write_text(json.dumps(self.IDENTITY), encoding="utf-8")
             self.assertEqual(gpu_coverage.load_identity(path)["backend"], "Vulkan")
+
+
+class AttemptCommandTests(unittest.TestCase):
+    """Exercise both public output formats on the same log and identity."""
+
+    START = "Start 4: ludus_rhi_ray_queries\n"
+    RESULT = "Test #4: ludus_rhi_ray_queries ...."
+    PASS = START + "1/1 " + RESULT + "   Passed  0.01 sec\n"
+    FAIL = START + RESULT + "***Failed  0.01 sec\n"
+    TAG = "[capability-unavailable:inline-ray-queries]"
+    SKIP = START + "4: " + TAG + "\n1/1 " + RESULT + "***Skipped  0.01 sec\n"
+
+    def check_command(self, log, identity, expected, exit_code):
+        with tempfile.TemporaryDirectory() as directory:
+            device = Path(directory) / "device.json"
+            device.write_text(json.dumps(identity), encoding="utf-8")
+            path = Path(directory) / "ctest.log"
+            path.write_text(log, encoding="utf-8")
+            command = [sys.executable, gpu_coverage.__file__, "--log", str(path), "--device", str(device)]
+            markdown, structured = [subprocess.run(command + ["--format", output], capture_output=True,
+                                                    text=True, check=False) for output in ("markdown", "json")]
+        for result in (markdown, structured):
+            self.assertEqual(result.returncode, exit_code, result.stderr)
+        report = json.loads(structured.stdout)
+        self.assertEqual(bool(report["problems"]), exit_code == 1)
+        self.assertEqual([row["status"] for row in report["rows"]], expected)
+        cells = [line.split(" | ") for line in markdown.stdout.splitlines() if line.startswith("| ")]
+        self.assertEqual([row[2].lower() for row in cells], expected)
+        for row, fields in zip(report["rows"], cells):
+            self.assertEqual(fields[3], identity["adapter"])
+            for field in gpu_coverage.IDENTITY_FIELDS:
+                self.assertEqual(row[field], identity[field])
+            self.assertIn(identity["commit"][:9], fields[8])
+            self.assertIn(identity["evidence"], fields[10])
+        for problem in report["problems"]:
+            self.assertIn(problem, markdown.stderr)
+        return report, markdown.stderr
+
+    def test_retry_order_and_truncation(self):
+        for log, statuses, verdict in (
+            (self.FAIL + self.PASS, ["Failed", "Passed"], "failed"),
+            (self.PASS + self.FAIL, ["Passed", "Failed"], "failed"),
+            (self.SKIP + self.PASS, ["Skipped", "Passed"], "inconsistent"),
+            (self.PASS + self.SKIP, ["Passed", "Skipped"], "inconsistent"),
+            (self.PASS * 2, ["Passed", "Passed"], "passed"),
+            (self.PASS + self.START, ["Passed", "Incomplete"], "failed"),
+            (self.START + self.PASS, ["Incomplete", "Passed"], "failed"),
+            (self.START + "4: " + self.TAG, ["Incomplete"], "failed"),
+            (self.PASS, ["Passed"], "passed"),
+        ):
+            with self.subTest(statuses=statuses):
+                report, diagnostics = self.check_command(log, LogParsingTests.IDENTITY, [verdict],
+                                                         0 if verdict == "passed" else 1)
+                attempts = report["attempts"]
+                self.assertEqual([test["status"] for test in attempts], statuses)
+                self.assertEqual(len({test["line"] for test in attempts}), len(statuses))
+                for test in attempts:
+                    tagged = self.TAG in log and test["status"] in ("Skipped", "Incomplete")
+                    self.assertEqual(test["unavailable"], ["inline-ray-queries"] if tagged else [])
+                    self.assertIn(f"line {test['line']}, project 0, #4 {test['name']}: {test['status']}", diagnostics)
+
+    def test_reused_names_and_numbers_in_parallel_projects(self):
+        log = ("Test project /same\n" + self.START + "Start 7: ludus_rhi_ray_queries\n"
+               "7: " + self.TAG + "\n1/2 Test #7: ludus_rhi_ray_queries ...***Skipped  0.02 sec\n"
+               "2/2 " + self.RESULT + "   Passed  0.03 sec\nTest project /same\n" + self.PASS)
+        report, _ = self.check_command(log, LogParsingTests.IDENTITY, ["inconsistent"], 1)
+        self.assertEqual([(test["project"], test["number"], test["status"], test["unavailable"])
+                          for test in report["attempts"]],
+                         [(1, "4", "Passed", []), (1, "7", "Skipped", ["inline-ray-queries"]),
+                          (2, "4", "Passed", [])])
+        log = "Test project /first\n" + self.FAIL + "Test project /second\n" + self.PASS
+        self.check_command(log, LogParsingTests.IDENTITY, ["failed"], 1)
+
+    def test_fresh_log_isolates_a_rerun_without_rewriting_the_original(self):
+        device = LogParsingTests.IDENTITY
+        rerun = "Test project /rerun\nVulkan adapter: " + device["device"] + "\n" + self.PASS
+        combined = "Test project /first\nVulkan adapter: llvmpipe\n" + self.PASS + rerun
+        self.check_command(combined, device, ["inconsistent"], 1)
+        self.check_command(rerun, device, ["passed"], 0)
+
+    def test_untagged_skip_is_visible_but_neither_proves_nor_refutes_a_pass(self):
+        log = self.SKIP.replace(self.TAG, "no fixture") + self.PASS
+        report, _ = self.check_command(log, LogParsingTests.IDENTITY, ["passed"], 0)
+        self.assertEqual(report["unclassified_skips"], ["ludus_rhi_ray_queries"])
+        self.assertEqual([test["status"] for test in report["attempts"]], ["Skipped", "Passed"])
+
+    def test_ambiguous_output_never_attaches_to_the_wrong_test(self):
+        for prefix in ("", "9: "):
+            with self.subTest(prefix=prefix):
+                log = (self.START + "Start 7: unrelated\n" + prefix + self.TAG +
+                       "\n1/2 Test #7: unrelated ...   Passed  0.02 sec\n2/2 " + self.RESULT + "   Passed  0.03 sec\n")
+                report, _ = self.check_command(log, LogParsingTests.IDENTITY, ["inconsistent"], 1)
+                self.assertEqual(report["unattributed"], ["inline-ray-queries"])
+                self.assertEqual([test["unavailable"] for test in report["attempts"]], [[], []])
+
+    def test_adapter_conflicts_and_isolation(self):
+        metal = load_identity("metal_device.json")
+        software = load_identity("llvmpipe_device.json")
+        virtual = dict(metal, adapter="paravirtual", device="Apple Paravirtual device")
+        for identity, adapter, conflict in (
+            (metal, "Vulkan adapter: llvmpipe", True),
+            (metal, "Vulkan adapter: Apple M5", True),
+            (metal, "Metal adapter: Apple M", True),
+            (metal, "Metal adapter: Apple M5\nMetal adapter: Apple M4", True),
+            (metal, "Metal adapter: Apple M5", False),
+            (dict(software, adapter="physical"), "Vulkan adapter: " + software["device"], True),
+            (virtual, "Metal adapter: Apple Paravirtual device", False),
+            (dict(virtual, adapter="physical"), "Metal adapter: Apple Paravirtual device", True),
+        ):
+            with self.subTest(identity=identity, adapter=adapter):
+                report, _ = self.check_command(adapter + "\n" + self.PASS, identity,
+                                               ["inconsistent" if conflict else "passed"], int(conflict))
+                self.assertEqual(bool(report["warnings"]), conflict)
+        self.check_command("Vulkan adapter: llvmpipe\n" + self.FAIL, metal, ["failed"], 1)
+        self.check_command("Vulkan adapter: llvmpipe\n", metal, [], 1)
+
+    def test_recorded_evidence_and_absent_adapter(self):
+        for filename, device, verdict in (("metal_ray_queries.log", "metal_device.json", "passed"),
+                                          ("llvmpipe_ray_storage.log", "llvmpipe_device.json", "gap")):
+            identity = load_identity(device)
+            report, diagnostics = self.check_command((FIXTURES / filename).read_text(encoding="utf-8"),
+                                                     identity, [verdict], 0)
+            self.assertEqual(report["warnings"], [])
+            if verdict == "passed":
+                self.assertEqual(report["adapters"], [])
+                self.assertIn("no adapter line", diagnostics)
+            else:
+                self.assertEqual(report["adapters"], [[identity["backend"], identity["device"]]])
 
 
 class SourceContractTests(unittest.TestCase):

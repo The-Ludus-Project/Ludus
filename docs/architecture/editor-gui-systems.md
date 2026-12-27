@@ -1574,6 +1574,56 @@ checks. Offscreen GPU tests establish resource/publication behavior; interactive
 native and browser viewport acceptance remains a separate requirement. Do not
 mark later stages complete because a file became shorter.
 
+### Which completion may accept an import
+
+The [level workspace](../../apps/editor/src/level_workspace.cpp) uses
+`AwaitingViewport_` to wait for a first frame before calling `CommitImport`
+or `CommitCandidate`. The [built-in producer](../../apps/editor/src/render_preview.cpp)
+can poll a previously submitted frame before it restarts scene resources.
+The browser graph also has a completed image identity. A `FrameReady`
+signal by itself says only that a producer finished. The delegated graph
+already [checks the current extraction](../../apps/editor/src/renderer_workspace.cpp)
+before notifying the preview. Check every path through the receiving
+workspace in [#4260](https://github.com/The-Ludus-Project/Ludus/issues/4260). The following ordering is a proposed regression
+from source review.
+
+| Event | Display and GPU lifetime | Document and catalog |
+| --- | --- | --- |
+| A is visible. Submit more A work, then request B. | Hold A's consumer lease. Poll A's producer normally. | A remains accepted. Record B's request and expected scene. |
+| Delayed A succeeds or fails. | Retire A work through its own generation. | Neither accept nor reject B on A's result. |
+| Cancel B and request the same content again. | Return any obsolete image to its producer. | A late result for the first B cannot satisfy the retry, even with identical content. |
+| The current B produces a usable frame. | Keep A available until publication succeeds. | Recheck request, project, document and extraction. Attempt publication once. |
+| B fails before publication. | Keep A drawable. | Retain A and the draft. Name the failing stage and offer retry. |
+
+The workspace owns the pending operation. The producer owns submission
+identity, completion and resource retirement. Join them at acceptance
+using the identities captured at submission. Reading the current scene
+when a callback fires cannot establish which scene it drew. Keep explicit
+paths for identical live content, empty scenes and unavailable presentation.
+A skip on those paths supplies no rendered evidence.
+
+### When the response fails after a write
+
+Once [SceneCook](../../modules/content/scene_cook/src/scene_assets.cpp)
+has replaced a level or published an import, acquiring a shared lock,
+assembling the closure, reading warnings or encoding a response can still
+fail. An editor rollback can restore a view but cannot undo a durable
+write. [#4261](https://github.com/The-Ludus-Project/Ludus/issues/4261) should distinguish these outcomes in the existing
+operation protocol.
+
+| Observed state | Editor action |
+| --- | --- |
+| Rejected before publication | Preserve the accepted disk baseline, draft and preview. Repair and retry against that baseline. |
+| Published and verified | Advance the baseline to the confirmed revision once. Preserve undo history. |
+| Published but response incomplete | Recover the response for that revision without resubmitting the write. Report what was saved and what needs refresh. |
+| Publication uncertain or another writer intervened | Read back the level and catalog under the existing ownership rules. Compare the expected and proposed revisions. Preserve divergent bytes for conflict resolution. |
+
+Preflight source checks and response work where possible. Exercise a
+missing original with `ShouldVerifySourceInputs` enabled through the
+API, and a late read failure through the ordinary Editor. Check revision
+digests and restart behavior in both cases. A blind second save could
+overwrite the revision that caused the conflict.
+
 ### Project graph owns native World output
 
 The native World viewport delegates frame production to the current project's render graph.
@@ -1594,8 +1644,8 @@ The Render Preview dock mirrors that producer instead of defining a second rende
 
 The existing graph producer finishes its asynchronous attachment read before polling an
 activation that can retire that generation. Pending and failed builds retain the last
-complete displayed image. Native import publication receives frame completion only for the
-current extraction revision. External saves are debounced and re-read before accepting a
+complete displayed image. The delegated native graph reports import completion only for the current
+extraction revision. See the [other producer paths](#which-completion-may-accept-an-import). External saves are debounced and re-read before accepting a
 matching build result; dirty-source conflicts preserve the draft. Attachments and authored
 root configurations supply diagnostic views. See the [canonical workflow and profile limits](../development/render-graph-authoring.md#start-customizing-the-renderer).
 

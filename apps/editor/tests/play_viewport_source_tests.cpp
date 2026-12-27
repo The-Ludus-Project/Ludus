@@ -2,6 +2,8 @@
 // The GPU case plays the editor against the RHI test producer, an ordinary RHI
 // application that renders a known colour into its hosted window
 // (modules/graphics/rhi/tests/hosted_producer.cpp).
+#include "hosted_route.h"
+#include "internal/play_sky_controls.h"
 #include "internal/play_viewport_source.h"
 #include "internal/preview_viewport.h"
 #include "internal/profiling_controller.h"
@@ -385,6 +387,18 @@ TEST_CASE("A hosted player runs the World route of its caller", "[.][native-host
     {
         SKIP("Run render_logic_route_fixture.py, which names the route in LUDUS_HOSTED_RENDER_LOGIC.");
     }
+    QStringList arguments;
+    for (const QJsonValue argument : request.value(QStringLiteral("arguments")).toArray())
+    {
+        arguments.append(argument.toString());
+    }
+    tests::PlayHostedRoute(request.value(QStringLiteral("player")).toString(),
+                           arguments,
+                           request.value(QStringLiteral("log")).toString());
+}
+
+void ludus::editor::tests::PlayHostedRoute(const QString& player, QStringList arguments, const QString& log)
+{
     // The player's own window size, so both routes draw the same view.
     constexpr int32 PLAYER_WIDTH = 640;
     constexpr int32 PLAYER_HEIGHT = 480;
@@ -424,19 +438,21 @@ TEST_CASE("A hosted player runs the World route of its caller", "[.][native-host
     environment.insert(QString::fromLatin1(ludus::platform::HOSTED_WINDOW_ENVIRONMENT_VARIABLE), started.Address);
     game.setProcessEnvironment(environment);
     game.setProcessChannelMode(QProcess::MergedChannels);
-    game.setStandardOutputFile(request.value(QStringLiteral("log")).toString());
-    QStringList arguments;
-    for (const QJsonValue argument : request.value(QStringLiteral("arguments")).toArray())
-    {
-        arguments.append(argument.toString());
-    }
-    game.start(request.value(QStringLiteral("player")).toString(), arguments);
+    game.setStandardOutputFile(log);
+    PlaySkyControls controls(nullptr);
+    arguments.append(QStringLiteral("--sky-control"));
+    arguments.append(controls.Begin(false));
+    game.start(player, arguments);
     REQUIRE(game.waitForStarted() == true);
     // The player ends the route by itself. The viewport shows its frames until then.
     bool hasShownFrames = false;
     REQUIRE(QTest::qWaitFor(
                 [&]() {
-                    hasShownFrames = hasShownFrames == true || panel.IsShowingPlayFrames() == true;
+                    if (hasShownFrames == false && panel.IsShowingPlayFrames() == true)
+                    {
+                        hasShownFrames = true;
+                        controls.SetControllable(true);
+                    }
                     return game.state() == QProcess::NotRunning;
                 },
                 ROUTE_MILLISECONDS) == true);

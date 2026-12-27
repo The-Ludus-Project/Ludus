@@ -124,20 +124,55 @@ log. The device record has every field of a ledger row:
 `adapter` is `physical`, `software` or `paravirtual`. `source` is `hosted-ci`,
 `device-lane`, `manual` or `contributor`. For each capability the script writes:
 
-- **Passed** when a mapped test passed without reporting the capability
-  unavailable.
-- **Gap** when a test reported the capability unavailable.
-- **Failed** when a mapped test failed.
-- **Inconsistent** when one test proved the capability and another on the same
-  device reported it unavailable.
+- **Failed** if any mapped attempt failed or started without a complete
+  result. A later pass cannot erase that failure.
+- **Inconsistent** if one attempt proved the capability and another reported
+  it unavailable, or if the device evidence conflicts. A failure takes
+  precedence over a conflict.
+- **Passed** if a mapped test passed without reporting the capability
+  unavailable and the checks above cleared.
+- **Gap** if a test reported the capability unavailable and none proved it.
 
-Skipped tests that name no capability are listed as unclassified and never count
-as evidence. A capability tag inside a passing test is still a gap: a Catch2
-executable can pass while its ray-query cases skip. The JSON output also warns
-when the log names an adapter (`Vulkan adapter: …`) that the device record does
-not. Logs recorded before the tag existed are read through the script's
-`LEGACY_MESSAGES`. The script exits with 1 for a failed or inconsistent row and
-2 for invalid input.
+A capability tag inside a passing test still records a gap because Catch2 can
+skip individual cases. Skips without a named capability are unclassified.
+Older logs use the messages in `LEGACY_MESSAGES`. With parallel tests, use
+`ctest -V` so each output line carries its test number. Ambiguous tags stay
+unattributed and still count as evidence of unavailability.
+
+Each `Test project` header starts a numbered section, even for the same build
+directory. Section 0 covers output before the first header. The first log line
+of each attempt distinguishes retries that reuse a test number. Markdown keeps
+the ledger columns and prints attempt details to standard error. JSON includes
+`attempts`, their statuses and unavailable capabilities, and the observed
+`adapters`. An empty adapter list means the log cannot corroborate the device
+record. The record still supplies the identity.
+
+Every logged backend and adapter name must match the record. The device lane
+may append a PCI ID such as `(8086:3ea0)` to the name. Known software and
+paravirtual names must agree with the adapter kind. A contradiction affects
+the entire input. The command exits with 1 for contradictions, failures or
+inconsistent evidence, 2 for invalid input and 0 otherwise.
+
+To qualify a clean rerun, capture that CTest invocation in a fresh file, for
+example `ctest -V -R '^ludus_rhi_ray_queries$' > rerun.log 2>&1`. Pass only
+that file with `--log rerun.log` and supply its own matching `--device` record.
+Keep the original log and failure linked alongside the rerun. Verify the
+tested commit and evidence link before updating the ledger.
+
+### Check the source attempts before accepting a row
+
+Review one device and one attempt at a time. Keep the first failing log
+beside any successful retry. The parser currently keys results by test name.
+In a synthetic replay of two CTest sections for `ludus_rhi_ray_queries`,
+failure followed by success yielded **Passed** and the reverse order yielded
+**Failed**. A Vulkan llvmpipe line paired with the Metal device fixture also
+produced **Passed** with a warning. These are parser checks only.
+
+If the adapter conflicts with the record, resolve the mismatch from the
+original run before copying any row. If the same test ran twice, identify
+both attempts and link their individual results. An interrupted attempt
+cannot prove a capability. [#4264](https://github.com/The-Ludus-Project/Ludus/issues/4264) tracks preserving that distinction
+in both report formats.
 
 ## Standalone benchmark evidence
 
@@ -157,6 +192,7 @@ missing evidence.
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Vulkan | `portable-raster` | Passed | software | lavapipe, moonlit air, aerial perspective and deferred skylight | Mesa 25.0.7-2+deb13u1, GALLIVM_PERF=nopt | Debian 13 | manual | `ff202df5f` | 2026-12-27 | [Six Moon and environment cases](https://github.com/The-Ludus-Project/Ludus/issues/3692) and [matched sky readbacks](../architecture/world-environment.md#moonlight-through-the-air-and-clouds) | — |
 | Metal | `compute-storage` | Passed | physical | Apple M5, generated World Data views, 13 sentinel lanes from installed SDK host bytes | Metal 25G72 | macOS 26.6 | manual | `45e678a47` | 2026-12-26 | [WD2 named loads](render-graph-authoring.md#pack-world-data-from-typed-host-values) · [#4203](https://github.com/The-Ludus-Project/Ludus/issues/4203) | |
 | WebGPU | `compute-storage` | Passed | physical | Apple M5, standalone WGSL named loads, same 13 lanes, wgpu 0.33.0 over Metal | Metal 25G72 | macOS 26.6 | manual | `45e678a47` | 2026-12-26 | [WD2 named loads](render-graph-authoring.md#pack-world-data-from-typed-host-values) · [#4203](https://github.com/The-Ludus-Project/Ludus/issues/4203) | |
 | Vulkan | `compute-storage` | Gap | physical | World Data named sentinel loads need a physical Vulkan host | — | — | manual | `45e678a47` | 2026-12-26 | [WD2 named loads](render-graph-authoring.md#pack-world-data-from-typed-host-values) | [#4232](https://github.com/The-Ludus-Project/Ludus/issues/4232) |
@@ -431,7 +467,7 @@ missing evidence.
 | WebGL 2 | `rgba16float-color-attachment` | Passed | physical | Intel UHD Graphics 620 (8086:3ea0) | Chromium 140.0.7339.186, ANGLE Vulkan 1.4.335, Mesa | Ubuntu 26.04.1, Wayland | manual | `2d8c07b7a` + #2223 | 2026-12-11 | [HDR attachment control and portable fallback](render-graph-authoring.md#choose-a-browser-raster-fallback) | |
 | Metal | `gpu-annotations` | Passed | physical | Apple M5; textures and nested scopes inspected in Xcode 27.2 | Metal (driver version not recorded) | macOS 26.6 | manual | `81886bd7d` | 2026-11-22 | [#1255 Xcode inspection](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7086807915) | |
 | Vulkan | `gpu-annotations` | Passed | physical | Intel UHD Graphics 620 (WHL GT2); headless, Wayland disabled; buffers, color/depth textures and nested scopes in RenderDoc 1.47 | Mesa 26.0.8-1ubuntu0.3 | Ubuntu 26.04.1 | manual | `6a8ee3979` | 2026-11-22 | [#1255 Linux validation](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7586598324); [later G3 replay evidence](https://github.com/The-Ludus-Project/Ludus/issues/1258#issuecomment-7263074200) | |
-| Vulkan | `gpu-annotations` | Gap | physical | Intel UHD Graphics 620 (WHL GT2); Wayland-enabled build; RenderDoc 1.47 rejects the surface extension | Mesa 26.0.8-1ubuntu0.3 | Ubuntu 26.04.1 | manual | `6a8ee3979` | 2026-11-22 | [#1255 capture-route limit](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7586598324) | [#3100](https://github.com/The-Ludus-Project/Ludus/issues/3100) |
+| Vulkan | `gpu-annotations` | Passed | physical | Intel UHD Graphics 620 (WHL GT2), native Wayland presentation and offscreen frames, buffer and texture names, nested scopes, RenderDoc 1.47 Wayland capture build and stock XWayland viewer | Mesa 26.2.4-1ubuntu1~26.04.1 | Ubuntu 26.04.1 | manual | `3d74fad5c` | 2026-12-27 | [#3100 route and limits](../architecture/graphics-debugging.md#wayland-vulkan-annotation-capture) · [Five captures and replay](https://github.com/The-Ludus-Project/Ludus/tree/d66d40b356fae235ef169e1572f8edf6b693a0d7/captures/3100) | |
 | D3D12 | `gpu-annotations` | Gap | physical | No physical Windows adapter available for this validation; capture/replay inspection pending | — | Windows (not run) | manual | `6a8ee3979` | 2026-12-10 | [#1255 coverage reconciliation](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7586598324) | [#2192](https://github.com/The-Ludus-Project/Ludus/issues/2192) |
 | WebGPU | `gpu-annotations` | Gap | physical | Intel UHD Graphics 620 / Apple M5 available; browser annotation inspection pending | — | Browser (not run) | manual | `6a8ee3979` | 2026-12-10 | [#1255 coverage reconciliation](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7586598324) | [#2194](https://github.com/The-Ludus-Project/Ludus/issues/2194) |
 | Metal | `gpu-annotations` | Passed | physical | Apple M5, G3 Default and ZPrepass render pipeline states in Xcode 27.2 (27B52) | Metal (25G72) | macOS 26.6 | manual | `36eaad947` | 2026-12-11 | [G0 program labels in Xcode](../architecture/graphics-debugging.md#g0-pipeline-name-qualification-with-the-g3-fixture) | |
@@ -555,8 +591,10 @@ retention limit; it does not supply downloadable artifacts or a rerun of current
 the linked completion comment and canonical
 [measured replay record](../architecture/graphics-debugging.md#g3-measured-headless-replay-evidence).
 
-The Wayland row is a tool/capture-route compatibility gap, and the WebGPU row is
-available-hardware validation work; neither is a missing-hardware exemption.
+The [Wayland result](https://github.com/The-Ludus-Project/Ludus/issues/3100)
+requires the experimental capture-only build. The [original failure](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7586598324)
+still applies to the official 1.47 capture layer. WebGPU inspection remains
+available-hardware validation work.
 WebGL 2 retains the G0 name bookkeeping contract without native resource labels;
 [#2194](https://github.com/The-Ludus-Project/Ludus/issues/2194) owns browser-tool
 qualification and its explicit naming limits. The G0 program-label follow-up
@@ -609,7 +647,7 @@ The linked issues carry the evidence and scope for each decision.
 | [#1275](https://github.com/The-Ludus-Project/Ludus/issues/1275) Browser W8 | No | WebGPU × `surface-presentation` is proven on physical Intel UHD 620 through #1236. The remaining work is the hosted run of the W8 Release ZIP, which available hardware can do. No gap row. |
 | [#1298](https://github.com/The-Ludus-Project/Ludus/issues/1298) Randomness parity | No | Physical WebGPU adapters are available (Intel UHD 620, Apple M5 in a browser). [Apple M5 passed the corpus](https://github.com/The-Ludus-Project/Ludus/issues/3930#issuecomment-7928019350) on 2026-12-21. The dispatch-partition control, the Intel run and an independent rerun of the archived artifacts remain; the gap row records them. |
 | [#1219](https://github.com/The-Ludus-Project/Ludus/issues/1219) U1 UI rendering and text | Yes for agents: the only physical Vulkan device is the maintainer's Intel UHD 620, whose [#2970](https://github.com/The-Ludus-Project/Ludus/issues/2970) device lane is not yet set up | Closed against hosted Metal (Apple Paravirtual device), lavapipe Vulkan, and SwiftShader WebGPU and WebGL 2 for the gutter geometry and phase sweeps. Vulkan × `portable-raster` already has a physical Passed row, but its UiText run predates both. The rerun moved to [#3048](https://github.com/The-Ludus-Project/Ludus/issues/3048). No gap row. |
-| [#1255](https://github.com/The-Ludus-Project/Ludus/issues/1255) G0 resource names and nested GPU scopes (checked 2026-12-10) | No: Wayland capture compatibility and browser inspection also remain | Already completed/Done against physical Metal/Xcode and headless Vulkan/RenderDoc inspection. The annotation capture-route rows record the proven coverage and remaining gaps: [#3100](https://github.com/The-Ludus-Project/Ludus/issues/3100), [#2192](https://github.com/The-Ludus-Project/Ludus/issues/2192) and [#2194](https://github.com/The-Ludus-Project/Ludus/issues/2194). |
+| [#1255](https://github.com/The-Ludus-Project/Ludus/issues/1255) G0 resource names and nested GPU scopes (checked 2026-12-27) | No: browser inspection also remains | Completed against physical Metal/Xcode and headless Vulkan/RenderDoc. [#3100](https://github.com/The-Ludus-Project/Ludus/issues/3100) adds Wayland Vulkan evidence. Remaining gaps are [#2192](https://github.com/The-Ludus-Project/Ludus/issues/2192) and [#2194](https://github.com/The-Ludus-Project/Ludus/issues/2194). |
 | [#1365](https://github.com/The-Ludus-Project/Ludus/issues/1365) Raster GGX trial (checked 2026-12-13) | No | Physical Apple M5 Metal supplied both frame and pass timings. The hosted Apple Paravirtual adapter passed the pixel checks and had no pass timestamps. One blinded review found mixed preferences across lighting conditions. Intel UHD 620 Vulkan returned both timestamps in three runs. The trial exceeded the [frame budget](../architecture/renderer-systems.md#raster-ggx-compensation-trial) in each run. See [#3122](https://github.com/The-Ludus-Project/Ludus/issues/3122). |
 | [#1260](https://github.com/The-Ludus-Project/Ludus/issues/1260) G5 detached SDK capture (checked 2026-12-10) | No: independent review and Metal debugger qualification remain | Physical Metal/Xcode and headless Vulkan/RenderDoc replay have passing rows. [#3116](https://github.com/The-Ludus-Project/Ludus/issues/3116) and [#3117](https://github.com/The-Ludus-Project/Ludus/issues/3117) own the D3D12 and Vulkan Editor gaps. |
 | [#1737](https://github.com/The-Ludus-Project/Ludus/issues/1737) LUSL wave-3 render-graph templates (checked 2026-12-12) | No: promotion of the wave-3 merge to `main` also remains | Physical Metal (Apple M5) passed every `[lusl-parity]` section and the visibility-identity check. No physical Vulkan or D3D12 adapter is available to agents, and batch CI does not run these cases on either backend with a physical adapter: [#3292](https://github.com/The-Ludus-Project/Ludus/issues/3292) and [#3293](https://github.com/The-Ludus-Project/Ludus/issues/3293) own the gaps. |

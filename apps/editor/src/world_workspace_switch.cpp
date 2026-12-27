@@ -13,6 +13,28 @@
 
 namespace ludus::editor
 {
+void WorldWorkspace::RevealFlashlightField(const QString& entity, const QString& field)
+{
+    if (SelectEntity(entity) == false)
+    {
+        return;
+    }
+    InspectorSection* sectionOrNull =
+        mPropertiesPanel->findChild<InspectorSection*>(QStringLiteral("worldComponent:flashlight"));
+    QWidget* editorOrNull = Fields_.value(QStringLiteral("flashlight/") + field);
+    if (sectionOrNull != nullptr && editorOrNull != nullptr)
+    {
+        Q_EMIT MaterialPropertiesRequested();
+        sectionOrNull->SetCollapsed(false);
+        editorOrNull->setFocus();
+        QScrollArea* scrollOrNull = mPropertiesPanel->findChild<QScrollArea*>(QStringLiteral("worldInspectorScroll"));
+        if (scrollOrNull != nullptr)
+        {
+            scrollOrNull->ensureWidgetVisible(editorOrNull);
+        }
+    }
+}
+
 void WorldWorkspace::RevealSwitchRule(const QString& entity, const QString& repair)
 {
     if (SelectEntity(entity) == false)

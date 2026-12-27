@@ -1,4 +1,5 @@
 #include "../../../modules/audio/tests/wav_fixture.h"
+#include "hosted_route.h"
 #include "internal/builtin_world.h"
 #include "internal/cooked_world_lighting.h"
 #include "internal/play_sky_controls.h"
@@ -6,8 +7,10 @@
 #include "internal/qt_numeric_stream.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_scene.h"
+#include "internal/world_ambience_dialog.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_document.h"
+#include "internal/world_play_behavior.h"
 #include "internal/world_renderable.h"
 #include "internal/world_switch_inspector.h"
 #include "scene_fixture.h"
@@ -19,6 +22,7 @@
 #include <ludus/gameplay/weather/cloud_deck.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 
+#include <QComboBox>
 #include <QCryptographicHash>
 #include <QDataStream>
 #include <QDir>
@@ -27,7 +31,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
+#include <QRegularExpression>
 #include <QSet>
+#include <QSpinBox>
 #include <QStringList>
 #include <QTemporaryDir>
 
@@ -79,10 +86,10 @@ TEST_CASE("Hosted Play confirms only a visible frame in its own control director
     CHECK(QFile::exists(QDir(second).filePath(QString::fromLatin1(first_person::sky_control::VISIBLE_FILE))) == false);
 }
 
-TEST_CASE("Saved World preserves ambience through preparation and refuses a missing source",
-          "[world][playable-world][ambience]")
+namespace
 {
-    QTemporaryDir temporary;
+void PrepareAmbienceRoom(const QTemporaryDir& temporary, bool isSessionScoped, int fadeMilliseconds = 120)
+{
     REQUIRE(temporary.isValid() == true);
     const QString root = temporary.path();
     const QString relative = QStringLiteral("room.world.json");
@@ -98,8 +105,27 @@ TEST_CASE("Saved World preserves ambience through preparation and refuses a miss
     QString error;
     REQUIRE(LoadSavedProjectWorld(root, relative, world, error) == true);
     QJsonObject draft = world.Draft();
-    QJsonObject binding{{"cue"_L1, "music/room"_L1}, {"gain"_L1, 0.5}, {"fadeMilliseconds"_L1, 120}};
-    draft.insert("ambience"_L1, binding);
+    QJsonObject binding{{"cue"_L1, "music/room"_L1}, {"gain"_L1, 0.5}, {"fadeMilliseconds"_L1, fadeMilliseconds}};
+    if (isSessionScoped == true)
+    {
+        QJsonObject initial = binding;
+        initial.insert("fadeMilliseconds"_L1, 0);
+        WorldAmbienceDialog dialog(initial, {}, nullptr);
+        QComboBox* scopeOrNull = dialog.findChild<QComboBox*>("worldAmbienceScope"_L1);
+        QSpinBox* fadeOrNull = dialog.findChild<QSpinBox*>("worldAmbienceFade"_L1);
+        REQUIRE(scopeOrNull != nullptr);
+        REQUIRE(fadeOrNull != nullptr);
+        REQUIRE(scopeOrNull->currentIndex() == 0);
+        scopeOrNull->setCurrentIndex(1);
+        fadeOrNull->setValue(fadeMilliseconds);
+        binding.insert("scope"_L1, "session"_L1);
+        draft = dialog.ApplyTo(draft);
+        REQUIRE(draft.value("ambience"_L1) == binding);
+    }
+    else
+    {
+        draft.insert("ambience"_L1, binding);
+    }
     REQUIRE(world.Restore(draft, error, "Edit Ambience") == true);
     REQUIRE(world.Undo() == true);
     CHECK(world.Draft().contains("ambience"_L1) == false);
@@ -108,6 +134,22 @@ TEST_CASE("Saved World preserves ambience through preparation and refuses a miss
     WorldDocument reopened;
     REQUIRE(LoadSavedProjectWorld(root, relative, reopened, error) == true);
     CHECK(reopened.Draft().value("ambience"_L1) == binding);
+    WorldAmbienceDialog dialog(reopened.Draft().value("ambience"_L1).toObject(), {}, nullptr);
+    REQUIRE(dialog.ApplyTo(reopened.Draft()) == reopened.Draft());
+    if (isSessionScoped == true)
+    {
+        QComboBox* scopeOrNull = dialog.findChild<QComboBox*>("worldAmbienceScope"_L1);
+        REQUIRE(scopeOrNull != nullptr);
+        scopeOrNull->setCurrentIndex(0);
+        QJsonObject local = binding;
+        local.remove("scope"_L1);
+        CHECK(dialog.ApplyTo(reopened.Draft()).value("ambience"_L1) == local);
+    }
+    QJsonObject invalid = binding;
+    invalid.insert("scope"_L1, "unknown"_L1);
+    draft.insert("ambience"_L1, invalid);
+    CHECK(reopened.Restore(draft, error, "Edit Ambience") == false);
+    CHECK(error.contains("scope"_L1) == true);
     binding.insert("gain"_L1, 2);
     draft.insert("ambience"_L1, binding);
     CHECK(reopened.Restore(draft, error, "Edit Ambience") == false);
@@ -122,7 +164,7 @@ TEST_CASE("Saved World preserves ambience through preparation and refuses a miss
         {"id":"source/bed","kind":"audio-source","path":"bed.wav"}]})");
     save("content/bed.json"_L1, R"({"version":1,"id":"music/room","bus":"music","source":"source/bed",
         "priority":6,"gain":0.5,"loop":{"enabled":true,"begin_frame":0,"end_frame":1024}})");
-    const foundation::Array<foundation::uint8> wav = audio::test::MakeLrWav(48000, 1024, 16384, -8192);
+    const foundation::Array<foundation::uint8> wav = audio::test::MakeSineWav(48000, 2, 1024, 375, 0.25);
     const QByteArray encoded(reinterpret_cast<const char*>(wav.GetData()), static_cast<qsizetype>(wav.GetSize()));
     save("content/bed.wav"_L1, encoded);
     const bool isPrepared = prepare();
@@ -133,7 +175,15 @@ TEST_CASE("Saved World preserves ambience through preparation and refuses a miss
     REQUIRE(Decode(accepted, snapshot) == true);
     CHECK(snapshot.Ambience.Cue == "music/room");
     CHECK(snapshot.Ambience.Gain == 0.5F);
-    CHECK(snapshot.Ambience.FadeMilliseconds == 120);
+    CHECK(snapshot.Ambience.FadeMilliseconds == static_cast<foundation::uint32>(fadeMilliseconds));
+    CHECK(snapshot.Ambience.IsSessionScoped == isSessionScoped);
+    if (isSessionScoped == true)
+    {
+        QByteArray invalidScope = accepted;
+        invalidScope.replace("\"scope\":\"session\"", "\"scope\":\"bad\"");
+        CHECK(Decode(invalidScope, snapshot) == false);
+        CHECK(snapshot.Ambience.IsSessionScoped == true);
+    }
     REQUIRE(prepare() == true);
     CHECK(ReadBytes(output) == accepted);
     REQUIRE(QFile::remove(temporary.filePath("content/bed.wav"_L1)) == true);
@@ -146,10 +196,116 @@ TEST_CASE("Saved World preserves ambience through preparation and refuses a miss
                                                         static_cast<qsizetype>(snapshot.Ambience.Revision.size()))));
     CHECK(ReadBytes(staged) == encoded);
     QByteArray corrupt = accepted;
-    corrupt.replace("\"fadeMilliseconds\":120", "\"fadeMilliseconds\":-1");
+    corrupt.replace("\"fadeMilliseconds\":" + QByteArray::number(fadeMilliseconds), "\"fadeMilliseconds\":-1");
     CHECK(Decode(corrupt, snapshot) == false);
     CHECK(snapshot.Ambience.Cue == "music/room");
 }
+
+} // namespace
+
+TEST_CASE("Saved World preserves ambience through preparation and refuses a missing source",
+          "[world][playable-world][ambience]")
+{
+    QTemporaryDir temporary;
+    SECTION("existing World loop")
+    {
+        PrepareAmbienceRoom(temporary, false);
+    }
+    SECTION("session loop chosen in the editor")
+    {
+        PrepareAmbienceRoom(temporary, true);
+    }
+}
+
+#if defined(LUDUS_FIRST_PERSON_PLAYER) && defined(Q_OS_MACOS)
+TEST_CASE("Session ambience follows a saved doorway route through Editor Play and standalone",
+          "[.session-ambience-route]")
+{
+    QTemporaryDir temporary;
+    // At 120 Hz the first doorway can arrive in 125 ms. Leave room for a complete post-fade meter window.
+    constexpr int ROUTE_FADE_MILLISECONDS = 40;
+    PrepareAmbienceRoom(temporary, true, ROUTE_FADE_MILLISECONDS);
+    const QString second = QStringLiteral("hall.world.json");
+    REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/fixtures/first_play/first-play.world.json"),
+                        temporary.filePath(second)) == true);
+    QString error;
+    const QString hall = temporary.filePath("hall.luplay"_L1);
+    REQUIRE(PrepareSavedPlayableWorld(temporary.path(), second, "raster"_L1, hall, error) == true);
+    QFile route(temporary.filePath("route.json"_L1));
+    REQUIRE(route.open(QIODevice::WriteOnly) == true);
+    // The verification walk advances twelve ticks at six metres per second before pressing E.
+    const QByteArray manifest = R"({
+      "version":1, "start":{"world":"room.world.json","spawn":"entrance"},
+      "worlds":[{"id":"room.world.json","snapshot":"room.luplay"},{"id":"hall.world.json","snapshot":"hall.luplay"}],
+      "doorways":[
+        {"from":"room.world.json","to":"hall.world.json","spawn":"entrance","position":[0,1.6,-1.2],"reach":0.6},
+        {"from":"hall.world.json","to":"room.world.json","spawn":"entrance","position":[0,1.6,0],"reach":0.6}
+      ]})";
+    REQUIRE(route.write(manifest) == manifest.size());
+    route.close();
+    const QString player = QStringLiteral(LUDUS_FIRST_PERSON_PLAYER);
+    const QStringList arguments{QStringLiteral("--world-route"), route.fileName(), QStringLiteral("--verify-fixture")};
+    for (const bool isRejected : {false, true})
+    {
+        if (isRejected == true)
+        {
+            REQUIRE(QFile::remove(hall) == true);
+        }
+        for (const bool isHosted : {true, false})
+        {
+            const QString log = temporary.filePath("play.log"_L1);
+            if (isHosted == true)
+            {
+                PlayHostedRoute(player, arguments, log);
+            }
+            else
+            {
+                QProcess game;
+                game.setProcessChannelMode(QProcess::MergedChannels);
+                game.setStandardOutputFile(log);
+                game.start(player, arguments);
+                REQUIRE(game.waitForFinished(120000) == true);
+                REQUIRE(game.exitStatus() == QProcess::NormalExit);
+                REQUIRE(game.exitCode() == 0);
+            }
+            const QString output = QString::fromUtf8(ReadBytes(log));
+            INFO(output.toStdString());
+            REQUIRE(output.count("Started stereo ambience music/room."_L1) == 1);
+            if (isRejected == true)
+            {
+                CHECK(output.count("Cannot read the cooked World"_L1) == 2);
+                CHECK(output.contains("Entered World"_L1) == false);
+            }
+            else
+            {
+                CHECK(output.count("Entered World hall.world.json"_L1) == 1);
+                CHECK(output.count("Entered World room.world.json"_L1) == 1);
+            }
+            CHECK(output.contains("Route frame 30 world room.world.json "_L1) == true);
+            const QRegularExpression audio(QStringLiteral(
+                R"(Route audio (\d+) cursor (\d+) start (\d+) streams 1 commands 2 starvations 0 stereo (\S+) (\S+))"));
+            foundation::uint64 previous = 0;
+            QString start;
+            for (const int frame : {16, 19, 30})
+            {
+                const QRegularExpressionMatch match =
+                    audio.match(output, output.indexOf(QStringLiteral("Route audio %1 ").arg(frame)));
+                REQUIRE(match.captured(1).toInt() == frame);
+                const foundation::uint64 cursor = match.captured(2).toULongLong();
+                CHECK(cursor > previous);
+                previous = cursor;
+                if (start.isEmpty() == true)
+                {
+                    start = match.captured(3);
+                }
+                CHECK(match.captured(3) == start);
+                CHECK(match.captured(4).toDouble() > 0.06);
+                CHECK(match.captured(5).toDouble() > 0.06);
+            }
+        }
+    }
+}
+#endif
 
 TEST_CASE("World saves cliff projection and prepares the reopened pages for Play", "[world][playable-world][cliff]")
 {
@@ -933,6 +1089,95 @@ TEST_CASE("Saved World prepares an Editor-authored Fluid Surface from a portable
         CHECK(error.contains(QStringLiteral("remove Static Collider")) == true);
     }
 }
+TEST_CASE("Flashlight saves camera mount, pickup, named action and spotlight and locates a broken field",
+          "[world][playable-world][flashlight][world-switch]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    QString error;
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset("world.schema.json"_L1, schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    const foundation::identity::EntropySource entropy = platform::GetSystemEntropySource();
+    QString spawn;
+    QString prop;
+    QString lamp;
+    REQUIRE(CreateWorldObject(world, entropy, "First Person Player"_L1, spawn, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Cube"_L1, prop, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Spot Light"_L1, lamp, error) == true);
+    REQUIRE(world.Attach(spawn, error, "flashlight"_L1) == true);
+    QJsonObject parts = world.Entity(spawn).value("components"_L1).toObject();
+    QJsonObject rule = parts.value("flashlight"_L1).toObject();
+    rule.insert("player"_L1, spawn);
+    rule.insert("pickup"_L1, prop);
+    rule.insert("light"_L1, lamp);
+    rule.insert("attachment"_L1, "Right shoulder"_L1);
+    rule.insert("offsetX"_L1, 0.1);
+    rule.insert("offsetY"_L1, -0.1);
+    rule.insert("offsetZ"_L1, -0.4);
+    rule.insert("action"_L1, "Lantern (L)"_L1);
+    rule.insert("startsOn"_L1, true);
+    parts.insert("flashlight"_L1, rule);
+    REQUIRE(world.Edit(spawn, parts, "Explorer"_L1, error) == true);
+    QJsonObject lampParts = world.Entity(lamp).value("components"_L1).toObject();
+    QJsonObject light = lampParts.value("light"_L1).toObject();
+    light.insert("intensity"_L1, 42);
+    light.insert("range"_L1, 7);
+    light.insert("innerAngle"_L1, 30);
+    light.insert("outerAngle"_L1, 60);
+    lampParts.insert("light"_L1, light);
+    REQUIRE(world.Edit(lamp, lampParts, "Beam"_L1, error) == true);
+    WorldDocument reopened;
+    REQUIRE(reopened.LoadSchema(schema, error) == true);
+    REQUIRE(reopened.Load(world.Encode(), error) == true);
+    const QString output = temporary.filePath("hall.luplay"_L1);
+    const auto prepare = [&] {
+        return PreparePlayableWorld(temporary.path(),
+                                    "hall.world.json"_L1,
+                                    reopened,
+                                    "raster"_L1,
+                                    output,
+                                    nullptr,
+                                    error,
+                                    nullptr,
+                                    QByteArrayLiteral("behavior package"));
+    };
+    const bool isPrepared = prepare();
+    INFO(error.toStdString());
+    REQUIRE(isPrepared == true);
+    const QByteArray accepted = ReadBytes(output);
+    first_person::PlayableSnapshot snapshot;
+    REQUIRE(Decode(accepted, snapshot) == true);
+    REQUIRE(snapshot.Behaviors.GetSize() == 1);
+    const first_person::PlayerBehaviorBinding& binding = snapshot.Behaviors[0];
+    CHECK(binding.Player == spawn.toStdString());
+    CHECK(binding.Pickup == prop.toStdString());
+    CHECK(binding.OffsetView == foundation::math::Vector3{0.3F, -0.3F, -0.4F});
+    CHECK(binding.Action == "Lantern (L)");
+    CHECK(binding.ShouldStartOn == true);
+    REQUIRE(snapshot.Scene.Lights.GetSize() == 1);
+    CHECK(snapshot.Scene.Lights[0].SourceId == binding.LightSourceId);
+    CHECK(snapshot.Scene.Lights[0].IntensityRgb.X == Catch::Approx(42));
+    CHECK(snapshot.Scene.Lights[0].Range == 7);
+    CHECK(snapshot.Scene.Lights[0].InnerCos == Catch::Approx(0.8660254));
+    CHECK(snapshot.Scene.Lights[0].OuterCos == Catch::Approx(0.5));
+    QByteArray unknownAction = accepted;
+    unknownAction.replace("Lantern (L)", "Unknown (X)");
+    first_person::PlayableSnapshot rejected;
+    CHECK(Decode(unknownAction, rejected) == false);
+    rule.insert("light"_L1, "missing-spot"_L1);
+    parts.insert("flashlight"_L1, rule);
+    REQUIRE(reopened.Edit(spawn, parts, "Explorer"_L1, error) == true);
+    QString field;
+    CHECK(FindFlashlightProblem(reopened, field, error) == spawn);
+    CHECK(field == "light"_L1);
+    CHECK(prepare() == false);
+    CHECK(error.contains("Spot Light"_L1) == true);
+    CHECK(ReadBytes(output) == accepted);
+}
+
 TEST_CASE("Interact Behavior binds an optional Door and explains one that cannot open",
           "[world][playable-world][world-behavior]")
 {

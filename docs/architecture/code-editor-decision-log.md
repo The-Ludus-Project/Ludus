@@ -1805,6 +1805,32 @@ checked line information from batch 11.
 
 Not in this batch: DXIL and GLSL, as in batch 11.
 
+### M7 GLSL ES and DXIL target code (CE14)
+
+[Issue #3040](https://github.com/The-Ludus-Project/Ludus/issues/3040)
+extends the [Target Code window](../development/code-editor.md#target-code)
+with two profiles. The manifest must include the selected profile. Tool
+resolution for that selection is independent of the package’s other profiles.
+
+- **GLSL ES** follows the build through Slang SPIR-V and SPIRV-Cross.
+  A second SPIR-V compile with `-g1` supplies `OpLine`. SPIRV-Cross translates
+  it with `--emit-line-directives`, which names the files. Both translations
+  use the same clip-space, varying and sampler handling. After removing the
+  directives and their extension, the entire second text must match the
+  build’s ES 3.00 artifact. The editor shows that artifact and maps only
+  lines directly marked by the translator.
+- **DXIL** uses Slang’s `dxil-asm` target through the same pinned Windows DXC
+  libraries as the signed `-g0` build. The plain listing must carry the
+  container’s shader hash. A second listing with embedded debug information
+  supplies `!DILocation` records. Function bodies must agree in order, including
+  operands, after removing debug intrinsics, debug attachments and comments.
+  Only then can an instruction’s innermost file and line be transferred to the
+  plain listing. A missing location stays unmapped. A missing hash or changed
+  instruction prevents publication.
+
+Both paths consume the same lowered LUSL module as the build. The ordinary
+stage outputs and cached package contents carry no editor sidecars.
+
 ### M7: the Live Preview timing run (CE15, 2026-12-07)
 
 The M7 gate asks for a recorded run that tweaks a shader with Live Preview.

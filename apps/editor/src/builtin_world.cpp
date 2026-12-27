@@ -671,6 +671,16 @@ bool CreateWorldObject(WorldDocument& inoutWorld,
         outError = QStringLiteral("World object presets require the default World schema.");
         return false;
     }
+    if (preset == QStringLiteral("Hinge") && inoutWorld.HasBuiltInSchema() == true)
+    {
+        const QString transform = QStringLiteral("transform");
+        return inoutWorld.CreateEntity(entropy,
+                                       outError,
+                                       preset,
+                                       outId,
+                                       {{transform, MakeDefaultValues(inoutWorld, transform)}},
+                                       "Add Hinge");
+    }
     if (preset == QStringLiteral("Absorbing Medium"))
     {
         // A 1 m box at the origin with the schema's default absorption; Validate refuses a second medium.

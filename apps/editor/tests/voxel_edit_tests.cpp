@@ -5,6 +5,7 @@
 #include "internal/render_graph_defaults.h"
 #include "internal/render_graph_extraction.h"
 #include "internal/render_graph_preview.h"
+#include "internal/render_panel.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/renderer_workspace.h"
@@ -24,16 +25,24 @@
 #include <ludus/foundation/containers/sort.hpp>
 #include <ludus/graphics/rhi/device.h>
 
+#include <QApplication>
 #include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
+#include <QMessageBox>
 #include <QProcess>
+#include <QPushButton>
+#include <QScopeGuard>
+#include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -91,14 +100,18 @@ void WriteSeamLuvox(const QString& path)
                QByteArray(reinterpret_cast<const char*>(cooked.GetData()), static_cast<qsizetype>(cooked.GetSize())));
 }
 
-QString WriteVoxelWorld(const QDir& project, const QString& assetRelativePath, QString& outVoxelEntityKey)
+QString WriteVoxelWorld(const QDir& project,
+                        const QString& assetRelativePath,
+                        QString& outVoxelEntityKey,
+                        QString* outOtherKeyOrNull = nullptr,
+                        uint8 firstByte = 1)
 {
     QString error;
     WorldDocument world;
     REQUIRE(world.LoadSchema(ReadSchema(), error) == true);
     REQUIRE(world.New(error) == true);
     SequentialEntropy entropy;
-    entropy.NextByte = 1;
+    entropy.NextByte = firstByte;
     const identity::EntropySource source = MakeSequentialEntropySource(entropy);
     REQUIRE(CreateWorldObject(world, source, QStringLiteral("Voxel Grid"), outVoxelEntityKey, error) == true);
     const QJsonObject entity = world.Entity(outVoxelEntityKey);
@@ -107,11 +120,78 @@ QString WriteVoxelWorld(const QDir& project, const QString& assetRelativePath, Q
     voxelValues.insert(QStringLiteral("asset"), assetRelativePath);
     components.insert(GetVoxelComponentId(), voxelValues);
     REQUIRE(world.Edit(outVoxelEntityKey, components, entity.value(QStringLiteral("name")).toString(), error) == true);
+    if (outOtherKeyOrNull != nullptr)
+    {
+        REQUIRE(CreateWorldObject(world, source, QStringLiteral("Voxel Grid"), *outOtherKeyOrNull, error) == true);
+        voxelValues.insert(QStringLiteral("asset"), QStringLiteral("other.luvox"));
+        components.insert(GetVoxelComponentId(), voxelValues);
+        REQUIRE(world.Edit(*outOtherKeyOrNull, components, QStringLiteral("Other grid"), error) == true);
+    }
     QString sunKey;
     REQUIRE(CreateWorldObject(world, source, QStringLiteral("Directional Light"), sunKey, error) == true);
     const QString worldPath = project.filePath(QStringLiteral("voxel-edit.world.json"));
     WriteBytes(worldPath, world.Encode());
     return worldPath;
+}
+
+QByteArray ReadAsset(const QString& path)
+{
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::ReadOnly) == true);
+    return file.readAll();
+}
+
+void ClickButton(QWidget& inoutParent, const QString& name)
+{
+    QPushButton* buttonOrNull = inoutParent.findChild<QPushButton*>(name);
+    REQUIRE(buttonOrNull != nullptr);
+    REQUIRE(buttonOrNull->isEnabled() == true);
+    buttonOrNull->click();
+}
+
+void EditSeam(WorldVoxelPanel& inoutPanel)
+{
+    inoutPanel.InspectPickedCell({ .X = 15, .Y = 2, .Z = 5 });
+    ClickButton(inoutPanel, QStringLiteral("worldVoxelApply"));
+    REQUIRE(voxel::GetVoxelCell(inoutPanel.GetSession().GetPublishedGrid(), 15, 2, 5) == 1);
+    REQUIRE(inoutPanel.GetSession().GetLastReport().RebuiltChunkCount == 2);
+}
+
+void ChooseDecision(WorldVoxelPanel& inoutPanel, QMessageBox::StandardButton choice, const QString& corruptPath = {})
+{
+    const QString asset = inoutPanel.GetSession().GetProjectRelativePath();
+    REQUIRE(asset.isEmpty() == false);
+    QTimer::singleShot(0, &inoutPanel, [choice, corruptPath, asset]() {
+        QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        REQUIRE(boxOrNull != nullptr);
+        CHECK(boxOrNull->defaultButton() == boxOrNull->button(QMessageBox::Cancel));
+        CHECK(boxOrNull->text().contains(asset) == true);
+        REQUIRE(boxOrNull->button(choice) != nullptr);
+        if (corruptPath.isEmpty() == false)
+        {
+            WriteBytes(corruptPath, QByteArrayLiteral("{damaged"));
+        }
+        boxOrNull->button(choice)->click();
+    });
+}
+
+void ImportThroughPanel(WorldVoxelPanel& inoutPanel, const QString& path, QMessageBox::StandardButton choice)
+{
+    const bool hasNonNativeDialogs = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
+    const QScopeGuard restoreDialogs(
+        [hasNonNativeDialogs]() { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, hasNonNativeDialogs); });
+    QTimer::singleShot(0, &inoutPanel, [&inoutPanel, path, choice]() {
+        QFileDialog* pickerOrNull = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        REQUIRE(pickerOrNull != nullptr);
+        pickerOrNull->selectFile(path);
+        REQUIRE(QMetaObject::invokeMethod(pickerOrNull, "accept") == true);
+        if (choice != QMessageBox::NoButton)
+        {
+            ChooseDecision(inoutPanel, choice);
+        }
+    });
+    ClickButton(inoutPanel, QStringLiteral("worldVoxelImport"));
 }
 
 bool HasRasterAdapter()
@@ -143,7 +223,8 @@ float64 ComputePercentile95(Array<float64>& inoutValues)
 }
 } // namespace
 
-TEST_CASE("Editor edits voxel cells across chunk seams with undo, redo, save and reopen", "[editor][voxel][edit]")
+TEST_CASE("Editor edits voxel cells across chunk seams with undo, redo, save and reopen",
+          "[editor][voxel][edit][voxel-edit]")
 {
     QTemporaryDir temporary;
     REQUIRE(temporary.isValid() == true);
@@ -266,7 +347,7 @@ TEST_CASE("Editor edits voxel cells across chunk seams with undo, redo, save and
 }
 
 TEST_CASE("Pending, failed and stale voxel rebuilds keep the previous revision and report rejected edits",
-          "[editor][voxel][edit]")
+          "[editor][voxel][edit][voxel-edit]")
 {
     QTemporaryDir temporary;
     REQUIRE(temporary.isValid() == true);
@@ -343,6 +424,297 @@ TEST_CASE("Pending, failed and stale voxel rebuilds keep the previous revision a
     CHECK(panelOrNull->GetStatusText().contains(QStringLiteral("already filled")) == true);
     CHECK(panelOrNull->GetStatusText().contains(QStringLiteral("Remove cells first")) == true);
     CHECK(panelOrNull->GetSession().GetPublishedRevision() == 3);
+}
+
+TEST_CASE("Voxel Close and entity replacement preserve the seam until the decision commits",
+          "[editor][voxel][edit][voxel-edit]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir project(QFileInfo(temporary.path()).canonicalFilePath());
+    const QString asset = project.filePath(QStringLiteral("grid.luvox"));
+    const QString other = project.filePath(QStringLiteral("other.luvox"));
+    WriteSeamLuvox(asset);
+    WriteSeamLuvox(other);
+    const QByteArray baseline = ReadAsset(asset);
+    QString key;
+    QString otherKey;
+    const QString worldPath = WriteVoxelWorld(project, QStringLiteral("grid.luvox"), key, &otherKey);
+    WorldWorkspace workspace;
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.Open(worldPath) == true);
+    REQUIRE(workspace.SelectEntity(key) == true);
+    ClickButton(workspace, QStringLiteral("worldEditVoxels"));
+    WorldVoxelPanel& panel = *workspace.GetVoxelPanelOrNull();
+    REQUIRE(panel.IsOpen() == true);
+    EditSeam(panel);
+    QSpinBox* cellOrNull = panel.findChild<QSpinBox*>(QStringLiteral("worldVoxelMinX"));
+    REQUIRE(cellOrNull != nullptr);
+    cellOrNull->setFocus();
+    const QString inspection = panel.GetInspectionText();
+    const auto checkRetained = [&]() {
+        CHECK(panel.GetSession().GetEntityKey() == key);
+        CHECK(panel.GetInspectionText() == inspection);
+        CHECK(voxel::GetVoxelCell(panel.GetSession().GetWorkingGrid(), 15, 2, 5) == 1);
+        CHECK(panel.IsDirty() == true);
+        CHECK(workspace.CanUndo() == true);
+        CHECK(workspace.Document().GetHistory().GetCursor() == 1);
+        CHECK(ReadAsset(asset) == baseline);
+    };
+
+    ChooseDecision(panel, QMessageBox::Cancel);
+    ClickButton(panel, QStringLiteral("worldVoxelClose"));
+    checkRetained();
+    CHECK(workspace.focusWidget() == cellOrNull);
+    REQUIRE(workspace.SelectEntity(otherKey) == true);
+    ChooseDecision(panel, QMessageBox::Cancel);
+    ClickButton(workspace, QStringLiteral("worldEditVoxels"));
+    checkRetained();
+    WriteBytes(other, QByteArrayLiteral("damaged"));
+    ChooseDecision(panel, QMessageBox::Discard);
+    ClickButton(workspace, QStringLiteral("worldEditVoxels"));
+    checkRetained();
+    CHECK(panel.GetStatusText().contains(QStringLiteral("Cannot decode")) == true);
+    WriteBytes(other, baseline);
+
+    SECTION("Discard opens the other grid without inheriting undo")
+    {
+        ChooseDecision(panel, QMessageBox::Discard);
+        ClickButton(workspace, QStringLiteral("worldEditVoxels"));
+        CHECK(panel.GetSession().GetEntityKey() == otherKey);
+        CHECK(workspace.CanUndo() == false);
+        CHECK(ReadAsset(asset) == baseline);
+        EditSeam(panel);
+        ChooseDecision(panel, QMessageBox::Discard);
+        ClickButton(panel, QStringLiteral("worldVoxelClose"));
+        CHECK(ReadAsset(other) == baseline);
+    }
+    SECTION("Save on Close persists the cells")
+    {
+        ChooseDecision(panel, QMessageBox::Save);
+        ClickButton(panel, QStringLiteral("worldVoxelClose"));
+        REQUIRE(panel.IsOpen() == false);
+        CHECK(ReadAsset(asset) != baseline);
+        QString error;
+        REQUIRE(workspace.OpenVoxelEditor(key, error) == true);
+        CHECK(voxel::GetVoxelCell(panel.GetSession().GetPublishedGrid(), 15, 2, 5) == 1);
+        ClickButton(panel, QStringLiteral("worldVoxelClose"));
+    }
+    SECTION("Save before switching grids persists only the original grid")
+    {
+        ChooseDecision(panel, QMessageBox::Save);
+        ClickButton(workspace, QStringLiteral("worldEditVoxels"));
+        REQUIRE(panel.GetSession().GetEntityKey() == otherKey);
+        CHECK(ReadAsset(asset) != baseline);
+        CHECK(ReadAsset(other) == baseline);
+        ClickButton(panel, QStringLiteral("worldVoxelClose"));
+    }
+    CHECK(panel.IsOpen() == false);
+    CHECK(workspace.Dirty() == false);
+    CHECK(workspace.CanUndo() == false);
+}
+
+TEST_CASE("Import over an edited voxel asset requires an explicit replacement", "[editor][voxel][edit][voxel-edit]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir project(QFileInfo(temporary.path()).canonicalFilePath());
+    const QString asset = project.filePath(QStringLiteral("grid.luvox"));
+    WriteSeamLuvox(asset);
+    const QByteArray original = ReadAsset(asset);
+    QString key;
+    const QString worldPath = WriteVoxelWorld(project, QStringLiteral("grid.luvox"), key);
+    WorldWorkspace workspace;
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.Open(worldPath) == true);
+    QString error;
+    REQUIRE(workspace.OpenVoxelEditor(key, error) == true);
+    WorldVoxelPanel& panel = *workspace.GetVoxelPanelOrNull();
+    EditSeam(panel);
+    const QString source = project.filePath(QStringLiteral("replacement.luvox.json"));
+    WriteBytes(source, QByteArrayLiteral("{bad"));
+    ImportThroughPanel(panel, source, QMessageBox::NoButton);
+    CHECK(panel.GetStatusText().contains(QStringLiteral("Cannot import")) == true);
+    WriteBytes(source, QByteArrayLiteral(R"({
+        "format":"ludus.voxel-source", "version":1, "cellSizeMetres":0.25, "size":[16,16,16],
+        "palette":[{"baseColor":[180,170,160]}],
+        "boxes":[{"minimum":[1,1,1],"maximum":[2,2,2],"material":1}]
+    })"));
+    ImportThroughPanel(panel, source, QMessageBox::Cancel);
+    CHECK(panel.IsDirty() == true);
+    CHECK(ReadAsset(asset) == original);
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetWorkingGrid(), 15, 2, 5) == 1);
+    REQUIRE(workspace.CanUndo() == true);
+    ImportThroughPanel(panel, source, QMessageBox::Save);
+    CHECK(panel.IsDirty() == false);
+    CHECK(ReadAsset(asset) != original);
+    CHECK(panel.GetSession().GetWorkingGrid().SizeX == 32);
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetWorkingGrid(), 15, 2, 5) == 1);
+    workspace.Undo();
+    REQUIRE(panel.IsDirty() == true);
+    ImportThroughPanel(panel, source, QMessageBox::Discard);
+    CHECK(panel.GetSession().GetPublishedGrid().SizeX == 16);
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetPublishedGrid(), 1, 1, 1) == 1);
+    CHECK(workspace.CanUndo() == false);
+    CHECK(workspace.CanRedo() == false);
+    CHECK(workspace.Dirty() == false);
+    ClickButton(panel, QStringLiteral("worldVoxelClose"));
+    REQUIRE(workspace.OpenVoxelEditor(key, error) == true);
+    CHECK(panel.GetSession().GetWorkingGrid().SizeX == 16);
+}
+
+TEST_CASE("An accepted World retires the old grid even with identical entity keys", "[editor][voxel][edit][voxel-edit]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir project(QFileInfo(temporary.path()).canonicalFilePath());
+    const QString asset = project.filePath(QStringLiteral("grid.luvox"));
+    const QString other = project.filePath(QStringLiteral("other.luvox"));
+    WriteSeamLuvox(asset);
+    WriteSeamLuvox(other);
+    const QByteArray baseline = ReadAsset(asset);
+    QString key;
+    QString otherKey;
+    const QString second = project.filePath(QStringLiteral("second.world.json"));
+    uint8 firstByte = 1;
+    SECTION("Different entity keys")
+    {
+        firstByte = 2;
+    }
+    SECTION("Identical entity keys")
+    {
+        firstByte = 1;
+    }
+    REQUIRE(QFile::rename(WriteVoxelWorld(project, QStringLiteral("other.luvox"), otherKey, nullptr, firstByte),
+                          second) == true);
+    const QString first = WriteVoxelWorld(project, QStringLiteral("grid.luvox"), key);
+    REQUIRE((key == otherKey) == (firstByte == 1));
+    const QByteArray originalWorld = ReadAsset(first);
+    const QByteArray replacement = ReadAsset(second);
+    WorldWorkspace workspace;
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.Open(first) == true);
+    QString error;
+    REQUIRE(workspace.OpenVoxelEditor(key, error) == true);
+    WorldVoxelPanel& panel = *workspace.GetVoxelPanelOrNull();
+    EditSeam(panel);
+    const voxel::VoxelEditRequest add
+    {
+        .Operation = voxel::VoxelEditOperation::Add,
+        .Box = voxel::VoxelCellBox::Single(16, 2, 5),
+        .Material = 2,
+    };
+    uint64 lateRevision = 0;
+    REQUIRE(panel.ApplyEdit(add, error, false, &lateRevision) == true);
+    ChooseDecision(panel, QMessageBox::Cancel);
+    CHECK(workspace.Open(second) == false);
+    ChooseDecision(panel, QMessageBox::Discard, second);
+    CHECK(workspace.Open(second) == false);
+    CHECK(workspace.Open(second) == false);
+    REQUIRE(workspace.Path() == first);
+    CHECK(panel.IsDirty() == true);
+    CHECK(panel.GetSession().GetRequestedRevision() == lateRevision);
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetWorkingGrid(), 16, 2, 5) == 2);
+    CHECK(workspace.Document().GetHistory().GetCursor() == 2);
+    WriteBytes(second, replacement);
+    ChooseDecision(panel, QMessageBox::Discard);
+    REQUIRE(workspace.Open(second) == true);
+    CHECK(panel.IsOpen() == false);
+    CHECK(workspace.CanUndo() == false);
+    CHECK(workspace.CanRedo() == false);
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(workspace.OpenVoxelEditor(otherKey, error) == true);
+    // Both Worlds now request their second edit. A per-load revision starting at one would collide.
+    panel.InspectPickedCell({ .X = 17, .Y = 2, .Z = 5 });
+    ClickButton(panel, QStringLiteral("worldVoxelApply"));
+    uint64 currentRevision = 0;
+    REQUIRE(panel.ApplyEdit(add, error, false, &currentRevision) == true);
+    const QString pendingStatus = panel.GetStatusText();
+    const uint64 publishedBefore = panel.GetSession().GetPublishedRevision();
+    CHECK(panel.TryPublishRebuild(lateRevision, error) == false);
+    CHECK(panel.GetStatusText() == pendingStatus);
+    CHECK(panel.GetSession().GetPublishedRevision() == publishedBefore);
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetPublishedGrid(), 15, 2, 5) == 0);
+    CHECK(panel.GetSession().HasPendingRebuild() == true);
+    REQUIRE(panel.TryPublishRebuild(currentRevision, error) == true);
+    REQUIRE(workspace.Save() == true);
+    workspace.Undo();
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetWorkingGrid(), 17, 2, 5) == 1);
+    workspace.Undo();
+    CHECK(workspace.CanUndo() == false);
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetWorkingGrid(), 15, 2, 5) == 0);
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetWorkingGrid(), 16, 2, 5) == 0);
+    CHECK(ReadAsset(first) == originalWorld);
+    CHECK(ReadAsset(asset) == baseline);
+    CHECK(ReadAsset(other) != baseline);
+}
+
+TEST_CASE("World and grid edits share one history and restore the published preview",
+          "[editor][voxel][edit][voxel-edit]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir project(QFileInfo(temporary.path()).canonicalFilePath());
+    WriteSeamLuvox(project.filePath(QStringLiteral("grid.luvox")));
+    QString key;
+    const QString path = WriteVoxelWorld(project, QStringLiteral("grid.luvox"), key);
+    WorldWorkspace workspace;
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.Open(path) == true);
+    REQUIRE(workspace.SelectEntity(key) == true);
+    ClickButton(workspace, QStringLiteral("worldEditVoxels"));
+    WorldVoxelPanel& panel = *workspace.GetVoxelPanelOrNull();
+    EditSeam(panel);
+    QLineEdit* nameOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldEntityName"));
+    REQUIRE(nameOrNull != nullptr);
+    const QString original = nameOrNull->text();
+    nameOrNull->selectAll();
+    QTest::keyClicks(nameOrNull, QStringLiteral("Renamed"));
+    ClickButton(workspace, QStringLiteral("worldApply"));
+    const auto getName = [&]() { return workspace.Document().Entity(key).value(QStringLiteral("name")).toString(); };
+    REQUIRE(getName() == QStringLiteral("Renamed"));
+    panel.InspectPickedCell({ .X = 16, .Y = 2, .Z = 5 });
+    ClickButton(panel, QStringLiteral("worldVoxelApply"));
+    REQUIRE(workspace.Document().GetHistory().GetCursor() == 3);
+    ClickButton(panel, QStringLiteral("worldVoxelUndo"));
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetWorkingGrid(), 16, 2, 5) == 0);
+    CHECK(getName() == QStringLiteral("Renamed"));
+    ClickButton(panel, QStringLiteral("worldVoxelUndo"));
+    CHECK(getName() == original);
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetWorkingGrid(), 15, 2, 5) == 1);
+    RenderPanel* renderOrNull = workspace.findChild<RenderPanel*>();
+    REQUIRE(renderOrNull != nullptr);
+    REQUIRE(QTest::qWaitFor([&]() { return renderOrNull->IsPresentingWorld(); }) == true);
+    const auto checkPreview = [&]() {
+        const RenderScene& scene = workspace.GetRenderPreview().Scene();
+        REQUIRE(scene.Voxels.size() == 1);
+        CHECK(scene.Voxels.first().Id == key);
+        CHECK(scene.Voxels.first().Asset.Get() == panel.GetSession().GetPublishedAsset().Get());
+        CHECK(scene.Voxels.first().Revision == panel.GetSession().GetPublishedRevision());
+    };
+    checkPreview();
+    workspace.Undo();
+    CHECK(workspace.Dirty() == false);
+    CHECK(workspace.CanUndo() == false);
+    checkPreview();
+    ClickButton(panel, QStringLiteral("worldVoxelRedo"));
+    CHECK(getName() == original);
+    workspace.Redo();
+    CHECK(getName() == QStringLiteral("Renamed"));
+    workspace.Redo();
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetWorkingGrid(), 16, 2, 5) == 1);
+    REQUIRE(workspace.JumpToHistory(0) == true);
+    CHECK(workspace.Dirty() == false);
+    REQUIRE(workspace.JumpToHistory(3) == true);
+    checkPreview();
+    workspace.Undo();
+    ChooseDecision(panel, QMessageBox::Discard);
+    ClickButton(panel, QStringLiteral("worldVoxelClose"));
+    REQUIRE(workspace.CanUndo() == true);
+    CHECK(workspace.CanRedo() == false);
+    workspace.Undo();
+    CHECK(getName() == original);
+    CHECK(workspace.CanUndo() == false);
 }
 
 TEST_CASE("Measure edit-to-visible p95 on Voxel Courtyard", "[.voxel-edit-trial]")

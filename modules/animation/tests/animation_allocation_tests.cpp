@@ -13,6 +13,7 @@
 #include <ludus/animation/compressed_clip.hpp>
 #include <ludus/animation/inspection.hpp>
 #include <ludus/animation/pose.hpp>
+#include <ludus/animation/pose_plan.hpp>
 #include <ludus/animation/skeleton.hpp>
 #include <ludus/animation/skin_binding.hpp>
 
@@ -122,7 +123,7 @@ namespace foundation = ludus::foundation;
 namespace
 {
 /// Upper bound on allocations attempted by any one preparation; the loops stop at success.
-constexpr ludus::foundation::int64 MAX_INJECTED_FAILURES = 16;
+constexpr ludus::foundation::int64 MAX_INJECTED_FAILURES = 32;
 
 template <typename Prepare, typename RequirePreserved>
 void RequireEveryAllocationFailureIsRecoverable(const Prepare& prepare, const RequirePreserved& requirePreserved)
@@ -371,4 +372,56 @@ TEST_CASE("Compressed seeks, sequential decode and single-track decode never all
     });
     REQUIRE(allocations == 0);
     REQUIRE(failures == 0);
+}
+
+TEST_CASE("Pose plan recooks are transactional and shared-player transitions allocate nothing",
+          "[animation][alloc][plan]")
+{
+    const Skeleton skeleton = PrepareSkeleton(MakeChainJoints(), CHAIN_AUTHORING_ID);
+    const ClipSource source = MakeClipSource();
+    const Clip clip = PrepareClip(MakeClipPackage(source, ClipWrapMode::Loop), skeleton);
+    const PosePlayer player{ .Id = 7 };
+    const PoseLayer base{ .Id = 1, .PlayerId = 7 };
+    const PoseLayer additive{ .Id = 2, .PlayerId = 7, .Operation = PoseOperation::AddLocal, .ReferencePlayerId = 7 };
+    const foundation::StaticArray<PoseState, 2> states{{
+        { .Id = 1, .Layers = {&base, 1} },
+        { .Id = 2, .Layers = {&additive, 1} },
+    }};
+    const foundation::StaticArray<PoseTransition, 2> edges{{
+        { .Id = 1, .FromId = 1, .ToId = 2, .DurationSeconds = 1 },
+        { .Id = 2, .FromId = 2, .ToId = 1, .DurationSeconds = 1 },
+    }};
+    const PoseProgram program
+    {
+        .Players = {&player, 1},
+        .States = states,
+        .Transitions = edges,
+        .InitialId = 1,
+        .InputCount = 1,
+    };
+    PosePlan plan;
+    PoseDiagnostic diagnostic;
+    const bool isRequested = true;
+    REQUIRE(plan.TryCompile(skeleton, {&clip, 1}, program, diagnostic) == AnimationStatus::Success);
+    REQUIRE(plan.TryStage({&clip, 1}, {&isRequested, 1}, 0.25) == AnimationStatus::Success);
+    REQUIRE(plan.Commit() == true);
+    RequireEveryAllocationFailureIsRecoverable(
+        [&]() { return plan.TryCompile(skeleton, {&clip, 1}, program, diagnostic); },
+        [&]() {
+            REQUIRE(plan.GetTrace().Players[0].GetTimeSeconds() == 0.25);
+            REQUIRE(plan.GetTrace().Events[0].EventId == EVENT_QUARTER);
+        });
+    usize failures = 0;
+    const int64 allocations = CountAllocations([&]() {
+        for (usize tick = 0; tick < 128; ++tick)
+        {
+            const uint64 revision = plan.GetPoseOrNull()->GetRevision();
+            failures += plan.TryStage({&clip, 1}, {&isRequested, 1}, 0.25) == AnimationStatus::Success ? 0 : 1;
+            failures += plan.Commit() == true ? 0 : 1;
+            failures += plan.GetPoseOrNull()->GetRevision() > revision ? 0 : 1;
+        }
+    });
+    REQUIRE(allocations == 0);
+    REQUIRE(failures == 0);
+    REQUIRE(plan.GetTrace().Players[0].GetCycle() == 32);
 }

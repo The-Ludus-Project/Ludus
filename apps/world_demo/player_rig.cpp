@@ -56,7 +56,15 @@ AnimationStatus PlayerRig::Prepare(PlayerPose& outPose) noexcept
     status = animation::TryPrepareClip(package, mSkeleton, {}, mClip);
     if (status == AnimationStatus::Success)
     {
-        status = animation::TryPrepareLocalPose(mSkeleton, mLocal);
+        const animation::PosePlayer player{ .Id = HAND_ID };
+        const animation::PoseLayer layer{ .Id = HAND_ID, .PlayerId = player.Id };
+        const animation::PoseState state{ .Id = HAND_ID, .Layers = {&layer, 1} };
+        animation::PoseDiagnostic diagnostic;
+        status = mPlan.TryCompile(
+            mSkeleton,
+            {&mClip, 1},
+            { .Players = {&player, 1}, .States = {&state, 1}, .InitialId = state.Id, .EventCapacity = 0 },
+            diagnostic);
     }
     if (status == AnimationStatus::Success)
     {
@@ -67,25 +75,29 @@ AnimationStatus PlayerRig::Prepare(PlayerPose& outPose) noexcept
         return status;
     }
     outPose = {};
-    return animation::TryActivateClipPlayer(mClip, { .InstanceId = 1, .ActivationId = 1 }, outPose.Playback);
+    outPose.Playback = mPlan.GetTrace().Players[0];
+    return AnimationStatus::Success;
 }
 
 AnimationStatus PlayerRig::Advance(foundation::float64 seconds, PlayerPose& inoutCandidate) noexcept
 {
-    animation::ClipAdvanceResult advance;
-    AnimationStatus status = animation::TryAdvanceClipPlayer(mClip, seconds, {}, inoutCandidate.Playback, advance);
+    AnimationStatus status = mPlan.TryStage({&mClip, 1}, {}, seconds);
     if (status == AnimationStatus::Success)
     {
-        status = animation::TrySampleClip(mClip, inoutCandidate.Playback.GetTimeSeconds(), mLocal);
-    }
-    if (status == AnimationStatus::Success)
-    {
-        status = animation::TryEvaluateComponentPose(mSkeleton, mLocal, mComponent);
+        status = animation::TryEvaluateComponentPose(mSkeleton, *mPlan.GetCandidateOrNull(), mComponent);
     }
     if (status == AnimationStatus::Success)
     {
         inoutCandidate.TipComponent = mComponent.GetJoints()[TIP_INDEX].Translation;
     }
     return status;
+}
+
+void PlayerRig::Publish(PlayerPose& inoutPose) noexcept
+{
+    if (mPlan.Commit() == true)
+    {
+        inoutPose.Playback = mPlan.GetTrace().Players[0];
+    }
 }
 } // namespace ludus::world_demo

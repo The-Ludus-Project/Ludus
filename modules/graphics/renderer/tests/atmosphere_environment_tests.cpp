@@ -613,6 +613,16 @@ TEST_CASE("Cloud layer packing admits the Atmosphere's Moon as a second light on
     constexpr float32 TWILIGHT_SINE = -0.01F;
     atmosphere.DirectionToSunWorld = {std::sqrt(1 - TWILIGHT_SINE * TWILIGHT_SINE), TWILIGHT_SINE, 0};
     CHECK(pack().MoonWorld == moonRow);
+
+    // Clear air uses the same gate. At altitude the geometric horizon is below the horizontal plane.
+    atmosphere.Clouds.IsEnabled = false;
+    const renderer::internal::CloudLayerUniform clear = pack();
+    CHECK(clear.AxisXWorld.W == 0);
+    CHECK(clear.MoonWorld == moonRow);
+    CHECK(clear.LunarIlluminance == lunarRow);
+    constexpr float32 HIGH_EYE_METRES = 2000;
+    camera.CameraPosition.Y = HIGH_EYE_METRES;
+    CHECK(pack().MoonWorld == math::Vector4{});
 }
 
 TEST_CASE("Cloud layer weather packs its coverage threshold and reduces the wind displacement in binary64",

@@ -437,6 +437,29 @@ class Results(unittest.TestCase):
                              [("Vulkan", "inline-ray-queries", "gap", "physical", "device-lane", NEWEST)])
             self.assertIn("Intel(R) UHD Graphics 620 (WHL GT2) (8086:3ea0)", rows[0].device)
 
+    def test_device_lane_rejects_conflicting_or_retried_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            records = Path(directory)
+            self.write_records(records, [self.results["ludus_sdk_masked_prepass"]])
+            log = records / "ctest-sdk-consumer.log"
+            arguments = SimpleNamespace(output=directory, stage=["sdk-consumer"], run_url="https://example.invalid/run")
+            passed = "1/1 Test #1: ludus_rhi_ray_queries ...   Passed  0.01 sec\n"
+            for prefix, status in (("Vulkan adapter: Intel(R) UHD Graphics 620 (WHL GT2)\n", "passed"),
+                                   ("Vulkan adapter: llvmpipe\n", "inconsistent"),
+                                   (passed.replace("Passed", "***Failed"), "failed")):
+                with self.subTest(status=status), unittest.mock.patch("gpu_device_lane.write_github"), \
+                        unittest.mock.patch("sys.stdout", new=io.StringIO()):
+                    log.write_text(prefix + passed, encoding="utf-8")
+                    self.assertEqual(gpu_device_lane.command_report(arguments), 0 if status == "passed" else 1)
+                    result = json.loads((records / "report.json").read_text(encoding="utf-8"))
+                    self.assertEqual(result["passed"], status == "passed")
+                    self.assertEqual(result["ledger_rows"][0]["status"], status)
+                    self.assertIn(f"| {status.capitalize()} |", (records / "ledger.md").read_text(encoding="utf-8"))
+
+    def test_virtual_device_type_cannot_prove_physical_coverage(self):
+        record = {"device": {"device_type": "PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU"}}
+        self.assertEqual(gpu_device_lane.ledger_identity(record, "2026-12-06")["adapter"], "paravirtual")
+
     def test_report_fails_on_a_failure_a_missing_stage_or_another_adapter(self):
         with tempfile.TemporaryDirectory() as directory:
             records = Path(directory)

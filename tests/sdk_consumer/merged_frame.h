@@ -15,7 +15,8 @@ inline rhi::RasterStatus BuildMergedFrame(rhi::DeviceHandle device,
                                           uint32 layers = 16,
                                           bool shouldDiscardFinalDepth = false,
                                           rhi::GraphCompileOptions options = {},
-                                          BorrowedView<rhi::RasterDraw> overlays = {}) noexcept
+                                          BorrowedView<rhi::RasterDraw> overlays = {},
+                                          bool shouldPresent = true) noexcept
 {
     constexpr uint32 MAX_LAYERS = 31;
     if (layers == 0 || layers > MAX_LAYERS || overlays.IsValid() == false)
@@ -119,6 +120,13 @@ inline rhi::RasterStatus BuildMergedFrame(rhi::DeviceHandle device,
         }
         versions[9] = output;
     }
+    options.MergeRasterPasses = merge;
+    if (shouldPresent == false)
+    {
+        // Keep the painter output live without acquiring or writing a swapchain image.
+        status = rhi::AddGraphRoot(device, graph, versions[9], rhi::GraphRoot::Readback);
+        return status == rhi::RasterStatus::Ready ? rhi::CompileOrderedGraph(device, graph, report, options) : status;
+    }
     const rhi::GraphUse compositeUses[]{{versions[7], rhi::GraphAccessMode::Vertex, 0, 80},
                                         {versions[3], rhi::GraphAccessMode::Vertex, 0, 8},
                                         {versions[4], rhi::GraphAccessMode::Index, 0, indexBytes},
@@ -138,7 +146,6 @@ inline rhi::RasterStatus BuildMergedFrame(rhi::DeviceHandle device,
     {
         return status;
     }
-    options.MergeRasterPasses = merge;
     return rhi::CompileOrderedGraph(device, graph, report, options);
 }
 } // namespace ludus::qa

@@ -109,6 +109,23 @@ WorldAmbienceDialog::WorldAmbienceDialog(const QJsonObject& binding, const QStri
     mFadeOrNull->setSuffix(QStringLiteral(" ms"));
     layout->addRow(QStringLiteral("Fade in"), mFadeOrNull);
 
+    mScopeOrNull = new QComboBox(this);
+    mScopeOrNull->setObjectName(QStringLiteral("worldAmbienceScope"));
+    mScopeOrNull->setAccessibleName(QStringLiteral("Playback scope"));
+    mScopeOrNull->addItem(QStringLiteral("This World"));
+    mScopeOrNull->addItem(QStringLiteral("Play session"),
+                          QString::fromLatin1(content::scene_format::PLAYABLE_AMBIENCE_SESSION));
+    mScopeOrNull->setCurrentIndex(binding.value(QStringLiteral("scope")).toString() ==
+                                          QLatin1StringView(content::scene_format::PLAYABLE_AMBIENCE_SESSION)
+                                      ? 1
+                                      : 0);
+    layout->addRow(QStringLiteral("Playback scope"), mScopeOrNull);
+    QLabel* scopeHelp = new QLabel(QStringLiteral("A Play session loop continues across Worlds and takes the place of "
+                                                  "their loops until Stop. Ambience zones still follow each World."),
+                                   this);
+    scopeHelp->setWordWrap(true);
+    layout->addRow(scopeHelp);
+
     mProblemOrNull = new QLabel(this);
     mProblemOrNull->setObjectName(QStringLiteral("worldAmbienceProblem"));
     mProblemOrNull->setWordWrap(true);
@@ -169,13 +186,16 @@ QJsonObject WorldAmbienceDialog::ApplyTo(const QJsonObject& original) const
         candidate.remove(QStringLiteral("ambience"));
         return candidate;
     }
-    candidate.insert(
-        QStringLiteral("ambience"),
-        QJsonObject{{QStringLiteral("cue"), id},
-                    {QStringLiteral("gain"),
-                     mGainOrNull->value() == mInitialGain ? mBinding.value(QStringLiteral("gain")).toDouble(1)
-                                                          : mGainOrNull->value()},
-                    {QStringLiteral("fadeMilliseconds"), mFadeOrNull->value()}});
+    QJsonObject binding{{QStringLiteral("cue"), id},
+                        {QStringLiteral("gain"),
+                         mGainOrNull->value() == mInitialGain ? mBinding.value(QStringLiteral("gain")).toDouble(1)
+                                                              : mGainOrNull->value()},
+                        {QStringLiteral("fadeMilliseconds"), mFadeOrNull->value()}};
+    if (mScopeOrNull->currentData().isValid() == true)
+    {
+        binding.insert(QStringLiteral("scope"), mScopeOrNull->currentData().toString());
+    }
+    candidate.insert(QStringLiteral("ambience"), binding);
     return candidate;
 }
 

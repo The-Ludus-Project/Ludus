@@ -570,11 +570,10 @@ skipped frames, failed stop and output preservation. The small
 `ludus_renderdoc_capture_tests` target uses the real Vulkan backend and the existing
 clustered-deferred packages. Without a capture destination it verifies Default /
 ZPrepass opaque and masked image parity, known depth winners, and preservation of the
-accepted drawable scene after a rejected material update, using both LUSL and retained Slang recipes. To retain these captures, use a headless Linux
-build. RenderDoc 1.36 and 1.47 reject the Wayland instance extensions enabled by a
-normal Wayland build, before any device can register the adapter. This is not a
-qualified Wayland capture route. The existing build option below selects headless
-Platform support; ordinary Wayland builds keep their defaults.
+accepted drawable scene after a rejected material update, using both LUSL and retained Slang recipes. The headless G3 recipe below uses the official Linux
+capture layer. The tested official 1.36 and 1.47 binaries reject the Wayland
+surface extension at instance creation. For G0 with Wayland enabled, use the
+[separate capture build and replay procedure](#wayland-vulkan-annotation-capture).
 
 To retain both opaque and cutout-containing matched pairs:
 
@@ -714,11 +713,118 @@ A temporary control build omitted the `VK_EXT_debug_utils` request and
 rejected instance creation if any extension was enabled or debug labels
 were active. All eight final images and cooked packages matched the named
 run byte for byte. The original build also passed without RenderDoc attached.
-[Wayland capture](https://github.com/The-Ludus-Project/Ludus/issues/3100)
-remains open. Windows PIX inspection is pending in
+The [Wayland annotation fixture](#wayland-vulkan-annotation-capture) has separate evidence. Windows PIX inspection is pending in
 the [physical D3D12 qualification](https://github.com/The-Ludus-Project/Ludus/issues/1273).
 The [browser graphics debugging qualification](https://github.com/The-Ludus-Project/Ludus/issues/2194)
 covers WebGPU viewer inspection.
+
+#### Wayland Vulkan annotation capture
+
+For [#3100](https://github.com/The-Ludus-Project/Ludus/issues/3100), use the
+**Wayland capture-only build** of RenderDoc 1.47 to launch Ludus and the
+**official Linux 1.47 viewer over XWayland** to replay. The official capture
+layer still fails Vulkan startup with `VK_ERROR_EXTENSION_NOT_PRESENT` (-7)
+when Ludus requests `VK_KHR_wayland_surface`. Selecting an X11 viewer alone
+cannot fix the capture layer. Upstream marks the
+[Wayland build option](https://github.com/baldurk/renderdoc/blob/b0e1370309f7d7bf986a73830446ca39d9b8c1fd/CMakeLists.txt)
+experimental and unsupported. This recipe qualifies the tested standalone
+Ludus workflow only. It does not cover native Wayland viewer windows, hosted
+or Editor capture, the G3 shader fixture, or other device and driver pairs.
+
+Run from the Ludus root on a live Wayland desktop with XWayland. Start with
+the pinned Linux tools, Conan dependencies and shader tools from `./init.sh`.
+Use the Wayland client development headers, scanner and protocols, Xlib and
+Xlib-XCB headers (`libx11-xcb-dev` on Ubuntu), pkg-config and GNU ld.bfd.
+The measured build used CMake 3.29.6, Ninja and Clang 23.1.4. Set `tools` and
+`toolchain` to the installed paths if staged separately.
+
+```sh
+tools="$PWD/out"
+toolchain="$PWD/out/conan/linux-clang-development/conan_toolchain.cmake"
+export PATH="$tools/host-tools/venv/bin:/usr/lib/llvm-23/bin:$PATH"
+build=out/build/linux-clang-development
+cmake -S . -B "$build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
+  -DCMAKE_CXX_COMPILER=clang++-23 -DCMAKE_C_COMPILER=clang-23 \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DLUDUS_BUILD_FLAVOR=Development \
+  -DLUDUS_WARNINGS_AS_ERRORS=ON -DLUDUS_BUILD_EDITOR=OFF \
+  -DLUDUS_PLATFORM_ENABLE_WAYLAND=ON -DLUDUS_BUILD_TESTS=ON \
+  -DLUDUS_BUILD_SHADER_WORKER=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+  -DLUDUS_SLANG_ROOT="$tools/shader-tools/slang" \
+  -DLUDUS_SLANG_COMPILER="$tools/shader-tools/slang/bin/slangc" \
+  -DLUDUS_SPIRV_CROSS="$tools/shader-tools/spirv-cross/bin/spirv-cross" \
+  -DLUDUS_SPIRV_VALIDATOR="$tools/shader-tools/spirv-tools/usr/bin/spirv-val"
+cmake --build "$build" --target ludus_rhi_render_tests -j2
+
+git clone --depth 1 --branch v1.47 https://github.com/baldurk/renderdoc.git out/rdoc
+cmake -S out/rdoc -B out/rd-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=clang-23 -DCMAKE_CXX_COMPILER=clang++-23 \
+  -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" -DCMAKE_C_FLAGS_RELEASE="-O0 -DNDEBUG" \
+  -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=bfd" -DENABLE_XCB=OFF \
+  -DENABLE_QRENDERDOC=OFF -DENABLE_PYRENDERDOC=OFF \
+  -DENABLE_GL=OFF -DENABLE_GLES=OFF -DENABLE_EGL=OFF \
+  -DENABLE_UNSUPPORTED_EXPERIMENTAL_POSSIBLY_BROKEN_WAYLAND=ON
+cmake --build out/rd-build --target renderdoccmd -j3
+out/rd-build/bin/renderdoccmd version
+```
+
+Check for `Wayland (CAPTURE ONLY)` and revision
+`b0e1370309f7d7bf986a73830446ca39d9b8c1fd`. Extract the
+[official viewer](https://renderdoc.org/stable/1.47/renderdoc_1.47.tar.gz)
+under `out/`. Keep the compositor's runtime directory, display and X authority.
+Use a fresh capture directory and isolate the layer registration from other
+RenderDoc installations. The ICD path selects the tested Intel adapter.
+
+```sh
+export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json
+fixture="$PWD/$build/modules/graphics/rhi/ludus_rhi_render_tests"
+captures=$(mktemp -d "$PWD/out/g0.XXXXXX")
+(
+  export HOME="$PWD/out/wayland-home"
+  export XDG_DATA_HOME="$HOME/.local/share" XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
+  mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+  rd="$PWD/out/rd-build/bin/renderdoccmd"
+  "$rd" vulkanlayer --register --user
+  unset LUDUS_RENDERDOC_CAPTURE_DIRECTORY
+  "$fixture" '[gpu-annotations]' &&
+    LUDUS_RENDERDOC_CAPTURE_DIRECTORY="$captures" "$rd" capture --wait-for-exit "$fixture" '[gpu-annotations]'
+)
+QT_QPA_PLATFORM=xcb LUDUS_RENDERDOC_CAPTURE_DIRECTORY="$captures" \
+  out/renderdoc_1.47/bin/qrenderdoc --python modules/graphics/rhi/tests/verify_wayland_annotations.py
+cat "$captures/wayland-replay.json"
+```
+
+Check the fixture's own Catch2 result even if the launcher exits successfully.
+The viewer may prompt for analytics preferences on first launch. To replay the
+[retained captures, manifests and report](https://github.com/The-Ludus-Project/Ludus/tree/d66d40b356fae235ef169e1572f8edf6b693a0d7/captures/3100),
+point `captures` at a writable copy of that directory and run just the viewer
+command. The verifier rewrites the report and exits nonzero on failure.
+
+On 2026-12-27, Ludus `3d74fad5cdeb7c8849ac1e58177ec302c4cd8289` passed on
+Intel UHD Graphics 620 (WHL GT2, 8086:3ea0), Mesa 26.2.4-1ubuntu1~26.04.1,
+Vulkan 1.4.354, Ubuntu 26.04.1 x86-64. The detached run passed 134 assertions
+and the attached run passed 159. All five replays had one submission each.
+
+| Frame | Work | Presents | Balanced label pairs | Draw events |
+| --- | --- | --- | --- | --- |
+| 1 | Unmerged, presented | 1 | 11 | 33–230 |
+| 2 | Merged, presented | 1 | 12 | 34–134 |
+| 3 | Unmerged, offscreen | 0 | 10 | 31–207 |
+| 4 | Merged, offscreen | 0 | 11 | 32–110 |
+| 5 | Culled, presented | 1 | 5 | 33–83 |
+
+At frame 2 event 34, inspect `Viewport/Scene` → `Graph/G0Capture` → physical
+`painter overlay` → logical `painter overlay`. The one physical region contains
+eight logical regions. The draws bind `G0/OffscreenColor` and its `/Depth`
+backing. Resources include `G0/UniformBuffer` and `G0/InputTexture`. Frame 5
+retains the scene, UI and composite but omits `unobserved color`. Submission
+closed the deliberately open view scope and a subsequent `EndGpuScope`
+returned `InvalidState`. The four 96×64 painter images matched byte for byte
+in replay, as did the two presented painter swapchain images. Both native
+runs also compared merged and unmerged texture readbacks for each mode.
+
+The viewer logged possible missing fence references and a multisample replay
+limitation. All inspected attachments were single-sample. This result makes
+no synchronization-validation or multisample claim.
 
 #### G3 measured headless replay evidence
 
@@ -1148,6 +1254,27 @@ build against the same SDK, run the same fixture with a fresh output path and
 `--reproduce-from out/exposure-review/center-high`. The runner checks the saved
 SDK, camera, exposure, fixture, graph and shader identities before comparing the
 recaptured numeric sample. Missing recipe inputs leave the claim unresolved.
+
+**When does the sample distinguish exposure from an emissive edit?**
+Static review of the [offline check](../../scripts/python/ludus_tools/capture_evidence.py)
+shows that it tests each output against its bypass value times exposure.
+The [fixture](../../tests/sdk_consumer/masked_prepass/verify_exposure.py)
+requires black at (0, 0) in both frames. A note pointing there can satisfy
+both equations because zero times either exposure is zero, even when
+`--sample` points to the green patch. Such a match gives no evidence that
+exposure caused the patch to brighten.
+
+For the investigation in [#1260](https://github.com/The-Ludus-Project/Ludus/issues/1260), use the same pixel in the two recipes,
+the note and the command. At (40, 32) in the center view, the expected green signal before
+display rises from 0.5 to 1 as exposure goes from 1 to 2. Require the bypass
+values to agree within the recorded tolerance (0.025), each output to
+match its prediction within that tolerance, and the predicted and observed
+changes to have the same sign and exceed twice the tolerance in magnitude.
+Reversing the pair should reverse the sign. A dark or saturated sample,
+unchanged exposure, a changed bypass outside tolerance or mismatched
+coordinates leaves the explanation unresolved. Use the
+[emissive edit](#distinguish-an-emissive-edit-from-an-exposure-edit) as a
+control. A repeat at the same exposure can still establish repeatability.
 
 On Linux, pass the RenderDoc launcher with repeated `--launcher=...` arguments,
 or start the standalone producer under the existing [G3 launch setup](#delivered-g3-renderdoc-contract-and-replay).

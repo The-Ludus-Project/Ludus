@@ -2,8 +2,10 @@
 
 ## Status
 
-Proposed. It takes effect when the maintainer accepts the toolchain bump into
-`develop`. The first full batch run on that commit is the Linux qualification.
+Implemented in [#325](https://github.com/The-Ludus-Project/Ludus/pull/325)
+and present on `main`. [Tool versions](../../config/tool_versions.json)
+records the active minimums. The measurements and outstanding checks below
+describe the decision at the time of the upgrade.
 
 ## Context
 

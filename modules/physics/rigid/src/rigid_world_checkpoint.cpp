@@ -325,12 +325,18 @@ Status RigidWorldCheckpoint::TryCapture(const RigidWorld& world) noexcept
     {
         return Status::InvalidPhase;
     }
+    // Check the live prefix before replacing even the collision capture and its shape leases.
+    const RigidWorld::ContactTables& tables = world.mContactTables[world.mPublishedContacts];
+    if (tables.PairCount > mContactPairs.GetSize() || tables.PatchCount > mContactPatches.GetSize() ||
+        tables.PointCount > mContactPoints.GetSize())
+    {
+        return Status::CapacityExceeded;
+    }
     const collision::Status collision = mCollision.TryCapture(world.mCollision);
     if (collision != collision::Status::Success)
     {
         return ToRigidStatus(collision);
     }
-    const RigidWorld::ContactTables& tables = world.mContactTables[world.mPublishedContacts];
     CopyPrefix(world.mBodies, world.mBodies.GetSize(), mBodies);
     CopyPrefix(world.mFreeBodies, world.mFreeBodyCount, mFreeBodies);
     CopyPrefix(world.mAttachments, world.mAttachments.GetSize(), mAttachments);
