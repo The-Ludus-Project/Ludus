@@ -82,7 +82,7 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_environment_pack_cli_tests
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/environment_pack_cli_tests.py")
     set_tests_properties(ludus_environment_pack_cli_tests PROPERTIES LABELS "unit;content;procedural" TIMEOUT 120
-        ENVIRONMENT "LUDUS_COOK=$<TARGET_FILE:ludus_cook>;LUDUS_ENVIRONMENT_PACK_MODULE=${PROJECT_SOURCE_DIR}/modules/content/environment_pack")
+        ENVIRONMENT "LUDUS_COOK=$<TARGET_FILE:ludus_cook>;LUDUS_BIOME_CLI_FIXTURES=$<TARGET_FILE:ludus_biome_cli_fixtures>;LUDUS_ENVIRONMENT_PACK_MODULE=${PROJECT_SOURCE_DIR}/modules/content/environment_pack")
 
     add_executable(ludus_scene_cook_tests tests/scene_cook_tests.cpp)
     target_include_directories(ludus_scene_cook_tests PRIVATE src)

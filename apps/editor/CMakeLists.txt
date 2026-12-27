@@ -1540,7 +1540,8 @@ if(NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_application PUBLIC Ludus::ProceduralBiome)
     # Tools > Environment Packs: LA4 packs resolved and installed by Ludus::EnvironmentPack.
     ludus_editor_add_objects(ludus_editor_environment_packs
-        src/internal/environment_pack_workflow.h src/environment_pack_workflow.cpp)
+        src/internal/environment_pack_workflow.h src/environment_pack_workflow.cpp
+        src/internal/environment_preset_dialog.h src/environment_preset_dialog.cpp)
     target_link_libraries(ludus_editor_environment_packs PUBLIC Qt6::Widgets Ludus::EnvironmentPack
         Ludus::FoundationContainers)
     list(APPEND editor_application_objects ludus_editor_environment_packs)

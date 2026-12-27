@@ -484,6 +484,66 @@ TEST_CASE("Resolution keeps the oldest version that satisfies every requirement"
     CHECK(duplicate.Findings.Items[0].Code == PackFindingCode::DuplicateIdentifier);
 }
 
+TEST_CASE("A preset pins indirect releases independently of the declared minimum", "[environment_pack]")
+{
+    const Workspace workspace;
+    const std::string library = workspace.GetLibrary();
+    const std::string project = workspace.GetProject("first");
+    REQUIRE(test_support::CopyTree(Join(library, "ludus.ground"), Join(library, "ludus.ground.next")) == true);
+    ReplaceInFile(Join(library, "ludus.ground.next/environment.pack.json"), "\"1.0.0\"", "\"1.2.0\"");
+    ReplaceInFile(Join(library, "environment.packs.json"),
+                  "\"ludus.ground\"",
+                  "\"ludus.ground\", \"ludus.ground.next\"");
+    EnvironmentProjectSource source = SelectMeadow();
+    EnvironmentPackLibrary packs{};
+    PackFindings findings{};
+    const std::string_view root = library;
+    REQUIRE(LoadEnvironmentPackLibrary({&root, 1}, packs, findings) == PackStatus::Success);
+    EnvironmentResolution preview{};
+    REQUIRE(
+        ResolveEnvironment(project, source.Project, packs, preview, findings, EnvironmentVersionPreference::Newest) ==
+        PackStatus::Success);
+    REQUIRE(preview.Packs.GetSize() == 2);
+    CHECK(preview.Packs[0].Version == PackVersion{ .Major = 1, .Minor = 2 });
+    for (const ResolvedEnvironmentPack& pack : preview.Packs)
+    {
+        REQUIRE(source.Project.Pins.TryAdd({ .Id = pack.Id, .Version = pack.Version, .PackDigest = pack.PackDigest }) ==
+                true);
+    }
+    RequireInstalled(Install(library, project, source));
+    EnvironmentProjectSource reopened = ReadSource(project);
+    REQUIRE(reopened.Project.Packs.GetSize() == 1);
+    CHECK(reopened.Project.Packs[0].Minimum == PackVersion{ .Major = 1 });
+    const Outcome pinned = Install(library, project, reopened);
+    RequireInstalled(pinned);
+    CHECK(pinned.Resolution.LockDigest == preview.LockDigest);
+    REQUIRE(test_support::RemoveTree(Join(library, "ludus.ground.next")) == true);
+    ReplaceInFile(Join(library, "environment.packs.json"), ", \"ludus.ground.next\"", "");
+    RequireRejected(workspace, reopened, PackFindingCode::VersionConflict, "pins[ludus.ground]", "1.2.0");
+}
+
+TEST_CASE("Local palette slots override a shared preset without editing either source", "[environment_pack]")
+{
+    const Workspace workspace;
+    const std::string library = workspace.GetLibrary();
+    const std::string project = workspace.GetProject("first");
+    const std::string mesh = ImportOwnAsset(project, "mesh/");
+    WriteGrassOverride(project, mesh);
+    const std::string local = Join(project, "art/overrides.biomepalette.json");
+    const std::string original = ReadText(local);
+    EnvironmentProjectSource source = SelectMeadow();
+    REQUIRE(source.Project.Palette.Set("art/overrides.biomepalette.json") == true);
+    REQUIRE(source.Project.PaletteSource.TryAssign(ReadText(Join(library, MEADOW_PALETTE))) ==
+            ludus::foundation::StringStatus::Ok);
+    RequireInstalled(Install(library, project, source));
+    const std::string palette = Join(project, "environment-packs/environment.biomepalette.json");
+    CHECK(FindBoundResource(palette, "grass") == mesh);
+    CHECK(FindBoundResource(palette, "stones") == FindBoundResource(Join(library, MEADOW_PALETTE), "stones"));
+    CHECK(ReadText(local) == original);
+    const EnvironmentProjectSource reopened = ReadSource(project);
+    CHECK(reopened.Project.PaletteSource.GetView() == source.Project.PaletteSource.GetView());
+}
+
 TEST_CASE("A project override replaces one binding for that project only", "[environment_pack]")
 {
     const Workspace workspace;

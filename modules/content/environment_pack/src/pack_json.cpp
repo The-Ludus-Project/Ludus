@@ -30,6 +30,7 @@ bool SourceReader::ReadRoot(std::string_view text, uint32 schema, parsing::JsonV
 {
     parsing::JsonLimits limits{};
     limits.MaxInputBytes = MAX_ENVIRONMENT_SOURCE_BYTES;
+    limits.MaxStringBytes = MAX_ENVIRONMENT_SOURCE_BYTES;
     limits.MaxObjectMembers = MAX_SOURCE_MEMBERS;
     parsing::ParseError error{};
     if (mDocument.Read(text, error, limits) != parsing::ParseStatus::Ok)

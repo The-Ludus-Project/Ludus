@@ -72,6 +72,9 @@ private:
     QComboBox* mProfile;
     QListWidget* mFindingList;
     QLabel* mStatus;
+    content::environment_pack::EnvironmentProject mPreviousSelection;
+    QPushButton* mPresets;
+    QPushButton* mUndo;
     QPushButton* mCheck;
     QPushButton* mInstall;
 };

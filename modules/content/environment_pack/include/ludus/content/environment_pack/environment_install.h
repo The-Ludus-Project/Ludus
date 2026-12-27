@@ -28,8 +28,6 @@ inline constexpr std::string_view ENVIRONMENT_PALETTE_FILE = "environment.biomep
 inline constexpr std::string_view ENVIRONMENT_CREDITS_FILE = "credits/CREDITS.txt";
 /// Schema version of the lock file.
 inline constexpr uint32 ENVIRONMENT_LOCK_SCHEMA_VERSION = 1;
-/// Most packs one library or resolution holds.
-inline constexpr usize MAX_ENVIRONMENT_PACKS = 256;
 /// Most libraries one search uses.
 inline constexpr usize MAX_ENVIRONMENT_LIBRARIES = 16;
 
@@ -93,20 +91,30 @@ struct EnvironmentResolution final
     content::Digest LockDigest{};                      ///< SHA-256 of the lock bytes; identifies the resolution.
 };
 
+/// How to choose between compatible releases when a project has no exact pin.
+enum class EnvironmentVersionPreference : uint8
+{
+    Oldest, ///< Stable default for normal resolution and installation.
+    Newest, ///< Preview the newest available compatible release of each dependency.
+};
+
 /// @brief Resolve a project against a library without writing.
 ///
-/// Selects the oldest version that satisfies every requirement, checks profiles, merges definitions, recipes and
+/// Honors exact pins and declared requirements, checks profiles, merges definitions, recipes and
 /// palettes, applies the project's overrides and verifies every reachable artifact, climate and cue.
 /// @param projectRoot Existing project root; its own catalogs are read only for overrides.
 /// @param project The project's selection.
+/// @param preference Order for unpinned versions. A preset pin must match both version and digest.
 /// @param library Packs from LoadEnvironmentPackLibrary.
 /// @param outResolution Replaced on success; unchanged otherwise.
 /// @param outFindings Replaced; warnings on success, and every blocking binding with its repair on Rejected.
-[[nodiscard]] PackStatus ResolveEnvironment(std::string_view projectRoot,
-                                            const EnvironmentProject& project,
-                                            const EnvironmentPackLibrary& library,
-                                            EnvironmentResolution& outResolution,
-                                            PackFindings& outFindings) noexcept;
+[[nodiscard]] PackStatus
+ResolveEnvironment(std::string_view projectRoot,
+                   const EnvironmentProject& project,
+                   const EnvironmentPackLibrary& library,
+                   EnvironmentResolution& outResolution,
+                   PackFindings& outFindings,
+                   EnvironmentVersionPreference preference = EnvironmentVersionPreference::Oldest) noexcept;
 
 /// @brief A project's pack selection together with the file state it was read from.
 struct EnvironmentProjectSource final

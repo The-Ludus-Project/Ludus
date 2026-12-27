@@ -1,4 +1,5 @@
 #include "internal/environment_pack_workflow.h"
+#include "internal/environment_preset_dialog.h"
 
 #include <ludus/foundation/containers/array.hpp>
 
@@ -102,6 +103,8 @@ EnvironmentPackWorkflow::EnvironmentPackWorkflow(QWidget* parentOrNull,
                                                  const QString& library)
     : QDialog(parentOrNull), mProjectRoot(projectRoot), mPackList(new QListWidget(this)), mDetails(new QLabel(this)),
       mProfile(new QComboBox(this)), mFindingList(new QListWidget(this)), mStatus(new QLabel(this)),
+      mPresets(new QPushButton(QStringLiteral("Presets…"), this)),
+      mUndo(new QPushButton(QStringLiteral("Undo preset"), this)),
       mCheck(new QPushButton(QStringLiteral("Check"), this)), mInstall(new QPushButton(QStringLiteral("Install"), this))
 {
     setWindowTitle(QStringLiteral("Environment Packs"));
@@ -142,6 +145,11 @@ EnvironmentPackWorkflow::EnvironmentPackWorkflow(QWidget* parentOrNull,
     QPushButton* close = new QPushButton(QStringLiteral("Close"), this);
     addLibrary->setObjectName(QStringLiteral("environmentAddLibrary"));
     commands->addWidget(addLibrary);
+    mPresets->setObjectName(QStringLiteral("environmentPresets"));
+    mUndo->setObjectName(QStringLiteral("environmentUndoPreset"));
+    mUndo->setEnabled(false);
+    commands->addWidget(mPresets);
+    commands->addWidget(mUndo);
     commands->addStretch();
     commands->addWidget(mCheck);
     commands->addWidget(mInstall);
@@ -155,6 +163,28 @@ EnvironmentPackWorkflow::EnvironmentPackWorkflow(QWidget* parentOrNull,
         {
             AddLibrary(folder);
         }
+    });
+    connect(mPresets, &QPushButton::clicked, this, [this]() {
+        EnvironmentPresetDialog dialog(this, mProjectRoot, mPacks, mSource);
+        if (dialog.exec() == QDialog::Accepted)
+        {
+            mPreviousSelection = foundation::Move(mSource.Project);
+            mSource.Project = dialog.TakeSelection();
+            mUndo->setEnabled(true);
+            refreshPacks();
+            refreshProfiles();
+            mFindingList->clear();
+            setStatus(QStringLiteral(
+                "Preset applied to the selection. Install to save or Undo preset to restore the previous selection."));
+        }
+    });
+    connect(mUndo, &QPushButton::clicked, this, [this]() {
+        mSource.Project = foundation::Move(mPreviousSelection);
+        mUndo->setEnabled(false);
+        refreshPacks();
+        refreshProfiles();
+        mFindingList->clear();
+        setStatus(QStringLiteral("Previous selection restored. Install to save it to the project."));
     });
     connect(mCheck, &QPushButton::clicked, this, [this]() { CheckSelection(); });
     connect(mInstall, &QPushButton::clicked, this, [this]() { InstallSelection(); });
@@ -511,6 +541,7 @@ void EnvironmentPackWorkflow::updateActions()
 {
     mPackList->setEnabled(mIsProjectReadable);
     mProfile->setEnabled(mIsProjectReadable);
+    mPresets->setEnabled(mIsProjectReadable);
     mCheck->setEnabled(mIsProjectReadable);
     mInstall->setEnabled(mIsProjectReadable);
 }

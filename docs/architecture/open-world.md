@@ -65,7 +65,7 @@ implicitly.
 
 ### Portable packs and presets
 
-A **pack** ([LA4, implemented](#environment-packs-la4-implemented)) supplies versioned dependencies. A **preset** [LA6](https://github.com/The-Ludus-Project/Ludus/issues/3470) selects
+A **pack** ([LA4, implemented](#environment-packs-la4-implemented)) supplies versioned dependencies. A **preset** ([LA6](#share-an-environment-preset)) selects
 those dependencies and parameter values. A **World** owns its recipe,
 overrides and accepted revision. Save stable resource IDs, required versions,
 digests, relative bindings, compatible profiles and source credits. Resolve
@@ -215,8 +215,54 @@ The engine ships `ludus.ground` and `ludus.meadow` as minimal examples in
 Packs are data. Terrain, foliage and World generation read the installed
 definitions, recipes and palette through their own cookers; installing a pack
 does not regenerate a World. The lock records LOD distances and mesh materials
-for those cookers; they do not change the renderer by themselves. Presets and an
-upgrade preview are [LA6](https://github.com/The-Ludus-Project/Ludus/issues/3470).
+for those cookers. They do not change the renderer by themselves.
+
+### Share an environment preset
+
+1. In **Tools → Environment Packs…**, select a pack with a classification
+   recipe, such as `ludus.meadow`. Open **Presets…**. Choose a recipe if
+   there is more than one.
+2. Edit the [classification recipe](environment-generation.md#biome-classification-eg2-implemented)
+   and enter an unsigned 64-bit **Seed**. The recipe ID must still name a
+   recipe in a selected pack. **Palette overrides** accepts a biome palette
+   JSON document. You can change one slot and inherit the rest.
+3. Choose **Check preset**. Review the resolved versions, resources and
+   credits, then **Save preset…** to a `*.environmentpreset.json` file.
+   Share the matching libraries separately. A preset embeds the recipe and
+   palette overrides, including those read from a local palette file.
+   Project-only meshes, materials and audio must exist under the same
+   resource IDs at the destination. Copy local climates at their relative
+   paths. A preset contains no catalog objects or machine paths.
+4. Open the other project, add its libraries, open **Presets…** and choose
+   **Import preset…**. The preset supplies the profile, pack selection,
+   recipe and seed. Destination palette slots, mesh materials, climates and
+   audio cues win when both projects override the same key.
+5. **Apply to selection** changes the pending selection. **Undo preset**
+   restores the preceding selection while the pack dialog remains open.
+   **Install** saves the selection, assets, generated files and credits
+   together. To undo after installing, choose **Undo preset** and install
+   again. The previous libraries must still be available.
+
+To change releases, add the new library and choose **Preview upgrade**.
+Review the previous and proposed versions and the differences between the
+old bindings and new defaults. A changed pack default follows the release.
+For an override that names a removed mesh, material or cue resource, copy
+the old and replacement resource IDs into the two fields and choose
+**Remap overrides**. This changes matching IDs in the draft. When remapping
+a local palette, the draft embeds it and leaves the source file untouched.
+Correct incompatible slots in the palette and check again. **Cancel**
+discards the draft, including remaps, without installing anything.
+
+A preset uses the project source schema. The `packs` array retains the
+declared requirements. Each entry in `pins` records the exact ID, version
+and SHA-256 digest of one release in the resolved closure, including indirect
+dependencies. Resolution rejects a missing or changed release.
+`recipe_source` and optional `palette_source` hold UTF-8 JSON as strings.
+Installation writes the customized recipe under `environment-packs/recipes/`
+and records its ID and `seed` in the lock. Biome classification uses the
+recipe directly and draws no random numbers. Use the recorded seed for
+procedural generation that needs it. Installing a preset leaves existing
+World edits and generated World products alone.
 
 ## Generation and overrides
 
