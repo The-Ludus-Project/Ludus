@@ -47,7 +47,7 @@ import editor_project
 from ludus_tools.descriptor import parse_descriptor_bytes
 from ludus_tools.target_platforms import PLATFORMS
 from ludus_tools.errors import ToolingError
-from ludus_tools.project_configuration import launch_arguments
+from ludus_tools.project_configuration import launch_arguments, prepare_editor_launch
 
 
 PROTOCOL_VERSION = 1
@@ -1690,7 +1690,10 @@ class Operation:
 
     def _launch_runtime(self, plan: Plan, artifact: Path) -> OperationResult:
         try:
-            arguments = launch_arguments(self._project_path.parent, plan.descriptor.run_args)
+            arguments, recooked = prepare_editor_launch(
+                self._project_path.parent, plan.descriptor.run_args, self._options.get("configuration_validator", ""))
+            if recooked:
+                self._writer.control({"type": "startup_recooked"})
         except ValueError as error:
             raise _StageFailed("launching", "InvalidProject", None, str(error)) from error
         return self._run_runtime(artifact, plan.run_cwd, arguments, plan.env)
@@ -1961,6 +1964,9 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
     if "hosted_capture_layer" in message:
         if "hosted_window" not in message or not isinstance(message.get("hosted_capture_layer"), bool):
             raise ProtocolError("hosted_capture_layer must be a boolean beside hosted_window")
+    if "configuration_validator" in message:
+        if operation != "build_run" or not isinstance(message["configuration_validator"], str):
+            raise ProtocolError("configuration_validator must be a path for build_run")
     if "wait_for_game_window" in message:
         if (operation != "build_run" or "hosted_window" in message
                 or not isinstance(message["wait_for_game_window"], bool)):
