@@ -573,18 +573,26 @@ struct Chromaticity final
     return {x, fit.Evaluate(x)};
 }
 
-/// CIE 1960 (u, v) of a CIE 1931 chromaticity, and back. The tint offset is a distance in this space.
+/// CIE 1960 (u, v) of a CIE 1931 chromaticity, u = 4x / (12y - 2x + 3) and v = 6y / (12y - 2x + 3). The tint offset is
+/// a distance in this space.
 [[nodiscard]] Chromaticity ConvertToUv(const Chromaticity& xy) noexcept
 {
-    // ludus-style: magic-number CIE 1960 UCS definition u = 4x / (12y - 2x + 3), v = 6y / (12y - 2x + 3)
-    const float64 denominator = 12.0 * xy.Y - 2.0 * xy.X + 3.0;  // ludus-style: magic-number CIE 1960 UCS
-    return {4.0 * xy.X / denominator, 6.0 * xy.Y / denominator}; // ludus-style: magic-number CIE 1960 UCS
+    constexpr float64 U_SCALE = 4.0;
+    constexpr float64 V_SCALE = 6.0;
+    constexpr float64 DENOMINATOR_Y_SCALE = 12.0;
+    constexpr float64 DENOMINATOR_OFFSET = 3.0;
+    const float64 denominator = DENOMINATOR_Y_SCALE * xy.Y - 2.0 * xy.X + DENOMINATOR_OFFSET;
+    return {U_SCALE * xy.X / denominator, V_SCALE * xy.Y / denominator};
 }
 
+/// The inverse of ConvertToUv, x = 3u / (2u - 8v + 4) and y = 2v / (2u - 8v + 4).
 [[nodiscard]] Chromaticity ConvertFromUv(const Chromaticity& uv) noexcept
 {
-    const float64 denominator = 2.0 * uv.X - 8.0 * uv.Y + 4.0;   // ludus-style: magic-number CIE 1960 UCS inverse
-    return {3.0 * uv.X / denominator, 2.0 * uv.Y / denominator}; // ludus-style: magic-number CIE 1960 UCS inverse
+    constexpr float64 X_SCALE = 3.0;
+    constexpr float64 DENOMINATOR_V_SCALE = 8.0;
+    constexpr float64 DENOMINATOR_OFFSET = 4.0;
+    const float64 denominator = 2.0 * uv.X - DENOMINATOR_V_SCALE * uv.Y + DENOMINATOR_OFFSET;
+    return {X_SCALE * uv.X / denominator, 2.0 * uv.Y / denominator};
 }
 
 [[nodiscard]] CameraWhitePoint ComputeWhitePoint(const CameraWhiteBalanceSettings& white) noexcept
