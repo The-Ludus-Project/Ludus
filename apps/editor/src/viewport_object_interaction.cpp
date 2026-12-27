@@ -914,6 +914,59 @@ void ViewportObjectInteraction::SetAnalyticSurfacesShown(bool areShown)
         Q_EMIT Changed();
     }
 }
+QString ViewportObjectInteraction::pickOpticalGuide(QPointF positionPixel)
+{
+    constexpr float64 PICK_RADIUS_PIXEL = 5;
+    float64 bestSquared = PICK_RADIUS_PIXEL * PICK_RADIUS_PIXEL;
+    QString selected;
+    const auto consider = [&](const QString& id, const SilhouetteSegment& segment) {
+        QLineF linePixel;
+        if (projectSegment(segment, linePixel) == true)
+        {
+            const float64 squared = ComputeDistanceSquared(positionPixel, linePixel);
+            if (squared < bestSquared)
+            {
+                bestSquared = squared;
+                selected = id;
+            }
+        }
+    };
+    const RenderScene& scene = mPreviewOrNull->Scene();
+    for (const PreviewAnalyticSurface& surface : scene.AnalyticSurfaces)
+    {
+        if (mAreAnalyticSurfacesShown == true && surface.Kind == graphics::renderer::AnalyticSurfaceKind::HalfPlane)
+        {
+            mOutlineSegments.Clear();
+            if (AppendAnalyticSurfaceOutline(surface.Kind, surface.ShapeToWorld, mWorldToClip, mOutlineSegments) ==
+                true)
+            {
+                consider(surface.Id, mOutlineSegments[0]);
+            }
+        }
+    }
+    if (scene.Detector.IsPresent() == true)
+    {
+        const graphics::renderer::VirtualDetector& window = scene.Detector.Detector;
+        math::Affine3 frame;
+        frame.Translation = window.CenterWorld;
+        frame.Columns[0] = window.AxisXWorld;
+        frame.Columns[1] = window.AxisYWorld;
+        frame.Columns[2] = math::Cross(window.AxisXWorld, window.AxisYWorld);
+        mOutlineSegments.Clear();
+        if (AppendVirtualDetectorOutline(window.WidthWorld,
+                                         window.HeightWorld,
+                                         frame,
+                                         mWorldToClip,
+                                         mOutlineSegments) == true)
+        {
+            for (const SilhouetteSegment& segment : mOutlineSegments)
+            {
+                consider(scene.Detector.Id, segment);
+            }
+        }
+    }
+    return selected;
+}
 QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& outerFramePixel)
 {
     mAnalyticSurfacePick = {};
@@ -924,8 +977,13 @@ QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& out
     math::Matrix4 worldToClip;
     math::Matrix4 clipToWorld;
     math::Ray3 rayWorld;
+    if (framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false)
+    {
+        return meshId;
+    }
+    mFramePixel = framePixel;
+    mWorldToClip = worldToClip;
     if ((mAreAnalyticSurfacesShown == false && mAreVoxelsShown == false && mAreFieldsShown == false) ||
-        framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false ||
         math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success ||
         TryMakePixelRay(clipToWorld, framePixel, positionPixel, rayWorld) == false ||
         TryPickAnalyticSurface(mPreviewOrNull->Scene(),
@@ -937,7 +995,17 @@ QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& out
                                mAreVoxelsShown,
                                mAreFieldsShown) == false)
     {
-        return meshId;
+        return meshId.isEmpty() == true ? pickOpticalGuide(positionPixel) : meshId;
+    }
+    // A nearly parallel ray can meet an infinite half-plane far beyond the displayed clip volume.
+    // Keep a visible hit's readout, but let an edge-on guide win over a clipped intersection.
+    const math::Vector3d hitWorld = mAnalyticSurfacePick.PositionWorld;
+    QPointF hitPixel;
+    if (project({static_cast<float32>(hitWorld.X), static_cast<float32>(hitWorld.Y), static_cast<float32>(hitWorld.Z)},
+                hitPixel) == false)
+    {
+        mAnalyticSurfacePick = {};
+        return meshId.isEmpty() == true ? pickOpticalGuide(positionPixel) : meshId;
     }
     mAnalyticSurfacePickIdentity = mPreviewOrNull->Scene().Identity;
     return mAnalyticSurfacePick.Id;
@@ -1096,7 +1164,12 @@ void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverl
             continue;
         }
         mOutlineSegments.Clear();
-        if (AppendAnalyticSurfaceOutline(surface.Kind, placementToWorld, mWorldToClip, mOutlineSegments) == false)
+        math::Affine3 shapeToWorld = placementToWorld;
+        if (surface.IsCoveredSideFlipped == true)
+        {
+            shapeToWorld.Columns[0] = shapeToWorld.Columns[0] * -1.0F;
+        }
+        if (AppendAnalyticSurfaceOutline(surface.Kind, shapeToWorld, mWorldToClip, mOutlineSegments) == false)
         {
             return;
         }

@@ -2041,6 +2041,49 @@ Wire the Buffer into the
 producer and the producer's updated output into the consumer, with the same
 paired **Load**/**Store** resource as for a fixed-byte Buffer.
 
+### Resolve World optical geometry
+
+Use `<ludus/graphics/renderer/world_optics.hpp>` and
+`<ludus/graphics/renderer/render_graph.hpp>` from `Ludus::GraphicsRenderer`.
+Resolve each role from the **same** immutable World and scene extraction.
+`WorldQueryMember::SourceId` is the renderer key for that entity. Keep the
+original key for diagnostics. Assign a nonzero `SourceGeneration` to the
+description and renew it when the scene changes. Capture it with the match.
+A hinge edit changes the child's field revision even when membership stays fixed.
+
+```cpp
+// member and generation were captured together when publishing the World query.
+renderer::WorldKnifeEdge edge;
+if (renderer::TryGetWorldKnifeEdge(scene, {member.SourceId, generation}, edge) == false)
+{
+    return false;
+}
+```
+
+A unique half-plane supplies the same `ShapeToWorld` used for visibility and
+the GPU detector. Pack `OriginWorld` (metres), `DirectionWorld` (unit local +Y)
+and `CoveredDirectionWorld` (unit occupied X) into the project row. The line
+extends both ways. Keep `Owner` and `Index` on the host. `NormalWorld` follows
+local +Z even after covered-side reversal. The query admits rigid frames with
+either handedness, including the X reflection used for reversal. It rejects
+scale, shear, singular or nonfinite transforms and ambiguous or stale matches.
+General analytic visibility still accepts invertible affine transforms.
+
+`TryTestWorldEdgeLeg` takes the checked edge, a signed distance along it in
+metres and the other endpoint. A noncoplanar segment can touch its own plane
+only at the constructed start. All other analytic surfaces participate over the
+closed segment, including at that start. Check the return value before reading
+the blocked flag. Test mesh visibility separately.
+
+Resolve the point light with `TryGetWorldPointSource` and the passive plane
+with `TryGetWorldSensorPlane` using each entity's own identity. The plane's
+centre and orthonormal axes define the frame. Width and height bound sampling,
+independent of the camera. The detector never enters the blocker list.
+Call `ValidateDetectorMeasurement(scene.Inputs, graphWavelengthWorld)` when
+a graph sets its own wavelength. Zero on the light or graph inherits the
+detector control. Nonzero values must agree in metres before CPU measurement
+or GPU preparation. See the [detector workflow](#measure-a-field-on-a-virtual-detector).
+
 ### Pack World Data from typed host values
 
 Use this SDK path when a project already has typed rows and needs the bytes

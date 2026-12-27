@@ -258,7 +258,9 @@ struct PreviewAnalyticSurface final
     QString Name;                    ///< Entity name, for messages.
     foundation::uint64 SourceId = 0; ///< ComputeRenderSceneSourceId of Id; kept across save and reopen.
     graphics::renderer::AnalyticSurfaceKind Kind = graphics::renderer::AnalyticSurfaceKind::Sphere;
-    foundation::math::Affine3 ShapeToWorld{};     ///< A sphere's radius is its scale.
+    foundation::math::Affine3 ShapeToWorld{}; ///< A sphere's radius is its scale.
+    bool IsCoveredSideFlipped =
+        false; ///< Already applied to ShapeToWorld. Gizmo candidates still use the authored pose.
     foundation::math::Vector3 BaseColor{1, 1, 1}; ///< Linear reflectance in [0,1].
     foundation::float32 Metallic = 0;             ///< [0,1].
     foundation::float32 Roughness = 1;            ///< Perceptual roughness in [0.045,1].

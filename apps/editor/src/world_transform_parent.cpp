@@ -1,6 +1,8 @@
 #include "internal/world_document.h"
 
+#include "internal/builtin_world.h"
 #include "internal/world_renderable.h"
+#include "internal/world_virtual_detector.h"
 
 #include <ludus/foundation/math/quaternion.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -92,9 +94,20 @@ bool WorldDocument::IsTransformHinge(const QJsonObject& entity) const
 
 bool WorldDocument::CanParentTransform(const QJsonObject& entity) const
 {
+    if (HasBuiltInSchema() == false || ReadTransform(entity).isEmpty() == true || HasWorldSceneSlot(entity) == true)
+    {
+        return false;
+    }
+    const QJsonObject components = entity.value("components"_L1).toObject();
+    const QJsonObject light = components.value("light"_L1).toObject();
+    if (light.value(WORLD_LIGHT_FIXTURE_MESH).toString().isEmpty() == false)
+    {
+        return false;
+    }
     return IsTransformHinge(entity) == true ||
-           (HasBuiltInSchema() == true && ReadTransform(entity).isEmpty() == false &&
-            ReadWorldRenderable(entity).Source == WorldRenderableSource::WorldAsset);
+           ReadWorldRenderable(entity).Source == WorldRenderableSource::WorldAsset ||
+           components.contains(GetAnalyticSurfaceComponentId()) == true ||
+           components.contains(GetVirtualDetectorComponentId()) == true || light.value("kind"_L1) == "point"_L1;
 }
 
 QString WorldDocument::GetHierarchyParent(const QJsonObject& entity) const
@@ -127,8 +140,9 @@ bool WorldDocument::validateTransformParents(const QJsonArray& entities,
         }
         if (CanParentTransform(entity) == false || ReadParent(components).isEmpty() == true)
         {
-            outError = QStringLiteral("Choose a hinge for %1, or remove Transform Parent. Only World primitives "
-                                      "and hinges with a Transform can be parented.")
+            outError = QStringLiteral(
+                           "Choose a hinge for %1, or remove Transform Parent. Only World primitives, optical objects "
+                           "and hinges with a Transform can be parented.")
                            .arg(key);
             return false;
         }
@@ -216,7 +230,9 @@ bool WorldDocument::SetTransformParent(const QStringList& keys, const QString& p
         }
         if (CanParentTransform(entity) == false)
         {
-            outError = QStringLiteral("Select only World primitives or hinges with a Transform. Check %1.").arg(key);
+            outError =
+                QStringLiteral("Select only World primitives, optical objects or hinges with a Transform. Check %1.")
+                    .arg(key);
             return false;
         }
         const QString previous = GetHierarchyParent(entity);

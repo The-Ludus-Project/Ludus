@@ -865,7 +865,7 @@ without requiring a custom script.
 | [WD4 · Snapshot publication](https://github.com/The-Ludus-Project/Ludus/issues/4205) | Lagged readers, stale backing, bounded memory and sustained motion |
 | [WD5 · Named ports](https://github.com/The-Ludus-Project/Ludus/issues/4206) | Count and read-only binding in two graphs |
 | [WD6 · Editor](https://github.com/The-Ludus-Project/Ludus/issues/4207) | Author, inspect, repair and reopen with Properties hidden |
-| [WD7 · Optical geometry](https://github.com/The-Ludus-Project/Ludus/issues/4208) | Oriented half-plane and passive plane with known physical coordinates |
+| [WD7 · Optical geometry](https://github.com/The-Ludus-Project/Ludus/issues/4208) | [Oriented half-plane, source and passive frame](../development/render-graph-authoring.md#resolve-world-optical-geometry) in the SDK and [Editor](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector) |
 | [WD8 · Moving knife](https://github.com/The-Ludus-Project/Ludus/issues/4209) | Editor and installed SDK controls with paired CPU and GPU evidence |
 | [WD9 · Custom extraction](https://github.com/The-Ludus-Project/Ludus/issues/4210) | Replace a field mapping without changing consumers |
 | [WD10 · GPU preparation](https://github.com/The-Ludus-Project/Ludus/issues/4211) | Share prepared results and compare measured costs |

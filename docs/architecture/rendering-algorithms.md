@@ -414,11 +414,11 @@ Keep the existing finite scenes available throughout.
 | Viewer | Inspection camera, exposure and displayed quantity | A view of an existing result |
 
 Start with one coherent point light, one wavelength, a thin absorbing mask
-and a passive planar detector. The virtual detector control stores the
-wavelength on the detector. In the proposed [World Data experiment](rendering-workflows.md#send-tagged-knife-edges-to-lusl),
-take it from the monochromatic source and record the resolved wavelength
-with the measurement. Bind it to the incident field and every path. Reject
-conflicting source, detector or graph values and name the fields to reconcile.
+and a passive planar detector. The [World optical queries](../development/render-graph-authoring.md#resolve-world-optical-geometry)
+use the detector control in metres. A source or graph wavelength of zero
+inherits it. Reject a conflicting explicit wavelength before measuring. The
+measured wavelength applies to the incident field and every path and stays
+with the result.
 For relative power use the same medium in both fields. An absolute electric
 field conversion must declare the medium's wave impedance and amplitude
 convention. A soft conducting screen has a different coefficient and reference.
