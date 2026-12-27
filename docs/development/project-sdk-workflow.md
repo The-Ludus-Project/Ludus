@@ -361,6 +361,12 @@ CI installs the archive the manifest names before preparing the Ludus tooling:
 A later Homebrew or apt LLVM release therefore cannot break a project that uses a
 published SDK.
 
+The published Linux SDK is built with Wayland, so configuring a project against it
+needs `wayland-client` through `pkg-config`. Generated CI installs `libwayland-dev`
+and `pkg-config` before using that SDK. Install the same packages when you use a
+published SDK on your own Ubuntu machine. If a CI log says `wayland-client` was
+not found, [adopt the current generated workflow](#adopt-the-current-generated-workflow).
+
 On macOS, Ludus links Apple's system libc++, so the libc++ headers must follow
 the deployment target (macOS 14.0). Homebrew's headers do. The official archive's
 headers do not: they call functions that only newer system libraries export, such
@@ -398,6 +404,7 @@ workflow, generate a workflow into a scratch project with the same options and
 copy these steps into your workflow:
 
 - **Choose the Ludus SDK source**
+- **Install the published SDK's system packages** (Linux jobs only)
 - **Restore the pinned LLVM archive**
 - **Install the pinned LLVM**
 - **Install the published … SDK**
