@@ -462,8 +462,32 @@ QString DescribeRenderGraphFailureStage(renderer::RenderGraphFailureStage stage)
                                   "could not be packed for ray tracing. Hide objects or disable lights to find which "
                                   "one, or turn on Force raster to draw the World with the engine's default raster "
                                   "graph.");
+        case Stage::ExternalInputs:
+            return QStringLiteral("while binding its external World Data inputs. Build the graph again so its record "
+                                  "layouts match the published ones, and publish each input before drawing.");
     }
     return {};
+}
+
+QString DescribeEmptyExternalInputs(const renderer::RenderGraph& graph)
+{
+    QStringList names;
+    for (uint32 input = 0; input < graph.GetExternalInputCount(); ++input)
+    {
+        renderer::RenderGraphExternalInputState declared;
+        if (graph.GetExternalInputState(input, declared) == true && declared.IsPlaceholder == true)
+        {
+            names.append(
+                QString::fromUtf8(declared.Name.GetDataOrNull(), static_cast<qsizetype>(declared.Name.GetSize())));
+        }
+    }
+    if (names.isEmpty() == true)
+    {
+        return {};
+    }
+    return QStringLiteral("No World Data is published here for %1, so the graph reads 0 active records. Run the "
+                          "project's host to publish them with RenderGraphActivation::SetExternalInput.")
+        .arg(names.join(QStringLiteral(", ")));
 }
 
 QString DescribeRenderGraphInterfaceMismatch()
@@ -1162,6 +1186,8 @@ bool RenderGraphPreview::initializeActivation(rhi::DeviceHandle device)
                       .arg(DescribeRasterStatus(initialized)));
         return false;
     }
+    // The preview has no producer for World Data yet. An empty set keeps the graph drawable; GetDisplayStatus says so.
+    state.Activation.SetMissingExternalInput(renderer::RenderGraphMissingExternalInput::UseEmpty);
     // Later generations adopt the requested recording mode when they activate.
     static_cast<void>(state.Activation.SetExecution(state.Execution));
     state.IsExecutionPending = state.Execution != renderer::RenderGraphExecution::Direct;
@@ -3739,6 +3765,9 @@ QString RenderGraphPreview::GetDisplayStatus() const
     const auto withFailures = [this](const QString& progress) {
         return mFailureText.isEmpty() == true ? progress : QStringLiteral("%1 %2").arg(progress, mFailureText);
     };
+    const renderer::RenderGraph* activeOrNull = mState->Activation.GetActiveOrNull();
+    QStringList drawn{activeOrNull != nullptr ? DescribeEmptyExternalInputs(*activeOrNull) : QString{}, mFailureText};
+    drawn.removeAll(QString{});
     switch (mState->Activation.GetReport().Candidate)
     {
         case renderer::RenderGraphCandidateState::Preparing:
@@ -3750,9 +3779,9 @@ QString RenderGraphPreview::GetDisplayStatus() const
         case renderer::RenderGraphCandidateState::None:
             return mImage.isNull() == true && mState->HasGpuFrame == false
                        ? withFailures(QStringLiteral("Preparing renderer…"))
-                       : mFailureText;
+                       : drawn.join(QLatin1Char(' '));
     }
-    return mFailureText;
+    return drawn.join(QLatin1Char(' '));
 }
 
 void RenderGraphPreview::pollFailures()

@@ -61,13 +61,13 @@ using EdgeBytes = StaticArray<uint8, CAPACITY * EDGE_BYTES>;
 using PixelSums = StaticArray<math::Vector4, PIXEL_COUNT * renderer::RENDER_GRAPH_ACCUMULATION_WORDS>;
 using ProbeWords = StaticArray<uint32, PROBE_WORDS>;
 
-bool Expect(bool condition, std::string_view what) noexcept
+bool Expect(bool isMet, std::string_view what) noexcept
 {
-    if (condition == false)
+    if (isMet == false)
     {
         LUDUS_LOG_ERROR(LOG_INPUTS, "Failed: {}", what);
     }
-    return condition;
+    return isMet;
 }
 template <typename Poll>
 bool WaitUntilReady(std::string_view operation, RasterStatus status, Poll poll) noexcept

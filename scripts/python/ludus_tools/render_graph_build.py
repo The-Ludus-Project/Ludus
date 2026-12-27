@@ -160,20 +160,22 @@ def document(data, where):
 
 # Capture is the shared boundary for direct sources, included files and editor drafts.
 # Ignore quoted paths and comments, retaining byte offsets for the editor diagnostic.
-_BUFFER_TOKEN = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\b((?:LudusPrivate)?GraphBuffer[01])\b', re.S)
+_BUFFER_TOKEN = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\b((?:LudusPrivate)?GraphBuffer[01]|LudusExternalInput[01])\b',
+                           re.S)
 
 
 def validate_buffer_access(relative, data, ports):
     for match in _BUFFER_TOKEN.finditer(data):
         if not match[1]:
             continue
-        slot = int(match[1][-1:])
-        member = ports.get(slot)
+        name = match[1].decode()
+        # External inputs number their own slots, so their ports are keyed by binding name.
+        member = ports.get(name if name.startswith('LudusExternalInput') else int(name[-1]))
         target = f'resources.{member}' if member else 'the named Buffer field on the callback Resources parameter'
         line = data.count(b'\n', 0, match.start()) + 1
         column = match.start() - data.rfind(b'\n', 0, match.start())
         fail('ShaderInterface', relative,
-             f'{line}:{column}: {match[1].decode()} is private to the renderer. Use {target} instead. '
+             f'{line}:{column}: {name} is private to the renderer. Use {target} instead. '
              'Pass the named field to helpers. Use Shader API → Add Resource Access if the parameter is missing.',
              location={'source': relative, 'line': line, 'column': column})
 
@@ -1340,8 +1342,10 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
         if identity in programs:
             ports = snapshot.buffer_ports.setdefault(programs[identity]['source'], {})
             for field in fields:
-                if ports.setdefault(field['slot'], field['field']) != field['field']:
-                    ports[field['slot']] = None
+                key = (buffers.external_input_name(field['slot']) if buffers.is_external_input(field['record'])
+                       else field['slot'])
+                if ports.setdefault(key, field['field']) != field['field']:
+                    ports[key] = None
     layout_sources = {resource['shader_struct']['source'] for plan in plans for resource in plan['resources'].values()
                       if 'shader_struct' in resource}
     layout_sources |= {field['record']['source'] for fields in declared.values() for field in fields
@@ -1641,8 +1645,8 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
         if check_gpu_profiles:
             require(any(ray.supports_records(target, profile) for target in value['profiles'] for profile in ray_profiles),
                     'Capability', 'profiles',
-                    'WebGPU and Direct3D 12 scene compute require an ordered native structured Buffer and software '
-                    'traversal; Direct3D 12 also excludes shader textures and the visibility buffer. '
+                    'WebGPU and Direct3D 12 scene compute require an ordered native structured Buffer or an external '
+                    'input, and software traversal; Direct3D 12 also excludes shader textures and the visibility buffer. '
                     'Set every scene pass to ComputeBvh or select a raster configuration.')
         programs = linked_programs
         for program_identity in programs:

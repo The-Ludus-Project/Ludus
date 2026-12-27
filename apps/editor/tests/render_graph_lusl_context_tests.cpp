@@ -203,7 +203,7 @@ QJsonObject ReadReference(const Packages& packages, const QString& directory)
 }
 
 /// A package whose compute program reads and writes Buffer `items`, which `record` types; empty for raw words.
-QMap<QString, QByteArray> MakeResourcePackage(const QJsonObject& record)
+QMap<QString, QByteArray> MakeResourcePackage(const QJsonObject& record, bool isWritable = true)
 {
     QJsonObject buffer{{QStringLiteral("id"), QStringLiteral("store")},
                        {QStringLiteral("kind"), QStringLiteral("Buffer")}};
@@ -212,6 +212,13 @@ QMap<QString, QByteArray> MakeResourcePackage(const QJsonObject& record)
         buffer.insert(QStringLiteral("shader_struct"), record);
     }
     const QString bufferType = QStringLiteral("Buffer");
+    QJsonArray outputs;
+    if (isWritable == true)
+    {
+        outputs.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("items")},
+                                   {QStringLiteral("type"), bufferType},
+                                   {QStringLiteral("target"), QStringLiteral("items")}});
+    }
     const QJsonObject pass{
         {QStringLiteral("id"), QStringLiteral("trace")},
         {QStringLiteral("kind"), QStringLiteral("ComputePipeline")},
@@ -219,10 +226,7 @@ QMap<QString, QByteArray> MakeResourcePackage(const QJsonObject& record)
          QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("items")}, {QStringLiteral("type"), bufferType}},
                     QJsonObject{{QStringLiteral("id"), QStringLiteral("albedo")},
                                 {QStringLiteral("type"), QStringLiteral("ColorTexture")}}}},
-        {QStringLiteral("outputs"),
-         QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("items")},
-                                {QStringLiteral("type"), bufferType},
-                                {QStringLiteral("target"), QStringLiteral("items")}}}},
+        {QStringLiteral("outputs"), outputs},
         {QStringLiteral("shaders"),
          QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("compute")},
                                 {QStringLiteral("stage"), QStringLiteral("compute")},
@@ -439,6 +443,20 @@ TEST_CASE("In-process graph resources declare words, textures and records",
           "StoreEdges(in uint32 recordIndex, in uint32 elementIndex, in Edge element); };\n"
           "struct TraceResources { GraphReadOnlyTextureView Albedo; GraphWritableItemView Items; };\n};\n");
     CHECK(CheckInProcess(context, temporary.filePath(QStringLiteral("records")), SOURCE).isEmpty() == true);
+
+    // A host-published record has the active count and no store.
+    QJsonObject external = record;
+    external.insert(QStringLiteral("world_data"), true);
+    external.insert(QStringLiteral("external_input"), QJsonObject{{QStringLiteral("version"), 1}});
+    REQUIRE(MakeRenderGraphLuslContext(MakeResourcePackage(external, false), MANIFEST, SOURCE, {}, context, error) ==
+            true);
+    const QString resources = QString::fromUtf8(context.Files.value(RESOURCES_FILE));
+    CHECK(resources.contains(QStringLiteral(
+              "struct GraphExternalItemView { uint32 GetCount(); Item Load(in uint32 index); uint32 GetActiveCount(); "
+              "uint32 GetByteSize(); uint32 LoadWord(in uint32 byteOffset);")) == true);
+    CHECK(resources.contains(QStringLiteral("GraphExternalItemView Items;")) == true);
+    CHECK(resources.contains(QStringLiteral("Store")) == false);
+    CHECK(CheckInProcess(context, temporary.filePath(QStringLiteral("external")), SOURCE).isEmpty() == true);
 }
 
 TEST_CASE("In-process graph resources explain what a draft cannot supply",

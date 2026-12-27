@@ -104,6 +104,9 @@ constexpr qsizetype MAX_BROWSER_SET_BYTES = 4 * static_cast<qsizetype>(format::M
                                   "build, recook its browser profiles, and reload the Editor.");
         case Stage::Resize:
             return QStringLiteral("Graph target allocation failed. Reduce the configuration's target size and recook.");
+        case Stage::ExternalInputs:
+            return QStringLiteral("Binding the graph's external World Data inputs failed. Recook the configuration "
+                                  "and reload the Editor.");
         case Stage::None:
             return QStringLiteral("The cooked interface was rejected. Cook all choices together with the same "
                                   "static vertex and uniform layouts.");
@@ -292,6 +295,8 @@ void BrowserRenderGraph::stage(const RenderScene& scene)
             reject(QStringLiteral("Could not initialize the graph preview. Reopen the World to retry."));
             return;
         }
+        // The browser Editor publishes no World Data, so its inputs read empty sets.
+        mActivation.SetMissingExternalInput(renderer::RenderGraphMissingExternalInput::UseEmpty);
         mIsActivationReady = true;
     }
     static_cast<void>(
@@ -660,7 +665,10 @@ void BrowserRenderGraph::finishReadback()
     mImage = mReader.TakeImage();
     mImageWorld = mRenderedWorld;
     ++mImageSerial;
-    mStatus = mSelection;
+    const renderer::RenderGraph* drawnOrNull = mActivation.GetActiveOrNull();
+    mStatus = drawnOrNull != nullptr && drawnOrNull->GetExternalInputCount() != 0
+                  ? mSelection + QStringLiteral(" · World Data inputs are empty in the browser Editor")
+                  : mSelection;
     mPhase = Phase::Graph;
 }
 } // namespace ludus::editor

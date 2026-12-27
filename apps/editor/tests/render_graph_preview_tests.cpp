@@ -1705,6 +1705,48 @@ TEST_CASE("RG3b preview publishes only complete frames and matches the live path
     preview.Detach();
 }
 
+TEST_CASE("A graph that reads unpublished World Data draws empty sets and names them",
+          "[editor][render-graph][preview][external-inputs]")
+{
+    DeviceFixture device({}, false);
+    if (device.IsAvailable == false)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    RenderGraphPreview preview = MakePreview();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    // The pass traces scene queries, so it needs a World that packs for them.
+    RenderGraphExtraction extraction;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(MakeScene({1, 0, 0, 1}), {}, 1, extraction, error) == true);
+    extraction.View.OrthographicCamera = true;
+    preview.SetExtraction(extraction);
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    const bool hasFrame = TickUntil(preview, [&]() { return preview.GetPresentedGeneration() == 1; });
+    INFO(preview.GetStatus().toStdString());
+    REQUIRE(hasFrame == true);
+    // No record is active, so no edge paints its color.
+    const QImage image = preview.GetImage();
+    REQUIRE(image.isNull() == false);
+    for (int32 y = 0; y < image.height(); ++y)
+    {
+        for (int32 x = 0; x < image.width(); ++x)
+        {
+            CHECK(image.pixelColor(x, y).rgb() == QColor(Qt::black).rgb());
+        }
+    }
+    const QString status = preview.GetDisplayStatus();
+    CHECK(status.contains(QStringLiteral("No World Data is published here for Main/edges")) == true);
+    CHECK(status.contains(QStringLiteral("0 active records")) == true);
+    CHECK(status.contains(QStringLiteral("RenderGraphActivation::SetExternalInput")) == true);
+
+    // The notice belongs to the drawn graph and leaves with it.
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedGeneration() == 2; }) == true);
+    CHECK(preview.GetDisplayStatus().contains(QStringLiteral("World Data")) == false);
+    preview.Detach();
+}
+
 TEST_CASE("Pixel inspection explains unavailable attachments without reading stale allocations",
           "[editor][render-graph][viewport-step]")
 {
@@ -2794,7 +2836,7 @@ TEST_CASE("a failed candidate names the World input it cannot draw and the repai
     // Every stage other than None has its own clause and next step.
     QStringList clauses;
     for (uint8 value = static_cast<uint8>(renderer::RenderGraphFailureStage::Setup);
-         value <= static_cast<uint8>(renderer::RenderGraphFailureStage::RayScene);
+         value <= static_cast<uint8>(renderer::RenderGraphFailureStage::ExternalInputs);
          ++value)
     {
         const QString clause = DescribeRenderGraphFailureStage(static_cast<renderer::RenderGraphFailureStage>(value));

@@ -2324,9 +2324,10 @@ struct ExternalInputOptions final
     uint8 Digest = 0x5A;
     std::string_view Name = "Main/edges";
 };
+using PassExternalInputs = StaticArray<uint32, format::MAX_PASS_EXTERNAL_INPUTS>;
 /// A version 58 scene compute generation whose one pass reads slots of the given external inputs.
 Array<uint8> MakeExternalInputPackageBytes(BorrowedView<const ExternalInputOptions> inputs,
-                                           const StaticArray<uint32, format::MAX_PASS_EXTERNAL_INPUTS>& slots,
+                                           const PassExternalInputs& slots,
                                            format::StageRole compute = format::StageRole::PersistentRayCompute,
                                            const PackageOptions& base = {})
 {
