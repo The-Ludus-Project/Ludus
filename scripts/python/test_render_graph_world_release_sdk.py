@@ -113,6 +113,7 @@ class WorldReleaseSdkTests(unittest.TestCase):
         with zipfile.ZipFile(self.package() / 'game.zip') as archive:
             raw = archive.read('build-info.json')
             self.assertNotIn(str(self.base).encode(), raw)
+            self.assertNotIn(str(self.compiler).encode(), raw)
             graph = json.loads(raw)['world']['graph']
             tools = graph['tools']
             self.assertEqual(tools['slangcSha256'], file_digest(self.compiler))
@@ -121,16 +122,17 @@ class WorldReleaseSdkTests(unittest.TestCase):
             self.assertEqual(graph['table'], hashlib.sha256(archive.read(
                 world_release.BOUND_GRAPHS + '/bindings.json')).hexdigest())
         self.development.rename(self.base / 'removed')
-        self.package(explicit=True)
-        self.package()
+        for explicit in (True, False):
+            with zipfile.ZipFile(self.package(explicit=explicit) / 'game.zip') as archive:
+                self.assertEqual(json.loads(archive.read('build-info.json'))['world']['graph'], graph)
 
     def test_release_with_and_without_default_sdk(self):
         self.check_release()
 
-    @unittest.skipUnless(os.environ.get('LUDUS_TEST_SLANGC'), 'set LUDUS_TEST_SLANGC to the pinned slangc')
+    @unittest.skipUnless(os.environ.get('LUDUS_RG1_SLANG'), 'set LUDUS_RG1_SLANG to the pinned slangc')
     def test_real_slang_compiler(self):
         self.builder.runner.stop()
-        self.compiler = Path(os.environ['LUDUS_TEST_SLANGC']).resolve()
+        self.compiler = Path(os.environ['LUDUS_RG1_SLANG']).resolve()
         self.write_presets()
         with patch.object(fixtures.build, 'run_stage', wraps=fixtures.build.run_stage) as stages:
             self.check_release()
@@ -139,6 +141,29 @@ class WorldReleaseSdkTests(unittest.TestCase):
             command = call.args[0]
             self.assertEqual(Path(command[1]), self.sdk / 'lib/cmake/Ludus/shaders/compile_shader.py')
             self.assertEqual(Path(command[command.index('--compiler') + 1]), self.compiler)
+
+    @unittest.skipUnless(all(os.environ.get('LUDUS_RG1_' + name) for name in ('SLANG', 'VALIDATOR', 'CROSS')),
+                         'set LUDUS_RG1_SLANG, LUDUS_RG1_VALIDATOR and LUDUS_RG1_CROSS for pinned translation')
+    def test_real_translator_and_validator(self):
+        self.builder.runner.stop()
+        self.compiler = Path(os.environ['LUDUS_RG1_SLANG']).resolve()
+        translator = Path(os.environ['LUDUS_RG1_CROSS']).resolve()
+        validator = Path(os.environ['LUDUS_RG1_VALIDATOR']).resolve()
+        self.write_presets()
+        self.configure_translation(translator, validator)
+        with patch.object(fixtures.build, 'run_stage', wraps=fixtures.build.run_stage) as stages:
+            with zipfile.ZipFile(self.package(explicit=True) / 'game.zip') as archive:
+                raw = archive.read('build-info.json')
+                tools = json.loads(raw)['world']['graph']['tools']
+        for name, tool in [('spirvCrossSha256', translator), ('validatorSha256', validator),
+                           ('slangcSha256', self.compiler)]:
+            self.assertNotIn(str(tool).encode(), raw)
+            self.assertEqual(tools[name], file_digest(tool))
+        translated = [call.args[0] for call in stages.call_args_list if '--spirv-cross' in call.args[0]]
+        self.assertTrue(translated)
+        for command in translated:
+            self.assertEqual(Path(command[command.index('--spirv-cross') + 1]), translator)
+            self.assertEqual(Path(command[command.index('--validator') + 1]), validator)
 
     def test_explicit_sdk_overrides_the_locked_release(self):
         override = self.base / 'alternate'
@@ -171,16 +196,19 @@ class WorldReleaseSdkTests(unittest.TestCase):
             self.assertNotIn('graph', json.loads(archive.read('build-info.json'))['world'])
             self.assertFalse(any(name.startswith(world_release.BOUND_GRAPHS) for name in archive.namelist()))
 
-    def test_translator_has_a_separate_identity_and_matches_the_release_pin(self):
-        from test_project_setup import write_translator
-        translator = write_translator(self.base, self.sdk)
+    def configure_translation(self, translator, validator):
         (self.development / 'lib/cmake/Ludus/shaders/spirv_cross_toolchain.json').write_text('{}')
         self.manifest.write_text(json.dumps({**self.builder.value(), 'profiles': ['metal', 'glsl']}))
         path = self.project / 'CMakeUserPresets.json'
         presets = json.loads(path.read_text())
         presets['configurePresets'][1]['cacheVariables'].update(
-            LUDUS_SPIRV_CROSS=str(translator), LUDUS_SPIRV_VALIDATOR=str(self.compiler))
+            LUDUS_SPIRV_CROSS=str(translator), LUDUS_SPIRV_VALIDATOR=str(validator))
         path.write_text(json.dumps(presets))
+
+    def test_translator_has_a_separate_identity_and_matches_the_release_pin(self):
+        from test_project_setup import write_translator
+        translator = write_translator(self.base, self.sdk)
+        self.configure_translation(translator, self.compiler)
         with zipfile.ZipFile(self.package() / 'game.zip') as archive:
             tools = json.loads(archive.read('build-info.json'))['world']['graph']['tools']
             self.assertEqual(tools['spirvCrossSha256'], file_digest(translator))
