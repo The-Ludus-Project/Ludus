@@ -66,7 +66,7 @@ def is_neutral(rgb):
     return rgb[0] == rgb[1] == rgb[2]
 
 
-def make_capture(path, pixels, *, graph=False, partial=False, failed=False, width=None):
+def make_capture(path, pixels, *, graph=False, partial=False, failed=False, width=None, flags=0):
     width = width or len(pixels)
     height = len(pixels) // width
     header = bytearray(256)
@@ -76,7 +76,9 @@ def make_capture(path, pixels, *, graph=False, partial=False, failed=False, widt
         struct.pack_into('<12I', header, 8, 1, 256, 16, flags, width, height, 1, 1, int(failed), 2, 3, 1)
     else:
         header[:8] = b'LUHDR01\0'
-        struct.pack_into('<10I', header, 8, 1, 1, 1, 256, width, height, 1, 3, 2, 3 | (32 if partial else 0))
+        struct.pack_into('<10I', header, 8, 1, 1, 1, 256, width, height, 1, 3, 2,
+                         (flags or 3) | (32 if partial else 0))
+        struct.pack_into('<f', header, 92, 550e-9 if flags & 256 else 0)
     path.write_bytes(header + b''.join(struct.pack('<fffI', *pixel) for pixel in pixels))
 
 
@@ -118,6 +120,30 @@ class RenderComparisonTests(unittest.TestCase):
         heatmap = read_heatmap(html)
         self.assertTrue(is_neutral(heatmap[0, 0]) and is_neutral(heatmap[0, 1]))
         self.assertGreater(get_lightness(heatmap[0, 2]), FULL_SCALE_LIGHTNESS)
+
+    def test_regression_check_requires_the_same_recorded_integral(self):
+        cpu, gpu, optical = 1, 64, 256
+        pixels = [(1, 2, 3, 1)]
+        baseline = self.root / 'baseline.luhdr'
+        candidate = self.root / 'candidate.luhdr'
+        for first, second, cause in (
+                (cpu | optical | 32768 | 65536, gpu | optical | 32768 | 65536, None),
+                # Path and light sampling select an estimator of the same integral.
+                (cpu | optical | 32768, gpu | optical | 32768 | 65536 | 262144, None),
+                (cpu | optical, gpu | optical | 32768, 'optical_connection'),
+                (cpu | optical | 32768, gpu | optical | 32768 | 524288, 'optical_edge_boundary'),
+                (cpu | optical | 131072, gpu | optical | 131072, 'do not record optical_analyzer')):
+            with self.subTest(first=first, second=second):
+                self.output.unlink(missing_ok=True)
+                make_capture(baseline, pixels, flags=first)
+                make_capture(candidate, pixels, flags=second)
+                result = self.compare(baseline, candidate, '--max-rmse', '0', check=False)
+                report = json.loads(result.stdout)
+                self.assertEqual(result.returncode, 0 if cause is None else 1)
+                self.assertEqual(len(report['warnings']), 0 if cause is None else 1)
+                self.assertEqual(report['warnings'], report['regression']['failures'])
+                if cause is not None:
+                    self.assertIn(cause, report['warnings'][0])
 
     def test_display_comparison_composites_alpha_and_reads_embedded_profile(self):
         from PIL import Image, ImageCms
