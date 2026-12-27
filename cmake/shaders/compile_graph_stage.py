@@ -391,26 +391,73 @@ def write_glsl_lines(compile_variant, artifact, output, stage, translator):
 # DXC embeds the debug module for -Zi with -Qembed_debug. Thanks to Microsoft, DxcCompilerAdapter,
 # https://github.com/microsoft/DirectXShaderCompiler/blob/v1.9.2609/tools/clang/tools/dxcompiler/dxcompilerobj.cpp.
 DXIL_DEBUG_ATTACHMENT = re.compile(r',? !dbg !(\d+)\b')
+# DXC keeps type-based alias hints only in the debug module. They don't change the instruction.
+DXIL_ALIAS_ATTACHMENT = re.compile(r', !tbaa !\d+\b')
+DXIL_NAME = r'(?:"[^"]*"|[-\w$.]+)'
+DXIL_LOCAL = re.compile('%' + DXIL_NAME)
+DXIL_RESULT = re.compile(f'(%{DXIL_NAME}) = ')
+DXIL_LABEL = re.compile(f'({DXIL_NAME}):$')
+DXIL_UNNAMED_LABEL = re.compile(r'; <label>:(\d+)\b')
+DXIL_NAMED_PARAMETER = re.compile(rf'\s(%{DXIL_NAME})$')
+
+
+def dxil_function_rows(lines):
+    """Number a function's parameters, blocks and results in definition order.
+
+    DXC strips value names from the shipped module and keeps them in the debug module, so
+    `%7 = fmul fast float %6, %3` and `%.i0 = fmul fast float %5, %2` can be one instruction.
+    An unnamed entry block or parameter takes the next LLVM number without printing it.
+    """
+    index, signature, _ = lines[0]
+    head, _, rest = signature.partition('(')
+    parameters, _, tail = rest.rpartition(')')
+    names, unnamed, types = {}, 0, []
+    for parameter in parameters.split(', ') if parameters else []:
+        named = DXIL_NAMED_PARAMETER.search(parameter)
+        name = named[1] if named else f'%{unnamed}'
+        unnamed += named is None
+        names[name] = f'%#{len(names)}'
+        types.append(parameter[:named.start()] if named else parameter)
+    rows = [(index, f'{head}({", ".join(types)}){tail}', None)]
+    if len(lines) < 2 or lines[1][1] is not None:
+        names[f'%{unnamed}'] = f'%#{len(names)}'
+    for index, code, detail in lines[1:]:
+        name = detail if code is None else (DXIL_RESULT.match(code) or [None, None])[1]
+        if name is not None:
+            names[name] = f'%#{len(names)}'
+        # Only the debug module can name the entry block, so its label is not a row.
+        if code is not None or len(rows) > 1:
+            rows.append((index, code, detail))
+    for index, code, detail in rows:
+        if code is None:
+            yield names[detail] + ':', index, None
+        else:
+            yield DXIL_LOCAL.sub(lambda match: names.get(match[0], match[0]), code), index, detail
 
 
 def dxil_instructions(text):
-    """Retain function boundaries, blocks, instructions and operands, including SSA IDs.
+    """Retain function boundaries, blocks, instructions and operands, whatever their values are named.
 
-    Skip only debug intrinsics, source attachments and DXC comments. A changed instruction,
-    even a renumbered operand, makes this mapping unsafe.
+    Skip only debug intrinsics, source attachments, alias hints and DXC comments. A changed
+    instruction, type, constant or operand makes this mapping unsafe.
     """
-    inside = False
+    function = []
     for index, line in enumerate(text.split('\n')):
         code = line.partition(';')[0].strip()
-        if code.startswith('define '):
-            inside = True
-        if not inside or not code or code.startswith('call void @llvm.dbg.'):
+        if not function and not code.startswith('define '):
             continue
-        match = DXIL_DEBUG_ATTACHMENT.search(code)
-        location = match[1] if match and not code.startswith('define ') else None
-        yield DXIL_DEBUG_ATTACHMENT.sub('', code), index, location
+        label = DXIL_LABEL.match(code) or DXIL_UNNAMED_LABEL.match(line)
+        if label:
+            function.append((index, None, '%' + label[1]))
+            continue
+        if not code or code.startswith('call void @llvm.dbg.'):
+            continue
+        match = DXIL_DEBUG_ATTACHMENT.search(code) if function else None
+        code = DXIL_ALIAS_ATTACHMENT.sub('', DXIL_DEBUG_ATTACHMENT.sub('', code))
+        function.append((index, code, match[1] if match else None))
         if code == '}':
-            inside = False
+            yield from dxil_function_rows(function)
+            function = []
 
 
 def write_dxil_lines(compile_variant, artifact, output):
@@ -418,7 +465,9 @@ def write_dxil_lines(compile_variant, artifact, output):
     plain = output / 'artifact.dxilasm'
     debug = output / 'line-map.dxilasm'
     compile_variant('dxil-asm', plain, [], None)
-    compile_variant('dxil-asm', debug, ['-Xdxc', '-Qembed_debug'], '-g1')
+    # -Zi goes to DXC alone: Slang's -g1 also changes the HLSL it emits, and DXC then optimizes
+    # large shaders differently.
+    compile_variant('dxil-asm', debug, ['-Xdxc', '-Zi', '-Xdxc', '-Qembed_debug'], None)
     text = plain.read_text(encoding='utf-8').rstrip('\0')
     annotated = debug.read_text(encoding='utf-8').rstrip('\0')
     shader_hash = re.search(r'^;\s*shader hash:\s*([0-9a-fA-F]{32})\b', text, re.M)
@@ -435,7 +484,14 @@ def write_dxil_lines(compile_variant, artifact, output):
     lines = output / 'artifact.lines.dxil.json'
     metadata = dict(re.findall(r'^!(\d+) = (?:distinct )?(!DI(?:File|Location|Subprogram|LexicalBlock(?:File)?)\(.*\))$',
                                annotated, re.M))
-    lines.write_text(json.dumps({'locations': locations, 'metadata': metadata}))
+    # DXC locations count physical lines of the HLSL Slang gave it, whatever its `#line` directives say.
+    # The debug module embeds that HLSL as !dx.source.contents = !{!N}, with !N = !{!"name", !"text"}.
+    contents = re.search(r'^!dx\.source\.contents = !\{!(\d+)\}$', annotated, re.M)
+    source = contents and re.search(rf'^!{contents[1]} = !\{{!"([^"]*)", !"([^"]*)"\}}$', annotated, re.M)
+    if not source:
+        raise RuntimeError('RG1 DXC embedded no HLSL source. Choose another Target Code profile.')
+    lines.write_text(json.dumps({'locations': locations, 'metadata': metadata,
+                                 'source': {'name': source[1], 'text': source[2]}}))
     return lines
 
 

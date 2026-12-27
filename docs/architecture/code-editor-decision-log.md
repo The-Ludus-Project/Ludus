@@ -1822,9 +1822,13 @@ resolution for that selection is independent of the package’s other profiles.
 - **DXIL** uses Slang’s `dxil-asm` target through the same pinned Windows DXC
   libraries as the signed `-g0` build. The plain listing must carry the
   container’s shader hash. A second listing with embedded debug information
-  supplies `!DILocation` records. Function bodies must agree in order, including
-  operands, after removing debug intrinsics, debug attachments and comments.
-  Only then can an instruction’s innermost file and line be transferred to the
+  supplies `!DILocation` records. DXC gets `-Zi` directly, because Slang’s `-g1`
+  changes the HLSL it emits and can change the optimized code. DXC names values
+  only in the debug module, so function bodies must agree in order, including
+  operands, after numbering values and blocks by definition and removing debug
+  intrinsics, debug and alias attachments and comments. A location counts lines
+  of the HLSL embedded in the debug module, whose `#line` directives name the
+  source. Only then can an instruction’s innermost file and line reach the
   plain listing. A missing location stays unmapped. A missing hash or changed
   instruction prevents publication.
 
