@@ -553,6 +553,7 @@ bool VoxelEditSession::LoadFromAsset(const QString& entityKey,
                                      const QString& entityName,
                                      const QString& projectRelativePath,
                                      const QString& absolutePath,
+                                     uint64 initialRevision,
                                      QString& outError)
 {
     QByteArray bytes;
@@ -561,6 +562,17 @@ bool VoxelEditSession::LoadFromAsset(const QString& entityKey,
     {
         return failWithMessage(outError, outError);
     }
+    return loadBytes(entityKey, entityName, projectRelativePath, absolutePath, initialRevision, bytes, outError);
+}
+
+bool VoxelEditSession::loadBytes(const QString& entityKey,
+                                 const QString& entityName,
+                                 const QString& projectRelativePath,
+                                 const QString& absolutePath,
+                                 uint64 initialRevision,
+                                 const QByteArray& bytes,
+                                 QString& outError)
+{
     voxel::VoxelGrid decoded;
     const voxel::VoxelResult decodeResult = voxel::TryDecodeVoxelAsset(
         BorrowedView<const uint8>(reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())),
@@ -608,23 +620,21 @@ bool VoxelEditSession::LoadFromAsset(const QString& entityKey,
     mPublishedGrid = decoded;
     mPublishedCache = foundation::Move(cache);
     mPublishedAsset = asset;
-    mRevisionState.Reset(1);
-    mWorkingRevision = 1;
-    mSavedRevision = 1;
-    mUndoStack.clear();
-    mRedoStack.clear();
+    mRevisionState.Reset(initialRevision);
+    mWorkingRevision = initialRevision;
+    mSavedRevision = initialRevision;
+    mEdits.clear();
     mPendingPatches.clear();
     mLastReport = voxel::VoxelEditReport{};
-    mLastReport.Revision = 1;
+    mLastReport.Revision = initialRevision;
     mLastReport.RebuiltChunkCount = rebuiltChunks;
     mLastError.clear();
     return true;
 }
 
-bool VoxelEditSession::ImportSourceToAsset(const QString& sourcePath,
-                                           const QString& destinationLuvoxPath,
-                                           uint32 cellSizeMicrometres,
-                                           QString& outError)
+namespace
+{
+bool CookVoxelSource(const QString& sourcePath, uint32 cellSizeMicrometres, QByteArray& outBytes, QString& outError)
 {
     QByteArray sourceBytes;
     const int64 limitBytes = sourcePath.endsWith(QStringLiteral(".vox"), Qt::CaseInsensitive) == true
@@ -659,8 +669,35 @@ bool VoxelEditSession::ImportSourceToAsset(const QString& sourcePath,
                     QStringLiteral("Cannot cook %1 (%2). Check grid and palette limits and retry.")
                         .arg(sourcePath, DescribeVoxelFailure(cookResult)));
     }
-    const QByteArray output(reinterpret_cast<const char*>(cooked.GetData()), static_cast<qsizetype>(cooked.GetSize()));
-    return WriteEditorFileAtomically(destinationLuvoxPath, output, outError);
+    outBytes = QByteArray(reinterpret_cast<const char*>(cooked.GetData()), static_cast<qsizetype>(cooked.GetSize()));
+    return true;
+}
+} // namespace
+
+bool VoxelEditSession::ImportSourceToAsset(const QString& sourcePath,
+                                           const QString& destinationLuvoxPath,
+                                           uint32 cellSizeMicrometres,
+                                           QString& outError)
+{
+    QByteArray bytes;
+    return CookVoxelSource(sourcePath, cellSizeMicrometres, bytes, outError) == true &&
+           WriteEditorFileAtomically(destinationLuvoxPath, bytes, outError) == true;
+}
+
+bool VoxelEditSession::PrepareImport(const VoxelEditSession& current,
+                                     const QString& sourcePath,
+                                     uint32 cellSizeMicrometres,
+                                     QString& outError)
+{
+    QByteArray bytes;
+    return CookVoxelSource(sourcePath, cellSizeMicrometres, bytes, outError) == true &&
+           loadBytes(current.mEntityKey,
+                     current.mEntityName,
+                     current.mProjectRelativePath,
+                     current.mAbsolutePath,
+                     current.GetRequestedRevision() + 1,
+                     bytes,
+                     outError) == true;
 }
 
 void VoxelEditSession::Clear() noexcept
@@ -675,8 +712,7 @@ void VoxelEditSession::Clear() noexcept
     mPublishedCache.Clear();
     mPublishedAsset = {};
     mRevisionState.Reset(0);
-    mUndoStack.clear();
-    mRedoStack.clear();
+    mEdits.clear();
     mPendingPatches.clear();
     mWorkingRevision = 0;
     mSavedRevision = 0;
@@ -703,14 +739,17 @@ bool VoxelEditSession::RequestEdit(const voxel::VoxelEditRequest& request,
     }
     const uint64 nextRevision = mRevisionState.RequestNext();
     patch.Revision = nextRevision;
-    mWorkingRevision = nextRevision;
-    mRedoStack.clear();
-    if (static_cast<usize>(mUndoStack.size()) >= MAX_VOXEL_UNDO_STEPS)
+    while (mEdits.isEmpty() == false && mEdits.last().Patch.Revision != mWorkingRevision)
     {
-        mUndoStack.removeFirst();
+        mEdits.removeLast();
     }
-    mUndoStack.append(patch);
-    mPendingPatches.append(PendingPatch{ .Patch = patch, .IsUndo = false });
+    if (static_cast<usize>(mEdits.size()) >= MAX_VOXEL_UNDO_STEPS)
+    {
+        mEdits.removeFirst();
+    }
+    mEdits.append(Edit{ .BeforeRevision = mWorkingRevision, .Patch = patch });
+    mWorkingRevision = nextRevision;
+    mPendingPatches.append(foundation::Move(patch));
     mLastError.clear();
     if (outRequestedRevisionOrNull != nullptr)
     {
@@ -723,68 +762,45 @@ bool VoxelEditSession::RequestEdit(const voxel::VoxelEditRequest& request,
     return true;
 }
 
-bool VoxelEditSession::Undo(QString& outError, bool shouldPublishImmediately, uint64* outRequestedRevisionOrNull)
+bool VoxelEditSession::Replay(const QVector<uint64>& revisions, bool isUndo, QString& outError)
 {
-    if (CanUndo() == false)
+    uint64 head = mWorkingRevision;
+    QVector<voxel::VoxelEditPatch> patches;
+    for (const uint64 revision : revisions)
     {
-        return failWithMessage(outError, QStringLiteral("There are no voxel edits to undo. Make an edit first."));
+        const Edit* foundOrNull = nullptr;
+        for (const Edit& edit : mEdits)
+        {
+            if (edit.Patch.Revision == revision && (isUndo == true ? revision : edit.BeforeRevision) == head)
+            {
+                foundOrNull = &edit;
+                break;
+            }
+        }
+        if (foundOrNull == nullptr)
+        {
+            return failWithMessage(outError,
+                                   QStringLiteral("Voxel history changed. Review the current grid and retry."));
+        }
+        patches.append(foundOrNull->Patch);
+        head = isUndo == true ? foundOrNull->BeforeRevision : revision;
     }
-    voxel::VoxelEditPatch patch = mUndoStack.last();
-    const voxel::VoxelResult result = voxel::TryUndoVoxelEdit(mWorkingGrid, patch);
-    if (result.IsSuccess() == false)
+    voxel::VoxelGrid candidate = mWorkingGrid;
+    for (const voxel::VoxelEditPatch& patch : patches)
     {
-        return failWithMessage(outError,
-                               QStringLiteral("Could not undo the voxel edit (%1). Reload the voxel asset and retry.")
-                                   .arg(DescribeVoxelFailure(result)));
+        const voxel::VoxelResult result =
+            isUndo == true ? voxel::TryUndoVoxelEdit(candidate, patch) : voxel::TryRedoVoxelEdit(candidate, patch);
+        if (result.IsSuccess() == false)
+        {
+            return failWithMessage(outError,
+                                   QStringLiteral("Cannot replay the grid edit (%1). Reload the asset and retry.")
+                                       .arg(DescribeVoxelFailure(result)));
+        }
     }
-    mUndoStack.removeLast();
-    const uint64 nextRevision = mRevisionState.RequestNext();
-    patch.Revision = nextRevision;
-    mWorkingRevision = nextRevision;
-    mRedoStack.append(patch);
-    mPendingPatches.append(PendingPatch{ .Patch = patch, .IsUndo = true });
-    mLastError.clear();
-    if (outRequestedRevisionOrNull != nullptr)
-    {
-        *outRequestedRevisionOrNull = nextRevision;
-    }
-    if (shouldPublishImmediately == true)
-    {
-        return TryPublishPendingRebuild(nextRevision, outError, false);
-    }
-    return true;
-}
-
-bool VoxelEditSession::Redo(QString& outError, bool shouldPublishImmediately, uint64* outRequestedRevisionOrNull)
-{
-    if (CanRedo() == false)
-    {
-        return failWithMessage(outError,
-                               QStringLiteral("There are no undone voxel edits to redo. Undo an edit first."));
-    }
-    voxel::VoxelEditPatch patch = mRedoStack.last();
-    const voxel::VoxelResult result = voxel::TryRedoVoxelEdit(mWorkingGrid, patch);
-    if (result.IsSuccess() == false)
-    {
-        return failWithMessage(outError,
-                               QStringLiteral("Could not redo the voxel edit (%1). Reload the voxel asset and retry.")
-                                   .arg(DescribeVoxelFailure(result)));
-    }
-    mRedoStack.removeLast();
-    const uint64 nextRevision = mRevisionState.RequestNext();
-    patch.Revision = nextRevision;
-    mWorkingRevision = nextRevision;
-    mUndoStack.append(patch);
-    mPendingPatches.append(PendingPatch{ .Patch = patch, .IsUndo = false });
-    mLastError.clear();
-    if (outRequestedRevisionOrNull != nullptr)
-    {
-        *outRequestedRevisionOrNull = nextRevision;
-    }
-    if (shouldPublishImmediately == true)
-    {
-        return TryPublishPendingRebuild(nextRevision, outError, false);
-    }
+    mWorkingGrid = foundation::Move(candidate);
+    mWorkingRevision = head;
+    mPendingPatches.append(patches);
+    static_cast<void>(mRevisionState.RequestNext());
     return true;
 }
 
@@ -817,9 +833,9 @@ bool VoxelEditSession::TryPublishPendingRebuild(uint64 candidateRevision, QStrin
     // Collect every changed cell across pending patches so rapid edits coalesce without rebuilding untouched chunks.
     voxel::VoxelEditPatch coalesced;
     coalesced.Revision = candidateRevision;
-    for (const PendingPatch& pending : mPendingPatches)
+    for (const voxel::VoxelEditPatch& pending : mPendingPatches)
     {
-        for (const voxel::VoxelCellChange& change : pending.Patch.Changes)
+        for (const voxel::VoxelCellChange& change : pending.Changes)
         {
             if (coalesced.Changes.TryAdd(change) == false)
             {

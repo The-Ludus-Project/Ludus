@@ -58,8 +58,14 @@ public:
     static constexpr foundation::int64 MAX_BYTES = MAX_ENTITIES * MAX_ENTITY_BYTES;
     /// Edits Undo can revert; the oldest is dropped when another is committed.
     static constexpr foundation::usize HISTORY_CAPACITY = 32;
-    /// Undo history of the World draft.
-    using History = DocumentHistory<QJsonObject, HISTORY_CAPACITY, QVector<WorldPropertyChange>>;
+    /// A property transaction or the revision of a grid edit in World history.
+    struct Change final
+    {
+        QVector<WorldPropertyChange> Properties;
+        /// Nonzero for a patch in the active voxel session. Never serialized into the World.
+        foundation::uint64 VoxelRevision = 0;
+    };
+    using History = DocumentHistory<QJsonObject, HISTORY_CAPACITY, Change>;
     /// Largest world schema accepted from a project or the built-in adapter.
     static constexpr foundation::int64 MAX_SCHEMA_BYTES = 65536;
     [[nodiscard]] bool LoadSchema(const QByteArray& bytes, QString& outError, const QString& projectRoot = {});
@@ -95,7 +101,11 @@ public:
     [[nodiscard]] bool Undo() noexcept;
     [[nodiscard]] bool Redo() noexcept;
     /// Stage and publish an entire history jump, including any field-value changes.
-    [[nodiscard]] bool JumpToHistory(foundation::usize cursor) noexcept;
+    /// A jump across grid edits requires the workspace to replay the returned revisions in order.
+    [[nodiscard]] bool JumpToHistory(foundation::usize cursor,
+                                     QVector<foundation::uint64>* outVoxelRevisionsOrNull = nullptr) noexcept;
+    [[nodiscard]] bool RecordVoxelEdit(foundation::uint64 revision) noexcept;
+    void DetachVoxelHistory() noexcept;
     /// Prepare on the owner thread, leaving the accepted World, draft edits and previous plan intact on failure.
     [[nodiscard]] bool PrepareProperties(const QVector<WorldPropertyEdit>& edits,
                                          PreparedWorldProperties& outPlan,

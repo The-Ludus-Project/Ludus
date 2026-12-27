@@ -89,6 +89,44 @@ public:
         return index < Count_ && Entries_[index]->HasPatch == true ? &Entries_[index]->Patch : nullptr;
     }
 
+    /// Detach session-owned patches without disturbing snapshot entries or their applied/redo sides.
+    template <typename Predicate>
+    void RemoveChangesIf(Predicate shouldRemove) noexcept
+    {
+        foundation::usize retained = 0;
+        foundation::usize applied = 0;
+        for (foundation::usize index = 0; index < Count_; ++index)
+        {
+            const Change* changeOrNull = GetChangeOrNull(index);
+            if (changeOrNull != nullptr && shouldRemove(*changeOrNull) == true)
+            {
+                continue;
+            }
+            if (retained != index)
+            {
+                Entries_[retained] = foundation::Move(Entries_[index]);
+            }
+            ++retained;
+            if (index < Cursor_)
+            {
+                ++applied;
+            }
+        }
+        if (retained != Count_)
+        {
+            while (Count_ > retained)
+            {
+                Entries_[--Count_].reset();
+            }
+            Cursor_ = applied;
+            if (Revision_ != ~foundation::uint64{0})
+            {
+                ++Revision_;
+            }
+            BreakGroup();
+        }
+    }
+
     /// Stage a jump using the owner's patch replay and the ordinary snapshot checks for legacy entries.
     template <typename Replay>
     [[nodiscard]] bool JumpToWith(T& inoutCurrent, foundation::usize cursor, Replay replay) noexcept
