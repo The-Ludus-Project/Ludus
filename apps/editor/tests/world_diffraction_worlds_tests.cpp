@@ -46,6 +46,7 @@ using renderer::VirtualDetectorStatus;
 using tests::AddPreset;
 using tests::EditComponent;
 using tests::LoadScene;
+using tests::MakeDefaultWorld;
 using tests::Measure;
 using tests::RequireEqualCells;
 using wave_test::ScreenBench;
@@ -476,6 +477,38 @@ TEST_CASE("The shipped diffraction Worlds save, reopen, move and undo each bound
     REQUIRE(world.Undo() == true);
     RequireEqualCells(shipped, Measure(LoadScene(world)));
     CHECK(world.Draft() == OpenWorld(GetWorldPath(Experiment::SingleSlit)).Draft());
+}
+
+TEST_CASE("Presets in an empty World rebuild both shipped diffraction Worlds",
+          "[editor][world][virtual-detector][diffraction-worlds]")
+{
+    // The steps of "Measure the shipped knife edge and slit" in docs/development/editor-workspace.md.
+    constexpr float64 SOURCE_Z_WORLD = 0.5;
+    constexpr float64 HALF_SLIT_WORLD = 0.025;
+    constexpr float64 HALF_TURN_DEGREES = 180;
+    const QString transform = QStringLiteral("transform");
+    WorldDocument world = MakeDefaultWorld();
+    QString error;
+    const QString left = AddPreset(world, QStringLiteral("Analytic Half-Plane"));
+    REQUIRE(EditComponent(world, left, transform, {{QStringLiteral("rz"), HALF_TURN_DEGREES}}, error) == true);
+    const QString light = AddPreset(world, QStringLiteral("Point Light"));
+    REQUIRE(EditComponent(world,
+                          light,
+                          transform,
+                          {{QStringLiteral("x"), 0}, {QStringLiteral("y"), 0}, {QStringLiteral("z"), SOURCE_Z_WORLD}},
+                          error) == true);
+    AddPreset(world, QStringLiteral("Virtual Detector"));
+    EditDetector(world,
+                 {{QStringLiteral("width"), WINDOW_SIZE_WORLD},
+                  {QStringLiteral("height"), WINDOW_SIZE_WORLD},
+                  {QStringLiteral("columns"), static_cast<int>(ODD_CELLS)},
+                  {QStringLiteral("rows"), static_cast<int>(ODD_CELLS)}});
+    RequireEqualCells(Measure(LoadScene(OpenWorld(GetWorldPath(Experiment::KnifeEdge)))), Measure(LoadScene(world)));
+
+    REQUIRE(EditComponent(world, left, transform, {{QStringLiteral("x"), -HALF_SLIT_WORLD}}, error) == true);
+    const QString right = AddPreset(world, QStringLiteral("Analytic Half-Plane"));
+    REQUIRE(EditComponent(world, right, transform, {{QStringLiteral("x"), HALF_SLIT_WORLD}}, error) == true);
+    RequireEqualCells(Measure(LoadScene(OpenWorld(GetWorldPath(Experiment::SingleSlit)))), Measure(LoadScene(world)));
 }
 
 TEST_CASE("Disabling one screen of the shipped slit leaves the shipped knife edge",
