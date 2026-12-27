@@ -59,8 +59,8 @@ RenderGraphShaderTargetWindow::RenderGraphShaderTargetWindow(QWidget* parentOrNu
     header->addWidget(mSummary, 1);
     mTargetChoice->setObjectName(QStringLiteral("shaderTargetChoice"));
     mTargetChoice->setAccessibleName(QStringLiteral("Target"));
-    mTargetChoice->setToolTip(QStringLiteral("The target to compile to. SPIR-V is shown as assembly with its line "
-                                             "information; the package must build the chosen target."));
+    mTargetChoice->setToolTip(QStringLiteral("Choose a target the package builds. SPIR-V and DXIL are shown "
+                                             "as assembly. DXIL requires the Windows DXC tools."));
     for (usize index = 0; index < RENDER_GRAPH_TARGET_COUNT; ++index)
     {
         const QString name = GetRenderGraphTargetName(index);

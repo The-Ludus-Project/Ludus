@@ -494,7 +494,14 @@ def has_waiting_batch(client: GitHub, run_id: int) -> bool:
     return client.head("develop") != client.head(ATTEMPT_BRANCH)
 
 
-def watch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep,
+def signal_health(client: GitHub, run_id: int, attempt: int) -> None:
+    """Wake the trusted reader. Only live GitHub metadata decides what to refresh."""
+    client.request("actions/workflows/develop-health.yml/dispatches", "POST", {
+        "ref": "main", "inputs": {"run_id": str(run_id), "run_attempt": str(attempt), "running": "true"},
+    })
+
+
+def watch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep, attempt: int | None = None,
           grace_seconds: float = STOP_GRACE_SECONDS, interval_seconds: float = WATCH_INTERVAL_SECONDS,
           limit_seconds: float = WATCH_LIMIT_SECONDS, max_errors: int = 5) -> tuple[bool, list[str]]:
     """Poll the batch run; return whether to stop it and the failed suite jobs seen.
@@ -509,6 +516,8 @@ def watch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep,
     errors = 0
     failed: list[str] = []
     observed_failures: set[int] = set()
+    # Each watcher owns one run attempt. Wake once per distinct failure set.
+    signalled: set[tuple[str, ...]] = set()
     while (clock() - started).total_seconds() < limit_seconds:
         try:
             jobs = list_run_jobs(client, run_id)
@@ -522,6 +531,22 @@ def watch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep,
             failures = failed_suite_jobs(jobs)
             failed = sorted({job["name"] for job in failures})
             observed_at = clock()
+            # A cancelled step on a runner can be an execution timeout. The reader
+            # checks annotations before treating it as a rejection.
+            changes = set(failed) - AGGREGATE_JOBS
+            changes.update(job["name"] for job in jobs if is_suite_job(job.get("name"))
+                           and job.get("conclusion") == "cancelled" and job.get("runner_name"))
+            key = tuple(sorted(changes.union(failed))) if changes else ()
+            if attempt is not None and key and key not in signalled:
+                try:
+                    signal_health(client, run_id, attempt)
+                except (BatchError, ValueError) as error:
+                    print(f"::warning::Develop health refresh missed for {run_id}/{attempt}: {error} "
+                          "Retrying on the next poll or at completion.")
+                else:
+                    signalled.add(key)
+                    print(f"Requested Develop health refresh for {run_id}/{attempt} at "
+                          f"{observed_at.isoformat()}: {key}", flush=True)
             decision = watch_decision(jobs, observed_at, grace_seconds)
             if decision == "stop":
                 try:
@@ -930,7 +955,8 @@ def main() -> int:
             annotation, summary = describe_snapshot(outputs)
             print(annotation or outputs["reason"])
         elif arguments.command == "watch":
-            should_stop, failed = watch(client, int(os.environ["GITHUB_RUN_ID"]))
+            should_stop, failed = watch(client, int(os.environ["GITHUB_RUN_ID"]),
+                                        attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]))
             with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
                 stream.write(f"should_stop={'true' if should_stop else 'false'}\n")
             summary = describe_watch(should_stop, failed)

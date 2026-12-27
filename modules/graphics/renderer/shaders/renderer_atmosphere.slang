@@ -15,7 +15,7 @@ struct AtmosphereViewParameters
     float4 DirectionToSunWorld;       // xyz: direction, w: solar zenith cosine
     float4 SolarIlluminance;          // xyz: linear RGB perpendicular illuminance, w: disk chord radius
     float4 CameraForwardWorld;        // xyz: orthographic ray, w: radiance per unit disk illuminance
-    float4 Lighting;                  // x enables multiple scattering.
+    float4 Lighting;                  // x enables solar multiple scattering, y is the lunar zenith cosine.
     float4 MoonDirectionWorld;        // xyz: direction, w: sine of the angular radius.
     float4 LunarRadiance;             // xyz: luminance at unit lighting cosine, w: disk chord radius.
     float4 DirectionToSunAtMoonWorld; // xyz: optional lunar lighting direction, w: presence flag.
@@ -54,34 +54,45 @@ Texture2D<float4> atmosphereMultiple LUDUS_SHADER_TEXTURE_REGISTER(3);
     return float4(IntegrateTransmittance(height, zenithCosine, distance), 1);
 }
 
+// Keep the interval calculation in a function as in the lowered LUSL. Folding the divisor to a rounded
+// reciprocal changes sky coordinates enough to move a moonlit texel across an RGBA8 rounding boundary.
+float2 GetSkyIntervals(in int2 sizePixel)
+{
+    return float2(sizePixel - 1);
+}
+
 [shader("fragment")] float4 AtmosphereSkyMain(in DeferredVarying input) : SV_Target0
 {
     float2 positionPixel = input.PositionClip.xy - 0.5;
+    bool isLunar = positionPixel.y >= float(LUNAR_SKY_ROW);
+    if (isLunar == true)
+    {
+        positionPixel.y -= float(LUNAR_SKY_ROW);
+    }
+    CloudLayerParameters cloud = UnpackCloudLayer(atmosphereView.CloudLayer);
+    float3 lightWorld = isLunar == true ? cloud.MoonWorld.xyz : atmosphereView.DirectionToSunWorld.xyz;
     bool hitsGround = positionPixel.y >= SKY_HALF_HEIGHT;
-    float2 coordinates = (positionPixel - float2(0, hitsGround ? SKY_HALF_HEIGHT : 0)) / float2(SKY_REGION_SIZE - 1);
+    float2 coordinates =
+        (positionPixel - float2(0, hitsGround ? SKY_HALF_HEIGHT : 0)) / GetSkyIntervals(SKY_REGION_SIZE);
     float height = atmosphereView.RadialUpWorld.w;
     float horizon = ComputeHorizonCosine(height);
     float zenithCosine = lerp(horizon, hitsGround ? -1.0 : 1.0, coordinates.y * coordinates.y);
-    float solarZenithCosine = atmosphereView.DirectionToSunWorld.w;
+    float lightZenithCosine = isLunar == true ? atmosphereView.Lighting.y : atmosphereView.DirectionToSunWorld.w;
     float sine = sqrt(saturate(1 - zenithCosine * zenithCosine));
-    float solarSine = sqrt(saturate(1 - solarZenithCosine * solarZenithCosine));
+    float lightSine = sqrt(saturate(1 - lightZenithCosine * lightZenithCosine));
     float scatteringCosine =
-        clamp(zenithCosine * solarZenithCosine + sine * solarSine * cos(PI * coordinates.x), -1, 1);
+        clamp(zenithCosine * lightZenithCosine + sine * lightSine * cos(PI * coordinates.x), -1, 1);
     float distance = hitsGround ? GetDistanceToGround(height, zenithCosine) : GetDistanceToTop(height, zenithCosine);
-    // The cloud layer's shade is horizontally homogeneous, so it depends on a direction's elevation and the Sun only,
-    // like this table.
-    AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(UnpackCloudLayer(atmosphereView.CloudLayer),
-                                                             atmosphereTransmittance,
-                                                             atmosphereView.DirectionToSunWorld.xyz);
+    AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(cloud, atmosphereTransmittance, lightWorld);
     AtmosphereSegment segment = IntegrateShadedAtmosphere(atmosphereTransmittance,
                                                           atmosphereMultiple,
                                                           height,
                                                           zenithCosine,
-                                                          solarZenithCosine,
+                                                          lightZenithCosine,
                                                           scatteringCosine,
                                                           distance,
                                                           SKY_STEPS,
-                                                          atmosphereView.Lighting.x > 0,
+                                                          isLunar == false && atmosphereView.Lighting.x > 0,
                                                           shade);
     return float4(segment.Radiance, 1);
 }
@@ -174,7 +185,18 @@ AtmosphereBackgroundTransport EvaluateAtmosphereBackground(in float3 directionWo
     float zenithCosine = clamp(dot(directionWorld, upWorld), -1, 1);
     if (atmosphereView.Celestial.z == 0)
     {
-        result.Radiance = SampleAtmosphereSky(atmosphereSky, directionWorld, upWorld, sunWorld, height);
+        result.Radiance = SampleAtmosphereSky(atmosphereSky, directionWorld, upWorld, sunWorld, height) *
+                          atmosphereView.SolarIlluminance.xyz;
+        CloudLayerParameters cloud = UnpackCloudLayer(atmosphereView.CloudLayer);
+        if (cloud.MoonWorld.w > 0)
+        {
+            result.Radiance += cloud.LunarIlluminance.xyz * SampleAtmosphereSkyRegion(atmosphereSky,
+                                                                                      directionWorld,
+                                                                                      upWorld,
+                                                                                      cloud.MoonWorld.xyz,
+                                                                                      height,
+                                                                                      LUNAR_SKY_ROW);
+        }
         result.Transmittance = zenithCosine < ComputeHorizonCosine(height)
                                    ? float3(0)
                                    : SampleTransmittance(atmosphereTransmittance, height, zenithCosine);
@@ -205,7 +227,20 @@ AtmosphereBackgroundTransport EvaluateAtmosphereBackground(in float3 directionWo
                                                     distance,
                                                     ORBITAL_STEPS,
                                                     atmosphereView.Lighting.x > 0);
-    result.Radiance = segment.Radiance;
+    result.Radiance = segment.Radiance * atmosphereView.SolarIlluminance.xyz;
+    CloudLayerParameters layer = UnpackCloudLayer(atmosphereView.CloudLayer);
+    if (layer.MoonWorld.w > 0)
+    {
+        result.Radiance += layer.LunarIlluminance.xyz * IntegrateLunarAir(atmosphereTransmittance,
+                                                                          entryUpWorld,
+                                                                          directionWorld,
+                                                                          layer.MoonWorld.xyz,
+                                                                          SHELL_HEIGHT,
+                                                                          entryCosine,
+                                                                          distance,
+                                                                          ORBITAL_STEPS,
+                                                                          GetClearAtmosphereShade());
+    }
     result.Transmittance = hitsGround ? float3(0) : segment.Transmittance;
     return result;
 }
@@ -237,7 +272,28 @@ float3 EvaluateNightSky(in float3 directionWorld, float angularFootprint)
     return background;
 }
 
-// The background ray continues to the ground or the top of the shell; the material resolve redraws covered pixels.
+// Keep the air on the camera side of an opaque cloud, including the lunar contribution.
+float3
+GetForegroundAirRadiance(in AtmosphereSegment air, in float3 directionWorld, float zenithCosine, float entryMetres)
+{
+    float3 radiance = air.Radiance * atmosphereView.SolarIlluminance.xyz;
+    CloudLayerParameters layer = UnpackCloudLayer(atmosphereView.CloudLayer);
+    if (layer.MoonWorld.w > 0)
+    {
+        AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(layer, atmosphereTransmittance, layer.MoonWorld.xyz);
+        radiance += layer.LunarIlluminance.xyz * IntegrateLunarAir(atmosphereTransmittance,
+                                                                   atmosphereView.RadialUpWorld.xyz,
+                                                                   directionWorld,
+                                                                   layer.MoonWorld.xyz,
+                                                                   atmosphereView.RadialUpWorld.w,
+                                                                   zenithCosine,
+                                                                   entryMetres / CLOUD_LAYER_METRES_PER_KILOMETRE,
+                                                                   CLOUD_LAYER_AIR_STEPS,
+                                                                   shade);
+    }
+    return radiance;
+}
+
 // The layer's pieces (IntegrateCloudLayerPiece) are composed back to front, each with the air in front of its entry,
 // so a far deck beyond a dip below the base sits behind the piece the ray reaches first.
 float3 ComposeSkyCloudLayer(in float3 directionWorld, in float3 clearRadiance)
@@ -281,8 +337,10 @@ float3 ComposeSkyCloudLayer(in float3 directionWorld, in float3 clearRadiance)
                                       PrepareAtmosphereCloudShade(UnpackCloudLayer(atmosphereView.CloudLayer),
                                                                   atmosphereTransmittance,
                                                                   sunWorld));
-        radiance =
-            ComposeCloudLayer(cloud, air.Radiance * atmosphereView.SolarIlluminance.xyz, air.Transmittance, radiance);
+        radiance = ComposeCloudLayer(cloud,
+                                     GetForegroundAirRadiance(air, directionWorld, zenithCosine, cloud.EntryMetres),
+                                     air.Transmittance,
+                                     radiance);
     }
     return radiance;
 }
@@ -315,7 +373,7 @@ float3 ComposeSkyCloudLayer(in float3 directionWorld, in float3 clearRadiance)
         boundary = lerp(boundary, phase * atmosphereView.LunarRadiance.xyz, moonCoverage);
     }
     AtmosphereBackgroundTransport transport = EvaluateAtmosphereBackground(directionWorld);
-    float3 radiance = transport.Radiance * atmosphereView.SolarIlluminance.xyz + transport.Transmittance * boundary;
+    float3 radiance = transport.Radiance + transport.Transmittance * boundary;
     AuroraLayerParameters aurora = UnpackAuroraLayer(atmosphereView.AuroraLayer);
     if (aurora.AxisXWorld.w > 0)
     {

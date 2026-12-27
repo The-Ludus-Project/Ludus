@@ -44,6 +44,8 @@ def build_intel_backport(staging, doxygen_archive, bison_archive, minimum_macos)
     build_environment = os.environ | {"BISON_PKGDATADIR": str(bison.parents[1] / "share/bison")}
 
     build = staging / "build"
+    # Unoptimised, Doxygen took six times the CPU time to read the SDK headers (174 s against 28 s on an M-series Mac)
+    # and saved only 18% of its own compile time.
     subprocess.run(
         [
             tools["cmake"], "-S", str(doxygen_source), "-B", str(build), "-G", "Ninja",
@@ -53,8 +55,8 @@ def build_intel_backport(staging, doxygen_archive, bison_archive, minimum_macos)
             f"-DCMAKE_OSX_DEPLOYMENT_TARGET={minimum_macos}",
             "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
             "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF",
-            "-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O0 -DNDEBUG",
-            "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O0 -DNDEBUG",
+            "-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O1 -DNDEBUG",
+            "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O1 -DNDEBUG",
         ],
         env=build_environment, check=True,
     )

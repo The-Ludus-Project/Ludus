@@ -17,6 +17,9 @@ class WorldDocument;
 [[nodiscard]] bool
 EncodeWorldPlaySwitches(const WorldDocument& world, QJsonArray& inoutEntities, bool& outHasSwitches, QString& outError);
 
+/// Locate the invalid binding and its editable field before Play or export.
+[[nodiscard]] QString FindFlashlightProblem(const WorldDocument& world, QString& outField, QString& outRepair);
+
 /// Add checked behavior records for the prepared World and bind them to the trusted paired-cooker package.
 [[nodiscard]] bool EncodeWorldPlayBehaviors(const WorldDocument& world,
                                             const QByteArray& cookedPackage,

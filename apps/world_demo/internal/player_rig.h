@@ -6,6 +6,7 @@
 #include <ludus/animation/clip.hpp>
 #include <ludus/animation/clip_player.hpp>
 #include <ludus/animation/pose.hpp>
+#include <ludus/animation/pose_plan.hpp>
 #include <ludus/animation/skeleton.hpp>
 #include <ludus/animation/status.hpp>
 
@@ -32,11 +33,14 @@ public:
     /// Advance a tick-local candidate. Discard it on any failure, including a later World commit failure.
     [[nodiscard]] animation::AnimationStatus Advance(foundation::float64 seconds, PlayerPose& inoutCandidate) noexcept;
 
+    /// Publish the staged player clock only once the World accepts this tick.
+    void Publish(PlayerPose& inoutPose) noexcept;
+
 private:
     friend struct internal::WorldTestAccess;
     animation::Skeleton mSkeleton;
     animation::Clip mClip;
-    animation::LocalPose mLocal;
+    animation::PosePlan mPlan;
     animation::ComponentPose mComponent;
 };
 } // namespace ludus::world_demo

@@ -118,6 +118,21 @@ class WorkflowTextTests(unittest.TestCase):
         self.assertLess(names.index("Choose the Ludus SDK source"), names.index("Restore the pinned LLVM archive"))
         self.assertNotIn("if", steps["Build and test the game"])
 
+    def test_published_linux_sdk_gets_the_system_packages_its_cmake_config_requires(self):
+        # Ubuntu 24.04 packages for each pkg-config module LudusConfig.cmake may require.
+        packages = {"wayland-client": "libwayland-dev"}
+        config = (Path(__file__).resolve().parents[2] / "cmake/LudusConfig.cmake.in").read_text(encoding="utf-8")
+        modules = re.findall(r"pkg_check_modules\(\w+ REQUIRED IMPORTED_TARGET ([^)]+)\)", config)
+        self.assertEqual(len(modules), config.count("pkg_check_modules("))
+        required = {packages[module] for names in modules for module in names.split()} | {"pkg-config"}
+        name = "Install the published SDK's system packages"
+        jobs = generated_jobs(self, workflow_steps.HOSTED_PLATFORMS, "linux-clang-development")
+        steps = job_steps(jobs["build-and-test-linux-x64"])
+        self.assertEqual(field(steps[name], "if"), "steps.sdk-source.outputs.source == 'published'")
+        self.assertLessEqual(required, set(command(steps[name], "sudo apt-get install ")))
+        self.assertLess(list(steps).index(name), list(steps).index(REPAIR))
+        self.assertNotIn(name, job_steps(jobs["build-and-test-macos-arm64"]))
+
     def test_rejects_unknown_platform_or_preset(self):
         for platforms in (("web",), ("linux-x64", "web"), ()):
             with self.subTest(platforms=platforms), self.assertRaises(ToolingError):

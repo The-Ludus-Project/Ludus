@@ -26,6 +26,12 @@ MATH_SHADERS = ROOT / 'modules/foundation/math/shaders'
 CPU_HEADER = ROOT / 'modules/content/render_graph_format/include/ludus/content/render_graph_format/cpu_artifact.h'
 TEST_SIGNING_KEY = b'ludus-cpu2-test-key-0123456789ab'
 ALT_SIGNING_KEY = b'ludus-cpu2-alt-key-fedcba987654321'
+TEST_DOWNSTREAM_COMPILER = {
+    'family': 'clang',
+    'version': '17.0.0',
+    'description': 'Apple clang version 17.0.0 (clang-1700.0.13.5)',
+    'target': 'arm64-apple-darwin24.5.0',
+}
 
 
 def _copy_helpers(destination):
@@ -279,6 +285,14 @@ class CpuArtifactBuildTests(unittest.TestCase):
         self.compile_hook = None
         self.host = cpu.host_profile(os_name='darwin', architecture='arm64', isa='aarch64-neon', pointer_bytes=8)
 
+        # The stand-in slangc cannot run, so tests choose the host compiler it would resolve.
+        self.downstream_compiler = dict(TEST_DOWNSTREAM_COMPILER)
+        self.downstream_path = None
+        resolver = patch.object(cpu, 'resolve_downstream_compiler',
+                                side_effect=lambda *_, **__: (dict(self.downstream_compiler), self.downstream_path))
+        resolver.start()
+        self.addCleanup(resolver.stop)
+
         # Copy the SDK bound fixture with WGSL-only profile so GPU compilation cannot satisfy FP64.
         self.package_root = self.root / 'bound'
         shutil.copytree(SDK_FIXTURES / 'bound', self.package_root)
@@ -393,6 +407,68 @@ class CpuArtifactBuildTests(unittest.TestCase):
         self.compiler.write_text('fake slangc 2')
         tool_report = self._run_build()
         self.assertNotEqual(tool_report['artifact_keys']['Geometry'], source_report['artifact_keys']['Geometry'])
+
+    def test_cache_identity_tracks_downstream_compiler(self):
+        base = self._run_build()
+        previous = base
+        seen_keys = set(base['artifact_keys'].values())
+
+        # A changed family, version, vendor revision or target misses every stage, with slangc unchanged.
+        for change in (
+            {'description': 'Apple clang version 17.0.0 (clang-1700.3.19.1)'},
+            {'version': '17.0.1', 'description': 'Apple clang version 17.0.1 (clang-1700.0.13.5)'},
+            {'target': 'x86_64-apple-darwin24.5.0'},
+            {'family': 'gcc', 'version': '15.1.0', 'description': 'gcc version 15.1.0 (Homebrew GCC 15.1.0)'},
+        ):
+            with self.subTest(change=change):
+                self.downstream_compiler = {**TEST_DOWNSTREAM_COMPILER, **change}
+                self.compile_calls.clear()
+                report = self._run_build()
+                self.assertEqual((report['cache_hits'], report['cache_misses']), (0, 2))
+                self.assertEqual(len(self.compile_calls), 2)
+                self.assertTrue(seen_keys.isdisjoint(report['artifact_keys'].values()))
+                self.assertNotEqual(report['generation'], previous['generation'])
+                seen_keys.update(report['artifact_keys'].values())
+                previous = report
+
+                # The package and each stage record the compiler that produced the library.
+                generation = Path(report['package'])
+                self.assertEqual(cpu.verify_cpu_package(generation)['downstream_compiler'], self.downstream_compiler)
+                for key in report['artifact_keys'].values():
+                    descriptor = json.loads((generation / 'programs' / key / 'stage.json').read_text(encoding='utf-8'))
+                    self.assertEqual(descriptor['downstream_compiler'], self.downstream_compiler)
+
+        # The original compiler still reuses its own libraries, wherever its driver is installed.
+        self.downstream_compiler = dict(TEST_DOWNSTREAM_COMPILER)
+        self.downstream_path = self.root / 'clang++'
+        self.downstream_path.write_text('driver')
+        restored = self._run_build()
+        self.assertEqual((restored['cache_hits'], restored['cache_misses']), (2, 0))
+        self.assertEqual(restored['generation'], base['generation'])
+
+    def test_unresolved_downstream_compiler_preserves_last_good(self):
+        self._run_build()
+        prior_pointer = (self.output / 'current.json').read_bytes()
+        self.compile_calls.clear()
+        with patch.object(cpu, 'resolve_downstream_compiler',
+                          side_effect=ToolingError('RenderGraphCpuCompiler', 'no host C++ compiler')):
+            with self.assertRaisesRegex(ToolingError, 'no host C'):
+                self._run_build()
+        self.assertEqual(self.compile_calls, [])
+        self.assertEqual((self.output / 'current.json').read_bytes(), prior_pointer)
+
+    def test_late_downstream_compiler_change_discards_cache(self):
+        self.downstream_path = self.root / 'clang++'
+        self.downstream_path.write_text('driver 1')
+
+        def replace_driver(program, wrapper_source, host, cancel):
+            self.downstream_path.write_text('driver 2')
+
+        self.compile_hook = replace_driver
+        with self.assertRaisesRegex(ToolingError, 'toolchain changed'):
+            self._run_build()
+        self.assertFalse((self.output / 'current.json').exists())
+        self.assertEqual(list((self.output / 'cache').iterdir()), [])
 
     def test_fp64_semantic_reachability_rejects_live_use_and_ignores_dead_code(self):
         color_source = self.package_root / 'main_shaders/color.slang'
@@ -836,6 +912,66 @@ class CpuArtifactBuildTests(unittest.TestCase):
                                   expected_tools={'tool/slangc': '0' * 64})
 
 
+class DownstreamCompilerResolutionTests(unittest.TestCase):
+    """Resolve the compiler from what slangc ran, using simulated process output."""
+
+    GCC_OUTPUT = ('COLLECT_GCC=/opt/private/bin/g++\nTarget: x86_64-linux-gnu\n'
+                  'Configured with: ../src/configure --prefix=/opt/private\nThread model: posix\n'
+                  'gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) \n')
+    CLANG_OUTPUT = ('Ubuntu clang version 18.1.3 (1ubuntu1)\nTarget: x86_64-pc-linux-gnu\n'
+                    'Thread model: posix\nInstalledDir: /opt/private/bin\n')
+
+    def _resolve(self, record, drivers, *, returncode=0, stderr=''):
+        def run(command, **_):
+            if command[-1] == '-v':
+                return subprocess.CompletedProcess(command, 0, '', drivers[Path(command[0]).name])
+            if record is not None:
+                Path(command[command.index('-o') + 1]).write_bytes(b'\x7fELF\0' + record + b'\0')
+            return subprocess.CompletedProcess(command, returncode, '', stderr)
+
+        with patch.object(cpu.subprocess, 'run', side_effect=run), \
+                patch.object(cpu.shutil, 'which', side_effect=lambda name: f'/opt/{name}' if name in drivers else None):
+            return cpu.resolve_downstream_compiler(Path('slangc'), cpu.host_profile(os_name='linux'))
+
+    def test_follows_the_compiler_slangc_ran_and_omits_paths(self):
+        drivers = {'g++': self.GCC_OUTPUT, 'clang++': self.CLANG_OUTPUT}
+        identity, path = self._resolve(b'ludus-downstream-compiler:gcc 13.3.0;', drivers)
+        self.assertEqual(identity, {
+            'family': 'gcc',
+            'version': '13.3.0',
+            'description': 'gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2)',
+            'target': 'x86_64-linux-gnu',
+        })
+        self.assertEqual(path, Path('/opt/g++'))
+        identity, path = self._resolve(b'ludus-downstream-compiler:clang 18.1.3;', drivers)
+        self.assertEqual((identity['family'], identity['target']), ('clang', 'x86_64-pc-linux-gnu'))
+        self.assertEqual(path, Path('/opt/clang++'))
+        self.assertNotIn('/opt', json.dumps(identity))
+
+    def test_msvc_is_identified_by_the_probe_alone(self):
+        identity, path = self._resolve(b'ludus-downstream-compiler:msvc 194435207.1 x64;', {})
+        self.assertEqual((identity['family'], identity['version'], identity['target']), ('msvc', '194435207.1', 'x64'))
+        self.assertIsNone(path)
+
+    def test_unresolved_compilers_fail_with_a_repair(self):
+        gcc_record = b'ludus-downstream-compiler:gcc 13.3.0;'
+        for name, arguments, message in (
+            ('slangc found no compiler', {'record': None, 'drivers': {}, 'returncode': 255,
+                                          'stderr': "error 52002: could not find a suitable pass-through compiler"},
+             'error 52002'),
+            ('slangc crashed', {'record': None, 'drivers': {}, 'returncode': -11}, 'exited with -11'),
+            ('probe has no record', {'record': b'', 'drivers': {'g++': self.GCC_OUTPUT}}, 'does not identify'),
+            ('driver missing', {'record': gcc_record, 'drivers': {}}, 'gcc 13.3.0, but no'),
+            ('driver differs', {'record': gcc_record, 'drivers': {'g++': self.GCC_OUTPUT.replace('13.3.0', '14.2.0')}},
+             'gcc 13.3.0, but no'),
+            ('driver unreadable', {'record': gcc_record, 'drivers': {'g++': 'unexpected'}}, 'gcc 13.3.0, but no'),
+        ):
+            with self.subTest(name), self.assertRaisesRegex(ToolingError, message) as caught:
+                self._resolve(**arguments)
+            self.assertEqual(caught.exception.code, 'RenderGraphCpuCompiler')
+            self.assertIn('install the C++ compiler', str(caught.exception))
+
+
 class CpuArtifactRealToolchainTests(unittest.TestCase):
     def setUp(self):
         self.slangc = _find_pinned_slangc()
@@ -895,6 +1031,53 @@ class CpuArtifactRealToolchainTests(unittest.TestCase):
                 self.assertEqual(warm['cache_hits'], 2)
                 self.assertEqual(warm['cache_misses'], 0)
                 self.assertEqual(warm['artifact_keys'], report['artifact_keys'])
+
+    @unittest.skipIf(os.name == 'nt', 'uses POSIX shell drivers')
+    def test_real_downstream_compiler_change_misses_cache(self):
+        identity, driver = cpu.resolve_downstream_compiler(self.slangc, self.host)
+        self.assertNotIn(str(driver.parent), json.dumps(identity))
+        package_root = self.root / 'bound'
+        shutil.copytree(SDK_FIXTURES / 'bound', package_root)
+        manifest = package_root / 'main.lushader.json'
+        manifest.write_text(
+            (package_root / 'main.lushader.json.in').read_text().replace('@RG2_TEST_PROFILES@', '["wgsl"]'),
+            encoding='utf-8',
+        )
+        output = self.root / 'downstream-out'
+
+        def run_build(path):
+            with patch.dict(os.environ, {'PATH': path}):
+                return cpu.build_cpu_package(manifest, output, helper=self.helper, compiler=self.slangc, host=self.host)
+
+        def stage_driver(name, version_filter):
+            directory = self.root / name
+            directory.mkdir()
+            shim = directory / driver.name
+            shim.write_text(f'#!/bin/sh\nif [ "$*" = -v ]; then "{driver}" -v 2>&1 | {version_filter} >&2; exit 0; fi\n'
+                            f'exec "{driver}" "$@"\n', encoding='utf-8')
+            shim.chmod(0o755)
+            return f'{directory}{os.pathsep}{os.environ["PATH"]}'
+
+        base = run_build(os.environ['PATH'])
+        self.assertEqual(base['cache_misses'], 2)
+
+        # The same compiler at another path reuses the libraries.
+        moved = run_build(stage_driver('moved', 'cat'))
+        self.assertEqual((moved['cache_hits'], moved['generation']), (2, base['generation']))
+
+        # A vendor revision that keeps the numeric version rebuilds them.
+        revised = run_build(stage_driver('revised', "sed 's/ version [0-9.]*/& revised/'"))
+        self.assertEqual((revised['cache_hits'], revised['cache_misses']), (0, 2))
+        self.assertTrue(set(revised['artifact_keys'].values()).isdisjoint(base['artifact_keys'].values()))
+
+        # Without any host compiler the build fails and keeps the last package.
+        prior_pointer = (output / 'current.json').read_bytes()
+        empty = self.root / 'empty'
+        empty.mkdir()
+        with self.assertRaisesRegex(ToolingError, 'host C.. compiler') as caught:
+            run_build(str(empty))
+        self.assertEqual(caught.exception.code, 'RenderGraphCpuCompiler')
+        self.assertEqual((output / 'current.json').read_bytes(), prior_pointer)
 
     def test_real_float64_builds_for_cpu_even_when_manifest_profile_is_wgsl(self):
         package_root = self.root / 'bound_fp64'

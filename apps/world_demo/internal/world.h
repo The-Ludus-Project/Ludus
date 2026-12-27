@@ -103,6 +103,8 @@ struct PresentationEvent final
     uint64 Sequence = 0;
     EventKind Kind = EventKind::Damage;
     Vec2 Anchor{};
+    /// Damage carries the full target identity even if the hit destroys it before presentation.
+    EntityId Target{};
 };
 struct Draw final
 {
@@ -465,7 +467,7 @@ public:
     }
     [[nodiscard]] std::span<const PresentationEvent> GetOutbox() const noexcept
     {
-        return {mOutbox, mOutboxCount};
+        return {mOutbox.GetData(), mOutboxCount};
     }
     [[nodiscard]] std::span<const SpawnOutcome> GetSpawnOutcomes() const noexcept
     {
@@ -582,7 +584,7 @@ private:
     /// Motion's water step: wake forcing from each moving body's tick displacement, then one fixed-tick advance.
     [[nodiscard]] Status advanceWater(WaterTickProgress& outProgress) noexcept;
     [[nodiscard]] Status applyGameplay(TickInput input, const PlayerPose& pose, Name& inoutNextLevel) noexcept;
-    void Stage(EventKind kind, Vec2 anchor) noexcept;
+    void stageEvent(EventKind kind, Vec2 anchorWorld, EntityId target = {}) noexcept;
     [[nodiscard]] Status Damage(EntityId entity) noexcept;
     /// Deliver the captured damage batch in key order and stage one outcome per command.
     [[nodiscard]] Status deliverCommands() noexcept;
@@ -605,9 +607,10 @@ private:
     usize mCommandCount = 0;
     SpawnOutcome mOutcomes[32] = {};
     usize mOutcomeCount = 0;
-    PresentationEvent mStaged[64] = {};
+    static constexpr usize PRESENTATION_CAPACITY = 64;
+    foundation::StaticArray<PresentationEvent, PRESENTATION_CAPACITY> mStaged{};
     usize mStagedCount = 0;
-    PresentationEvent mOutbox[64] = {};
+    foundation::StaticArray<PresentationEvent, PRESENTATION_CAPACITY> mOutbox{};
     usize mOutboxCount = 0;
     struct RequestLease final
     {

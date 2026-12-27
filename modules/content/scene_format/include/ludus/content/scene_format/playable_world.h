@@ -52,6 +52,10 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_WEATHER_START_VERSION = 13;
 /// Adds "ambienceZones", the World's ambience zones and the staged revision of their cues. The other members are those
 /// of version 13, except that "weatherStart" may be null.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION = 14;
+/// Adds a session-scoped loop. Version 14's ambienceZones member may be null.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_SESSION_AMBIENCE_VERSION = 15;
+/// Value of the optional ambience scope that keeps the first loop across World activations.
+inline constexpr char PLAYABLE_AMBIENCE_SESSION[] = "session";
 /// Maximum authored fade-in duration for World ambience, in milliseconds.
 inline constexpr foundation::uint32 MAX_AMBIENCE_FADE_MILLISECONDS = 60000;
 /// Shared authored and prepared field for the optional procedural water material.
@@ -84,6 +88,10 @@ inline constexpr foundation::float32 PLAYABLE_FLUID_PLANE_TOLERANCE = 0.0001F;
 inline constexpr foundation::usize MAX_PLAYABLE_SPAWN_KEY_BYTES = 128;
 /// Built-in schema component for a project behavior dispatched by a reachable Interact press.
 inline constexpr std::string_view PLAYABLE_INTERACT_BEHAVIOR = "interactBehavior";
+/// Named actions available to the first-person flashlight binding.
+inline constexpr std::string_view PLAYABLE_FLASHLIGHT_ACTION = "Flashlight (F)";
+/// Alternate named action for games that reserve F.
+inline constexpr std::string_view PLAYABLE_LANTERN_ACTION = "Lantern (L)";
 /// Optional Interact Behavior field naming the entity its script may open. Absent for a light-only behavior.
 inline constexpr std::string_view PLAYABLE_BEHAVIOR_DOOR = "door";
 /// Built-in World component that starts a saved rotation clip on a reachable fresh Interact press.

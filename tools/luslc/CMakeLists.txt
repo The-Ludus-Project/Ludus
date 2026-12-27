@@ -28,6 +28,14 @@ if(LUDUS_BUILD_TESTS)
             --luslc "$<TARGET_FILE:luslc>" --slangc "${LUDUS_SLANG_COMPILER}")
         set_tests_properties(ludus_cpu_shader_probe PROPERTIES LABELS "probe;shader;tooling" TIMEOUT 180)
     endif()
+    if(CMAKE_HOST_WIN32 AND LUDUS_SLANG_COMPILER AND LUDUS_DXC_DIRECTORY AND NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME ludus_shader_target_dxil COMMAND "${Python3_EXECUTABLE}" -m unittest -v
+            test_shader_target.MappedTargetCompileAcceptance.test_dxil_maps_the_return_to_the_build_instructions
+            test_shader_target.LuslTargetCompileAcceptance.test_dxil_maps_lowered_source
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/scripts/python")
+        set_tests_properties(ludus_shader_target_dxil PROPERTIES LABELS "unit;shader;tooling;dxil" TIMEOUT 120
+            ENVIRONMENT "LUDUS_LUSLC=$<TARGET_FILE:luslc>;LUDUS_RG1_SLANG=${LUDUS_SLANG_COMPILER};LUDUS_DXC_DIRECTORY=${LUDUS_DXC_DIRECTORY}")
+    endif()
     add_test(NAME luslc_package_migration_tests COMMAND "${Python3_EXECUTABLE}" -m unittest test_shader_migration -v
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/scripts/python")
     set_tests_properties(luslc_package_migration_tests PROPERTIES LABELS "unit;shader;tooling" TIMEOUT 60

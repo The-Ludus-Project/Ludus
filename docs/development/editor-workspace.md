@@ -127,7 +127,8 @@ selectable items in the focused view; Escape clears that view's selection. Arrow
 keys navigate and Shift+arrow extends selection. Text fields keep their own
 native selection, clipboard and undo shortcuts.
 
-The World entity list nests children under their authored scene parents.
+The World entity list nests children under their imported scene parents or
+[Transform-only hinges](../architecture/sequencer-cinematics.md#key-a-hinge-in-the-world-viewport).
 Expand or collapse a branch with its disclosure arrow. Selecting a child from
 the viewport expands its branch.
 
@@ -2350,8 +2351,8 @@ A World admits every object of one imported scene (the cooked import profile's
 1024 objects; Bistro cooks 136) plus 128 authored entities, with 4 KiB of
 compact JSON reserved per entity (4.5 MiB).
 These bounds keep this first slice predictable; large production-world UX,
-hierarchy/parenting, batch property editing, prefab/archetype workflows, schema migrations,
-viewport gizmos, automatic runtime binding and browser import/export are still
+general-purpose parenting, prefab/archetype workflows, schema migrations,
+automatic runtime binding and browser import/export are still
 unsupported. The browser World workspace explains its native-editor requirement and
 disables its file actions. Both 2D and 3D authoring use the native World workspace.
 
@@ -3087,7 +3088,7 @@ map needs Properties for none of its operations.
 
 Limits of this version:
 
-- Imported meshes placed in a parent's frame move only with the 3D viewport's
+- Imported meshes and World primitives in a parent's frame move only with the 3D viewport's
   Move tool, which applies the parent's rotation. The map names that tool when
   it refuses.
 - Footprints of imported meshes come from the presented viewport scene, so they

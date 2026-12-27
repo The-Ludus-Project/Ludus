@@ -35,6 +35,7 @@ ludus_editor_problem_report_tests
 ludus_editor_reference_window_layout
 ludus_editor_spacing_lint
 ludus_editor_ui_settings_tests
+ludus_editor_voxel_edits
 ludus_editor_world_ambience
 ludus_editor_world_cells
 ludus_editor_world_property_transactions
@@ -169,6 +170,7 @@ ludus_world_checkpoint_replay
 ludus_world_demo_allocation_tests
 ludus_world_demo_pacing_tests
 ludus_world_demo_tests
+ludus_world_gameplay_audio_tests
 ludus_world_harvest_tests
 ludus_world_identity_tests
 ludus_world_render_items_tests

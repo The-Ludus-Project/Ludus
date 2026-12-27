@@ -654,6 +654,17 @@ TEST_CASE("Contact capacity exhaustion reports the table and changes nothing", "
     REQUIRE(fixture.World.Step().RequiredCount == 3);
     requireUnchanged(before, contactsBefore);
 
+    SECTION("detect-only growth preserves the published contacts and does not enable solving")
+    {
+        REQUIRE(fixture.World.TryGrowContactCapacity({ .Rows = 1 }) == Status::InvalidArgument);
+        REQUIRE(fixture.World.TryGrowContactCapacity({ .Pairs = 3, .Points = 12 }) == Status::Success);
+        REQUIRE(fixture.World.TryGrowContactCapacity({ .Pairs = 1 }) == Status::Success);
+        requireUnchanged(before, contactsBefore);
+        REQUIRE(fixture.World.Step().Result == Status::Success);
+        REQUIRE(fixture.World.GetContactDiagnostics().PersistedPointCount == 4);
+        REQUIRE(fixture.World.GetSettings().MaxSolverRows == 0);
+    }
+
     SECTION("removing load lets the tick run, with its command applied once and its cache intact")
     {
         REQUIRE(fixture.World.TryDestroyBody(third) == Status::Success);
@@ -831,6 +842,7 @@ TEST_CASE("Contact settings are validated and a world without contact capacity d
     SECTION("zero capacity turns detection off")
     {
         WorldFixture fixture;
+        REQUIRE(fixture.World.TryGrowContactCapacity({ .Pairs = 1, .Points = 1 }) == Status::InvalidArgument);
         fixture.CreateDynamic(fixture.Sphere, {});
         fixture.CreateDynamic(fixture.Sphere, {0.5, 0.0, 0.0});
         fixture.StepTicks(2);

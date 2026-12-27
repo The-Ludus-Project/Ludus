@@ -43,8 +43,8 @@ struct CloudLayerUniform final
     foundation::math::Vector4 IncidentSky{};
     /// Unit world direction toward the light the cloud shadow map follows; w is one for the Moon, zero for the Sun.
     foundation::math::Vector4 ShadowWorld{};
-    /// Unit world direction toward the Moon; w is one when the layer scatters moonlight. All zero by day, without an
-    /// Atmosphere Moon or without lunar illuminance.
+    /// Unit world direction toward the Moon; w is one when the air and any layer scatter moonlight. All zero by day,
+    /// without an Atmosphere Moon or without lunar illuminance.
     foundation::math::Vector4 MoonWorld{};
     /// The Moon's linear RGB illuminance above the air (AtmosphereDescription::LunarIlluminance) when MoonWorld.w is
     /// one; w is unused.
@@ -60,10 +60,11 @@ struct CloudLayerUniform final
                                             foundation::math::Vector3& outMoonWorld) noexcept;
 
 /// Validate an Atmosphere's cloud layer (CloudLayerDescription) and pack it for one camera. A disabled layer, an
-/// orthographic camera, or an eye below the ground or above the shell writes the all-zero uniform, which omits the
-/// layer. The camera's position enters in binary64 relative to the surface anchor. The cloud shadow map follows the
-/// Sun unless the Sun is below the camera's geometric horizon and the Atmosphere's Moon is above it: the night's
-/// only direct light then takes the map, and the other body the map's mean-cover estimate (SampleCloudShadowMap).
+/// orthographic camera, or an eye below the ground or above the shell omits the layer but keeps the lunar rows
+/// for air scattering. The camera's position enters in binary64 relative to the surface anchor. The cloud shadow map
+/// follows the Sun unless the Sun is below the camera's geometric horizon and the Atmosphere's Moon is above it: the
+/// night's only direct light then takes the map, and the other body the map's mean-cover estimate
+/// (SampleCloudShadowMap).
 /// @return False for invalid cloud fields, anchor, Sun direction or Moon (TryResolveAtmosphereMoon), preserving
 ///         outUniform; the caller rejects the description.
 [[nodiscard]] bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
@@ -140,6 +141,9 @@ struct AtmosphereEnvironmentKey final
     foundation::math::Vector4 SunWorld{};
     /// Linear RGB solar illuminance above the air; w is zero.
     foundation::math::Vector4 Illuminance{};
+    /// The active night light for air scattering. Both rows vanish by day and for a dark or absent Moon.
+    foundation::math::Vector4 MoonWorld{};
+    foundation::math::Vector4 LunarIlluminance{};
     /// The cloud layer's unit up and base in metres, all zero without a drawn layer.
     foundation::math::Vector4 CloudUpWorld{};
     /// The layer's top in metres, extinction per metre, phase asymmetry and the camera's height in the layer frame.
@@ -161,14 +165,13 @@ struct AtmosphereEnvironmentInputs final
     foundation::math::Vector4 SunWorld{};
     /// Linear RGB solar illuminance above the air; w is ignored.
     foundation::math::Vector4 Illuminance{};
-    /// The view's packed cloud layer (TryPackCloudLayer).
+    /// The view's packed cloud layer and active lunar light (TryPackCloudLayer).
     CloudLayerUniform Cloud{};
 };
 
-/// Key the environment of a deferred view from the rows its uniform passes the environment pass: radial up and
-/// altitude, the Sun, the illuminance and the cloud layer (TryPackCloudLayer). Only the rows the environment's cloud
-/// model reads enter the key, with the camera reduced to its height in the layer; wind and position on the deck do
-/// not rebuild it.
+/// Key the environment by radial up, altitude, the direction and illuminance of each active light and the cloud
+/// model's inputs. The camera enters the cloud model only through its height in the layer. Wind and position on
+/// the deck do not rebuild the environment.
 /// @return False for a nonfinite row, preserving outKey.
 [[nodiscard]] bool TryMakeAtmosphereEnvironmentKey(const AtmosphereEnvironmentInputs& inputs,
                                                    AtmosphereEnvironmentKey& outKey) noexcept;
@@ -348,7 +351,7 @@ private:
 };
 
 // Tied to a prepared deferred view. The program owns the fixed Earth transmittance
-// table and shares sky tables between live views of the same altitude and solar zenith.
+// table and shares sky tables between views with matching altitude, light zeniths and cloud shade.
 class RenderGraphAtmosphereView final
 {
 public:

@@ -236,6 +236,20 @@ TEST_CASE("Atmosphere environment keys hold every evaluated input and ignore the
     changedInputs.Illuminance.Y = 7;
     CHECK((makeKey(changedInputs) == clear) == false);
 
+    // The lunar table is azimuth-relative, but the environment depends on the full direction and illuminance.
+    changedInputs = clearInputs;
+    changedInputs.SunWorld = {0, -1, 0, 0};
+    const internal::AtmosphereEnvironmentKey night = makeKey(changedInputs);
+    changedInputs.Cloud.MoonWorld = {0, .6F, .8F, 1};
+    changedInputs.Cloud.LunarIlluminance = {1, 1, 1, 0};
+    const internal::AtmosphereEnvironmentKey moonlit = makeKey(changedInputs);
+    CHECK((moonlit == night) == false);
+    changedInputs.Cloud.MoonWorld.Z *= -1;
+    CHECK((makeKey(changedInputs) == moonlit) == false);
+    changedInputs.Cloud.MoonWorld.Z *= -1;
+    changedInputs.Cloud.LunarIlluminance.Y = 2;
+    CHECK((makeKey(changedInputs) == moonlit) == false);
+
     // A drawn layer enters through its frame, medium, cover and the camera's height in it.
     constexpr float32 BASE_METRES = 1000;
     constexpr float32 TOP_METRES = 1500;
@@ -449,12 +463,14 @@ TEST_CASE("Atmosphere environment lookups match the per-pixel sky evaluator at t
     constexpr float32 TWILIGHT_SINE = -.03F;
     constexpr float32 HIGH_EYE_METRES = 3000;
     constexpr float32 OVERCAST_EXTINCTION_PER_METRE = .02F;
-    const StaticArray<Sky, 5> skies{{
+    constexpr usize SKY_COUNT = 6;
+    const StaticArray<Sky, SKY_COUNT> skies{{
         {"noon", ENVIRONMENT_NOON_SINE},
         {"dusk", DUSK_SINE},
         {"twilight", TWILIGHT_SINE},
         {"dusk at 3 km", DUSK_SINE, HIGH_EYE_METRES},
         {"overcast", ENVIRONMENT_NOON_SINE, ENVIRONMENT_EYE_HEIGHT_METRES, OVERCAST_EXTINCTION_PER_METRE},
+        {"moonlit", -1},
     }};
     // Declared before measurement: the environment repeats the sky table's elevations and filters each half of the
     // horizon separately, so away from the horizon only its azimuth resampling and the cloud's per-texel evaluation
@@ -471,7 +487,7 @@ TEST_CASE("Atmosphere environment lookups match the per-pixel sky evaluator at t
     renderer::ViewDescription& camera = scene.GetCamera();
     internal::SetAtmosphereEnvironmentProbeForTesting(true);
     // The evaluator's mean red radiance over the probes above the horizon, per sky.
-    StaticArray<float32, 5> skyMeans{};
+    StaticArray<float32, SKY_COUNT> skyMeans{};
     for (usize skyIndex = 0; skyIndex < skies.GetSize(); ++skyIndex)
     {
         const Sky& sky = skies[skyIndex];
@@ -479,6 +495,17 @@ TEST_CASE("Atmosphere environment lookups match the per-pixel sky evaluator at t
         camera.CameraPosition = {0, sky.EyeHeightMetres, 2};
         TurnCamera(camera, {0, 0, -1});
         camera.Atmosphere.DirectionToSunWorld = MakeSunDirection(sky.SunSine);
+        if (sky.SunSine == -1)
+        {
+            // Retain the Sun's boundary illuminance at midnight. The half-float environment must still
+            // resolve moonlight even though the two lights differ by more than five orders of magnitude.
+            constexpr float32 SUN_LUX = 100000;
+            constexpr float32 MOON_LUX = .25F;
+            camera.Atmosphere.SolarIlluminance = {SUN_LUX, SUN_LUX, SUN_LUX};
+            camera.Atmosphere.MoonSourceId = 2;
+            camera.Atmosphere.LunarIlluminance = {MOON_LUX, MOON_LUX, MOON_LUX};
+            camera.Atmosphere.Celestial.DirectionToMoonWorld = {0, .6F, .8F};
+        }
         camera.Atmosphere.Clouds = sky.CloudExtinctionPerMetre > 0 ? MakeCloudLayer(sky.CloudExtinctionPerMetre)
                                                                    : renderer::CloudLayerDescription{};
         REQUIRE(scene.Update() == rhi::RasterStatus::Ready);

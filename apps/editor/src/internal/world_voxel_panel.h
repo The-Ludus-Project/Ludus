@@ -3,6 +3,7 @@
 #include "internal/voxel_edit_session.h"
 
 #include <ludus/content/voxel/voxel_edit.h>
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/transform.hpp>
 
@@ -28,17 +29,21 @@ class WorldVoxelPanel final : public QWidget
 public:
     explicit WorldVoxelPanel(QWidget* parentOrNull = nullptr);
 
-    /// Open a Voxel Grid entity's cooked LUVOX asset for editing.
-    /// On failure the previous state is preserved and outError states the cause and fix.
-    [[nodiscard]] bool Open(const QString& entityKey,
-                            const QString& entityName,
-                            const QString& projectRelativePath,
-                            const QString& absolutePath,
-                            const foundation::math::Affine3& objectToWorld,
-                            QString& outError);
+    /// A prepared grid replaces the previous session only after validation and the user's decision.
+    void Accept(VoxelEditSession&& candidate,
+                const foundation::math::Affine3& objectToWorld,
+                foundation::uint64 projectEpoch,
+                foundation::uint64 worldGeneration);
+    void Reset() noexcept;
+    [[nodiscard]] bool ConfirmReplacement(const QString& action, bool isImport);
+    [[nodiscard]] bool BelongsTo(foundation::uint64 projectEpoch, foundation::uint64 worldGeneration) const noexcept;
+    [[nodiscard]] foundation::uint64 GetNextAssetRevision() const noexcept;
+    void SetHistoryActions(bool canUndo, bool canRedo);
 
-    /// Close the panel and discard the in-memory editing session.
-    void Close() noexcept;
+    [[nodiscard]] LUDUS_INLINE foundation::math::Affine3 GetObjectToWorld() const noexcept
+    {
+        return mObjectToWorld;
+    }
 
     /// Update the entity's world transform used when publishing chunk meshes to the viewport.
     void SetObjectToWorld(const foundation::math::Affine3& objectToWorld) noexcept;
@@ -49,16 +54,6 @@ public:
                                  QString& outError,
                                  bool shouldPublishImmediately = true,
                                  foundation::uint64* outRequestedRevisionOrNull = nullptr);
-
-    /// Undo the latest voxel edit and update the status line.
-    [[nodiscard]] bool UndoEdit(QString& outError,
-                                bool shouldPublishImmediately = true,
-                                foundation::uint64* outRequestedRevisionOrNull = nullptr);
-
-    /// Redo the latest undone voxel edit and update the status line.
-    [[nodiscard]] bool RedoEdit(QString& outError,
-                                bool shouldPublishImmediately = true,
-                                foundation::uint64* outRequestedRevisionOrNull = nullptr);
 
     /// Publish a pending rebuild for candidateRevision into the active RenderScene.
     [[nodiscard]] bool
@@ -86,16 +81,6 @@ public:
         return mSession.IsDirty();
     }
 
-    [[nodiscard]] LUDUS_INLINE bool CanUndo() const noexcept
-    {
-        return mSession.CanUndo();
-    }
-
-    [[nodiscard]] LUDUS_INLINE bool CanRedo() const noexcept
-    {
-        return mSession.CanRedo();
-    }
-
     [[nodiscard]] LUDUS_INLINE VoxelEditSession& GetSession() noexcept
     {
         return mSession;
@@ -110,16 +95,16 @@ public:
     [[nodiscard]] QString GetInspectionText() const;
 
 Q_SIGNALS:
-    /// Emitted after an edit, undo or redo changes the working grid or published revision.
-    void SessionChanged();
+    void EditAccepted(foundation::uint64 revision);
+    void CloseRequested();
+    void UndoRequested();
+    void RedoRequested();
     /// Emitted after a new revision should be synchronized into the viewport preview.
     void PreviewSyncRequested();
     /// Emitted when the user requests importing a `.vox` or `.luvox.json` file into a `.luvox` asset.
     void ImportRequested();
     /// Emitted when the user requests saving the asset.
     void SaveRequested();
-    /// Emitted when the panel is closed.
-    void Closed();
 
 private:
     void applyFromControls();
@@ -131,6 +116,10 @@ private:
     [[nodiscard]] content::voxel::VoxelEditRequest readRequestFromControls() const;
 
     VoxelEditSession mSession;
+    foundation::uint64 mProjectEpoch = 0;
+    foundation::uint64 mWorldGeneration = 0;
+    /// Lower bound for this asset's rebuilds, advanced past every outstanding request on reset.
+    foundation::uint64 mAssetRevision = 1;
     foundation::math::Affine3 mObjectToWorld{};
     QLabel* mTitleOrNull = nullptr;
     QComboBox* mOperationOrNull = nullptr;

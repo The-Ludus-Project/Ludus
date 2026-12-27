@@ -456,18 +456,43 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
                        CloudLayerUniform& outUniform) noexcept
 {
     const CloudLayerDescription& clouds = atmosphere.Clouds;
-    if (clouds.IsEnabled == false)
+    if (clouds.IsEnabled == false && atmosphere.MoonSourceId == 0)
     {
         outUniform = {};
         return true;
     }
-    math::Vector3 upWorld;
     math::Vector3 sunWorld;
     math::Vector3 moonWorld;
+    float64 altitudeMetres = 0;
+    math::Vector3 radialUpWorld;
+    if (math::TryNormalize(atmosphere.DirectionToSunWorld, sunWorld) != math::MathStatus::Success ||
+        TryResolveAtmosphereMoon(atmosphere, moonWorld) == false ||
+        TryResolveObserver(atmosphere, camera.CameraPosition, altitudeMetres, radialUpWorld) == false)
+    {
+        return false;
+    }
+    // The air and clouds share these two rows even without a cloud layer. A Moon below the camera's
+    // horizon can still light high samples, so only the Sun's elevation gates the second light.
+    CloudLayerUniform uniform;
+    const float64 radiusRatio = GROUND_RADIUS_METRES / (GROUND_RADIUS_METRES + altitudeMetres);
+    const float64 horizonCosine = -math::Sqrt(math::Max(1 - radiusRatio * radiusRatio, 0.0));
+    const bool isNight = static_cast<float64>(math::Dot(sunWorld, radialUpWorld)) < horizonCosine;
+    const math::Vector3 lunarIlluminance = atmosphere.LunarIlluminance;
+    const bool hasLunarIlluminance = lunarIlluminance.X > 0 || lunarIlluminance.Y > 0 || lunarIlluminance.Z > 0;
+    const bool shouldLightMoon = atmosphere.MoonSourceId != 0 && hasLunarIlluminance == true && isNight == true;
+    if (shouldLightMoon == true)
+    {
+        uniform.MoonWorld = {moonWorld.X, moonWorld.Y, moonWorld.Z, 1};
+        uniform.LunarIlluminance = {lunarIlluminance.X, lunarIlluminance.Y, lunarIlluminance.Z, 0};
+    }
+    if (clouds.IsEnabled == false)
+    {
+        outUniform = uniform;
+        return true;
+    }
+    math::Vector3 upWorld;
     if (IsCloudLayerValid(clouds) == false ||
-        math::TryNormalize(atmosphere.SurfaceUpWorld, upWorld) != math::MathStatus::Success ||
-        math::TryNormalize(atmosphere.DirectionToSunWorld, sunWorld) != math::MathStatus::Success ||
-        TryResolveAtmosphereMoon(atmosphere, moonWorld) == false)
+        math::TryNormalize(atmosphere.SurfaceUpWorld, upWorld) != math::MathStatus::Success)
     {
         return false;
     }
@@ -477,18 +502,12 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
     {
         return false;
     }
-    float64 altitudeMetres = 0;
-    math::Vector3 radialUpWorld;
-    if (TryResolveObserver(atmosphere, camera.CameraPosition, altitudeMetres, radialUpWorld) == false)
-    {
-        return false;
-    }
     // Without coverage the weather-driven layer is empty and draws exactly the clear sky.
     const bool isEmptyWeather = clouds.Weather.IsEnabled == true && clouds.Weather.Coverage <= 0;
     if (camera.OrthographicCamera == true || altitudeMetres < 0 || altitudeMetres > GetAtmosphereTopAltitude() ||
         isEmptyWeather == true)
     {
-        outUniform = {};
+        outUniform = uniform;
         return true;
     }
     const math::Vector3 axisZWorld = math::Cross(axisXWorld, upWorld);
@@ -501,7 +520,6 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
     const float32 halfSizeX = clouds.SizeXMetres * 0.5F;
     const float32 halfSizeZ = clouds.SizeZMetres * 0.5F;
     const float32 extinction = clouds.Density * clouds.ExtinctionPerMetre;
-    CloudLayerUniform uniform;
     uniform.AxisXWorld = {axisXWorld.X, axisXWorld.Y, axisXWorld.Z, 1};
     uniform.UpWorld = {upWorld.X, upWorld.Y, upWorld.Z, clouds.BaseHeightMetres};
     uniform.AxisZWorld = {axisZWorld.X, axisZWorld.Y, axisZWorld.Z, clouds.BaseHeightMetres + clouds.ThicknessMetres};
@@ -522,27 +540,10 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
                            validation.ConstantSkyRadiance.Y,
                            validation.ConstantSkyRadiance.Z,
                            validation.AtmosphereSkyStrength};
-    // The geometric horizon's zenith cosine at the camera (ComputeHorizonCosine): a light below it sends the view's
-    // neighbourhood no direct beam, so at night the Moon takes the map the Sun no longer needs.
-    const float64 radiusRatio = GROUND_RADIUS_METRES / (GROUND_RADIUS_METRES + altitudeMetres);
-    const float64 horizonCosine = -math::Sqrt(math::Max(1 - radiusRatio * radiusRatio, 0.0));
-    const bool shouldFollowMoon = atmosphere.MoonSourceId != 0 &&
-                                  static_cast<float64>(math::Dot(sunWorld, radialUpWorld)) < horizonCosine &&
+    const bool shouldFollowMoon = atmosphere.MoonSourceId != 0 && isNight == true &&
                                   static_cast<float64>(math::Dot(moonWorld, radialUpWorld)) >= horizonCosine;
     const math::Vector3 shadowWorld = shouldFollowMoon == true ? moonWorld : sunWorld;
     uniform.ShadowWorld = {shadowWorld.X, shadowWorld.Y, shadowWorld.Z, shouldFollowMoon == true ? 1.0F : 0.0F};
-    // At night the layer also scatters the Moon's light, a second distant light with its own illuminance above the
-    // air. By day the Moon's few millionths of the Sun's light are left out, so a daytime layer keeps the Sun's cost
-    // and pixels. A Moon below the camera's horizon can still light high cloud; the shaders test each sample's horizon.
-    const math::Vector3 lunarIlluminance = atmosphere.LunarIlluminance;
-    const bool hasLunarIlluminance = lunarIlluminance.X > 0 || lunarIlluminance.Y > 0 || lunarIlluminance.Z > 0;
-    const bool shouldLightMoon = atmosphere.MoonSourceId != 0 && hasLunarIlluminance == true &&
-                                 static_cast<float64>(math::Dot(sunWorld, radialUpWorld)) < horizonCosine;
-    if (shouldLightMoon == true)
-    {
-        uniform.MoonWorld = {moonWorld.X, moonWorld.Y, moonWorld.Z, 1};
-        uniform.LunarIlluminance = {lunarIlluminance.X, lunarIlluminance.Y, lunarIlluminance.Z, 0};
-    }
     if (math::IsFinite(uniform.Medium) == false || math::IsFinite(uniform.CameraLocal) == false ||
         math::IsFinite(uniform.TestRegions[0]) == false || math::IsFinite(uniform.TestRegions[1]) == false ||
         math::IsFinite(uniform.Weather) == false)
@@ -682,17 +683,17 @@ bool TryPackAuroraLayer(const AtmosphereDescription& atmosphere,
 }
 
 /// The inputs of the sky-view table's cloud shade (renderer_cloud_layer.slang, PrepareAtmosphereCloudShade): whether
-/// the layer is drawn, its extinction, base and top, then its phase asymmetry, coverage threshold and the Sun's cosine
-/// to the layer's up. Wind displacement does not change the shade, so a moving map keeps its table. Only a weather
-/// layer shades the air; without one the key is zero, so every clear view shares its tables.
+/// the layer is drawn, its extinction, base and top, then its phase asymmetry, coverage threshold and both lights'
+/// cosines to the layer's up. Wind displacement does not change the shade, so a moving map keeps its table. Only a
+/// weather layer shades the air; without one the key is zero, so every clear view shares its tables.
 struct SkyCloudShadeKey final
 {
     math::Vector4 Layer{};
-    math::Vector4 Sun{};
+    math::Vector4 Lighting{};
 
     [[nodiscard]] bool operator==(const SkyCloudShadeKey& other) const noexcept
     {
-        return Layer == other.Layer && Sun == other.Sun;
+        return Layer == other.Layer && Lighting == other.Lighting;
     }
 };
 
@@ -709,10 +710,11 @@ SkyCloudShadeKey GetSkyCloudShadeKey(const AtmosphereViewUniform& uniform) noexc
     const math::Vector3 sunWorld{uniform.DirectionToSunWorld.X,
                                  uniform.DirectionToSunWorld.Y,
                                  uniform.DirectionToSunWorld.Z};
+    const math::Vector3 moonWorld{cloud.MoonWorld.X, cloud.MoonWorld.Y, cloud.MoonWorld.Z};
     return
     {
         .Layer = {cloud.AxisXWorld.W, cloud.Medium.Z, cloud.UpWorld.W, cloud.AxisZWorld.W},
-        .Sun = {cloud.Phase.X, cloud.Weather.X, 0, math::Dot(upWorld, sunWorld)},
+        .Lighting = {cloud.Phase.X, cloud.Weather.X, math::Dot(upWorld, moonWorld), math::Dot(upWorld, sunWorld)},
     };
 }
 } // namespace
@@ -724,6 +726,8 @@ struct AtmosphereSkyTable final
     AtmosphereSkyTable* NextOrNull = nullptr;
     float32 Altitude = 0;
     float32 SolarZenithCosine = 0;
+    float32 LunarZenithCosine = 0;
+    bool HasMoon = false;
     /// The cloud layer's shade on the table's air (GetSkyCloudShadeKey): zero without a weather layer.
     SkyCloudShadeKey CloudShade{};
     usize References = 1;
@@ -732,7 +736,7 @@ struct AtmosphereSkyTable final
 };
 
 /// Key rows that come from the view; the last, its format, is constant.
-constexpr usize ATMOSPHERE_ENVIRONMENT_KEY_INPUT_ROWS = 6;
+constexpr usize ATMOSPHERE_ENVIRONMENT_KEY_INPUT_ROWS = 8;
 static_assert(sizeof(AtmosphereEnvironmentKey) == (ATMOSPHERE_ENVIRONMENT_KEY_INPUT_ROWS + 1) * sizeof(math::Vector4));
 
 /// One generation of the shared lighting environment, shared by every live view whose key it matches.
@@ -757,6 +761,8 @@ bool TryMakeAtmosphereEnvironmentKey(const AtmosphereEnvironmentInputs& inputs,
     key.RadialUpWorld = inputs.RadialUpWorld;
     key.SunWorld = {sunWorld.X, sunWorld.Y, sunWorld.Z, 0};
     key.Illuminance = {illuminance.X, illuminance.Y, illuminance.Z, 0};
+    key.MoonWorld = cloud.MoonWorld;
+    key.LunarIlluminance = cloud.LunarIlluminance;
     // PrepareCloudLayerEnvironment reads only these rows of a drawn layer. The camera enters through its height
     // (GetCloudLayerAltitude), clamped to the layer: the spans above and below it depend on nothing else.
     if (cloud.AxisXWorld.W > 0)
@@ -778,8 +784,14 @@ bool TryMakeAtmosphereEnvironmentKey(const AtmosphereEnvironmentInputs& inputs,
                   static_cast<float32>(LUDUS_ATMOSPHERE_ENVIRONMENT_HEIGHT),
                   static_cast<float32>(LUDUS_ATMOSPHERE_ENVIRONMENT_VERSION),
                   1};
-    const StaticArray<math::Vector4, ATMOSPHERE_ENVIRONMENT_KEY_INPUT_ROWS> rows{
-        {key.RadialUpWorld, key.SunWorld, key.Illuminance, key.CloudUpWorld, key.CloudMedium, key.CloudCover}};
+    const StaticArray<math::Vector4, ATMOSPHERE_ENVIRONMENT_KEY_INPUT_ROWS> rows{{key.RadialUpWorld,
+                                                                                  key.SunWorld,
+                                                                                  key.Illuminance,
+                                                                                  key.MoonWorld,
+                                                                                  key.LunarIlluminance,
+                                                                                  key.CloudUpWorld,
+                                                                                  key.CloudMedium,
+                                                                                  key.CloudCover}};
     for (const math::Vector4& row : rows)
     {
         if (math::IsFinite(row) == false)
@@ -1139,11 +1151,13 @@ Status RenderGraphAtmosphereProgram::acquireSky(const AtmosphereViewUniform& uni
                                                 AtmosphereSkyTable*& outTableOrNull) noexcept
 {
     const SkyCloudShadeKey cloudShade = GetSkyCloudShadeKey(uniform);
+    const bool hasMoon = uniform.CloudLayer.MoonWorld.W > 0;
     for (AtmosphereSkyTable* tableOrNull = mSkyTablesOrNull; tableOrNull != nullptr;
          tableOrNull = tableOrNull->NextOrNull)
     {
         if (tableOrNull->Altitude == uniform.RadialUpWorld.W &&
-            tableOrNull->SolarZenithCosine == uniform.DirectionToSunWorld.W &&
+            tableOrNull->SolarZenithCosine == uniform.DirectionToSunWorld.W && tableOrNull->HasMoon == hasMoon &&
+            tableOrNull->LunarZenithCosine == uniform.Lighting.Y &&
             tableOrNull->HasMultiple == (uniform.Lighting.X > 0) && tableOrNull->CloudShade == cloudShade)
         {
             ++tableOrNull->References;
@@ -1156,10 +1170,11 @@ Status RenderGraphAtmosphereProgram::acquireSky(const AtmosphereViewUniform& uni
     {
         return Status::OutOfMemory;
     }
-    const Status status = rhi::CreateTexture(mDevice,
-                                             {SKY_WIDTH, SKY_HEIGHT, rhi::RasterFormat::Rgba16Float, true},
-                                             {},
-                                             tableOrNull->Texture);
+    const Status status = rhi::CreateTexture(
+        mDevice,
+        {SKY_WIDTH, hasMoon == true ? 2 * SKY_HEIGHT : SKY_HEIGHT, rhi::RasterFormat::Rgba16Float, true},
+        {},
+        tableOrNull->Texture);
     if (IsAccepted(status) == false)
     {
         delete tableOrNull;
@@ -1167,6 +1182,8 @@ Status RenderGraphAtmosphereProgram::acquireSky(const AtmosphereViewUniform& uni
     }
     tableOrNull->Altitude = uniform.RadialUpWorld.W;
     tableOrNull->SolarZenithCosine = uniform.DirectionToSunWorld.W;
+    tableOrNull->HasMoon = hasMoon;
+    tableOrNull->LunarZenithCosine = uniform.Lighting.Y;
     tableOrNull->CloudShade = cloudShade;
     tableOrNull->HasMultiple = uniform.Lighting.X > 0;
     tableOrNull->NextOrNull = mSkyTablesOrNull;
@@ -1306,6 +1323,8 @@ Status RenderGraphAtmosphereView::Prepare(RenderGraphAtmosphereProgram& inoutPro
         {
             return Status::InvalidDescription;
         }
+        const math::Vector4& moon = uniform.CloudLayer.MoonWorld;
+        uniform.Lighting.Y = math::Clamp(math::Dot(upWorld, math::Vector3{moon.X, moon.Y, moon.Z}), -1.0F, 1.0F);
         uniform.Output = {static_cast<float32>(width),
                           static_cast<float32>(height),
                           exposure,

@@ -642,20 +642,49 @@ To submit a fix while develop is red:
 4. When each declared job has succeeded on the PR's exact head commit, re-run
    the **Develop health** check. Editing the description re-runs only that check.
 
+The latest matching dispatch on the exact head decides each job. A newer
+failed or pending job supersedes an earlier success. A different scoped
+dispatch that skips that job leaves its evidence intact.
+
 Evidence runs the branch's own workflow definitions. Review workflow edits in a
 fix PR: a changed job cannot prove itself. Batches run `main`'s definitions, so a
 job renamed on `develop` since the last promotion has no matching evidence job;
 the maintainer decides whether to waive that batch. Evidence requires a branch
 in this repository, since fork dispatches do not run here.
 
-`develop-health.yml` re-runs the gate on open `develop` pull requests after a
-batch completes, when that batch is red or turned develop green. It skips ticks
-that validated nothing and green-after-green results. A pull request whose latest
-gate run is still in progress is listed in that job's summary; re-run its gate
-after the run completes. An earlier green result can predate a failure in a
-still-running batch. Re-run **Develop health** on the current PR head to
-read the latest state. A maintainer can dispatch **Develop health re-evaluation**
-on `main` without a run ID to refresh open PRs.
+### Refresh and measure open pull requests
+
+Once the workflow definitions reach `main`, **Watch for failed suites** dispatches
+`develop-health.yml` on the first independent failure and on a changed set.
+The watcher coalesces sorted names within a run attempt. A cancellation on a
+runner also wakes the reader to check for an execution timeout. The existing
+completion signal reconciles missed updates and recovery. A dispatch failure
+warns and retries on the next poll without changing validation or promotion.
+
+Only trusted `main` runs the writer. It reads the current batch and open PR heads
+and requests only the matching **Develop health** job. It ignores superseded
+signals and completed checks started after the change. A job that started
+before the change can still report stale green. Busy checks get one more pass
+after 30 seconds. Check the workflow summary for missed heads and rerun each
+affected gate. A maintainer can dispatch **Develop health re-evaluation** on
+`main` without inputs to force a refresh of every open PR, including after a waiver.
+
+To measure results without requesting reruns, use a token with read access to
+repository contents, pull requests, Actions and checks. Run this after each
+change and again after the requests settle.
+
+```bash
+export GITHUB_REPOSITORY=The-Ludus-Project/Ludus
+export GITHUB_TOKEN="$(gh auth token)"
+python3 scripts/python/develop_refresh.py observe
+```
+
+Record the run, attempt, failed names, stale heads, busy jobs and unknowns.
+The summary reports nearest-rank p95 from the last failed job's completion
+(or recovery run update) to the completed gate on each pre-existing PR run
+that was rerun. New PR runs and unfinished checks supply no latency sample.
+A timestamp is a freshness estimate. Confirm the gate summary names the right
+batch and failures before accepting a change. Refresh is asynchronous.
 
 For an infrastructure failure, a maintainer can set the repository variable
 `DEVELOP_HEALTH_WAIVER` to the failed batch run ID, then dispatch the
@@ -663,20 +692,46 @@ re-evaluation. The waiver opens develop only for that run; the next red batch
 closes it again. Dispatch the coordinator with **retry** as described below, and
 clear the variable once a batch passes. Agents never set waivers.
 
-After a passing batch, the branch administrator can verify readiness for
-[required Develop health](https://github.com/The-Ludus-Project/Ludus/issues/4267).
-Read the effective rules for `develop` with repository access.
+### Stage required Develop health
+
+Keep the [rollout](https://github.com/The-Ludus-Project/Ludus/issues/4267)
+**advisory** through rehearsal. With the environment above, run the read-only
+comparison for the intended phase. It combines active branch rulesets and the
+classic protection summary. It never changes repository settings.
 
 ```bash
-gh api repos/The-Ludus-Project/Ludus/rules/branches/develop \
-  --jq '.[] | select(.type=="required_status_checks") | .parameters.required_status_checks[] | [.context,.integration_id]'
+python3 scripts/python/develop_rules.py --phase advisory
 ```
 
-Compare the contexts and provider IDs with the three checks in
-[activation](#activate-the-process-once) and the intended status of **Develop health**.
-Also check any classic branch protection and the PR merge box. A missing
-permission leaves enforcement unverified. A check appearing on a PR alone
-does not establish that it is required.
+The [activation](#activate-the-process-once) checks are **Ubuntu Clang**,
+**Host tooling (ludus_tools) unit tests** and **Public API documentation**,
+all from GitHub Actions (app 15368). Exit 0 means the contexts and providers
+match. Exit 1 reports drift including unexpected providers or unbound checks.
+Exit 2 means incomplete metadata or permissions. Resolve unknowns with the
+branch administrator even when some drift is already visible.
+
+1. Record the green qualification, workflow revision and manual admission
+   decisions on the issue. Replay the gate with
+   `PYTHONPATH=scripts/python python3 -m unittest test_develop_health test_batch_ci`.
+   During red, compare an ordinary PR with a proven repair on its current head.
+   Check the evidence run, remaining failures and actual PR merge boxes. Keep
+   manual admission until CI maintainers have resolved false blocks, checked
+   stale and missing results and measured refresh p95 below five minutes.
+2. After review, the branch administrator adds only **Develop health** from
+   app 15368 to the effective requirements for `develop`. Preserve the other
+   three checks, bypass policy and review rules. Run
+   `python3 scripts/python/develop_rules.py --phase required`. On real PRs,
+   check the required list and merge box as a non-bypassing reviewer. With
+   all other requirements met, verify an ordinary change is blocked during
+   red, a proven repair passes, and a fresh green recovery clears the block.
+   Record links, head SHAs and observations. A reported check or a clean Git
+   merge alone cannot establish enforcement.
+3. On a confirmed false lockout, save the head, gate and evidence links.
+   The administrator removes only the new requirement, repeats the advisory
+   audit and verifies the original three checks still block on failure.
+   During recovery, manually compare the latest failed jobs, current PR head
+   and evidence against the admission table before each merge. Hold unknown
+   decisions, refresh stale checks and repeat rehearsal before restaging.
 
 ## Recover a failed batch
 
@@ -1101,7 +1156,7 @@ on Linux and Intel macOS but not on ARM.
 Hosted ARM capacity can still run out; see
 [retry jobs that found no runner](#retry-jobs-that-found-no-runner). Host tooling, the Linux
 wiki call, Intel documentation tools and Windows threading start at candidate capture
-alongside the browser, Windows and recovery workflows. Intel documentation tools have 25 minutes for the cold Doxygen
+alongside the browser, Windows and recovery workflows. Intel documentation tools have 28 minutes for the cold Doxygen
 source build and the same reference and offline checks as ARM. The Linux call builds and verifies the public API
 and the browser editor, checks sample playback and uploads the Pages artifact.
 Promotion waits for both wiki calls and Windows threading. Only the

@@ -184,7 +184,10 @@ public:
         for (const QJsonValue value : world.Draft().value("entities"_L1).toArray())
         {
             const QJsonObject entity = value.toObject();
-            const QJsonObject placement = world.ScenePlacement(entity);
+            const QJsonObject placement =
+                world.IsTransformHinge(entity) == true || world.GetHierarchyParent(entity).isEmpty() == false
+                    ? world.GetObjectPlacement(entity)
+                    : world.ScenePlacement(entity);
             if (placement.isEmpty() == false)
             {
                 mPlacements.insert(world.GetEntityKey(entity), placement);
@@ -264,7 +267,7 @@ public:
     }
 
 private:
-    /// Mesh-to-world transform of an imported mesh. A hidden one is not in the scene, so it is composed here.
+    /// Compose the authored chain for hidden meshes and hinges without a draw.
     [[nodiscard]] math::Affine3 getSceneTransform(const QString& key) const
     {
         const QHash<QString, math::Affine3>::const_iterator drawn = mSceneTransforms.constFind(key);
@@ -476,8 +479,8 @@ void WorldCellSources::collectReferences(const WorldDocument& world,
             const QString id = property.value("id"_L1).toString();
             const QString type = property.value("type"_L1).toString();
             const QString target = values.value(id).toString();
-            const bool isProjectFile =
-                (component == behavior && id == "asset"_L1) || (component == sequence && id == "clip"_L1);
+            const bool isProjectFile = ((component == behavior || component == "flashlight"_L1) && id == "asset"_L1) ||
+                                       (component == sequence && id == "clip"_L1);
             if (target.isEmpty() == true || (type != "entity"_L1 && type != "asset"_L1 && isProjectFile == false))
             {
                 continue;

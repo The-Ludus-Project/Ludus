@@ -17,7 +17,7 @@ class CodeEditor;
 class CodeNavigation;
 class RenderGraphShaderAssistance;
 
-/// The Target Code tool window (code editor M7, CE14): the Metal, WGSL or SPIR-V assembly the
+/// The Target Code tool window (code editor M7, CE14): the text or assembly the
 /// real build stage compiler generates for the edited shader's selected context, linked to the
 /// source line by line. The Target list chooses the target, Metal first. The
 /// source caret's line marks its generated lines; moving the caret in the generated code moves

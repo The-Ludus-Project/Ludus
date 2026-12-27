@@ -16,8 +16,8 @@ QT_END_NAMESPACE
 
 namespace ludus::editor
 {
-/// World Ambience dialog: choose a looping music ID saved in Audio content (or None for silence), its gain and fade.
-/// The saved binding format is unchanged: an empty Music ID removes the "ambience" object.
+/// World Ambience dialog: choose a looping music ID saved in Audio content (or None for silence), its gain, fade and
+/// scope. An empty Music ID removes the "ambience" object.
 class WorldAmbienceDialog final : public QDialog
 {
     Q_OBJECT
@@ -42,6 +42,7 @@ private:
     QComboBox* mMusicOrNull = nullptr;
     QDoubleSpinBox* mGainOrNull = nullptr;
     QSpinBox* mFadeOrNull = nullptr;
+    QComboBox* mScopeOrNull = nullptr;
     QLabel* mProblemOrNull = nullptr;
     double mInitialGain = 1.0;
 };

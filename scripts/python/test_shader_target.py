@@ -1,5 +1,5 @@
 """Target code export and its source line maps (code editor M7): Metal `#line` directives, WGSL
-directive copies and SPIR-V `OpLine` assembly."""
+and GLSL directive copies, SPIR-V and DXIL assembly."""
 from contextlib import redirect_stdout
 import hashlib
 from io import StringIO
@@ -12,12 +12,14 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from ludus_tools import render_graph as graph, render_graph_build as build
 from ludus_tools.cli import main
 from ludus_tools.errors import ToolingError
 from ludus_tools.shader_target import (TARGET_DIRECTORY_PREFIX, align_visible_lines, export_target,
-                                       map_line_directives, map_spirv_lines)
+                                       map_dxil_lines, map_line_directives, map_spirv_lines)
+from ludus_tools.shader_tools import REPAIR_MESSAGE
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'cmake/shaders'))
@@ -180,14 +182,15 @@ class StageLineMapTests(unittest.TestCase):
             path.write_text(texts[len(calls) - 1])
         return compile_variant, calls
 
-    def test_spirv_instructions_ignore_line_information_comments_and_numbered_ids(self):
+    def test_spirv_instructions_ignore_line_information_comments_and_consistent_renumbering(self):
         plain = 'OpCapability Shader\n%4 = OpLabel ; id %4\nOpName %Main "a;b"\n%9 = OpFAdd %float %7 %8'
         lined = ('OpCapability Shader\n%1 = OpString "x.slang"\nOpSource Slang 1\n%6 = OpLabel\nOpLine %1 2 1\n'
                  'OpName   %Main "a;b"   ; comment\n%12 = OpFAdd %float %10 %11\nOpNoLine')
         self.assertEqual(spirv_instructions(plain), spirv_instructions(lined))
-        self.assertEqual(['OpCapability Shader', '% = OpLabel', 'OpName %Main "a;b"', '% = OpFAdd %float % %'],
+        self.assertEqual(['OpCapability Shader', '%0 = OpLabel', 'OpName %Main "a;b"', '%1 = OpFAdd %float %2 %3'],
                          spirv_instructions(plain))
         self.assertNotEqual(spirv_instructions(plain), spirv_instructions(plain.replace('OpFAdd', 'OpFSub')))
+        self.assertNotEqual(spirv_instructions(plain), spirv_instructions(lined.replace('%10 %11', '%10 %10')))
 
     def test_binary_instruction_counts_skip_line_information(self):
         module = spirv_module((OP_CAPABILITY, 1), (OP_STRING, 0x78, 0), (OP_LINE, 1, 2, 1), (OP_RETURN,))
@@ -215,6 +218,47 @@ class StageLineMapTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 write_line_map('spirv', compile_variant, artifact, self.output, self.interface, 'compute')
 
+    def test_glsl_rejects_different_text_or_missing_line_information(self):
+        artifact = self.output / 'artifact.essl'
+        artifact.write_text('void main() {}\n')
+        for text in ('#line 3 "a.slang"\nvoid other() {}\n', artifact.read_text()):
+            (self.output / 'intermediate.spv').write_bytes(spirv_module((OP_RETURN,)))
+            compile_variant, _ = self.compile_variants(['OpReturn', 'OpReturn'])
+            with patch('compile_graph_stage.translate_glsl', return_value=(text, {}, [])):
+                with self.assertRaisesRegex(RuntimeError, 'no matching source'):
+                    write_line_map('glsl', compile_variant, artifact, self.output, self.interface, 'fragment')
+
+    def test_dxil_uses_only_matching_instructions_and_the_innermost_scope(self):
+        artifact = self.output / 'artifact.dxil'
+        digest = bytes(range(16))
+        artifact.write_bytes(struct.pack('<4s16sIIII4sII16s', b'DXBC', digest, 1, 64, 1, 36, b'HASH', 20, 0, digest))
+        plain = (f'; shader hash: {digest.hex()}\ndefine void @rgEntry() {{\n'
+                 '  %1 = fmul float %x, %y\n  ret void\n}\n')
+        debug = ('define void @rgEntry() !dbg !1 {\n  call void @llvm.dbg.value(metadata float %x), !dbg !4\n'
+                 '  %1 = fmul float %x, %y, !dbg !4 ; line:3 col:8\n  ret void\n}\n'
+                 '!1 = distinct !DISubprogram(name: "helper", file: !2, line: 1)\n'
+                 '!2 = !DIFile(filename: "main_shaders\\5Ccolor.lusl", directory: "")\n'
+                 '!3 = !DILexicalBlock(scope: !1)\n'
+                 '!4 = !DILocation(line: 3, column: 8, scope: !3, inlinedAt: !5)\n'
+                 '!5 = !DILocation(line: 4, column: 2, scope: !1)\n')
+        compile_variant, calls = self.compile_variants([plain, debug])
+        path = write_line_map('dxil', compile_variant, artifact, self.output, self.interface, 'fragment')
+        self.assertEqual(['dxil-asm', 'dxil-asm'], [call[0] for call in calls])
+        self.assertEqual(plain, (self.output / 'artifact.dxilasm').read_text())
+        information = json.loads(path.read_text())
+        source = 'main_shaders/color.lusl'
+        files, lines = map_dxil_lines(plain, information, self.output, {source: 4})
+        self.assertEqual(source, files[0]['file'])
+        self.assertEqual([None, None, [0, 3], None, None, None], lines)
+        information['metadata']['3'] = '!DILexicalBlock(scope: !3)'
+        with self.assertRaisesRegex(ToolingError, 'no usable source'):
+            map_dxil_lines(plain, information, self.output, {source: 4})
+        for original, changed in ((plain, debug.replace('%y', '%x')), (plain, debug.replace('fmul', 'fadd')),
+                                  (plain.replace(digest.hex(), 'a' * 32), debug), (plain, plain)):
+            compile_variant, _ = self.compile_variants([original, changed])
+            with self.assertRaises(RuntimeError):
+                write_line_map('dxil', compile_variant, artifact, self.output, self.interface, 'fragment')
+
     def test_wgsl_with_directives_must_match_the_artifact_apart_from_blank_lines(self):
         artifact = self.output / 'artifact.wgsl'
         artifact.write_text('fn a() -> f32\n{\n    return 1.0f;\n}\n')
@@ -238,12 +282,19 @@ class TargetExportTests(unittest.TestCase):
         self.source = 'main_shaders/color.slang'
         self.output = self.root / 'target'
 
-    def test_unmapped_targets_are_refused_before_compiling(self):
+    def test_missing_profiles_are_refused_before_requesting_target_tools(self):
         for target in ('glsl', 'dxil'):
             with self.assertRaises(ToolingError) as raised:
                 export_target(self.manifest, self.output, self.source, helper=self.root, compiler='slangc',
                               target=target)
-            self.assertIn('Metal, WGSL and SPIR-V', raised.exception.message)
+            self.assertIn(f'choose metal, or add {target}', raised.exception.message)
+        self.assertFalse(self.output.exists())
+
+    def test_missing_dxc_provides_the_project_repair(self):
+        manifest = build.new_build_sources(graph.new_workspace(self.root / 'windows'), profiles=('dxil',))
+        with self.assertRaises(ToolingError) as raised:
+            export_target(manifest, self.output, self.source, helper=self.root, compiler='slangc', target='dxil')
+        self.assertIn(REPAIR_MESSAGE, raised.exception.message)
         self.assertFalse(self.output.exists())
 
 
@@ -302,9 +353,16 @@ def stage_checkout_helper(directory, validator=None):
     return directory
 
 
-@unittest.skipUnless(os.environ.get('LUDUS_RG1_SLANG'), 'set LUDUS_RG1_SLANG for real WGSL and SPIR-V target code export')
+def pinned_dxc(test):
+    directory = Path(os.environ.get('LUDUS_DXC_DIRECTORY', ROOT / 'out/shader-tools/dxc'))
+    if not all((directory / name).is_file() for name in ('dxcompiler.dll', 'dxil.dll')):
+        test.skipTest('DXIL requires the pinned Windows DXC. ' + REPAIR_MESSAGE)
+    return directory
+
+
+@unittest.skipUnless(os.environ.get('LUDUS_RG1_SLANG'), 'set LUDUS_RG1_SLANG for real target code export')
 class MappedTargetCompileAcceptance(unittest.TestCase):
-    """WGSL and SPIR-V target code from the pinned Slang through this checkout's stage helper."""
+    """Mapped target code from the pinned Slang through this checkout's stage helper."""
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -326,6 +384,59 @@ class MappedTargetCompileAcceptance(unittest.TestCase):
         self.assertEqual(len(result['text'].split('\n')), len(result['lines']))
         return [entry[1] for entry in result['lines'] if entry is not None and entry[0] in indices
                 and 1 <= entry[1] <= len(source_lines)]
+
+    def compile_target(self, target, *arguments):
+        value = json.loads(self.manifest.read_text())
+        value['profiles'] = [target]
+        self.manifest.write_text(json.dumps(value))
+        output = StringIO()
+        with redirect_stdout(output):
+            status = main(['--json', 'render-graph', 'shader-target', str(self.manifest), str(self.output),
+                           '--source', self.source, '--target', target, '--helper', str(self.helper),
+                           '--compiler', self.options['compiler'], *arguments])
+        self.assertEqual(0, status, output.getvalue())
+        result = json.loads(output.getvalue())
+        self.assertEqual([target], result['profiles'])
+        self.assertEqual(target, result['target'])
+        self.assertEqual(len(result['text'].split('\n')), len(result['lines']))
+        return result
+
+    def check_mapping(self, result, number, token):
+        """Look up generated rows by source line, then resolve a known generated instruction."""
+        rows = result['text'].split('\n')
+        index = next(i for i, item in enumerate(result['files']) if item['file'] == self.source)
+        generated = [i for i, entry in enumerate(result['lines']) if entry == [index, number]]
+        self.assertTrue(any(token in rows[i] for i in generated), generated)
+        instruction = next(i for i, row in enumerate(rows) if token in row)
+        file, line = result['lines'][instruction]
+        self.assertEqual((self.source, number), (result['files'][file]['file'], line))
+
+    @unittest.skipUnless(os.environ.get('LUDUS_RG1_CROSS'), 'set LUDUS_RG1_CROSS for real GLSL ES translation')
+    def test_glsl_shows_the_exact_build_text_and_maps_the_return(self):
+        cross = os.environ['LUDUS_RG1_CROSS']
+        # A conditional discard forces an unnamed temporary whose SPIR-V ID changes under -g1.
+        (self.manifest.parent / self.source).write_text(
+            'float4 PSMain(RasterVarying value)\n{\n    if (material.gain < 0.0)\n    {\n'
+            '        discard;\n    }\n    return float4(material.tint * material.gain, 1);\n}\n')
+        result = self.compile_target('glsl', '--validator', str(self.validator), '--spirv-cross', cross)
+        self.check_mapping(result, 5, 'discard;')
+        self.check_mapping(result, 7, 'material.tint * material.gain')
+        self.assertNotIn('#line', result['text'])
+        self.assertIsNone(result['lines'][result['text'].split('\n').index('void main()') + 1])
+        snapshot, _, schemas, programs, _, _, closures, *_ = build.prepare_sources(
+            self.manifest, self.helper, compiler=self.options['compiler'])
+        tools = {'tool/slangc': Path(self.options['compiler']), 'tool/spirv-cross': Path(cross),
+                 'tool/spirv-val': self.validator}
+        artifact, stage = build.compile_program(programs['Color'], schemas, closures['Color'], snapshot,
+                                               self.root / 'normal', self.helper, tools, 'glsl', None)
+        self.assertEqual((artifact / stage['artifact']).read_text(), result['text'])
+
+    def test_dxil_maps_the_return_to_the_build_instructions(self):
+        directory = pinned_dxc(self)
+        result = self.compile_target('dxil', '--dxc-path', str(directory))
+        self.assertIn('define void @rgEntry', result['text'])
+        self.check_mapping(result, 3, 'fmul')
+        self.assertNotIn('!DILocation', result['text'])
 
     def test_wgsl_shows_the_artifact_mapped_through_its_directive_copy(self):
         result = export_target(self.manifest, self.output, self.source, context='Color', target='wgsl', **self.options)
@@ -435,6 +546,22 @@ class LuslTargetCompileAcceptance(unittest.TestCase):
                 self.assertNotIn('main_shaders/color.lusl.slang', [item['file'] for item in result['files']])
                 self.assertEqual([], [path for path in self.output.iterdir()
                                       if path.name.startswith(TARGET_DIRECTORY_PREFIX)])
+
+    def check_lowered_target(self, target, **tools):
+        value = json.loads(self.manifest.read_text())
+        value['profiles'] = [target]
+        self.manifest.write_text(json.dumps(value))
+        source = 'main_shaders/color.lusl'
+        result = export_target(self.manifest, self.output, source, target=target, **tools, **self.options)
+        self.assertTrue(self.mapped(result, source) & {6, 7})
+        self.assertFalse(self.mapped(result, source + '.slang'))
+
+    @unittest.skipUnless(os.environ.get('LUDUS_RG1_CROSS'), 'set LUDUS_RG1_CROSS for real GLSL ES translation')
+    def test_glsl_maps_lowered_source(self):
+        self.check_lowered_target('glsl', validator=self.validator, spirv_cross=os.environ['LUDUS_RG1_CROSS'])
+
+    def test_dxil_maps_lowered_source(self):
+        self.check_lowered_target('dxil', dxc=pinned_dxc(self))
 
     def test_shared_lusl_header_maps_its_statement_in_both_metal_contexts(self):
         source = 'main_shaders/tint.luslh'

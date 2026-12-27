@@ -198,7 +198,7 @@ def _format_bytes(count: int) -> str:
 
 def cmd_project_setup(args) -> int:
     from .project_setup import check_project, repair_project
-    options = dict(tooling_root=Path(args.tools).resolve(), profile=args.profile)
+    options = dict(tooling_root=Path(args.tools).resolve(), profile=args.profile, store=_store(args))
     if args.cmd == "check":
         message = check_project(Path(args.project), **options)
     else:
@@ -213,6 +213,7 @@ def cmd_project_setup(args) -> int:
 
 def cmd_project_create(args) -> int:
     components = [c for c in (args.components or "FoundationBase").split(",") if c]
+    store = _store(args)
     local_prefix: Optional[Path] = Path(args.sdk) if args.sdk else None
     if Path(args.destination).exists():
         raise ToolingError("DestinationExists", "New Project destination already exists")
@@ -227,14 +228,15 @@ def cmd_project_create(args) -> int:
         root = Path(args.tools).resolve()
         profile = args.profile or (profile_for_identity(load_prefix_manifest(local_prefix)) if local_prefix else None)
         local_prefix = select_creation_sdk(root, explicit=local_prefix,
-            profile=profile, store=_store(args),
+            profile=profile, store=store,
             prepare=lambda prefix: prepare_creation_sdk(root, prefix, runner=run_command, profile=profile))
     if not args.engine and not local_prefix:
         raise ToolingError("InvalidProject", "create requires --engine <release> or --sdk <prefix>")
     verifier = None
     if args.tools:
         from .project_setup import repair_project
-        verifier = lambda staged: repair_project(staged, tooling_root=Path(args.tools).resolve(), sdk=local_prefix)
+        verifier = lambda staged: repair_project(staged, tooling_root=Path(args.tools).resolve(), sdk=local_prefix,
+                                                 store=store)
     result = create.create_project(
         Path(args.destination),
         name=args.name,
@@ -249,10 +251,15 @@ def cmd_project_create(args) -> int:
         ci=args.ci,
         tools_ref=args.tools_ref,
         platforms=args.platform,
+        store=store,
     )
     from .target_platforms import read_recorded_platforms
     platforms = read_recorded_platforms(result.destination)
-    _emit(args, {"created": str(result.destination), "resolved": result.lock.resolved, "platforms": platforms})
+    payload = {"created": str(result.destination), "resolved": result.lock.resolved, "platforms": platforms}
+    if result.engine_warning:
+        payload["warning"] = result.engine_warning
+        print(result.engine_warning, file=sys.stderr)
+    _emit(args, payload)
     if not getattr(args, "json", False):
         print(f"Created project at {result.destination}")
         if platforms:
@@ -306,10 +313,12 @@ def cmd_project_engine(args) -> int:
     # Explicit local override set/clear. Never rewrites the committed lock.
     from . import operations
 
+    store = _store(args)
     paths = operations.locate_project(Path(args.project))
     settings = parse_local_settings_file(paths.local_settings_path)
     from .descriptor import parse_descriptor_file
     from .native import target_for_profile, validate_target
+    from .project_setup import write_object
     profile = args.profile or parse_descriptor_file(paths.descriptor_path).preset
     flavor = operations.PRESET_FLAVOR.get(profile)
     if flavor is None:
@@ -321,8 +330,7 @@ def cmd_project_engine(args) -> int:
     target = operations._target_triple_for_lock(lock, flavor, target_for_profile(profile)) or target_for_profile(profile)
     if args.clear_override:
         changed = settings.clear_override(target, flavor)
-        paths.local_settings_path.parent.mkdir(parents=True, exist_ok=True)
-        paths.local_settings_path.write_bytes(settings.serialize())
+        write_object(paths.local_settings_path, settings.to_json())
         if not getattr(args, "json", False):
             print("Cleared override" if changed else "No override to clear")
         _emit(args, {"cleared": changed})
@@ -338,7 +346,7 @@ def cmd_project_engine(args) -> int:
                                                  "use Project > Repair Project Setup or --sdk <install>")
         from .engine_pin import validate_install_prefix
         validate_install_prefix(Path(current.prefix))
-        published = _store(args).publish_prefix(Path(current.prefix))
+        published = store.publish_prefix(Path(current.prefix))
         args.sdk = str(published.prefix)
         if not getattr(args, "json", False):
             print(f"Copied {current.prefix} to the shared SDK store: {published.prefix}")
@@ -355,14 +363,18 @@ def cmd_project_engine(args) -> int:
     descriptor = parse_descriptor_file(paths.descriptor_path)
     if identity.engine_version != descriptor.engine.version:
         raise ToolingError("SdkIncompatible", "SDK engine version does not match the project requirement")
-    settings.set_override(target, flavor, str(Path(args.sdk).resolve()))
-    paths.local_settings_path.parent.mkdir(parents=True, exist_ok=True)
-    paths.local_settings_path.write_bytes(settings.serialize())
-    _store(args).record_reference(Path(args.sdk), paths.project_dir)
+    selected = Path(args.sdk).resolve()
+    settings.set_override(target, flavor, str(selected))
+    with store.select_engine(selected, paths.project_dir):
+        # Replaced atomically: a concurrent prune reads the old or the new selection, never a partial file.
+        write_object(paths.local_settings_path, settings.to_json())
+    warning = store.unrecorded_warning(selected, paths.project_dir)
+    if warning:
+        print(warning, file=sys.stderr)
     if not getattr(args, "json", False):
-        print(f"Set local override for {flavor}: {Path(args.sdk).resolve()}")
+        print(f"Set local override for {flavor}: {selected}")
         print("The committed lock is unchanged.")
-    _emit(args, {"override": str(Path(args.sdk).resolve()), "flavor": flavor})
+    _emit(args, {"override": str(selected), "flavor": flavor, **({"warning": warning} if warning else {})})
     return EXIT_OK
 
 
@@ -382,7 +394,8 @@ def _report_engine_pin(args, paths, profile: str, target: str, flavor: str) -> i
     tools = Path(args.tools).resolve()
     revision = checkout_revision(tools)
     if args.status:
-        pin = diagnose_engine_pin(paths.descriptor_path, tooling_root=tools, profile=profile, editor_revision=revision)
+        pin = diagnose_engine_pin(paths.descriptor_path, tooling_root=tools, profile=profile, editor_revision=revision,
+                                  store=_store(args))
         payload = pin.to_json() if pin is not None else {"state": "none", "editor_revision": revision,
                                                          "message": "No local engine install is selected."}
         _emit(args, {"engine_pin": payload})
@@ -783,18 +796,16 @@ def cmd_render_graph(args) -> int:
             raise ToolingError("RenderGraphSource", "--draft-stdin requires a new temporary --root directory.")
         capture = capture_draft(sys.stdin.buffer, args.root) if args.draft_stdin else nullcontext()
         with capture:
-            helper, compiler, validator = args.helper, args.compiler, args.validator
+            options = dict(helper=args.helper, compiler=args.compiler, validator=args.validator,
+                           spirv_cross=args.spirv_cross, dxc=args.dxc_path)
             if args.project:
                 from .render_graph_project import resolve_build_tools
-                # SPIR-V target code is validated as SPIR-V builds are.
-                options, _ = resolve_build_tools(args.project, args.tooling_root, args.manifest,
-                    helper=helper, compiler=compiler, validator=validator, assistance_only=True, store=_store(args),
-                    required_tools=("validator",) if args.target == "spirv" else ())
-                helper, compiler, validator = options['helper'], options['compiler'], options.get('validator')
-            if not helper or not compiler:
+                options, _ = resolve_build_tools(args.project, args.tooling_root, args.manifest, **options,
+                                                 assistance_only=True, store=_store(args), target=args.target)
+            if not options['helper'] or not options['compiler']:
                 raise ToolingError("MissingTools", "Select project shader tools or supply --helper and --compiler.")
-            payload = export_target(args.manifest, args.output, args.source, helper=helper, compiler=compiler,
-                                    context=args.context, root=args.root, target=args.target, validator=validator)
+            payload = export_target(args.manifest, args.output, args.source, context=args.context, root=args.root,
+                                    target=args.target, **options)
             if args.project:
                 options['cancel']()  # Recheck the SDK selection after compilation too.
             human = payload['text']
@@ -1231,7 +1242,7 @@ def build_parser() -> argparse.ArgumentParser:
     layout.add_argument("--compiler")
     layout.add_argument("--project")
     layout.add_argument("--tooling-root")
-    layout.add_argument("--store")
+    layout.add_argument("--store", default=argparse.SUPPRESS)
     layout.set_defaults(func=cmd_render_graph)
     context = graphs.add_parser("shader-context", help="stage a LUSL or Slang source context for shader assistance")
     context.add_argument("manifest")
@@ -1244,7 +1255,7 @@ def build_parser() -> argparse.ArgumentParser:
     context.add_argument("--compiler")
     context.add_argument("--project")
     context.add_argument("--tooling-root")
-    context.add_argument("--store")
+    context.add_argument("--store", default=argparse.SUPPRESS)
     context.set_defaults(func=cmd_render_graph)
     providers = graphs.add_parser("providers",
                                   help="list the query providers a package can bind, with rejections and evidence")
@@ -1256,7 +1267,7 @@ def build_parser() -> argparse.ArgumentParser:
     providers.add_argument("--helper", help="shader helper directory of an SDK, instead of --project")
     providers.add_argument("--project")
     providers.add_argument("--tooling-root")
-    providers.add_argument("--store")
+    providers.add_argument("--store", default=argparse.SUPPRESS)
     providers.set_defaults(func=cmd_render_graph)
     target = graphs.add_parser("shader-target",
                                help="compile one shader program context to target text with its source line map")
@@ -1265,15 +1276,17 @@ def build_parser() -> argparse.ArgumentParser:
     target.add_argument("--source", required=True, help="package-relative Slang or LUSL source or header")
     target.add_argument("--draft-stdin", action="store_true", help="read an immutable captured package from stdin into a new temporary --root")
     target.add_argument("--context", help="explicit linked program identity")
-    target.add_argument("--target", default="metal", choices=("metal", "wgsl", "spirv"),
-                        help="target whose code and source line map to show; SPIR-V is shown as assembly")
-    target.add_argument("--validator", help="pinned spirv-val, required for --target spirv without --project")
+    target.add_argument("--target", default="metal", choices=("metal", "wgsl", "spirv", "glsl", "dxil"),
+                        help="target whose code and source line map to show; SPIR-V and DXIL are shown as assembly")
+    target.add_argument("--validator", help="pinned spirv-val, required for spirv and glsl without --project")
+    target.add_argument("--spirv-cross", help="verified SPIRV-Cross for glsl")
+    target.add_argument("--dxc-path", help="directory of the pinned Windows DXC libraries for dxil")
     target.add_argument("--root")
     target.add_argument("--helper")
     target.add_argument("--compiler")
     target.add_argument("--project")
     target.add_argument("--tooling-root")
-    target.add_argument("--store")
+    target.add_argument("--store", default=argparse.SUPPRESS)
     target.set_defaults(func=cmd_render_graph)
     new_graph = graphs.add_parser("new", help="create an editable render graph package in a new directory")
     new_graph.add_argument("destination")
@@ -1310,7 +1323,7 @@ def build_parser() -> argparse.ArgumentParser:
     migrate_arguments.add_argument("--compiler")
     migrate_arguments.add_argument("--project")
     migrate_arguments.add_argument("--tooling-root")
-    migrate_arguments.add_argument("--store")
+    migrate_arguments.add_argument("--store", default=argparse.SUPPRESS)
     migrate_arguments.set_defaults(func=cmd_render_graph)
     migrate_pipelines = graphs.add_parser("migrate-pipelines", help="print a converted version-2 document; never rewrites sources or imports")
     migrate_pipelines.add_argument("graph")
@@ -1351,7 +1364,7 @@ def build_parser() -> argparse.ArgumentParser:
     cook_bindings.add_argument("--dxc-path", help="directory of the pinned dxcompiler.dll and dxil.dll")
     cook_bindings.add_argument("--worker-socket", help="existing headless native shader worker endpoint")
     cook_bindings.add_argument("--tooling-root", help="trusted checkout with prepared shader tools")
-    cook_bindings.add_argument("--store", help="SDK store (default: LUDUS_SDK_STORE or user data directory)")
+    cook_bindings.add_argument("--store", default=argparse.SUPPRESS, help="SDK store (default: LUDUS_SDK_STORE or user data directory)")
     cook_bindings.set_defaults(func=cmd_render_graph)
     verify_bindings = graphs.add_parser("verify-bindings", help="verify a bound graph generation or the current one "
                                         "of an output tree, and optionally admit one request")
@@ -1382,7 +1395,7 @@ def build_parser() -> argparse.ArgumentParser:
                                      help="request standard shader debug information at the default optimization level")
             build_graph.add_argument("--project", help="resolve the SDK and shader tools selected by this project")
             build_graph.add_argument("--tooling-root", help="trusted checkout with prepared shader tools")
-            build_graph.add_argument("--store", help="SDK store (default: LUDUS_SDK_STORE or user data directory)")
+            build_graph.add_argument("--store", default=argparse.SUPPRESS, help="SDK store (default: LUDUS_SDK_STORE or user data directory)")
         build_graph.add_argument("--validator", help="pinned spirv-val; required for spirv/glsl")
         build_graph.add_argument("--spirv-cross", help="verified SPIRV-Cross; required for glsl")
         build_graph.add_argument("--dxc-path", help="directory of the pinned dxcompiler.dll and dxil.dll; required for dxil")
@@ -1402,7 +1415,7 @@ def build_parser() -> argparse.ArgumentParser:
     capture_graph.add_argument("--compiler", help="pinned Slang executable override")
     capture_graph.add_argument("--project", help="resolve the SDK and shader tools selected by this project")
     capture_graph.add_argument("--tooling-root", help="trusted checkout with prepared shader tools")
-    capture_graph.add_argument("--store", help="SDK store (default: LUDUS_SDK_STORE or user data directory)")
+    capture_graph.add_argument("--store", default=argparse.SUPPRESS, help="SDK store (default: LUDUS_SDK_STORE or user data directory)")
     capture_graph.add_argument("--validator", help="pinned spirv-val; required for spirv/glsl")
     capture_graph.add_argument("--spirv-cross", help="verified SPIRV-Cross; required for glsl")
     capture_graph.add_argument("--dxc-path", help="directory of the pinned DXC libraries")
@@ -1419,7 +1432,7 @@ def build_parser() -> argparse.ArgumentParser:
     profile_graph.add_argument("--compiler", help="pinned Slang executable override")
     profile_graph.add_argument("--project", help="resolve the SDK and shader tools selected by this project")
     profile_graph.add_argument("--tooling-root", help="trusted checkout with prepared shader tools")
-    profile_graph.add_argument("--store", help="SDK store (default: LUDUS_SDK_STORE or user data directory)")
+    profile_graph.add_argument("--store", default=argparse.SUPPRESS, help="SDK store (default: LUDUS_SDK_STORE or user data directory)")
     profile_graph.add_argument("--validator", help="pinned spirv-val; required for spirv/glsl")
     profile_graph.add_argument("--spirv-cross", help="verified SPIRV-Cross; required for glsl")
     profile_graph.add_argument("--dxc-path", help="directory of the pinned DXC libraries")
@@ -1442,7 +1455,7 @@ def build_parser() -> argparse.ArgumentParser:
     library_graph.add_argument("--compiler", help="pinned Slang executable override")
     library_graph.add_argument("--project", help="resolve the SDK and shader tools selected by this project")
     library_graph.add_argument("--tooling-root", help="trusted checkout with prepared shader tools")
-    library_graph.add_argument("--store", help="SDK store (default: LUDUS_SDK_STORE or user data directory)")
+    library_graph.add_argument("--store", default=argparse.SUPPRESS, help="SDK store (default: LUDUS_SDK_STORE or user data directory)")
     library_graph.add_argument("--validator", help="pinned spirv-val; required for spirv/glsl")
     library_graph.add_argument("--spirv-cross", help="verified SPIRV-Cross; required for glsl")
     library_graph.add_argument("--dxc-path", help="directory of the pinned DXC libraries")

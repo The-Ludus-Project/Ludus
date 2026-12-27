@@ -45,7 +45,6 @@ constexpr uint64 MAX_RULER_DIVISIONS = 60;
 constexpr uint64 DEFAULT_PLAYBACK_END = 2 * sequencer::FLICKS_PER_SECOND + 1;
 constexpr uint64 MAX_SLIDER_STEPS = std::numeric_limits<int>::max() - 1;
 constexpr qsizetype AXIS_COUNT = 3;
-constexpr float32 MINIMUM_EULER_COSINE = 1e-6F;
 constexpr int HISTORY_LIMIT = 32;
 constexpr QLatin1StringView ROTATION{"rotation"};
 constexpr QLatin1StringView PARENT{"parent"};
@@ -100,22 +99,6 @@ QString GetBoundEntity(const sequence::SequenceBindingRecord& binding)
         return {};
     }
     return QString::fromLatin1(text.GetData(), static_cast<qsizetype>(identity::UUID_TEXT_LENGTH));
-}
-
-// The World gizmo displays the same Rz * Ry * Rx convention as WorldDocument.
-QJsonArray MakeGizmoDegrees(math::Quaternion rotationMesh)
-{
-    const math::Matrix3 basis = math::ToMatrix3(rotationMesh);
-    const float32 cosine =
-        math::Sqrt(basis.Columns[0].X * basis.Columns[0].X + basis.Columns[0].Y * basis.Columns[0].Y);
-    const float32 pitch = math::Atan2(-basis.Columns[0].Z, cosine);
-    const bool hasUniqueRoll = cosine > MINIMUM_EULER_COSINE;
-    const float32 roll = hasUniqueRoll == true ? math::Atan2(basis.Columns[1].Z, basis.Columns[2].Z) : 0;
-    const float32 yaw = hasUniqueRoll == true ? math::Atan2(basis.Columns[0].Y, basis.Columns[0].X)
-                                              : math::Atan2(-basis.Columns[1].X, basis.Columns[1].Y);
-    return {static_cast<float64>(math::RadiansToDegrees(roll)),
-            static_cast<float64>(math::RadiansToDegrees(pitch)),
-            static_cast<float64>(math::RadiansToDegrees(yaw))};
 }
 
 class RotationKeyEdit final : public QUndoCommand
@@ -719,7 +702,7 @@ void WorldRotationTimeline::refreshBinding()
     }
     else
     {
-        const QJsonObject placement = mWorldOrNull->ScenePlacement(mWorldOrNull->Entity(target));
+        const QJsonObject placement = mWorldOrNull->GetObjectPlacement(mWorldOrNull->Entity(target));
         if (placement.isEmpty() == false)
         {
             mBoundPlacement = placement;
@@ -729,7 +712,7 @@ void WorldRotationTimeline::refreshBinding()
     for (const QJsonValue& value : mWorldOrNull->Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
-        const QString parent = mWorldOrNull->ScenePlacement(entity).value(PARENT).toString();
+        const QString parent = mWorldOrNull->GetHierarchyParent(entity);
         if (parent.isEmpty() == false)
         {
             children.insert(parent, mWorldOrNull->GetEntityKey(entity));
@@ -778,7 +761,8 @@ void WorldRotationTimeline::samplePreview()
     applyRotation(sample.TransformLocal.Rotation);
     if (mSelected == mBoundEntity)
     {
-        mViewportOrNull->GetObjectInteraction().SetSequenceRotation(MakeGizmoDegrees(sample.TransformLocal.Rotation));
+        mViewportOrNull->GetObjectInteraction().SetSequenceRotation(
+            WorldDocument::MakeGizmoDegrees(sample.TransformLocal.Rotation));
     }
 }
 
@@ -788,6 +772,10 @@ void WorldRotationTimeline::applyRotation(math::Quaternion rotationMesh)
     const RenderScene& scene = preview.Scene();
     math::Affine3 parentToWorld;
     const QString parent = mBoundPlacement.value(PARENT).toString();
+    if (parent.isEmpty() == false && mWorldOrNull->IsTransformHinge(mWorldOrNull->Entity(parent)) == true)
+    {
+        parentToWorld = math::ToAffine3(mWorldOrNull->GetHingeToWorld(parent));
+    }
     for (const PreviewObject& object : scene.Objects)
     {
         if (object.Id == parent)
