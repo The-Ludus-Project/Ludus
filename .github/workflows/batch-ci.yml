@@ -196,6 +196,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     outputs:
       should_stop: ${{ steps.watch.outputs.should_stop }}
     steps:

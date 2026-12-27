@@ -263,29 +263,22 @@ Attempt two [promoted](https://github.com/The-Ludus-Project/Ludus/actions/runs/5
 after the artifact expired. [#4246](https://github.com/The-Ludus-Project/Ludus/pull/4246)
 extends retention for future uploads.
 
-Propose a pure classifier in `scripts/python/batch_ci.py`. Pass it bounded,
-complete job pages, annotations and trusted capture metadata. Return facts
-to the existing watcher, retry, starter, health and outcome code. Keep
-`validate_results` and `promote` independent. Only the required workflow
-results and existing ancestry and lease checks can authorize promotion.
+The [report and recovery guide](../development/continuous-integration.md#read-the-batch-outcome-report)
+describes the shared classifier, its consumer policies and the read-only record.
 
-| Observed evidence | Proposed interpretation and action |
+Before switching consumers, we replayed 20 distinct captures from
+51486659444 through 52022263836 and both reruns against `5586f8b8a`.
+`scripts/python/fixtures/batch_outcome/comparison.json` retains the capture
+hashes, relevant jobs and annotations, and the previous decisions. Runner
+names are anonymized. Successful and skipped jobs unrelated to the comparison
+are omitted. These are the differences we reviewed.
+
+| Attempts | Explanation |
 | --- | --- |
-| No capture, superseded request or interrupted run without a confirmed rejection | Record the reason. Do not claim validation or replace earlier health. |
-| Confirmed independent failure or execution timeout | Report the failing jobs even when another job lost its runner. Preserve the repair requirement. Distinguish a confirmed early stop from a manual cancellation. |
-| Only acquisition loss confirmed by runner metadata and annotation, plus dependent aggregate failure | Incomplete validation. Preserve prior health and apply the existing bounded [runner retry](../development/continuous-integration.md#retry-jobs-that-found-no-runner). |
-| Only aggregate failure, conflicting evidence or truncated metadata | Show unknown and reconcile the listing. Never infer capacity, authorize a retry or mark a suite successful from silence. Surface a failed health read when required facts are missing. |
-| Complete suites | Record validation separately from the promotion job and publication. Recover a failed deployment without requalifying a promoted candidate when the validated artifact survives. |
-
-Extend the [outcome report](../development/continuous-integration.md#read-the-batch-outcome-report)
-with a versioned record keyed by repository, run ID and attempt. Include
-workflow SHA, captured base and candidate, capture attempt, job IDs and
-names, runner class, timestamps, reasons, links and missing fields.
-Retain the first failure and the latest disposition. Link reused jobs to
-their original attempt and count their runtime once. Group delivery by
-base and candidate. A retry of an older candidate cannot clear a newer
-rejection. Treat artifact contents and candidate output as untrusted.
-Keep reports read-only and omit tokens, signed URLs and raw logs.
+| 51769428058 and 51655871011, attempt one | The hosted macOS job never acquired a runner. Ubuntu Clang was the only failed gate. Both reports change from rejected to incomplete. The same two jobs qualify for retry. Both second attempts promoted, and only 51769428058 failed publication. |
+| 51670749729 and 51523075164 | Interrupted runs with a failed aggregate and no independent failure were reported as rejected. Neither establishes health or qualifies for retry. |
+| 51966794727 and 51879492022, browser compile-and-package, and 51542077862, playable web samples | The watcher and running starter missed a cancelled job whose failure annotation confirmed an execution timeout. The shared list includes that job. Each run already had another independent failure. |
+| All captures | Dependent Ubuntu Clang failures remain visible in the job records and no longer appear as separate repair targets or first failures. All 16 rejected candidates retain every independent health failure. The other four first attempts preserve prior health. |
 
 #### Admission and scheduling
 

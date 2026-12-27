@@ -59,15 +59,13 @@ BROWSER_TESTS_JOB = "Packaged browser tests (software GPU)"
 PENDING_PROMOTION_SUCCESSORS: dict[tuple[str, str], str] = {}
 WORKFLOW_DIRECTORY = Path(".github/workflows")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
-FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "cancelled", "startup_failure"})
-EXECUTION_TIMEOUT = re.compile(r"The job has exceeded the maximum execution time of (?:\d+h)?\d+m\d+s")
 DECLARATION = re.compile(r"^[ \t]*Batch-Fix:[ \t]*(\S[^\r\n]*?)[ \t]*\r?$", re.MULTILINE)
 MAX_DECLARATIONS = 32
 MAX_METADATA_BYTES = 2 * 1024 * 1024
 # Scheduler ticks every 30 minutes; 120 completed runs cover about 60 hours of idle ticks.
 MAX_SCANNED_BATCH_RUNS = 120
 BATCH_RUNS_PAGE_SIZE = 40
-MAX_JOB_PAGES = 5
+MAX_JOB_PAGES = batch_ci.MAX_JOB_PAGES
 MAX_EVIDENCE_RUNS = 20
 MAX_PULL_REQUEST_PAGES = 3
 
@@ -145,102 +143,34 @@ def split_batch_job(name: object) -> tuple[str, str] | None:
 
 
 def list_jobs(client, run_id: int) -> list[dict]:
-    jobs: list[dict] = []
-    for page in range(1, MAX_JOB_PAGES + 1):
-        listing = client.get(f"actions/runs/{int(run_id)}/jobs?filter=latest&per_page=100&page={page}")
-        batch = listing.get("jobs") if isinstance(listing, dict) else None
-        if not isinstance(batch, list):
-            raise HealthError(f"Run {run_id} returned no job listing.")
-        jobs.extend(job for job in batch if isinstance(job, dict))
-        total = listing.get("total_count")
-        if not isinstance(total, int) or len(jobs) >= total:
-            return jobs
-        if not batch:
-            raise HealthError(f"GitHub listed {len(jobs)} of {total} jobs of run {run_id}.")
-    raise HealthError(f"Run {run_id} has more jobs than the bounded listing reads.")
+    try:
+        return batch_ci.read_job_pages(client.get, run_id)
+    except batch_ci.BatchError as error:
+        raise HealthError(str(error)) from error
 
 
-def reported_execution_timeouts(client, jobs: list[dict]) -> frozenset[str]:
-    """Read GitHub's timeout reason when a running suite is marked cancelled."""
-    timeouts = set()
-    for job in jobs:
-        if (split_batch_job(job.get("name")) is None or job.get("conclusion") != "cancelled"
-                or not job.get("runner_name") or not isinstance(job.get("id"), int)):
-            continue
-        if not any(step.get("conclusion") == "cancelled" and step.get("started_at")
-                   for step in (job.get("steps") or ()) if isinstance(step, dict)):
-            continue
-        annotations = client.get(f"check-runs/{job['id']}/annotations?per_page=50")
-        if not isinstance(annotations, list):
-            raise HealthError(f"Job {job['id']} returned no annotation listing.")
-        if any(isinstance(annotation, dict) and annotation.get("annotation_level") == "failure"
-               and EXECUTION_TIMEOUT.fullmatch(str(annotation.get("message", ""))) for annotation in annotations):
-            timeouts.add(job["name"])
-    return frozenset(timeouts)
+def classify_batch(run: dict, jobs: list[dict], *, evidence: batch_ci.BatchEvidence | None = None) -> Health | None:
+    """A confirmed failure survives interruptions. Only a completed validation can clear red."""
+    facts = evidence or batch_ci.classify_evidence(jobs, conclusion=run.get("conclusion"))
+    if facts.validation == "unknown" or (not jobs and run.get("conclusion") != "cancelled"):
+        raise HealthError(f"Batch {run['id']} has conflicting or incomplete results. Refresh its job listing.")
+    if facts.failures:
+        failed = tuple(sorted({job["name"] for job in facts.failures}))
+        return Health(run["id"], str(run.get("html_url", "")), failed)
+    if facts.validation == "passed":
+        return Health(run["id"], str(run.get("html_url", "")), ())
+    return None
 
 
-def unacquired_suites(client, jobs: list[dict]) -> frozenset[str]:
-    """Return the suite jobs that GitHub cancelled because no hosted runner accepted them."""
-    unacquired = set()
-    for job in jobs:
-        if (split_batch_job(job.get("name")) is None or job.get("conclusion") != "cancelled"
-                or job.get("runner_name") or not isinstance(job.get("id"), int)):
-            continue
-        annotations = client.get(f"check-runs/{job['id']}/annotations?per_page=50")
-        if not isinstance(annotations, list):
-            raise HealthError(f"Job {job['id']} returned no annotation listing.")
-        if any(isinstance(annotation, dict) and batch_ci.ACQUISITION_FAILURE in str(annotation.get("message", ""))
-               for annotation in annotations):
-            unacquired.add(job["name"])
-    return frozenset(unacquired)
-
-
-def classify_batch(run: dict, jobs: list[dict], *, execution_timeouts: frozenset[str] = frozenset(),
-                   unacquired: frozenset[str] = frozenset()) -> Health | None:
-    """Return the health a completed batch run establishes, or None if it validated nothing.
-
-    A tick that captured nothing skips every suite; a cancelled run, or one whose
-    capture failed, proves nothing about the code. Promotion and publication are
-    not code validation: a candidate whose suites all passed is healthy even
-    when main moved before its promotion.
-
-    A batch that the coordinator's stop job cancelled after a suite failed is
-    red: its failed suites rejected the candidate, and the jobs cancelled to free
-    the queue are not failures. GitHub can also label a job that exhausted its
-    execution timeout as cancelled, which still rejects the candidate. So does a
-    failed suite in a batch that ran to its end: one job that found no runner makes
-    GitHub conclude that whole run as cancelled.
-
-    A job that found no runner (unacquired) never ran, so it is not a failure. An
-    aggregate gate also fails when a job it reads was cancelled or found no runner. When
-    nothing else failed, the batch rejected nothing and establishes no health.
-    """
-    if not isinstance(run.get("id"), int):
-        return None
-    suites = [job for job in jobs if split_batch_job(job.get("name")) is not None]
-    if run.get("conclusion") == "cancelled":
-        stopped = any(job.get("name") == batch_ci.STOP_JOB and job.get("conclusion") not in {None, "skipped"}
-                      for job in jobs)
-        rejected = batch_ci.has_run_to_end(jobs) and len(batch_ci.stopping_suite_jobs(suites)) > 0
-        if not stopped and not execution_timeouts and not rejected:
-            return None
-        failed = sorted(execution_timeouts | {job["name"] for job in batch_ci.failed_suite_jobs(suites)})
-        return (Health(run["id"], str(run.get("html_url", "")), tuple(failed))
-                if set(failed) - batch_ci.AGGREGATE_JOBS else None)
-    ran = [job for job in suites if job.get("conclusion") not in {None, "skipped"}]
-    if not ran:
-        return None
-    failed = sorted({job["name"] for job in ran if job.get("conclusion") in FAILED_CONCLUSIONS} - unacquired)
-    if (failed or unacquired) and set(failed) <= batch_ci.AGGREGATE_JOBS:
-        return None
-    return Health(run["id"], str(run.get("html_url", "")), tuple(failed))
-
-
-def read_batch(client, run: dict) -> Health | None:
-    jobs = list_jobs(client, run["id"])
-    if run.get("conclusion") == "cancelled":
-        return classify_batch(run, jobs, execution_timeouts=reported_execution_timeouts(client, jobs))
-    return classify_batch(run, jobs, unacquired=unacquired_suites(client, jobs))
+def read_batch(client, run: dict, jobs: list[dict] | None = None) -> Health | None:
+    if jobs is None:
+        jobs = list_jobs(client, run["id"])
+    try:
+        facts = batch_ci.read_evidence(client.get, jobs, run_id=run["id"], attempt=run.get("run_attempt", 1),
+                                       conclusion=run.get("conclusion"))
+    except batch_ci.BatchError as error:
+        raise HealthError(str(error)) from error
+    return classify_batch(run, jobs, evidence=facts)
 
 
 def validated_batches(client):
@@ -286,7 +216,9 @@ def read_running_failure(client) -> Health | None:
     if not isinstance(runs, list):
         raise HealthError("The running batch listing is unavailable.")
     for run in runs:
-        failed = sorted({job["name"] for job in batch_ci.stopping_suite_jobs(list_jobs(client, run["id"]))})
+        facts = batch_ci.read_evidence(client.get, list_jobs(client, run["id"]), run_id=run["id"],
+                                      attempt=run.get("run_attempt", 1))
+        failed = sorted({job["name"] for job in facts.failures})
         if failed:
             return Health(run["id"], str(run.get("html_url", "")), tuple(failed))
     return None

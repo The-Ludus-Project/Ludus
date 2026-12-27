@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import http.client
 import json
@@ -56,6 +57,7 @@ PROMOTION_JOB = "Promote validated candidate"
 CAPTURE_JOB = "Capture develop candidate"
 BATCH_WORKFLOW = "batch-ci.yml"
 MAX_JOB_PAGES = 5
+MAX_PRIOR_ATTEMPTS = 5
 # GitHub cancels a job that no hosted runner accepts and annotates it with this.
 # Retry such jobs a bounded number of times: an outage must not hold the single
 # promotion slot indefinitely. The delay gives hosted capacity time to recover.
@@ -419,15 +421,6 @@ def parse_time(value: object) -> datetime | None:
     return parsed if parsed.tzinfo is not None else None
 
 
-def failed_suite_jobs(jobs: list[dict]) -> list[dict]:
-    return [job for job in jobs if is_suite_job(job.get("name")) and job.get("conclusion") in STOP_CONCLUSIONS]
-
-
-def stopping_suite_jobs(jobs: list[dict]) -> list[dict]:
-    """Failed suite jobs that reject the candidate by themselves, excluding aggregate gates."""
-    return [job for job in failed_suite_jobs(jobs) if job.get("name") not in AGGREGATE_JOBS]
-
-
 def suites_started_at(jobs: list[dict]) -> datetime | None:
     """When the first suite job started, or None if no suite job reports a start time."""
     started = [when for job in jobs if is_suite_job(job.get("name"))
@@ -435,7 +428,8 @@ def suites_started_at(jobs: list[dict]) -> datetime | None:
     return min(started, default=None)
 
 
-def watch_decision(jobs: list[dict], now: datetime, grace_seconds: float = STOP_GRACE_SECONDS) -> str:
+def watch_decision(jobs: list[dict], now: datetime, grace_seconds: float = STOP_GRACE_SECONDS,
+                   *, evidence: BatchEvidence | None = None) -> str:
     """Return "done", "stop" or "wait" for one listing of the batch's jobs.
 
     "done": every suite has completed, so there is nothing left to stop.
@@ -446,7 +440,7 @@ def watch_decision(jobs: list[dict], now: datetime, grace_seconds: float = STOP_
     """
     if any(job.get("name") == COMPLETION_JOB for job in jobs):
         return "done"
-    failed = stopping_suite_jobs(jobs)
+    failed = (evidence or classify_evidence(jobs)).failures
     if not failed:
         return "wait"
     # A failed job without a completion time counts from now: never stop early.
@@ -458,6 +452,10 @@ def watch_decision(jobs: list[dict], now: datetime, grace_seconds: float = STOP_
 
 
 def list_run_jobs(client: GitHub, run_id: int, *, attempt: int | None = None) -> list[dict]:
+    return read_job_pages(client.request, run_id, attempt=attempt)
+
+
+def read_job_pages(read, run_id: int, *, attempt: int | None = None) -> list[dict]:
     # Thanks to GitHub, "REST API endpoints for workflow jobs", List jobs for a
     # workflow run: filter=latest reports each job's most recent attempt.
     # https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run
@@ -465,15 +463,30 @@ def list_run_jobs(client: GitHub, run_id: int, *, attempt: int | None = None) ->
     endpoint = (f"{run_path}/jobs?filter=latest&" if attempt is None
                 else f"{run_path}/attempts/{int(attempt)}/jobs?")
     jobs: list[dict] = []
+    expected = None
+    seen = set()
     for page in range(1, MAX_JOB_PAGES + 1):
-        listing = client.request(f"{endpoint}per_page=100&page={page}")
+        listing = read(f"{endpoint}per_page=100&page={page}")
         entries = listing.get("jobs") if isinstance(listing, dict) else None
         if not isinstance(entries, list):
             raise BatchError(f"Run {run_id} returned no job listing.")
-        jobs.extend(entry for entry in entries if isinstance(entry, dict))
         total = listing.get("total_count")
-        if not entries or not isinstance(total, int) or len(jobs) >= total:
+        if (type(total) is not int or total < 0 or (expected is not None and expected != total)
+                or len(entries) > 100 or len(jobs) + len(entries) > total
+                or any(not isinstance(job, dict) or not isinstance(job.get("name"), str)
+                       or ("id" in job and type(job["id"]) is not int)
+                       or job.get("run_id", run_id) != run_id for job in entries)):
+            raise BatchError(f"Run {run_id} returned inconsistent job metadata.")
+        expected = total
+        identifiers = [job["id"] for job in entries if "id" in job]
+        if seen.intersection(identifiers) or len(set(identifiers)) != len(identifiers):
+            raise BatchError(f"Run {run_id} repeated a job in its listing.")
+        seen.update(identifiers)
+        jobs.extend(entries)
+        if len(jobs) == total:
             return jobs
+        if not entries:
+            raise BatchError(f"GitHub listed {len(jobs)} of {total} jobs of run {run_id}.")
     raise BatchError(f"Run {run_id} has more jobs than the bounded listing reads.")
 
 
@@ -512,6 +525,8 @@ def watch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep,
     while (clock() - started).total_seconds() < limit_seconds:
         try:
             jobs = list_run_jobs(client, run_id)
+            evidence = read_evidence(client.request, jobs, run_id=run_id,
+                                     attempt=int(os.environ.get("GITHUB_RUN_ATTEMPT", "1")))
         except BatchError as error:
             errors += 1
             print(f"Batch CI: job listing unavailable ({errors}/{max_errors}): {error}", file=sys.stderr)
@@ -519,10 +534,10 @@ def watch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep,
                 return False, failed
         else:
             errors = 0
-            failures = failed_suite_jobs(jobs)
+            failures = evidence.failures
             failed = sorted({job["name"] for job in failures})
             observed_at = clock()
-            decision = watch_decision(jobs, observed_at, grace_seconds)
+            decision = watch_decision(jobs, observed_at, grace_seconds, evidence=evidence)
             if decision == "stop":
                 try:
                     decision = "stop" if has_waiting_batch(client, run_id) else "wait"
@@ -575,53 +590,149 @@ def attempt_identity(job: dict) -> tuple[str, str] | None:
     return name, completed_at
 
 
-def is_unacquired(client: GitHub, job: dict, known: frozenset[tuple[str, str]] = frozenset()) -> bool:
-    """Whether GitHub cancelled job because no hosted runner accepted it.
-
-    Only a cancelled job that never had a runner is checked, and only GitHub's own
-    acquisition annotation qualifies: a cancellation by a person, by the stop job
-    or by a newer run carries no such annotation and is never retried. known holds
-    the attempt identities of jobs already found unacquired in an earlier attempt,
-    so a copy that a later attempt did not run keeps that classification.
-    """
-    if job.get("conclusion") != "cancelled" or job.get("runner_name") or not isinstance(job.get("id"), int):
-        return False
-    if attempt_identity(job) in known:
-        return True
-    # Thanks to GitHub, "REST API endpoints for check runs", List check run
-    # annotations: a workflow job's id is its check run id.
-    # https://docs.github.com/en/rest/checks/runs#list-check-run-annotations
-    annotations = client.request(f"check-runs/{job['id']}/annotations?per_page=50")
-    if not isinstance(annotations, list):
-        raise BatchError(f"Job {job['id']} returned no annotation listing.")
-    return any(isinstance(entry, dict) and ACQUISITION_FAILURE in str(entry.get("message", ""))
-               for entry in annotations)
+# GitHub reports both acquisition loss and execution timeout as cancellation.
+# Only the platform's full message with matching execution metadata is evidence.
+ACQUISITION_MESSAGE = f"The job {ACQUISITION_FAILURE} of type hosted even after multiple attempts"
+EXECUTION_TIMEOUT = re.compile(r"The job has exceeded the maximum execution time of (?:\d+h)?\d+m\d+s")
+ANNOTATION_LIMIT = 50
 
 
-def unacquired_identities(client: GitHub, jobs: list[dict],
-                          known: frozenset[tuple[str, str]]) -> frozenset[tuple[str, str]]:
-    """Return the attempt identities of the jobs that found no runner."""
-    return frozenset(identity for job in jobs if is_unacquired(client, job, known)
-                     and (identity := attempt_identity(job)) is not None)
+@dataclass(frozen=True)
+class BatchEvidence:
+    """Observations from one attempt. Never a substitute for validate_results."""
+    failures: tuple[dict, ...]
+    aggregates: tuple[dict, ...]
+    unacquired: tuple[dict, ...]
+    interrupted: tuple[dict, ...]
+    unknown: tuple[dict, ...]
+    passed: bool
+    stop_job_active: bool
+    cut_short: bool
+
+    @property
+    def validation(self) -> str:
+        if self.failures:
+            return "rejected"
+        if self.unknown:
+            return "unknown"
+        if self.interrupted or self.cut_short:
+            return "interrupted"
+        if self.aggregates and not any(job["name"].startswith("native / ") for job in self.unacquired):
+            return "unknown"
+        if self.unacquired:
+            return "capacity"
+        return "passed" if self.passed else "unvalidated"
 
 
-def retry_candidates(client: GitHub, jobs: list[dict],
-                     known: frozenset[tuple[str, str]] = frozenset()) -> tuple[list[dict], str]:
-    """Return the jobs to retry, or none and the reason the run is not retried.
+def has_cancelled_step(job: dict) -> bool:
+    return any(step.get("conclusion") == "cancelled" and step.get("started_at")
+               for step in (job.get("steps") or ()) if isinstance(step, dict))
 
-    known holds the attempt identities of jobs found unacquired in earlier attempts.
-    """
-    if any(job.get("name") == STOP_JOB and job.get("conclusion") not in {None, "skipped"} for job in jobs):
-        return [], "The batch was stopped after a suite failed; the candidate is already rejected."
-    failed = sorted(job.get("name", "?") for job in jobs
-                    if job.get("conclusion") in STOP_CONCLUSIONS
-                    and job.get("name") not in AGGREGATE_JOBS | {FOLLOW_UP_JOB})
+
+def cancellation_reason(job: dict, annotations: list[dict], copied: str | None) -> str:
+    messages = {entry.get("message") for entry in annotations if entry.get("annotation_level") == "failure"}
+    acquisition = ACQUISITION_MESSAGE in messages or copied == "capacity"
+    timeout = any(EXECUTION_TIMEOUT.fullmatch(str(message)) for message in messages) or copied == "timeout"
+    never_started = ("runner_name" in job and job["runner_name"] in (None, "")
+                     and not job.get("runner_id") and not job.get("steps"))
+    if acquisition and never_started and not timeout and messages <= {ACQUISITION_MESSAGE}:
+        return "capacity"
+    if timeout and not acquisition and job.get("runner_name") and has_cancelled_step(job):
+        return "timeout"
+    return "unknown" if acquisition or timeout else "interrupted"
+
+
+def classify_evidence(jobs: list[dict], annotations: dict[int, list[dict]] | None = None,
+                      copied: dict[tuple[str, str], str] | None = None, *,
+                      conclusion: str | None = None) -> BatchEvidence:
+    """Keep independent failures even beside a lost runner or a cancellation."""
+    failures, aggregates, lost, interrupted, unknown = [], [], [], [], []
+    passed = False
+    stop_job_active = False
+    for job in jobs:
+        name, result = job.get("name"), job.get("conclusion")
+        if name == STOP_JOB and result not in {None, "skipped"}:
+            stop_job_active = True
+        suite = is_suite_job(name)
+        if result == "cancelled":
+            reason = cancellation_reason(job, (annotations or {}).get(job.get("id"), []),
+                                         (copied or {}).get(attempt_identity(job)))
+            if reason == "capacity":
+                lost.append(job)
+            elif reason == "unknown":
+                unknown.append(job)
+            elif suite and reason == "timeout" and name not in AGGREGATE_JOBS:
+                failures.append(job)
+            elif suite:
+                interrupted.append(job)
+        elif suite and result in STOP_CONCLUSIONS:
+            (aggregates if name in AGGREGATE_JOBS else failures).append(job)
+        elif suite and result == "success":
+            passed = True
+        elif suite and result != "skipped":
+            unknown.append(job)
+    cut_short = conclusion == "cancelled" and not has_run_to_end(jobs) and (passed or bool(lost) or bool(aggregates))
+    return BatchEvidence(tuple(failures), tuple(aggregates), tuple(lost), tuple(interrupted),
+                         tuple(unknown), passed, stop_job_active, cut_short)
+
+
+def read_evidence(read, jobs: list[dict], *, run_id: int | None = None, attempt: int = 1,
+                  copied: dict[tuple[str, str], str] | None = None,
+                  conclusion: str | None = None) -> BatchEvidence:
+    """Read only cancellation annotations, following copies within this run."""
+    if any(job.get("run_attempt", attempt) != attempt for job in jobs):
+        raise BatchError("Job listing does not match the expected attempt. Refresh the run.")
+    annotations = {}
+    for job in jobs:
+        if job.get("conclusion") != "cancelled" or not isinstance(job.get("id"), int):
+            continue
+        if "runner_name" not in job or (job["runner_name"] and not has_cancelled_step(job)):
+            continue
+        # Thanks to GitHub, "REST API endpoints for check runs", List check run
+        # annotations: a workflow job's id is its check run id.
+        # https://docs.github.com/en/rest/checks/runs#list-check-run-annotations
+        entries = read(f"check-runs/{job['id']}/annotations?per_page={ANNOTATION_LIMIT}")
+        if (not isinstance(entries, list) or len(entries) >= ANNOTATION_LIMIT
+                or any(not isinstance(entry, dict) or not isinstance(entry.get("message"), str)
+                       for entry in entries)):
+            raise BatchError(f"Job {job['id']} returned incomplete annotations.")
+        annotations[job["id"]] = entries
+    if copied is None and run_id and attempt > 1 and annotations:
+        copied = {}
+        for number in range(attempt - 1, max(0, attempt - MAX_PRIOR_ATTEMPTS - 1), -1):
+            missing = {attempt_identity(job) for job in jobs if job.get("id") in annotations
+                       and not annotations[job["id"]] and attempt_identity(job) not in copied}
+            if not missing:
+                break
+            previous = read_job_pages(read, run_id, attempt=number)
+            matches = [job for job in previous if attempt_identity(job) in missing and attempt_identity(job)]
+            copied.update(copy_reasons(read_evidence(read, matches, attempt=number)))
+    return classify_evidence(jobs, annotations, copied, conclusion=conclusion)
+
+
+def copy_reasons(evidence: BatchEvidence) -> dict[tuple[str, str], str]:
+    return {key: reason for reason, group in (("capacity", evidence.unacquired), ("timeout", evidence.failures))
+            for job in group if job.get("conclusion") == "cancelled"
+            and (key := attempt_identity(job)) is not None}
+
+
+def retry_candidates(client: GitHub, jobs: list[dict], *, run_id: int | None = None, attempt: int = 1,
+                     copied: dict[tuple[str, str], str] | None = None) -> tuple[list[dict], str]:
+    """Retry only confirmed acquisition losses, never other cancellations or failures."""
+    evidence = read_evidence(client.request, jobs, run_id=run_id, attempt=attempt, copied=copied)
+    if evidence.stop_job_active:
+        return [], "The batch was stopped. Check its outcome before retrying."
+    failed = sorted({job["name"] for job in evidence.failures} | {
+        job["name"] for job in jobs if not is_suite_job(job["name"])
+        and job.get("conclusion") in STOP_CONCLUSIONS and job["name"] != FOLLOW_UP_JOB})
     if failed:
         return [], "Jobs failed for reasons other than runner capacity: " + ", ".join(failed) + "."
-    unacquired = [job for job in jobs if is_unacquired(client, job, known)]
-    if not unacquired:
+    if not evidence.unacquired:
         return [], "No job was cancelled for lack of a runner."
-    return sorted(unacquired, key=lambda job: job["id"]), ""
+    if evidence.validation != "capacity" or any(
+            job.get("conclusion") == "cancelled" and job not in evidence.unacquired for job in jobs):
+        return [], "Conflicting or interrupted jobs. Inspect the attempt before retrying."
+    return sorted(evidence.unacquired, key=lambda job: job["id"]), ""
 
 
 def list_batch_runs(client: GitHub) -> list[dict]:
@@ -673,10 +784,7 @@ def run_awaiting_retry(client: GitHub, current_run_id: int, *, now: datetime | N
                 or not isinstance(attempt, int) or attempt > MAX_ACQUISITION_RETRIES
                 or completed_at is None or (now - completed_at).total_seconds() >= RETRY_DEFERRAL_SECONDS):
             return None
-        known: frozenset[tuple[str, str]] = frozenset()
-        for earlier_attempt in range(1, attempt):
-            known |= unacquired_identities(client, list_run_jobs(client, run["id"], attempt=earlier_attempt), known)
-        candidates, _ = retry_candidates(client, jobs, known)
+        candidates, _ = retry_candidates(client, jobs, run_id=run["id"], attempt=attempt)
         return run["id"] if candidates else None
     return None
 
@@ -738,14 +846,16 @@ def retry_unacquired(client: GitHub, run_id: int, *, clock=None, sleep=time.slee
     rounds = 0
     together = True
     requested: frozenset[tuple[str, str]] = frozenset()
-    known: frozenset[tuple[str, str]] = frozenset()
+    known: dict[tuple[str, str], str] = {}
     while True:
         run = wait_for_run(client, run_id, clock=clock, sleep=sleep, deadline=deadline,
                            interval_seconds=interval_seconds, after_attempt=attempt)
         if run is None:
             return True, [*lines, "Stopped waiting for the batch run within the retry time limit."]
+        if run.get("id") != run_id or run["run_attempt"] != attempt + 1:
+            return False, [*lines, "A different attempt superseded this retry."]
         attempt = run["run_attempt"]
-        candidates, reason = retry_candidates(client, list_run_jobs(client, run_id), known)
+        candidates, reason = retry_candidates(client, list_run_jobs(client, run_id), attempt=attempt, copied=known)
         if not candidates:
             return False, [*lines, reason]
         identities = frozenset(identity for job in candidates if (identity := attempt_identity(job)) is not None)
@@ -754,7 +864,7 @@ def retry_unacquired(client: GitHub, run_id: int, *, clock=None, sleep=time.slee
             rounds -= 1
             lines.append("GitHub re-ran none of those jobs; re-running one job per round instead.")
         requested = frozenset()
-        known = known | identities
+        known.update(dict.fromkeys(identities, "capacity"))
         names = ", ".join(job.get("name", "?") for job in candidates)
         if rounds == retries:
             return True, [*lines, f"GitHub could not supply a runner after {retries} retries: {names}. "
@@ -769,6 +879,10 @@ def retry_unacquired(client: GitHub, run_id: int, *, clock=None, sleep=time.slee
             sleep(interval_seconds)
         if state == "started":
             return False, [*lines, "A newer batch already validates a later develop commit; not retrying."]
+        latest = client.request(f"actions/runs/{int(run_id)}")
+        if (latest.get("id") != run_id or latest.get("run_attempt") != attempt
+                or latest.get("status") != "completed"):
+            return False, [*lines, "A different attempt superseded this retry."]
         rounds += 1
         if request_rerun(client, run_id, candidates, together=together):
             requested = identities

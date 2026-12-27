@@ -5,13 +5,16 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import html
+import json
 import os
 from pathlib import Path
 import re
 import sys
 import urllib.request
 
-from batch_ci import (BatchError, GitHub, SUITE_JOBS, STOP_JOB, failed_suite_jobs, has_run_to_end,
+import batch_telemetry as telemetry
+from batch_ci import (BatchError, BatchEvidence, GitHub, SUITE_JOBS, STOP_JOB, classify_evidence,
+                      copy_reasons, has_run_to_end, read_evidence, MAX_PRIOR_ATTEMPTS,
                       is_suite_job, list_run_jobs, parse_time)
 
 
@@ -36,8 +39,8 @@ UNKNOWN = "unknown"
 def load_optional(read, *arguments, default=None):
     try:
         return read(*arguments)
-    except (BatchError, OSError, ValueError) as error:
-        print(f"Batch outcome telemetry unavailable: {error}", file=sys.stderr)
+    except (BatchError, OSError, ValueError, KeyError, TypeError):
+        print("Batch outcome telemetry unavailable. Inspect the Actions metadata.", file=sys.stderr)
         return default
 
 
@@ -172,11 +175,12 @@ def describe_stop(jobs: list[dict], run_url: str, stop_at: datetime | None,
 
 def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, str],
                   committed_at: str | None, artifacts: list[dict],
-                  inherited_capture: dict, inherited_promotion: dict) -> str:
+                  inherited_capture: dict, inherited_promotion: dict, *,
+                  evidence: BatchEvidence | None = None, validation: str | None = None) -> str:
     run_id, attempt = run["id"], run["run_attempt"]
     run_url = f"https://github.com/{repository}/actions/runs/{run_id}"
     attempt_url = f"{run_url}/attempts/{attempt}"
-    capture = find_job(jobs, CAPTURE) or inherited_capture
+    capture = inherited_capture or find_job(jobs, CAPTURE)
     capture_step = find_step(capture, CAPTURE_STEP)
     candidate, base, skip_reason = capture_evidence(logs.get(capture.get("id"), ""))
     suites = [job for job in jobs if is_suite_job(job.get("name"))]
@@ -185,11 +189,11 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
     stop = find_job(jobs, STOP_JOB)
     watch = find_job(jobs, WATCH)
     watch_log = logs.get(watch.get("id"), "")
-    failures = failed_suite_jobs(suites)
-    dated_failures = [(when, job) for job in failures if (when := parse_time(job.get("completed_at"))) is not None]
-    # An undated failure could have been first. Keep it visible without ranking it.
-    signal_at, first_failure = (min(dated_failures, key=lambda entry: entry[0])
-                                if dated_failures and len(dated_failures) == len(failures) else (None, {}))
+    evidence = evidence or classify_evidence(jobs, conclusion=run.get("conclusion"))
+    validation = validation or evidence.validation
+    failures = evidence.failures
+    first_failure = telemetry.first_failure(evidence)
+    signal_at = parse_time(first_failure.get("completed_at"))
     cancel_at = next((when for when, message in log_lines(logs.get(stop.get("id"), ""))
                       if message.removeprefix("✓ ") == f"Request to cancel workflow {run_id} submitted."), None)
     first_id = first_failure.get("id")
@@ -216,7 +220,11 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
     elif inherited_promotion and ran(publish) and not ran(promotion):
         outcome = "Previously promoted"
         reason = f"This attempt retried publication after promotion in attempt {inherited_promotion['run_attempt']}."
-    elif cancelled:
+    elif validation == "capacity":
+        outcome, reason = "Incomplete validation", "Hosted runner unavailable. Check the bounded runner retry."
+    elif validation == UNKNOWN:
+        outcome, reason = "Unknown", "Refresh the job and annotation listings before deciding how to recover."
+    elif validation == "interrupted" or cancelled:
         outcome, reason = "Cancelled", "No coordinator rejection or stale decision was established."
     elif ran(promotion):
         outcome, reason = "Promotion incomplete", "The trusted promotion job did not succeed."
@@ -244,6 +252,7 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
         f"- Candidate: `{candidate}`" if candidate else
         ("- Candidate: none captured" if no_batch else "- Candidate: unknown"),
         f"- Base: `{base}`" if base else "- Base: unknown",
+        f"- Validation: {validation}. Promotion: {markdown(promotion.get('conclusion') or UNKNOWN)}.",
         f"- Promotion step completion: {show_time(promoted_at)}.",
         f"- Documentation publication: {markdown(publication)}.",
         "",
@@ -256,6 +265,9 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
         f"| Diagnostic grace (first failure to cancellation request) | {elapsed(signal_at, cancel_at)} |",
     ]
 
+    if evidence.unacquired:
+        lines.extend(["", "## Jobs without a hosted runner"])
+        lines.extend(f"- [{markdown(job['name'])}]({run_url}/job/{job['id']})" for job in evidence.unacquired)
     if failures:
         lines.extend(["", "## Rejection evidence"])
         if first_failure and isinstance(first_id, int):
@@ -301,7 +313,7 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
     return "\n".join(lines) + "\n"
 
 
-def collect_report(client: GitHub, run_id: int, attempt: int) -> str:
+def collect_report(client: GitHub, run_id: int, attempt: int, *, record_path: Path | None = None) -> str:
     run_path = f"actions/runs/{run_id}"
     run = client.request(f"{run_path}/attempts/{attempt}")
     if (run.get("id") != run_id or run.get("run_attempt") != attempt
@@ -310,59 +322,115 @@ def collect_report(client: GitHub, run_id: int, attempt: int) -> str:
             or (run.get("head_repository") or {}).get("full_name") != client.repository):
         raise BatchError("Expected a completed main coordinator attempt in this repository.")
 
-    def read_jobs(number):
-        return list_run_jobs(client, run_id, attempt=number)
-
-    jobs = load_optional(read_jobs, attempt, default=[])
-    # Keep inherited jobs from any API response out of this attempt's outcome.
-    jobs = [job for job in jobs if job.get("run_attempt", attempt) == attempt]
-    # A partial rerun can reuse a successful capture. Never read older stop
-    # evidence as if it happened on this attempt, or inherit into a zero-job run.
+    url = f"https://github.com/{client.repository}/actions/runs/{run_id}"
+    records = []
+    origins, copied, logs, changes = {}, {}, {}, {}
     prior_capture, prior_promotion = {}, {}
-    if not find_job(jobs, CAPTURE) and any(ran(job) for job in jobs
-                                          if is_suite_job(job.get("name")) or job.get("name") in {PROMOTE, PUBLISH}):
-        for earlier in range(attempt - 1, max(0, attempt - 6), -1):
-            earlier_jobs = [job for job in load_optional(read_jobs, earlier, default=[])
-                            if job.get("run_attempt", earlier) == earlier]
-            promotion = find_job(earlier_jobs, PROMOTE)
-            if not prior_promotion and promotion.get("conclusion") == "success":
+    first = max(1, attempt - MAX_PRIOR_ATTEMPTS)
+    for number in range(first, attempt + 1):
+        listing = load_optional(lambda: list_run_jobs(client, run_id, attempt=number))
+        jobs = [job for job in listing or [] if job.get("run_attempt", number) == number]
+        conclusion = run.get("conclusion") if number == attempt else None
+        facts = load_optional(lambda: read_evidence(client.request, jobs, attempt=number, copied=copied,
+                                                    conclusion=conclusion))
+        unavailable = listing is None or facts is None
+        if facts is None:
+            facts = classify_evidence(jobs)
+        copied.update(copy_reasons(facts))
+        entries = telemetry.job_records(url, number, jobs, facts, origins)
+        capture = find_job(jobs, CAPTURE)
+        if capture:
+            origin = find_job(entries, CAPTURE)["origin_attempt"]
+            if origin == number:
+                prior_capture, prior_promotion = {}, {}
+                if ran(capture):
+                    logs[capture["id"]] = load_optional(read_job_log, client, capture["id"], default="")
+            elif prior_capture:
+                # A copied capture has a fresh id but no log of its own.
+                logs[capture["id"]] = logs.get(prior_capture["id"], "")
+            capture = dict(capture, run_attempt=origin)
+        elif any(ran(job) for job in jobs if is_suite_job(job["name"]) or job["name"] in {PROMOTE, PUBLISH}):
+            capture = prior_capture
+        candidate, base, skip = capture_evidence(logs.get(capture.get("id"), ""))
+        if not listing:
+            prior_capture, prior_promotion = {}, {}
+        if candidate and (base, candidate) not in changes:
+            changes[base, candidate] = load_optional(telemetry.first_parent_changes, client.request, base, candidate)
+        promotion = find_job(jobs, PROMOTE)
+        publication = find_job(jobs, PUBLISH)
+        validation = facts.validation
+        if unavailable and not facts.failures:
+            validation = UNKNOWN
+        elif not jobs and conclusion != "cancelled":
+            validation = UNKNOWN
+        elif not skip and validation == "unvalidated" and candidate and ran(publication) and prior_promotion:
+            validation = "passed"
+        failure = telemetry.first_failure(facts)
+        row = dict(repository=client.repository, run_id=run_id, attempt=number, workflow_sha=run.get("head_sha"),
+                   url=f"{url}/attempts/{number}", candidate=candidate, base=base, changes=changes.get((base, candidate)),
+                   capture_attempt=capture.get("run_attempt"), validation=validation,
+                   promotion=promotion.get("conclusion") or UNKNOWN,
+                   publication=publication.get("conclusion") or UNKNOWN,
+                   reason=skip or validation, jobs=entries,
+                   first_actionable_job=find_job(entries, failure.get("name")) or None)
+        row["missing"] = [key for key, value in row.items() if value is None or value == UNKNOWN]
+        records.append(row)
+        if number != attempt:
+            if capture.get("conclusion") == "success":
+                prior_capture = capture
+            if promotion.get("conclusion") == "success":
                 prior_promotion = promotion
-            capture = find_job(earlier_jobs, CAPTURE)
-            if capture:
-                if capture.get("conclusion") == "success":
-                    prior_capture = capture
-                break
-    trusted_jobs = [find_job(jobs, name) for name in (CAPTURE, WATCH, STOP_JOB)] + [prior_capture]
-    logs = {job["id"]: load_optional(read_job_log, client, job["id"], default="")
-            for job in trusted_jobs if ran(job) and isinstance(job.get("id"), int)}
-    capture = find_job(jobs, CAPTURE) or prior_capture
-    candidate, _, _ = capture_evidence(logs.get(capture.get("id"), ""))
+
+    for name in (WATCH, STOP_JOB):
+        job = find_job(jobs, name)
+        if ran(job) and find_job(entries, name)["origin_attempt"] == attempt:
+            logs[job["id"]] = load_optional(read_job_log, client, job["id"], default="")
     commit = load_optional(client.request, f"commits/{candidate}", default={}) if candidate else {}
     committed_at = (commit.get("commit", {}).get("committer") or {}).get("date")
     artifacts = []
-    if failed_suite_jobs(jobs):
+    if facts.failures:
         for page in range(1, 6):
             listing = load_optional(client.request, f"{run_path}/artifacts?per_page=100&page={page}", default={})
-            entries = listing.get("artifacts") or []
-            artifacts.extend(entries)
-            if len(entries) < 100:
+            items = listing.get("artifacts") or []
+            artifacts.extend(items)
+            if len(items) < 100:
                 break
-    return render_report(client.repository, run, jobs, logs, committed_at, artifacts, prior_capture, prior_promotion)
+    report = render_report(client.repository, run, jobs, logs, committed_at, artifacts, capture, prior_promotion,
+                           evidence=facts, validation=validation)
+    totals = telemetry.summarize(records)
+    if record_path:
+        record_path.write_text(json.dumps({"version": 1, "omitted_attempts": first - 1, "records": records,
+                                           "totals": totals}, indent=2) + "\n", encoding="utf-8")
+    lines = ["", f"## Run totals for attempts {first}–{attempt}", "",
+             "| Group | Total | Passed | Rejected | Capacity | Interrupted | Unvalidated | Unknown |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for group in ("attempts", "candidates"):
+        counts = totals[group]
+        outcomes = [counts["validation"].get(key, 0) for key in
+                    ("passed", "rejected", "capacity", "interrupted", "unvalidated", UNKNOWN)]
+        lines.append(f"| {group.title()} | {counts['total']} | " + " | ".join(map(str, outcomes)) + " |")
+    lines.extend(["", f"Unknown captures: {totals['unknown_captures']}. Omitted earlier attempts: {first - 1}.",
+                  f"Unique first-parent changes: {totals['unique_changes']}. Carried across candidates: "
+                  f"{totals['carried_changes']}. Unknown change sets: {totals['unknown_change_sets']}.",
+                  f"Known job runtime: {totals['known_runtime_seconds']} seconds. "
+                  f"Unknown runtimes: {totals['unknown_runtimes']}."])
+    return report + "\n".join(lines) + "\n"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=int)
     parser.add_argument("attempt", type=int)
+    parser.add_argument("--record", type=Path)
     arguments = parser.parse_args()
     try:
         if arguments.run < 1 or arguments.attempt < 1:
             raise BatchError("Run and attempt must be positive.")
         client = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"])
-        print(collect_report(client, arguments.run, arguments.attempt), end="")
+        print(collect_report(client, arguments.run, arguments.attempt, record_path=arguments.record), end="")
         return 0
-    except (BatchError, KeyError, TypeError, ValueError, OSError) as error:
-        print(f"Batch outcome report unavailable: {error}", file=sys.stderr)
+    except (BatchError, KeyError, TypeError, ValueError, OSError):
+        print("Batch outcome report unavailable. Check the coordinator run and attempt.", file=sys.stderr)
         return 1
 
 
