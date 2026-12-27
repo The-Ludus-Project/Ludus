@@ -109,6 +109,8 @@ struct PreviewObject final
     bool IsGeneratedAperture = false;
     /// Derived from a voxel grid's chunk mesh cache; omitted when a graph traces VoxelGrids natively.
     bool IsVoxelChunkMesh = false;
+    /// Set only in a Sequencer preview copy: the object keeps its index and identity but draws nothing.
+    bool IsSequenceHidden = false;
 };
 struct PreviewCamera final
 {

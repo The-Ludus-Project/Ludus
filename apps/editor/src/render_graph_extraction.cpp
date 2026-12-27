@@ -176,7 +176,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
     for (qsizetype i = 0; i < extraction.Scene.Objects.size(); ++i)
     {
         const PreviewObject& object = extraction.Scene.Objects.at(i);
-        if (shouldOmitVoxelChunkMeshes == true && object.IsVoxelChunkMesh == true)
+        if (object.IsSequenceHidden == true || (shouldOmitVoxelChunkMeshes == true && object.IsVoxelChunkMesh == true))
         {
             continue;
         }
@@ -356,8 +356,9 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
     }
     // Moving keeps the shared geometry storage the borrowed pointers name.
     if (surfaceBake.isNull() == false && definitionOrNull != nullptr &&
-        definitionOrNull->Objects.GetSize() == static_cast<usize>(extraction.Items.size()) &&
-        surfaceBake->Charts.size() == extraction.Items.size() && extraction.Scene.AlwaysOnLightIds.isEmpty() == false &&
+        definitionOrNull->Objects.GetSize() == static_cast<usize>(extraction.Scene.Objects.size()) &&
+        surfaceBake->Charts.size() == extraction.Scene.Objects.size() &&
+        extraction.Scene.AlwaysOnLightIds.isEmpty() == false &&
         surfaceBake->LightingKey == preview_lighting::MakeKey(scene))
     {
         extraction.SurfaceBake = surfaceBake;
@@ -381,7 +382,9 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         for (qsizetype index = 0; index < extraction.Items.size(); ++index)
         {
             const renderer::RenderGraphItem& item = extraction.Items.at(index);
-            const resources::SceneObject& sourceObject = definitionOrNull->Objects[static_cast<usize>(index)];
+            // Skipped objects draw no item, so find each draw's bake record through its object index.
+            const qsizetype objectIndex = static_cast<qsizetype>(item.SourceId) - 1;
+            const resources::SceneObject& sourceObject = definitionOrNull->Objects[static_cast<usize>(objectIndex)];
             if (scene.GiProbeReceiverIds.contains(sourceObject.SourceId) == true)
             {
                 // Keep the chart table aligned with the draw list. Deferred Baked Lighting passes sample the probe
@@ -393,7 +396,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
                 }
                 continue;
             }
-            const WorldSurfaceChart& source = surfaceBake->Charts.at(index);
+            const WorldSurfaceChart& source = surfaceBake->Charts.at(objectIndex);
             renderer::SceneSurfaceChart chart;
             chart.SourceId = item.SourceId;
             chart.MeshToWorld = item.MeshToWorld;

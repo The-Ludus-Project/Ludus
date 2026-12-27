@@ -7501,6 +7501,7 @@ void RendererWorkspace::ServicePreview()
                     {
                         setProblem(mExtractionProblem, {});
                         extraction.ContentRevision = mPreviewRevision;
+                        extraction.SequenceRevision = sequenceRevision;
                         preview.SetExtraction(extraction);
                         hasUpdatedInputs = true;
                     }
