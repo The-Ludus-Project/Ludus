@@ -216,6 +216,62 @@ void WorldWorkspace::showEntityMenu(const QPoint& positionGlobal, const QString&
     updateEntityVisibilityAction();
     mEntityMenu->popup(positionGlobal);
 }
+void WorldWorkspace::populateTransformParents(QMenu& inoutMenu)
+{
+    inoutMenu.clear();
+    bool canParent = Document_.HasBuiltInSchema() == true && mSelectedEntities.isEmpty() == false;
+    bool hasParent = false;
+    for (const QString& key : mSelectedEntities)
+    {
+        const QJsonObject entity = Document_.Entity(key);
+        canParent = canParent == true && Document_.CanParentTransform(entity) == true;
+        hasParent = hasParent == true || Document_.GetHierarchyParent(entity).isEmpty() == false;
+    }
+    inoutMenu.menuAction()->setVisible(canParent);
+    if (canParent == false)
+    {
+        return;
+    }
+    const auto addChoice = [this, &inoutMenu](const QString& label, const QString& parent) {
+        QAction* action = inoutMenu.addAction(label);
+        action->setData(parent);
+        connect(action, &QAction::triggered, this, [this, parent]() {
+            if (Pending_ == true || SceneBusy() == true ||
+                (mRotationTimelineOrNull != nullptr && mRotationTimelineOrNull->IsPreviewing() == true))
+            {
+                Changed(tr("Finish the current edit and stop Sequencer preview before changing parents."));
+                return;
+            }
+            QString error;
+            if (Document_.SetTransformParent(mSelectedEntities, parent, error) == false)
+            {
+                Changed(error);
+                return;
+            }
+            Render();
+            Snapshot();
+            Changed(tr("Parent changed. World poses are preserved. Undo is available."));
+        });
+    };
+    if (hasParent == true)
+    {
+        addChoice(tr("World Root"), {});
+    }
+    for (const QJsonValue value : Document_.Draft().value(QStringLiteral("entities")).toArray())
+    {
+        const QJsonObject entity = value.toObject();
+        const QString key = Document_.GetEntityKey(entity);
+        if (Document_.IsTransformHinge(entity) == true && mSelectedEntities.contains(key) == false)
+        {
+            addChoice(Document_.GetQualifiedEntityName(key).replace(u'&', QStringLiteral("&&")), key);
+        }
+    }
+    if (inoutMenu.isEmpty() == true)
+    {
+        inoutMenu.addAction(tr("Create a Hinge from Add World Preset first"))->setEnabled(false);
+    }
+}
+
 QJsonObject WorldWorkspace::getRenderableBinding()
 {
     return GetRenderPreview().Scene().RenderableBinding;

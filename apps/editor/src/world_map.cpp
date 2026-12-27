@@ -480,6 +480,16 @@ QList<WorldMapFeature> CollectWorldMapFeatures(const WorldDocument& world,
                 MakeTerrainFootprint(components.value(GetTerrainComponentId()).toObject(), transform);
             feature.GuidesPlan = MakeTerrainGuides(components.value(GetTerrainComponentId()).toObject(), transform);
         }
+        else if (isBuiltIn == true && components.contains(WORLD_TRANSFORM_PARENT) == true)
+        {
+            const math::Affine3 parentToWorld =
+                math::ToAffine3(world.GetHingeToWorld(world.GetHierarchyParent(entity)));
+            const math::Vector3 positionWorld = math::TransformPoint(
+                parentToWorld,
+                WorldDocument::MakeSceneMeshToParent(world.GetObjectPlacement(entity)).Translation);
+            feature.PositionPlan = QPointF(positionWorld.X, positionWorld.Z);
+            hasPosition = true;
+        }
         else if (placement.isEmpty() == false)
         {
             const QJsonArray position = placement.value(QStringLiteral("position")).toArray();

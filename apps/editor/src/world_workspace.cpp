@@ -1408,6 +1408,11 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mDuplicateEntities->setObjectName(QStringLiteral("worldDuplicate"));
     mToggleEntityVisibility = mEntityMenu->addAction(QStringLiteral("Hide"));
     mToggleEntityVisibility->setObjectName(QStringLiteral("worldToggleVisibility"));
+    QMenu* transformParents = mEntityMenu->addMenu(tr("Set Parent (Keep World Pose)"));
+    transformParents->setObjectName(QStringLiteral("worldTransformParents"));
+    connect(mEntityMenu, &QMenu::aboutToShow, this, [this, transformParents]() {
+        populateTransformParents(*transformParents);
+    });
     mDeleteEntities = mEntityMenu->addAction(QStringLiteral("Delete"));
     mDeleteEntities->setObjectName(QStringLiteral("worldDelete"));
     mEntities->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1453,7 +1458,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     // it moves neither the entity list nor the row that was clicked, and it reserves no blank band otherwise.
     mExploreFirstPersonButton->hide();
     connect(mExploreFirstPersonButton, &QPushButton::clicked, this, &WorldWorkspace::exploreFirstPerson);
-    for (const QString& preset : {QStringLiteral("Cube"),
+    for (const QString& preset : {QStringLiteral("Hinge"),
+                                  QStringLiteral("Cube"),
                                   QStringLiteral("Plane"),
                                   QStringLiteral("Sphere"),
                                   QStringLiteral("Voxel Grid"),
@@ -5547,6 +5553,10 @@ void WorldWorkspace::RenderInspector()
         const auto component = definition.toObject();
         const auto cid = component.value(QStringLiteral("id")).toString();
         const auto label = component.value(QStringLiteral("label")).toString();
+        if (Document_.HasBuiltInSchema() == true && cid == WORLD_TRANSFORM_PARENT)
+        {
+            continue; // The hierarchy rebases the Transform and changes the link together.
+        }
         if (Document_.HasBuiltInTerrain() == true && cid == GetTerrainComponentId())
         {
             if (attached.contains(cid) == true)
@@ -5580,14 +5590,22 @@ void WorldWorkspace::RenderInspector()
         const QJsonObject light = attached.value(QStringLiteral("light")).toObject();
         const bool isFixtureLocal = Document_.HasBuiltInSchema() == true && cid == QStringLiteral("transform") &&
                                     light.value(WORLD_LIGHT_FIXTURE_MESH).toString().isEmpty() == false;
-        const QString sectionTitle = isFixtureLocal == true ? QStringLiteral("Fixture-local Transform") : label;
+        const bool isHingeLocal = Document_.HasBuiltInSchema() == true && cid == QStringLiteral("transform") &&
+                                  attached.contains(WORLD_TRANSFORM_PARENT) == true;
+        const QString sectionTitle = isHingeLocal == true     ? tr("Parent-local Transform")
+                                     : isFixtureLocal == true ? QStringLiteral("Fixture-local Transform")
+                                                              : label;
         InspectorSection* section = new InspectorSection(sectionTitle, cid, nullptr);
         section->setObjectName(QStringLiteral("worldComponent:") + cid);
         section->SetIcon(GetComponentIcon(cid));
-        section->SetHelp(isFixtureLocal == true
-                             ? QStringLiteral("Position and rotation are relative to the fixture mesh. Move the mesh "
-                                              "to move this light with it.")
-                             : component.value(QStringLiteral("help")).toString());
+        section->SetHelp(
+            isHingeLocal == true
+                ? tr("Position and rotation are relative to %1. Use Set Parent in the hierarchy to change it.")
+                      .arg(Document_.GetQualifiedEntityName(Document_.GetHierarchyParent(entity)))
+            : isFixtureLocal == true
+                ? QStringLiteral("Position and rotation are relative to the fixture mesh. Move the mesh "
+                                 "to move this light with it.")
+                : component.value(QStringLiteral("help")).toString());
         QWidget* group = &section->GetFields();
         auto* rows = new QFormLayout(group);
         ConfigureInspectorForm(*rows);
@@ -7098,6 +7116,10 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
     QJsonObject components = entity.value(QStringLiteral("components")).toObject();
     for (QJsonObject::iterator c = components.begin(); c != components.end(); ++c)
     {
+        if (Document_.HasBuiltInSchema() == true && c.key() == WORLD_TRANSFORM_PARENT)
+        {
+            continue;
+        }
         if (hasImportedMesh == true && Document_.HasBuiltInSchema() == true && c.key() == RENDERABLE_COMPONENT)
         {
             // A redundant legacy component did not contribute a draw. Keep its saved values.

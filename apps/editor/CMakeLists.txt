@@ -1099,6 +1099,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_play_sequence.cpp
     src/world_parent_conflict.cpp
     src/world_document.cpp
+    src/world_transform_parent.cpp
     src/world_project_tags.cpp
     src/world_query.cpp
     src/internal/world_renderable.h src/world_renderable.cpp
