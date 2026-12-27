@@ -11,6 +11,7 @@
 #include <new>
 #include <span>
 #include <string_view>
+#include <utility>
 
 // Thanks to Noel Llopis and Charles Nicholson, "Stay in the Game: Asset
 // Hotloading for Fast Iteration", Game Programming Gems 6, sec. 1.10,

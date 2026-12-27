@@ -1236,6 +1236,12 @@ ludus_editor_add_objects(ludus_editor_application
     src/controller.cpp
     src/controller_play.cpp
 )
+# The Qt meta-object scan reads the application's sources and generated
+# headers. Ninja already orders the generated inputs before the scan. Let
+# it run while the libraries that the application links are still building.
+if(CMAKE_GENERATOR STREQUAL "Ninja")
+    set_target_properties(ludus_editor_application PROPERTIES AUTOGEN_ORIGIN_DEPENDS OFF)
+endif()
 target_link_libraries(ludus_editor_application
     PUBLIC
         ludus_editor_viewport_trace
@@ -1603,7 +1609,10 @@ if(WIN32 AND LUDUS_EDITOR_RENDER_PREVIEW)
     ludus_attach_d3d12_agility(ludus_editor "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
         "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
 endif()
-set_target_properties(ludus_editor PROPERTIES AUTOMOC ON)
+# The application object library owns main_window.h and its meta-object.
+# The executable has no additional Qt meta-objects. Scanning it would wait
+# for all the linked objects before even starting main_window.cpp.
+set_target_properties(ludus_editor PROPERTIES AUTOMOC OFF)
 if(APPLE)
     target_link_libraries(ludus_editor PRIVATE "-framework AppKit" "-framework CoreGraphics")
     target_sources(ludus_editor PRIVATE resources/ludus.icns)
@@ -1626,11 +1635,19 @@ ludus_apply_project_defaults(ludus_editor)
 if(LUDUS_EDITOR_CRASH_CAPTURE)
     # dSYM is produced from this exact linked executable, before any later stripping/signing.
     find_program(editor_dsymutil NAMES llvm-dsymutil dsymutil REQUIRED)
+    # Link the compile units in parallel when this dsymutil offers the
+    # parallel DWARF linker. Older Xcode versions retain their default.
+    execute_process(COMMAND "${editor_dsymutil}" --help OUTPUT_VARIABLE editor_dsymutil_help)
+    set(editor_dsymutil_options)
+    if(editor_dsymutil_help MATCHES "--linker ")
+        list(APPEND editor_dsymutil_options --linker parallel)
+    endif()
     foreach(target IN ITEMS ludus_editor ${editor_application_objects})
         target_compile_options(${target} PRIVATE -g)
     endforeach()
     add_custom_command(TARGET ludus_editor POST_BUILD
-        COMMAND "${editor_dsymutil}" "$<TARGET_FILE:ludus_editor>" -o "$<TARGET_BUNDLE_DIR:ludus_editor>.dSYM"
+        COMMAND "${editor_dsymutil}" ${editor_dsymutil_options}
+            "$<TARGET_FILE:ludus_editor>" -o "$<TARGET_BUNDLE_DIR:ludus_editor>.dSYM"
         VERBATIM)
     ludus_editor_bundle_crash_capture(ludus_editor)
     target_compile_definitions(ludus_editor PRIVATE LUDUS_EDITOR_CRASH_CAPTURE=1)

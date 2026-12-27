@@ -18,7 +18,7 @@
 // COST CONTRACT (enforced by the build-time budget, ADR 0005, and the
 // forbidden-include check in tools/check_foundational_includes.py):
 // core.h and its Band 0 includes MUST pull only <cstdint>/<cstddef> (via
-// types.h) and <type_traits>/<utility>. They MUST NOT include <string>,
+// types.h) and <type_traits>. They MUST NOT include <string>,
 // <string_view>, <format>, <chrono>, <filesystem>, any container header, any
 // logging/profiling/platform header, or anything that instantiates a
 // substantial template or adds ABI surface.
@@ -30,7 +30,6 @@
 #include <ludus/foundation/base/types.h>    // uint8..uint64/int*/usize/isize/float32/float64
 
 #include <type_traits>
-#include <utility>
 
 namespace ludus::foundation::core
 {

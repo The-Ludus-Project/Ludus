@@ -419,7 +419,7 @@ Key decisions:
 - **The foundational header is `ludus/foundation/base/core.h`.** It is the
   intentional replacement for the accidental universality of `types.h`. It stays
   cheap: it pulls only `<cstdint>`/`<cstddef>` (via `types.h`),
-  `<type_traits>`/`<utility>` (for `Move`/`Forward`), and the generated assertion
+  `<type_traits>` (for `Move`/`Forward`), and the generated assertion
   policy — no `<string>`, no `<string_view>` even, no containers, no
   `<source_location>` in the header itself beyond what assertions already need.
   (`.h` suffix because it is the C-compatible/macro/type-alias tier, consistent
@@ -465,8 +465,8 @@ Proposed `modules/foundation/base/include/ludus/foundation/base/core.h`:
 // universally available; everything heavier is included explicitly (see
 // docs/architecture/foundational-headers.md).
 //
-// Cost contract: this header pulls only <cstdint>/<cstddef>/<type_traits>/
-// <utility>. It MUST NOT include <string>, <string_view>, <format>, <chrono>,
+// Cost contract: this header pulls only <cstdint>/<cstddef>/<type_traits>.
+// It MUST NOT include <string>, <string_view>, <format>, <chrono>,
 // <filesystem>, containers, logging, or anything that instantiates a
 // substantial template. Enforced by the build-time budget (ADR 0005) and the
 // forbidden-include check (§9/§19).
@@ -477,7 +477,6 @@ Proposed `modules/foundation/base/include/ludus/foundation/base/core.h`:
 #include <ludus/foundation/base/assert.hpp>   // LUDUS_ASSERT/REQUIRE/CHECK/FATAL
 
 #include <type_traits>
-#include <utility>
 
 namespace ludus::foundation::core
 {

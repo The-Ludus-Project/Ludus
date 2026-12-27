@@ -1,6 +1,7 @@
 #include <ludus/foundation/filesystem/async.hpp>
 #include <ludus/foundation/filesystem/filesystem.hpp>
 #include <ludus/foundation/filesystem/namespace.hpp>
+#include <ludus/foundation/time/time.hpp>
 
 #include "internal/async_native.hpp"
 #if defined(LUDUS_FILESYSTEM_ASYNC_FAULT_TESTING)
@@ -8,7 +9,6 @@
 #endif
 
 #include <atomic>
-#include <chrono>
 #include <new>
 #include <span>
 
@@ -34,9 +34,7 @@ void Add(uint64& value, uint64 amount = 1) noexcept
 
 uint64 AsyncNow() noexcept
 {
-    return static_cast<uint64>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
-            .count());
+    return time::NowTicks();
 }
 
 struct AsyncReader::Impl

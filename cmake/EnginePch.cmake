@@ -16,8 +16,8 @@
 #     default) so no file can come to rely on a symbol only the PCH provided.
 #     The "no-pch" guarantee is simply the default build.
 #
-# core.h is intentionally cheap (only <cstdint>/<cstddef>/<type_traits>/
-# <utility> plus the assertion policy header), so precompiling it removes the
+# core.h is intentionally cheap (only <cstdint>/<cstddef>/<type_traits>
+# plus the assertion policy header), so precompiling it removes the
 # repeated parse of the ubiquitous foundational vocabulary without coupling any
 # TU to a heavy facility.
 
