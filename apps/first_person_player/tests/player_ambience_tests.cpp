@@ -169,6 +169,7 @@ TEST_CASE("Each presented World fades up one stereo stream and loops across rest
         CHECK(snapshot.EofEvents == 0);
     }
 }
+
 TEST_CASE("Session ambience retains every stereo sample across activation and resets on fresh Play",
           "[world][ambience]")
 {
@@ -179,8 +180,9 @@ TEST_CASE("Session ambience retains every stereo sample across activation and re
     REQUIRE(content::SaveFile(fixture.Directory.GetView(), "room.wav", wav, nullptr) == content::Status::Ok);
     PlayerAmbienceBinding session = BINDING;
     session.IsSessionScoped = true;
-    constexpr usize SAMPLES_PER_LOOP = LOOP_FRAMES * 2;
-    constexpr usize SAMPLES_PER_BLOCK = BLOCK_FRAMES * 2;
+    constexpr usize STEREO_CHANNELS = 2;
+    constexpr usize SAMPLES_PER_LOOP = LOOP_FRAMES * STEREO_CHANNELS;
+    constexpr usize SAMPLES_PER_BLOCK = BLOCK_FRAMES * STEREO_CHANNELS;
     constexpr uint32 OUTBOUND = 2 * LOOP_FRAMES + BLOCK_FRAMES;
     constexpr uint32 RETURN = 3 * LOOP_FRAMES + 3 * BLOCK_FRAMES;
     StaticArray<float32, SAMPLES_PER_LOOP> reference{};
@@ -223,7 +225,7 @@ TEST_CASE("Session ambience retains every stereo sample across activation and re
             }
             for (usize sample = 0; sample < block.GetSize(); ++sample)
             {
-                const usize phase = (frame * 2 + sample) % SAMPLES_PER_LOOP;
+                const usize phase = (frame * STEREO_CHANNELS + sample) % SAMPLES_PER_LOOP;
                 if (frame >= LOOP_FRAMES && frame < 2 * LOOP_FRAMES && run == 0)
                 {
                     reference[phase] = block[sample];
