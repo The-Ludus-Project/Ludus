@@ -35,7 +35,7 @@ inline void ConfigureMetalComputeMath(MTLCompileOptions* options) noexcept
 #endif
 }
 
-/// @brief Sets the optimization level of a Metal compute library: optimize for size.
+/// @brief Sets the optimization level of a Metal compute library: for size, unless the kernel must avoid it.
 ///
 /// Thanks to Apple, "MTLCompileOptions.optimizationLevel" and "MTLLibraryOptimizationLevel", Metal documentation:
 /// https://developer.apple.com/documentation/metal/mtlcompileoptions/optimizationlevel.
@@ -44,17 +44,21 @@ inline void ConfigureMetalComputeMath(MTLCompileOptions* options) noexcept
 /// default level, the reference optical kernel's pipeline compile peaked at 451-538 MB in the compiler service on an
 /// Apple M5, and on hosted 7 GB macOS runners it failed with "Compilation failed [CompilerError 2]", the service's
 /// internal error, on every attempt (batch 46349958975). Compiled for size it peaked at 339-370 MB, and its
-/// transport dispatch time did not change measurably. The level changes output bits, so every compute library
-/// uses it. See docs/architecture/renderer-systems.md#metal-compute-compile-memory.
-inline void ConfigureMetalComputeOptimization(MTLCompileOptions* options) noexcept
+/// transport dispatch time did not change measurably, so size is the usual level.
+///
+/// Render-graph ray kernels use the default level instead. Compiled for size, merged kernels that call noinline
+/// functions returned corrupted values in pixels that varied between identical runs on an Apple M5. The same MSL
+/// was correct at the default level, and at the size level once every noinline function was inlined. See
+/// docs/architecture/renderer-systems.md#metal-compute-compile-memory and the section after it.
+inline void ConfigureMetalComputeOptimization(MTLCompileOptions* options, MTLLibraryOptimizationLevel level) noexcept
 {
-    options.optimizationLevel = MTLLibraryOptimizationLevelSize;
+    options.optimizationLevel = level;
 }
 
-/// @brief Configures the compile options of every Metal compute library: safe math, optimized for size.
-inline void ConfigureMetalComputeLibrary(MTLCompileOptions* options) noexcept
+/// @brief Configures the compile options of every Metal compute library: safe math, at the given level.
+inline void ConfigureMetalComputeLibrary(MTLCompileOptions* options, MTLLibraryOptimizationLevel level) noexcept
 {
     ConfigureMetalComputeMath(options);
-    ConfigureMetalComputeOptimization(options);
+    ConfigureMetalComputeOptimization(options, level);
 }
 } // namespace ludus::graphics::rhi::internal

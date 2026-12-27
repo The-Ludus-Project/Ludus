@@ -176,7 +176,7 @@ RasterStatus RayCreateProgram(usize slot, const ShaderDescription& description, 
         }
         MTLCompileOptions* options = [MTLCompileOptions new];
         options.languageVersion = MTLLanguageVersion2_4;
-        internal::ConfigureMetalComputeLibrary(options);
+        internal::ConfigureMetalComputeLibrary(options, MTLLibraryOptimizationLevelSize);
         NSError* error = nil;
         id<MTLLibrary> library = CompileMetalLibrary(GetMetal().Device, source, options, &error);
         if (library == nil)

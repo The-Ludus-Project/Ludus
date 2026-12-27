@@ -14,13 +14,14 @@ Installation is deliberately strict and bounded:
   and unsupported entry types.
 * The payload digest and manifest identity are verified.
 * Extraction goes to a sibling staging directory on the same filesystem and is
-  then atomically published (``os.rename``). Projects can never observe a partial
-  SDK; a concurrent/cancelled install leaves previous SDKs usable.
+  then published by rename. During repair, store readers share the install
+  lock while the previous directory is set aside and the candidate takes
+  its place. Each rename is atomic; the pair is not.
 * An existing verified-identical install is reused; a corrupt destination fails
   with an explicit repair operation rather than being silently overwritten.
 
-Normal open/build/run never calls into install — resolution only reads already
-published SDKs (P05/P09).
+Normal open/build/run never installs an SDK. Store access can finish rollback
+or cleanup after an interrupted archive transaction (P05/P09).
 
 An engine install that the tooling prepared from a checkout is published the
 same way (``publish_prefix``): the installed tree is digested, copied to a
@@ -55,6 +56,7 @@ from typing import Iterator, Optional
 
 from .errors import (
     ARCHIVE_INVALID,
+    BUSY,
     DIGEST_MISMATCH,
     INSTALL_CANCELLED,
     SDK_CORRUPT,
@@ -71,7 +73,9 @@ MAX_EXPANDED_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB expanded
 MAX_ENTRY_COUNT = 500_000
 MAX_SINGLE_ENTRY_BYTES = 4 * 1024 * 1024 * 1024
 
+DIGEST_PREFIX_LENGTH = 16
 STAGING_SUFFIX = ".staging"
+PREVIOUS_SUFFIX = ".previous"
 CORRUPT_MARKER = ".ludus-corrupt"
 DIGEST_FILE = ".ludus-digest"
 # Where a published install came from (informational, plus the "kind" that says
@@ -144,53 +148,84 @@ class SdkStore:
         self.lock_root = self.root / "locks"
 
     # --- Layout -------------------------------------------------------------
-    def _slug(self, identity: SdkIdentity, digest: str) -> str:
+    @staticmethod
+    def _slug(identity: SdkIdentity, digest: str) -> str:
         # Address by variant + short digest. Immutable and content-addressed so
         # two identical installs collapse to one directory.
-        return f"{identity.flavor}-{identity.sdk_variant}-{digest[:16]}".replace("/", "_")
+        return f"{identity.flavor}-{identity.sdk_variant}-{digest[:DIGEST_PREFIX_LENGTH]}".replace("/", "_")
 
     def prefix_for(self, identity: SdkIdentity, digest: str) -> Path:
         return self.sdk_root / self._slug(identity, digest)
 
     # --- Listing ------------------------------------------------------------
     def list_installed(self) -> list[InstalledSdk]:
-        out: list[InstalledSdk] = []
+        return list(self._installed_entries())
+
+    def _installed_entries(self, digest: Optional[str] = None) -> Iterator[InstalledSdk]:
         if not self.sdk_root.is_dir():
-            return out
-        for entry in sorted(self.sdk_root.iterdir()):
-            if not entry.is_dir() or entry.name.endswith(STAGING_SUFFIX):
+            return
+        # Even between renames the transaction names identify the canonical
+        # entry. Never hand a project a path to the backup or candidate.
+        names = {path.name.removesuffix(STAGING_SUFFIX).removesuffix(PREVIOUS_SUFFIX)
+                 for path in self.sdk_root.iterdir()}
+        for name in sorted(names):
+            if not _is_entry_name(name):
                 continue
-            if (entry / CORRUPT_MARKER).exists():
-                continue
-            try:
-                identity = load_prefix_manifest(entry)
-            except ToolingError:
-                continue
-            digest_path = entry / DIGEST_FILE
-            digest = digest_path.read_text().strip() if digest_path.is_file() else ""
-            out.append(InstalledSdk(identity=identity, prefix=entry, digest=digest))
-        return out
+            if digest is not None and not name.endswith("-" + digest[:DIGEST_PREFIX_LENGTH]):
+                continue  # No need to wait for a repair of an unrelated SDK.
+            entry = self.sdk_root / name
+            with self._read_entry(entry):
+                installed = _read_installed(entry)
+            if installed is not None and (digest is None or installed.digest == digest):
+                yield installed
 
     def find_by_digest(self, digest: str) -> Optional[InstalledSdk]:
-        for sdk in self.list_installed():
-            if sdk.digest == digest:
-                return sdk
-        return None
+        return next(self._installed_entries(digest), None)
 
     # --- Cooperative lock ---------------------------------------------------
     @contextmanager
-    def _install_lock(self, slug: str, *, wait: bool = False) -> Iterator[None]:
-        self.lock_root.mkdir(parents=True, exist_ok=True)
+    def _read_entry(self, entry: Path) -> Iterator[None]:
+        # Copied read-only stores can lack the original install locks.
+        has_lock = (self.lock_root / f"{entry.name}.lock").exists()
+        if not has_lock and not any(entry.with_name(entry.name + suffix).exists()
+                                    for suffix in (PREVIOUS_SUFFIX, STAGING_SUFFIX)):
+            yield
+            return
+        with self._install_lock(entry.name, wait=True, reading=has_lock):
+            _recover_archive(entry)
+            yield
+
+    @contextmanager
+    def read_prefix(self, prefix: Path) -> Iterator[None]:
+        """Hold a selected store entry stable through validation and stamp calculation."""
+        name = self._entry_name(prefix)
+        if name is None:
+            yield
+            return
+        if name.endswith((STAGING_SUFFIX, PREVIOUS_SUFFIX)):
+            raise ToolingError(SDK_NOT_FOUND, "select the published SDK, not a repair directory")
+        if not _is_entry_name(name):
+            yield
+            return
+        entry = self.sdk_root / name
+        with self._read_entry(entry):
+            if os.path.lexists(entry / CORRUPT_MARKER):
+                raise _corrupt_entry(entry)
+            yield
+
+    @contextmanager
+    def _install_lock(self, slug: str, *, wait: bool = False, reading: bool = False) -> Iterator[None]:
         lock_path = self.lock_root / f"{slug}.lock"
-        fh = open(lock_path, "w")
+        if not reading:
+            self.lock_root.mkdir(parents=True, exist_ok=True)
+        fh = open(lock_path, "rb" if reading else "a+b")
         try:
             try:
-                # Publishing a prepared engine waits: the holder publishes the same
-                # contents, which the waiter then reuses.
+                fh.seek(0)  # Windows locks one byte at the current position.
                 _lock_file(fh, wait)
             except OSError as exc:
                 raise ToolingError(
-                    "Busy", f"another operation is installing, selecting or removing {slug}; retry when it finishes"
+                    BUSY, f"another operation is installing, selecting or removing {slug}; retry when it finishes"
                 ) from exc
             try:
                 yield
@@ -233,7 +268,7 @@ class SdkStore:
         cancel: Optional[CancelToken] = None,
         repair: bool = False,
     ) -> InstalledSdk:
-        """Install a local SDK archive into the store atomically."""
+        """Install a validated archive, requiring explicit consent to replace an entry."""
         cancel = cancel or CancelToken()
         archive = Path(archive)
         self.validate_archive(archive)
@@ -247,16 +282,15 @@ class SdkStore:
             )
         cancel.check()
 
-        # Reuse an already-published identical install.
-        existing = self.find_by_digest(digest)
-        if existing is not None and not repair:
-            return existing
+        if not repair:
+            existing = self.find_by_digest(digest)
+            if existing is not None:
+                return existing
 
         self.sdk_root.mkdir(parents=True, exist_ok=True)
         self.tmp_root.mkdir(parents=True, exist_ok=True)
 
-        # Peek identity by extracting only the manifest to a scratch area, so the
-        # final directory name (which encodes identity) is known before publish.
+        # Extract in private until the validated manifest identifies the entry.
         staging = Path(tempfile.mkdtemp(prefix="sdk-stage-", dir=str(self.tmp_root)))
         try:
             with tarfile.open(archive, "r:*") as tf:
@@ -269,37 +303,23 @@ class SdkStore:
             # single top-level directory).
             prefix_src = _locate_prefix(staging)
             identity = load_prefix_manifest(prefix_src)
+            if any(os.path.lexists(prefix_src / name) for name in STORE_METADATA_FILES):
+                raise ToolingError(ARCHIVE_INVALID, "SDK archive contains reserved store metadata")
             (prefix_src / DIGEST_FILE).write_text(digest + "\n")
-
             dest = self.prefix_for(identity, digest)
-            slug = dest.name
-            with self._install_lock(slug):
-                # Re-check after acquiring the lock: a competing installer may
-                # have just published the identical SDK.
-                if dest.exists():
-                    if (dest / CORRUPT_MARKER).exists() or repair:
-                        _remove_tree(dest)
-                    else:
-                        # Validate the published copy; reuse if intact.
-                        try:
-                            load_prefix_manifest(dest)
-                            return InstalledSdk(identity=identity, prefix=dest, digest=digest)
-                        except ToolingError:
-                            (dest / CORRUPT_MARKER).write_text("corrupt\n")
-                            raise ToolingError(
-                                SDK_CORRUPT,
-                                f"published SDK at {dest} is corrupt; rerun install --repair",
-                            )
-                cancel.check()
-                # Atomic publish: rename the validated prefix into place.
-                final_staging = dest.with_name(dest.name + STAGING_SUFFIX)
-                if final_staging.exists():
-                    _remove_tree(final_staging)
-                shutil.move(str(prefix_src), str(final_staging))
-                os.rename(final_staging, dest)
+            with self._install_lock(dest.name):
+                _recover_archive(dest)
+                if dest.exists() and not repair:
+                    # Another installer may have published while we extracted.
+                    existing = _read_installed(dest)
+                    if existing is not None and existing.digest == digest and existing.identity == identity:
+                        return existing
+                    marker = dest / CORRUPT_MARKER
+                    if not os.path.lexists(marker):
+                        marker.write_text("corrupt\n")
+                    raise _corrupt_entry(dest)
+                _publish_archive(prefix_src, staging, dest, cancel)
             return InstalledSdk(identity=identity, prefix=dest, digest=digest)
-        except ToolingError:
-            raise
         finally:
             _remove_tree(staging)
 
@@ -493,7 +513,7 @@ class SdkStore:
         if sdk is None:
             raise ToolingError(
                 SDK_NOT_FOUND,
-                f"no installed SDK with digest {digest[:16]}…; run 'ludus sdk install'",
+                f"no installed SDK with digest {digest[:DIGEST_PREFIX_LENGTH]}…; run 'ludus sdk install'",
             )
         return sdk
 
@@ -638,6 +658,68 @@ def tree_digest(prefix: Path) -> str:
 
 def _ignored_metadata(root: Path, directory: str, names: list[str]) -> list[str]:
     return [name for name in names if Path(directory) == root and name in STORE_METADATA_FILES]
+
+
+# --- Archive publication (caller holds the entry lock) -------------------------
+
+
+def _is_entry_name(name: str) -> bool:
+    # Only store-generated names may own transaction siblings.
+    prefix, _, suffix = name.rpartition("-")
+    return bool(prefix) and len(suffix) == DIGEST_PREFIX_LENGTH and all(c in "0123456789abcdef" for c in suffix)
+
+
+def _read_installed(entry: Path) -> Optional[InstalledSdk]:
+    if os.path.lexists(entry / CORRUPT_MARKER):
+        return None
+    try:
+        identity = load_prefix_manifest(entry)
+        digest = (entry / DIGEST_FILE).read_text().strip()
+    except (OSError, ToolingError, TypeError, ValueError):
+        return None
+    if len(digest) != hashlib.sha256().digest_size * 2 or entry.name != SdkStore._slug(identity, digest):
+        return None
+    return InstalledSdk(identity=identity, prefix=entry, digest=digest)
+
+
+def _corrupt_entry(entry: Path) -> ToolingError:
+    return ToolingError(SDK_CORRUPT, f"published SDK at {entry} is corrupt; "
+                        "rerun 'ludus sdk install' with the original archive and --repair")
+
+
+def _recover_archive(dest: Path) -> None:
+    """The destination's presence distinguishes a committed switch from an interrupted one."""
+    previous = dest.with_name(dest.name + PREVIOUS_SUFFIX)
+    if previous.exists():
+        if not dest.exists():
+            os.rename(previous, dest)
+        else:
+            _remove_tree(previous)
+    _remove_tree(dest.with_name(dest.name + STAGING_SUFFIX))
+
+
+def _publish_archive(source: Path, scratch: Path, dest: Path, cancel: CancelToken) -> None:
+    candidate = dest.with_name(dest.name + STAGING_SUFFIX)
+    previous = dest.with_name(dest.name + PREVIOUS_SUFFIX)
+    if os.path.lexists(candidate) or os.path.lexists(previous):
+        raise ToolingError(
+            BUSY, f"cannot clean up the previous repair of {dest}; close SDK users, check store permissions and retry"
+        )
+    cancel.check()
+    try:
+        shutil.move(str(source), str(candidate))
+        # A wrapped archive leaves a private directory with no entry name.
+        # Discard it before the switch so restart only needs the two siblings.
+        if source != scratch:
+            _remove_tree(scratch)
+        cancel.check()
+        # From here on, finish or roll back without another cancellation point.
+        if dest.exists():
+            os.rename(dest, previous)
+        os.rename(candidate, dest)
+    finally:
+        # If rollback itself fails, leave the previous copy for the next reader.
+        _recover_archive(dest)
 
 
 # --- Cross-platform advisory lock -----------------------------------------------
