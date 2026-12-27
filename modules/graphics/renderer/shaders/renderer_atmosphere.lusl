@@ -439,14 +439,14 @@ AtmosphereBackgroundTransport EvaluateAtmosphereBackground(in float32x3 directio
     if (layer.MoonWorld.w > 0)
     {
         result.Radiance += layer.LunarIlluminance.xyz * IntegrateLunarAir(atmosphereTransmittance,
-                                                                         entryUpWorld,
-                                                                         directionWorld,
-                                                                         layer.MoonWorld.xyz,
-                                                                         SHELL_HEIGHT,
-                                                                         entryCosine,
-                                                                         distance,
-                                                                         ORBITAL_STEPS,
-                                                                         GetClearAtmosphereShade());
+                                                                          entryUpWorld,
+                                                                          directionWorld,
+                                                                          layer.MoonWorld.xyz,
+                                                                          SHELL_HEIGHT,
+                                                                          entryCosine,
+                                                                          distance,
+                                                                          ORBITAL_STEPS,
+                                                                          GetClearAtmosphereShade());
     }
     result.Transmittance = isGroundHit == true ? float32x3(0.0) : segment.Transmittance;
     return result;
@@ -481,9 +481,9 @@ float32x3 EvaluateNightSky(in float32x3 directionWorld, in float32 angularFootpr
 
 // Keep the air on the camera side of an opaque cloud, including the lunar contribution.
 float32x3 GetForegroundAirRadiance(in AtmosphereSegment air,
-                                    in float32x3 directionWorld,
-                                    float32 zenithCosine,
-                                    float32 entryMetres)
+                                   in float32x3 directionWorld,
+                                   float32 zenithCosine,
+                                   float32 entryMetres)
 {
     float32x3 radiance = air.Radiance * atmosphereView.SolarIlluminance.xyz;
     CloudLayerParameters layer = UnpackCloudLayer(atmosphereView.CloudLayer);
@@ -491,14 +491,14 @@ float32x3 GetForegroundAirRadiance(in AtmosphereSegment air,
     {
         AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(layer, atmosphereTransmittance, layer.MoonWorld.xyz);
         radiance += layer.LunarIlluminance.xyz * IntegrateLunarAir(atmosphereTransmittance,
-                                                                  atmosphereView.RadialUpWorld.xyz,
-                                                                  directionWorld,
-                                                                  layer.MoonWorld.xyz,
-                                                                  atmosphereView.RadialUpWorld.w,
-                                                                  zenithCosine,
-                                                                  entryMetres / CLOUD_LAYER_METRES_PER_KILOMETRE,
-                                                                  CLOUD_LAYER_AIR_STEPS,
-                                                                  shade);
+                                                                   atmosphereView.RadialUpWorld.xyz,
+                                                                   directionWorld,
+                                                                   layer.MoonWorld.xyz,
+                                                                   atmosphereView.RadialUpWorld.w,
+                                                                   zenithCosine,
+                                                                   entryMetres / CLOUD_LAYER_METRES_PER_KILOMETRE,
+                                                                   CLOUD_LAYER_AIR_STEPS,
+                                                                   shade);
     }
     return radiance;
 }

@@ -285,11 +285,11 @@ float32x3 SamplePreparedAtmosphereEnvironment(in float32x3 directionWorld, in At
     if (cloud.MoonWorld.w > 0)
     {
         sky += cloud.LunarIlluminance.xyz * SampleAtmosphereSkyRegion(atmosphereSkyTexture,
-                                                                     directionWorld,
-                                                                     deferredView.AtmosphereRadialUpWorld.xyz,
-                                                                     cloud.MoonWorld.xyz,
-                                                                     deferredView.AtmosphereRadialUpWorld.w,
-                                                                     LUNAR_SKY_ROW);
+                                                                      directionWorld,
+                                                                      deferredView.AtmosphereRadialUpWorld.xyz,
+                                                                      cloud.MoonWorld.xyz,
+                                                                      deferredView.AtmosphereRadialUpWorld.w,
+                                                                      LUNAR_SKY_ROW);
     }
     return ComposeAtmosphereEnvironmentCloud(sky, directionWorld, environment);
 }
@@ -358,9 +358,9 @@ float32x3 EvaluateAtmosphereEnvironmentTexel(in int32x2 texel)
         float32 lunarAzimuth = GetAtmosphereSkyAzimuth(directionWorld, upWorld, cloud.MoonWorld.xyz);
         int32 row = LUNAR_SKY_ROW + (isGround == true ? int32(SKY_HALF_HEIGHT) : 0);
         sky += cloud.LunarIlluminance.xyz * SampleAtmosphereRegion(atmosphereSkyTexture,
-                                                                  float32x2(lunarAzimuth, coordinates.y),
-                                                                  SKY_REGION_SIZE,
-                                                                  row);
+                                                                   float32x2(lunarAzimuth, coordinates.y),
+                                                                   SKY_REGION_SIZE,
+                                                                   row);
     }
     return ComposeAtmosphereEnvironmentCloud(sky, directionWorld, PrepareAtmosphereEnvironment());
 }
@@ -733,14 +733,14 @@ void IntegrateClearAtmosphereViewSegment(in float32x3 positionWorld,
         AtmosphereCloudShade lunarShade =
             PrepareAtmosphereCloudShade(cloud, atmosphereTransmittanceTexture, cloud.MoonWorld.xyz);
         inscattered += cloud.LunarIlluminance.xyz * IntegrateLunarAir(atmosphereTransmittanceTexture,
-                                                                         frame.UpWorld,
-                                                                         rayWorld,
-                                                                         cloud.MoonWorld.xyz,
-                                                                         frame.Height,
-                                                                         zenithCosine,
-                                                                         distance,
-                                                                         stepCount,
-                                                                         lunarShade);
+                                                                      frame.UpWorld,
+                                                                      rayWorld,
+                                                                      cloud.MoonWorld.xyz,
+                                                                      frame.Height,
+                                                                      zenithCosine,
+                                                                      distance,
+                                                                      stepCount,
+                                                                      lunarShade);
     }
 }
 // Composes one cloud segment along the view segment: the air in front of the cloud's entry, then the cloud, then the
