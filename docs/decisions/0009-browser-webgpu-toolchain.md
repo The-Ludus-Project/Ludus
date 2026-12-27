@@ -110,6 +110,23 @@ passed its first checks, so the fallback candidates 6.0.13 and 5.0.7 were not bu
 | libc++ includes fewer headers indirectly, and `.emscripten` paths start with `$CFGDIR` | Qt 6.10.3 did not build, and could not find the compiler when an application configured | Three [changes to the Qt source](../development/browser-editor.md#ludus-changes-to-qt) in `scripts/python/editor_web.py` |
 | `em++` no longer passes the deprecated `EMSCRIPTEN` macro; `emscripten.h` defines it | Analysis passed a macro that the compiler does not | The analysis commands in `scripts/python/web_build.py` and `scripts/webgpu-probe` drop it |
 
+### Qualification runs
+
+These ran on Ubuntu 26.04 x86-64 with the new pin. Hosted runs are linked from
+[#3184](https://github.com/The-Ludus-Project/Ludus/issues/3184).
+
+| Check | Result |
+| --- | --- |
+| `./scripts/webgpu-probe build`, `check` and `package`, both configurations | Pass |
+| `./scripts/test` on `web-emscripten-development` and `web-emscripten-release` | Pass, 50 of 50 on each |
+| `./scripts/check web-emscripten-development --all` | Pass |
+| Installed raster, collision, rigid-body, animation and renderer SDK consumers | Build; the three Node programs run and pass |
+| Behavior provider and visual sequence, run and check, both presets | Pass |
+| Audio package in Chromium 159 and Firefox 159 | Pass |
+| Every installed browser header compiled alone | Pass |
+| `scripts/build-web-editor --bootstrap` with Qt 6.10.3 | Pass |
+| Editor samples, viewport with World edits, and host-folder journeys in Chromium 140 with SwiftShader | Pass |
+
 ### Browser minimums
 
 An Emscripten release sets the oldest browsers its generated JavaScript and
@@ -139,13 +156,14 @@ and only for some element orders. Emscripten 6.0.4 backported the fix
 ([emscripten#27029](https://github.com/emscripten-core/emscripten/pull/27029)),
 and the 7.0.5 source contains it, so payloads built with the pin are not affected.
 
-Ludus code calls neither `qsort` nor `bsearch`. FreeType and HarfBuzz do, so an
-application that opens fonts through `Ludus::Text` links musl's `qsort`; a
-program that calls `LoadFont` from the installed SDK contains it. The browser
-modules, smoke app, audio package and SDK consumers built in this repository do
-not: their function names contain no `qsort`, although some keep the word in debug
-information. A payload that links fonts and was built with 4.0.23 contains the
-affected function. FreeType sorts font tables, glyph names and kerning pairs,
+Ludus code calls neither `qsort` nor `bsearch`. FreeType and HarfBuzz do, so a
+payload that links them can contain musl's `qsort`. The browser Editor does: its link
+map lists the function, and Qt bundles both libraries. So does a program that
+opens fonts through `Ludus::Text` from the installed SDK. The browser modules,
+smoke app, audio package and SDK consumers built in this repository do not: their
+function names contain no `qsort`, although some keep the word in debug
+information. An Editor or font payload built with 4.0.23 contains the affected
+function. FreeType sorts font tables, glyph names and kerning pairs,
 so a font would need millions of such records to reach the threshold.
 Rebuild such a payload with the current pin.
 
