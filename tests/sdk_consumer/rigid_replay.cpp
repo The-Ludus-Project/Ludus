@@ -124,7 +124,7 @@ struct ReplayScene final
     rigid::RigidWorld World;
     StaticArray<rigid::BodyHandle, SAMPLED_COUNT> Bodies{};
 
-    [[nodiscard]] bool TryBuild(uint32 maxContactPairs) noexcept
+    [[nodiscard]] bool TryBuild(uint32 maxContactPairs, uint32 maxContactPoints = POINT_CAPACITY) noexcept
     {
         collision::ShapeHandle floor;
         collision::ShapeHandle cube;
@@ -143,8 +143,8 @@ struct ReplayScene final
                                     .MaxColliders = CAPACITY,
                                     .MaxPendingCommands = CAPACITY,
                                     .MaxContactPairs = maxContactPairs,
-                                    .MaxContactPoints = POINT_CAPACITY,
-                                    .MaxSolverRows = POINT_CAPACITY * rigid::CONTACT_POINT_ROW_COUNT,
+                                    .MaxContactPoints = maxContactPoints,
+                                    .MaxSolverRows = maxContactPoints * rigid::CONTACT_POINT_ROW_COUNT,
                                     .MaxIslands = CAPACITY,
                                     .MaxSurfaceMaterials = 1,
                                 }) != rigid::Status::Success ||
@@ -264,22 +264,41 @@ bool RunImpulseTiming(uint32 targetTick, Report& inoutReport) noexcept
     return true;
 }
 
-/// A world admitting one contact pair cannot hold the stack's three: Step reports the table and the count it needed.
+/// Grow the stack's pair, point and row tables together and read the original handles after retrying.
 bool RunRejectedScene(Report& inoutReport) noexcept
 {
     ReplayScene scene;
-    if (scene.TryBuild(1) == false)
+    if (scene.TryBuild(1, 1) == false)
     {
         return false;
     }
     const uint64 tickBefore = scene.World.GetNextTick();
     const rigid::StepResult step = scene.World.Step();
-    const char* table = step.ExhaustedTable == rigid::ContactTable::Pairs ? "Pairs" : "other";
-    std::cout << "rigid-replay rejected table=" << table << " required=" << step.RequiredCount << '\n';
+    std::cout << "rigid-replay rejected table=" << rigid::GetContactTableName(step.ExhaustedTable)
+              << " required=" << step.RequiredCount << '\n';
     inoutReport.Require("rejected-status", step.Result == rigid::Status::CapacityExceeded)
         .Require("rejected-table", step.ExhaustedTable == rigid::ContactTable::Pairs)
         .Require("rejected-count", step.RequiredCount > 1)
         .Require("rejected-tick", scene.World.GetNextTick() == tickBefore);
+    const rigid::ContactDiagnostics& counts = scene.World.GetContactDiagnostics();
+    if (counts.PointCount <= 1 || counts.PointCount > rigid::MAX_RIGID_WORLD_CONTACT_POINTS ||
+        scene.World.TryGrowContactCapacity(
+        {
+            .Pairs = counts.PairCount,
+            .Points = counts.PointCount,
+            .Rows = counts.PointCount * rigid::CONTACT_POINT_ROW_COUNT,
+        }) != rigid::Status::Success)
+    {
+        return false;
+    }
+    const rigid::StepResult retry = scene.World.Step();
+    inoutReport.Require("retry-status", retry.Result == rigid::Status::Success)
+        .Require("retry-tick", retry.Tick == tickBefore);
+    for (const rigid::BodyHandle body : scene.Bodies)
+    {
+        rigid::BodyState state;
+        inoutReport.Require("retry-handle", scene.World.TryGetBodyState(body, state) == rigid::Status::Success);
+    }
     return true;
 }
 } // namespace

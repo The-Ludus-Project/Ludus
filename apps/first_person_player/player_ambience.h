@@ -31,7 +31,7 @@ struct PlayerAmbienceFrame final
     audio::Mode Mode = audio::Mode::Device; ///< Output of the audio system that the first visible frame opens.
 };
 
-/// One control owner per World. No device or file work until its first visible presentation.
+/// One control owner per Play session. No device or file work until its first visible presentation.
 class PlayerAmbience final
 {
 public:
@@ -51,11 +51,17 @@ public:
     PlayerAmbience(PlayerAmbience&&) = delete;
     PlayerAmbience& operator=(PlayerAmbience&&) = delete;
 
+    /// Supply the launch snapshot or route file. All staged audio directories are siblings of that file.
     void SetSnapshotPath(std::string_view path) noexcept;
+    /// After a destination presents, detach outgoing zones and World loops before retiring the snapshot.
+    /// A pending or playing session loop keeps its original cue, gain, ramp and audio clock.
+    void OnWorldActivated() noexcept;
     /// Called after successful presentation.
     void Service(const PlayerAmbienceFrame& frame) noexcept;
     /// Service a World that has no zones.
     void Service(const PlayerAmbienceBinding& binding, bool isVisible, audio::Mode mode = audio::Mode::Device) noexcept;
+    /// Report device-clock and output evidence for a scripted doorway fixture.
+    void ReportRouteLoop(foundation::uint32 frame) const noexcept;
     /// Playing while zones can be heard. Without zones, the state of the World loop.
     [[nodiscard]] State GetState() const noexcept;
     /// Zone mix and accepted gains; null without zones or before the first visible frame.

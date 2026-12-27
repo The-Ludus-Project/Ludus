@@ -256,8 +256,8 @@ unverified.
 Before extending the lifecycle for [#1226](https://github.com/The-Ludus-Project/Ludus/issues/1226),
 the four-stream C3 refill/replay regression and native-device test passed on macOS.
 The existing C5 installed SDK fixture also passed acquisition, replacement, session
-ownership and retirement. The C3 device-loss and soak gates and the C5 world outbox
-binding remain open.
+ownership and retirement. The C3 device-loss and soak gates and the C5 World outbox
+binding were still open during that run.
 
 The installed SDK consumer rendered two loopable stereo sections at 48 kHz through
 the production decoder worker and mixer. The outgoing and incoming sections each
@@ -319,9 +319,19 @@ at beat 3 (`72,000`).
 | Package closure (`music/layered`) | All 4 distinct stems, stinger, catalog, score and manifest packaged cleanly under starter profile |
 
 This validation host reports no native audio output devices (`ludus_audio_device_tests`
-skipped). Human listening sign-off on the retained stereo WAVs, C3
-device-loss/soak qualification, and C5 World outbox binding
-([#2811](https://github.com/The-Ludus-Project/Ludus/issues/2811)) remain open.
+skipped). Human listening sign-off on the retained stereo WAVs and C3
+device-loss/soak qualification remain open.
+
+## World Demo damage delivery
+
+[Gameplay audio](../examples/world-demo.md#gameplay-audio) uses the native
+content loader and event adapter. For [#2811](https://github.com/The-Ludus-Project/Ludus/issues/2811),
+`ludus_world_gameplay_audio_tests` loads a catalog and sound definition backed
+by the room chime and checks offline samples, admission counts, cooldowns,
+muted stepping, stale requests and loop retirement. With the graphical player
+enabled, `ludus_world_audio_frame` runs the application on a headless surface,
+removes its drawable during catch-up and checks that presentation resumes with
+and without audio output. These automated checks do not certify speaker output.
 
 ## Delivered paths and contracts
 
@@ -676,10 +686,9 @@ The next remote CI run must confirm the branch after these fixes.
   hardware loss/reconnect, format/rate matrix, callback allocation instrumentation,
   stop/start soak and measured active/candidate memory high-water under every
   quota/failure path. Core worker and native playback are implemented and exercised.
-- Full gameplay world/outbox/level candidate binding remains pending. The separate
-  world implementation merged during publication of this PR; it has not yet been
-  connected to audio. The installed sample is the substitute requested by C5; its
-  64 owner slots use monotonically increasing generations/tags without reuse.
+- World Demo holds one impact revision across rooms. Level-specific candidate
+  audio leases and session music transitions remain outside that player. The
+  installed Audio Content sample exercises session music separately.
 - Editor waveform/import scans are cold bounded work. Cancellation joins on the
   preview worker; pending decoder work is not forcibly interrupted mid-call.
   Small definition saves perform bounded file I/O on the GUI. New source/document

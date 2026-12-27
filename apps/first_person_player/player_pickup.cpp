@@ -41,9 +41,10 @@ void PickupBinding::Finish(bool hasAcceptedScene, PlayerScene& inoutScene) noexc
 
 bool PlayerPickups::Open(BorrowedView<WorldPickup> grants,
                          const PlayableSnapshot& snapshot,
-                         PlayerScene& inoutScene) noexcept
+                         PlayerScene& inoutScene,
+                         WorldPickup* flashlightOrNull) noexcept
 {
-    if (grants.IsEmpty() == true)
+    if (grants.IsEmpty() == true && flashlightOrNull == nullptr)
     {
         mBindings.Clear();
         return true;
@@ -56,9 +57,19 @@ bool PlayerPickups::Open(BorrowedView<WorldPickup> grants,
         return false;
     }
     Array<PickupBinding> bindings;
-    for (usize i = 0; i < grants.GetSize(); ++i)
+    const usize count = grants.GetSize() + (flashlightOrNull == nullptr ? 0 : 1);
+    for (usize i = 0; i < count; ++i)
     {
-        WorldPickup& grant = grants[i];
+        WorldPickup& grant = i < grants.GetSize() ? grants[i] : *flashlightOrNull;
+        if (flashlightOrNull != nullptr && &grant != flashlightOrNull && grant.World == world &&
+            grant.Entity == flashlightOrNull->Entity)
+        {
+            LUDUS_LOG_ERROR(LOG_PICKUP,
+                            "pickups[{}] / {}: remove this route pickup. Flashlight already owns it.",
+                            i,
+                            grant.Entity);
+            return false;
+        }
         if (grant.World != world)
         {
             continue;

@@ -831,14 +831,44 @@ left the ground in full moonlight.
   twilight both bodies light the layer, and the light march runs twice per
   sample. By day the rows stay zero: the Moon's few millionths of the Sun's
   light are left out, so a daytime layer keeps its cost and its pixels.
-  The air does not scatter moonlight yet: the clear sky, the haze in front
-  of the layer and the incident sky on the cloud are still the Sun's only
-  ([#3692](https://github.com/The-Ludus-Project/Ludus/issues/3692)).
+- **Moonlit air.** The same two rows stay available on clear nights, even
+  with the cloud layer and the visible lunar disk off. When the Sun drops
+  below the camera's geometric horizon and the linked Moon has positive
+  illuminance, the sky pass draws a second 192 × 128 region below the Sun's
+  in the same texture. It uses the Moon's zenith angle and the same density,
+  phase functions, atmospheric transmittance and weather shade as the solar
+  region. Only the Sun contributes higher scattering orders. Each sample
+  tests its own horizon, so the Moon can still light high air after moonset.
+  Daytime and moonless views allocate and sample only the solar region.
+- **Sky and haze.** The display samples each region at the view's azimuth
+  relative to that light, multiplies by its RGB illuminance and adds the
+  two radiances. The sky table stores radiance per unit illuminance, so a
+  brightness change reuses it. The deferred lighting environment depends
+  on both brightness and direction. Diffuse skylight and reflections see
+  the combined sky. Aerial perspective integrates moonlight only as far as
+  the surface or cloud entry. Both lights share the same view transmittance,
+  applied once. Orbital views integrate the shell crossing directly.
+  The incident sky approximation inside the cloud march remains solar.
 - **Reference captures.** Reference captures and ray graphs omit the layer.
   Their light lists replace the Moon's light with
   `ResolveAtmosphereMoonIlluminance`, the lunar illuminance through the air
   at the observer, as they do for the Sun. CPU and GPU reference transport
   read the same list.
+
+These Vulkan frames keep the stars, lunar disk, camera and exposure fixed.
+The Sun is directly below the observer. The comparison uses an enlarged
+0.018 radian lunar radius and 8 lux per channel to make the scattered light
+visible in an unscaled RGBA8 readback.
+
+| Before, disk only (`MoonSourceId = 0`) | After, linked Moon |
+| --- | --- |
+| ![Bright Moon against the dark sky](../assets/renderer/moon-disk-only.png) | ![Scattered light around the Moon and along the horizon](../assets/renderer/moonlit-air.png) |
+
+The `[moonlight]` test isolates the air with no disk, stars, clouds or
+direct lights. It compares the clear sky and the haze over 10 km against
+independent binary64 single scattering in each channel, then checks diffuse
+skylight, a dark Moon and daytime equality. The night scene in the LUSL
+and Slang comparison includes both the lunar disk and scattered light.
 
 The `[cloud-shadow]` Moon test lights the same grey receiver with a linked red
 Moon 30° up and an unlinked green control light. Under a full deck at night
@@ -949,11 +979,11 @@ in-scattering with the same inputs the environment light uses
   deferred and skin resolves, the sky-view table, and the sky draw's air
   segment in front of the cloud all use it. The sky's composition
   `L_air + T_air · L_cloud + T_cloud · (C − L_air)` therefore subtracts air
-  shaded the same way. The model depends only on altitude and the Sun, like
+  shaded the same way. The model depends only on altitude and the light direction, like
   the sky-view table's parametrization. The cached table's key holds the
   shade's inputs: whether a weather layer is drawn, its extinction, base and
-  top, phase asymmetry and coverage threshold, and the Sun's cosine to the
-  layer's up. A coverage change redraws it; wind displacement does not.
+  top, phase asymmetry and coverage threshold, and each active light's cosine to
+  the layer's up. A coverage change redraws it; wind displacement does not.
 - **Scope.** Only a weather layer, the World's clouds, shades the air. The
   homogeneous validation slab leaves it clear, so the analytic transport tests
   of [Controlled cloud layer](#controlled-cloud-layer) keep their clear-air

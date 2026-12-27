@@ -12,7 +12,7 @@ log) and a JSON record of the device that produced it, and writes:
   uniform skip form ``[capability-unavailable:<capability>]``;
 * a **failed** row when a test mapped to the capability failed, and an
   **inconsistent** row when one test proved a capability that another test on
-  the same device reported unavailable.
+  the same device reported unavailable, or the device evidence conflicts.
 
 ``config/gpu_capabilities.json`` lists the capability identifiers and maps
 CTest test names to the capabilities whose passing run proves them. Skipped
@@ -25,8 +25,8 @@ Usage::
     python3 scripts/python/gpu_coverage.py --log ctest.log --device device.json
     python3 scripts/python/gpu_coverage.py --log ctest.log --device device.json --format json
 
-The exit status is 0 when rows were written, 1 when a mapped test failed or
-the evidence is inconsistent, and 2 for unreadable or invalid inputs.
+The exit status is 1 for failed or incomplete mapped attempts or conflicting
+evidence, 2 for unreadable or invalid inputs, and 0 otherwise.
 """
 
 from __future__ import annotations
@@ -78,10 +78,12 @@ TEST_START = re.compile(r"^\s*Start\s+(\d+):\s+(.+?)\s*$")
 # `1/4 Test #3: name ....***Skipped   0.08 sec`. A passing test reads `Passed`;
 # others read ***Failed, ***Skipped, ***Not Run, ***Timeout or ***Exception,
 # possibly followed by a reason.
-TEST_RESULT = re.compile(r"^\s*\d+/\d+\s+Test\s+#(?P<number>\d+):\s+(?P<body>.*?)"
+# CTest can omit the progress counter on --repeat attempts.
+TEST_RESULT = re.compile(r"^\s*(?:\d+/\d+\s+)?Test\s+#(?P<number>\d+):\s+(?P<body>.*?)"
                          r"(?:\*{3}(?P<bad>Not Run|[A-Za-z]+)|(?<=[\s.])(?P<good>Passed))\b(?P<rest>.*?)"
                          r"\s+[0-9.]+\s+sec\s*$")
-TEST_OUTPUT = re.compile(r"^(\d+): ?(.*)$")
+# A bare HH:MM:SS logger timestamp is not a CTest prefix.
+TEST_OUTPUT = re.compile(r"^\s*(\d+):(?!\d\d:\d\d) ?(.*)$")
 ADAPTER_LINE = re.compile(r"\b(" + "|".join(re.escape(backend) for backend in BACKENDS) + r") adapter: (.+?)\s*$")
 
 
@@ -91,18 +93,25 @@ class InputError(Exception):
 
 @dataclass
 class TestRecord:
-    """One CTest test as the log reports it."""
+    """A single attempt, identified by its first line even when CTest reuses a number."""
 
+    project: int
+    number: str
+    line: int
     name: str
-    status: str = ""
+    status: str = "Incomplete"
     unavailable: set[str] = field(default_factory=set)
+
+    def to_json(self) -> dict:
+        return {"project": self.project, "number": self.number, "line": self.line, "name": self.name,
+                "status": self.status, "unavailable": sorted(self.unavailable)}
 
 
 @dataclass
 class LogReport:
     """What a ctest log shows: test results, capability skips and adapters."""
 
-    tests: dict[str, TestRecord] = field(default_factory=dict)
+    attempts: list[TestRecord] = field(default_factory=list)
     unattributed: set[str] = field(default_factory=set)
     adapters: set[tuple[str, str]] = field(default_factory=set)
 
@@ -185,54 +194,51 @@ def read_log(text: str) -> LogReport:
     numbers its tests again.
     """
     report = LogReport()
-    numbers: dict[str, str] = {}
-    running: list[str] = []
+    project = 0
+    running: dict[str, TestRecord] = {}
 
-    def record(name: str) -> TestRecord:
-        if name not in report.tests:
-            report.tests[name] = TestRecord(name)
-        return report.tests[name]
-
-    for raw_line in text.splitlines():
+    for line_number, raw_line in enumerate(text.splitlines(), start=1):
         line = strip_line(raw_line)
         if TEST_PROJECT.match(line) is not None:
-            numbers = {}
-            running = []
+            project += 1
+            running.clear()
             continue
         start = TEST_START.match(line)
         if start is not None:
-            numbers[start.group(1)] = start.group(2)
-            running.append(start.group(2))
-            record(start.group(2))
+            number, name = start.groups()
+            attempt = TestRecord(project, number, line_number, name)
+            report.attempts.append(attempt)
+            running[number] = attempt
             continue
         result = TEST_RESULT.match(line)
         if result is not None:
-            name = numbers.get(result.group("number"), result.group("body").rstrip(" ."))
+            number = result.group("number")
+            name = result.group("body").rstrip(" .")
+            attempt = running.pop(number, None)
+            if attempt is None or attempt.name != name:
+                # Plain summaries can have no Start. Leave an unmatched Start incomplete.
+                attempt = TestRecord(project, number, line_number, name)
+                report.attempts.append(attempt)
             status = result.group("good") or result.group("bad")
             if status == "Not Run" and "(Disabled)" in result.group("rest"):
                 status = DISABLED
-            record(name).status = status
-            if name in running:
-                running.remove(name)
+            attempt.status = status
             continue
         adapter = ADAPTER_LINE.search(line)
         if adapter is not None:
-            report.adapters.add((adapter.group(1), adapter.group(2)))
+            report.adapters.add(adapter.groups())
         output = TEST_OUTPUT.match(line)
-        owner = None
-        content = line
-        if output is not None and output.group(1) in numbers:
-            owner = numbers[output.group(1)]
+        if output is not None:
+            owner = running.get(output.group(1))
             content = output.group(2)
-        elif len(running) == 1:
-            owner = running[0]
+        else:
+            owner = next(iter(running.values())) if len(running) == 1 else None
+            content = line
         unavailable = find_unavailable(content)
-        if len(unavailable) == 0:
-            continue
         if owner is None:
             report.unattributed.update(unavailable)
         else:
-            record(owner).unavailable.update(unavailable)
+            owner.unavailable.update(unavailable)
     return report
 
 
@@ -283,22 +289,50 @@ def load_identity(path: Path) -> dict[str, str]:
 
 
 def check_adapters(report: LogReport, identity: dict[str, str]) -> list[str]:
-    """Return warnings when the log names an adapter the identity does not."""
-    warnings = []
+    """Reject conflicting evidence. An absent adapter line supplies no cross-check."""
+    conflicts = []
+    device = identity["device"]
+    # Device-lane records append the PCI vendor and device IDs to the reported name.
+    expected = re.sub(r" \([0-9a-fA-F]{4}:[0-9a-fA-F]{4}\)$", "", device)
     for backend, name in sorted(report.adapters):
-        if backend != identity["backend"] or name not in identity["device"]:
-            warnings.append(f"the log reports {backend} adapter {name!r}, but the identity records "
-                            f"{identity['backend']} {identity['device']!r}")
-    return warnings
+        if backend != identity["backend"] or name not in (device, expected):
+            conflicts.append(f"the log reports {backend} adapter {name!r}, but the identity records "
+                             f"{identity['backend']} {device!r}")
+    # These names identify non-physical adapters even when the device record
+    # and the log repeat the same name. Unknown names do not imply hardware.
+    kind = None
+    if re.search(r"\b(llvmpipe|lavapipe|swiftshader|warp|microsoft basic render driver)\b", device, re.I):
+        kind = "software"
+    elif re.search(r"\b(paravirtual(?:ized)?|virtio|virgl)\b", device, re.I):
+        kind = "paravirtual"
+    if kind is not None and identity["adapter"] != kind:
+        conflicts.append(f"{device!r} identifies a {kind} adapter, but the identity records {identity['adapter']}")
+    return conflicts
 
 
-def build_rows(report: LogReport, capability_map: CapabilityMap, identity: dict[str, str]) -> tuple[list[LedgerRow], list[str]]:
-    """Return ledger rows and the skipped tests that named no capability."""
+@dataclass
+class Coverage:
+    rows: list[LedgerRow]
+    unclassified_skips: list[str]
+    conflicts: list[str]
+
+    def problems(self) -> list[str]:
+        """Share the same failure decision between the CLI and the GPU device lane."""
+        problems = [f"{conflict}. Supply a separate log and matching device record for each run."
+                    for conflict in self.conflicts]
+        problems.extend(f"{row.capability} evidence {row.status} for {', '.join(row.tests)}. Check the complete CTest log."
+                        for row in self.rows if row.status in (FAILED, INCONSISTENT))
+        return problems
+
+
+def build_coverage(report: LogReport, capability_map: CapabilityMap, identity: dict[str, str]) -> Coverage:
+    """Combine evidence from all attempts without letting a retry erase a previous result."""
+    conflicts = check_adapters(report, identity)
     proved: dict[str, set[str]] = {}
     unavailable: dict[str, set[str]] = {}
     failed: dict[str, set[str]] = {}
     unclassified = []
-    for test in report.tests.values():
+    for test in report.attempts:
         mapped = capability_map.proved_by(test.name)
         for capability in test.unavailable:
             unavailable.setdefault(capability, set()).add(test.name)
@@ -308,7 +342,7 @@ def build_rows(report: LogReport, capability_map: CapabilityMap, identity: dict[
         elif test.status == "Skipped":
             if len(test.unavailable) == 0:
                 unclassified.append(test.name)
-        elif test.status not in ("", DISABLED):
+        elif test.status != DISABLED:
             for capability in mapped:
                 failed.setdefault(capability, set()).add(test.name)
     for capability in report.unattributed:
@@ -320,20 +354,21 @@ def build_rows(report: LogReport, capability_map: CapabilityMap, identity: dict[
 
     rows = []
     for capability in capability_map.capabilities:
-        if capability in failed:
-            status, tests = FAILED, failed[capability]
-        elif capability in proved and capability in unavailable:
-            status, tests = INCONSISTENT, proved[capability] | unavailable[capability]
-        elif capability in proved:
-            status, tests = PASSED, proved[capability]
-        elif capability in unavailable:
-            status, tests = GAP, unavailable[capability]
-        else:
+        tests = proved.get(capability, set()) | unavailable.get(capability, set()) | failed.get(capability, set())
+        if not tests:
             continue
+        if capability in failed:
+            status = FAILED
+        elif conflicts or (capability in proved and capability in unavailable):
+            status = INCONSISTENT
+        elif capability in proved:
+            status = PASSED
+        else:
+            status = GAP
         rows.append(LedgerRow(identity["backend"], capability, status, identity["adapter"], identity["device"],
                               identity["driver"], identity["os"], identity["source"], identity["commit"],
                               identity["date"], identity["evidence"], tuple(sorted(tests))))
-    return rows, sorted(unclassified)
+    return Coverage(rows, sorted(unclassified), conflicts)
 
 
 def format_markdown(rows: list[LedgerRow]) -> str:
@@ -361,21 +396,31 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as error:
             raise InputError(f"cannot read log {arguments.log}: {error}") from error
         report = read_log(text)
-        rows, unclassified = build_rows(report, capability_map, identity)
+        coverage = build_coverage(report, capability_map, identity)
     except InputError as error:
         print(f"gpu_coverage: {error}", file=sys.stderr)
         return 2
-    warnings = check_adapters(report, identity)
+    problems = coverage.problems()
     if arguments.format == "json":
-        print(json.dumps({"rows": [row.to_json() for row in rows], "unclassified_skips": unclassified,
-                          "warnings": warnings}, indent=2))
+        attempts = [test.to_json() for test in report.attempts]
+        print(json.dumps({"rows": [row.to_json() for row in coverage.rows], "attempts": attempts,
+                          "unattributed": sorted(report.unattributed), "unclassified_skips": coverage.unclassified_skips,
+                          "adapters": sorted(report.adapters), "warnings": coverage.conflicts, "problems": problems},
+                         indent=2))
     else:
-        print(format_markdown(rows))
-        for name in unclassified:
+        print(format_markdown(coverage.rows))
+        for name in coverage.unclassified_skips:
             print(f"gpu_coverage: {name} skipped without naming a capability", file=sys.stderr)
-    for warning in warnings:
-        print(f"gpu_coverage: warning: {warning}", file=sys.stderr)
-    return 1 if any(row.status in (FAILED, INCONSISTENT) for row in rows) else 0
+        if not report.adapters:
+            print("gpu_coverage: no adapter line, using the supplied device record", file=sys.stderr)
+        for test in report.attempts:
+            if test.status != DISABLED and (test.unavailable or capability_map.proved_by(test.name)):
+                tags = ", ".join(sorted(test.unavailable)) or "none"
+                print(f"gpu_coverage: line {test.line}, project {test.project}, #{test.number} {test.name}: "
+                      f"{test.status}, unavailable: {tags}", file=sys.stderr)
+    for problem in problems:
+        print(f"gpu_coverage: {problem}", file=sys.stderr)
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

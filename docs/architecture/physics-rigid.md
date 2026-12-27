@@ -189,6 +189,7 @@ world.TryInitialize(store,
                         .MaxPendingCommands = 256,
                         .MaxContactPairs = 256,
                         .MaxContactPoints = 1024,
+                        .Solver = { .Response = rigid::ContactResponse::DetectOnly },
                     });
 // ... create bodies ...
 const rigid::StepResult step = world.Step();
@@ -240,8 +241,11 @@ tick's contacts do not fit:
 - The contacts of the last completed tick are still published, and the cache
   they form is intact.
 
-Remove load, or recreate the world with at least `RequiredCount` entries, and
-step again: the same tick then runs, with its commands applied once.
+Reduce the load or [grow the enabled tables](../wiki/guides/rigid-bodies.md#retry-a-tick-without-replacing-handles)
+with `TryGrowContactCapacity` and retry. The same tick runs with its commands
+applied once. Both contact generations and solver scratch reserve space before
+the new limits take effect. A failed allocation may retain private storage,
+but preserves the admitted limits, body handles and published state.
 
 | Capacity | Limit | Reserved |
 | --- | --- | --- |
@@ -802,8 +806,11 @@ checkpoint.TryCapture(world);
 checkpoint.TryRestore(world); // the world is Idle at checkpoint.GetTick()
 ```
 
-`TryReserve` allocates for the world's capacities and is the only call that
-allocates. A capture holds:
+`TryReserve` is the only checkpoint call that allocates. Its reservation
+covers the world's capacities at that time. After contact growth, an older
+checkpoint can still restore without shrinking the world. It rejects a new
+capture with `CapacityExceeded` if the published contacts no longer fit,
+preserving its previous capture and shape leases. A capture holds:
 
 - the bodies with their mass frames, integration state, kinematic targets and
   teleport history, and their collider attachments;

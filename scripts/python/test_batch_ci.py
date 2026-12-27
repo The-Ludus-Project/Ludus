@@ -651,7 +651,7 @@ class WatchTests(unittest.TestCase):
         real = [*gate, watched_job("native / Build-time budget", conclusion="failure", completed=START)]
         self.assertEqual(batch_ci.watch_decision(real, late), "stop")
 
-    def run_watch(self, listings, *, limit_seconds=batch_ci.WATCH_LIMIT_SECONDS, waiting=lambda now: True):
+    def run_watch(self, listings, *, limit_seconds=batch_ci.WATCH_LIMIT_SECONDS, waiting=lambda now: True, attempt=None):
         now = [START]
         sleeps = []
 
@@ -671,8 +671,23 @@ class WatchTests(unittest.TestCase):
             now[0] += timedelta(seconds=seconds)
 
         with mock.patch("batch_ci.has_waiting_batch", side_effect=lambda client, run_id: waiting(now[0])):
-            result = batch_ci.watch(client, 42, clock=lambda: now[0], sleep=sleep, limit_seconds=limit_seconds)
+            result = batch_ci.watch(client, 42, clock=lambda: now[0], sleep=sleep, limit_seconds=limit_seconds,
+                                    attempt=attempt)
         return result, client.paths, sleeps
+
+    def test_watcher_signals_first_and_late_failures_once_per_attempt(self):
+        first = watched_job("native / Build-time budget", conclusion="failure", completed=START)
+        late = watched_job("windows / Editor", conclusion="timed_out", completed=START)
+        gate = watched_job("native / Ubuntu Clang", conclusion="failure", completed=START)
+        end = watched_job(batch_ci.COMPLETION_JOB, "queued")
+        with mock.patch("batch_ci.signal_health") as signal:
+            signal.side_effect = [batch_ci.BatchError("unavailable"), None, None]
+            self.run_watch([[gate], [first], [first], [first], [late, first], [first, late, end]], attempt=2)
+        self.assertEqual([call.args[1:] for call in signal.call_args_list], [(42, 2)] * 3)
+        client = mock.Mock()
+        batch_ci.signal_health(client, 42, 2)
+        client.request.assert_called_once_with("actions/workflows/develop-health.yml/dispatches", "POST", {
+            "ref": "main", "inputs": {"run_id": "42", "run_attempt": "2", "running": "true"}})
 
     def test_watch_polls_until_the_grace_period_after_a_failure(self):
         running = [watched_job("native / ASan and UBSan (1/4)", "in_progress")]
@@ -892,7 +907,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("    needs: snapshot\n", watch)
         self.assertIn("    if: needs.snapshot.outputs.should_run == 'true'\n", watch)
         self.assertIn("    name: Watch for failed suites\n", watch)
-        self.assertIn("    permissions:\n      contents: read\n      actions: read\n", watch)
+        self.assertIn("    permissions:\n      contents: read\n      actions: write\n", watch)
         self.assertIn("    timeout-minutes: 360\n", watch)
         self.assertLess(batch_ci.WATCH_LIMIT_SECONDS, 360 * 60)
         self.assertIn("run: python3 scripts/python/batch_ci.py watch", watch)
@@ -1640,6 +1655,9 @@ class FollowUpTests(unittest.TestCase):
             with self.subTest(workflow=workflow):
                 # GitHub refuses a dispatch that names an input the workflow does not declare.
                 dispatch = triggers.split("\n  workflow_dispatch:\n", 1)[1]
+                if workflow == "develop-health.yml":
+                    names = ("running", *names)
+                    self.assertIn("&& !inputs.running", text)
                 self.assertEqual(tuple(re.findall(r"(?m)^      (\w+):$", dispatch)), names)
                 self.assertIn("github.event.workflow_run.id || inputs.run_id }}", text)
                 self.assertEqual("batch_ci.py await-attempt" in text, workflow != batch_ci.RETRY_WORKFLOW)

@@ -1,33 +1,34 @@
 # Ludus game projects and shared engine SDKs
 
-Game projects should own their application code and depend on a selected Ludus
-SDK. The SDK is installed once and shared across projects. Editor and CLI are
-two clients of the same project operations. This removes repeated nested engine
-checkouts/builds while giving new projects a portable engine dependency.
+Game projects own their application code and link a selected Ludus SDK.
+Several projects can share an installation without building the engine in
+each game. The CLI and Editor share project operations.
 
-This is an implementation design, not a report of shipped functionality. The
-authoritative implementation contracts are in
+Use the [project guide](../development/project-sdk-workflow.md) for commands
+and the [evidence ledger](../development/project-sdk-workflow-evidence.md)
+for validation scope. The original delivery plan is in
 [`requirements.md`](../../.kiro/specs/project-sdk-workflow/requirements.md),
 [`design.md`](../../.kiro/specs/project-sdk-workflow/design.md) and
-[`tasks.md`](../../.kiro/specs/project-sdk-workflow/tasks.md). Use the
-[Kiro prompts](project-sdk-workflow-kiro-handoff.md) to implement them.
+[`tasks.md`](../../.kiro/specs/project-sdk-workflow/tasks.md), with the
+[Kiro prompts](project-sdk-workflow-kiro-handoff.md) for that work.
+The [proposed recovery contracts](#proposed-recovery-contracts) below
+identify remaining gaps.
 
 ## What exists today
 
-Ludus exports installed `Ludus::` CMake targets and generated assertion policy
-headers. `scripts/install-sdk` builds/installs an SDK and exercises an external
-consumer. `examples/editor-sdk-project` already demonstrates an application
-consuming `find_package(Ludus CONFIG REQUIRED)` without compiling engine sources.
+The installed Python CLI creates version-2 projects, installs SDK archives,
+manages a shared store and configures, builds and runs games without Qt.
+The [native Editor](../development/editor-workspace.md#create-initialize-repair-and-update-projects)
+also creates projects and offers engine selection, Check Setup and Repair
+Project Setup. Preparing an engine from source or verifying setup with
+`--tools` requires a trusted checkout. Ordinary game builds against an
+installed SDK need the consumer toolchain and no engine checkout.
 
-Editor E0 opens/saves version-1 project descriptors and configures/builds/runs an
-external CMake application in a separate process. It does not create projects
-or select/install SDKs. Its launcher and managed tooling currently depend on
-the engine checkout. See [Editor usage](../development/editor-workspace.md).
-
-The existing SDK test supplies generated Conan metadata alongside the install
-prefix. Native package config finds volk and optional Wayland; Text additionally
-links static FreeType/HarfBuzz dependencies. Therefore, the existing SDK boundary
-is a useful starting point but not proof a downloaded archive works alone.
+The installed CMake package exports `Ludus::` targets and generated policy
+headers. `tests/sdk_consumer` and generated games exercise the external
+`find_package(Ludus CONFIG REQUIRED)` boundary. Relocation evidence applies
+to the tested platform and components. The [Ludus-Sandbox conversion](../development/project-sdk-workflow.md#ludus-sandbox-conversion-follow-up)
+is separate work in that repository.
 
 ## The application relationship
 
@@ -35,87 +36,169 @@ is a useful starting point but not proof a downloaded archive works alone.
 | --- | --- |
 | Runtime SDK | Public engine API, libraries, policy headers, link dependencies |
 | Host tools | SDK store, project templates, build/run orchestration |
-| Optional Editor | Project management UI and later content authoring |
+| Optional Editor | Project management, setup, content authoring and preview |
 | Game | Source, assets, CMake targets, launch settings, engine requirement |
 
 A game never depends on Qt or Editor internals. Build definitions remain ordinary
-CMake. Portable project intent lives in a versioned descriptor; an exact lock
-identifies the engine packages. Local machine paths live in ignored settings.
+CMake. Portable project intent lives in a versioned descriptor. A resolved lock
+identifies exact engine packages. Local machine paths live in ignored settings.
 SDK installation and engine version changes are explicit operations.
 
 ## Engine development and game development
 
-For a game developer, the CLI/Editor resolves the project's lock to a shared,
-immutable installed SDK. Build compiles game code and links existing libraries.
-Multiple games can use one engine version, while older games retain older SDKs.
+Configure, Build and Run resolve the requested profile using the command's
+`--sdk` first, then the saved local override, then the exact locked release
+in the store. They never fetch or build the engine. A missing release with
+no override requires explicit setup. A local override leaves the lock intact.
 
-For an engine developer, a local override selects the SDK installed from the
-developer's existing Ludus checkout. The engine is rebuilt/installed explicitly
-after engine edits; the game then reconfigures and rebuilds against the changed
-SDK inputs. The override is visible and does not rewrite the release lock.
-There is no automatic fallback to fetching/building engine sources.
+An engine developer can rebuild a mutable install in place or publish a
+snapshot in the [shared store](../development/project-sdk-workflow.md#install-an-sdk).
+`project create` with `--tools` and no explicit engine or prefix can prepare and
+publish the checkout's engine. An explicit `--sdk` selects the named prefix.
+`project engine --to-store` copies a selected install into the store.
 
-Keep game execution separate from the Editor initially. Static linking meets
-the current application boundary without requiring a stable game-plugin ABI.
-The optional [project-live-reload architecture](project-live-reload.md) now defines
-that follow-on host/module and live editing boundary; it does not expand this SDK
-milestone. Engine smoke apps remain internal validation tools.
+Ordinary Run launches a separate game executable. [Live reload](project-live-reload.md)
+defines its own host and module boundary.
 
 ## New Project and headless use
 
-The Editor's New Project form collects destination/name/template/engine. Missing
-SDK installation is a separate explicit stage. Both UI and CLI invoke the same
-validation, SDK resolution and atomic template generation operations. A failed
-creation leaves the existing workspace intact and no partially published game.
+Creation stages the project before publishing to an absent destination.
+Generated game files become user-owned. Later template versions leave the
+game's source alone. Open and Check Setup inspect local settings without
+installing an engine. Explicit repair merges tool-owned presets, checks
+the compiler, build and shader tools and IDE selection, then runs configure,
+build and tests. A verified setup is specific to its profile.
 
-Generated files become user-owned; later template versions do not overwrite
-game source. Opening a project reads metadata and local setup. Configure/build/run use
-shared process supervision, build locks and CMake artifact resolution.
-
-Creation, project Open, SDK update and explicit repair must also check local
-setup: selectable configure/build/test presets, SDK and dependency paths,
-compiler/Ninja/shader tools, and IDE CMake selection. Open reports problems
-without modifying files or starting builds/downloads. Repair preserves custom
-presets/settings and verifies configure/build/test. These shared CLI/Editor
-checks are required by P16; their implementation remains part of this milestone.
+CLI and Editor operations share cooperative build-tree locks. Direct CMake
+invocations fall outside those locks. Run uses the CMake File API to locate
+the executable after a successful build.
 
 The CLI must work without Qt or a display. A windowed game's runtime still needs
 its documented display/GPU environment. Headless tooling and headless runtime
 are separate capabilities.
 
-## Delivery order and limits
+## Platform and release boundaries {#delivery-order-and-limits}
 
-First prove the runtime package is relocatable with its full dependency closure.
-Next install the tools independently, introduce project locking/templates/CLI,
-connect Editor creation, and validate versioned release candidates. Linux x64
-native Debug/Development/Release is the initial acceptance matrix.
-
-Host tools and target SDKs remain distinct, allowing future native-editor/web-game
-workflows. Preserve current browser builds; new web project templates and general
-game asset packaging are deferred. A game release contains its executable/assets
-and necessary runtime files, not the SDK and authoring tools.
-
-Ludus-Sandbox should eventually become the reference independent application
-using this interface. It is not present in this checkout. The Ludus implementation
-must prove a standalone reference consumer and document the separate Sandbox
-conversion, without inventing changes or acceptance in that repository.
+Linux x64 and macOS use upstream Clang 23 and single-config Ninja with
+Debug, Development and Release SDKs. [Windows MSVC projects](../development/project-sdk-workflow.md#windows-msvc-projects)
+also distinguish Profile from Development even when both use
+`RelWithDebInfo`. [Browser releases](../development/editor-game-releases.md)
+use a separate web toolchain. [Native packaging](../development/game-packaging-publishing.md)
+defines the payload, target-specific requirements and verification for each
+supported release workflow.
 
 ## macOS native project tooling
 
 The installed CLI and shared setup backend accept macOS version-2 native profiles
 for Debug, Development and Release. Target selection distinguishes
-`arm64-apple-darwin` from `x86_64-apple-darwin`; incompatible architecture, flavor,
+`arm64-apple-darwin` from `x86_64-apple-darwin`. Incompatible architecture, flavor,
 engine version, components or libc++ runtime identity fail before configuration.
-Ordinary operations probe the compiler selected in the owned local preset, rather
-than an unrelated compiler on PATH. Explicit SDK preparation also bundles static
+Ordinary operations probe the compiler selected in the owned local preset.
+Explicit SDK preparation also bundles static
 FreeType/HarfBuzz dependencies, so a relocated SDK can link Text without Conan.
 
 Setup records managed sysroot/libc++ paths and their resolved destinations,
 architecture and manifest deployment baseline in ignored settings. Read-only
-inspection compares those inputs and existing caches; explicit repair refreshes
+inspection compares those inputs and existing caches. Explicit repair refreshes
 owned presets and runs real configure/build/tests. Browser profiles exclude macOS
-architecture, sysroot, deployment and libc++ flags. The native Editor remains
-Linux-gated; accepting macOS descriptors keeps the two schema readers consistent
-without enabling its UI backend. See the [user guide](../development/project-sdk-workflow.md#macos-creation-and-setup)
-for commands and the [evidence ledger](../development/project-sdk-workflow-evidence.md#macos-project-tooling-acceptance)
-for the native acceptance boundary.
+architecture, sysroot, deployment and libc++ flags. The [native Editor](../development/editor-workspace-evidence.md#native-macos-port)
+supports macOS. The [CLI acceptance record](../development/project-sdk-workflow-evidence.md#macos-project-tooling-acceptance)
+covers Apple silicon. Intel identity has fixture coverage and native Intel
+acceptance remains pending.
+
+## Proposed recovery contracts
+
+The fixture observations below used `scripts/python/test_ludus_tools.py`
+at `afaf9a20e`. The other risks come from review of
+`scripts/python/ludus_tools/`. The proposed decisions still need verification
+with the installed CLI and, where indicated, the Editor.
+
+### One store and profile per operation
+
+Track reference protection in [#4253](https://github.com/The-Ludus-Project/Ludus/issues/4253) and automatic selection in [#4255](https://github.com/The-Ludus-Project/Ludus/issues/4255).
+
+**Current gap.** With `ludus --store X project create` and an explicit SDK
+inside X, the fixture saved the correct local override but X listed no
+project using it. Dry-run prune proposed removing that entry. Creation can
+publish to X while `create.py` and `project_setup.py` use a default
+`SdkStore()` for references or resolution. Separately, the Editor calls
+`select_repair_sdk` for automatic repair. CLI repair without `--sdk` can
+resolve the same missing prefix that Check Setup just flagged.
+
+**Decision.** Resolve the store once using `--store`, then
+`LUDUS_SDK_STORE`, then `XDG_DATA_HOME` or the platform default.
+Pass it and the effective profile through engine diagnosis, selection,
+staged verification, final project registration and recheck. Register the
+published project path for every selected store entry.
+
+Open and Check Setup stay read-only. Explicit repair and update in either
+client may prepare a replacement for a missing folder or stale engine
+managed by the tooling. Preserve a valid external selection,
+other profiles and the release lock. Report an incompatible external install
+and require an explicit replacement.
+
+**Acceptance.** Give the environment and `--store` different roots. Create
+and repair a non-default profile. Without `--force`, verify that remove
+refuses and both prune modes retain the selected snapshot until its last
+selection clears. For a project pointing into a checkout, move the checkout,
+follow the reported repair command, then check, configure, build and test.
+Repeat in the Editor and with a valid external override.
+
+### Recoverable archive repair
+
+Track the archive transaction in [#4254](https://github.com/The-Ludus-Project/Ludus/issues/4254).
+
+**Current gap.** After corrupting the installed manifest in a fixture, the
+first ordinary reinstall returned `SdkCorrupt`. A second succeeded without
+`--repair`. In `sdkstore.py` a corruption marker permits replacement. The
+replacement path removes the destination before its last cancellation check
+and rename, so an interrupted repair can also leave the prefix absent.
+
+**Decision.** Treat a corruption marker as a diagnostic. Require explicit
+`--repair` on every replacement attempt. Validate and stage the complete
+candidate beside the destination before retiring any usable copy. Under
+the install lock, retain enough state to restore the previous entry on
+failure and to recover a complete revision on restart. Preserve project
+references. Report an unrepaired corrupt copy as corrupt.
+
+**Acceptance.** Repeat ordinary install after corruption and expect the
+same refusal. Cancel a repair of a good entry, fail the final rename and
+interrupt the switch. Reopen the store after each case and verify the
+selected prefix, contents and references. A subsequent explicit repair
+must succeed.
+
+### Match configured, built and packaged SDK inputs
+
+Track configured build identity in [#4256](https://github.com/The-Ludus-Project/Ludus/issues/4256) and World Release in [#4257](https://github.com/The-Ludus-Project/Ludus/issues/4257).
+
+**Current gap.** Editing only a public header left `resolve.compute_stamp`
+unchanged in a fixture. The stamp covers selected CMake files, the manifest
+and libraries. The saved prefix does not participate in the comparison.
+`operations.py` forces and checks the selected `Ludus_DIR` for Visual Studio
+profiles only. Check whether a repaired Ninja preset or cache still points to an earlier
+SDK after an explicit switch. Build checks the stamp before compilation and releases the tree lock
+before Run locates the executable.
+
+The [macOS World package](../development/game-packaging-publishing.md#package-a-built-in-raster-world-on-macos)
+has a related risk. `release.py` selects the Release SDK for the player and
+script compiler. For a bound render graph, `world_release.bound_graph_tools`
+resolves the project's default profile and store again. A Development
+selection can supply different shader helpers or block the cook if missing.
+
+**Decision.** Carry one resolved SDK through each operation. Compare its
+canonical prefix, profile, toolchain, public headers, exported CMake inputs
+and libraries with the configured tree. Reconfigure stale trees and verify
+the package CMake actually selected before accepting a stamp. Preserve
+ownership through artifact selection and check for changes before launch.
+Use the Release selection for SDK-owned graph helpers throughout the cook.
+Validate separate host tools explicitly, record their identities alongside
+the SDK in package provenance and recheck inputs before publication.
+
+**Acceptance.** Move an identical SDK and remove the old prefix, switch
+SDKs after Ninja repair, and edit only a public header. Verify the CMake
+cache and the resulting executable in each case. Change inputs during
+build and require Run to refuse launch. Package a bound World with Release
+B in an explicit store while Development A differs, then with A absent.
+Verify that the cook used B's helpers and that B's player runs after
+relocating the package. A change during cook must stop publication and
+leave the previous package usable.

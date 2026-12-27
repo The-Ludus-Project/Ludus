@@ -639,13 +639,13 @@ RasterStatus GetStatus(DeviceHandle device, SubmissionToken completion) noexcept
     {
         return RasterStatus::InvalidHandle;
     }
-    const auto completed = backend::RasterCompleted();
+    const uint64 completed = backend::RasterCompleted();
     const auto current = Admission(device, false);
     if (current != RasterStatus::Ready)
     {
         return current;
     }
-    Collect();
+    Collect(completed);
     const auto collected = Admission(device, false);
     if (collected != RasterStatus::Ready)
     {

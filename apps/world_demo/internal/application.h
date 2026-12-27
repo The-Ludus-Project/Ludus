@@ -4,7 +4,8 @@
 #include "room_shot.h"
 #include "spawn_dust.h"
 #include "world.h"
-#if defined(LUDUS_WORLD_ROOM_CUES)
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
+#    include "gameplay_audio.h"
 #    include "room_cues.h"
 #endif
 #include <ludus/foundation/base/compiler.h>
@@ -70,7 +71,12 @@ public:
         return graphOrNull == nullptr ? LiveGraphReport{} : graphOrNull->GetReport();
     }
 #endif
-#if defined(LUDUS_WORLD_ROOM_CUES)
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
+    /// Borrow the optional gameplay owner through Shutdown. The room pilot uses a separate run.
+    LUDUS_INLINE void SetGameplayAudio(GameplayAudio& inoutAudio) noexcept
+    {
+        mGameplayAudioOrNull = &inoutAudio;
+    }
     /// Borrow for this run. The caller keeps the pilot and its audio device alive through Shutdown.
     LUDUS_INLINE void SetRoomCues(RoomCues& inoutCues) noexcept
     {
@@ -170,7 +176,8 @@ private:
     input::InputSystem mInput;
     foundation::UniquePtr<platform::Window> mWindow;
     Session mSession;
-#if defined(LUDUS_WORLD_ROOM_CUES)
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
+    GameplayAudio* mGameplayAudioOrNull = nullptr;
     RoomCues* mRoomCuesOrNull = nullptr;
 #endif
     gameplay::camera::CameraDirector mCameraDirector;

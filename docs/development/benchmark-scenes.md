@@ -17,26 +17,23 @@ owns the scene catalog, priorities and continuation workflow. Existing
 
 ## Next session
 
-Start with a Cornell box capability review against the current
-[public rendering slice](fullscreen-rendering.md). Choose a bounded representation,
-define the camera, light, geometry, material assumptions and expected observations,
-then implement and run that case on an available declared backend. Record the
-representation: an application-owned analytic fullscreen shader tests a different
-path from imported meshes. General mesh, texture and depth support require
-separate feature work when absent; a familiar image does not prove those paths.
+Use [Ludus Kanban](../wiki/contribute/index.md#prioritize-roadmap-work)
+to select work and the [research decision](../architecture/production-research-readiness.md#research-decision)
+to choose a control. Check the source, existing cases and required capabilities
+before building a fixture. The initial priorities below record the original
+order of investigation. The live board tracks prerequisites and current order.
 
-Before choosing an implementation, inspect current code, tests and capability
-evidence. Use a task-specific `codex/` branch and separate worktree from freshly
-fetched `origin/main`; inspect the primary checkout read-only and preserve its
-existing changes. Reuse existing examples and
-test infrastructure where appropriate, and keep scene-specific policies in the
-application. Follow AGENTS.md and the owning module's contracts for every change.
+The [Cornell box sample](../examples/cornell-box.md) already exercises an
+analytic fullscreen shader. For difficult light transport, start with the
+[imported chandelier](#glass-chandelier-in-a-cornell-box) and its regional
+controls. These scenes use different geometry and lighting paths. A match
+in the teaching sample cannot establish importer or transport correctness.
 
-After the first case, continue through the initial priorities below. If a case
-requires an unavailable subsystem, record the concrete prerequisite and select
-another admissible case. Keep the deferred scene in the catalog. Each follow-up
-should add or improve a runnable case and its evidence rather than repeatedly
-rebuilding the catalog.
+Follow [worktree and branch isolation](../../AGENTS.md#agent-branches-and-worktree-isolation-hard-rule).
+Use freshly fetched `origin/develop` for new work and record the exact commit
+used for each comparison. Keep scene-specific policies in the application.
+When a case needs an unavailable subsystem, record the prerequisite and
+select another admissible case.
 
 ## Initial priorities
 
@@ -1959,7 +1956,7 @@ them required gates. See the owning engineering quality policy for details.
 | Item | Status | Next action |
 | --- | --- | --- |
 | Scene catalog and initial priorities | Recorded | Use this guide when selecting the next case. |
-| Cornell box | Candidate | Review the rendering capability and define the representation and expected observations. |
+| Cornell box | [Fullscreen sample](../examples/cornell-box.md) and [chandelier study](#chandelier-results) | Select the representation that exercises the claimed path. |
 | Sponza and San Miguel | Deferred | Admit a version when geometry/material import and rendering support the intended measurements. |
 | Physics stack, tumbler and character course | Candidate | Confirm subsystem availability before adding runnable cases. |
 | Audio and world fixtures | Candidate | Reuse the existing examples and add one controlled case at a time. |

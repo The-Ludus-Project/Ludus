@@ -32,9 +32,11 @@ public:
     void SetDebugTarget(platform::HostedSurfaceChannel* channelOrNull, foundation::uint64 generation) noexcept;
     /// Squared distance to the nearest reachable project behavior, or a value beyond every valid reach.
     [[nodiscard]] foundation::float64 GetReachableDistanceSquared(foundation::math::Vector3d eyeWorld) noexcept;
-    /// Dispatch to the nearest reachable binding and stage its accepted commands for Raster.
-    [[nodiscard]] BehaviorStage
-    Interact(foundation::math::Vector3d eyeWorld, foundation::uint64 tick, PlayerScene& inoutScene) noexcept;
+    /// Dispatch a carried action or the nearest proximity binding. Stage accepted commands for Raster.
+    [[nodiscard]] BehaviorStage Interact(foundation::math::Vector3d eyeWorld,
+                                         foundation::uint64 tick,
+                                         PlayerScene& inoutScene,
+                                         const PlayerBehaviorBinding* carriedOrNull = nullptr) noexcept;
     /// Publish the accepted script state and open its door to the player, or restore the previous light and door if
     /// Raster rejects the candidate.
     void

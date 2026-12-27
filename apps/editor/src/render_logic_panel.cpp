@@ -162,13 +162,13 @@ QStringList RenderLogicTree::mimeTypes() const
 
 QMimeData* RenderLogicTree::mimeData(const QList<QTreeWidgetItem*>& items) const
 {
-    QMimeData* data = new QMimeData;
+    QMimeData* dragged = new QMimeData;
     if (items.isEmpty() == false)
     {
-        data->setData(mimeTypes().first(), items.first()->data(0, ID_ROLE).toString().toUtf8());
-        data->setText(items.first()->text(0));
+        dragged->setData(mimeTypes().first(), items.first()->data(0, ID_ROLE).toString().toUtf8());
+        dragged->setText(items.first()->text(0));
     }
-    return data;
+    return dragged;
 }
 
 Qt::DropActions RenderLogicTree::supportedDropActions() const
@@ -176,9 +176,9 @@ Qt::DropActions RenderLogicTree::supportedDropActions() const
     return Qt::LinkAction | Qt::CopyAction;
 }
 
-bool RenderLogicTree::canDrop(const QMimeData& data, QPoint position) const
+bool RenderLogicTree::canDrop(const QMimeData& dragged, QPoint position) const
 {
-    return data.hasFormat(mIsEvents == true ? GetRenderVariableMimeType() : EVENT_MIME) == true &&
+    return dragged.hasFormat(mIsEvents == true ? GetRenderVariableMimeType() : EVENT_MIME) == true &&
            itemAt(position) != nullptr;
 }
 

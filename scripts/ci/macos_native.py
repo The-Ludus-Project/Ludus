@@ -134,8 +134,9 @@ out/project-tooling-venv/bin/python -m pip install --no-deps ./scripts/python
 out/project-tooling-venv/bin/python tests/sdk_consumer/verify_butler_install.py --cli "$PWD/out/project-tooling-venv/bin/ludus"
 """),
     # wiki.yml also runs this check alone, on Intel in batches. The pinned packages need Python 3.12, which hosted
-    # images keep in the tool cache; elsewhere it comes from PATH. Intel builds the pinned Doxygen from source.
-    Check('documentation-tools', 'Build and check the documentation with the macOS tools', timeout_minutes=25,
+    # images keep in the tool cache; elsewhere it comes from PATH. Intel builds the pinned Doxygen from source;
+    # hosted Intel runners vary, and a slow one did not finish in 25 minutes. The wiki.yml job stops at 30.
+    Check('documentation-tools', 'Build and check the documentation with the macOS tools', timeout_minutes=28,
           run=r"""python312="$(find "${RUNNER_TOOL_CACHE:-/nonexistent}/Python" -path '*/3.12.*/bin/python3.12' 2>/dev/null | sort | tail -n 1 || true)"
 "${python312:-python3.12}" -m venv out/documentation-tools
 export PATH="$PWD/out/documentation-tools/bin:$PATH"
@@ -376,6 +377,20 @@ LUDUS_SETUP_TEST_SDK="$PWD/out/install/macos-clang-development" LUDUS_RELEASE_TE
 out/host-tools/venv/bin/python -O tests/sdk_consumer/cooked_gltf/verify.py standalone --sdk "$PWD/out/install/macos-clang-release" --tools "$PWD"
 LUDUS_SETUP_TEST_SDK="$PWD/out/install/macos-clang-development" LUDUS_RELEASE_TEST_SDK="$PWD/out/install/macos-clang-release" out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.macos-gltf-delivery]'
 """),
+    # Keep Info-level fixture output and the optional player/provider out of the default Release SDK.
+    Check('flashlight-release', 'Replay the flashlight from two clean macOS World exports', needs=('build',),
+          env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=30,
+          run=r"""./init.sh --cli --preset macos-clang-release --preset-only --locked --no-system-install
+export PATH="$PWD/out/host-tools/bin:$PWD/out/host-tools/venv/bin:$PATH"
+build="$PWD/out/build/flashlight-release"
+sdk="$PWD/out/install/flashlight-release"
+cmake --preset macos-clang-release -B "$build" -DCMAKE_INSTALL_PREFIX="$sdk" \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" -DLUDUS_BUILD_SHADER_WORKER=ON \
+  -DLUDUS_BUILD_BEHAVIOR=ON -DLUDUS_COMPILED_LOG_LEVEL=2 -DLUDUS_WARNINGS_AS_ERRORS=ON
+cmake --build "$build" --target install
+python3 apps/first_person_player/tests/flashlight_fixture.py \
+  "$PWD/out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor" --release-sdk "$sdk"
+"""),
     Check('lighting-room', 'Qualify Lighting Room in hosted Play and relocated Release', needs=('sdk-install',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=10,
           run=r"""export PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH"
 sdk="$PWD/out/install/macos-clang-release"
@@ -499,8 +514,8 @@ out/build/macos-clang-development/cornell_box.app/Contents/MacOS/cornell_box --f
 """),
     Check('world-demo', 'Build and run world demo with owned number parsing (Metal)', needs=('build',), timeout_minutes=8,
           run=r"""out/host-tools/venv/bin/cmake --preset macos-clang-development -DLUDUS_BUILD_WORLD_DEMO=ON -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc"
-out/host-tools/venv/bin/cmake --build --preset macos-clang-development --target ludus_world_demo ludus_world_demo_tests ludus_world_demo_allocation_tests ludus_world_render_items_tests ludus_world_frame_renderer_tests ludus_world_live_graph_tests ludus-shader-worker ludus_foundation_base_tests
-out/host-tools/venv/bin/ctest --preset macos-clang-development --tests-regex '^(ludus_foundation_base_tests|ludus_world_demo_tests|ludus_world_demo_allocation_tests|ludus_world_render_items_tests|ludus_world_frame_renderer_pixels|ludus_world_live_graph|ludus_world_shader_layout)$' --no-tests=error
+out/host-tools/venv/bin/cmake --build --preset macos-clang-development --target ludus_world_demo ludus_world_demo_tests ludus_world_demo_allocation_tests ludus_world_render_items_tests ludus_world_frame_renderer_tests ludus_world_audio_frame_tests ludus_world_live_graph_tests ludus-shader-worker ludus_foundation_base_tests
+out/host-tools/venv/bin/ctest --preset macos-clang-development --tests-regex '^(ludus_foundation_base_tests|ludus_world_demo_tests|ludus_world_demo_allocation_tests|ludus_world_render_items_tests|ludus_world_frame_renderer_pixels|ludus_world_audio_frame|ludus_world_live_graph|ludus_world_shader_layout)$' --no-tests=error
 out/build/macos-clang-development/apps/world_demo/ludus_world_demo --headless
 out/build/macos-clang-development/apps/world_demo/ludus_world_demo --frames 3
 out/host-tools/bin/clang-tidy -p out/build/macos-clang-development --warnings-as-errors='*' modules/foundation/base/src/parse_number.cpp

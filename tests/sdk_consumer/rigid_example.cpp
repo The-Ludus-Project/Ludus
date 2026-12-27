@@ -17,7 +17,7 @@
 // that let learners check behavior beyond static figures:
 // https://sa2026.conference-schedule.org/presentation/?id=edu_103
 
-#include "rigid_example_expected.h"
+#include "../../examples/falling-sphere/rigid_example_expected.h"
 
 #include <ludus/foundation/base/core.h>
 

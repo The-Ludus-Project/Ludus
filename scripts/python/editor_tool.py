@@ -1218,6 +1218,8 @@ class Operation:
     def _execute_setup(self, descriptor) -> OperationResult:
         from ludus_tools.project_setup import check_project, repair_project, supported_project, select_repair_sdk
         from ludus_tools.create import create_project
+        from ludus_tools.sdkstore import SdkStore
+        store = SdkStore()
         self._stage = "configuring"
         self._writer.phase(self._stage)
         self._check_release_cancel()
@@ -1250,10 +1252,11 @@ class Operation:
                 return self._supervisor.captured_stdout
             finally:
                 self._supervisor.capture_stdout = False
-        options = dict(tooling_root=self._context.tooling_root, runner=runner, cancel_check=self._check_release_cancel)
+        options = dict(tooling_root=self._context.tooling_root, runner=runner, cancel_check=self._check_release_cancel,
+                       store=store)
         if descriptor is not None and self._operation == "project_check":
             from ludus_tools.engine_pin import diagnose_engine_pin
-            pin = diagnose_engine_pin(self._project_path, tooling_root=self._context.tooling_root)
+            pin = diagnose_engine_pin(self._project_path, tooling_root=self._context.tooling_root, store=store)
             if pin is not None:
                 self._writer.engine_pin(pin.to_json())
         if self._operation == "project_check":
@@ -1284,34 +1287,37 @@ class Operation:
                     # so deleting or cleaning the checkout cannot remove the project's engine.
                     from ludus_tools.creation_engine import publish_tooling_sdk
                     self._check_release_cancel()
-                    sdk = publish_tooling_sdk(root, install)
+                    sdk = publish_tooling_sdk(root, install, store)
                     self._writer.output(self._stage, "stdout", f"Published this editor's engine to the shared SDK store: {sdk}\n")
                 else:
                     sdk = install
             if self._operation == "project_create":
                 from ludus_tools.creation_engine import select_creation_sdk, prepare_creation_sdk
                 root = self._context.tooling_root
-                sdk = select_creation_sdk(root, explicit=sdk,
+                sdk = select_creation_sdk(root, explicit=sdk, store=store,
                     prepare=lambda prefix: prepare_creation_sdk(root, prefix, runner=runner,
                                                                environ=engine_setup_environment(root, self._context.engine),
                                                                cancel_check=self._check_release_cancel))
                 self._writer.output(self._stage, "stdout", f"Selected Development engine: {sdk}\n")
-                create_project(self._project_path, name=self._options["name"],
-                               template_id=self._options.get("template", "minimal"),
-                               engine_version="", local_sdk_prefix=sdk, cancel_check=self._check_release_cancel,
-                               verify_staged=lambda staged: repair_project(staged, sdk=sdk, web_sdk=web, **options),
-                               ci=ci, tools_ref=tools_ref, platforms=platforms)
+                created = create_project(
+                    self._project_path, name=self._options["name"], template_id=self._options.get("template", "minimal"),
+                    engine_version="", local_sdk_prefix=sdk, cancel_check=self._check_release_cancel,
+                    verify_staged=lambda staged: repair_project(staged, sdk=sdk, web_sdk=web, **options),
+                    ci=ci, tools_ref=tools_ref, platforms=platforms, store=store)
                 message = "Project created and verified; ready to open"
+                if created.engine_warning:
+                    message += "\n" + created.engine_warning
                 if ci is not None:
                     message += "\nAdded .github/workflows/ci.yml; push the project to its own GitHub repository to run it"
             else:
                 from ludus_tools.engine_pin import are_revisions_equal, diagnose_engine_pin
-                before = diagnose_engine_pin(self._project_path, tooling_root=self._context.tooling_root)
+                before = diagnose_engine_pin(self._project_path, tooling_root=self._context.tooling_root,
+                                             store=store)
                 previous_engine = before.pinned_revision if before is not None else ""
                 if sdk is None:
                     from ludus_tools.creation_engine import prepare_creation_sdk
                     root = self._context.tooling_root
-                    sdk = select_repair_sdk(self._project_path, tooling_root=root,
+                    sdk = select_repair_sdk(self._project_path, tooling_root=root, store=store,
                         prepare=lambda prefix: prepare_creation_sdk(root, prefix, runner=runner,
                             environ=engine_setup_environment(root, self._context.engine),
                             cancel_check=self._check_release_cancel, profile=descriptor.preset))
