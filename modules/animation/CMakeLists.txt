@@ -1,5 +1,6 @@
 add_subdirectory(format)
-add_library(ludus_animation STATIC src/skeleton.cpp src/pose.cpp src/skin_binding.cpp src/inspection.cpp src/clip.cpp
+add_library(ludus_animation STATIC src/skeleton.cpp src/pose.cpp src/pose_compile.cpp src/pose_plan.cpp src/pose_layers.cpp
+    src/skin_binding.cpp src/inspection.cpp src/clip.cpp
     src/clip_player.cpp src/root_math.cpp src/compressed_clip.cpp src/acl_payload.cpp)
 add_library(Ludus::Animation ALIAS ludus_animation)
 set_target_properties(ludus_animation PROPERTIES EXPORT_NAME Animation)
@@ -9,6 +10,7 @@ target_sources(ludus_animation PUBLIC FILE_SET public_headers TYPE HEADERS BASE_
     include/ludus/animation/compressed_clip.hpp
     include/ludus/animation/inspection.hpp
     include/ludus/animation/pose.hpp
+    include/ludus/animation/pose_plan.hpp
     include/ludus/animation/skeleton.hpp
     include/ludus/animation/skin_binding.hpp
     include/ludus/animation/status.hpp)
@@ -21,7 +23,8 @@ install(TARGETS ludus_animation EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE
 add_subdirectory(cook)
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
-    add_executable(ludus_animation_tests tests/skeleton_tests.cpp tests/pose_tests.cpp tests/skin_binding_tests.cpp
+    add_executable(ludus_animation_tests tests/skeleton_tests.cpp tests/pose_tests.cpp tests/pose_plan_tests.cpp
+        tests/skin_binding_tests.cpp
         tests/inspection_tests.cpp tests/clip_tests.cpp tests/clip_player_tests.cpp tests/root_motion_tests.cpp
         tests/compressed_clip_tests.cpp)
     # The codec tests rebuild ACL payload hashes, so they read the vendored ACL headers.

@@ -14,6 +14,8 @@
 #include <ludus/physics/collision/geometry_store.h>
 #include <ludus/physics/collision/triangle_mesh.h>
 #include <ludus/physics/rigid/body.h>
+#include <ludus/physics/rigid/contacts.h>
+#include <ludus/physics/rigid/continuous.h>
 #include <ludus/physics/rigid/rigid_world.h>
 #include <ludus/physics/rigid/status.h>
 
@@ -21,6 +23,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <limits>
+#include <string_view>
 
 using namespace ludus::physics::rigid;
 using namespace ludus::physics::rigid::test;
@@ -391,4 +394,46 @@ TEST_CASE("A tick that leaves the coordinate envelope faults the world", "[rigid
     CHECK(diagnostics.FaultBody == body);
     BodyState state;
     CHECK(fixture.World.TryGetBodyState(body, state) == Status::Success);
+}
+
+TEST_CASE("Rigid diagnostics name every enumerator", "[rigid][diagnostics]")
+{
+    constexpr uint8 UNKNOWN_VALUE = std::numeric_limits<uint8>::max();
+    CHECK(std::string_view(GetStatusName(Status::Success)) == "Success");
+    CHECK(std::string_view(GetStatusName(Status::InvalidArgument)) == "InvalidArgument");
+    CHECK(std::string_view(GetStatusName(Status::NonFiniteInput)) == "NonFiniteInput");
+    CHECK(std::string_view(GetStatusName(Status::OutOfRange)) == "OutOfRange");
+    CHECK(std::string_view(GetStatusName(Status::InvalidHandle)) == "InvalidHandle");
+    CHECK(std::string_view(GetStatusName(Status::InvalidPhase)) == "InvalidPhase");
+    CHECK(std::string_view(GetStatusName(Status::Unsupported)) == "Unsupported");
+    CHECK(std::string_view(GetStatusName(Status::CapacityExceeded)) == "CapacityExceeded");
+    CHECK(std::string_view(GetStatusName(Status::AllocationFailure)) == "AllocationFailure");
+    CHECK(std::string_view(GetStatusName(Status::IdentityExhausted)) == "IdentityExhausted");
+    CHECK(std::string_view(GetStatusName(Status::InvalidMassProperties)) == "InvalidMassProperties");
+    CHECK(std::string_view(GetStatusName(Status::DegenerateShape)) == "DegenerateShape");
+    CHECK(std::string_view(GetStatusName(Status::PastTick)) == "PastTick");
+    CHECK(std::string_view(GetStatusName(Status::DuplicateCommand)) == "DuplicateCommand");
+    CHECK(std::string_view(GetStatusName(Status::Faulted)) == "Faulted");
+    CHECK(std::string_view(GetStatusName(static_cast<Status>(UNKNOWN_VALUE))) == "Unknown");
+
+    CHECK(std::string_view(GetContactTableName(ContactTable::None)) == "None");
+    CHECK(std::string_view(GetContactTableName(ContactTable::Pairs)) == "Pairs");
+    CHECK(std::string_view(GetContactTableName(ContactTable::Points)) == "Points");
+    CHECK(std::string_view(GetContactTableName(ContactTable::Rows)) == "Rows");
+    CHECK(std::string_view(GetContactTableName(ContactTable::Islands)) == "Islands");
+    CHECK(std::string_view(GetContactTableName(static_cast<ContactTable>(UNKNOWN_VALUE))) == "Unknown");
+
+    CHECK(std::string_view(GetFaultReasonName(FaultReason::None)) == "None");
+    CHECK(std::string_view(GetFaultReasonName(FaultReason::NonFiniteState)) == "NonFiniteState");
+    CHECK(std::string_view(GetFaultReasonName(FaultReason::LeftCoordinateEnvelope)) == "LeftCoordinateEnvelope");
+    CHECK(std::string_view(GetFaultReasonName(FaultReason::ColliderUpdateFailed)) == "ColliderUpdateFailed");
+    CHECK(std::string_view(GetFaultReasonName(FaultReason::ContinuousQueryFailed)) == "ContinuousQueryFailed");
+    CHECK(std::string_view(GetFaultReasonName(FaultReason::SensorCapacityExceeded)) == "SensorCapacityExceeded");
+    CHECK(std::string_view(GetFaultReasonName(FaultReason::SensorQueryFailed)) == "SensorQueryFailed");
+    CHECK(std::string_view(GetFaultReasonName(static_cast<FaultReason>(UNKNOWN_VALUE))) == "Unknown");
+
+    CHECK(std::string_view(GetSweepOutcomeName(SweepOutcome::Miss)) == "Miss");
+    CHECK(std::string_view(GetSweepOutcomeName(SweepOutcome::Hit)) == "Hit");
+    CHECK(std::string_view(GetSweepOutcomeName(SweepOutcome::BudgetStop)) == "BudgetStop");
+    CHECK(std::string_view(GetSweepOutcomeName(static_cast<SweepOutcome>(UNKNOWN_VALUE))) == "Unknown");
 }

@@ -690,9 +690,12 @@ def ledger_identity(report: dict, date: str) -> dict[str, str]:
     device = report.get("device") or {}
     sdk = report.get("sdk") or {}
     device_type = str(device.get("device_type", ""))
+    adapter = "software" if "CPU" in device_type else "physical"
+    if "VIRTUAL_GPU" in device_type:
+        adapter = "paravirtual"
     return {
         "backend": "Vulkan",
-        "adapter": "software" if "CPU" in device_type else "physical",
+        "adapter": adapter,
         "device": f"{device['adapter']} ({device.get('pci_id', '')})" if device.get("adapter") else "",
         "driver": str(device.get("driver_info") or device.get("driver") or ""),
         "os": f"{device.get('os', '')}, kernel {device.get('kernel', '')}, {device.get('compositor', '')}",
@@ -709,14 +712,14 @@ def build_ledger_rows(output: Path, report: dict, date: str) -> tuple[list[gpu_c
     missing = [name for name in gpu_coverage.IDENTITY_FIELDS if identity[name].strip() == ""]
     if len(missing) != 0:
         return [], [f"no ledger rows: the run did not record {missing}"]
-    text = "".join((output / f"ctest-{stage['stage']}.log").read_text(encoding="utf-8", errors="replace")
+    text = "\n".join((output / f"ctest-{stage['stage']}.log").read_text(encoding="utf-8", errors="replace")
                    for stage in report["stages"] if (output / f"ctest-{stage['stage']}.log").is_file())
     try:
         capability_map = gpu_coverage.load_capabilities(gpu_coverage.DEFAULT_CAPABILITIES)
-        rows, _ = gpu_coverage.build_rows(gpu_coverage.read_log(text), capability_map, identity)
+        coverage = gpu_coverage.build_coverage(gpu_coverage.read_log(text), capability_map, identity)
     except gpu_coverage.InputError as error:
         return [], [f"no ledger rows: {error}"]
-    return rows, []
+    return coverage.rows, coverage.problems()
 
 
 def render_summary(report: dict) -> str:

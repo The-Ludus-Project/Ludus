@@ -17,6 +17,7 @@
 #include <ludus/foundation/math/quaternion.hpp>
 #include <ludus/foundation/math/queries.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
@@ -329,7 +330,7 @@ void ViewportObjectInteraction::SetWorld(const WorldDocument& world, const QStri
         Q_EMIT Changed();
         return;
     }
-    mPlacement = world.ScenePlacement(entity);
+    mPlacement = world.GetObjectPlacement(entity);
     const QJsonObject luminaireBinding = mPreviewOrNull->Scene().LuminaireBinding;
     if (luminaireBinding.isEmpty() == false)
     {
@@ -388,6 +389,11 @@ void ViewportObjectInteraction::SetWorld(const WorldDocument& world, const QStri
     mCanEdit = canEdit == true && mPlacement.isEmpty() == false;
     const QString parentId = mPlacement.value(QStringLiteral("parent")).toString();
     bool hasParent = parentId.isEmpty();
+    if (hasParent == false && world.IsTransformHinge(world.Entity(parentId)) == true)
+    {
+        mParentToWorld = math::ToAffine3(world.GetHingeToWorld(parentId));
+        hasParent = true;
+    }
     for (const PreviewObject& object : mPreviewOrNull->Scene().Objects)
     {
         if (object.Id == parentId)

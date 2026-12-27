@@ -195,6 +195,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Platform detection](architecture/platform-detection.md)
 - [Primitive types and numeric boundaries](architecture/primitive-types.md)
 - [Procedural content generation architecture](architecture/procedural-content-generation.md)
+- [Production and research readiness review](architecture/production-research-readiness.md)
 - [Profiling Subsystem — Final Architecture (Reconciled)](architecture/profiling-final.md)
 - [Reflection and serialization](architecture/reflection-serialization.md)
 - [Render graph authoring, shader builds and pipeline management](architecture/render-graph-authoring.md)

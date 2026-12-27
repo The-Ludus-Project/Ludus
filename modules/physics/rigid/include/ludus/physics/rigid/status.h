@@ -32,7 +32,7 @@ enum class Status : uint8
     InvalidHandle,         ///< A body or shape handle is null, malformed, stale, or from another world or store.
     InvalidPhase,          ///< The world is uninitialized, already initialized, or protected by a live read view.
     Unsupported,           ///< The request combines features this gate does not implement yet.
-    CapacityExceeded,      ///< A body, collider, command or lease table admitted at initialization is full.
+    CapacityExceeded,      ///< A table is full or a requested capacity exceeds its limit.
     AllocationFailure,     ///< Storage for the world's tables could not be allocated.
     IdentityExhausted,     ///< The process ran out of lifetime tokens for new worlds.
     InvalidMassProperties, ///< Mass, center of mass or inertia is nonpositive, unrealizable or ill-conditioned.
@@ -42,6 +42,46 @@ enum class Status : uint8
     Faulted,               ///< The world entered the Faulted phase; only diagnostics, destruction and a checkpoint
                            ///< restore remain.
 };
+
+/// @brief Return the unqualified Status enumerator spelling for diagnostics.
+/// @return A string literal with static lifetime, or "Unknown" for an unrecognized value.
+[[nodiscard]] constexpr const char* GetStatusName(Status value) noexcept
+{
+    switch (value)
+    {
+        case Status::Success:
+            return "Success";
+        case Status::InvalidArgument:
+            return "InvalidArgument";
+        case Status::NonFiniteInput:
+            return "NonFiniteInput";
+        case Status::OutOfRange:
+            return "OutOfRange";
+        case Status::InvalidHandle:
+            return "InvalidHandle";
+        case Status::InvalidPhase:
+            return "InvalidPhase";
+        case Status::Unsupported:
+            return "Unsupported";
+        case Status::CapacityExceeded:
+            return "CapacityExceeded";
+        case Status::AllocationFailure:
+            return "AllocationFailure";
+        case Status::IdentityExhausted:
+            return "IdentityExhausted";
+        case Status::InvalidMassProperties:
+            return "InvalidMassProperties";
+        case Status::DegenerateShape:
+            return "DegenerateShape";
+        case Status::PastTick:
+            return "PastTick";
+        case Status::DuplicateCommand:
+            return "DuplicateCommand";
+        case Status::Faulted:
+            return "Faulted";
+    }
+    return "Unknown";
+}
 
 /// @brief Convert a PhysicsCollision status to the PhysicsRigid value of the same meaning.
 ///

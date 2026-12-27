@@ -1146,7 +1146,7 @@ def compile_program(program, schemas, closure, snapshot, work, helper, tools, ta
                     line_map=False):
     """Compile only captured sources; reject any untracked compiler dependency.
 
-    line_map also writes the WGSL or SPIR-V stage's source line information beside the artifact
+    line_map also writes checked source line information beside the artifact
     (compile_graph_stage.write_line_map) for the editor's Target Code view.
     """
     source = work / 'source'

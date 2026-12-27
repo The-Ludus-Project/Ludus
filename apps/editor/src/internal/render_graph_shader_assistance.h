@@ -104,7 +104,7 @@ public:
     }
 
     /// Compile the edited source's selected context from the current drafts to `target` (a
-    /// name from GetRenderGraphTargetName: Metal, WGSL or SPIR-V assembly) with its line map
+    /// name from GetRenderGraphTargetName) with its line map
     /// (code editor M7, CE14), through the real build stage compiler. Cancels a target compile
     /// still running, so a late result for an older draft, context or target is never shown.
     /// TargetCodeChanged reports the outcome; a failure keeps the last code and sets the

@@ -1,9 +1,8 @@
 name: Develop health re-evaluation
 
 # Thanks to GitHub, "Events that trigger workflows", workflow_run: it starts
-# after the batch run completes, so the gate reads that run's final result.
-# Like schedule, it runs the default branch's definition; manual dispatch on
-# develop re-evaluates before this file reaches main.
+# after the batch run completes. The trusted watcher also dispatches on
+# changes while the batch is running. The writer only runs on main.
 # https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run
 on:
   workflow_run:
@@ -14,6 +13,10 @@ on:
   workflow_dispatch:
     # Without a run, re-evaluate every open pull request now.
     inputs:
+      running:
+        description: Reconcile a running batch immediately without waiting for completion.
+        type: boolean
+        default: false
       run_id:
         description: Batch run to act on.
         required: false
@@ -33,6 +36,7 @@ concurrency:
 jobs:
   reevaluate:
     name: Re-run Develop health on open develop pull requests
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -46,7 +50,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Wait for the dispatching batch attempt to complete
-        if: inputs.run_id != ''
+        if: inputs.run_id != '' && !inputs.running
         env:
           GH_TOKEN: ${{ github.token }}
           BATCH_RUN_ID: ${{ inputs.run_id }}
@@ -55,5 +59,6 @@ jobs:
       - name: Re-run each gate when develop's health may have changed
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          TRIGGER_ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.run_attempt }}
           TRIGGER_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
-        run: python3 scripts/python/develop_health.py reevaluate
+        run: python3 scripts/python/develop_refresh.py reevaluate

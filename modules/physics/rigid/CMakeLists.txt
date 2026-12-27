@@ -33,6 +33,11 @@ target_link_libraries(ludus_physics_rigid PUBLIC Ludus::FoundationBase Ludus::Fo
 target_compile_options(ludus_physics_rigid PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
 ludus_apply_project_defaults(ludus_physics_rigid)
 install(TARGETS ludus_physics_rigid EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(FILES
+    "${PROJECT_SOURCE_DIR}/examples/falling-sphere/CMakeLists.txt"
+    "${PROJECT_SOURCE_DIR}/examples/falling-sphere/main.cpp"
+    "${PROJECT_SOURCE_DIR}/examples/falling-sphere/rigid_example_expected.h"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/examples/falling-sphere")
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_physics_rigid_tests tests/mass_properties_tests.cpp tests/rigid_world_tests.cpp

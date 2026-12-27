@@ -2,6 +2,7 @@
 #include "internal/hosted_producer.h"
 #include "internal/room_shot.h"
 #include <ludus/foundation/base/config.h>
+#include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
 #include <ludus/foundation/time/time.hpp>
@@ -211,7 +212,7 @@ void Application::requestFlow(FlowRequestKind kind) noexcept
     {
         return;
     }
-#if defined(LUDUS_WORLD_ROOM_CUES)
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
     if (kind == FlowRequestKind::Load && mRoomCuesOrNull != nullptr)
     {
         request.Level = { .Source = LevelSource::Provided };
@@ -238,7 +239,11 @@ void Application::processFlowBoundary() noexcept
         return;
     }
     const FlowChange& change = mSession.GetFlow().GetLastChange();
-#if defined(LUDUS_WORLD_ROOM_CUES)
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
+    if (mGameplayAudioOrNull != nullptr && change.Cause == FlowRequestKind::CandidateReady)
+    {
+        mGameplayAudioOrNull->Reset();
+    }
     if (mRoomCuesOrNull != nullptr &&
         (change.To == FlowState::Preparing || change.Cause == FlowRequestKind::CandidateReady))
     {
@@ -266,7 +271,11 @@ void Application::processFlowBoundary() noexcept
 void Application::Shutdown() noexcept
 {
     mSession.Shutdown();
-#if defined(LUDUS_WORLD_ROOM_CUES)
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
+    if (mGameplayAudioOrNull != nullptr)
+    {
+        mGameplayAudioOrNull->Reset();
+    }
     if (mRoomCuesOrNull != nullptr)
     {
         mRoomCuesOrNull->Reset();
@@ -442,6 +451,13 @@ AppState Application::Frame() noexcept
     mIsRecordingFrame = false;
     const uint64 presentedBefore = mPresentedFrames;
     AppState state = runFrame();
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
+    // Pending device, loading and skipped-render callbacks all pass here, even with zero ticks.
+    if (mGameplayAudioOrNull != nullptr)
+    {
+        mGameplayAudioOrNull->Service();
+    }
+#endif
     // Presentation can wait for a drawable. A separate scope keeps that wait out of WorldFrame's frame work.
     if (mIsPresentPending == true)
     {
@@ -646,6 +662,14 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
     }
     // Advance and drain event delivery even if image acquisition is skipped.
     mSpawnDust.Update(world);
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
+    if (mGameplayAudioOrNull != nullptr)
+    {
+        mGameplayAudioOrNull->Deliver(world,
+                                      MakeBorrowedView(world.GetOutbox()),
+                                      mSession.GetFlowState() != FlowState::Playing);
+    }
+#endif
     if (mSession.Driver.GetMode() != TickMode::Faulted)
     {
         const TickDriver& driver = mSession.Driver;
@@ -672,7 +696,7 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
             mOverlayDrawCount = mSpawnDust.WriteDraws(mOverlayDraws);
         }
     }
-#if defined(LUDUS_WORLD_ROOM_CUES)
+#if defined(LUDUS_WORLD_NATIVE_AUDIO)
     if (mRoomCuesOrNull != nullptr)
     {
         RoomCues& cues = *mRoomCuesOrNull;

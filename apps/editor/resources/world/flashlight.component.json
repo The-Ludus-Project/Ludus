@@ -1,0 +1,128 @@
+{
+  "id": "flashlight",
+  "label": "Flashlight",
+  "help": "Collect with E, then toggle the camera spotlight with a named action. One flashlight per World.",
+  "required": false,
+  "properties": [
+    {
+      "id": "player",
+      "label": "Player view",
+      "type": "entity",
+      "default": "",
+      "help": "Select the First Person Player whose camera carries the beam.",
+      "unit": ""
+    },
+    {
+      "id": "pickup",
+      "label": "Pickup",
+      "type": "entity",
+      "default": "",
+      "help": "Choose a visible prop without a Static Collider. Leave empty only for a carry-in World.",
+      "unit": ""
+    },
+    {
+      "id": "carryOnly",
+      "label": "Carry in only",
+      "type": "boolean",
+      "default": false,
+      "help": "Use ownership from another World. Clear Pickup in this World.",
+      "unit": ""
+    },
+    {
+      "id": "reach",
+      "label": "Reach",
+      "type": "number",
+      "default": 2,
+      "help": "Distance from the eye to the pickup Transform.",
+      "unit": "m",
+      "min": 0.1,
+      "max": 10
+    },
+    {
+      "id": "light",
+      "label": "Spotlight",
+      "type": "entity",
+      "default": "",
+      "help": "Choose an enabled Spot Light. Set candela, range and both half angles on that Light.",
+      "unit": ""
+    },
+    {
+      "id": "attachment",
+      "label": "Attachment",
+      "type": "enum",
+      "default": "Camera",
+      "help": "Right shoulder moves the mount 20 cm right and 20 cm below the eye.",
+      "unit": "",
+      "choices": [
+        "Camera",
+        "Right shoulder"
+      ]
+    },
+    {
+      "id": "offsetX",
+      "label": "Local X",
+      "type": "number",
+      "default": 0,
+      "help": "Positive values move the beam right from the mount.",
+      "unit": "m",
+      "min": -10,
+      "max": 10
+    },
+    {
+      "id": "offsetY",
+      "label": "Local Y",
+      "type": "number",
+      "default": 0,
+      "help": "Positive values move the beam up from the mount.",
+      "unit": "m",
+      "min": -10,
+      "max": 10
+    },
+    {
+      "id": "offsetZ",
+      "label": "Local Z",
+      "type": "number",
+      "default": 0,
+      "help": "Positive values move the beam backward from the mount.",
+      "unit": "m",
+      "min": -10,
+      "max": 10
+    },
+    {
+      "id": "action",
+      "label": "Toggle action",
+      "type": "enum",
+      "default": "Flashlight (F)",
+      "help": "A fresh press runs the script only while carrying the item.",
+      "unit": "",
+      "choices": [
+        "Flashlight (F)",
+        "Lantern (L)"
+      ]
+    },
+    {
+      "id": "startsOn",
+      "label": "On when collected",
+      "type": "boolean",
+      "default": false,
+      "help": "The item starts available. Collection turns the beam on if checked.",
+      "unit": ""
+    },
+    {
+      "id": "asset",
+      "label": "Script asset ID",
+      "type": "string",
+      "default": "0000000000000001",
+      "help": "Enter the hexadecimal World Interact entrypoint ID.",
+      "unit": ""
+    },
+    {
+      "id": "revision",
+      "label": "Script revision",
+      "type": "string",
+      "default": "1",
+      "help": "Enter the revision from the script package.",
+      "unit": ""
+    }
+  ]
+}

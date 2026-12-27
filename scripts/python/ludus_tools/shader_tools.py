@@ -16,15 +16,16 @@ REPAIR_MESSAGE = ("Rendering tools need preparation. Choose Project > Repair Pro
                   "to prepare them automatically.")
 
 
-def required_shader_tools(manifest: dict) -> set[str]:
-    """Dependencies of a validated graph build manifest, including native Metal ray queries."""
-    profiles = manifest["profiles"]
+def required_shader_tools(manifest: dict, *, target: str | None = None) -> set[str]:
+    """Tools for a validated package build, or one non-ray Target Code profile."""
+    profiles = manifest["profiles"] if target is None else (target,)
     required = {"compiler"}
     if "dxil" in profiles:
         required.add("dxc")
     if any(profile in profiles for profile in ("spirv", "glsl")):
         required.add("validator")
-    has_native_rays = any(technique.get("id") == RAY_TECHNIQUE for technique in manifest["techniques"])
+    has_native_rays = target is None and any(technique.get("id") == RAY_TECHNIQUE
+                                             for technique in manifest["techniques"])
     if "glsl" in profiles or ("metal" in profiles and has_native_rays):
         required.add("spirv_cross")
     return required

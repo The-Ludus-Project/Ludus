@@ -1,19 +1,26 @@
 """Setup regressions use real CMake preset discovery, fake build execution."""
+import argparse
+import contextlib
 import hashlib
+import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
+from ludus_tools import cli
 from ludus_tools.create import create_project
 from ludus_tools.errors import BOOTSTRAP_STALE, MISSING_TOOLS, ToolingError
 from ludus_tools import project_setup as setup
+from ludus_tools.lockfile import parse_local_settings_file
+from ludus_tools.sdkstore import ORIGIN_TOOLING, SdkStore
 from ludus_tools.toolchain import PINNED_LLVM_MAJOR, pinned_llvm_tool
-from test_ludus_tools import _manifest_json, _write_sdk_prefix
+from test_ludus_tools import _isolate_sdk_store, _make_sdk_tar, _manifest_json, _write_sdk_prefix
 
 
 def write_translator(root: Path, sdk: Path, *, binary: Path | None = None) -> Path:
@@ -85,7 +92,7 @@ class ProjectSetupTests(unittest.TestCase):
              patch("ludus_tools.creation_engine.select_creation_sdk", return_value=self.sdk) as select:
             callback = lambda p: p
             self.assertEqual(setup.select_repair_sdk(self.project, tooling_root=self.tools, prepare=callback), self.sdk)
-            select.assert_called_once_with(self.tools, profile=self.profile, prepare=callback)
+            select.assert_called_once_with(self.tools, profile=self.profile, prepare=callback, store=ANY)
         for code in ("SdkNotFound", "SdkCorrupt", "SdkIncompatible", "LockMismatch"):
             with patch.object(setup, "resolve_project", side_effect=ToolingError(code, "selected engine failed")), \
                  patch("ludus_tools.creation_engine.select_creation_sdk") as select:
@@ -325,6 +332,238 @@ class StaleRevisionWarningTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         text = setup.stale_revision_warning(root, "0000000", Path("/sdk"))
         self.assertIn("built from 0000000", text)
+
+
+class SdkStoreSelectionTests(unittest.TestCase):
+    """One SDK store per project operation (#4253), driven through the ``ludus`` CLI.
+
+    ``LUDUS_SDK_STORE`` names store A and commands pass ``--store B``. A step that
+    falls back to the default store leaves files in A or no project record in B,
+    and prune then offers a selected engine for removal.
+    """
+
+    # Reuse the tooling checkout and command fixtures, not the test cases.
+    manifest = ProjectSetupTests.manifest
+    runner = ProjectSetupTests.runner
+    profile = ProjectSetupTests.profile
+
+    def setUp(self):
+        self.default = _isolate_sdk_store(self)
+        ProjectSetupTests.setUp(self)
+        self.store = SdkStore(self.root / "B")
+        self.engine = self.publish("engine")
+        self.other = self.publish("other")
+
+    def publish(self, name: str) -> Path:
+        install = _write_sdk_prefix(self.root / name, self.manifest())
+        (install / "lib/name.a").write_text(name)
+        return self.store.publish_prefix(install, origin={"kind": ORIGIN_TOOLING}).prefix
+
+    def run_cli(self, *argv, store="B"):
+        options = ["--store", str(self.root / store)] if store else []
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors), \
+                patch("ludus_tools.project_setup.run_command", self.runner), \
+                patch.object(setup.repair_project, "__kwdefaults__",
+                             dict(setup.repair_project.__kwdefaults__, runner=self.runner)), \
+                patch.object(setup.check_project, "__kwdefaults__",
+                             dict(setup.check_project.__kwdefaults__, runner=self.runner)):
+            code = cli.main(["--json", *options, *map(str, argv)])
+        lines = [line for line in output.getvalue().splitlines() if line.startswith("{")]
+        return code, json.loads(lines[-1]) if lines else {}, errors.getvalue()
+
+    def create(self, name: str, *options, sdk: Path | None = None, store="B"):
+        project = self.root / name
+        code, result, errors = self.run_cli("project", "create", project, "--name", name, "--sdk", sdk or self.engine,
+                                            "--profile", self.profile, *options, store=store)
+        self.assertEqual(0, code, result)
+        return project, result, errors
+
+    def records(self, store: SdkStore | None = None) -> list[str]:
+        folder = (store or self.store).root / "references"
+        return sorted(json.loads(p.read_text())["project"] for p in folder.rglob("*.json"))
+
+    def selected(self, project: Path) -> str:
+        return parse_local_settings_file(project / ".ludus/local.json").overrides[0].prefix
+
+    def removable(self, *options) -> set[str]:
+        code, result, _ = self.run_cli("sdk", "prune", *options)
+        self.assertEqual(0, code)
+        return {item["prefix"] for item in result["prune"]["removed"]}
+
+    def assert_default_store_untouched(self):
+        self.assertFalse(self.default.exists(), "an operation with --store B wrote to the default store")
+
+    def test_creation_records_the_published_project_in_the_explicit_store(self):
+        for name, options in (("Plain", ()), ("Verified", ("--tools", self.tools))):
+            with self.subTest(name=name):
+                project, result, _ = self.create(name, *options)
+                self.assertNotIn("warning", result)
+                self.assertEqual(str(self.engine), self.selected(project))
+                self.assertIn(str(project), self.records())
+        # No staging path is left behind, in either store.
+        self.assertEqual([str(self.root / "Plain"), str(self.root / "Verified")], self.records())
+        self.assertEqual({str(self.other)}, self.removable())
+        self.assert_default_store_untouched()
+
+    def test_the_engine_is_protected_while_a_staged_project_is_verified(self):
+        seen = []
+        original = self.runner
+
+        def runner(argv, *, cwd, env):
+            if "--build" in argv:
+                seen.append(self.store.prune().removed)
+            return original(argv, cwd=cwd, env=env)
+
+        self.runner = runner
+        self.create("Game2", "--tools", self.tools)
+        self.assertEqual([[str(self.other)]], [[str(entry.sdk.prefix) for entry in removed] for removed in seen])
+
+    def test_failed_verification_leaves_no_project_and_no_record(self):
+        original = self.runner
+
+        def runner(argv, *, cwd, env):
+            if "--build" in argv:
+                raise setup.ToolingError("BuildFailed", "build failed")
+            return original(argv, cwd=cwd, env=env)
+
+        self.runner = runner
+        project = self.root / "Broken"
+        code, _, _ = self.run_cli("project", "create", project, "--name", "Broken", "--sdk", self.engine,
+                                  "--profile", self.profile, "--tools", self.tools)
+        self.assertNotEqual(0, code)
+        self.assertFalse(project.exists())
+        self.assertEqual([], self.records())
+        self.assert_default_store_untouched()
+
+    def test_two_projects_keep_the_engine_until_both_switch(self):
+        first, _, _ = self.create("First", "--tools", self.tools)
+        second, _, _ = self.create("Second")
+        for command in ("check", "repair", "update"):
+            code, result, _ = self.run_cli("project", command, first, "--tools", self.tools)
+            self.assertEqual(0, code, result)
+            self.assertNotIn("Warning: the SDK store", result["setup"])
+        digest = next(sdk.digest for sdk in self.store.list_installed() if sdk.prefix == self.engine)
+        code, result, _ = self.run_cli("sdk", "remove", "--digest", digest)
+        self.assertEqual("SdkInUse", result["error"]["code"])
+        self.assertNotIn(str(self.engine), self.removable())
+        # One project moves with repair, the other with the engine command.
+        code, result, _ = self.run_cli("project", "repair", first, "--tools", self.tools, "--sdk", self.other)
+        self.assertEqual(0, code, result)
+        self.assertEqual(set(), self.removable("--apply"))
+        self.assertTrue(self.engine.is_dir())
+        code, _, _ = self.run_cli("project", "engine", second, "--sdk", self.other)
+        self.assertEqual(0, code)
+        self.assertEqual({str(self.engine)}, self.removable("--apply"))
+        self.assertFalse(self.engine.exists())
+        self.assertTrue(self.other.is_dir())
+        code, result, _ = self.run_cli("project", "check", first, "--tools", self.tools)
+        self.assertEqual(0, code, result)
+        self.assert_default_store_untouched()
+
+    def test_an_unrecorded_engine_is_reported_and_repair_records_it(self):
+        # Projects that earlier versions created with --store have no record in that store.
+        project, _, _ = self.create("Game2", "--tools", self.tools)
+        for record in (self.store.root / "references").rglob("*.json"):
+            record.unlink()
+        code, result, _ = self.run_cli("project", "check", project, "--tools", self.tools)
+        self.assertEqual(0, code, result)
+        self.assertIn(f'ludus --store "{self.store.root}" project engine "{project}" --sdk "{self.engine}" '
+                      f"--profile {self.profile}", result["setup"])
+        self.assertEqual([], self.records())  # Check is read-only.
+        code, result, _ = self.run_cli("project", "repair", project, "--tools", self.tools)
+        self.assertEqual(0, code, result)
+        self.assertNotIn("Warning: the SDK store", result["setup"])
+        self.assertEqual([str(project)], self.records())
+
+    def test_a_store_that_cannot_record_the_project_is_reported_with_the_recovery(self):
+        references = self.store.root / "references"
+        references.write_text("not a folder")  # Fails for every user, including root.
+        project, result, errors = self.create("Game2")
+        self.assertIn("has no record", result["warning"])
+        self.assertIn(result["warning"], errors)
+        self.assertEqual(str(self.engine), self.selected(project))
+        code, result, _ = self.run_cli("project", "engine", project, "--sdk", self.engine)
+        self.assertEqual(0, code)
+        self.assertIn("has no record", result["warning"])
+        # The command the warning names records the project once the store is writable.
+        references.unlink()
+        command = shlex.split(result["warning"].partition("record it: ")[2])
+        self.assertEqual("ludus", command[0])
+        code, result, errors = self.run_cli(*command[1:], store=None)
+        self.assertEqual((0, ""), (code, errors))
+        self.assertNotIn("warning", result)
+        self.assertEqual({str(self.other)}, self.removable())
+
+    def test_an_unwritable_lock_folder_does_not_fail_the_selection_or_prune(self):
+        shutil.rmtree(self.store.lock_root)
+        self.store.lock_root.write_text("not a folder")
+        project, result, _ = self.create("Game2")
+        self.assertEqual(str(self.engine), self.selected(project))
+        self.assertEqual(set(), self.removable("--apply"))
+        self.assertTrue(self.engine.is_dir())
+
+    def test_creation_fails_cleanly_when_the_engine_was_removed_meanwhile(self):
+        from ludus_tools import create
+        original = create.stage_project
+
+        def stage(*args, **kwargs):
+            staged = original(*args, **kwargs)
+            self.store.prune(apply=True)
+            return staged
+
+        with patch.object(create, "stage_project", stage):
+            code, result, _ = self.run_cli("project", "create", self.root / "Late", "--name", "Late",
+                                           "--sdk", self.engine, "--profile", self.profile)
+        self.assertNotEqual(0, code)
+        self.assertEqual("SdkNotFound", result["error"]["code"])
+        self.assertFalse((self.root / "Late").exists())
+        self.assertEqual([], [p.name for p in self.root.iterdir() if "Late" in p.name])
+
+    def test_engine_status_uses_the_explicit_store_for_ownership(self):
+        project, _, _ = self.create("Game2")
+        status = ("project", "engine", project, "--status", "--tools", self.tools)
+        with patch("ludus_tools.engine_pin.checkout_revision", return_value="f" * 40):
+            self.assertTrue(self.run_cli(*status)[1]["engine_pin"]["editor_owned"])
+            self.assertFalse(self.run_cli(*status, store=None)[1]["engine_pin"]["editor_owned"])
+
+    def test_environment_and_default_stores_still_record_projects(self):
+        with patch.dict(os.environ, {"LUDUS_SDK_STORE": str(self.store.root)}):
+            project, _, _ = self.create("FromEnvironment", "--tools", self.tools, store=None)
+        self.assertEqual([str(project)], self.records())
+        user = SdkStore(self.root / "data/ludus")
+        engine = user.publish_prefix(self.engine, origin={"kind": ORIGIN_TOOLING}).prefix
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "data")}), \
+                patch("platform.system", return_value="Linux"):
+            del os.environ["LUDUS_SDK_STORE"]
+            project, _, _ = self.create("FromUserData", sdk=engine, store=None)
+        self.assertEqual([str(project)], self.records(user))
+
+    def test_release_entries_stay_protected(self):
+        archive = self.root / "release.tar.gz"
+        _make_sdk_tar(archive, self.manifest())
+        release = self.store.install_archive(archive)
+        self.assertNotIn(str(release.prefix), self.removable("--apply"))
+        self.assertTrue(release.prefix.is_dir())
+
+    def test_every_command_keeps_the_global_store_option(self):
+        def subcommands(parser):
+            for action in parser._actions:
+                if isinstance(action, argparse._SubParsersAction):
+                    for child in action.choices.values():
+                        yield child
+                        yield from subcommands(child)
+
+        # argparse copies a subcommand's defaults over the values the global options already set.
+        own = [action for parser in subcommands(cli.build_parser()) for action in parser._actions
+               if "--store" in action.option_strings]
+        self.assertTrue(own)
+        self.assertEqual({argparse.SUPPRESS}, {action.default for action in own})
+        parse = cli.build_parser().parse_args
+        command = ["render-graph", "build", "graph.json", "out"]
+        self.assertEqual("/B", cli._store(parse(["--store", "/B", *command])).root.as_posix())
+        self.assertEqual("/C", cli._store(parse(["--store", "/B", *command, "--store", "/C"])).root.as_posix())
+        self.assertEqual(self.default, cli._store(parse(command)).root)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@
 #include <ludus/physics/collision/convex_shape.h>
 #include <ludus/physics/collision/geometry_store.h>
 #include <ludus/physics/rigid/body.h>
+#include <ludus/physics/rigid/checkpoint.h>
 #include <ludus/physics/rigid/commands.h>
 #include <ludus/physics/rigid/contacts.h>
 #include <ludus/physics/rigid/rigid_world.h>
@@ -65,6 +66,8 @@ constexpr float64 INCLINE_FRICTION = 0.5;
 struct SolverOptions final
 {
     uint32 SubstepCount = DEFAULT_SUBSTEP_COUNT;
+    uint32 MaxContactPairs = PAIR_CAPACITY;
+    uint32 MaxContactPoints = POINT_CAPACITY;
     uint32 MaxSolverRows = POINT_CAPACITY * CONTACT_POINT_ROW_COUNT;
     uint32 MaxIslands = BODY_CAPACITY;
     ContactSolverSettings Solver{};
@@ -99,8 +102,8 @@ struct SolverFixture final
                                         .MaxColliders = BODY_CAPACITY,
                                         .MaxPendingCommands = TEST_COMMAND_CAPACITY,
                                         .SubstepCount = options.SubstepCount,
-                                        .MaxContactPairs = PAIR_CAPACITY,
-                                        .MaxContactPoints = POINT_CAPACITY,
+                                        .MaxContactPairs = options.MaxContactPairs,
+                                        .MaxContactPoints = options.MaxContactPoints,
                                         .MaxSolverRows = options.MaxSolverRows,
                                         .MaxIslands = options.MaxIslands,
                                         .MaxSurfaceMaterials = MATERIAL_CAPACITY,
@@ -924,6 +927,77 @@ TEST_CASE("Row and island exhaustion is reported before anything changes", "[rig
     CHECK(speed < PUSH / CUBE_MASS_KILOGRAMS * DEFAULT_TICK_SECONDS);
 }
 
+TEST_CASE("Grow all contact tables once and retry with the same handles and warm cache", "[rigid][solver][capacity]")
+{
+    constexpr uint32 POINTS = collision::MAX_CONTACT_PATCH_POINTS;
+    SolverFixture fixture(
+    {
+        .MaxContactPairs = 1,
+        .MaxContactPoints = POINTS,
+        .MaxSolverRows = POINTS * CONTACT_POINT_ROW_COUNT,
+        .MaxIslands = 1,
+    });
+    RigidWorld& world = fixture.World;
+    fixture.CreateFloor();
+    const BodyHandle first = fixture.Create(MotionType::Dynamic, fixture.Cube, {-2.0, CUBE_HALF, 0.0});
+    fixture.StepTicks(2);
+    const BodyHandle second = fixture.Create(MotionType::Dynamic, fixture.Cube, {2.0, CUBE_HALF, 0.0});
+    const uint64 tick = world.GetNextTick();
+    REQUIRE(world.TryEnqueueImpulse(
+                { .Key = { .TargetTick = tick }, .Body = second, .LinearImpulseInFrame = {0.0, 1.0, 0.0} }) ==
+            Status::Success);
+    RigidWorldCheckpoint checkpoint;
+    REQUIRE(checkpoint.TryReserve(world) == Status::Success);
+    REQUIRE(checkpoint.TryCapture(world) == Status::Success);
+    const StepResult failed = world.Step();
+    REQUIRE(failed.Result == Status::CapacityExceeded);
+    REQUIRE(failed.ExhaustedTable == ContactTable::Pairs);
+    const ContactDiagnostics& contacts = world.GetContactDiagnostics();
+    REQUIRE(contacts.PairCount == 2);
+    REQUIRE(contacts.PointCount == 2 * static_cast<usize>(POINTS));
+    const ContactCapacity needed
+    {
+        .Pairs = contacts.PairCount,
+        .Points = contacts.PointCount,
+        .Rows = contacts.PointCount * CONTACT_POINT_ROW_COUNT,
+        .Islands = 2,
+    };
+    {
+        collision::CollisionReadView view;
+        REQUIRE(world.TryAcquireCollisionReadView(view) == Status::Success);
+        REQUIRE(world.TryGrowContactCapacity(needed) == Status::InvalidPhase);
+    }
+    REQUIRE(world.TryGrowContactCapacity({ .Pairs = 2, .Points = MAX_RIGID_WORLD_CONTACT_POINTS + 1 }) ==
+            Status::CapacityExceeded);
+    REQUIRE(world.GetSettings().MaxContactPairs == 1);
+    REQUIRE(world.TryGrowContactCapacity(needed) == Status::Success);
+    REQUIRE(world.ComputeStateHash() == checkpoint.GetStateHash());
+    REQUIRE(world.GetNextTick() == tick);
+    REQUIRE(world.GetDiagnostics().PendingCommandCount == 1);
+    const StepResult retry = world.Step();
+    REQUIRE(retry.Result == Status::Success);
+    CHECK(retry.Tick == tick);
+    CHECK(retry.AppliedCommandCount == 1);
+    CHECK(contacts.PersistedPointCount == POINTS);
+    CHECK(contacts.NewPointCount == POINTS);
+    CHECK(fixture.GetState(first).Pose.PositionWorld.X < 0.0);
+    CHECK(fixture.GetState(second).Pose.PositionWorld.X > 0.0);
+    const uint64 after = world.ComputeStateHash();
+
+    // An older reservation must not overwrite even its collision capture on overflow.
+    REQUIRE(checkpoint.TryCapture(world) == Status::CapacityExceeded);
+    REQUIRE(checkpoint.TryRestore(world) == Status::Success);
+    REQUIRE(world.GetNextTick() == tick);
+    REQUIRE(world.Step().Result == Status::Success);
+    CHECK(world.ComputeStateHash() == after);
+    RigidWorldCheckpoint larger;
+    REQUIRE(larger.TryReserve(world) == Status::Success);
+    REQUIRE(larger.TryCapture(world) == Status::Success);
+    REQUIRE(world.Step().AppliedCommandCount == 0);
+    REQUIRE(larger.TryRestore(world) == Status::Success);
+    CHECK(world.ComputeStateHash() == after);
+}
+
 TEST_CASE("A nonfinite solver result faults the world", "[rigid][solver][fault]")
 {
     SolverFixture fixture;
@@ -938,6 +1012,7 @@ TEST_CASE("A nonfinite solver result faults the world", "[rigid][solver][fault]"
     CHECK(step.Fault == FaultReason::NonFiniteState);
     CHECK(step.FaultBody == cube);
     CHECK(fixture.World.Step().Result == Status::Faulted);
+    CHECK(fixture.World.TryGrowContactCapacity({}) == Status::Faulted);
     CHECK(fixture.World.TrySetSurfaceMaterial(1, {}) == Status::Faulted);
 }
 

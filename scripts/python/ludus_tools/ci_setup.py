@@ -101,7 +101,7 @@ SOURCE_STEP_TOKEN      - name: Restore the pinned LLVM archive
         with:
           path: TOOLCHAIN_CACHE_TOKEN
           key: ludus-llvm-${{ steps.sdk-source.outputs.toolchain_sha256 }}
-TOOLCHAIN_STEP_TOKEN      - name: Prepare pinned Ludus tooling
+PACKAGES_STEP_TOKENTOOLCHAIN_STEP_TOKEN      - name: Prepare pinned Ludus tooling
         working-directory: ENGINE_PATH_TOKEN
         env:
           LUDUS_INIT_OPTIONS: ${{ steps.sdk-source.outputs.init_options }}
@@ -193,6 +193,17 @@ _SOURCE_STEP = r'''      - name: Choose the Ludus SDK source
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.writelines(f'{key}={value}\n' for key, value in outputs.items())
           PYTHON
+'''
+
+# The system packages that an installed Linux SDK's LudusConfig.cmake looks up. The
+# published SDK is built with Wayland. init.sh installs Wayland only along with a missing
+# compiler, which the pinned LLVM supplies on this path.
+_LINUX_SDK_PACKAGES = "libwayland-dev pkg-config"
+_LINUX_PACKAGES_STEP = f'''      - name: Install the published SDK's system packages
+        if: steps.sdk-source.outputs.source == 'published'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq {_LINUX_SDK_PACKAGES}
 '''
 
 # Installs the exact official LLVM archive that built the published SDK, checked against
@@ -323,6 +334,7 @@ def _build_job(platform: str, platforms: Sequence[str], flavor: str) -> str:
             .replace("CHECKOUT_TOKEN", workflow_steps.CHECKOUT_STEP)
             .replace("CHECKOUT_ACTION_TOKEN", workflow_steps.CHECKOUT_ACTION)
             .replace("SOURCE_STEP_TOKEN", _source_step(platform, flavor, url, sha))
+            .replace("PACKAGES_STEP_TOKEN", _LINUX_PACKAGES_STEP if family == "linux" else "")
             .replace("TOOLCHAIN_STEP_TOKEN", _TOOLCHAIN_STEP)
             .replace("CACHE_ACTION_TOKEN", CACHE_ACTION)
             .replace("TOOLCHAIN_CACHE_TOKEN", _TOOLCHAIN_CACHE)

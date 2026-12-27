@@ -70,6 +70,10 @@ struct PlayerBehavior::State final
         outDistanceSquared = UNREACHABLE_DISTANCE_SQUARED;
         for (Binding& binding : Bindings)
         {
+            if (binding.Source->Player.empty() == false)
+            {
+                continue;
+            }
             const math::Vector3 origin = binding.Source->PositionWorld;
             const math::Vector3d offset = eyeWorld - math::Vector3d{static_cast<float64>(origin.X),
                                                                     static_cast<float64>(origin.Y),
@@ -231,7 +235,8 @@ float64 PlayerBehavior::GetReachableDistanceSquared([[maybe_unused]] math::Vecto
 
 BehaviorStage PlayerBehavior::Interact([[maybe_unused]] math::Vector3d eyeWorld,
                                        [[maybe_unused]] uint64 tick,
-                                       [[maybe_unused]] PlayerScene& inoutScene) noexcept
+                                       [[maybe_unused]] PlayerScene& inoutScene,
+                                       [[maybe_unused]] const PlayerBehaviorBinding* carriedOrNull) noexcept
 {
 #if defined(LUDUS_FIRST_PERSON_BEHAVIOR)
     if (mState.Get() == nullptr || mState->PendingOrNull != nullptr)
@@ -239,7 +244,22 @@ BehaviorStage PlayerBehavior::Interact([[maybe_unused]] math::Vector3d eyeWorld,
         return {};
     }
     float64 distanceSquared = 0;
-    State::Binding* nearestOrNull = mState->FindNearest(eyeWorld, distanceSquared);
+    State::Binding* nearestOrNull = nullptr;
+    if (carriedOrNull == nullptr)
+    {
+        nearestOrNull = mState->FindNearest(eyeWorld, distanceSquared);
+    }
+    else
+    {
+        for (State::Binding& binding : mState->Bindings)
+        {
+            if (binding.Source == carriedOrNull)
+            {
+                nearestOrNull = &binding;
+                break;
+            }
+        }
+    }
     if (nearestOrNull == nullptr)
     {
         return {};

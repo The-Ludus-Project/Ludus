@@ -37,6 +37,26 @@ enum class ContactTable : uint8
     Islands, ///< Islands of dynamic bodies connected through contacts; reserved by MaxIslands.
 };
 
+/// @brief Return the unqualified ContactTable enumerator spelling for diagnostics.
+/// @return A string literal with static lifetime, or "Unknown" for an unrecognized value.
+[[nodiscard]] constexpr const char* GetContactTableName(ContactTable value) noexcept
+{
+    switch (value)
+    {
+        case ContactTable::None:
+            return "None";
+        case ContactTable::Pairs:
+            return "Pairs";
+        case ContactTable::Points:
+            return "Points";
+        case ContactTable::Rows:
+            return "Rows";
+        case ContactTable::Islands:
+            return "Islands";
+    }
+    return "Unknown";
+}
+
 /// @brief Why a cached contact point of the previous tick was not carried into the current one.
 ///
 /// A cached point is carried over only while the pair, its geometry, its materials, the world's contact settings,

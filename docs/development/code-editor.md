@@ -528,7 +528,7 @@ names the source, the draft revision the code was compiled from (for example
 `draft r10`, the revision the shader tab's header shows), the shader context,
 the stage and entry function, and the target.
 
-Choose the target in the window's **Target** list:
+Choose the target in the window’s **Target** list.
 
 - **Metal** shows the normal build’s Metal with shader debug off. For LUSL, the
   summary explains that optimization can combine or omit statements and their
@@ -539,7 +539,20 @@ Choose the target in the window's **Target** list:
   before the instructions of each source line. It is compiled with line
   information, and the window refuses it unless it has the same instructions
   as the build's SPIR-V. SPIR-V needs the project's pinned SPIR-V validator, as
-  SPIR-V builds do; the SDK provides it on Linux.
+  SPIR-V builds do. The SDK provides it on Linux.
+- **GLSL ES** shows the GLSL ES 3.00 text the build ships for WebGL.
+  It requires the pinned SPIR-V validator and SPIRV-Cross. Only lines that
+  SPIRV-Cross explicitly associates with a source location are linked.
+- **DXIL assembly** shows the Direct3D 12 build’s disassembly. It requires
+  a Windows host with the pinned DXC libraries. Choose **Project > Repair
+  Project Setup** if the selected project is missing them. The editor checks
+  the shader hash and compares instructions before linking source lines.
+
+The CLI accepts `--target glsl` and `--target dxil` on
+`ludus render-graph shader-target`. With `--project`, it resolves tools for
+the selected target. With explicit tools, supply `--validator` and
+`--spirv-cross` for GLSL ES or `--dxc-path` for DXIL alongside `--helper`
+and `--compiler`.
 
 The package must build the chosen target. Otherwise the window names the
 targets it builds and says which profile to add to the build manifest.
@@ -578,9 +591,11 @@ several programs share a header, **Target Code** uses the same
 [shader context](#shader-context) as Go to Definition. After choosing
 another program, select **Refresh** to compile it.
 
-Ray programs, SPIR-V with shader debug information, and the DXIL and GLSL
-targets have no line map yet and are refused with that reason. The browser editor does not compile
-shaders; there the window says Target Code needs the native editor.
+Optimization can combine statements or attribute them to the generated
+wrapper. A line without an authored source cannot open a shader. If adding
+line information changes the code, choose another target. Ray programs and
+separate line maps for shader-debug builds remain unsupported. Target Code
+requires the native editor.
 
 ### Color swatches and scrubbing
 
@@ -1069,9 +1084,7 @@ drafts, Target Code, color swatches and scrubbing, the preview's Shader sources,
 [references in Luau scripts](#references-in-luau-scripts),
 [Used By for content assets and scripts](#worlds-that-use-an-asset), debugging (M8),
 [change markers](#change-markers) and the [overview ruler](#overview-ruler) are
-available. These are not available yet:
-
-- Target Code for the DXIL and GLSL targets.
+available.
 
 The [architecture](../architecture/code-editor.md) and the
 [task ledger](../../.kiro/specs/code-editor/tasks.md) track the full plan.

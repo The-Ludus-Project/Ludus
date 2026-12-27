@@ -693,7 +693,7 @@ void WorldEntitySearch::Rebuild(const WorldDocument& document,
         const QJsonObject entity = value.toObject();
         const QString key = document.GetEntityKey(entity);
         QTreeWidgetItem* item = rows.value(key);
-        const QString parentKey = ReadWorldSceneSlot(entity).value(QStringLiteral("parent")).toString();
+        const QString parentKey = document.GetHierarchyParent(entity);
         QTreeWidgetItem* parentOrNull = rows.value(parentKey);
         if (parentOrNull != nullptr)
         {

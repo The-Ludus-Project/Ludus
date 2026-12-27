@@ -202,6 +202,13 @@ from any folder. The app starts in the saved World without an Editor, SDK or
 project source tree. `build-info.json` records the SDK and target identities,
 World and start digests, and the exact runtime snapshot digest.
 
+**Review gap for bound graphs.** The player can come from an explicit
+Release SDK while graph helpers are resolved again from the project default.
+For [#4257](https://github.com/The-Ludus-Project/Ludus/issues/4257), verify the [SDK inputs used during the cook](project-sdk-workflow.md#match-configured-built-and-packaged-sdk-inputs)
+with different Development and Release revisions, then repeat with only
+the selected Release installation available. The final package digest
+alone cannot identify which helper generated a shader.
+
 For a repeatable local check, build the Behavior-enabled Release SDK with
 `-DLUDUS_COMPILED_LOG_LEVEL=2` so the fixture can confirm the player's rendered
 samples and script results. The fixture packages two saved bindings through
@@ -611,14 +618,26 @@ held keys. Relative capture is currently available on macOS.
    the recording. Use the music, master or sfx bus.
 2. In the built-in World's **Environment** tab, choose **World Ambience…**. Enter the music ID,
    set the gain multiplier from 0 to 1 and choose a fade-in from 0 to 60,000 milliseconds.
-   Clear the ID to return to silence. Confirm the edit and save the World. Undo restores the previous binding.
+   Under **Playback scope**, leave **This World** selected to stop the cue when you leave,
+   or choose **Play session** to keep it playing through [doorways](#connect-prepared-worlds-through-a-doorway).
+   Clear the ID to remove the binding. Confirm the edit and save the World. Undo restores the previous binding.
 3. Start **Play**. The macOS Raster player starts one stream after the first presented frame.
    In the viewport it also waits for the Editor to show that frame. The audio device clock drives
    the fade and loop independently of the sky clock. Stop closes the session, including a pending
    load. Restart opens a new stream from the beginning. A silent World opens no audio device.
 
+![World Ambience with music/room at half gain, a 120 ms fade and Play session selected](../assets/editor/session-ambience.png)
+
+A session loop keeps its playback position and gain through a round trip. The first session
+loop takes precedence over later Worlds’ loop settings, including silence. Its fade runs once,
+even when a destination opens during loading. Spatial zones still change with the World.
+A destination zone using the session cue stays silent to avoid doubling the sound.
+A refused doorway leaves the current World and its audio playing. Stop retires the loop.
+To hear the destination’s own loop on arrival, choose **This World** for the outgoing loop.
+
 The World stores one optional top-level member, for example
-`"ambience": {"cue":"music/room","gain":0.5,"fadeMilliseconds":250}`.
+`"ambience": {"cue":"music/room","gain":0.5,"fadeMilliseconds":250,"scope":"session"}`.
+Omitting `scope` keeps the original per-World behavior.
 The music definition owns the source, loop region and base gain. Preparation reports missing
 or incompatible content before replacing the snapshot. Restore the named source or change the
 music ID and retry. If the device fails, the World remains playable. Check **Output**, select
@@ -631,6 +650,8 @@ World Release includes it under app resources. The player streams from that copy
 run without the original project. Older snapshots and Worlds without a binding stay silent.
 Version 14 snapshots add [ambience zones](world-building.md#spatial-ambience-zones-wb10-implemented),
 which play different cues in different places beside this loop.
+Version 15 records session scope and allows `ambienceZones` to be null. Use a matching
+player for these snapshots. Existing World loops retain their earlier snapshot versions.
 
 To check playback on a Mac, use a disposable project with an empty content directory.
 Generate the original two-second stereo tone with
@@ -642,6 +663,13 @@ to `music/theme`, gain 0.25 and fade 200 ms, save and reopen it. Run the
 one start after readiness in each Play and the standalone player. Listen for the tone to
 continue past two seconds and stop between runs. The player test executable
 `ludus_player_ambience_tests '[.device]'` checks both output meters on a real device.
+
+For the two-World case, run `ludus_editor_tests '[.session-ambience-route]'` on a Mac
+with a Metal desktop and stereo output. It saves and reopens the dialog selection, prepares
+both rooms and runs the same route in the Editor Play viewport and standalone. It checks
+the device cursor, one start and fade, both channels and a missing destination.
+`ludus_player_ambience_tests '[ambience]'` also compares offline samples against an
+uninterrupted loop through both handoffs and a new session.
 
 ## Prepare a first-person World snapshot
 
@@ -1310,6 +1338,96 @@ the change. For a standalone run, prepare the World with the paired cook's
 `.luplay` carries the package. Pass `--project-behavior` to the
 Behavior-enabled native first-person player when launching a snapshot you
 prepared with the paired project cooker.
+
+### Collect and carry a flashlight
+
+Use the [World Interact Luau setup](#attach-a-luau-interaction-to-a-world-entity).
+The supplied `toggle_light.luau` entrypoint (asset `0000000000000001`, revision
+`1`) works unchanged. A game can edit this script to decide whether to call
+`api.ToggleLight(event.Light)`. Each call toggles the same bound spotlight.
+Two calls in one invocation cancel each other.
+
+1. Add a visible prop without a Static Collider or Interact Sequence. Place its
+   Transform where the player can reach it. Create a separate **Spot Light**.
+   Keep it enabled, with positive intensity, no fixture mesh, flicker or
+   always-on bake. Set its **Intensity** in candela, **Range** in metres and
+   inner and outer half angles in degrees. The inner angle must be smaller.
+2. Select the First Person Player and choose **Add Component → Flashlight**.
+   Choose that player as **Player view**, the prop as **Pickup** and the Spot
+   Light as **Spotlight**. Leave **Carry in only** off. Set **Reach** in metres.
+   Give the spotlight to this rule alone. Use separate entities for an
+   Interact Behavior and a Flashlight.
+3. Choose **Camera** or **Right shoulder**. The shoulder mount starts 20 cm
+   right and 20 cm below the camera. **Local X**, **Y** and **Z** move the
+   mount right, up and backward in metres. The beam points along the view.
+   Choose **Flashlight (F)** or **Lantern (L)** and set **On when collected**.
+   This setting controls the initial switch state. The beam stays dark until
+   collection.
+4. Apply, save and reopen the World. Start Raster Play from the bound player.
+   Move within reach with a clear line of sight, then press **E**. The prop
+   disappears. Press the chosen action to run the script once. Holding the
+   key through collection or a doorway gives no extra press. Interact takes
+   priority on simultaneous presses. Turn and walk to check the beam.
+5. Use **Show Last Play Result** on Flashlight to inspect **available**,
+   **carried and off** or **carried and on** in Output. If Play selects a
+   broken field, pick a replacement, apply and save. A rejected Raster update
+   preserves the previous ownership and switch state.
+
+![Flashlight Properties after reopening the World, with the Cube pickup, right shoulder mount, Lantern action and On when collected selected](../assets/editor/flashlight.png)
+
+The built-in player has one flashlight slot per session. For a
+[World route](#connect-prepared-worlds-through-a-doorway), bind the destination
+player and its own spotlight in each World. In a World without the prop, check
+**Carry in only** and clear **Pickup**. Keep the same action and script. Omit
+the flashlight from the route's separate `pickups` list. Each destination uses
+its own mount and Light settings. The session carries ownership and switch
+state, while World-local script variables restart. A new Play session starts
+without the item. The player samples the action after movement on the input
+step and updates the mount from each presented camera pose.
+
+The hall below uses the camera mount and a 180 cd spotlight with a 9 m
+range and 5° and 9° half angles. These Linux Vulkan player captures show
+the same spot in the hall before and after collection. In the last frame
+the camera turns by 0.25 radians. The wall moves across the view while
+the beam stays near the centre.
+
+| Before collection | Carried and off |
+| --- | --- |
+| ![The pickup blocks the centre of the wall](../assets/editor/flashlight-available.png) | ![The prop has disappeared and the beam is off](../assets/editor/flashlight-off.png) |
+| **Carried and on** | **After turning** |
+| ![A bright spot appears near the centre](../assets/editor/flashlight-on.png) | ![The spot stays centred as the wall moves](../assets/editor/flashlight-turn.png) |
+
+On macOS with Behavior and Editor tests enabled, run
+`ctest -R ludus_first_person_flashlight --output-on-failure` in the build
+directory. The fixture prepares two Worlds and runs a relocated Raster player
+twice. It checks the centre pixel before and after collection, after a camera
+turn and after returning through a doorway. At the same return pose, the
+fixture changes the offset, mount, intensity, range and each cone angle in
+separate comparisons. The wall must change brightness as the beam moves or
+its falloff changes.
+
+With Editor render preview enabled, the same test opens a copy of the hall
+without the Flashlight component. It attaches the component in Properties,
+sets the bindings and spotlight fields, saves and reopens the World and
+runs the player inside the World viewport. It sends **F** before pickup,
+**E** to collect and **F** to toggle. It measures the displayed wall for
+the baseline and each of the six edits.
+
+For a clean export, use a [macOS Release SDK](#hand-the-app-to-someone)
+with the Behavior provider, built with `-DLUDUS_COMPILED_LOG_LEVEL=2` so the
+test can read the rendered samples. From the repository root, run
+
+```sh
+python3 apps/first_person_player/tests/flashlight_fixture.py \
+  /absolute/path/to/ludus_editor --release-sdk /absolute/path/to/release-sdk
+```
+
+World Release packages one Starting World at a time. This check exports the
+hall and gallery separately through the Editor Release adapter, moves both
+extracted apps and removes the source project. It launches each app at its
+saved spawn. For the round trip it runs the extracted hall player with a
+test route that points to copies of both shipped snapshots. The route stays
+outside the signed apps.
 
 ### Open a locked door with a project script
 
