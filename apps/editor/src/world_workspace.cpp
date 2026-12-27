@@ -5793,6 +5793,8 @@ void WorldWorkspace::RenderInspector()
                     choices->addItem(QStringLiteral("None"), QString());
                     const bool isAtmosphereLight =
                         Document_.HasBuiltInSchema() == true && IsWorldAtmosphereLightField(cid, pid);
+                    const bool isFlashlight =
+                        Document_.HasBuiltInSchema() == true && cid == QStringLiteral("flashlight");
                     const bool isSwitchLight = Document_.HasBuiltInSchema() == true &&
                                                cid == QStringLiteral("onInteract") && pid == QStringLiteral("light");
                     const bool isFixtureMesh = Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light") &&
@@ -5814,6 +5816,22 @@ void WorldWorkspace::RenderInspector()
                             entry.value(QStringLiteral("kind")) != p.value(QStringLiteral("asset_kind")))
                         {
                             continue;
+                        }
+                        if (isFlashlight == true)
+                        {
+                            const QJsonObject parts = entry.value(QStringLiteral("components")).toObject();
+                            if ((pid == QStringLiteral("player") &&
+                                 parts.contains(QStringLiteral("firstPersonPlayer")) == false) ||
+                                (pid == QStringLiteral("light") && (CanToggleWorldLight(entry) == false ||
+                                                                    parts.value(QStringLiteral("light"))
+                                                                            .toObject()
+                                                                            .value(QStringLiteral("kind"))
+                                                                            .toString() != QStringLiteral("spot"))) ||
+                                (pid == QStringLiteral("pickup") &&
+                                 parts.contains(QStringLiteral("renderable")) == false))
+                            {
+                                continue;
+                            }
                         }
                         if (isSwitchLight == true && CanToggleWorldLight(entry) == false)
                         {
@@ -5854,6 +5872,10 @@ void WorldWorkspace::RenderInspector()
                         choices->setItemData(choices->count() - 1, reference.Key, Qt::ToolTipRole);
                     }
                     const QString reference = current.toString();
+                    if (isFlashlight == true && reference.isEmpty() == false && choices->findData(reference) < 0)
+                    {
+                        choices->addItem(QStringLiteral("Unavailable target · %1").arg(reference), reference);
+                    }
                     if (isSwitchLight == true && reference.isEmpty() == false && choices->findData(reference) < 0)
                     {
                         choices->addItem(QStringLiteral("Unavailable light"), reference);
@@ -6134,7 +6156,8 @@ void WorldWorkspace::RenderInspector()
                 addSwitchInspector(*rows, *targetOrNull);
             }
         }
-        if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("interactBehavior"))
+        if (Document_.HasBuiltInSchema() == true &&
+            (cid == QStringLiteral("interactBehavior") || cid == QStringLiteral("flashlight")))
         {
             QPushButton* openScript = new QPushButton(QStringLiteral("Open Behavior Script"), group);
             openScript->setObjectName(QStringLiteral("worldOpenBehaviorScript"));

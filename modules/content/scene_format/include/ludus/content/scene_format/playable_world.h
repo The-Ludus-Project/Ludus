@@ -84,6 +84,10 @@ inline constexpr foundation::float32 PLAYABLE_FLUID_PLANE_TOLERANCE = 0.0001F;
 inline constexpr foundation::usize MAX_PLAYABLE_SPAWN_KEY_BYTES = 128;
 /// Built-in schema component for a project behavior dispatched by a reachable Interact press.
 inline constexpr std::string_view PLAYABLE_INTERACT_BEHAVIOR = "interactBehavior";
+/// Named actions available to the first-person flashlight binding.
+inline constexpr std::string_view PLAYABLE_FLASHLIGHT_ACTION = "Flashlight (F)";
+/// Alternate named action for games that reserve F.
+inline constexpr std::string_view PLAYABLE_LANTERN_ACTION = "Lantern (L)";
 /// Optional Interact Behavior field naming the entity its script may open. Absent for a light-only behavior.
 inline constexpr std::string_view PLAYABLE_BEHAVIOR_DOOR = "door";
 /// Built-in World component that starts a saved rotation clip on a reachable fresh Interact press.

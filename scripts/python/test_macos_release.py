@@ -366,6 +366,11 @@ class WorldReleaseTests(unittest.TestCase):
     def save_start(self):
         (self.root / world_release.START_FILE).write_text(json.dumps(self.settings))
 
+    def test_flashlight_alone_requires_the_project_behavior_cook(self):
+        for name in ("flashlight", "interactBehavior", "light"):
+            self.world.write_text(json.dumps({"entities": [{"components": {name: {}}}]}))
+            self.assertEqual(world_release.has_world_bindings(self.root, self.world.name), name != "light")
+
     def test_saved_inputs_track_changes_and_report_missing_world(self):
         first = world_release.read_start(self.root)
         self.world.write_text('{"revision":2}')

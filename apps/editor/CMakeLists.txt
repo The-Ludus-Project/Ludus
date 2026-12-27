@@ -466,6 +466,7 @@ function(ludus_editor_add_builtin_world target)
     qt_add_resources(${target} ludus_builtin_world
         PREFIX "/world" BASE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world"
         FILES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/world.schema.json"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/flashlight.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/terrain.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/aperture.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/analytic_surface.component.json"
@@ -2514,6 +2515,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         target_sources(ludus_editor_tests PRIVATE tests/play_viewport_source_tests.cpp)
         if(TARGET ludus_first_person_player)
+            if(LUDUS_BUILD_BEHAVIOR)
+                target_sources(ludus_editor_tests PRIVATE tests/flashlight_viewport_tests.cpp)
+            endif()
             set(player_fixture "${CMAKE_CURRENT_BINARY_DIR}/first-person-fixture.luplay")
             set(player_fixture_script "${PROJECT_SOURCE_DIR}/apps/first_person_player/tests/native_fixture.py")
             add_custom_command(OUTPUT "${player_fixture}"

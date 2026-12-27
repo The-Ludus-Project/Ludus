@@ -784,6 +784,14 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& outError, const
                 return false;
             }
             components.append(terrainComponent);
+            QByteArray flashlightBytes;
+            QJsonObject flashlightComponent;
+            if (ReadBuiltInWorldAsset(QStringLiteral("flashlight.component.json"), flashlightBytes, error) == false ||
+                Decode(flashlightBytes, MAX_SCHEMA_BYTES, flashlightComponent, error) == false)
+            {
+                return false;
+            }
+            components.append(flashlightComponent);
             QByteArray apertureBytes;
             QJsonObject apertureComponent;
             if (ReadBuiltInWorldAsset(QStringLiteral("aperture.component.json"), apertureBytes, error) == false ||
@@ -1729,14 +1737,15 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                 }
                 const auto type = p.value(QStringLiteral("type")).toString();
                 hasAuthoredNumberList = hasAuthoredNumberList == true || type == WORLD_NUMBER_LIST_TYPE;
-                // These built-in fields keep the authored identity so the Inspector can repair a missing light.
-                const bool canKeepMissingLight =
+                // Keep the authored identity so the Inspector can repair a missing target.
+                const bool canKeepMissingTarget =
                     HasBuiltInSchema() == true &&
-                    (IsWorldAtmosphereLightField(c.key(), property) == true ||
+                    (c.key() == QStringLiteral("flashlight") ||
+                     IsWorldAtmosphereLightField(c.key(), property) == true ||
                      (c.key() == QString::fromLatin1(content::scene_format::PLAYABLE_ON_INTERACT.data()) &&
                       property == QStringLiteral("light")));
                 if (v.toString().isEmpty() == false &&
-                    ((type == QStringLiteral("entity") && canKeepMissingLight == false &&
+                    ((type == QStringLiteral("entity") && canKeepMissingTarget == false &&
                       ids.contains(v.toString()) == false) ||
                      (type == QStringLiteral("asset") && assets.contains(v.toString()) == false)))
                 {

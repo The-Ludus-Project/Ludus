@@ -1151,6 +1151,77 @@ TEST_CASE("Every entity kind's Transform uses the same compact vector rows", "[e
     workspace.StopPreview();
 }
 
+TEST_CASE("Properties binds a Flashlight to the player, prop and spotlight",
+          "[editor][world][flashlight][world-switch]")
+{
+    using namespace Qt::StringLiterals;
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    WorldWorkspace workspace(MakeSceneTools(), nullptr);
+    const QString root = QFileInfo(temporary.path()).canonicalFilePath();
+    workspace.SetProject(root, 1);
+    const QString path = QDir(root).filePath("gallery.world.json"_L1);
+    REQUIRE(workspace.Create(path) == true);
+    const auto create = [&](const QString& action) {
+        QAction* createOrNull = workspace.findChild<QAction*>(action);
+        REQUIRE(createOrNull != nullptr);
+        createOrNull->trigger();
+        WaitForWorld(workspace);
+        return workspace.GetSelectedEntity();
+    };
+    const QString prop = create("worldCreateCube"_L1);
+    const QString light = create("worldCreateSpotLight"_L1);
+    TypeInto(workspace, "light/intensity"_L1, "80"_L1);
+    TypeInto(workspace, "light/range"_L1, "9"_L1);
+    TypeInto(workspace, "light/innerAngle"_L1, "12"_L1);
+    TypeInto(workspace, "light/outerAngle"_L1, "19"_L1);
+    ApplyChanges(workspace, workspace);
+    const QString player = create("worldCreateFirstPersonPlayer"_L1);
+    AttachComponent(workspace, "flashlight"_L1);
+    const auto choose = [&](const QString& field, const QString& value) {
+        QComboBox* choiceOrNull = workspace.findChild<QComboBox*>("worldField:flashlight/"_L1 + field);
+        REQUIRE(choiceOrNull != nullptr);
+        const int32 index = choiceOrNull->findData(value);
+        REQUIRE(index >= 0);
+        choiceOrNull->setCurrentIndex(index);
+    };
+    choose("player"_L1, player);
+    choose("pickup"_L1, prop);
+    choose("light"_L1, light);
+    choose("attachment"_L1, "Right shoulder"_L1);
+    choose("action"_L1, "Lantern (L)"_L1);
+    TypeInto(workspace, "flashlight/offsetX"_L1, "0.15"_L1);
+    QCheckBox* startOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldField:flashlight/startsOn"));
+    REQUIRE(startOrNull != nullptr);
+    startOrNull->click();
+    ApplyChanges(workspace, workspace);
+    REQUIRE(workspace.Save() == true);
+    WaitForWorld(workspace);
+    REQUIRE(workspace.Open(path) == true);
+    const QJsonObject rule =
+        workspace.Document().Entity(player).value("components"_L1).toObject().value("flashlight"_L1).toObject();
+    CHECK(rule.value("player"_L1).toString() == player);
+    CHECK(rule.value("pickup"_L1).toString() == prop);
+    CHECK(rule.value("light"_L1).toString() == light);
+    CHECK(rule.value("action"_L1).toString() == "Lantern (L)"_L1);
+    CHECK(rule.value("attachment"_L1).toString() == "Right shoulder"_L1);
+    // The numeric inspector commits the same binary32 value that Play mounts.
+    CHECK(rule.value("offsetX"_L1).toDouble() == static_cast<float64>(0.15F));
+    CHECK(rule.value("startsOn"_L1).toBool() == true);
+    const QJsonObject beam =
+        workspace.Document().Entity(light).value("components"_L1).toObject().value("light"_L1).toObject();
+    CHECK(beam.value("intensity"_L1).toDouble() == 80);
+    CHECK(beam.value("range"_L1).toDouble() == 9);
+    CHECK(beam.value("innerAngle"_L1).toDouble() == 12);
+    CHECK(beam.value("outerAngle"_L1).toDouble() == 19);
+    WaitForWorld(workspace);
+    REQUIRE(workspace.SelectEntity(prop) == true);
+    workspace.RevealFlashlightField(player, "light"_L1);
+    CHECK(workspace.GetSelectedEntity() == player);
+    CHECK(workspace.findChild<QComboBox*>(QStringLiteral("worldField:flashlight/light")) != nullptr);
+    workspace.StopPreview();
+}
+
 TEST_CASE("Properties authors a Fluid Surface and saves its settings", "[editor][world][fluid-surface]")
 {
     QTemporaryDir temporary;
