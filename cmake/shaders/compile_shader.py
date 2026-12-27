@@ -490,6 +490,30 @@ def dxil_container(path):
     return data
 
 
+# Thanks to Microsoft, DirectXShaderCompiler, DxilContainerAssembler and dxcdisassembler:
+# match the HASH part's digest to the shader hash in the listing, not the container signature.
+# https://github.com/microsoft/DirectXShaderCompiler/blob/v1.9.2609/lib/DxilContainer/DxilContainerAssembler.cpp
+# https://github.com/microsoft/DirectXShaderCompiler/blob/v1.9.2609/tools/clang/tools/dxcompiler/dxcdisassembler.cpp
+DXIL_WORD = struct.Struct('<I')
+DXIL_PART = struct.Struct('<4sI')
+DXIL_SHADER_HASH = struct.Struct('<I16s')  # flags, digest
+
+
+def dxil_shader_hash(container):
+    """Read the shader digest of a container already checked by dxil_container."""
+    count, = DXIL_WORD.unpack_from(container, DXIL_CONTAINER_HEADER_BYTES - DXIL_WORD.size)
+    end = DXIL_CONTAINER_HEADER_BYTES + count * DXIL_WORD.size
+    if end <= len(container):
+        for offset, in DXIL_WORD.iter_unpack(container[DXIL_CONTAINER_HEADER_BYTES:end]):
+            if offset < end or offset + DXIL_PART.size > len(container):
+                break
+            kind, size = DXIL_PART.unpack_from(container, offset)
+            start = offset + DXIL_PART.size
+            if kind == b'HASH' and size == DXIL_SHADER_HASH.size and start + size <= len(container):
+                return DXIL_SHADER_HASH.unpack_from(container, start)[1]
+    raise RuntimeError('DXIL has no valid shader hash. Check the pinned Windows DXC tools.')
+
+
 def depfile_dependencies(path):
     """Dependencies of a one-target depfile; Windows drive colons are not separators."""
     parts = re.split(r':\s', path.read_text(), maxsplit=1)
@@ -647,7 +671,7 @@ def main():
     parser.add_argument("--graph-target", choices=("spirv", "wgsl", "metal", "glsl", "dxil"))
     parser.add_argument("--shader-debug", action="store_true", help="request standard debug information for a graph stage")
     parser.add_argument("--line-map", action="store_true",
-                        help="also write the WGSL or SPIR-V graph stage's source line information (editor Target Code)")
+                        help="also write the graph stage's checked source line information (editor Target Code)")
     parser.add_argument('--native-float64', action='store_true',
                         help='Build a native SPIR-V or DXIL stage without portable browser artifacts')
     args = parser.parse_args()

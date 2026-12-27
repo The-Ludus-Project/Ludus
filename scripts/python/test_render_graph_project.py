@@ -137,6 +137,13 @@ class ProjectGraphToolsTests(unittest.TestCase):
         self.assertEqual(self.project / 'custom-tools/slangc', options['compiler'])
         self.assertEqual(self.project / 'custom-tools/spirv-val', options['validator'])
         self.assertEqual(self.project / 'custom-tools/spirv-cross', options['spirv_cross'])
+        glsl, _ = self.resolve(assistance_only=True, target='glsl')
+        self.assertEqual(options['validator'], glsl['validator'])
+        self.assertEqual(options['spirv_cross'], glsl['spirv_cross'])
+        spirv, _ = self.resolve(assistance_only=True, target='spirv')
+        self.assertNotIn('spirv_cross', spirv)
+        with self.assertRaisesRegex(ToolingError, 'does not build dxil'):
+            self.resolve(assistance_only=True, target='dxil')
         options, _ = self.resolve(helper=self.builder.helper, compiler=self.builder.compiler)
         self.assertEqual(self.builder.helper, options['helper'])
         self.assertEqual(self.builder.compiler, options['compiler'])
@@ -160,6 +167,8 @@ class ProjectGraphToolsTests(unittest.TestCase):
             }}]}))
         options, _ = self.resolve()
         self.assertEqual(directory, options['dxc'])
+        target, _ = self.resolve(assistance_only=True, target='dxil')
+        self.assertEqual(directory, target['dxc'])
         self.assertNotIn('validator', options)
         signing.unlink()
         with self.assertRaisesRegex(ToolingError, 'prepare them automatically'):
