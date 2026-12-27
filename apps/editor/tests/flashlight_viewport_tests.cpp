@@ -202,17 +202,19 @@ TEST_CASE("Saved flashlight fields change the embedded Play viewport", "[.flashl
 {
     const Samples baseline = PlayHall({});
     const int32 dim = PlayHall({ .Intensity = "5"_L1 }).On;
-    const int32 shortRange = PlayHall({ .Range = "2"_L1 }).On;
+    const Samples shortRange = PlayHall({ .Range = "2"_L1 });
     const QString edgeOffset = QStringLiteral("0.5");
     const int32 edge = PlayHall({ .Offset = edgeOffset }).On;
     const int32 shoulder = PlayHall({ .Offset = edgeOffset, .Mount = "Right shoulder"_L1 }).On;
     const int32 wider = PlayHall({ .Offset = edgeOffset, .Inner = "8"_L1 }).On;
     const int32 narrower = PlayHall({ .Offset = edgeOffset, .Outer = "6"_L1 }).On;
     qInfo() << "Flashlight viewport RGB sums (off, on, dim, short, offset, shoulder, wider, narrower)" << baseline.Off
-            << baseline.On << dim << shortRange << edge << shoulder << wider << narrower;
+            << baseline.On << dim << shortRange.On << edge << shoulder << wider << narrower;
     CHECK(baseline.Off < dim);
     CHECK(dim < baseline.On);
-    CHECK(shortRange == baseline.Off);
+    // The beam ends before the wall. Separate Play sessions can round the same unlit wall to adjacent colour codes, so
+    // the exact comparison stays within one session.
+    CHECK(shortRange.On == shortRange.Off);
     CHECK(baseline.Off < edge);
     CHECK(edge < baseline.On);
     CHECK(shoulder < edge);
