@@ -236,7 +236,8 @@ for those cookers. They do not change the renderer by themselves.
 4. Open the other project, add its libraries, open **Presets…** and choose
    **Import preset…**. The preset supplies the profile, pack selection,
    recipe and seed. Destination palette slots, mesh materials, climates and
-   audio cues win when both projects override the same key.
+   audio cues win when both projects override the same key. A failed
+   import leaves your current draft and unsaved edits intact.
 5. **Apply to selection** changes the pending selection. **Undo preset**
    restores the preceding selection while the pack dialog remains open.
    **Install** saves the selection, assets, generated files and credits
@@ -256,7 +257,9 @@ discards the draft, including remaps, without installing anything.
 A preset uses the project source schema. The `packs` array retains the
 declared requirements. Each entry in `pins` records the exact ID, version
 and SHA-256 digest of one release in the resolved closure, including indirect
-dependencies. Resolution rejects a missing or changed release.
+dependencies. Resolution rejects a missing or changed release. Editing
+the pack checklist keeps pins for every pack still required, adds pins for
+new dependencies and removes those that become unreachable.
 `recipe_source` and optional `palette_source` hold UTF-8 JSON as strings.
 Installation writes the customized recipe under `environment-packs/recipes/`
 and records its ID and `seed` in the lock. Biome classification uses the

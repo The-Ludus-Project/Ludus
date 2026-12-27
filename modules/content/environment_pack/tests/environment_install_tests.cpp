@@ -713,6 +713,26 @@ TEST_CASE("Climate and audio bindings install with their credits and update clea
           std::string::npos);
     CHECK(ReadText(Join(project, CREDITS)).find("Terms: may not be redistributed") != std::string::npos);
 
+    // A remapped project cue can name a sound supplied only by the selected release. The project states
+    // the binding, while the pack must install and credit both the definition and its recording.
+    const std::string destination = workspace.GetProject("second");
+    EnvironmentProjectSource preset = SelectMeadow();
+    REQUIRE(preset.Project.RecipeSource.TryAssign(ReadText(Join(meadow, "recipes/meadow.biomerecipe.json"))) ==
+            ludus::foundation::StringStatus::Ok);
+    PackAudio overrideCue{};
+    REQUIRE(overrideCue.Id.TryAssign("wind") == ludus::foundation::StringStatus::Ok);
+    overrideCue.Resource = soundEntry.Id;
+    REQUIRE(preset.Project.Audio.TryAdd(overrideCue) == true);
+    RequireInstalled(Install(workspace.GetLibrary(), destination, preset, EnvironmentInstallMode::Check));
+    CHECK(test_support::IsExistingPath(Join(destination, "content/catalog.json")) == false);
+    const Outcome remapped = Install(workspace.GetLibrary(), destination, preset);
+    RequireInstalled(remapped);
+    REQUIRE(remapped.Findings.Items.GetSize() == 1);
+    CHECK(remapped.Findings.Items[0].Binding.GetView() == "audio/wind");
+    CHECK(ReadText(Join(destination, "content/environment-packs/ludus.meadow/wind.wav")) == "recorded bytes");
+    CHECK(ReadText(Join(destination, CREDITS)).find("Wind recording") != std::string::npos);
+    CHECK(ReadText(Join(destination, LOCK)).find(R"("source": "project")") != std::string::npos);
+
     // Clearing the selection removes what the previous lock installed outside the shared asset store.
     EnvironmentProjectSource cleared = ReadSource(project);
     cleared.Project.Packs.Clear();

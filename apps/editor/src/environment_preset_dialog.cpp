@@ -340,17 +340,28 @@ bool EnvironmentPresetDialog::resolve(const Project& project, Resolution& outRes
 
 bool EnvironmentPresetDialog::setDraft(Project project)
 {
+    adoptDraft(foundation::Move(project));
+    Resolution resolution{};
+    if (resolve(mDraft, resolution) == false)
+    {
+        return false;
+    }
+    populateRecipes(resolution);
+    return Preview();
+}
+
+void EnvironmentPresetDialog::adoptDraft(Project project)
+{
     mDraft = foundation::Move(project);
     mHasDraft = true;
     mSeed->setText(QString::number(mDraft.Seed));
     mPalette->setPlainText(ToQString(mDraft.PaletteSource.GetView()));
     mRecipe->setPlainText(ToQString(mDraft.RecipeSource.GetView()));
     mRecipes->clear();
-    Resolution resolution{};
-    if (resolve(mDraft, resolution) == false)
-    {
-        return false;
-    }
+}
+
+void EnvironmentPresetDialog::populateRecipes(const Resolution& resolution)
+{
     for (const packs::EnvironmentOutputFile& file : resolution.Files)
     {
         if (file.Path.View().ends_with(procedural::BIOME_RECIPE_SUFFIX) == true)
@@ -367,7 +378,6 @@ bool EnvironmentPresetDialog::setDraft(Project project)
         mRecipes->setCurrentIndex(-1);
         mRecipes->setPlaceholderText(QStringLiteral("Choose pack recipe…"));
     }
-    return Preview();
 }
 
 bool EnvironmentPresetDialog::ImportPreset(const QString& path)
@@ -408,11 +418,21 @@ bool EnvironmentPresetDialog::ImportPreset(const QString& path)
     {
         return showFailure(QStringLiteral("Cannot merge overrides. Check both palettes and available memory."));
     }
+    // Preflight the entire candidate before touching the editors, their undo history or an upgrade in progress.
+    Resolution resolution{};
+    QString summary;
+    if (resolve(imported, resolution) == false || checkPreset(imported, resolution, {}, summary) == false)
+    {
+        return false;
+    }
     mPreviousPackAssets.clear();
     mChanges = QStringLiteral(
                    "Import %1. Replace the recipe and pack selection, keeping local overrides by slot, mesh and cue.\n")
                    .arg(QFileInfo(path).fileName());
-    return setDraft(foundation::Move(imported));
+    adoptDraft(foundation::Move(imported));
+    populateRecipes(resolution);
+    showPreview(summary);
+    return true;
 }
 
 bool EnvironmentPresetDialog::updateSources()
@@ -442,12 +462,26 @@ bool EnvironmentPresetDialog::Preview()
     {
         return false;
     }
+    QString summary;
+    if (checkPreset(mDraft, resolution, mPreviousPackAssets, summary) == false)
+    {
+        return false;
+    }
+    showPreview(summary);
+    return true;
+}
+
+bool EnvironmentPresetDialog::checkPreset(Project& inoutProject,
+                                          const Resolution& resolution,
+                                          const QSet<QString>& previousPackAssets,
+                                          QString& outSummary)
+{
     QStringList summary;
     if (mWarnings.isEmpty() == false)
     {
         summary.append(mWarnings);
     }
-    summary.append(QStringLiteral("Profile %1").arg(ToQString(mDraft.Profile.GetView())));
+    summary.append(QStringLiteral("Profile %1").arg(ToQString(inoutProject.Profile.GetView())));
     Array<packs::EnvironmentPackPin> pins;
     for (const packs::ResolvedEnvironmentPack& pack : resolution.Packs)
     {
@@ -457,11 +491,11 @@ bool EnvironmentPresetDialog::Preview()
             return showFailure(QStringLiteral("Free memory and check the preset again."));
         }
     }
-    mDraft.Pins.Swap(pins);
+    inoutProject.Pins.Swap(pins);
     packs::EnvironmentProjectSource candidate{};
     candidate.HasFile = mSource.HasFile;
     candidate.SourceDigest = mSource.SourceDigest;
-    if (readSelection(WriteSelection(mDraft), candidate.Project) == false)
+    if (readSelection(WriteSelection(inoutProject), candidate.Project) == false)
     {
         return false;
     }
@@ -477,7 +511,7 @@ bool EnvironmentPresetDialog::Preview()
     const QJsonObject lock = GetLock(resolution);
     // A pack mesh may remain in the local catalog for existing Worlds. Do not turn a removed pack
     // asset into a project override merely because that stale copy still resolves on this machine.
-    if (mPreviousPackAssets.isEmpty() == false)
+    if (previousPackAssets.isEmpty() == false)
     {
         for (const QJsonValue& binding : lock.value(QStringLiteral("bindings")).toArray())
         {
@@ -486,7 +520,7 @@ bool EnvironmentPresetDialog::Preview()
                 const QJsonObject record = asset.toObject();
                 const QString id = record.value(QStringLiteral("resource")).toString();
                 if (record.value(QStringLiteral("source")).toString() == QStringLiteral("project") &&
-                    mPreviousPackAssets.contains(id) == true)
+                    previousPackAssets.contains(id) == true)
                 {
                     return showFailure(QStringLiteral("%1 was supplied by the previous pack. Remap this override to a "
                                                       "current resource or cancel.")
@@ -507,10 +541,15 @@ bool EnvironmentPresetDialog::Preview()
                                 record.value(QStringLiteral("license")).toString(),
                                 record.value(QStringLiteral("redistribution")).toString()));
     }
-    mReport->setPlainText(mChanges + summary.join(QLatin1Char('\n')));
+    outSummary = summary.join(QLatin1Char('\n'));
+    return true;
+}
+
+void EnvironmentPresetDialog::showPreview(const QString& summary)
+{
+    mReport->setPlainText(mChanges + summary);
     mApply->setEnabled(true);
     mSave->setEnabled(true);
-    return true;
 }
 
 bool EnvironmentPresetDialog::makePortable(Project& outProject)
@@ -650,9 +689,12 @@ bool EnvironmentPresetDialog::PreviewUpgrade()
         changes.append(QStringLiteral("Proposed %1").arg(DescribeVersion(pack.Id, pack.Version)));
     }
     mPreviousPackAssets.clear();
-    for (const QJsonValue& record : before.value(QStringLiteral("resources")).toArray())
+    for (const QString& catalog : {QStringLiteral("resources"), QStringLiteral("audio")})
     {
-        mPreviousPackAssets.insert(record.toObject().value(QStringLiteral("id")).toString());
+        for (const QJsonValue& record : before.value(catalog).toArray())
+        {
+            mPreviousPackAssets.insert(record.toObject().value(QStringLiteral("id")).toString());
+        }
     }
     const QStringList previous = ListAssets(before);
     const QStringList proposed = ListAssets(GetLock(upgraded));

@@ -34,6 +34,13 @@ private:
     using Project = content::environment_pack::EnvironmentProject;
     using Resolution = content::environment_pack::EnvironmentResolution;
     bool setDraft(Project project);
+    void adoptDraft(Project project);
+    void populateRecipes(const Resolution& resolution);
+    bool checkPreset(Project& inoutProject,
+                     const Resolution& resolution,
+                     const QSet<QString>& previousPackAssets,
+                     QString& outSummary);
+    void showPreview(const QString& summary);
     bool updateSources();
     bool readSelection(const QByteArray& bytes, Project& outProject);
     bool makePortable(Project& outProject);

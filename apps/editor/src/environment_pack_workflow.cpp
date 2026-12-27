@@ -306,22 +306,64 @@ bool EnvironmentPackWorkflow::SetPackSelected(const QString& id, bool isSelected
     const QByteArray bytes = id.toUtf8();
     const qsizetype index = FindRequirement(mSource.Project, ToView(bytes));
     const environment_pack::EnvironmentPackEntry* newestOrNull = findNewest(id);
-    const bool isKnown = index >= 0 || newestOrNull != nullptr;
-    if (isSelected == false && index >= 0)
+    if (index < 0 && newestOrNull == nullptr)
     {
-        mSource.Project.Packs.RemoveAt(static_cast<usize>(index));
+        return false;
     }
-    else if (isSelected == true && index < 0 && newestOrNull != nullptr &&
-             mSource.Project.Packs.TryAdd(
-                 { .Id = newestOrNull->Manifest.Id, .Minimum = newestOrNull->Manifest.Version }) == false)
+    if (isSelected == (index >= 0))
     {
-        setStatus(QStringLiteral("Memory is unavailable; the selection is unchanged."));
+        return true;
+    }
+    environment_pack::EnvironmentProject& project = mSource.Project;
+    environment_pack::EnvironmentProject edited{};
+    edited.Profile = project.Profile;
+    environment_pack::PackFindings findings{};
+    PackStatus status = PackStatus::AllocationFailed;
+    bool hasEdit = edited.Packs.TryAddRange(project.Packs.AsView());
+    if (hasEdit == true && isSelected == false)
+    {
+        edited.Packs.RemoveAt(static_cast<usize>(index));
+    }
+    else if (hasEdit == true && newestOrNull != nullptr)
+    {
+        environment_pack::PackRequirement requirement
+        {
+            .Id = newestOrNull->Manifest.Id,
+            .Minimum = newestOrNull->Manifest.Version,
+        };
+        // Promoting a dependency to a direct requirement keeps the preset's exact release.
+        for (const environment_pack::EnvironmentPackPin& pin : project.Pins)
+        {
+            if (pin.Id.GetView() == requirement.Id.GetView())
+            {
+                requirement.Minimum = pin.Version;
+                break;
+            }
+        }
+        hasEdit = edited.Packs.TryAdd(requirement);
+    }
+    if (hasEdit == true)
+    {
+        edited.Pins.Swap(project.Pins);
+        status = environment_pack::ReconcileEnvironmentPins(mPacks, edited, findings);
+        edited.Pins.Swap(project.Pins);
+        if (status == PackStatus::Success)
+        {
+            project.Packs.Swap(edited.Packs);
+        }
+    }
+    if (status != PackStatus::Success)
+    {
+        showFindings(findings);
+        setStatus(status == PackStatus::AllocationFailed
+                      ? QStringLiteral("Memory is unavailable. The selection is unchanged.")
+                      : QStringLiteral("Cannot change the pinned selection. Resolve the findings and retry."));
     }
     for (int row = 0; row < mPackList->count(); ++row)
     {
         updatePackItem(*mPackList->item(row));
     }
-    return isKnown;
+    return status == PackStatus::Success;
 }
 
 void EnvironmentPackWorkflow::updatePackItem(QListWidgetItem& inoutItem)

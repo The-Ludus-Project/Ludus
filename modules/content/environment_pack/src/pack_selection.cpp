@@ -357,6 +357,51 @@ bool SelectPacks(const EnvironmentProject& project,
     return isOk;
 }
 
+PackStatus ReconcileEnvironmentPins(const EnvironmentPackLibrary& library,
+                                    EnvironmentProject& inoutProject,
+                                    PackFindings& outFindings) noexcept
+{
+    FindingCollector findings(outFindings);
+    if (inoutProject.Pins.IsEmpty() == true)
+    {
+        return PackStatus::Success;
+    }
+    foundation::Array<const EnvironmentPackEntry*> selection;
+    if (SelectPacks(inoutProject, library, selection, EnvironmentVersionPreference::Oldest, findings) == false)
+    {
+        return findings.GetStatus();
+    }
+    foundation::Array<EnvironmentPackPin> pins;
+    for (const EnvironmentPackEntry* entry : selection)
+    {
+        EnvironmentPackPin pin{};
+        for (const EnvironmentPackPin& previous : inoutProject.Pins)
+        {
+            if (AreSameId(previous.Id, entry->Manifest.Id) == true)
+            {
+                pin = previous;
+                break;
+            }
+        }
+        if (pin.Id.IsEmpty() == true)
+        {
+            PackContents contents{};
+            if (LoadPackContents(*entry, contents, findings) == false)
+            {
+                return findings.GetStatus() == PackStatus::Success ? PackStatus::AllocationFailed
+                                                                   : findings.GetStatus();
+            }
+            pin = { .Id = entry->Manifest.Id, .Version = entry->Manifest.Version, .PackDigest = contents.PackDigest };
+        }
+        if (pins.TryAdd(pin) == false)
+        {
+            return PackStatus::AllocationFailed;
+        }
+    }
+    inoutProject.Pins.Swap(pins);
+    return PackStatus::Success;
+}
+
 bool VerifyPins(const EnvironmentProject& project,
                 const foundation::Array<PackContents>& packs,
                 FindingCollector& inoutFindings) noexcept

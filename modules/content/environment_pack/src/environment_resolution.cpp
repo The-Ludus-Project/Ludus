@@ -246,13 +246,16 @@ private:
 
     /// A portable override can reuse any selected pack's asset, even in a project with an empty catalog.
     /// Attribute it to the supplying pack so its closure, notices and restrictions follow the override.
-    [[nodiscard]] usize findOverrideOwner(std::string_view id) const noexcept
+    [[nodiscard]] usize findOverrideOwner(std::string_view id, bool isAudio = false) const noexcept
     {
         if (mProject.RecipeSource.IsEmpty() == false || mProject.PaletteSource.IsEmpty() == false)
         {
             for (usize pack = 0; pack < mPlan.Packs.GetSize(); ++pack)
             {
-                if (FindInventoryRecord(mPlan.Packs[pack].Inventory, id) != nullptr)
+                const PackContents& contents = mPlan.Packs[pack];
+                const bool hasResource = isAudio == true ? contents.AudioCatalog.Find(id) != nullptr
+                                                         : FindInventoryRecord(contents.Inventory, id) != nullptr;
+                if (hasResource == true)
                 {
                     return pack;
                 }
@@ -444,7 +447,7 @@ private:
     [[nodiscard]] bool addNamedBinding(usize provider,
                                        std::string_view prefix,
                                        const PackIdentifier& id,
-                                       const content::ResourceId* resourceOrNull,
+                                       const BoundAsset* assetOrNull,
                                        bool& outIsAdded) noexcept
     {
         EnvironmentBinding binding{};
@@ -462,8 +465,7 @@ private:
             }
             return true;
         }
-        if (resourceOrNull != nullptr &&
-            check(binding.Assets.TryAdd({ .Resource = *resourceOrNull, .Weight = 1, .Owner = provider })) == false)
+        if (assetOrNull != nullptr && check(binding.Assets.TryAdd(*assetOrNull)) == false)
         {
             return false;
         }
@@ -510,48 +512,60 @@ private:
         return mFindings.IsOk();
     }
 
-    [[nodiscard]] bool bindAudio() noexcept
+    [[nodiscard]] bool bindCue(usize provider, const PackAudio& cue) noexcept
     {
+        const usize owner = provider == PROJECT_OWNER ? findOverrideOwner(cue.Resource.View(), true) : provider;
+        const BoundAsset asset{ .Resource = cue.Resource, .Owner = owner };
         bool isAdded = false;
-        mFindings.SetPack({});
-        for (const PackAudio& cue : mProject.Audio)
+        if (addNamedBinding(provider, AUDIO_PREFIX, cue.Id, &asset, isAdded) == false)
+        {
+            return false;
+        }
+        if (isAdded == false)
+        {
+            return true;
+        }
+        setPack(owner);
+        if (owner == PROJECT_OWNER)
         {
             foundation::Array<EnvironmentAudioResource> ignored;
-            if (ReadAudioClosure(mProjectRoot, {}, mProjectAudio, cue, ignored, mFindings) == true &&
-                addNamedBinding(PROJECT_OWNER, AUDIO_PREFIX, cue.Id, &cue.Resource, isAdded) == false)
+            return ReadAudioClosure(mProjectRoot, {}, mProjectAudio, cue, ignored, mFindings);
+        }
+        const PackContents& contents = mPlan.Packs[owner];
+        if (ReadAudioClosure(contents.GetEntry().Root.GetView(),
+                             contents.GetManifest().Id,
+                             contents.AudioCatalog,
+                             cue,
+                             mPlan.Audio,
+                             mFindings) == false)
+        {
+            return false;
+        }
+        while (mPlan.AudioOwners.GetSize() < mPlan.Audio.GetSize())
+        {
+            if (check(mPlan.AudioOwners.TryAdd(owner)) == false)
             {
                 return false;
             }
         }
+        return true;
+    }
+
+    [[nodiscard]] bool bindAudio() noexcept
+    {
+        bool isOk = true;
+        for (const PackAudio& cue : mProject.Audio)
+        {
+            isOk = bindCue(PROJECT_OWNER, cue) == true && isOk == true;
+        }
         for (usize pack = 0; pack < mPlan.Packs.GetSize(); ++pack)
         {
-            const PackContents& contents = mPlan.Packs[pack];
-            for (const PackAudio& cue : contents.GetManifest().Audio)
+            for (const PackAudio& cue : mPlan.Packs[pack].GetManifest().Audio)
             {
-                if (addNamedBinding(pack, AUDIO_PREFIX, cue.Id, &cue.Resource, isAdded) == false)
-                {
-                    return false;
-                }
-                setPack(pack);
-                if (isAdded == true && ReadAudioClosure(contents.GetEntry().Root.GetView(),
-                                                        contents.GetManifest().Id,
-                                                        contents.AudioCatalog,
-                                                        cue,
-                                                        mPlan.Audio,
-                                                        mFindings) == false)
-                {
-                    continue;
-                }
-                while (mPlan.AudioOwners.GetSize() < mPlan.Audio.GetSize())
-                {
-                    if (check(mPlan.AudioOwners.TryAdd(pack)) == false)
-                    {
-                        return false;
-                    }
-                }
+                isOk = bindCue(pack, cue) == true && isOk == true;
             }
         }
-        return mFindings.IsOk();
+        return isOk == true && mFindings.IsOk() == true;
     }
 
     /// Whether a binding uses a resource. One ID names the same content in every store, so the project may bind a mesh

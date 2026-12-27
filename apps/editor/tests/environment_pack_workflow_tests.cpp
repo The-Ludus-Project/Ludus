@@ -260,11 +260,59 @@ TEST_CASE("A portable preset round trips through the pack dialog, undo and insta
     broken.replace("ludus.ground", "missing.pack");
     WriteBytes(preset, broken);
     OpenPreset(reopened, [&](EnvironmentPresetDialog& inoutDialog) {
+        QLineEdit* seedOrNull = inoutDialog.findChild<QLineEdit*>(QStringLiteral("presetSeed"));
+        QPlainTextEdit* recipeOrNull = inoutDialog.findChild<QPlainTextEdit*>(QStringLiteral("presetRecipe"));
+        QPlainTextEdit* paletteOrNull = inoutDialog.findChild<QPlainTextEdit*>(QStringLiteral("presetPalette"));
+        REQUIRE(seedOrNull != nullptr);
+        REQUIRE(recipeOrNull != nullptr);
+        REQUIRE(paletteOrNull != nullptr);
+        const QString recipe = recipeOrNull->toPlainText() + QStringLiteral("  ");
+        const QString palette = paletteOrNull->toPlainText() + QStringLiteral("  ");
+        seedOrNull->setText(QStringLiteral("67"));
+        recipeOrNull->setPlainText(recipe);
+        paletteOrNull->setPlainText(palette);
         CHECK(inoutDialog.ImportPreset(preset) == false);
+        CHECK(seedOrNull->text() == QStringLiteral("67"));
+        CHECK(recipeOrNull->toPlainText() == recipe);
+        CHECK(paletteOrNull->toPlainText() == palette);
+        CHECK(inoutDialog.Preview() == true);
         CHECK(IsActionEnabled(reopened, QStringLiteral("environmentInstall")) == true);
     });
     CHECK(reopened.CheckSelection() == true);
     CHECK(ReadTree(destination) == installed);
+}
+
+TEST_CASE("Checklist edits reconcile the pinned preset after reopening", "[editor][environment_pack]")
+{
+    const QTemporaryDir project;
+    const QTemporaryDir library;
+    CopyLibrary(library.path());
+    const QDir root(library.path());
+    const QString index = root.filePath(QStringLiteral("environment.packs.json"));
+    QByteArray packs = ReadBytes(index);
+    packs.replace(R"("ludus.meadow")", R"("ludus.meadow", "ludus.extra")");
+    WriteBytes(index, packs);
+    REQUIRE(root.mkpath(QStringLiteral("ludus.extra/notices")) == true);
+    QByteArray extra = ReadBytes(root.filePath(QStringLiteral("ludus.ground/environment.pack.json")));
+    extra.replace("ludus.ground", "ludus.extra");
+    WriteBytes(root.filePath(QStringLiteral("ludus.extra/environment.pack.json")), extra);
+    WriteBytes(root.filePath(QStringLiteral("ludus.extra/notices/LICENSE.txt")),
+               ReadBytes(root.filePath(QStringLiteral("ludus.ground/notices/LICENSE.txt"))));
+    EnvironmentPackWorkflow author(nullptr, project.path(), library.path());
+    REQUIRE(author.SetPackSelected(QStringLiteral("ludus.meadow"), true) == true);
+    OpenPreset(author, ApplyPreset);
+    REQUIRE(author.InstallSelection() == true);
+    const QString source = QDir(project.path()).filePath(QStringLiteral("ludus.environment.json"));
+    const QByteArray original = ReadBytes(source);
+    EnvironmentPackWorkflow reopened(nullptr, project.path(), library.path());
+    REQUIRE(reopened.SetPackSelected(QStringLiteral("ludus.extra"), true) == true);
+    REQUIRE(reopened.CheckSelection() == true);
+    REQUIRE(reopened.InstallSelection() == true);
+    CHECK(ReadBytes(source).count("ludus.extra") == 2);
+    REQUIRE(reopened.SetPackSelected(QStringLiteral("ludus.extra"), false) == true);
+    REQUIRE(reopened.CheckSelection() == true);
+    REQUIRE(reopened.InstallSelection() == true);
+    CHECK(ReadBytes(source) == original);
 }
 
 TEST_CASE("A renamed mesh needs an explicit override remap before a pack upgrade", "[editor][environment_pack]")

@@ -116,6 +116,17 @@ ResolveEnvironment(std::string_view projectRoot,
                    PackFindings& outFindings,
                    EnvironmentVersionPreference preference = EnvironmentVersionPreference::Oldest) noexcept;
 
+/// @brief Update exact pins after a deliberate change to a preset's direct pack requirements.
+/// Retains surviving versions and digests, removes unreachable pins and pins new dependencies. Call only for an
+/// explicit selection edit. ResolveEnvironment still verifies all digests before installation or sharing.
+/// @param library Available releases.
+/// @param inoutProject Selection with edited Packs. Pins change only on success. Unpinned selections stay unpinned.
+/// @param outFindings Replaced with selection or content diagnostics.
+/// @return Success when the edit can be represented, otherwise the selection or allocation failure.
+[[nodiscard]] PackStatus ReconcileEnvironmentPins(const EnvironmentPackLibrary& library,
+                                                  EnvironmentProject& inoutProject,
+                                                  PackFindings& outFindings) noexcept;
+
 /// @brief A project's pack selection together with the file state it was read from.
 struct EnvironmentProjectSource final
 {
