@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "Distance",
+  "mode": "Collection",
+  "input_capacity": 16,
+  "output_capacity": 16,
+  "reads": [
+    {"name":"OriginWorld","kind":"PositionWorld","type":"Float32","lanes":3,"unit":"m","space":"World"},
+    {"name":"SourceWorld","kind":"PositionWorld","entity":"light","type":"Float32","lanes":3,"unit":"m","space":"World"}
+  ],
+  "outputs": [{"name":"Distance","type":"Float32","unit":"m"}]
+}
