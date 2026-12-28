@@ -369,6 +369,8 @@ private:
     RenderScene Scene_;
     RenderScene PreviousScene_;
     bool AwaitingViewport_ = false;
+    /// While AwaitingViewport_, the candidate's RenderPreview scene serial: only its own frame commits it.
+    foundation::uint64 mAwaitedSceneSerial = 0;
     /// PausePreview stopped the viewport; its stop does not roll back an operation awaiting its first frame.
     bool mIsPreviewPaused = false;
     QString Error_;

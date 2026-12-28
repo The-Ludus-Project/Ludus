@@ -660,6 +660,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
         ClearEnvironmentPreview();
         mIsViewHeld = false;
         ++mWorldRevision;
+        ++mSceneSerial;
         Scene_ = {};
         mSurfaceBake.SetScene(Scene_);
         notifyProbeBakeChanged();
@@ -717,6 +718,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
     Residency_.Swap(residency);
     EndFirstPerson();
     ++mWorldRevision;
+    ++mSceneSerial;
     Scene_ = scene;
     mSurfaceBake.SetScene(Scene_);
     mSceneBoundsWorld = sceneBoundsWorld;
@@ -2454,6 +2456,7 @@ bool RenderPreview::prepare()
         {
             return false;
         }
+        mPreparedSceneSerial = mSceneSerial;
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
         mBrowserPreparedSceneIdentity = Scene_.Identity;
 #    elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -2498,10 +2501,11 @@ void RenderPreview::SetProjectGraphProblem(const QString& problem)
         }
     }
 }
-void RenderPreview::NotifyProjectFrame()
+void RenderPreview::NotifyProjectFrame(uint64 sceneSerial)
 {
     if (isDelegatingToProjectGraph() == true && OwnsDevice_ == true)
     {
+        mCompletedSceneSerial = sceneSerial;
         mHasFrame = true;
         ++Frames_;
         Status_ = QStringLiteral("World viewport updated.");
@@ -2642,6 +2646,7 @@ void RenderPreview::Tick()
             fail(QStringLiteral("GPU viewport image is unavailable. World edits are preserved."));
             return;
         }
+        mCompletedSceneSerial = mSubmittedSceneSerial;
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
         mBrowserCompletedSceneIdentity = mBrowserSubmittedSceneIdentity;
 #    elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -2696,6 +2701,7 @@ void RenderPreview::Tick()
             if (mBrowserGraph->GetImageSerial() != previousImage)
             {
                 mBrowserCompletedSceneIdentity = mBrowserGraph->GetImageWorld();
+                mCompletedSceneSerial = mBrowserGraph->GetImageSceneSerial();
                 mHasFrame = true;
                 ++Frames_;
                 Q_EMIT FrameReady();
@@ -2802,6 +2808,7 @@ void RenderPreview::Tick()
     // Arm immediately before the viewport frame so the probe encloses it, not a shadow submission.
     PrepareGpuProfileFrame();
     mProducer = {};
+    mSubmittedSceneSerial = mPreparedSceneSerial;
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
     mBrowserSubmittedSceneIdentity = mBrowserPreparedSceneIdentity;
 #    elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -2815,6 +2822,15 @@ void RenderPreview::Tick()
         mIsRasterSubmissionOpen =
             rhi::GetDeviceInfo(Device_, after) == rhi::DeviceStatus::Ready && after.FrameOpen == true;
         mFramePump.SetProducerPending(mIsRasterSubmissionOpen);
+        if (rendered == rhi::RasterStatus::NotReady && mIsRasterSubmissionOpen == false && mHasPendingFrame == true &&
+            HasCurrentSceneFrame() == false)
+        {
+            // Both images are leased, this one by a frame of an earlier scene that no viewport took, as while
+            // one holds its shown image. Return it, or the current scene never gets an image to draw into.
+            static_cast<void>(mResources->Viewport.Release(mPendingFrame));
+            mHasPendingFrame = false;
+            mFramePump.Wake();
+        }
         return;
     }
     if (rendered != rhi::RasterStatus::Ready)

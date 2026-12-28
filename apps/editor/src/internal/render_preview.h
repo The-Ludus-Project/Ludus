@@ -427,9 +427,10 @@ public:
     /// refuses Start and fails pending scene preparation without destroying the last frame
     /// or device. Clearing the problem permits an explicit retry.
     void SetProjectGraphProblem(const QString& problem);
-    /// Publish completion of the current World extraction from the delegated graph producer.
+    /// Publish completion of a World extraction from the delegated graph producer.
     /// Ignored while inspecting ray paths, when this preview produces its own frames.
-    void NotifyProjectFrame();
+    /// @param sceneSerial GetSceneSerial at that extraction, for GetCompletedSceneSerial.
+    void NotifyProjectFrame(foundation::uint64 sceneSerial);
     /// Draw this viewport's built-in raster scene from the free editor camera even while
     /// UseProjectGraph delegates frame production, for ray path inspection; false returns frame
     /// production to the project graph. Raster navigation needs no ray hardware. The scene target
@@ -491,6 +492,27 @@ public:
     [[nodiscard]] LUDUS_INLINE bool FrameAvailable() const noexcept
     {
         return mHasFrame;
+    }
+    /// Serial of the scene that SetScene last installed or cleared; 0 before the first. Every
+    /// replacement gets a new serial, even one that returns to an earlier identity. SetScene of
+    /// the current identity keeps it.
+    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetSceneSerial() const noexcept
+    {
+        return mSceneSerial;
+    }
+    /// Scene serial whose extraction the last completed frame drew, from whichever producer drew
+    /// it. A frame submitted before SetScene can complete after it, so a FrameReady receiver that
+    /// acts on a particular scene compares this with that scene's serial. Such a frame
+    /// stays pending for TakeFrame until the current scene needs its image to draw into.
+    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetCompletedSceneSerial() const noexcept
+    {
+        return mCompletedSceneSerial;
+    }
+    /// Whether a completed frame of the current scene is available; FrameAvailable also accepts a
+    /// frame of the scene before it.
+    [[nodiscard]] LUDUS_INLINE bool HasCurrentSceneFrame() const noexcept
+    {
+        return mHasFrame == true && mCompletedSceneSerial == mSceneSerial;
     }
     [[nodiscard]] platform::NativeWindowInfo WindowInfo() const noexcept;
     /// Drawable view size before the edit-preview rendering cap, in physical pixels.
@@ -695,6 +717,11 @@ private:
     graphics::rhi::SubmissionToken mProducer;
     foundation::uint64 mWorldRevision = 0;
     foundation::uint64 mCameraRevision = 0;
+    foundation::uint64 mSceneSerial = 0;
+    /// Scene serial of the prepared view, of the frame in flight and of the last completed frame.
+    foundation::uint64 mPreparedSceneSerial = 0;
+    foundation::uint64 mSubmittedSceneSerial = 0;
+    foundation::uint64 mCompletedSceneSerial = 0;
     void notifyProbeBakeChanged();
     WorldProbeBakeStatus mReportedProbeBakeStatus = WorldProbeBakeStatus::Disabled;
     WorldLightingFrame mPreparedWorldLighting;

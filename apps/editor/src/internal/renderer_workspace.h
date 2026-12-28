@@ -829,6 +829,8 @@ private:
     void expandSceneBundle(bool isExpanded);
     void applySourceEdit();
     void setProblem(QString& inoutProblem, const QString& text);
+    /// Set mExtractionProblem for the preview source's current scene; empty text clears it.
+    void setExtractionProblem(const QString& text);
     void refreshRenderWarning(const RenderScene& scene);
     /// Declaration that the drawing graph's passes satisfy, or zero when it was not built from the selected Scene.
     [[nodiscard]] foundation::uint32 findSuggestedSceneIntent() const;
@@ -1304,7 +1306,13 @@ private:
     foundation::uint64 mPreviewRevision = 0;
     bool mArePreviewInputsDirty = true;
     QSize mPreviewTargetSize;
-    QByteArray mPreviewSceneIdentity;
+    /// RenderPreview::GetSceneSerial the graph inputs were last brought up to date with; 0 forces an update.
+    foundation::uint64 mPreviewSceneSerial = 0;
+    /// Scene serial of the extraction behind mPreviewRevision. An empty World updates
+    /// mPreviewSceneSerial without extracting, so frames still show this scene.
+    foundation::uint64 mExtractedSceneSerial = 0;
+    /// Scene serial whose extraction reported mExtractionProblem.
+    foundation::uint64 mExtractionProblemSceneSerial = 0;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     foundation::uint64 mSequencePreviewRevision = 0;
 #endif

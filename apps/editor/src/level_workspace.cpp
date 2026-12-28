@@ -221,6 +221,12 @@ LevelWorkspace::LevelWorkspace(const ToolingPaths& tooling, QWidget* parent) : Q
         }
         if (AwaitingViewport_)
         {
+            if (Preview_.GetCompletedSceneSerial() != mAwaitedSceneSerial)
+            {
+                // Submitted for the scene before the candidate, or for an earlier attempt at it. It retires
+                // through the viewport's ordinary leases and neither commits nor replaces the held image.
+                return;
+            }
             AwaitingViewport_ = false;
             Preview_.SetNeedsValidationFrame(false);
             if (Operation_ == QStringLiteral("import"))
@@ -1036,9 +1042,11 @@ void LevelWorkspace::Publish()
         return;
     }
     PreviousScene_ = Preview_.Scene();
-    const bool existingFrame = Preview_.FrameAvailable() && PreviousScene_.PacketIdentity == Scene_.PacketIdentity &&
-                               PreviousScene_.AssetsIdentity == Scene_.AssetsIdentity;
-    if (existingFrame == false)
+    // A frame that predates PreviousScene_ does not validate it, so it cannot validate an identical candidate.
+    const bool hasExistingFrame = Preview_.HasCurrentSceneFrame() &&
+                                  PreviousScene_.PacketIdentity == Scene_.PacketIdentity &&
+                                  PreviousScene_.AssetsIdentity == Scene_.AssetsIdentity;
+    if (hasExistingFrame == false)
     {
         Viewport_->HoldFrame();
     }
@@ -1048,7 +1056,7 @@ void LevelWorkspace::Publish()
         Rollback(Preview_.Status());
         return;
     }
-    if (Scene_.Identity.isEmpty() || existingFrame)
+    if (Scene_.Identity.isEmpty() || hasExistingFrame)
     {
         if (Operation_ == QStringLiteral("import"))
         {
@@ -1080,6 +1088,7 @@ void LevelWorkspace::Publish()
         return;
     }
     AwaitingViewport_ = true;
+    mAwaitedSceneSerial = Preview_.GetSceneSerial();
     Preview_.SetNeedsValidationFrame(true);
     const bool isStarting = Preview_.Start();
     if (AwaitingViewport_ == false)

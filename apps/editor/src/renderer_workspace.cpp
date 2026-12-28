@@ -1639,7 +1639,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         mActiveRequest = 0;
         mJob.Cancel();
         mHasPendingWorkerBuild = false;
-        mPreviewSceneIdentity.clear();
+        mPreviewSceneSerial = 0;
         mPreviewInputIdentity.clear();
         mArePreviewInputsDirty = true;
         mIsDefaultPreview = false;
@@ -1848,10 +1848,10 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     {
         connect(mPreviewOrNull, &RenderGraphPreview::FramePresented, this, [this]() {
             if (mPreviewSourceOrNull != nullptr && mPreviewOrNull->GetPresentedRevision() == mPreviewRevision &&
-                mPreviewSourceOrNull->Scene().Identity == mPreviewSceneIdentity &&
+                mPreviewSourceOrNull->GetSceneSerial() == mExtractedSceneSerial &&
                 mPreviewSourceOrNull->GetDeviceSerial() == mPreviewDeviceSerial)
             {
-                mPreviewSourceOrNull->NotifyProjectFrame();
+                mPreviewSourceOrNull->NotifyProjectFrame(mExtractedSceneSerial);
             }
         });
     }
@@ -2366,7 +2366,7 @@ void RendererWorkspace::showDocument(const RenderGraphDocument& document)
     mExtractionProblem.clear();
     mActivationProblem.clear();
     mUniformProblem.clear();
-    mPreviewSceneIdentity.clear();
+    mPreviewSceneSerial = 0;
     mArePreviewInputsDirty = true;
     prepareDefaultPreview();
     mSelectedFile = mDocument.GetRootGraph();
@@ -2899,7 +2899,11 @@ QString RendererWorkspace::GetRenderProblem() const
 }
 QString RendererWorkspace::GetScenePreparationProblem() const
 {
-    if (mExtractionProblem.isEmpty() == false)
+    // A problem of the scene before the current one says nothing about the scene now being prepared.
+    const bool hasCurrentExtractionProblem =
+        mExtractionProblem.isEmpty() == false &&
+        (mPreviewSourceOrNull == nullptr || mPreviewSourceOrNull->GetSceneSerial() == mExtractionProblemSceneSerial);
+    if (hasCurrentExtractionProblem == true)
     {
         return mExtractionProblem;
     }
@@ -2926,7 +2930,7 @@ QString RendererWorkspace::GetScenePreparationProblem() const
         }
     }
 #endif
-    return GetRenderProblem();
+    return mBuildProblem;
 }
 void RendererWorkspace::prepareDefaultPreview()
 {
@@ -3135,6 +3139,19 @@ void RendererWorkspace::setProblem(QString& inoutProblem, const QString& text)
     {
         inoutProblem = text;
         renderStatus();
+        Q_EMIT RenderProblemChanged();
+    }
+}
+void RendererWorkspace::setExtractionProblem(const QString& text)
+{
+    const uint64 sceneSerial = mPreviewSourceOrNull != nullptr ? mPreviewSourceOrNull->GetSceneSerial() : 0;
+    // The same text for another scene is a new failure: an operation waiting for that scene needs its signal.
+    const bool isRepeatedForNewScene =
+        text.isEmpty() == false && mExtractionProblem == text && mExtractionProblemSceneSerial != sceneSerial;
+    mExtractionProblemSceneSerial = sceneSerial;
+    setProblem(mExtractionProblem, text);
+    if (isRepeatedForNewScene == true)
+    {
         Q_EMIT RenderProblemChanged();
     }
 }
@@ -7052,7 +7069,10 @@ void RendererWorkspace::SetPreviewSource(RenderPreview* sourceOrNull)
     mProfiledDeviceSerial = 0;
     refreshDeviceProfile();
     mPreviewDeviceSerial = 0;
-    mPreviewSceneIdentity.clear();
+    // Serials are per source: none of the previous source's can match the next one's scenes.
+    mPreviewSceneSerial = 0;
+    mExtractedSceneSerial = 0;
+    mExtractionProblemSceneSerial = 0;
     mArePreviewInputsDirty = true;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     if (mPreviewSourceOrNull != nullptr && mPreviewOrNull != nullptr)
@@ -7297,7 +7317,7 @@ public:
             }
         }
         mWorkspace.mPreviewOrNull->SetPassValues(passes);
-        if (mWorkspace.mPreviewRevision == 0 || mWorkspace.mPreviewSceneIdentity.isEmpty() == true)
+        if (mWorkspace.mPreviewRevision == 0 || mWorkspace.mPreviewSceneSerial == 0)
         {
             return 0;
         }
@@ -7387,7 +7407,7 @@ void RendererWorkspace::ServicePreview()
         if (preview.Attach(mPreviewSourceOrNull->GetDevice(), mPreviewSourceOrNull->GetSurface()) == true)
         {
             mPreviewDeviceSerial = mPreviewSourceOrNull->GetDeviceSerial();
-            mPreviewSceneIdentity.clear();
+            mPreviewSceneSerial = 0;
             mArePreviewInputsDirty = true;
             refreshDeviceProfile();
         }
@@ -7431,19 +7451,21 @@ void RendererWorkspace::ServicePreview()
         graphics::renderer::ViewDescription view;
         QString error;
         const RenderScene& scene = mPreviewSourceOrNull->Scene();
+        // The serial, not the identity: a frame of an earlier extraction must not stand for a scene reopened since.
+        const uint64 sceneSerial = mPreviewSourceOrNull->GetSceneSerial();
         const uint64 sequenceRevision = mPreviewSourceOrNull->GetSequencePreviewRevision();
-        const bool hasChangedScene = scene.Identity != mPreviewSceneIdentity ||
+        const bool hasChangedScene = sceneSerial != mPreviewSceneSerial ||
                                      sequenceRevision != mSequencePreviewRevision || surfaceBake != mPreviewSurfaceBake;
         if (scene.ShouldUseEmptyWorldView() == true)
         {
             // Nothing to extract, and no geometry to bound a finite projection. This is not a
             // problem: the World viewport draws the empty World with its built-in view meanwhile.
-            if (scene.Identity != mPreviewSceneIdentity)
+            if (sceneSerial != mPreviewSceneSerial)
             {
-                setProblem(mExtractionProblem, {});
+                setExtractionProblem({});
                 mPreviewStatus->setText(
                     QStringLiteral("The World has no objects yet; the graph renders once it has some."));
-                mPreviewSceneIdentity = scene.Identity;
+                mPreviewSceneSerial = sceneSerial;
             }
         }
         else
@@ -7452,10 +7474,10 @@ void RendererWorkspace::ServicePreview()
                                                                          static_cast<uint32>(target.height()),
                                                                          view,
                                                                          error);
-            if (hasView == false && scene.Identity != mPreviewSceneIdentity)
+            if (hasView == false && scene.Identity.isEmpty() == false && sceneSerial != mPreviewSceneSerial)
             {
                 mPreviewStatus->setText(error);
-                setProblem(mExtractionProblem, error);
+                setExtractionProblem(error);
             }
             view.RasterExposureStops = mPreviewSourceOrNull->GetRasterExposureStops();
             const ViewportExposure exposure = mPreviewSourceOrNull->ResolveExposure();
@@ -7500,14 +7522,14 @@ void RendererWorkspace::ServicePreview()
                                                   RenderGraphMaterialSource::Preview,
                                                   shouldOmitVoxelChunkMeshes) == true)
                     {
-                        setProblem(mExtractionProblem, {});
+                        setExtractionProblem({});
                         extraction.ContentRevision = mPreviewRevision;
                         preview.SetExtraction(extraction);
                         hasUpdatedInputs = true;
                     }
                     else
                     {
-                        setProblem(mExtractionProblem, error);
+                        setExtractionProblem(error);
                         mPreviewStatus->setText(error);
                     }
                 }
@@ -7521,7 +7543,8 @@ void RendererWorkspace::ServicePreview()
                                                   : hasMovedCamera == true ? QStringLiteral("Camera moved")
                                                                            : QStringLiteral("View settings changed"),
                                                   hasMovedCamera);
-                    mPreviewSceneIdentity = scene.Identity;
+                    mPreviewSceneSerial = sceneSerial;
+                    mExtractedSceneSerial = sceneSerial;
                     mPreviewSurfaceBake = surfaceBake;
                     mSequencePreviewRevision = sequenceRevision;
                     mPreviewWorldToClip = view.WorldToClip;

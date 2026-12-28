@@ -146,6 +146,10 @@ const QByteArray& BrowserRenderGraph::GetImageWorld() const noexcept
 {
     return mImageWorld;
 }
+uint64 BrowserRenderGraph::GetImageSceneSerial() const noexcept
+{
+    return mImageSceneSerial;
+}
 const QString& BrowserRenderGraph::GetStatus() const noexcept
 {
     return mStatus;
@@ -443,6 +447,7 @@ void BrowserRenderGraph::draw(const RenderPreview& preview, const QSize& drawabl
         return;
     }
     mRenderedWorld = preview.Scene().Identity;
+    mRenderedSceneSerial = preview.GetSceneSerial();
     submitGraph();
 }
 
@@ -659,6 +664,7 @@ void BrowserRenderGraph::finishReadback()
     }
     mImage = mReader.TakeImage();
     mImageWorld = mRenderedWorld;
+    mImageSceneSerial = mRenderedSceneSerial;
     ++mImageSerial;
     mStatus = mSelection;
     mPhase = Phase::Graph;

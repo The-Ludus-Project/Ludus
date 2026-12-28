@@ -29,6 +29,8 @@ public:
     [[nodiscard]] const QImage& GetImage() const noexcept;
     [[nodiscard]] foundation::uint64 GetImageSerial() const noexcept;
     [[nodiscard]] const QByteArray& GetImageWorld() const noexcept;
+    /// RenderPreview::GetSceneSerial at the submission that drew GetImage; 0 before the first image.
+    [[nodiscard]] foundation::uint64 GetImageSceneSerial() const noexcept;
     [[nodiscard]] const QString& GetStatus() const noexcept;
 
 private:
@@ -77,6 +79,8 @@ private:
     foundation::uint64 mRenderedGeneration = 0;
     foundation::uint64 mRenderedRevision = 0;
     foundation::uint64 mImageSerial = 0;
+    foundation::uint64 mRenderedSceneSerial = 0;
+    foundation::uint64 mImageSceneSerial = 0;
     foundation::uint32 mColorResource = 0;
     foundation::uint32 mCameraCount = 0;
     bool mIsActivationReady = false;
