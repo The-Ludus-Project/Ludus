@@ -11681,13 +11681,39 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
     world.show();
     REQUIRE(world.Open(QFileInfo(file).canonicalFilePath()) == true);
     world.ResumePreview();
-    source.SetExposureMode(ViewportExposureMode::Graph);
     PreviewViewport* viewportOrNull = world.findChild<PreviewViewport*>(QStringLiteral("worldViewport"));
     REQUIRE(viewportOrNull != nullptr);
     RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
     REQUIRE(graphOrNull != nullptr);
     QComboBox* sizeOrNull = viewportOrNull->findChild<QComboBox*>(QStringLiteral("viewportSize"));
     REQUIRE(sizeOrNull != nullptr);
+    // Like the other native viewport journeys, service Qt Quick even when the test window is occluded.
+    // An idle display link can otherwise leave both presentation and the asynchronous grab waiting.
+    const auto waitForFrame = [&](const auto& isReady) {
+        constexpr int32 TIMEOUT_MILLISECONDS = LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS * 1000;
+        constexpr int32 DRAW_INTERVAL_MILLISECONDS = 100;
+        qint64 nextDraw = DRAW_INTERVAL_MILLISECONDS;
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            QTest::qWait(1);
+            workspace.ServicePreview();
+            if (graphOrNull->HasGpuFrame() == true && timer.elapsed() >= nextDraw)
+            {
+                QQuickWindow* windowOrNull = FindLiveViewportWindowOrNull();
+                if (windowOrNull != nullptr)
+                {
+                    static_cast<void>(windowOrNull->grabWindow());
+                }
+                nextDraw = timer.elapsed() + DRAW_INTERVAL_MILLISECONDS;
+            }
+        }
+        return isReady();
+    };
+    REQUIRE(waitForFrame([&]() { return source.HasDevice() == true && source.Scene().Identity.isEmpty() == false; }) ==
+            true);
+    source.SetExposureMode(ViewportExposureMode::Graph);
     const auto capture = [&](const QString& name,
                              int32 eyeZ,
                              const QString& size,
@@ -11728,7 +11754,6 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
         source.RestoreNavigation(navigation);
         renderer::ViewDescription view;
         const auto hasPresented = [&]() {
-            workspace.ServicePreview();
             return graphOrNull->GetPresentedRevision() > revision && graphOrNull->TryGetPresentedView(view) == true &&
                    view.CameraPosition.Z == static_cast<float32>(eyeZ) && view.CameraPosition.Y == 2 &&
                    view.Atmosphere.Fog.MinimumLocalStepMetres == stride && view.CameraPosition.X == x &&
@@ -11738,8 +11763,11 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
                                                              graphOrNull->GetDisplayFrames().GetLatestSerial()
                                                        : graphOrNull->GetImage().height() == height);
         };
-        constexpr int32 TIMEOUT_MILLISECONDS = LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS * 1000;
-        const bool isPresented = QTest::qWaitFor(hasPresented, TIMEOUT_MILLISECONDS);
+        const bool isPresented = waitForFrame(hasPresented);
+        CAPTURE(revision,
+                graphOrNull->GetPresentedRevision(),
+                viewportOrNull->GetPresentedGraphFrameSerial(),
+                graphOrNull->GetDisplayFrames().GetLatestSerial());
         INFO(graphOrNull->GetStatus().toStdString());
         INFO(workspace.GetRenderProblem().toStdString());
         REQUIRE(isPresented == true);
@@ -11751,8 +11779,10 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
         CHECK(graphOrNull->GetUnrenderedWorldFeatures() == 0);
         const QString path = QDir(output).filePath(name);
         REQUIRE(viewportOrNull->SaveScreenshot(path, error) == true);
-        REQUIRE(QTest::qWaitFor([&]() { return viewportOrNull->IsTakingScreenshot() == false; },
-                                TIMEOUT_MILLISECONDS) == true);
+        REQUIRE(waitForFrame([&]() { return viewportOrNull->IsTakingScreenshot() == false; }) == true);
+        INFO(viewportOrNull->GetScreenshotError().toStdString());
+        REQUIRE(viewportOrNull->GetScreenshotError().isEmpty() == true);
+        REQUIRE(viewportOrNull->GetScreenshotPath() == path);
         const QImage image(path);
         REQUIRE(image.height() == height);
         return image;
