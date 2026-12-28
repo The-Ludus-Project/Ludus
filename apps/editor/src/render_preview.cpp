@@ -2560,11 +2560,17 @@ bool RenderPreview::prepare()
                                                                  lens.FarPlane,
                                                                  hasBounds == true ? &boundsWorld : nullptr);
         }
-        Description_ = description;
-        if (Accepted(mResources->UpdateView(description, Width_, Height_, Report_)) == false)
+        const rhi::RasterStatus updated = mResources->UpdateView(description, Width_, Height_, Report_);
+        if (updated == rhi::RasterStatus::NotReady)
+        {
+            // An earlier view is still uploading. The view stays dirty, so a later tick shows the latest camera.
+            return true;
+        }
+        if (Accepted(updated) == false)
         {
             return false;
         }
+        Description_ = description;
         mPreparedFrameIdentity =
         {
             .ValidationRequest = mActiveValidationRequest,

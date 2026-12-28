@@ -6032,6 +6032,10 @@ the coloured quads they are picked by.
 While the Sequencer shows a sample, actors are also drawn as those quads, at the
 sample's pose. Their sprites return when the sample is cleared.
 
+While a sprite upload is pending, the viewport keeps the last drawable view and does
+not start another one, so continuous navigation cannot keep replacing the upload.
+The latest camera follows once that view is ready.
+
 #### Editor, Play and installed player
 
 On Linux with software Vulkan (llvmpipe), the same World was drawn in the Editor's

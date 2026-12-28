@@ -273,6 +273,11 @@ rhi::RasterStatus PreviewGpuGeneration::UpdateView(const renderer::ViewDescripti
                                                    uint32 height,
                                                    renderer::ViewReport& inoutReport) noexcept
 {
+    if (Viewport.HasPendingView() == true)
+    {
+        // Replacing it before its upload is done would leave nothing drawable while the camera keeps moving.
+        return rhi::RasterStatus::NotReady;
+    }
     if (ShouldDrawSprites() == true)
     {
         return Sprites.UpdateView(Viewport, GetSnapshot(), view, width, height, inoutReport);

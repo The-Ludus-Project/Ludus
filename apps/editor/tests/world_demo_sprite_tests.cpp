@@ -1,13 +1,20 @@
 // The World demo's atlas-backed sprites in the World viewport, compared with the game itself.
 // See docs/architecture/renderer-systems.md#atlas-backed-sprites.
+#include "internal/preview_gpu_generation.h"
+#include "internal/preview_shader_set.h"
+#include "internal/preview_shading.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_panel.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
+#include "internal/viewport_device_description.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/content/sprite_format/limits.h>
 #include <ludus/content/sprite_format/luspr.h>
+#include <ludus/graphics/renderer/viewport.hpp>
+#include <ludus/graphics/rhi/lifetime.h>
+#include <ludus/graphics/rhi/rhi.h>
 #include <ludus/platform/hosted_window.h>
 
 #include <QByteArray>
@@ -329,6 +336,76 @@ TEST_CASE("The World viewport's scene carries the World demo's sprites and expla
     Write(outside, ReadMarkerAtlas());
     REQUIRE(QFile::link(outside, QDir(project.Root).filePath(QStringLiteral("art/link.luspr"))));
     expectRejected(MakeWorld(2, "art/link.luspr"), "art/link.luspr", "ludus-cook sprites");
+#endif
+}
+
+TEST_CASE("A sprite view that is still uploading is kept until it is drawable", "[editor][world-demo][sprites][gpu]")
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && defined(Q_OS_LINUX)
+    namespace rhi = ludus::graphics::rhi;
+    namespace renderer = ludus::graphics::renderer;
+    constexpr uint32 EXTENT_PIXELS = 64;
+    constexpr int32 WAIT_MILLISECONDS = 30000;
+    Project project;
+    MakeProject(project, MakeWorld(2, "art/marker.luspr"));
+    RenderScene scene;
+    QString error;
+    REQUIRE(LoadScene(project, MakeWorld(2, "art/marker.luspr"), scene, error));
+
+    rhi::Shutdown();
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    const rhi::DeviceStatus started = rhi::CreateDevice({ .Name = "Ludus sprite view test", .Version = 1 },
+                                                        { .Width = 1, .Height = 1 },
+                                                        MakeViewportDeviceDescription(),
+                                                        device,
+                                                        surface);
+    if (started != rhi::DeviceStatus::Ready)
+    {
+        SKIP("[capability-unavailable:portable-raster] No headless device; install lavapipe to run this test");
+    }
+    {
+        PreviewGpuGeneration generation(device, scene, PreviewShading::Albedo, PreviewShaderSet{});
+        const bool isPrepared = QTest::qWaitFor(
+            [&]() {
+                return rhi::PollLifetime(device) == rhi::RasterStatus::Ready &&
+                       generation.Prepare(surface, error) != PreviewPreparationStatus::Pending;
+            },
+            WAIT_MILLISECONDS);
+        INFO(error.toStdString());
+        REQUIRE(isPrepared == true);
+        REQUIRE(generation.IsPrepared() == true);
+        REQUIRE(generation.ShouldDrawSprites() == true);
+        const rhi::RasterStatus created = generation.Viewport.Initialize(generation.Renderer,
+                                                                         device,
+                                                                         EXTENT_PIXELS,
+                                                                         EXTENT_PIXELS,
+                                                                         1,
+                                                                         renderer::ViewportColorMode::Linear8);
+        REQUIRE((created == rhi::RasterStatus::Ready || created == rhi::RasterStatus::Pending));
+        const auto poll = [&]() {
+            return rhi::PollLifetime(device) == rhi::RasterStatus::Ready &&
+                   generation.Viewport.Poll() == rhi::RasterStatus::Ready;
+        };
+        REQUIRE(QTest::qWaitFor(poll, WAIT_MILLISECONDS) == true);
+
+        renderer::ViewDescription view;
+        view.ScheduledUpload = true;
+        renderer::ViewReport report;
+        REQUIRE(generation.UpdateView(view, EXTENT_PIXELS, EXTENT_PIXELS, report) == rhi::RasterStatus::Pending);
+        REQUIRE(generation.Viewport.HasPendingView() == true);
+        // A camera that moves on every tick asks again before the upload is done.
+        CHECK(generation.UpdateView(view, EXTENT_PIXELS, EXTENT_PIXELS, report) == rhi::RasterStatus::NotReady);
+        CHECK(generation.Viewport.HasPendingView() == true);
+        REQUIRE(QTest::qWaitFor([&]() { return poll() == true && generation.Viewport.HasPendingView() == false; },
+                                WAIT_MILLISECONDS) == true);
+        // The next request is accepted, so the latest camera follows.
+        const rhi::RasterStatus latest = generation.UpdateView(view, EXTENT_PIXELS, EXTENT_PIXELS, report);
+        CHECK((latest == rhi::RasterStatus::Ready || latest == rhi::RasterStatus::Pending));
+    }
+    rhi::Shutdown();
+#else
+    SKIP("Needs the native GPU preview's headless device");
 #endif
 }
 

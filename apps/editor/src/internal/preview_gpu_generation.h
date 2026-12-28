@@ -116,7 +116,8 @@ public:
     /// @param width Viewport width in pixels.
     /// @param height Viewport height in pixels.
     /// @param inoutReport Replaced when the view is accepted.
-    /// @return RasterViewport::Update's status; failure keeps the last drawable view.
+    /// @return NotReady while an earlier view is still pending, which stays: poll Viewport and ask again. Otherwise
+    /// RasterViewport::Update's status; failure keeps the last drawable view.
     [[nodiscard]] graphics::rhi::RasterStatus UpdateView(const graphics::renderer::ViewDescription& view,
                                                          foundation::uint32 width,
                                                          foundation::uint32 height,
