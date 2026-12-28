@@ -38,6 +38,7 @@ target_sources(
         src/weighted_reservoir.cpp
         src/stochastic_pairwise_mis.cpp
         src/multiple_importance.cpp
+        src/aperture.cpp
         src/orthonormal_basis.cpp
         src/ray_triangle.cpp
         src/metropolis.cpp
@@ -80,6 +81,7 @@ target_sources(
             include/ludus/foundation/math/weighted_reservoir.hpp
             include/ludus/foundation/math/stochastic_pairwise_mis.hpp
             include/ludus/foundation/math/multiple_importance.hpp
+            include/ludus/foundation/math/aperture.hpp
             include/ludus/foundation/math/orthonormal_basis.hpp
             include/ludus/foundation/math/ray_triangle.hpp
             include/ludus/foundation/math/metropolis.hpp
@@ -159,6 +161,7 @@ if(LUDUS_BUILD_TESTS)
             tests/weighted_reservoir_tests.cpp
             tests/stochastic_pairwise_mis_tests.cpp
             tests/multiple_importance_tests.cpp
+            tests/aperture_tests.cpp
             tests/orthonormal_basis_tests.cpp
             tests/ray_triangle_tests.cpp
             tests/metropolis_tests.cpp
@@ -211,4 +214,4 @@ endif()
 
 install(FILES shaders/prepared_categorical.slang include/ludus/foundation/math/detail/prepared_categorical_layout.h
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
-install(FILES shaders/elliptical_cone.slang shaders/math.slang shaders/complex.slang shaders/double_float.slang shaders/foundation_math.luslh shaders/gaussian.slang shaders/projected_solid_angle.slang shaders/linearly_transformed_cosine.slang shaders/weighted_reservoir.slang shaders/metropolis.slang shaders/shading_normal.slang shaders/stochastic_pairwise_mis.slang shaders/multiple_importance.slang shaders/orthonormal_basis.slang shaders/ray_triangle.slang DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
+install(FILES shaders/aperture.slang shaders/elliptical_cone.slang shaders/math.slang shaders/complex.slang shaders/double_float.slang shaders/foundation_math.luslh shaders/gaussian.slang shaders/projected_solid_angle.slang shaders/linearly_transformed_cosine.slang shaders/weighted_reservoir.slang shaders/metropolis.slang shaders/shading_normal.slang shaders/stochastic_pairwise_mis.slang shaders/multiple_importance.slang shaders/orthonormal_basis.slang shaders/ray_triangle.slang DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")

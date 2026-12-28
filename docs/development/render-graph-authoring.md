@@ -7619,6 +7619,8 @@ test `ludus_sdk_planar_mask` compares with plane geometry written out by hand. T
 (`planar_mask_tests.cpp`) compare membership, edges and sides with
 [planar constructive geometry](../modules/foundation/geometry.md), which shares no code with masks,
 and the field of a double slit with the sum of two Fresnel–Kirchhoff slits. The
+[shipped double-slit World](../architecture/scene-source-format.md#analytic-diffraction-controls)
+compares four edges with an exact solution of the same model. The
 [coverage ledger](gpu-coverage-ledger.md) records the adapters.
 
 ### Measure a field on a virtual detector
@@ -7813,7 +7815,7 @@ fields and powers with references that share no code with the renderer:
 The GPU cases (`render_graph_virtual_detector_tests.cpp`) compare every cell of the
 installed template with the CPU reference, and repeat the measurement from another
 inspection camera, which must reproduce every record bit for bit. The
-[shipped knife-edge and slit Worlds](../architecture/scene-source-format.md#analytic-diffraction-controls)
+[shipped knife-edge, slit and double-slit Worlds](../architecture/scene-source-format.md#analytic-diffraction-controls)
 repeat the comparison from saved files, in the Editor and in an installed SDK program.
 The [coverage ledger](gpu-coverage-ledger.md) records the adapters.
 
@@ -7854,6 +7856,10 @@ RGB contribution to a scalar sampling target. It returns the dot product with
 clamp or support floor in your estimator. For example, ReSTIR DI applies
 `max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA)`
 so a sample can retain support at a different receiver.
+
+To sample a camera aperture in a Slang shader, add `#include "aperture.slang"` and call
+[`SampleUnitAperture`](../modules/foundation/math.md#aperture-sampling). The scene
+interface does not include it, and the Shader API panel lists its declaration.
 
 A LUSL shader can include `spatial_antialiasing.luslh` for the FXAA 3.11 edge
 search that the [Antialias node](#antialias-raster-output) and the viewport share.

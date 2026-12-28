@@ -441,6 +441,7 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/complex.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/double_float.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang"
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/aperture.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
     # The headers LUSL programs include from the SDK (PROVIDED_HEADERS in render_graph_language.py), for
     # language assistance where no SDK is installed: the browser Editor.
@@ -1032,6 +1033,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/preview_viewport.h
     ${editor_viewport_sources}
     src/render_scene.cpp
+    src/internal/world_camera.h
+    src/world_camera.cpp
     src/internal/world_static_groom.h src/world_static_groom.cpp
     src/render_graph_luminaire_world.cpp
     src/world_lighting_scene.cpp
@@ -1090,6 +1093,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_material_creation.cpp
     src/internal/world_materials_panel.h
     src/world_materials_panel.cpp
+    src/internal/world_camera_panel.h
+    src/world_camera_panel.cpp
     src/internal/world_map.h
     src/world_map.cpp
     src/internal/world_map_view.h
@@ -1338,6 +1343,7 @@ target_link_libraries(ludus_editor_application
         Ludus::RuntimeConfigurationSchemas
         Ludus::FoundationMath
         Ludus::GameplayCamera
+        Ludus::PhysicalCameraSource
         Ludus::SequenceContent
         ludus_editor_file_write
         Ludus::GameplayWorld
@@ -2137,6 +2143,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_property_transactions_tests.cpp
         tests/world_names_layout_tests.cpp
         tests/world_hierarchy_tests.cpp
+        tests/world_camera_tests.cpp
         tests/world_start_view_tests.cpp
         tests/viewport_debug_tests.cpp
         tests/tooltip_text_tests.cpp
@@ -2306,6 +2313,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             Ludus::RuntimeConfigurationSchemas
             Ludus::FoundationMath
             Ludus::GameplayCamera
+            Ludus::PhysicalCameraSource
             Ludus::GameplayWorld
             Ludus::GraphicsRenderer
             Ludus::Resources

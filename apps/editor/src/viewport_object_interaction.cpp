@@ -1019,6 +1019,49 @@ QString ViewportObjectInteraction::PickMesh(QPointF positionPixel, const QRectF&
     math::Vector3 hitMesh;
     return pick(positionPixel, resolveFrame(outerFramePixel), hitMesh, nullptr, nullptr);
 }
+bool ViewportObjectInteraction::TryPickSurfacePoint(QPointF positionPixel,
+                                                    const QRectF& outerFramePixel,
+                                                    math::Vector3d& outPositionWorld)
+{
+    const QRectF framePixel = resolveFrame(outerFramePixel);
+    math::Vector3 hitMesh;
+    float64 distance = UNBOUNDED_PICK_DISTANCE;
+    const bool hasMesh = pick(positionPixel, framePixel, hitMesh, nullptr, nullptr, &distance).isEmpty() == false;
+    math::Matrix4 worldToClip;
+    math::Matrix4 clipToWorld;
+    math::Ray3 rayWorld;
+    if (framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false ||
+        math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success ||
+        TryMakePixelRay(clipToWorld, framePixel, positionPixel, rayWorld) == false)
+    {
+        return false;
+    }
+    AnalyticSurfacePick analytic;
+    if (TryPickAnalyticSurface(mPreviewOrNull->Scene(),
+                               rayWorld,
+                               distance,
+                               clipToWorld,
+                               analytic,
+                               mAreAnalyticSurfacesShown,
+                               mAreVoxelsShown,
+                               mAreFieldsShown) == true &&
+        // A field whose march failed is selectable but has no surface point.
+        analytic.NormalWorld != math::Vector3d{})
+    {
+        outPositionWorld = analytic.PositionWorld;
+        return true;
+    }
+    if (hasMesh == false)
+    {
+        return false;
+    }
+    outPositionWorld = {
+        static_cast<float64>(rayWorld.Origin.X) + static_cast<float64>(rayWorld.Direction.X) * distance,
+        static_cast<float64>(rayWorld.Origin.Y) + static_cast<float64>(rayWorld.Direction.Y) * distance,
+        static_cast<float64>(rayWorld.Origin.Z) + static_cast<float64>(rayWorld.Direction.Z) * distance,
+    };
+    return true;
+}
 ViewportObjectInteraction::ReceiverHit ViewportObjectInteraction::PickReceiver(QPointF positionPixel,
                                                                                const QRectF& outerFramePixel,
                                                                                QString& outObjectId,

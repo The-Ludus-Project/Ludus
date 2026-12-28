@@ -23,7 +23,7 @@ enum class EditorAxisView : foundation::uint8
 /// Number of EditorAxisView values, for enumeration and validation.
 inline constexpr foundation::usize EDITOR_AXIS_VIEW_COUNT = static_cast<foundation::usize>(EditorAxisView::Left) + 1;
 /// Lowest admitted perspective vertical field of view for editor navigation, in degrees.
-inline constexpr foundation::float32 MINIMUM_EDITOR_VERTICAL_FOV_DEGREES = 10;
+inline constexpr foundation::float32 MINIMUM_EDITOR_VERTICAL_FOV_DEGREES = 1;
 /// Highest admitted perspective vertical field of view for editor navigation, in degrees.
 inline constexpr foundation::float32 MAXIMUM_EDITOR_VERTICAL_FOV_DEGREES = 120;
 /// Find the axis view whose direction sample looks along, within a fraction of a degree.

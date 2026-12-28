@@ -63,6 +63,7 @@ bool ExerciseInstalledRigidExample() noexcept;
 bool ExerciseInstalledCurves() noexcept;
 bool ExerciseInstalledGeometry() noexcept;
 bool ExerciseInstalledCamera() noexcept;
+bool ExerciseInstalledPhysicalCamera() noexcept;
 bool ExerciseInstalledCameraDirector() noexcept;
 bool ExerciseInstalledCameraCollision() noexcept;
 bool ExerciseInstalledCameraVisibility() noexcept;
@@ -288,7 +289,7 @@ int main()
     {
         return 91;
     }
-    if (ExerciseInstalledCamera() == false)
+    if (ExerciseInstalledCamera() == false || ExerciseInstalledPhysicalCamera() == false)
     {
         return 41;
     }

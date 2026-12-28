@@ -3,6 +3,7 @@
 
 #include <ludus/content/sequence_content/sequence_content.h>
 
+#include <ludus/content/camera_source/physical_camera_source.h>
 #include <ludus/content/sequence_format/luseq.h>
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -28,7 +29,7 @@ namespace
 {
 /// Parser workspace for a maximal source: yyjson's worst-case estimate is about sixteen bytes per input byte.
 constexpr usize MAX_SOURCE_WORKSPACE_BYTES = MAX_SOURCE_BYTES * 16; // ludus-style: magic-number yyjson estimate
-/// Deepest nesting: root, bindings, binding, camera, lens.
+/// Deepest nesting: root, bindings, binding, camera, physical, sensor.
 constexpr usize MAX_SOURCE_DEPTH = 6;
 /// Largest array: one track's keys.
 constexpr usize MAX_SOURCE_ARRAY_ELEMENTS = sequence_format::MAX_KEYS;
@@ -39,7 +40,7 @@ constexpr usize QUATERNION_COMPONENTS = 4;
 /// Component index of a quaternion's scalar part in (x, y, z, w) order.
 constexpr usize QUATERNION_W_INDEX = 3;
 constexpr usize BINDING_KIND_COUNT = 3;
-constexpr usize CHANNEL_COUNT = 7;
+constexpr usize CHANNEL_COUNT = 12;
 constexpr usize INTERPOLATION_COUNT = 2;
 constexpr usize PROJECTION_COUNT = 3;
 constexpr usize NIBBLE_BITS = 4;
@@ -47,6 +48,18 @@ constexpr foundation::uint8 NIBBLE_MASK = 0x0F;
 /// Deepest writer nesting; MAX_SOURCE_DEPTH plus inline value arrays.
 constexpr usize MAX_WRITER_DEPTH = 8;
 constexpr std::string_view HEX_DIGITS = "0123456789abcdef";
+/// Value of a focus-distance key at infinity, as in a camera's physical block.
+constexpr std::string_view INFINITE_FOCUS = "infinity";
+
+/// Whether a channel exists only in source version 2.
+bool IsPhysicalChannel(sequencer::SequenceChannel channel) noexcept
+{
+    return channel == sequencer::SequenceChannel::CameraFocalLength ||
+           channel == sequencer::SequenceChannel::CameraFNumber ||
+           channel == sequencer::SequenceChannel::CameraExposureTime ||
+           channel == sequencer::SequenceChannel::CameraIso ||
+           channel == sequencer::SequenceChannel::CameraFocusDistance;
+}
 
 struct NamedTag final
 {
@@ -67,6 +80,11 @@ constexpr foundation::StaticArray<NamedTag, CHANNEL_COUNT> CHANNELS{{
     {"camera-position", static_cast<foundation::uint8>(sequencer::SequenceChannel::CameraPosition)},
     {"camera-rotation", static_cast<foundation::uint8>(sequencer::SequenceChannel::CameraRotation)},
     {"camera-lens", static_cast<foundation::uint8>(sequencer::SequenceChannel::CameraLens)},
+    {"camera-focal-length", static_cast<foundation::uint8>(sequencer::SequenceChannel::CameraFocalLength)},
+    {"camera-f-number", static_cast<foundation::uint8>(sequencer::SequenceChannel::CameraFNumber)},
+    {"camera-exposure-time", static_cast<foundation::uint8>(sequencer::SequenceChannel::CameraExposureTime)},
+    {"camera-iso", static_cast<foundation::uint8>(sequencer::SequenceChannel::CameraIso)},
+    {"camera-focus-distance", static_cast<foundation::uint8>(sequencer::SequenceChannel::CameraFocusDistance)},
 }};
 constexpr foundation::StaticArray<NamedTag, INTERPOLATION_COUNT> INTERPOLATIONS{{
     {"step", static_cast<foundation::uint8>(sequencer::SequenceInterpolation::Step)},
@@ -166,6 +184,8 @@ private:
     readQuaternion(JsonValue object, std::string_view key, const FieldPath& path, math::Quaternion& outValue) noexcept;
     bool readLens(JsonValue object, std::string_view key, const FieldPath& path, camera::CameraLens& outLens) noexcept;
     bool readInterpolation(JsonValue key, const FieldPath& path, sequencer::SequenceInterpolation& outValue) noexcept;
+    bool readPhysical(JsonValue camera, const FieldPath& path, SequenceBindingRecord& inoutBinding) noexcept;
+    bool readOpticsKey(JsonValue key, const FieldPath& path, bool canBeInfinite) noexcept;
     bool readWorld(JsonValue root) noexcept;
     bool readBinding(JsonValue value, const FieldPath& path) noexcept;
     bool readTrack(JsonValue value, const FieldPath& path) noexcept;
@@ -175,7 +195,55 @@ private:
 
     SequenceDocument& mDocument;
     SequenceContentError& mError;
+    uint64 mVersion = SOURCE_VERSION_1;
 };
+
+bool SourceReader::readPhysical(JsonValue camera, const FieldPath& path, SequenceBindingRecord& inoutBinding) noexcept
+{
+    const JsonValue block = camera.Get(camera_source::PHYSICAL_CAMERA_MEMBER);
+    if (block.Valid() == false)
+    {
+        return true;
+    }
+    const FieldPath member = path.Member(camera_source::PHYSICAL_CAMERA_MEMBER);
+    camera_source::PhysicalCameraSourceError error;
+    // The lens beside the block always has a vertical field of view: the authored one, or a resolved copy of it.
+    if (camera_source::ReadPhysicalCamera(block,
+                                          {
+                                              .Role = camera_source::VerticalFovRole::Derived,
+                                              .Radians = inoutBinding.Camera.Lens.VerticalFov,
+                                          },
+                                          inoutBinding.Physical,
+                                          error) != camera_source::PhysicalCameraSourceStatus::Success)
+    {
+        internal::FailWithReason(mError,
+                                 SequenceContentStatus::Malformed,
+                                 error.Member.IsEmpty() == true ? member : member.Member(error.Member.GetView()),
+                                 error.Message.GetView());
+        return false;
+    }
+    inoutBinding.HasPhysicalSettings = true;
+    return true;
+}
+
+bool SourceReader::readOpticsKey(JsonValue key, const FieldPath& path, bool canBeInfinite) noexcept
+{
+    sequencer::SequenceOpticsKey value{};
+    JsonValue number;
+    std::string_view text;
+    if (hasOnlyMembers(key, {"tick", "interpolation", "value"}, path) == false ||
+        readUint64(key, "tick", path, value.Tick) == false ||
+        readInterpolation(key, path, value.Interpolation) == false || readMember(key, "value", path, number) == false)
+    {
+        return false;
+    }
+    value.IsInfinite = canBeInfinite == true && number.String(text) == true && text == INFINITE_FOCUS;
+    if (value.IsInfinite == false && readFloat32(number, path.Member("value"), value.Value) == false)
+    {
+        return false;
+    }
+    return mDocument.OpticsKeys.TryAdd(value) == true || fail(SequenceContentStatus::OutOfMemory, path);
+}
 
 bool SourceReader::hasOnlyMembers(JsonValue object,
                                   std::initializer_list<std::string_view> allowed,
@@ -555,10 +623,20 @@ bool SourceReader::readBinding(JsonValue value, const FieldPath& path) noexcept
             const FieldPath member = path.Member("camera");
             if (hasOnlyMembers(value, {"id", "label", "kind", "camera"}, path) == false ||
                 readMember(value, "camera", path, cameraValue) == false ||
-                hasOnlyMembers(cameraValue, {"position", "rotation", "lens", "output", "revision"}, member) == false ||
+                (mVersion == SOURCE_VERSION_1
+                     ? hasOnlyMembers(cameraValue, {"position", "rotation", "lens", "output", "revision"}, member)
+                     : hasOnlyMembers(cameraValue,
+                                      {"position",
+                                       "rotation",
+                                       "lens",
+                                       camera_source::PHYSICAL_CAMERA_MEMBER,
+                                       "output",
+                                       "revision"},
+                                      member)) == false ||
                 readVector3d(cameraValue, "position", member, binding.Camera.Pose.Position) == false ||
                 readQuaternion(cameraValue, "rotation", member, binding.Camera.Pose.Orientation) == false ||
                 readLens(cameraValue, "lens", member, binding.Camera.Lens) == false ||
+                readPhysical(cameraValue, member, binding) == false ||
                 readUint64(cameraValue, "output", member, binding.Camera.OutputId) == false ||
                 readUint64(cameraValue, "revision", member, binding.Camera.DefinitionRevision) == false)
             {
@@ -640,6 +718,12 @@ bool SourceReader::readKey(JsonValue key, const FieldPath& path, sequencer::Sequ
             isAdded = mDocument.LensKeys.TryAdd(value);
             break;
         }
+        case sequencer::SequenceChannel::CameraFocalLength:
+        case sequencer::SequenceChannel::CameraFNumber:
+        case sequencer::SequenceChannel::CameraExposureTime:
+        case sequencer::SequenceChannel::CameraIso:
+        case sequencer::SequenceChannel::CameraFocusDistance:
+            return readOpticsKey(key, path, channel == sequencer::SequenceChannel::CameraFocusDistance);
     }
     return isAdded == true || fail(SequenceContentStatus::OutOfMemory, path);
 }
@@ -660,6 +744,12 @@ usize GetChannelKeyArraySize(const SequenceDocument& document, sequencer::Sequen
             return document.VisibilityKeys.GetSize();
         case sequencer::SequenceChannel::CameraLens:
             return document.LensKeys.GetSize();
+        case sequencer::SequenceChannel::CameraFocalLength:
+        case sequencer::SequenceChannel::CameraFNumber:
+        case sequencer::SequenceChannel::CameraExposureTime:
+        case sequencer::SequenceChannel::CameraIso:
+        case sequencer::SequenceChannel::CameraFocusDistance:
+            return document.OpticsKeys.GetSize();
     }
     return 0;
 }
@@ -696,6 +786,14 @@ bool SourceReader::readTrack(JsonValue value, const FieldPath& path) noexcept
         return false;
     }
     track.Channel = static_cast<sequencer::SequenceChannel>(channel);
+    if (mVersion == SOURCE_VERSION_1 && IsPhysicalChannel(track.Channel) == true)
+    {
+        internal::FailWithReason(mError,
+                                 SequenceContentStatus::Malformed,
+                                 path.Member("channel"),
+                                 "physical camera channels need version 2");
+        return false;
+    }
     if (readKeys(keys, path.Member("keys"), track) == false)
     {
         return false;
@@ -765,7 +863,8 @@ SequenceContentStatus SourceReader::ReadRoot(JsonValue root) noexcept
     {
         return mError.Status;
     }
-    if (formatName != SOURCE_FORMAT || version != SOURCE_VERSION_1)
+    mVersion = version;
+    if (formatName != SOURCE_FORMAT || (version != SOURCE_VERSION_1 && version != SOURCE_VERSION_2))
     {
         return Fail(mError,
                     SequenceContentStatus::UnsupportedVersion,
@@ -867,6 +966,11 @@ public:
     void String(std::string_view value) noexcept
     {
         mWriter.String(value);
+    }
+    /// Write one complete JSON value produced by another canonical writer.
+    void Raw(std::string_view json) noexcept
+    {
+        mWriter.Raw(json);
     }
     void Integer(uint64 value) noexcept
     {
@@ -1035,6 +1139,16 @@ void WriteBinding(SourceWriter& inoutWriter, const SequenceBindingRecord& bindin
             WriteQuaternion(inoutWriter, binding.Camera.Pose.Orientation);
             inoutWriter.Member("lens");
             WriteLens(inoutWriter, binding.Camera.Lens, false);
+            if (binding.HasPhysicalSettings == true)
+            {
+                foundation::StaticArray<foundation::uint8, camera_source::MAX_PHYSICAL_CAMERA_JSON_BYTES> storage{};
+                std::string_view text;
+                [[maybe_unused]] const camera_source::PhysicalCameraSourceStatus status =
+                    camera_source::WritePhysicalCamera(binding.Physical, {storage.GetData(), storage.GetSize()}, text);
+                LUDUS_ASSERT(status == camera_source::PhysicalCameraSourceStatus::Success);
+                inoutWriter.Member(camera_source::PHYSICAL_CAMERA_MEMBER);
+                inoutWriter.Raw(text);
+            }
             inoutWriter.Member("output");
             inoutWriter.Integer(binding.Camera.OutputId);
             inoutWriter.Member("revision");
@@ -1089,6 +1203,24 @@ void WriteKeys(SourceWriter& inoutWriter, const SequenceDocument& document, cons
                 inoutWriter.Member("value");
                 WriteLens(inoutWriter, document.LensKeys[index].Value, true);
                 break;
+            case sequencer::SequenceChannel::CameraFocalLength:
+            case sequencer::SequenceChannel::CameraFNumber:
+            case sequencer::SequenceChannel::CameraExposureTime:
+            case sequencer::SequenceChannel::CameraIso:
+            case sequencer::SequenceChannel::CameraFocusDistance:
+                inoutWriter.Member("tick");
+                inoutWriter.Integer(document.OpticsKeys[index].Tick);
+                WriteInterpolation(inoutWriter, document.OpticsKeys[index].Interpolation);
+                inoutWriter.Member("value");
+                if (document.OpticsKeys[index].IsInfinite == true)
+                {
+                    inoutWriter.String(INFINITE_FOCUS);
+                }
+                else
+                {
+                    inoutWriter.Number(camera_source::GetShortestDecimal(document.OpticsKeys[index].Value));
+                }
+                break;
         }
         inoutWriter.Close('}');
     }
@@ -1100,7 +1232,7 @@ void WriteDocument(SourceWriter& inoutWriter, const SequenceDocument& document) 
     inoutWriter.Member("format");
     inoutWriter.String(SOURCE_FORMAT);
     inoutWriter.Member("version");
-    inoutWriter.Integer(SOURCE_VERSION_1);
+    inoutWriter.Integer(HasPhysicalCameras(document) == true ? SOURCE_VERSION_2 : SOURCE_VERSION_1);
     inoutWriter.Member("sequence");
     WriteUuid(inoutWriter, document.Sequence.Value);
     inoutWriter.Member("world");

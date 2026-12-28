@@ -44,6 +44,10 @@ struct SequenceKey final
     gameplay::camera::CameraLens Lens{};
     /// Visibility value.
     bool IsVisible = true;
+    /// Physical camera channel value in the channel's unit: millimetres, f-number, seconds, ISO or world units.
+    float32 Optics = 1;
+    /// CameraFocusDistance: focus at infinity, which ignores Optics.
+    bool IsInfinite = false;
 };
 
 /// The tick that keeps a timebase conversion from being exact.

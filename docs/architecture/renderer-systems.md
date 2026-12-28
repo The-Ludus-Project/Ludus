@@ -4736,12 +4736,14 @@ For example, the polarimetric flag alone cannot recover an analyzer axis.
 | 80–95 | FP32 secondary range at 80, uint32 texture mip and light count at 84 and 88, FP32 optical wavelength in metres at 92 (zero for geometric transport) |
 | 96–183 | FP32 column-major world-to-clip matrix at 96, camera position at 160 and RGB environment at 172 |
 | 184–215 | [Medium](#homogeneous-absorbing-medium-reference) absorption RGB at 184, boundary triangle count at 196, scattering RGB at 200 and phase at 212. Coefficients are FP32 per metre. Count and phase are uint32. Absent fields are zero. |
-| 216–255 | Reserved, written as zero |
+| 216–231 | [Thin lens](#thin-lens-camera-rays): FP32 aperture diameter and focus distance in world units at 216 and 220 (zero focus is infinity), uint32 blade count at 224 and FP32 blade rotation in radians at 228. Zero without flag 1048576. |
+| 232–255 | Reserved, written as zero |
 
 Flags 1 and 64 select CPU oracle and GPU compute respectively. Native
 queries clear both bits. Camera flags are center rays (2), orthographic (4),
 reverse-Z (8) and infinite far (16). Flag 32 marks a partial capture, 512 a
-bounded medium and 1024 the [multiple-scattering GGX profile](#multiple-scattering-ggx-profile).
+bounded medium, 1024 the [multiple-scattering GGX profile](#multiple-scattering-ggx-profile)
+and 1048576 a [thin lens](#thin-lens-camera-rays).
 Samplers 1 (`UniformArea`) and 4 (`SeparateDirectional`) clear flag 128.
 Resampled modes 2 and 3 set it. `scripts/reference-hdr` checks these pairings
 and reports `light_sampling`, `material_profile` and each camera flag.
@@ -4789,6 +4791,7 @@ or conflicting flag, a wrong file length, or an invalid count.
 | Connection | One operator |
 | Path sampling | One choice. Longer light subpaths exclude polarimetric captures and conducting edges. |
 | Conducting edges | Single-edge or multiple-edge UTD |
+| Thin lens | Perspective cameras |
 | Medium | CPU oracle or GPU compute. An optical medium admits angular-spectrum connections, one wavelength, camera subpaths and classical light sampling, scalar or polarimetric. |
 
 A polarimetric file does not record its analyzer, light polarizer or plate, and
@@ -5318,7 +5321,8 @@ reference implementation, not a claim that their sample or companion code shippe
    rays from the same camera/projection and viewport conventions as raster,
    sampling within pixel footprints. Compare unjittered center rays first; camera
    near/far clipping is an explicit primary-visibility policy, distinct from
-   secondary-ray ranges. Thin lens and shutter/motion integration are extensions.
+   secondary-ray ranges. A [thin lens](#thin-lens-camera-rays) is optional; shutter/motion
+   integration is an extension.
 2. Carry radiance, throughput, sample state and previous sampling information in
    a bounded iterative loop. At a hit, evaluate emission, sample a light and its
    visibility, then sample the BSDF to continue. An escaped path evaluates the
@@ -8304,6 +8308,48 @@ and pbrt-v4 revision `b0bdf461ba5dd6504b70ebf0932acc0fe7aa744f`
 (`DielectricBxDF`, `ThinDielectricBxDF`, `FrDielectric`, `Refract`; Apache-2.0,
 `third_party/pbrt/LICENSE.txt`), for the adapted smooth dielectric estimators and
 the specular-bounce MIS convention of §13.4.
+
+### Thin-lens camera rays
+
+`ReferenceCaptureDescription::Lens` gives a perspective capture an ideal thin lens.
+`ReferenceThinLens` holds the aperture diameter and focus distance in world units and
+the aperture's shape. `GameplayCamera`'s
+[`CameraOptics`](camera-systems.md#physical-camera-model) supplies the same values from a
+focal length and an f-number. A zero diameter, the default, is the pinhole camera and
+leaves its rays, random dimensions and image unchanged.
+
+Each camera ray takes the pinhole ray of its film point, finds where that ray meets the
+plane of focus, and leaves a uniformly sampled point of the aperture towards it. The
+aperture point uses two dedicated random dimensions. The aperture is a disk or a regular
+polygon of 3 to 32 blades from FoundationMath's
+[aperture sampler](../modules/foundation/math.md#aperture-sampling). The near and far
+planes keep their depths for every ray. A pixel is therefore the mean radiance over its
+footprint and the aperture. Opening the aperture changes defocus alone: the reference has
+no exposure, vignetting, distortion or diffraction in this lens.
+
+The CPU oracle, GPU compute and native ray queries share the integral, and strand captures
+use the same camera rays. Changing the lens restarts accumulation. A positive aperture is rejected with an orthographic camera or
+fixed probe rays. `CenterRays` removes pixel jitter and still samples the aperture. The
+raw capture [records the lens](#reference-workflow-and-frozen-profile).
+
+Evidence, on lavapipe: `reference_compute_tests.cpp` (`[thin-lens]`) compares raw CPU and
+GPU means for a circular lens focused in front of the scene and for a rotated five-blade
+lens focused at infinity. It also measures how far a small emitter spreads when it is out
+of focus. The spread and total energy on both paths match the predicted circle of
+confusion within 10%, about five times the sampling error.
+`reference_strand_capture_tests.cpp` compares the two paths for a strand in and out of
+focus. Physical adapters are
+[gap rows](../development/gpu-coverage-ledger.md#ledger).
+
+![Five dark strands at 1.1, 1.5, 2, 3 and 5 world units, left to right. The pinhole image is sharp everywhere. Focusing at 2 units keeps only the middle strand sharp on the CPU oracle and on the GPU path tracer. Focusing at 5 units moves the sharp strand to the far right](../assets/renderer/thin-lens-strands.png)
+
+The strands above use a six-blade aperture 0.18 units wide. The CPU images are 320 × 180
+with 64 samples per pixel. The GPU image, from lavapipe, is 160 × 90 with 16 samples. It
+differs from a CPU image with the same settings by at most 0.00013 in linear radiance.
+
+Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys,
+[*Physically Based Rendering*, fourth edition, §5.2.3](https://pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models#TheThinLensModelandDepthofField),
+for the aperture and focus-plane construction.
 
 ### Homogeneous absorbing medium reference
 

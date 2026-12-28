@@ -178,11 +178,25 @@ inline constexpr usize HDR_MATRIX_VALUES = 16;
         mediumBits = ", \"medium_absorption_per_world\": " + MakeBitsText(requested.AbsorptionPerWorld) +
                      ", \"medium_scattering_per_world\": " + MakeBitsText(requested.ScatteringPerWorld);
     }
+    std::string lens;
+    std::string lensBits;
+    const bool hasLens = description.Lens.ApertureDiameterWorld > 0;
+    if (hasLens == true)
+    {
+        // The reader reports an infinite focus as zero here, and no rotation for a circular aperture.
+        const float32 focusWorld =
+            description.Lens.IsFocusedAtInfinity == true ? 0.0F : description.Lens.FocusDistanceWorld;
+        const float32 rotationRadians = description.Lens.BladeCount == 0 ? 0.0F : description.Lens.BladeRotationRadians;
+        lens = ", \"lens_blade_count\": " + std::to_string(description.Lens.BladeCount);
+        lensBits = ", \"lens_aperture_diameter_world\": " + MakeBitsText({&description.Lens.ApertureDiameterWorld, 1}) +
+                   ", \"lens_focus_distance_world\": " + MakeBitsText({&focusWorld, 1}) +
+                   ", \"lens_blade_rotation_radians\": " + MakeBitsText({&rotationRadians, 1});
+    }
     return "\"center_rays\": " + boolean(description.CenterRays) +
            ", \"orthographic\": " + boolean(description.OrthographicCamera) +
            ", \"reverse_depth\": " + boolean(description.ReverseZ) +
            ", \"infinite_far\": " + boolean(description.InfiniteFar) +
-           ", \"has_medium\": " + boolean(description.MediumOrNull != nullptr) +
+           ", \"has_medium\": " + boolean(description.MediumOrNull != nullptr) + ", \"has_lens\": " + boolean(hasLens) +
            ", \"optical_connection\": " + optical(GetSettingName(description.OpticalConnection)) +
            ", \"optical_spectrum\": " + optical(GetSettingName(description.OpticalSpectrum)) +
            ", \"optical_path_sampling\": " + optical(GetSettingName(description.OpticalPathSampling)) +
@@ -197,12 +211,13 @@ inline constexpr usize HDR_MATRIX_VALUES = 16;
            ", \"roulette_depth\": " + std::to_string(description.RouletteDepth) +
            ", \"seed\": " + std::to_string(description.Seed) +
            ", \"texture_mip\": " + std::to_string(description.TextureMip) +
-           ", \"light_count\": " + std::to_string(description.LightCount) + medium + ", \"float32_bits\": {" +
+           ", \"light_count\": " + std::to_string(description.LightCount) + medium + lens + ", \"float32_bits\": {" +
            "\"optical_wavelength_world\": " + MakeBitsText({&description.OpticalWavelengthWorld, 1}) +
            ", \"secondary_distance\": " + MakeBitsText({&description.SecondaryDistance, 1}) +
            ", \"camera_position\": " + MakeBitsText(description.CameraPosition) +
            ", \"environment\": " + MakeBitsText(description.Environment) +
-           ", \"world_to_clip\": " + MakeBitsText({worldToClip.GetData(), worldToClip.GetSize()}) + mediumBits + "}";
+           ", \"world_to_clip\": " + MakeBitsText({worldToClip.GetData(), worldToClip.GetSize()}) + mediumBits +
+           lensBits + "}";
 }
 
 /// JSON object of the settings that capture_hdr.py must report for this capture.

@@ -2552,7 +2552,7 @@ results from reopening or publishing into another document. Failed GPU setup
 stops the surface with feedback and preserves World edits; resuming retries.
 
 Reopening a project restores its last World, selection, editor camera pose/lens
-and focus distance, authored camera selection, splitter sizes, active tab and dock
+and orbit distance, authored camera selection, splitter sizes, active tab and dock
 layout.
 These preferences live beside the editor's local `workspace.json`, in `projects/`
 files keyed by the canonical project root. They do not alter World camera entities
@@ -2887,7 +2887,7 @@ plane across the viewed axis: XZ in Top and Bottom, XY in Front and Back, YZ in 
 and Left. The camera and its orbit pivot keep their coordinate along that axis. Choosing
 **Perspective** again restores the field of view and the same framing at the pivot.
 **FOV**, near the bottom of the same menu, sets the perspective vertical field of view
-from 10° to 120°; it is disabled in orthographic views. Like other navigation, these detach an authored camera,
+from 1° to 120°; it is disabled in orthographic views. Like other navigation, these detach an authored camera,
 never edit it, and are saved with viewport navigation.
 
 The **Look** multiplier, below **FOV** in the **View** menu, controls mouse sensitivity for right-drag
@@ -2948,7 +2948,7 @@ that preview. Zero-motion input leaves the selected camera unchanged.
 Plain left-drag is reserved for selection/tools. Double-clicking empty space
 leaves the camera in place. An absent, hidden or non-renderable selection makes
 **F** a no-op. Framing uses transformed mesh bounds, fits both viewport axes, and
-preserves orientation. Pan uses the current lens, focus distance and drawable
+preserves orientation. Pan uses the current lens, orbit distance and drawable
 height, so resizing and display scaling do not change the intended displacement.
 Fractional pointer/scroll input is retained rather than rounded to mouse notches.
 The controls hint stays visible above the image. On a Mac trackpad, hold Option
@@ -2961,11 +2961,13 @@ position on release. Wayland forbids pointer warping through this Qt API, so it
 uses the delivered drag motion; continuous look at the screen edge still needs a
 compositor-supported relative-pointer integration.
 
-Focus distance is independent of the scene radius. The numerical safety range
+Orbit distance, from the camera to the point it turns around, is independent of the
+scene radius. The numerical safety range
 is `0.000001`–`10000000` world units, with origin-zero camera coordinates bounded
 to `10000000` units per component; rejected updates preserve the accepted camera.
 Framing/dollying adapts the perspective near plane for close inspection. The
-**Camera and diagnostics** controls expose absolute focus distance, and project
+**Camera and diagnostics** controls expose it as **Orbit distance**. It does not focus
+the lens; that is the [World camera's focus distance](#edit-the-worlds-camera). Project
 preferences retain the owning camera pose/lens and pivot distance. Existing
 orbit-only preferences are migrated on load.
 
@@ -3041,7 +3043,7 @@ input. It also checks:
 Set `LUDUS_EDITOR_NAVIGATION_RECORD` to a folder to write each device's
 measurements (`orbit-fly-mouse.json`, `orbit-fly-trackpad.json`): input events,
 reframes, turnarounds, recovery gestures, unintended mode switches, the doorway
-crossing point, roll and focus distance for each leg.
+crossing point, roll and orbit distance for each leg.
 
 **Observations (2026-12-06, macOS, synthesized input).**
 
@@ -3996,17 +3998,54 @@ view with that scene's camera.
   editor keeps per World on this machine, still takes precedence on later opens.
 - **View → Go to start view** (Shift+Home with the viewport focused) moves the free
   editor camera there at any time. The target becomes the orbit pivot and its
-  distance the focus distance; the field of view is clamped to the editor's
-  10°–120° range. It detaches a selected authored camera like other navigation.
+  distance the orbit distance; the field of view is clamped to the editor's
+  1°–120° range. It detaches a selected authored camera like other navigation.
 - **View → Set start view from this view** stores the current perspective view as
-  the level `camera`: the eye, a target at the focus distance, the camera's up
+  the level `camera`: the eye, a target at the orbit distance, the camera's up
   direction and its field of view. It is one World edit: Undo restores the previous
   start view and **Save World** keeps it. Orthographic views have no field of view
   and are refused.
 
 The viewport keeps its own aspect ratio, so a start view can show more or less of
-the scene than the source renderer's film. Thin-lens depth of field is not
-imported.
+the scene than the source renderer's film. A pbrt camera's thin lens is not
+imported. A Ludus scene source's
+[`physical` block](../architecture/scene-source-format.md#physical-camera) is.
+
+#### Edit the World's camera
+
+The **Camera** tab beside **Lights** and **Materials** edits the lens, sensor, shutter,
+exposure, white balance and effect settings of that same camera. A World without an
+imported scene has no such camera, and the tab says how to add one.
+
+![World workspace with the Camera tab in Simple mode after a focus pick. The tab reports the new focus distance and lists the derived values above the lens fields](../assets/editor/world-camera-tab.png)
+
+- **Mode** chooses the authored value of the view. **Simple** sets the vertical field of
+  view and derives the focal length. **Physical** sets the focal length and derives the
+  field of view. Switching keeps the image.
+- **Preset** copies a built-in set of settings, such as **Game default**. The focus
+  distance and world scale stay. So does the field of view, unless the preset has its own
+  focal length.
+- **Derived values** shows the field of view, focal length, aperture diameter, EV100,
+  shutter time and angle, hyperfocal distance and the range in acceptable focus. They are
+  read-only.
+- Times accept a fraction such as `1/60`. A value outside its range stays in its field,
+  and the tab names the setting and the range it accepts.
+- **Pick focus in viewport**, or **View → Focus camera on a surface…**, waits for a click
+  on a surface and sets the focus distance to its depth from the current view. Esc cancels.
+  The view and its orbit point stay where they are.
+
+![Every group of the Camera tab in Physical mode: derived values, lens, sensor, shutter, exposure, white balance and effects](../assets/editor/world-camera-physical.png)
+
+Every edit is one World edit: Undo restores the previous settings and **Save World** keeps
+them. A new focal length or field of view also changes the viewport's, so you see it, and so
+does its Undo. When a resize changes the part of the sensor that **Gate fit** images, the
+viewport keeps the focal length, including that of a view you zoomed. The first edit adds
+the `physical` block to the level `camera`. **Set start view from this view** keeps the
+settings and changes the focal length only if you zoomed the viewport.
+
+Reference captures trace the aperture and focus. The viewport does not draw depth of
+field, motion blur, camera exposure or white balance yet. See the
+[physical camera model](../architecture/camera-systems.md#physical-camera-model).
 
 The optional World root `scene` contains the level's `version`, persistent `id`,
 `name`, `profile`, `camera` and `imports`, with no second object list. A root
@@ -5573,6 +5612,22 @@ running, before choosing **Stop**. The HDR records the requested target and mark
 the file partial with the exact per-pixel sample counts in the saved image.
 Convert the HDR file with
 [`scripts/reference-hdr`](../architecture/renderer-systems.md#reference-workflow-and-frozen-profile).
+
+##### Capture through the World's camera
+
+When the World's [camera has physical settings](#edit-the-worlds-camera), an RT1 capture
+looks through its lens. Set **Depth of field** to **Physical** or **Override** to trace the
+aperture; **Off** keeps a pinhole. The status line names the aperture and focus distance.
+**Save…** then also writes `<base>.camera.json` with the settings (`physical`, including
+`metres_per_world_unit`), the values resolved from them (`resolved`) and `lens_applied`.
+If you zoomed the viewport away from the camera's field of view, the focal length follows
+the view and the f-number stays, as on a zoom lens.
+
+An orthographic view or an authored camera entity has no physical settings, so its capture
+is a pinhole. So are render graph captures, rendering experiments and time lapses.
+
+##### Display of the capture
+
 The PNG and the window show the reference the way the viewport displays its
 output when the capture starts. When a ToneMap draws that output, they use its
 curve and the viewport's **Exposure** choice: **Automatic**, **Physical camera**
@@ -6008,9 +6063,9 @@ cube before sweeping.
    camera radiance requires a sensor response and conversion, which this
    inspector does not supply.
 
-#### Measure the shipped knife edge and slit
+#### Measure the shipped diffraction Worlds { #measure-the-shipped-knife-edge-and-slit }
 
-`tests/scenes/diffraction/virtual-detector` holds two Worlds that are ready to measure.
+`tests/scenes/diffraction/virtual-detector` holds three Worlds that are ready to measure.
 Each has one point source at (0, 0, 0.5) m, a screen at z = 0 and a 0.8 m square
 detector at z = −1 m with 121 × 121 cells and a 5 mm wavelength. Nothing else is in
 them, so they need no wall, mesh or import.
@@ -6019,27 +6074,37 @@ them, so they need no wall, mesh or import.
 | --- | --- | --- |
 | `authoring/knife-edge.world.json` | **Knife** covers x < 0 | x > 0 |
 | `authoring/single-slit.world.json` | **Left screen** covers x < −0.025 m, **Right screen** covers x > 0.025 m | 50 mm, centred |
+| `authoring/double-slit.world.json` | **Double-slit screen**, one [planar mask](#place-a-planar-mask) | Two of 40 mm, centred at x = ±0.10 m, with 160 mm of screen between them |
 
 1. Choose **File → Open Project** and select that folder. To use the
-   Worlds in your own project, copy the two files into its `authoring` folder instead.
+   Worlds in your own project, copy the files into its `authoring` folder instead.
 2. Choose **World → Open World…**, then `authoring/knife-edge.world.json`.
 3. Open **Reference… → Detector** and choose **Measure**. At x = 0 the relative power is
    one quarter. In the lit half it ripples around 1, and in the shadow it falls towards 0.
 4. Open `authoring/single-slit.world.json` and measure again. The power is symmetric
-   about x = 0 and peaks at about 1.32 there.
-5. To move a boundary, select a screen and change **Position X** in **Properties**. The
-   edge is at the entity's origin. Clear **Enabled** on **Right screen** to go from two
-   boundaries to one. Choose **Apply Changes**, then measure.
-6. To move the window, change the detector's **Position**. The boundaries stay in place.
-7. **Undo** restores each edit. **Save** writes both the screen and the detector to the
+   about x = 0 and peaks at about 1.32 there. To move a boundary, select a screen and
+   change **Position X** in **Properties**. The edge is at the entity's origin. Clear
+   **Enabled** on **Right screen** to go from two boundaries to one. Choose **Apply
+   Changes**, then measure.
+5. Open `authoring/double-slit.world.json` and measure. Its source and detector are those
+   of the single slit; only the screen differs. The source is directly visible for
+   0.24 m < |x| < 0.36 m, and the shaded centre holds weak fringes.
+6. Select **Double-slit screen** and change the gap or a width in **Analytic Surface**:
+   **Opening 1 end** and **Opening 2 begin** bound the gap. **Position X** and **Scale X**
+   move and stretch the whole screen. Choose **Apply Changes**, then measure. Properties
+   refuses openings that touch, overlap or are inverted, names the repair and keeps the
+   World and its measurement as they were.
+7. To move the window, change the detector's **Position**. The boundaries stay in place.
+8. **Undo** restores each edit. **Save** writes both the screen and the detector to the
    World, and a reopened World measures the same values.
-8. To compare with the GPU, follow step 3 of
+9. To compare with the GPU, follow step 3 of
    [Measure a field on a virtual detector](#measure-a-field-on-a-virtual-detector).
 
-![Relative power along the middle row of the detector. Behind the knife edge it rises through 0.25 at x = 0 to a first maximum of 1.37 and then oscillates around 1. Behind the slit it peaks at 1.32 at x = 0 and falls to small side lobes. Points of the exact solution lie on both curves](../assets/editor/virtual-detector-diffraction-worlds.png)
+![Relative power of the three Worlds along y = 0, and the phase of the double slit's field. Behind the knife edge the power rises through 0.25 at x = 0 to 1.37 and then oscillates around 1. The slit peaks at 1.32. The double slit has two fringed bands where the source is directly visible, and weak fringes between them](../assets/editor/virtual-detector-diffraction-worlds.png)
 
-The curves are the saved Worlds' measurements. The points are the exact solution, which
-shares no code with the measurement.
+The curves are the graph's measurements of the saved Worlds. The points are the exact
+solution, which shares no code with the measurement. The dashed line is a deliberately
+wrong double slit without interference.
 
 To build the knife edge from an empty project:
 
@@ -6051,6 +6116,9 @@ To build the knife edge from an empty project:
    and **Columns** and **Rows** to 121. Apply the changes, save and measure.
 5. For the slit, set **Position X** of the half-plane to −0.025. Add a second **Analytic
    Half-Plane** and set its **Position X** to 0.025.
+6. For the double slit, delete both half-planes and choose **Add World Preset → Analytic
+   Planar Mask**. Set **Mask openings** to 2, **Opening 1 begin** to −0.12 and **Opening 1
+   end** to −0.08. The second opening starts at 0.08 to 0.12.
 
 A detector takes at most 65,536 samples, so 121 × 121 cells allow only one footprint
 sample. To average each cell over 4 × 4 points, set **Columns** and **Rows** to 61 first.

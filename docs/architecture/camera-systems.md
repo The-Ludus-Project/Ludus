@@ -9,9 +9,9 @@ C0, C1 and C2 have initial runtime implementations, described under
 and cinematic track adapter. C3 adds [composition and presentation effects](#c3-runtime-and-usage).
 C2 also includes optional [target-visibility scoring](#target-visibility-and-scored-recovery).
 C5 remains proposed, including camera effects and renderer temporal history.
-C6 to C9 propose the [camera authoring tiers](#camera-authoring-tiers): a
-physical camera model, camera support gear, a cinematography grammar of shot
-resources and context-aware direction.
+C6 adds the [physical camera model](#physical-camera-model). C7 to C9 propose the
+remaining [camera authoring tiers](#camera-authoring-tiers): camera support gear,
+a cinematography grammar of shot resources and context-aware direction.
 The [World Demo](../examples/world-demo.md) drives one `CameraDirector` in
 [presentation](frame-update.md#presentation-and-rendering) after interpolating the
 player and before extracting the render view. It passes the tick driver's
@@ -750,8 +750,9 @@ an explicit XR design and device validation before this path is offered.
 
 ## Camera authoring tiers
 
-Status: proposed (C6 to C9). The rigs, director, rails and Sequencer tracks
-above are the shared base; nothing new in this section is implemented yet.
+Status: the [physical camera model](#physical-camera-model) (C6) is implemented;
+C7 to C9 are proposed. The rigs, director, rails and Sequencer tracks above are
+the shared base.
 
 The camera must be easy for someone who only picks a template and deep enough
 for a cinematographer. Each tier adds capability on top of the tier below it,
@@ -780,8 +781,12 @@ never feed nominal state.
 
 ## Physical camera model
 
-Status: proposed (C6, [#2939](https://github.com/The-Ludus-Project/Ludus/issues/2939)).
-Nothing in this section is implemented yet.
+Status: implemented (C6, [#2939](https://github.com/The-Ludus-Project/Ludus/issues/2939)),
+except for the effects its other [consumers](#consumers) own. The settings,
+validation, derivation and presets are in
+`<ludus/gameplay/camera/physical_camera.hpp>`. Scene sources, Sequencer and the
+Editor author them, and reference captures trace their aperture and focus. The
+viewport does not yet draw their defocus, motion blur, exposure or white balance.
 
 `CameraLens` states only what projection needs: a field of view or visible span
 and the clip planes. Exposure is a separate EV100 value, the reference integrator
@@ -903,7 +908,8 @@ Reference consumers follow the
 [CPU and GPU reference requirement](renderer-systems.md#cpu-and-gpu-reference-implementation-requirement):
 both paths estimate the same lens and shutter integral from the same resolved
 values. Capture output records the settings record, its resolved values and the
-world unit scale beside each image.
+world unit scale beside each image; the Editor writes them as
+[`<base>.camera.json`](../development/editor-workspace.md#capture-through-the-worlds-camera).
 
 For diffraction, extend the resolved optics with the pupil shape, focal
 length and fitted sensor dimensions needed by the renderer. Derive the
@@ -961,15 +967,18 @@ camera when applied; editing the camera afterwards does not change the preset.
 
 ### Editor and authoring
 
-The camera inspector offers Simple and Physical modes. Physical shows the
+The World's [Camera tab](../development/editor-workspace.md#edit-the-worlds-camera)
+offers Simple and Physical modes and shows the
 derived values read-only beside the authored ones: field of view, aperture
-diameter, EV100, exposure time or shutter angle, hyperfocal distance and the
+diameter, EV100, exposure time and shutter angle, hyperfocal distance and the
 near and far limits of acceptable focus. A viewport gesture sets focus distance
-to the picked surface. The viewport's navigation "Focus distance" is the orbit
-distance, not optical focus; rename it to "Orbit distance" in the same change
-that adds optical focus, so the two cannot be confused.
+to the picked surface. The viewport's navigation distance is named "Orbit
+distance", because it is not optical focus. The tab edits the imported scene's
+camera. Camera entities that a project's component schema binds have a field of
+view but no physical settings.
 
-The scene source `camera` object gains an optional `physical` block. A camera
+The scene source `camera` object has an optional
+[`physical` block](scene-source-format.md#physical-camera). A camera
 supplies either `vertical_fov_degrees` or a physical focal length with a sensor,
 not both; import rejects a camera that has both and names the two fields.
 
@@ -1240,7 +1249,7 @@ of unimplemented extension interfaces at phase zero.
 | C3 | Impulses/comfort, group framing and transactional live parameters | Effects independent of gameplay, no accumulated drift, capacities, final effect safety and editor error feedback |
 | C4 (implemented) | Prepared rail and cinematic track adapter | Constant-distance travel, quaternion continuity limits, cuts/seeks/loops and immutable revision lifetime |
 | C5 | Optional shot-quality search and renderer temporal integration | Stable automatic selection, query accounting, split-screen/history isolation and actual temporal image tests |
-| C6 | [Physical camera model](#physical-camera-model): settings record, derivation into `CameraLens` and `CameraOptics`, presets, scene source and Sequencer tracks | Derivations against hand-computed values, Game default reproducing current images, validation errors naming the setting, presets passing their own limits, and one consumer reading `CameraOptics` |
+| C6 | [Physical camera model](#physical-camera-model): settings record, derivation into `CameraLens` and `CameraOptics`, presets, scene source and Sequencer tracks | Derivations against hand-computed values, Game default reproducing current images, validation errors naming the setting, presets passing their own limits, and one consumer reading `CameraOptics`. Implemented |
 | C7 | [Camera support gear](#camera-support-gear): typed supports as placement constraints with dynamics | Limits and dynamics per support, collision and final safety unchanged, nearest-point dolly stability on an arc, Editor previsualization |
 | C8 | [Cinematography grammar](#cinematography-grammar): shot resources, shot sizes from landmarks, typed moves, coverage-rule checks and blocking marks | Shot size against hand-computed distances, dolly zoom holding frame height, 180° and 30° checks with offered fixes, the same shot as a Sequencer clip and a director candidate |
 | C9 | [Context-aware direction](#context-aware-direction): idiom state machines over shot resources driven by game context | Explicit control priority, dwell and score margin, coverage rules across automatic cuts, traced decisions, a third-person exploring/approach/dialogue fixture |

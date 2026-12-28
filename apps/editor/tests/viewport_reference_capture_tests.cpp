@@ -16,6 +16,7 @@
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/world_absorbing_medium.h"
+#include "internal/world_camera.h"
 #include "internal/world_document.h"
 #include "internal/world_workspace.h"
 
@@ -39,6 +40,7 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
+#include <ludus/gameplay/camera/physical_camera.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/ray.h>
@@ -66,6 +68,7 @@
 #include <QFormLayout>
 #include <QImage>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
@@ -120,6 +123,10 @@ constexpr usize LUHDR_TARGET_SAMPLES_OFFSET = 32;
 constexpr usize LUHDR_SAMPLE_COUNT_OFFSET = 12;
 constexpr uint32 LUHDR_PARTIAL_FLAG = 32;
 constexpr uint32 LUHDR_CENTER_RAYS_FLAG = 2;
+/// Thin lens: the flag, and the FP32 aperture diameter and focus distance in world units.
+constexpr uint32 LUHDR_THIN_LENS_FLAG = 1048576;
+constexpr usize LUHDR_APERTURE_OFFSET = 216;
+constexpr usize LUHDR_FOCUS_OFFSET = 220;
 constexpr usize LUHDR_PIXEL_BYTES = 16;
 
 /// One headless device per test; RHI is a process-wide session.
@@ -625,6 +632,92 @@ TEST_CASE("A reference capture traces pixel centres when asked and records it in
         REQUIRE(static_cast<usize>(hdr.size()) >= LUHDR_HEADER_BYTES);
         const uint32 flags = qFromLittleEndian<uint32>(hdr.constData() + LUHDR_FLAGS_OFFSET);
         CHECK(((flags & LUHDR_CENTER_RAYS_FLAG) != 0) == shouldCenterRays);
+    }
+}
+
+TEST_CASE("A reference capture traces the World camera's lens and saves its settings beside the image",
+          "[editor][reference-capture][world-camera][gpu]")
+{
+    namespace camera = ludus::gameplay::camera;
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    QTemporaryDir root;
+    REQUIRE(root.isValid() == true);
+    RenderScene scene;
+    tests::MakeLitScene(root.path(), scene);
+    const QSize extent = ComputeReferenceExtent(QSize(640, 480), TEST_LONG_SIDE);
+    renderer::ViewDescription view;
+    DescribeTestView(scene, extent, view);
+    // A 50 mm lens at f/2 has a 25 mm aperture, 0.025 of the default one-metre world unit.
+    constexpr float32 FOCUS_DISTANCE_WORLD = 4;
+    constexpr float32 APERTURE_WORLD = 0.025F;
+    PreviewStartView world;
+    camera::PhysicalCameraSettings authored;
+    authored.Lens.Authority = camera::CameraFieldOfViewAuthority::FocalLength;
+    authored.Lens.VerticalFov = 0;
+    authored.Lens.FocalLengthMillimetres = 50;
+    authored.Lens.FNumber = 2;
+    authored.Lens.FocusDistance = FOCUS_DISTANCE_WORLD;
+    authored.Effects.DepthOfField = camera::CameraEffectPolicy::Physical;
+    SetPhysicalCamera(authored, world);
+    const float32 aspect = static_cast<float32>(extent.width()) / static_cast<float32>(extent.height());
+    ViewportReferenceSettings settings;
+    settings.LongSide = TEST_LONG_SIDE;
+    settings.Samples = TEST_SAMPLES;
+    settings.MaxDepth = TEST_DEPTH;
+    settings.Traversal = renderer::ReferenceTraversal::CpuOracle;
+    for (const bool isPhysical : {true, false})
+    {
+        INFO("Physical camera: " << isPhysical);
+        if (isPhysical == true)
+        {
+            const camera::CameraLens lens
+            {
+                .Projection = camera::CameraProjection::PerspectiveInfinite,
+                .VerticalFov = ComputeStartViewFov(world, aspect),
+            };
+            REQUIRE(TryResolveWorldCamera(world, lens, aspect, settings.Camera) == true);
+        }
+        else
+        {
+            settings.Camera = {};
+        }
+        ViewportReferenceCapture capture;
+        QString error;
+        REQUIRE(capture.Start(device.Device, device.Surface, scene, view, extent, settings, error) == true);
+        const ViewportReferencePhase phase = RunToEnd(capture, GetCaptureTimeoutMilliseconds(settings.Traversal));
+        INFO(capture.GetError().toStdString());
+        REQUIRE(phase == ViewportReferencePhase::Complete);
+        const QString path =
+            QDir(root.path())
+                .filePath(isPhysical == true ? QStringLiteral("lens.luhdr") : QStringLiteral("pinhole.luhdr"));
+        REQUIRE(capture.Save(path, error) == true);
+        QFile hdr(path);
+        REQUIRE(hdr.open(QIODevice::ReadOnly) == true);
+        const QByteArray header = hdr.read(static_cast<qint64>(LUHDR_HEADER_BYTES));
+        REQUIRE(static_cast<usize>(header.size()) == LUHDR_HEADER_BYTES);
+        const uint32 flags = qFromLittleEndian<uint32>(header.constData() + LUHDR_FLAGS_OFFSET);
+        CHECK(((flags & LUHDR_THIN_LENS_FLAG) != 0) == isPhysical);
+        QFile report(ViewportReferenceCapture::GetCameraReportPath(path));
+        REQUIRE(report.exists() == isPhysical);
+        if (isPhysical == false)
+        {
+            continue;
+        }
+        CHECK(qFromLittleEndian<float32>(header.constData() + LUHDR_APERTURE_OFFSET) == Catch::Approx(APERTURE_WORLD));
+        CHECK(qFromLittleEndian<float32>(header.constData() + LUHDR_FOCUS_OFFSET) == FOCUS_DISTANCE_WORLD);
+        REQUIRE(report.fileName().endsWith(QStringLiteral("lens.camera.json")) == true);
+        REQUIRE(report.open(QIODevice::ReadOnly) == true);
+        const QJsonObject record = QJsonDocument::fromJson(report.readAll()).object();
+        CHECK(record.value(QStringLiteral("format")).toString() == QStringLiteral("ludus.capture_camera"));
+        CHECK(record.value(QStringLiteral("lens_applied")).toBool() == true);
+        CHECK(record.value(QStringLiteral("physical")).toObject() == MakePhysicalCameraJson(authored));
+        const QJsonObject resolved = record.value(QStringLiteral("resolved")).toObject();
+        CHECK(resolved.value(QStringLiteral("aperture_diameter")).toDouble() == Catch::Approx(APERTURE_WORLD));
+        CHECK(resolved.value(QStringLiteral("focus_distance")).toDouble() == Catch::Approx(FOCUS_DISTANCE_WORLD));
     }
 }
 

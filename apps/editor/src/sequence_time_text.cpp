@@ -1,5 +1,6 @@
 #include "internal/sequence_time_text.h"
 
+#include "internal/world_camera.h"
 #include "internal/world_document.h"
 
 #include <ludus/foundation/base/checked_integer.hpp>
@@ -46,6 +47,38 @@ uint64 GetGreatestCommonDivisor(uint64 left, uint64 right) noexcept
         right = remainder;
     }
     return left;
+}
+
+/// Read a physical camera value: a positive number or fraction with an optional unit before or after it. Whether the
+/// camera accepts it is decided when the edit is applied.
+/// @param problem Message for text that is not such a number.
+/// @param inoutKey Its Optics is replaced only on success.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+bool TryParseOptics(const QString& text,
+                    QLatin1StringView prefix, // NOLINT(bugprone-easily-swappable-parameters)
+                    QLatin1StringView suffix,
+                    const QString& problem,
+                    sequence::SequenceKey& inoutKey,
+                    QString& outError)
+{
+    QString number = text.trimmed();
+    if (prefix.isEmpty() == false && number.startsWith(prefix, Qt::CaseInsensitive) == true)
+    {
+        number.remove(0, prefix.size());
+    }
+    if (suffix.isEmpty() == false && number.endsWith(suffix, Qt::CaseInsensitive) == true)
+    {
+        number.chop(suffix.size());
+    }
+    float64 value = 0;
+    if (TryParseCameraNumber(number, value) == false || static_cast<float32>(value) <= 0 ||
+        math::IsFinite(static_cast<float32>(value)) == false)
+    {
+        outError = problem;
+        return false;
+    }
+    inoutKey.Optics = static_cast<float32>(value);
+    return true;
 }
 
 /// ticks / frames as a reduced fraction: one frame lasts Numerator / Denominator ticks.
@@ -364,6 +397,16 @@ QString GetSequenceChannelName(sequencer::SequenceChannel channel)
             return Translate("Camera Rotation");
         case sequencer::SequenceChannel::CameraLens:
             return Translate("Camera Lens");
+        case sequencer::SequenceChannel::CameraFocalLength:
+            return Translate("Focal Length");
+        case sequencer::SequenceChannel::CameraFNumber:
+            return Translate("F-number");
+        case sequencer::SequenceChannel::CameraExposureTime:
+            return Translate("Exposure Time");
+        case sequencer::SequenceChannel::CameraIso:
+            return Translate("ISO");
+        case sequencer::SequenceChannel::CameraFocusDistance:
+            return Translate("Focus Distance");
     }
     return {};
 }
@@ -418,6 +461,17 @@ QString FormatSequenceValue(const sequence::SequenceKey& key)
             return key.Lens.Projection == gameplay::camera::CameraProjection::OrthographicFinite
                        ? Translate("%1 m tall").arg(FormatFloat32(key.Lens.VerticalSpan))
                        : Translate("%1° tall").arg(FormatFloat32(math::RadiansToDegrees(key.Lens.VerticalFov)));
+        case sequencer::SequenceChannel::CameraFocalLength:
+            return QStringLiteral("%1 mm").arg(FormatCameraDecimal(key.Optics));
+        case sequencer::SequenceChannel::CameraFNumber:
+            return QStringLiteral("f/%1").arg(FormatCameraDecimal(key.Optics));
+        case sequencer::SequenceChannel::CameraExposureTime:
+            return QStringLiteral("%1 s").arg(FormatCameraSeconds(key.Optics));
+        case sequencer::SequenceChannel::CameraIso:
+            return QStringLiteral("ISO %1").arg(FormatCameraDecimal(key.Optics));
+        case sequencer::SequenceChannel::CameraFocusDistance:
+            return key.IsInfinite == true ? Translate("infinity")
+                                          : QStringLiteral("%1 m").arg(FormatCameraDecimal(key.Optics));
     }
     return {};
 }
@@ -524,6 +578,46 @@ bool TryParseSequenceValue(const QString& text, sequence::SequenceKey& inoutKey,
             inoutKey.Lens.VerticalFov = math::DegreesToRadians(value);
             return true;
         }
+        case sequencer::SequenceChannel::CameraFocalLength:
+            return TryParseOptics(text,
+                                  {},
+                                  "mm"_L1,
+                                  Translate("Enter a focal length in millimetres, such as 50."),
+                                  inoutKey,
+                                  outError);
+        case sequencer::SequenceChannel::CameraFNumber:
+            return TryParseOptics(text, "f/"_L1, {}, Translate("Enter an f-number, such as 2.8."), inoutKey, outError);
+        case sequencer::SequenceChannel::CameraExposureTime:
+            return TryParseOptics(text,
+                                  {},
+                                  "s"_L1,
+                                  Translate("Enter an exposure time in seconds, such as 1/60 or 0.5."),
+                                  inoutKey,
+                                  outError);
+        case sequencer::SequenceChannel::CameraIso:
+            return TryParseOptics(text,
+                                  "iso"_L1,
+                                  {},
+                                  Translate("Enter an ISO speed, such as 400."),
+                                  inoutKey,
+                                  outError);
+        case sequencer::SequenceChannel::CameraFocusDistance:
+            if (text.trimmed().compare(Translate("infinity"), Qt::CaseInsensitive) == 0)
+            {
+                inoutKey.IsInfinite = true;
+                return true;
+            }
+            if (TryParseOptics(text,
+                               {},
+                               "m"_L1,
+                               Translate("Enter a focus distance in metres, such as 2.5, or infinity."),
+                               inoutKey,
+                               outError) == false)
+            {
+                return false;
+            }
+            inoutKey.IsInfinite = false;
+            return true;
     }
     return false;
 }

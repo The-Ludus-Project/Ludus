@@ -601,6 +601,8 @@ void WorldSequenceTimeline::addCamera()
     binding.BindingId = sequence::GetNextSequenceId(document);
     binding.Kind = sequencer::SequenceBindingKind::SequenceCamera;
     binding.Camera = mPreviewOrNull->GetVisibleCameraSample();
+    // A view through a physical camera carries its resolved optics; a new camera starts with the lens alone.
+    binding.Camera.Optics = {};
     const QByteArray label = tr("Camera %1").arg(count).toUtf8();
     static_cast<void>(binding.Label.Set({label.constData(), static_cast<usize>(label.size())}));
     if (applyEdit(tr("Add Camera"),
@@ -625,7 +627,11 @@ void WorldSequenceTimeline::setCameraKey()
     }
     setPlaying(false);
     const gameplay::camera::CameraSample sample = mPreviewOrNull->GetVisibleCameraSample();
-    const QList<sequence::SequenceKey> keys{
+    const sequence::SequenceDocument& document = mSession.GetDocument();
+    const usize bindingIndex = sequence::FindSequenceBinding(document, camera);
+    const bool isPhysical =
+        bindingIndex < document.Bindings.GetSize() && document.Bindings[bindingIndex].HasPhysicalSettings == true;
+    QList<sequence::SequenceKey> keys{
         {
             .Tick = mPlayheadTick,
             .Channel = sequencer::SequenceChannel::CameraPosition,
@@ -636,8 +642,12 @@ void WorldSequenceTimeline::setCameraKey()
             .Channel = sequencer::SequenceChannel::CameraRotation,
             .Rotation = sample.Pose.Orientation,
         },
-        { .Tick = mPlayheadTick, .Channel = sequencer::SequenceChannel::CameraLens, .Lens = sample.Lens },
     };
+    if (isPhysical == false)
+    {
+        // Physical settings and their own tracks define the lens instead.
+        keys.append({ .Tick = mPlayheadTick, .Channel = sequencer::SequenceChannel::CameraLens, .Lens = sample.Lens });
+    }
     if (applyEdit(tr("Camera Key"),
                   [&](sequence::SequenceDocument& inoutDocument, sequence::SequenceContentError& outError) {
                       Status status = Status::Success;

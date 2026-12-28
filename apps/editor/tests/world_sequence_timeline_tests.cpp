@@ -49,6 +49,8 @@
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 
+#include <cmath>
+
 namespace
 {
 using namespace ludus::editor;
@@ -1101,6 +1103,102 @@ TEST_CASE("Reframing a take edits only cameras and returns to the previous view"
     QTest::keyClick(&time, Qt::Key_Return);
     CHECK(fixture.ProblemText().contains(QStringLiteral("only between")) == true);
     fixture.CheckWorldUnchanged();
+}
+
+TEST_CASE("Lens values are typed as a camera labels them", "[editor][world][sequence-timeline][physical]")
+{
+    using Channel = sequencer::SequenceChannel;
+    QString error;
+    const auto parse = [&](Channel channel, const QString& text) {
+        sequence::SequenceKey key{ .Channel = channel, .Optics = 7 };
+        const bool isParsed = TryParseSequenceValue(text, key, error);
+        return isParsed == true ? FormatSequenceValue(key) : error;
+    };
+    CHECK(parse(Channel::CameraFocalLength, QStringLiteral("50 mm")) == QStringLiteral("50 mm"));
+    CHECK(parse(Channel::CameraFNumber, QStringLiteral("f/2.8")) == QStringLiteral("f/2.8"));
+    CHECK(parse(Channel::CameraFNumber, QStringLiteral("4")) == QStringLiteral("f/4"));
+    CHECK(parse(Channel::CameraExposureTime, QStringLiteral("1/50 s")) == QStringLiteral("1/50 s"));
+    CHECK(parse(Channel::CameraExposureTime, QStringLiteral("0.02")) == QStringLiteral("1/50 s"));
+    CHECK(parse(Channel::CameraIso, QStringLiteral("ISO 400")) == QStringLiteral("ISO 400"));
+    CHECK(parse(Channel::CameraFocusDistance, QStringLiteral("2.5 m")) == QStringLiteral("2.5 m"));
+    CHECK(parse(Channel::CameraFocusDistance, QStringLiteral("Infinity")) == QStringLiteral("infinity"));
+    CHECK(parse(Channel::CameraFNumber, QStringLiteral("0")).startsWith(QStringLiteral("Enter")) == true);
+    CHECK(parse(Channel::CameraIso, QStringLiteral("fast")).startsWith(QStringLiteral("Enter")) == true);
+}
+
+TEST_CASE("A physical sequence camera keeps its lens tracks through timeline edits",
+          "[editor][world][sequence-timeline][physical]")
+{
+    namespace camera = ludus::gameplay::camera;
+    TimelineFixture fixture;
+    fixture.Open(fixture.Place(QStringLiteral("Cube"), {}));
+    fixture.Timeline.CreateSequence();
+    fixture.Trigger("worldSequenceAddCamera");
+    sequence::SequenceDocument document = fixture.Save();
+    sequence::SequenceBindingRecord& binding = document.Bindings[0];
+    binding.HasPhysicalSettings = true;
+    binding.Physical.Lens.Authority = camera::CameraFieldOfViewAuthority::FocalLength;
+    binding.Physical.Lens.VerticalFov = 0;
+    binding.Physical.Lens.FocalLengthMillimetres = 50;
+    binding.Physical.Sensor.GateFit = camera::CameraGateFit::Horizontal;
+    binding.Physical.Effects.DepthOfField = camera::CameraEffectPolicy::Physical;
+    sequence::SequenceContentError error;
+    const uint64 stopTrack = sequence::GetNextSequenceId(document);
+    REQUIRE(sequence::TryAddSequenceTrack(
+                {
+                    .TrackId = stopTrack,
+                    .BindingId = binding.BindingId,
+                    .Channel = sequencer::SequenceChannel::CameraFNumber,
+                },
+                { .Channel = sequencer::SequenceChannel::CameraFNumber, .Optics = 2 },
+                document,
+                error) == sequence::SequenceContentStatus::Success);
+    ludus::content::Bytes source;
+    REQUIRE(sequence::TryWriteSequenceSource(document, source, error) == sequence::SequenceContentStatus::Success);
+    QFile file(QDir(fixture.Root).filePath(QStringLiteral("clip.luseq.json")));
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(source.String().data(), static_cast<qint64>(source.String().size())) > 0);
+    file.close();
+    fixture.OpenClip("clip.luseq.json");
+    fixture.SelectRow(SequenceItemKind::Key, QStringLiteral("0 s"));
+    QLineEdit& value = fixture.Find<QLineEdit>("worldSequenceKeyValue");
+    CHECK(value.text() == QStringLiteral("f/2"));
+    value.setText(QStringLiteral("f/4"));
+    QTest::keyClick(&value, Qt::Key_Return);
+
+    // The sequence view shows the camera's optics; the World camera's settings do not describe it.
+    QComboBox& view = fixture.Find<QComboBox>("worldSequenceCameraView");
+    view.setCurrentIndex(1);
+    Q_EMIT view.activated(1);
+    RenderPreview& preview = fixture.Preview();
+    REQUIRE(preview.IsShowingSequenceCamera() == true);
+    CHECK(preview.GetVisibleCameraSample().Optics.ApertureDiameter == Catch::Approx(0.0125));
+    // The sensor is fitted to the viewport's own shape, before and after a resize.
+    const auto checkFit = [&]() {
+        const float gateHeight = binding.Physical.Sensor.WidthMillimetres / preview.GetViewportAspect();
+        CHECK(preview.GetVisibleCameraSample().Lens.VerticalFov ==
+              Catch::Approx(2 * std::atan(gateHeight / (2 * binding.Physical.Lens.FocalLengthMillimetres))));
+    };
+    checkFit();
+    preview.Resize(900, 300);
+    checkFit();
+
+    // A camera key stores the shot; the lens stays with the settings and their tracks.
+    fixture.Seek(QStringLiteral("1 s"));
+    fixture.Trigger("worldSequenceCameraKey");
+    CHECK(fixture.ProblemText().isEmpty() == true);
+    // A camera added from this view starts with its lens and no physical settings.
+    fixture.Trigger("worldSequenceAddCamera");
+    CHECK(fixture.ProblemText().isEmpty() == true);
+    const sequence::SequenceDocument saved = fixture.Save();
+    REQUIRE(saved.Bindings.GetSize() == 2);
+    CHECK(saved.Bindings[0].HasPhysicalSettings == true);
+    CHECK(saved.Bindings[1].HasPhysicalSettings == false);
+    CHECK(TrackOf(saved, sequencer::SequenceChannel::CameraPosition).KeyCount == 1);
+    CHECK(saved.LensKeys.IsEmpty() == true);
+    sequence::SequenceKey key;
+    REQUIRE(sequence::TryGetSequenceKey(saved, sequence::FindSequenceTrack(saved, stopTrack), 0, key) == true);
+    CHECK(key.Optics == 4.0F);
 }
 
 TEST_CASE("Sequences of one World stay isolated and a missing target never drives another entity",
