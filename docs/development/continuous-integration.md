@@ -503,7 +503,7 @@ capture can span multiple attempts, and rerun submission time is unknown.
 
 For an early stop, the first failure's completion time records when the signal
 was available in Actions metadata. The watcher records when its poll first saw
-that job's failure. The stop log records when GitHub CLI confirmed that it
+that job's failure. Its log also records when GitHub CLI confirmed that it
 submitted the cancellation request. The report reconstructs results and running
 jobs at that point from job timestamps, and labels queue state from the last
 watcher poll. Artifacts are linked at run scope. Missing timestamps and expired
@@ -558,8 +558,8 @@ suites and polls the run's jobs every minute. When a suite job (`native / ...`,
 running get 30 minutes from that first failure to report (`STOP_GRACE_SECONDS` in
 `scripts/python/batch_ci.py`). The native **Ubuntu Clang** aggregate gate does not
 start that period by itself: every real failure it reports is a failed job of its
-own, and a job that only found no runner is [retried](#retry-jobs-that-found-no-runner). After that, **Cancel failed batch**
-cancels the run as soon as another batch run waits for its place, `develop` has
+own, and a job that only found no runner is [retried](#retry-jobs-that-found-no-runner). After that, its
+**Cancel failed batch** step cancels the run as soon as another batch run waits for its place, `develop` has
 changes that no batch attempted, and every failed job
 [has a declared fix](#start-the-next-batch). A candidate containing the fixes then does
 not wait for the longest sanitizer and macOS jobs. Until all three hold, the batch keeps
@@ -578,6 +578,10 @@ race in the third sanitizer shard, which the stop had cut off. The cost is that 
 batch without fixes holds the slot until it ends. If a fix was merged without a
 declaration, add the `Batch-Fix:` line to that merged PR's description, or cancel the
 batch by hand.
+
+The watcher cancels the run itself because it already has a runner. The separate job that
+used to do this waited 36 minutes for one in batch 52170809548, while the rejected batch
+kept its runners.
 
 A batch whose first failure comes 75 minutes or more after its suites started
 (`LATE_FAILURE_SECONDS`) is not stopped, even for a waiting batch. By then only the longest jobs are still
@@ -821,6 +825,7 @@ To submit a fix while develop is red:
    still needs the full dispatch, as do names the gate cannot map to one native
    job. Dispatch once per declared native job; scoped dispatches of different jobs
    queue in separate groups. The Windows Editor lanes use `-f editor_only=true`.
+   The MSVC Ninja source-runtime lane uses `-f ninja_only=true`.
    The MSVC source-runtime AddressSanitizer lane uses `-f runtime_asan_only=true`.
    The Windows Development runtime SDK lane uses `-f runtime_sdk_development_only=true`.
 
