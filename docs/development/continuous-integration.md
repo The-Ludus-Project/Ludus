@@ -1677,7 +1677,8 @@ over the Debug prefix.
 
 CI uses `init.sh --locked` to consume the committed `conan.lock` without
 regenerating it or permitting dependencies outside the lock. Update dependencies
-through normal initialization and review the resulting lockfile separately.
+by [changing their pins](building.md#pinned-recipe-revisions) and review the
+resulting lockfile separately.
 A missing or incompatible lock fails CI rather than silently resolving new
 versions.
 
