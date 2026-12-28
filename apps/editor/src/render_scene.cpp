@@ -332,6 +332,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.Detector = authored.Detector;
     inoutScene.Medium = authored.Medium;
     inoutScene.GroomOrNull = authored.GroomOrNull;
+    inoutScene.Rain = authored.Rain;
     inoutScene.Atmosphere = authored.Atmosphere;
     inoutScene.IsAtmosphereSunSwitchedOff = authored.IsAtmosphereSunSwitchedOff;
     inoutScene.IsAtmosphereMoonSwitchedOff = authored.IsAtmosphereMoonSwitchedOff;

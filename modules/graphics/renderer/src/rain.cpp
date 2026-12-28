@@ -126,7 +126,8 @@ uint32 GetRainParticleCount(const RainDescription& rain) noexcept
     {
         return 0;
     }
-    return math::Min(rain.ParticleBudget, static_cast<uint32>(rain.Intensity * MAX_RAIN_PARTICLES + 0.5F));
+    const float64 count = static_cast<float64>(rain.Intensity) * MAX_RAIN_PARTICLES;
+    return math::Min(rain.ParticleBudget, static_cast<uint32>(math::Floor(count + 0.5)));
 }
 
 usize BuildRainRibbons(const RainDescription& rain,

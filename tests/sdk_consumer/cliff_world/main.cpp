@@ -4,6 +4,7 @@
 #include "player_scene.h"
 #include "player_view.h"
 
+#include <ludus/content/render_graph_format/runtime_package.h>
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/filesystem/filesystem.hpp>
@@ -52,11 +53,11 @@ bool TryParseExtent(std::string_view text, uint32& outExtent) noexcept
 
 bool UseRainGraph(filesystem::Directory& inoutDirectory, PlayerRenderer& inoutPlayer) noexcept
 {
-    constexpr usize MAX_GRAPH_BYTES = 64 * 1024 * 1024;
     filesystem::File file;
     Array<uint8> bytes;
     if (inoutDirectory.OpenRead("linear.lurgrt", file).Succeeded() == false || file.Size() == 0 ||
-        file.Size() > MAX_GRAPH_BYTES || bytes.TryResize(static_cast<usize>(file.Size())) == false)
+        file.Size() > content::render_graph_format::MAX_PACKAGE_BYTES ||
+        bytes.TryResize(static_cast<usize>(file.Size())) == false)
     {
         return false;
     }

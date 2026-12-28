@@ -88,7 +88,7 @@ constexpr uint32 HEIGHT = 360;
     constexpr math::Vector3 RADIUS{EXTENT, EXTENT, EXTENT};
     rain.ReceiverMinimumWorld = center - RADIUS;
     rain.ReceiverMaximumWorld = center + RADIUS;
-    rain.ReceiverWetness = static_cast<float32>(film) / weather::SATURATED_WETNESS;
+    rain.ReceiverWetness = static_cast<float32>(film) / static_cast<float32>(weather::SATURATED_WETNESS);
     const gameplay::camera::CameraPose& pose = snapshot.Spawns[0].Pose;
     inoutView.CameraPosition = {static_cast<float32>(pose.Position.X),
                                 static_cast<float32>(pose.Position.Y),

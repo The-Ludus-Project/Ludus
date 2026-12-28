@@ -386,7 +386,7 @@ TEST_CASE("Rain exposure follows the receiver and a wet object dries across the 
     CHECK(retained > 0);
     CHECK(retained < carried);
     CHECK(AdvanceWetness(retained, exposed.ExposedRate, TICKS) > retained);
-    CHECK(AdvanceWetness(retained, 0, TICKS, 8 * TICKS) == 0);
+    CHECK(AdvanceWetness(retained, 0, TICKS, uint64{8} * TICKS) == 0);
     CHECK(AdvanceWetness(0, 0, TICKS) == 0);
     CHECK(AdvanceWetness(0, format::MAX_PRECIPITATION_CODE, TICKS, MAX_WEATHER_START_TICK) == SATURATED_WETNESS);
 

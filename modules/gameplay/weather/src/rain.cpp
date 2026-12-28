@@ -51,11 +51,16 @@ WeatherSimulationStatus TrySampleRain(const WeatherSimulation& simulation,
     return status;
 }
 
+// Thanks to Colin Weick and Emily Zhou, "Simulating Tropical Weather in Far Cry 6", GDC 2022,
+// https://www.gdcvault.com/play/1027725, for separating regional precipitation and retained surface film.
+// Thanks to Square Enix, "How to Build a Fantasy World based on Reality", SIGGRAPH Asia 2017, Part I,
+// Wet Materials, https://sa2017.siggraph.org/attendees/courses/session/14.htm, for the moving shelter case.
+// The fixed-point rates here are Ludus policy. A moving receiver carries its own value across the boundary.
 uint32 AdvanceWetness(uint32 wetness, uint32 exposedRate, uint32 ticksPerSecond, uint64 tickCount) noexcept
 {
     // A thin film fills in one second at 25 mm/h and drains in eight seconds after interception or cessation.
     // Round the single-tick change up so a schedule seek and a sequence of individual steps agree exactly.
-    constexpr uint64 FILL_RATE = 25 * weather_format::PRECIPITATION_CODES_PER_MILLIMETRE_PER_HOUR;
+    constexpr uint64 FILL_RATE = uint64{25} * weather_format::PRECIPITATION_CODES_PER_MILLIMETRE_PER_HOUR;
     constexpr uint64 DRY_SECONDS = 8;
     LUDUS_ASSERT(wetness <= SATURATED_WETNESS && exposedRate <= weather_format::MAX_PRECIPITATION_CODE);
     LUDUS_ASSERT(ticksPerSecond >= weather_format::MIN_TICKS_PER_SECOND &&

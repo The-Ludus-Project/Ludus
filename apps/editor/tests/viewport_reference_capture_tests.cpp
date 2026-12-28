@@ -3489,33 +3489,43 @@ RenderScene LoadSuppliedWorld(const QString& root, const QString& worldFile)
     INFO(error.toStdString());
     REQUIRE(hasLoadedWorld == true);
     const QJsonObject level = world.SceneLevel();
-    const QByteArray levelBytes = QJsonDocument(level).toJson(QJsonDocument::Compact);
-    const QByteArray rootBytes = root.toUtf8();
-    Array<uint8> bundle;
-    ludus::content::scene_cook::AssetError assetError;
-    const bool hasBundle = ludus::content::scene_cook::AssembleLevel(
-        {rootBytes.constData(), static_cast<usize>(rootBytes.size())},
-        {reinterpret_cast<const uint8*>(levelBytes.constData()), static_cast<usize>(levelBytes.size())},
-        {},
-        bundle,
-        assetError);
-    INFO(assetError.Message.View());
-    REQUIRE(hasBundle == true);
-    const QByteArray cooked = QByteArray::fromRawData(reinterpret_cast<const char*>(bundle.GetData()),
-                                                      static_cast<qsizetype>(bundle.GetSize()));
     RenderScene scene;
-    const bool hasScene = RenderScene::LoadCooked(cooked, level, scene, error, {});
-    INFO(error.toStdString());
-    REQUIRE(hasScene == true);
-    if (RenderScene::GetSource(root, world) == RenderSceneSource::ProjectBindings)
+    if (level.isEmpty() == true)
     {
-        RenderScene authored;
-        const bool hasAuthoredScene = RenderScene::Load(root, world, authored, error, false);
+        // A World made entirely of authored entities has no imported scene packet to assemble.
+        const bool hasScene = RenderScene::Load(root, world, scene, error);
         INFO(error.toStdString());
-        REQUIRE(hasAuthoredScene == true);
-        const bool hasMergedScene = RenderScene::MergeLoaded(authored, cooked, level, scene, scene, error, {});
+        REQUIRE(hasScene == true);
+    }
+    else
+    {
+        const QByteArray levelBytes = QJsonDocument(level).toJson(QJsonDocument::Compact);
+        const QByteArray rootBytes = root.toUtf8();
+        Array<uint8> bundle;
+        ludus::content::scene_cook::AssetError assetError;
+        const bool hasBundle = ludus::content::scene_cook::AssembleLevel(
+            {rootBytes.constData(), static_cast<usize>(rootBytes.size())},
+            {reinterpret_cast<const uint8*>(levelBytes.constData()), static_cast<usize>(levelBytes.size())},
+            {},
+            bundle,
+            assetError);
+        INFO(assetError.Message.View());
+        REQUIRE(hasBundle == true);
+        const QByteArray cooked = QByteArray::fromRawData(reinterpret_cast<const char*>(bundle.GetData()),
+                                                          static_cast<qsizetype>(bundle.GetSize()));
+        const bool hasScene = RenderScene::LoadCooked(cooked, level, scene, error, {});
         INFO(error.toStdString());
-        REQUIRE(hasMergedScene == true);
+        REQUIRE(hasScene == true);
+        if (RenderScene::GetSource(root, world) == RenderSceneSource::ProjectBindings)
+        {
+            RenderScene authored;
+            const bool hasAuthoredScene = RenderScene::Load(root, world, authored, error, false);
+            INFO(error.toStdString());
+            REQUIRE(hasAuthoredScene == true);
+            const bool hasMergedScene = RenderScene::MergeLoaded(authored, cooked, level, scene, scene, error, {});
+            INFO(error.toStdString());
+            REQUIRE(hasMergedScene == true);
+        }
     }
     // Present the World's switched-off lights, as the World viewport does.
     LightSwitchReport switchReport;

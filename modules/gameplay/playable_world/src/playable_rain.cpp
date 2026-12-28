@@ -95,7 +95,8 @@ renderer::RainDescription MakePlayableRain(const PlayableRain& settings,
     const uint32 ticksPerCycle = ticksPerSecond * static_cast<uint32>(renderer::RAIN_PERIOD_SECONDS);
     const math::Vector3d windWorld = weather::ConvertWindVelocity(sample.WindWorld);
     rain.Intensity = math::Min(1.0F, static_cast<float32>(sample.OutdoorRate) / HEAVY_RAIN);
-    rain.Wetness = static_cast<float32>(simulation.GetState().Wetness) / weather::SATURATED_WETNESS;
+    rain.Wetness =
+        static_cast<float32>(simulation.GetState().Wetness) / static_cast<float32>(weather::SATURATED_WETNESS);
     rain.Porosity = settings.Porosity;
     rain.PhaseSeconds =
         static_cast<float32>(simulation.GetTick() % ticksPerCycle) / static_cast<float32>(ticksPerSecond);
