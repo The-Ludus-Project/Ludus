@@ -36,6 +36,8 @@ namespace ludus::editor::tests
 }
 
 /// Whether every plant that two cooks share by key stands at the same place with the same scale.
+// The comparison is symmetric, so swapping the cooks changes nothing.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 [[nodiscard]] inline bool AreSharedPlantsEqual(const QHash<QString, QString>& before,
                                                const QHash<QString, QString>& after)
 {
