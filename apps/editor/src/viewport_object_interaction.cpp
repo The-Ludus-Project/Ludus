@@ -1165,12 +1165,17 @@ void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverl
             continue;
         }
         mOutlineSegments.Clear();
+        // Only a half-plane has a covered side to flip.
         math::Affine3 shapeToWorld = placementToWorld;
         if (surface.IsCoveredSideFlipped == true)
         {
             shapeToWorld.Columns[0] = shapeToWorld.Columns[0] * -1.0F;
         }
-        if (AppendAnalyticSurfaceOutline(surface.Kind, shapeToWorld, mWorldToClip, mOutlineSegments) == false)
+        const bool isAppended =
+            surface.Kind == graphics::renderer::AnalyticSurfaceKind::PlanarMask
+                ? AppendPlanarMaskOutline(surface.Mask, shapeToWorld, mWorldToClip, mOutlineSegments)
+                : AppendAnalyticSurfaceOutline(surface.Kind, shapeToWorld, mWorldToClip, mOutlineSegments);
+        if (isAppended == false)
         {
             return;
         }

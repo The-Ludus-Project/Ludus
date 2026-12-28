@@ -37,6 +37,7 @@ ludus_editor_problem_report_tests
 ludus_editor_reference_window_layout
 ludus_editor_scene_publication
 ludus_editor_spacing_lint
+ludus_editor_terrain_stream
 ludus_editor_ui_settings_tests
 ludus_editor_voxel_edits
 ludus_editor_world_ambience
@@ -79,6 +80,7 @@ ludus_gameplay_ambience_tests
 ludus_gameplay_camera_physics_tests
 ludus_gameplay_camera_tests
 ludus_gameplay_sequencer_tests
+ludus_gameplay_terrain_tests
 ludus_gameplay_weather_tests
 ludus_gameplay_wildlife_tests
 ludus_gameplay_world_tests

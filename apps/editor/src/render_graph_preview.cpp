@@ -172,12 +172,17 @@ QString DescribeAnalyticSurfaceFailure(const renderer::SceneShaderDiagnostics& d
                                   "again, or turn off Enabled on %1.")
                 .arg(name);
         case renderer::AnalyticSurfaceError::StaleProvider:
-            return QStringLiteral("The graph was built before half-planes, so its rays would meet another shape at the "
-                                  "half-plane %1. Build the graph again, or turn off Enabled on %1.")
+            return QStringLiteral("The graph was built before half-planes or planar masks, so its rays would meet "
+                                  "another shape at %1. Build the graph again, or turn off Enabled on %1.")
                 .arg(name);
         case renderer::AnalyticSurfaceError::Capacity:
             return QStringLiteral("The World has more than %1 analytic surfaces. Disable or remove some of them.")
                 .arg(renderer::MAX_ANALYTIC_SURFACES);
+        case renderer::AnalyticSurfaceError::Mask:
+            return QStringLiteral("Opening %1 of the planar mask %2 is invalid. %3")
+                .arg(QString::number(diagnostics.ErrorOpening + 1),
+                     name,
+                     QString::fromUtf8(renderer::DescribePlanarMaskError(diagnostics.MaskError)));
         case renderer::AnalyticSurfaceError::Shape:
             return QStringLiteral("The analytic surface %1 has a Transform that cannot be inverted. Set nonzero "
                                   "scales and finite values.")
@@ -402,10 +407,13 @@ QString DescribeUnrenderedWorldFeatures(const QString& configuration, renderer::
                                 : QStringLiteral(" Call %1 from a ray callback, as the World features table in "
                                                  "Render Preview shows.")
                                       .arg(functions.join(QStringLiteral(" and ")));
+    const bool isMissingRain = (features & renderer::GetWorldFeatureBit(renderer::WorldFeature::Rain)) != 0;
     const bool hasOnlyMissingFoliage = features == renderer::GetWorldFeatureBit(renderer::WorldFeature::Foliage);
     const bool hasOnlyMissingFog = features == renderer::GetWorldFeatureBit(renderer::WorldFeature::Fog);
     const QString disableHelp =
-        hasOnlyMissingFog == true ? QStringLiteral("use a perspective camera with a lit Atmosphere and no voxel cloud")
+        isMissingRain == true ? QStringLiteral("select a graph that supports these World features")
+        : hasOnlyMissingFog == true
+            ? QStringLiteral("use a perspective camera with a lit Atmosphere and no voxel cloud")
         : hasOnlyMissingAurora == true  ? QStringLiteral("turn off Northern lights in Atmosphere Properties")
         : hasOnlyMissingFoliage == true ? QStringLiteral("turn off Dynamic GI if it is on")
                                         : QStringLiteral("disable the Atmosphere entity in the World");

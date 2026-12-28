@@ -49,6 +49,7 @@ WorldFeatureSupport GetWorldFeatureSupport(const RenderGraphPrograms& programs, 
         case WorldFeature::CloudLayer:
         case WorldFeature::VoxelGrids:
         case WorldFeature::AnalyticSurfaces:
+        case WorldFeature::Rain:
         case WorldFeature::Foliage:
         case WorldFeature::DistanceFields:
             return WorldFeatureSupport::NotRendered;

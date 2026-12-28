@@ -255,7 +255,8 @@ Deliver the estimator with a reproducible path and raw linear comparison.
 on the finite slit. [Wave power](../development/editor-workspace.md#measure-wave-power-around-a-pec-screen)
 is a separate CPU conducting-screen diagnostic with its own assumptions.
 The [virtual detector](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)
-measures the complex field and relative power behind analytic half-planes.
+measures the complex field and relative power behind analytic half-planes and
+[planar masks](../development/editor-workspace.md#place-a-planar-mask).
 
 **Proposed.** On the bench, swap only the optical connection. Inspect the
 straight path, admitted boundaries and both legs of a diffracted path.
@@ -301,7 +302,8 @@ where supported.
 [Place a virtual detector](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)
 with its axes, window in metres, resolution and footprint. Moving the inspection
 camera does not move it. It reports the quantity, units, normalization, frame and
-sample positions, and measures one coherent light behind absorbing half-planes.
+sample positions, and measures one coherent light behind absorbing half-planes and
+planar masks.
 
 **Proposed.** Choose a sensor response. Compare a point measurement with area
 integration under a uniform field, then halve the pixel spacing at fixed extent.

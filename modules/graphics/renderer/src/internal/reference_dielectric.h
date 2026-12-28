@@ -14,6 +14,10 @@ namespace ludus::graphics::renderer::internal
 /// Unpolarized Fresnel reflectance of a dielectric interface with relative index eta; cosine is signed.
 [[nodiscard]] foundation::float32 ComputeDielectricFresnel(foundation::float32 cosine,
                                                            foundation::float32 eta) noexcept;
+/// Unpolarized reflectance of a thin nonabsorbing slab of relative index eta, summed over its internal reflections;
+/// the slab transmits the rest undeviated.
+[[nodiscard]] foundation::float32 ComputeThinDielectricReflectance(foundation::float32 cosine,
+                                                                   foundation::float32 eta) noexcept;
 /// Choose reflection or transmission with lobeSample in [0,1). normalWorld faces viewWorld.
 [[nodiscard]] ReferenceBsdfSample SampleDielectric(const ReferenceBsdf& bsdf,
                                                    foundation::math::Vector3 normalWorld,
