@@ -1598,6 +1598,19 @@ if(NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_application PUBLIC Ludus::RenderCallbacks)
 endif()
 
+if(TARGET character_demo_simulation)
+    add_library(ludus_editor_animation STATIC src/animation_workflow.cpp src/animation_preview.cpp)
+    target_include_directories(ludus_editor_animation PRIVATE src)
+    target_compile_definitions(ludus_editor_animation PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+    target_link_libraries(ludus_editor_animation PUBLIC Qt6::Widgets character_demo_simulation)
+    find_package(Qt6 6.4 QUIET COMPONENTS OpenGLWidgets)
+    if(TARGET Qt6::OpenGLWidgets)
+        target_link_libraries(ludus_editor_animation PRIVATE Qt6::OpenGLWidgets)
+    endif()
+    ludus_apply_project_defaults(ludus_editor_animation)
+    target_link_libraries(ludus_editor_application PUBLIC ludus_editor_animation)
+endif()
+
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
 # Project Luau runs in this process, never in the Editor: a stuck or crashing callback ends only its own worker.
 if(LUDUS_BUILD_RENDER_SCRIPTS AND NOT EMSCRIPTEN)
@@ -1834,6 +1847,18 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_test_main PUBLIC Qt6::Widgets Catch2::Catch2 Ludus::FoundationBase
         Ludus::FoundationContainers Ludus::FoundationProfiling ludus_editor_viewport_trace)
     ludus_enable_test_exceptions(ludus_editor_test_main)
+    if(TARGET ludus_editor_animation)
+        add_executable(ludus_animation_editor_tests tests/animation_editor_tests.cpp)
+        target_include_directories(ludus_animation_editor_tests PRIVATE src)
+        target_compile_definitions(ludus_animation_editor_tests PRIVATE
+            "LUDUS_EDITOR_PROJECT_ROOT=\"${PROJECT_SOURCE_DIR}\"")
+        target_link_libraries(ludus_animation_editor_tests PRIVATE ludus_editor_animation Qt6::Test Catch2::Catch2)
+        ludus_apply_project_defaults(ludus_animation_editor_tests)
+        ludus_enable_test_exceptions(ludus_animation_editor_tests)
+        add_test(NAME ludus_animation_editor_tests COMMAND ludus_animation_editor_tests)
+        set_tests_properties(ludus_animation_editor_tests PROPERTIES LABELS "unit;editor;animation" TIMEOUT 60
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
     add_executable(ludus_document_well_tests tests/document_pair_tests.cpp tests/rendering_layout_tests.cpp)
     set_target_properties(ludus_document_well_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_document_well_tests PRIVATE src)
@@ -3108,7 +3133,7 @@ ludus_editor_apply_precompiled_headers(
 )
 
 # Every editor test executable links the one compiled Catch2 entry point.
-foreach(target IN ITEMS ludus_document_well_tests ludus_editor_accessibility_tests ludus_code_editor_tests
+foreach(target IN ITEMS ludus_animation_editor_tests ludus_document_well_tests ludus_editor_accessibility_tests ludus_code_editor_tests
         ludus_editor_browser_content_tests ludus_project_explorer_tests ludus_editor_tests
         ludus_texture_display_conversion_tests ludus_render_graph_pipeline_tests ludus_shader_interface_tests
         ludus_render_graph_configuration_tests ludus_render_graph_live_build_tests)

@@ -6,6 +6,7 @@
 # checks that every name exists, is a unit or editor test and needs no GPU, fixture or long timeout
 # (docs/development/continuous-integration.md#quick-pull-request-tests).
 ludus_animation_allocation_tests
+ludus_animation_editor_tests
 ludus_animation_tests
 ludus_audio_alloc_tests
 ludus_audio_content_tests
