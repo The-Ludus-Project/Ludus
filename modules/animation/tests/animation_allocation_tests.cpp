@@ -12,6 +12,7 @@
 #include <ludus/animation/clip_player.hpp>
 #include <ludus/animation/compressed_clip.hpp>
 #include <ludus/animation/inspection.hpp>
+#include <ludus/animation/modifiers.hpp>
 #include <ludus/animation/pose.hpp>
 #include <ludus/animation/pose_plan.hpp>
 #include <ludus/animation/skeleton.hpp>
@@ -424,4 +425,39 @@ TEST_CASE("Pose plan recooks are transactional and shared-player transitions all
     REQUIRE(allocations == 0);
     REQUIRE(failures == 0);
     REQUIRE(plan.GetTrace().Players[0].GetCycle() == 32);
+}
+
+TEST_CASE("Modifier preparation survives allocation failure and game ticks allocate nothing", "[animation][alloc]")
+{
+    const Skeleton rig = PrepareSkeleton(MakeBranchJoints(), BRANCH_AUTHORING_ID);
+    LocalPose pose;
+    REQUIRE(TryPrepareLocalPose(rig, pose) == AnimationStatus::Success);
+    const ModifierSlot joint{0, true};
+    const PoseModifier aim{ .Id = 1, .Kind = ModifierKind::Aim, .Joints = {&joint, 1} };
+    const ModifierInput input{ .TargetWorld = { .Translation = {0, 1, 0} } };
+    ModifierPipeline pipeline;
+    const auto prepare = [&]() { return pipeline.TryPrepare(rig, {&aim, 1}); };
+    REQUIRE(prepare() == AnimationStatus::Success);
+    REQUIRE(pipeline.TryStage(rig, pose, { .Seconds = 1 }, {&input, 1}) == AnimationStatus::Success);
+    REQUIRE(pipeline.Commit() == true);
+    RequireEveryAllocationFailureIsRecoverable(prepare, [&]() { REQUIRE(pipeline.GetReports()[0].Id == 1); });
+    usize failures = 0;
+    const int64 allocations = CountAllocations([&]() {
+        for (uint64 tick = 1; tick <= 128; ++tick)
+        {
+            failures += pipeline.TryStage(rig,
+                                          pose,
+                                          {
+                                              .Tick = tick,
+                                              .Seconds = 1,
+                                          },
+                                          {&input, 1}) == AnimationStatus::Success
+                            ? 0
+                            : 1;
+            failures += pipeline.Commit() == true ? 0 : 1;
+            failures += pipeline.GetPoseOrNull()->GetRevision() == tick ? 0 : 1;
+        }
+    });
+    REQUIRE(allocations == 0);
+    REQUIRE(failures == 0);
 }

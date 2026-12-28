@@ -13,11 +13,14 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
 
+import editor_web_check
 import host_luslc
 import managed_venv
 import web_sdk
+from webgpu_port import prepare_webgpu_port
 from web_package import EDITOR_MAXIMUM_MEMORY_PAGES, SDK_NOTICES, PORT_NOTICES, validate_wasm
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -194,9 +197,7 @@ def sdk_environment(sdk: Path, lock: dict) -> dict:
     version = subprocess.check_output([sdk / "upstream/emscripten/em++", "--version"], env=env, text=True)
     if not re.search(rf"\b{re.escape(lock['emscripten'])}\b", version):
         raise ValueError("The editor requires Ludus's pinned Emscripten compiler.")
-    port = (sdk / "upstream/emscripten/tools/ports/emdawnwebgpu.py").read_text()
-    if f"_VERSION = '{lock['emdawnwebgpu']}'" not in port or f"SHA512 = '{lock['emdawnwebgpu_sha512']}'" not in port:
-        raise ValueError("Browser SDK WebGPU pin differs from config/web_toolchain.json.")
+    prepare_webgpu_port(ROOT, sdk / "upstream/emscripten", lock, env)
     return env
 
 
@@ -350,9 +351,11 @@ def main() -> int:
     parser.add_argument("--bootstrap", action="store_true", help="download pinned SDK, Qt source and Qt host tools")
     parser.add_argument("--rebuild-qt", action="store_true", help="rebuild Qt after local source modifications")
     parser.add_argument("--qt-host", type=Path, help="existing Qt host tools of the pinned Qt version")
-    parser.add_argument("--check-package", action="store_true", help="verify an existing staged package without building")
-    parser.add_argument("--test-host-folder", action="store_true",
-                        help="build and run the host-folder file-system checks (needs the pinned SDK)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-changed", metavar="BASE", help="compile changed Editor objects against a Git base")
+    mode.add_argument("--check-package", action="store_true", help="verify an existing staged package without building")
+    mode.add_argument("--test-host-folder", action="store_true",
+                      help="build and run the host-folder file-system checks (needs the pinned SDK)")
     args = parser.parse_args()
     if args.check_package:
         validate_package(ROOT / "out/editor-pages")
@@ -366,6 +369,22 @@ def main() -> int:
             raise ValueError("Missing pinned Emscripten SDK; run scripts/build-web-editor --bootstrap --test-host-folder.")
         test_host_folder(sdk, web_lock)
         return 0
+    if args.check_changed is None:
+        return build_editor(args, ROOT / "out/build/web-editor")
+
+    paths = editor_web_check.changed_paths(ROOT, args.check_changed)
+    if not paths:
+        print("Unrelated: no apps/editor changes. Browser compile skipped.")
+        return editor_web_check.UNRELATED
+    sources = editor_web_check.candidates(ROOT, paths)
+    if not sources:
+        print("Incomplete: no changed Editor translation units. Use the full build for header changes.")
+        return editor_web_check.INCOMPLETE
+    return build_editor(args, ROOT / "out/build/web-editor-check", sources, len(paths))
+
+
+def build_editor(args, app: Path, sources: list[Path] | None = None, changed_count: int = 0) -> int:
+    started = time.monotonic()
     qt_lock = json.loads((ROOT / "config/editor_web_toolchain.json").read_text())
     web_lock = json.loads((ROOT / "config/web_toolchain.json").read_text())
     tools = ROOT / "out/editor-tools"
@@ -381,6 +400,8 @@ def main() -> int:
     prefix, build = tools / "qt-wasm-static", tools / "qt-static-build"
     if args.bootstrap:
         prepare_sdk(web_lock, tools)
+    env = sdk_environment(sdk, web_lock)
+    if args.bootstrap:
         if not (source / "CMakeLists.txt").is_file():
             archive = tools / "qtbase.tar.xz"
             download(qt_lock["qtbase_archive"], archive, qt_lock["qtbase_sha256"])
@@ -402,18 +423,20 @@ def main() -> int:
     if f'QT_REPO_MODULE_VERSION "{qt_lock["qt"]}"' not in (source / ".cmake.conf").read_text():
         raise ValueError("Qt source version differs from the pinned editor toolchain.")
     apply_qt_source_changes(source)
-    env = sdk_environment(sdk, web_lock)
     if args.bootstrap:
         if not (ROOT / "out/host-tools/bin/clang++").is_file():
             from engine import configure_system_tool_shims, load_tool_versions
             configure_system_tool_shims(ROOT, load_tool_versions(ROOT))
-        run([sys.executable, ROOT / "scripts/script-provider", "bootstrap"])
+        if sources is None:
+            run([sys.executable, ROOT / "scripts/script-provider", "bootstrap"])
         run([sys.executable, ROOT / "scripts/shader-probe", "bootstrap"])
         run([sys.executable, ROOT / "scripts/bootstrap-spirv-cross"])
     identity = {"qt": qt_lock, "web": web_lock, "qt_network": True,
                 "qt_source_changes": get_qt_source_changes_digest()}
     stamp = prefix / "ludus-build.json"
-    if args.rebuild_qt or not stamp.exists() or json.loads(stamp.read_text()) != identity:
+    cold = args.rebuild_qt or not stamp.exists() or json.loads(stamp.read_text()) != identity
+    print("Qt build: " + ("cold or rebuild" if cold else "warm (matching installed kit)"), flush=True)
+    if cold:
         qt_build(cmake, ninja, source, build, prefix, host, env)
         stamp.write_text(json.dumps(identity, indent=2) + "\n")
     # The browser build has no luslc target; the web samples' LUSL shaders lower with a host build.
@@ -421,15 +444,24 @@ def main() -> int:
         luslc = host_luslc.ensure(ROOT)
     except host_luslc.HostLuslcError as error:
         raise ValueError(str(error)) from error
-    app = ROOT / "out/build/web-editor"
+    # Only the sample players need the Luau provider. The Editor itself needs
+    # the host shader compilers for generated slot headers and viewport shaders.
+    players = "ON" if sources is None else "OFF"
+    # Keep generated inputs, but do not forward linked libraries to every
+    # AUTOMOC step. The full browser build keeps the default dependencies.
+    check_options = [] if sources is None else ["-DCMAKE_AUTOGEN_ORIGIN_DEPENDS=OFF"]
     run([cmake, "--fresh", "-S", ROOT, "-B", app, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}",
          f"-DCMAKE_TOOLCHAIN_FILE={prefix / 'lib/cmake/Qt6/qt.toolchain.cmake'}", f"-DQT_HOST_PATH={host}",
          "-DCMAKE_BUILD_TYPE=MinSizeRel", "-DLUDUS_BUILD_FLAVOR=Release", "-DLUDUS_USE_INIT_OPTIONS=OFF",
          "-DLUDUS_BUILD_TESTS=OFF", "-DLUDUS_BUILD_SMOKE_APP=OFF", "-DLUDUS_BUILD_WEB_PROBES=OFF",
-         "-DLUDUS_BUILD_EDITOR=ON", "-DLUDUS_WARNINGS_AS_ERRORS=ON", "-DLUDUS_BUILD_WEB_SAMPLES=ON", "-DLUDUS_BUILD_BEHAVIOR=ON",
+         "-DLUDUS_BUILD_EDITOR=ON", "-DLUDUS_WARNINGS_AS_ERRORS=ON", f"-DLUDUS_BUILD_WEB_SAMPLES={players}", f"-DLUDUS_BUILD_BEHAVIOR={players}",
          f"-DLUDUS_SLANG_COMPILER={ROOT / 'out/shader-tools/slang/bin/slangc'}", f"-DLUDUS_LUSLC={luslc}",
          f"-DLUDUS_SPIRV_VALIDATOR={ROOT / 'out/shader-tools/spirv-tools/usr/bin/spirv-val'}",
-         f"-DLUDUS_SPIRV_CROSS={ROOT / 'out/shader-tools/spirv-cross/bin/spirv-cross'}"], env=env)
+         f"-DLUDUS_SPIRV_CROSS={ROOT / 'out/shader-tools/spirv-cross/bin/spirv-cross'}", *check_options], env=env)
+    if sources is not None:
+        print(f"Browser setup and configure: {time.monotonic() - started:.2f} s")
+        return editor_web_check.compile_selected(ROOT, app, ninja, env, sources, changed_count)
+
     run([cmake, "--build", app, "--target", "ludus_editor", "ludus_web_live_edit", "ludus_web_scripted", "ludus_web_cornell",
          "--parallel", os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "2")], env=env)
     print("Staged browser editor: " + str(package(app, source, sdk, qt_lock, web_lock)))
@@ -439,6 +471,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         print("Browser editor: " + str(error), file=sys.stderr)
         sys.exit(1)

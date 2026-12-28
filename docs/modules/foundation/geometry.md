@@ -28,6 +28,7 @@ Include the header you use:
 | `surface.hpp` | `SurfaceSource`, `TryPrepareSurface`, `PreparedSurface`, `SurfaceView`, patch/edge/corner records, surface evaluation and normals, `TryMapEdgeParameter` |
 | `tessellation.hpp` | `SurfaceMeshProfile`, `TryBuildSurfaceMesh`, `SurfaceMesh`, `SurfaceMeshView`, `SurfaceMeshReport` |
 | `planar_csg.hpp` | `PlanarConstruction`, `TryEvaluatePlanarRegion`, `PlanarRegion` and `IsPlanarOccupied` |
+| `planar_contour.hpp` | `TryEvaluatePlanarContours`, `PlanarContours`, world segments and corners, construction keys and `CheckPlanarConsumer` |
 
 ## Evaluate a parallel slit screen
 
@@ -68,7 +69,8 @@ for exact rim hits, since decimal inputs round in binary64.
   `InvalidDomain`. Increase pitch or reduce width. General evaluation
   simplifies these cases. Rotate the shared frame for oblique screens.
   Each axis squared length must be within 1e-12 of one and the absolute
-  dot product at most 1e-12. Relative rotation requires another evaluator.
+  dot product at most 1e-12. Relative rotation gives `UnsupportedRepresentation`.
+  Rectangles belong to the [contour evaluator](#evaluate-a-rectangular-opening).
 - The table admits 256 unique nonzero IDs. The active expression admits
   32 levels and 65,536 expanded node visits, including repeated subtrees.
   Lower `MaxDepth` or `MaxInstances` for smaller consumers. Preflight checks
@@ -83,6 +85,75 @@ for exact rim hits, since decimal inputs round in binary64.
   to reject overflow or lost ordering of surviving lines before narrowing.
   Move the local origin closer or retain higher precision. The result itself
   stays in binary64.
+
+## Evaluate a rectangular opening
+
+Use the contour evaluator for planes and rectangles in one supporting plane.
+It returns the finite sides and corners described in
+[boundary topology](../../architecture/rendering-algorithms.md#boundary-topology-for-rectangular-openings).
+Include `<ludus/foundation/geometry/planar_contour.hpp>`. The same
+`PlanarConstruction` table describes the 100 × 60 mm
+[aperture control](../../architecture/scene-source-format.md#rectangular-aperture-controls).
+
+| Index | Stable ID | Operation | Inputs and values in metres |
+| --- | --- | --- | --- |
+| 0 | 1 | Plane | Full support |
+| 1 | 2 | Rectangle | `CentreU = 0`, `CentreV = 0`, `Width = 0.1`, `Height = 0.06` |
+| 2 | 3 | Difference | `First = 0`, `Second = 1` |
+
+```cpp
+PlanarContours contours;
+const GeometryStatus status = TryEvaluatePlanarContours(
+    { .Nodes = nodes, .Root = 2, .MaxBytes = BYTE_BUDGET }, contours);
+```
+
+The result has one loop with `IsOpening` set, four segments and four corners.
+Segment 0 runs from (−50, −30) to (+50, −30) mm and its `OccupiedDirection` is
+−v. Replace the plane with a 0.2 × 0.14 m rectangle to add a clockwise outer
+loop. `IsOccupiedAtInfinity` separates that plate from the infinite screen.
+
+- **Traversal.** Opaque material lies on the right, seen from the frame normal.
+  Segments of one loop are consecutive. Each vertex has one incoming and one
+  outgoing segment, and vertex `i` starts segment `i`. Loops follow construction
+  order, so a new frame, dimension or rotation does not reorder them unless the
+  topology changes.
+- **Corners.** `IsCorner` marks a turn. A straight side also ends where its
+  contributing operands change. That vertex is not a corner, and
+  `TryGetPlanarCornerWorld` returns false there. For a corner it returns the
+  outgoing tangent first and the reversed incoming tangent second.
+- **Selections.** Indices are local to one result. Store node IDs, copy numbers
+  and rectangle sides, and compare them with `HasSamePlanarSegmentKey` and
+  `HasSamePlanarVertexKey`. A split or removed side matches nothing. Corner keys
+  are unique. Several matches for a straight subdivision are also unresolved.
+- **Contact.** Coincident sides become one segment with every contributor. A
+  seam between touching openings disappears. Regions that meet only at one point
+  give `InvalidTopology` with property `PointContact` and its coordinates in
+  `RangeStart` and `RangeEnd`. Overlap the operands or separate them.
+- **Rotation.** `RotationRadians` turns a rectangle about its centre or an array
+  along its repeat direction, up to 1024 radians. Quarter turns stay exact. Other
+  angles round to 2⁻⁴⁰ radians and give their corners an error bound of 2⁻⁴⁰
+  times the largest sum of centre, translation and dimension magnitudes. Contact
+  within that bound gives `UnsupportedPrecision` with property `Contact`.
+  Positions are never welded. Rectangles with identical placements coincide
+  exactly at any angle.
+- **Unsupported input.** Disks give `UnsupportedRepresentation` with property
+  `Curve`. Half-planes and strips leave unbounded sides and report
+  `InfiniteOperand`. `IsStrictSlitScreen` applies only to parallel strips.
+- **Budgets.** The expansion admits 1,024 rectangles. `MaxContourWork` bounds the
+  elementary tests, up to 2²⁶. `MaxBytes` is checked before the expansion is
+  stored and again before the contours are. A successful result reports
+  `RequiredBytes` and `RequiredWork` for the same input. `ShouldCheckFloat32`
+  adds a check that narrowing keeps every side, turn and separation.
+
+Geometry does not imply a field evaluation. Before reading the records, pass the
+consumer's capabilities to `CheckPlanarConsumer`. An infinite-line solver fails
+for every nonempty boundary. Finite sides without corner terms pass only as
+`PlanarCoverage::SidesOnly`, which the caller must label as partial.
+`IsPlanarOccupied(contours, position)` answers direct visibility at the plane
+crossing and treats an exact rim hit as opaque.
+
+The regressions compare 4,000 random lattice constructions with an independent
+cell and edge control, and 1,500 oblique ones with direct membership tests.
 
 ## Contracts
 

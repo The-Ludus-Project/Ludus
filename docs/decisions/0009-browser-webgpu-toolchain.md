@@ -195,6 +195,13 @@ Restore these six values in `config/web_toolchain.json`, then
 | `emdawnwebgpu` | `v20251002.162335` |
 | `emdawnwebgpu_sha512` | `ed15672c2c495a77c764929e6979f4e155bf8b9c46dee5b0f234f3208a708bc2b846d89eef345b725d03454b56d549531f48fc84ff2afe7627d14115893b0fb0` |
 
+Restore the matching port ZIP as well. Without it, setup downloads the ZIP from
+Dawn's release and verifies it against the restored checksum.
+
+```sh
+git restore --source=7bc2a010c -- third_party/emdawnwebgpu/emdawnwebgpu_pkg-v20251002.162335.zip
+```
+
 The source changes above also work with 4.0.23. With only these values restored,
 `./scripts/webgpu-probe build` and `check`, the host-folder checks, and the audio
 package's build and browser tests in Chromium 159 and Firefox 159 passed.

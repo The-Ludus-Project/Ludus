@@ -18,9 +18,9 @@ namespace ludus::content::render_graph_format
 {
 /// Version of the CPU artifact package metadata schema (`plan.json`). Version 2 adds `layout.bin` to each program.
 inline constexpr foundation::uint32 CPU_ARTIFACT_VERSION = 2;
-/// Version of the private host-call adapter ABI between Ludus and compiled kernels. Version 2 adds texture and
-/// sampler globals and requires the checked kernel prelude, which exports CPU_KERNEL_FAILURE_SYMBOL.
-inline constexpr foundation::uint32 CPU_ADAPTER_VERSION = 2;
+/// Version of the private host-call adapter ABI between Ludus and compiled kernels. Version 3 requires group-local
+/// scratch and phased execution for synchronized compute kernels. Rebuild older CPU packages.
+inline constexpr foundation::uint32 CPU_ADAPTER_VERSION = 3;
 /// Version of CpuDispatchRecord and CpuBufferDescriptor.
 inline constexpr foundation::uint32 CPU_DISPATCH_VERSION = 1;
 /// Number of spatial axes in a workgroup launch range (X, Y, Z).
@@ -39,6 +39,12 @@ inline constexpr foundation::usize CPU_PARAMETER_NAME_BYTES = 64;
 inline constexpr foundation::usize CPU_LAYOUT_HEADER_BYTES = 72;
 /// Serialized size of one CpuParameterRecord.
 inline constexpr foundation::usize CPU_PARAMETER_RECORD_BYTES = 96;
+/// Size of CpuGroupRange in the host kernel ABI.
+inline constexpr foundation::usize CPU_GROUP_RANGE_BYTES = 24;
+/// Size of CpuBufferDescriptor in the host kernel ABI.
+inline constexpr foundation::usize CPU_BUFFER_DESCRIPTOR_BYTES = 40;
+/// Size of CpuDispatchRecord in the host kernel ABI.
+inline constexpr foundation::usize CPU_DISPATCH_RECORD_BYTES = 72;
 /// Largest global parameter block of one kernel: MAX_CPU_BINDINGS pointer-and-count slots.
 inline constexpr foundation::uint32 MAX_CPU_GLOBAL_BYTES = 512;
 /// Byte alignment required of every bound buffer range, and provided by every host allocation.
@@ -199,7 +205,7 @@ LUDUS_INLINE constexpr bool IsCpuDispatchRecordValid(const CpuDispatchRecord& re
 
 static_assert(sizeof(CpuLayoutHeader) == CPU_LAYOUT_HEADER_BYTES, "CpuLayoutHeader ABI size changed.");
 static_assert(sizeof(CpuParameterRecord) == CPU_PARAMETER_RECORD_BYTES, "CpuParameterRecord ABI size changed.");
-static_assert(sizeof(CpuGroupRange) == 24, "CpuGroupRange ABI size changed.");
-static_assert(sizeof(CpuBufferDescriptor) == 40, "CpuBufferDescriptor ABI size changed.");
-static_assert(sizeof(CpuDispatchRecord) == 72, "CpuDispatchRecord ABI size changed.");
+static_assert(sizeof(CpuGroupRange) == CPU_GROUP_RANGE_BYTES, "CpuGroupRange ABI size changed.");
+static_assert(sizeof(CpuBufferDescriptor) == CPU_BUFFER_DESCRIPTOR_BYTES, "CpuBufferDescriptor ABI size changed.");
+static_assert(sizeof(CpuDispatchRecord) == CPU_DISPATCH_RECORD_BYTES, "CpuDispatchRecord ABI size changed.");
 } // namespace ludus::content::render_graph_format

@@ -95,6 +95,56 @@ void WriteArtifact(const char* directory, const char* sceneName, const char* suf
     CHECK(std::fwrite(data, 1, bytes, fileOrNull) == bytes);
     CHECK(std::fclose(fileOrNull) == 0);
 }
+// The runner requests a receipt for every traversal, including the separate
+// oracle run. A skipped Catch case must never count as a completed measurement.
+void WriteReceipt(rhi::DeviceHandle device,
+                  const rr::ReferenceCaptureDescription& capture,
+                  const char* scene,
+                  bool shouldPartition,
+                  bool isReference)
+{
+    const char* directoryOrNull = std::getenv("LUDUS_OPACITY_RECEIPTS");
+    if (directoryOrNull == nullptr)
+    {
+        return;
+    }
+    const char* runOrNull = std::getenv("LUDUS_OPACITY_RUN");
+    REQUIRE(runOrNull != nullptr);
+    rhi::DeviceInfo information;
+    REQUIRE(rhi::GetDeviceInfo(device, information) == rhi::DeviceStatus::Ready);
+    const rhi::AdapterInfo& adapter = information.Adapter;
+    REQUIRE(adapter.Identity.IsAutomatic() == false);
+    if (adapter.Identity.Api == rhi::Backend::Direct3D12)
+    {
+        // DXGI does not distinguish integrated from discrete hardware.
+        rhi::MeasurementAdapter measurement;
+        REQUIRE(rhi::GetMeasurementAdapter(device, measurement) == Status::Ready);
+        REQUIRE(measurement.SoftwareKnown == true);
+        REQUIRE(measurement.Software == false);
+    }
+    else
+    {
+        REQUIRE((adapter.Kind == rhi::AdapterKind::Integrated || adapter.Kind == rhi::AdapterKind::Discrete));
+    }
+    std::string record = std::string(runOrNull) + " " + scene + (shouldPartition == true ? " B " : " A ");
+    record += std::to_string(capture.Width) + " " + std::to_string(capture.Height) + " " +
+              std::to_string(capture.TargetSamples) + " " + std::to_string(capture.MaxDepth) + " " +
+              std::to_string(capture.RouletteDepth) + " " + std::to_string(capture.Seed) + " ";
+    record += std::to_string(static_cast<uint32>(adapter.Identity.Api)) + " " +
+              std::to_string(adapter.Identity.DriverId) + " " + std::to_string(adapter.DriverVersion) + " ";
+    constexpr char HEX_DIGITS[] = "0123456789abcdef";
+    constexpr uint32 HEX_RADIX = 16;
+    for (const uint8 byte : adapter.Identity.Bytes)
+    {
+        record += HEX_DIGITS[byte / HEX_RADIX];
+        record += HEX_DIGITS[byte % HEX_RADIX];
+    }
+    WriteArtifact(directoryOrNull,
+                  scene,
+                  isReference == true ? ".reference.txt" : ".preview.txt",
+                  record.data(),
+                  record.size());
+}
 uint8 EncodeDisplay(float32 value)
 {
     value /= 1 + value;
@@ -332,6 +382,7 @@ TEST_CASE("Opacity traversal preserves rendered scenes and CPU/GPU reference agr
                 REQUIRE(rhi::GetRayResourceStats(device, rayResources) == Status::Ready);
                 CHECK(rayResources.Geometries == 0);
                 CHECK(rayResources.Scenes == 0);
+                WriteReceipt(device, capture, SCENE_NAMES[sceneKind], shouldPartition, true);
                 continue;
             }
             rr::GpuPreview preview;
@@ -460,6 +511,7 @@ TEST_CASE("Opacity traversal preserves rendered scenes and CPU/GPU reference agr
             } while (rayResources.Geometries != 0 && time::NowTicks() - retirementStart < TIMEOUT);
             CHECK(rayResources.Geometries == 0);
             CHECK(rayResources.Scenes == 0);
+            WriteReceipt(device, capture, SCENE_NAMES[sceneKind], shouldPartition, false);
         }
     }
 }

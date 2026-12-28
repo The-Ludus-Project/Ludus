@@ -21,12 +21,20 @@ namespace
 constexpr uint32 WORD_BYTES = sizeof(uint32);
 constexpr float64 TEXEL_CENTER = 0.5;
 
+#if defined(LUDUS_COMPILER_MSVC)
+#    pragma warning(push)
+// C4324 describes the deliberate padding that aligns the discarded store target for shader vectors.
+#    pragma warning(disable : 4324)
+#endif
 struct ThreadState final
 {
     TextureEvents Events;
     /// Discards stores outside a storage texture. Loads through it read zeros.
     alignas(CPU_BINDING_ALIGNMENT) uint32 Outside[MAX_CPU_TEXEL_COMPONENTS] = {};
 };
+#if defined(LUDUS_COMPILER_MSVC)
+#    pragma warning(pop)
+#endif
 
 constinit thread_local ThreadState gThreadState{};
 

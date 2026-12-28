@@ -12,6 +12,8 @@ namespace ludus::physics::rigid
 class RigidWorldJoints final
 {
 public:
+    static void PrepareContactFilter(RigidWorld& inoutWorld) noexcept;
+    [[nodiscard]] static bool IsContactSuppressed(const RigidWorld& world, uint32 first, uint32 second) noexcept;
     static void BeginTick(RigidWorld& inoutWorld) noexcept;
     [[nodiscard]] static CommandOutcome ApplyCommand(RigidWorld& inoutWorld,
                                                      const RigidWorld::PendingCommand& command) noexcept;

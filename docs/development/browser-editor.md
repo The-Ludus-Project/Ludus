@@ -14,7 +14,7 @@ workspace behavior without solving the renderer/backend gap.
 
 ## Reproduce the Pages payload
 
-Use Python 3.12 or newer on Linux x64, with Clang/LLD 18 installed:
+Use Python 3.12 or newer on Linux x64, with Clang/LLD 23 installed:
 
 ```sh
 python scripts/build-web-editor --bootstrap
@@ -28,6 +28,8 @@ is in `config/editor_web_toolchain.json`; the compiler/WebGPU pins remain in
 `config/web_toolchain.json`. Qt is built from source with the engine SDK because
 prebuilt WebAssembly Qt requires its matching Emscripten version. A source build
 with Ludus's newer pinned SDK needs validation whenever either pin changes.
+The editor [restores the WebGPU port](web-packaging.md#restore-the-webgpu-port)
+from the checked-in Dawn source ZIP before preparing Qt.
 
 The same build also prepares the pinned Luau compiler/analyzer and shader tools,
 then builds Cornell Box, Live Edit Game and Scripted Game as standalone static

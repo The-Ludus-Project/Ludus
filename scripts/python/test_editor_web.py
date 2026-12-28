@@ -2,12 +2,17 @@
 import hashlib
 import io
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 
+import editor_web
+import editor_web_check
 from editor_web import (PAYLOAD, PLAYER_PAYLOAD, PLAYERS, QT_SOURCE_CHANGES, QT_SOURCE_CHANGES_NOTICE,
                         TREE_SITTER_GRAMMAR_NOTICES, apply_qt_source_changes, describe_qt_source_changes, download,
                         extract, validate_package)
@@ -178,6 +183,119 @@ class QtSourceChangeTests(unittest.TestCase):
             built = "".join(line[1:] for line in lines if line[0] in " +")
             self.assertEqual(pinned, self.pinned[change["path"]])
             self.assertEqual(built, (self.source / change["path"]).read_text())
+
+
+class EditorObjectCheckTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.editor = self.root / "apps/editor"
+        self.editor.mkdir(parents=True)
+        self.build = self.root / "build"
+        self.build.mkdir()
+        self.source = Path("apps/editor/changed file.cpp")
+        (self.root / self.source).write_text("int value;")
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base")
+
+    def git(self, *arguments):
+        subprocess.run(["git", *arguments], cwd=self.root, check=True)
+
+    def check(self):
+        with patch.object(editor_web, "ROOT", self.root), patch("sys.argv", ["build-web-editor", "--check-changed", "HEAD"]):
+            return editor_web.main()
+
+    def test_unrelated_and_header_only_skip_before_bootstrap(self):
+        (self.root / "README.md").write_text("docs")
+        with patch.object(editor_web, "build_editor") as configure:
+            self.assertEqual(self.check(), editor_web_check.UNRELATED)
+            (self.editor / "only.h").write_text("// change")
+            self.assertEqual(self.check(), editor_web_check.INCOMPLETE)
+            configure.assert_not_called()
+
+    def test_branch_diff_includes_staged_and_working_tree_edits(self):
+        (self.root / self.source).write_text("int edited;")
+        (self.editor / "extra.cpp").touch()
+        self.git("add", "apps/editor/extra.cpp")
+        with patch.object(editor_web, "build_editor", return_value=1) as build:
+            self.assertEqual(self.check(), 1)
+            _, directory, sources, count = build.call_args.args
+            self.assertEqual(sources, [self.source, Path("apps/editor/extra.cpp")])
+            self.assertEqual(count, 2)
+            self.assertEqual(directory, self.root / "out/build/web-editor-check")
+
+    def test_renames_and_untracked_files_leave_old_path_uncovered(self):
+        self.git("mv", str(self.source), "apps/editor/new.cpp")
+        (self.editor / "extra.cpp").touch()
+        paths = editor_web_check.changed_paths(self.root, "HEAD")
+        self.assertEqual(paths, [self.source, Path("apps/editor/extra.cpp"), Path("apps/editor/new.cpp")])
+        self.assertEqual(editor_web_check.candidates(self.root, paths), paths[1:])
+
+    def database(self, *outputs):
+        records = [{"directory": str(self.build), "file": str(self.root / self.source),
+                    "output": output} for output in outputs]
+        (self.build / "compile_commands.json").write_text(json.dumps(records))
+
+    def compile(self, *sources):
+        return editor_web_check.compile_selected(self.root, self.build, Path("ninja"), {}, list(sources), len(sources))
+
+    def test_absent_native_and_mixed_sources_do_not_pass(self):
+        native = Path("apps/editor/native.cpp")
+        outputs = ["apps/editor/a.o", "apps/editor/b.o"]
+        self.database(*outputs)
+        with patch("editor_web_check.subprocess.run") as ninja:
+            self.assertEqual(self.compile(native), editor_web_check.INCOMPLETE)
+            ninja.assert_not_called()
+            ninja.return_value.returncode = 0
+            with self.assertRaisesRegex(ValueError, "Missing expected object"):
+                self.compile(self.source)
+            (self.build / "apps/editor").mkdir(parents=True)
+
+            def rebuild(*args, **kwargs):
+                for output in outputs:
+                    self.assertFalse((self.build / output).exists())
+                    (self.build / output).touch()
+                return subprocess.CompletedProcess(args, 0)
+
+            for output in outputs:
+                (self.build / output).touch()
+            ninja.side_effect = rebuild
+            self.assertEqual(self.compile(self.source, native), editor_web_check.INCOMPLETE)
+            self.assertEqual(ninja.call_args.args[0][-2:], outputs)
+            ninja.side_effect = None
+            ninja.return_value.returncode = 1
+            self.assertEqual(self.compile(self.source, native), 1)
+
+    def test_invalid_database_is_not_a_skip(self):
+        with self.assertRaises(FileNotFoundError):
+            self.compile(self.source)
+        for output in ("", "../other.o", "apps/editor/link"):
+            with self.subTest(output=output):
+                self.database(output)
+                with self.assertRaises(ValueError):
+                    self.compile(self.source)
+
+    def test_real_ninja_builds_generated_header_without_unrelated_object(self):
+        tools = editor_web.ROOT / "out/host-tools/venv/bin"
+        if not (tools / "cmake").is_file() or not (tools / "ninja").is_file() or not shutil.which("c++"):
+            self.skipTest("requires managed CMake/Ninja and host C++")
+        (self.root / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.29)\nproject(check LANGUAGES CXX)\n"
+            "set(CMAKE_EXPORT_COMPILE_COMMANDS ON)\nadd_subdirectory(apps/editor)\n")
+        (self.editor / "CMakeLists.txt").write_text(
+            'add_custom_command(OUTPUT generated.h COMMAND ${CMAKE_COMMAND} -E touch generated.h)\n'
+            'add_library(app STATIC "changed file.cpp" unrelated.cpp generated.h)\n'
+            'target_include_directories(app PRIVATE ${CMAKE_CURRENT_BINARY_DIR})\n')
+        (self.root / self.source).write_text('#include "generated.h"\n')
+        (self.editor / "unrelated.cpp").write_text('#error must not compile\n')
+        subprocess.run([tools / "cmake", "-S", self.root, "-B", self.build, "-G", "Ninja",
+                        f"-DCMAKE_MAKE_PROGRAM={tools / 'ninja'}"], check=True)
+        self.assertEqual(editor_web_check.compile_selected(self.root, self.build, tools / "ninja",
+                                                          os.environ.copy(), [self.source], 1), 0)
+        self.assertTrue((self.build / "apps/editor/generated.h").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

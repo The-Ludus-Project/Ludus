@@ -54,7 +54,7 @@ class SetupTests(unittest.TestCase):
                     commands = []
                     def run_stage(stage, argv, cwd, env, code):
                         commands.append((argv, env.copy()))
-                    def select(root, *, prepare, **kwargs):
+                    def select(path, *, prepare, **kwargs):
                         return prepare(root / "engine-install")
                     descriptor = SimpleNamespace(preset="macos-clang-development") if operation_name == "project_setup" else None
                     with patch.object(platform, "system", return_value="Darwin"), \
@@ -63,7 +63,7 @@ class SetupTests(unittest.TestCase):
                          patch.object(operation, "_check_release_cancel"), \
                          patch.object(operation, "_run_stage", side_effect=run_stage), \
                          patch.object(creation_engine, "select_creation_sdk", side_effect=select), \
-                         patch.object(project_setup, "select_repair_sdk", side_effect=lambda path, *, tooling_root, prepare: prepare(root / "engine-install")), \
+                         patch.object(project_setup, "select_repair_sdk", side_effect=select), \
                          patch.object(creation_engine, "prepared_sdk_prefix", return_value=root / "engine-install"), \
                          patch.object(creation_engine, "PROFILE", "macos-clang-development"), \
                          patch.object(project_setup, "supported_project"), \
@@ -201,10 +201,11 @@ class SetupTests(unittest.TestCase):
              patch.object(init_editor, "refresh_editor_engine_installs") as refresh, \
              patch.object(init_editor.cmake_targets, "query_codemodel"):
             init_editor.setup_editor(args, engine, preparation=preparation)
+            preview_tools = init_editor.preview_tool_args(engine.repo_root())
         preparation.wait.assert_called_once_with()
         configure.assert_called_once_with(engine.repo_root(), args.preset,
                                           ["-DLUDUS_BUILD_EDITOR=ON", "-DLUDUS_EDITOR_RENDER_PREVIEW=ON",
-                                           *init_editor.preview_tool_args(engine.repo_root())],
+                                           *preview_tools],
                                           reuse_current_cache=True)
         build.assert_not_called()
         refresh.assert_not_called()
