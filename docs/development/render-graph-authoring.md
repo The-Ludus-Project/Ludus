@@ -19828,8 +19828,8 @@ kernel: cook it beside `renderer_reference` and pass it to the four-argument
 [GPU-compute reference](../architecture/renderer-systems.md#gpu-compute-reference).
 Changing the wavelength, operator or spectrum resets progressive accumulation.
 Before comparing [bidirectional](#bidirectional-optical-connections) or
-multiple-edge captures, check the [LUHDR01 settings and reader limitations](../architecture/renderer-systems.md#raw-capture-and-installed-sdk).
-A renderer can write settings the offline tools cannot yet decode.
+multiple-edge captures, check the [LUHDR01 settings](../architecture/renderer-systems.md#raw-capture-and-installed-sdk)
+that each file records and the polarimetric ones it omits.
 
 The existing scene benchmark accepts an optional final wavelength in nanometres:
 
