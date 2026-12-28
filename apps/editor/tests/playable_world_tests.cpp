@@ -396,7 +396,7 @@ TEST_CASE("World saves cliff projection and prepares the reopened pages for Play
         WorldDocument reopened;
         REQUIRE(reopened.LoadSchema(schema, error) == true);
         REQUIRE(reopened.Load(ReadBytes(path), error) == true);
-        for (const QJsonValue& object : objects)
+        for (const QJsonValue object : objects)
         {
             const QString id = object.toObject().value("id"_L1).toString();
             CHECK(reopened.ScenePlacement(reopened.Entity(id)) == world.ScenePlacement(world.Entity(id)));
@@ -411,7 +411,7 @@ TEST_CASE("World saves cliff projection and prepares the reopened pages for Play
     first_person::PlayableSnapshot planar;
     save(QStringLiteral("planar"), planar);
     constexpr foundation::int32 REPEAT_METRES = 8;
-    for (const QJsonValue& object : objects)
+    for (const QJsonValue object : objects)
     {
         const QString id = object.toObject().value("id"_L1).toString();
         const QJsonObject entity = world.Entity(id);
