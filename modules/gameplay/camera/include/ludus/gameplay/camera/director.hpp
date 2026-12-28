@@ -153,6 +153,9 @@ struct CameraFrameInput final
     foundation::float32 ViewportAspect = 0.0F;
     /// Group spheres borrowed for this update. Required when framing is enabled, even for one subject.
     foundation::BorrowedView<const CameraFramingTarget> FramingTargets{nullptr, 0};
+    /// Target regions borrowed for this update, posed like Targets. Measured when the selected rig enables
+    /// collision and its visibility stage; ignored otherwise. An empty view skips the measurement.
+    foundation::BorrowedView<const CameraVisibilityTarget> VisibilityTargets{nullptr, 0};
 };
 
 /// Copied checkpoint of one director update.
@@ -212,6 +215,8 @@ struct CameraDirectorTrace final
 /// CameraCutReason::CollisionCorrection; every other cut re-primes the collision history. The selected rig's
 /// optional eye region applies from the first blend update, using the previous stable eye even when the
 /// outgoing rig had collision disabled. Translation effects that leave this region are suppressed.
+/// The rig's optional visibility stage scores the safe candidates of that solve on the same presentation update;
+/// CameraDirectorTrace::Collision reports the visible weight, the scores and any exhausted or failed measurement.
 ///
 /// Updates are transactional: a failure publishes nothing and keeps requests pending, and the next accepted
 /// update cuts with CameraCutReason::Recovery. The trace exposes the stable base and the final presentation sample.

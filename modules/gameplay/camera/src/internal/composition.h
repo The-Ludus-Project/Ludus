@@ -14,4 +14,19 @@ void FitCameraFraming(const CameraFramingParameters& parameters,
 [[nodiscard]] CameraFramingTrace MeasureCameraFraming(const CameraFramingParameters& parameters,
                                                       const CameraFrameInput& input,
                                                       const CameraSample& stable) noexcept;
+
+/// Point in image heights relative to the image center, X right and Y down.
+struct CameraImagePoint final
+{
+    foundation::float64 X = 0;
+    foundation::float64 Y = 0;
+};
+
+/// Project a world point through a valid pose and lens. Returns false, leaving outPoint unchanged, for a point at or
+/// behind a perspective eye or a nonfinite projection.
+[[nodiscard]] bool TryProjectCameraPoint(const CameraPose& pose,
+                                         const CameraLens& lens,
+                                         foundation::float32 aspect,
+                                         foundation::math::Vector3d pointWorld,
+                                         CameraImagePoint& outPoint) noexcept;
 } // namespace ludus::gameplay::camera
