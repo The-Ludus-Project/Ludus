@@ -35,6 +35,7 @@
 #include "internal/script_workspace.h"
 #include "internal/search_tool_window.h"
 #include "internal/settings_page.h"
+#include "internal/shader_formatting.h"
 #include "internal/state_view.h"
 #include "internal/status_readiness.h"
 #include "internal/target_platforms.h"
@@ -543,6 +544,15 @@ void MainWindow::BuildUi()
     }
     connect(mCodeArea, &CodeEditorArea::FileTabOpened, mWorldReferences, [this](CodeDocumentTab* tab) {
         mWorldReferences->Attach(*tab);
+    });
+    // Shader files opened without their render graph format like the graph's own shader tabs.
+    mShaderFormatting =
+        new ShaderFileFormatting(Controller_->Tooling().ToolingRoot, Controller_->Tooling().PythonPath, this);
+    connect(mCodeArea, &CodeEditorArea::FileTabOpened, mShaderFormatting, [this](CodeDocumentTab* tab) {
+        mShaderFormatting->Attach(*tab);
+    });
+    connect(mShaderFormatting, &ShaderFileFormatting::MessageChanged, this, [this](const QString& message) {
+        statusBar()->showMessage(message);
     });
     connect(mWorldReferences, &WorldReferenceService::ContentRevealed, this, [this]() {
         showToolWindow(mContentDock);

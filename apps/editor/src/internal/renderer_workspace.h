@@ -11,7 +11,6 @@
 #include "internal/controller.h"
 #include "internal/external_code_editor.h"
 #include "internal/graph_bindings.h"
-#include "internal/lusl_formatting.h"
 #include "internal/render_graph_build_settings.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_code_document.h"
@@ -32,6 +31,7 @@
 #include "internal/render_graph_shader_usages_window.h"
 #include "internal/render_graph_source.h"
 #include "internal/render_graph_source_watch.h"
+#include "internal/shader_formatting.h"
 #include "internal/viewport_frame_pump.h"
 #include "internal/viewport_trace.h"
 #include "internal/world_lighting_coverage.h"
@@ -89,7 +89,6 @@ class CodeReferencesWindow;
 class CodeDocumentTab;
 class CodeDocumentController;
 class GraphBindingsDocument;
-class CodeFormatter;
 class RenderGraphShaderAssistance;
 class RenderGraphPassBindings;
 struct ErrorListEntry;
@@ -134,7 +133,8 @@ class RendererWorkspace final : public QWidget,
                                 private RenderGraphShaderExplorerHost,
                                 private RenderGraphProviderLibraryHost,
                                 private RenderGraphPreviewSourceHost,
-                                private RenderGraphReferenceHost
+                                private RenderGraphReferenceHost,
+                                private ShaderFormatHost
 {
     Q_OBJECT
 public:
@@ -1009,11 +1009,8 @@ private:
     void openNodeShader(const QString& shaderId, QWidget* editor);
     void renderEdges();
     void renderSource();
-    /// True when the Source pane's language can be formatted now: LUSL in process, Slang by clang-format.
-    [[nodiscard]] bool canFormatSource() const;
-    /// Format a Slang source of this project with the shared adapter. Returns the status to show now; the
-    /// formatter reports the outcome through Finished.
-    [[nodiscard]] QString requestSlangFormatting(CodeFormatter& inoutFormatter, const QString& sourcePath);
+    // ShaderFormatHost: a file of the open package, from its tab or from the Source view.
+    [[nodiscard]] ShaderFormatContext GetShaderFormatContext(const CodeDocumentTab* tabOrNull) const override;
     void restoreSourceHistory(bool shouldFocusSource = true);
     void renderStatus();
     void updateActions();
@@ -1194,7 +1191,7 @@ private:
     QComboBox* mSourceFile;
     CodeEditor* mSource;
     CodeDocumentController* mSourceController;
-    CodeFormatter* mSourceFormatter;
+    ShaderFormatting* mSourceFormatting;
     LuslFormatCache mShaderFormatStyle;
     RenderGraphShaderAssistance* mSourceAssistance;
     QPlainTextEdit* mSourceInterface;

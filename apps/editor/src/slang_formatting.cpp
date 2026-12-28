@@ -89,7 +89,14 @@ bool PrepareSlangFormatter(const SlangFormatRequest& request,
                             request.ClangFormat},
         .InputHeader = rows,
         .ShouldReportWarnings = resolution.IsNewRevision,
+        .IsSlangAdapter = true,
+        .IsSelection = request.IsSelection,
     };
+    if (request.IsSelection == true)
+    {
+        // The statements are chosen gap by gap, which needs the authored comments between them.
+        outTool.Arguments.append(QStringLiteral("--keep-comments"));
+    }
     return true;
 }
 } // namespace ludus::editor

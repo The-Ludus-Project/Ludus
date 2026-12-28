@@ -59,8 +59,8 @@ binding order, reflection or render-graph execution.
 | Boundary | Current evidence | Proposed responsibility |
 | --- | --- | --- |
 | LUSL | `FormatSource` in `modules/tooling/shader_language/src/formatter.cpp` packs calls and returns verified whitespace edits and protected spans. `formatter_tests.cpp` checks repeat formatting. | Extend the shared library with layout choices, ranges, diagnostics and an edit map. Use it from `luslc format`, LSP and the editor. |
-| Slang | `scripts/python/ludus_tools/slang_format.py` holds the style translation and syntax guards. The editor, repository checks and installed SDK run it. `tests/slang_format/cases.json` checks that they agree. | Add ranges with SF6. Keep C++ policy independent. |
-| Editor | `FormatLuslDocument` in `apps/editor/src/lusl_formatting.cpp` publishes whitespace edits and maps each view's cursors and folds by token. Slang edits still use the clang-format replacements. | Send both shader paths through the same revision-checked edit transaction. |
+| Slang | `scripts/python/ludus_tools/slang_format.py` holds the style translation and syntax guards. The editor, repository checks and installed SDK run it. `tests/slang_format/cases.json` checks that they agree. | Keep one adapter for documents and ranges. Keep C++ policy independent. |
+| Editor | `FormatLuslDocument` in `apps/editor/src/lusl_formatting.cpp` publishes whitespace edits and maps each view's cursors and folds by token. `ShaderFormatting` in `shader_formatting.cpp` sends Slang through the same transaction. | Keep both shader paths on the one revision-checked edit transaction. |
 | SDK and CI | The installed `luslc` can check or write sources. Projects can include generated views and copied templates. | Ship the resolver with the tools. Resolve from each authored file and avoid mass rewrites of existing packages. |
 
 A local probe with clang-format 23.1.3 reproduced the three-line layout
@@ -444,7 +444,8 @@ markers. A selected range cannot bypass them.
 ## Slang adapter
 
 `scripts/python/ludus_tools/slang_format.py` is the one Slang formatter. The
-editor starts it for **Format Document**, `formatting.py` imports it for the
+editor starts it for **Format Document** and **Format Selection or Statement**,
+`formatting.py` imports it for the
 repository checks and the SDK installs it. The
 [user guide](../modules/tooling/shader-language.md#format-slang) covers its
 commands, style order and messages.
@@ -464,6 +465,14 @@ what comes back.
 4. Split the result the same way and require the same tokens in the same order.
    Take only the space between tokens from it. Anything else is an error that
    names the line, and the source stays as it was.
+
+For a range, clang-format still lays out the whole document, with
+`ReflowComments: Never` so every comment stays comparable. `FormatSlangSelections`
+in the shader library then finds the complete units exactly as it does for LUSL
+and takes the new space only from inside them. clang-format's own `--lines` is
+not used: it works on lines, so it can reach a neighboring statement and cannot
+refuse a selection that cuts through one. The adapter pipes its layout to
+`luslc format --layout-stdin`; the editor calls the function in process.
 
 `tests/slang_format/cases.json` holds the shared cases. The Python tests, the
 editor tests and `tests/sdk_consumer/verify_slang_format.py` run all of them, so
@@ -552,13 +561,18 @@ Expose equivalent range edits over LSP with the negotiated position encoding.
 The CLI, editor and LSP must agree for the same language, contents, root,
 style, range and tool version.
 
-**Delivered for LUSL (SF6).** The commands, both default shortcuts, `luslc format
---range` and the LSP range requests are implemented; see
+**Delivered (SF6).** The commands and both default shortcuts work for LUSL and
+Slang in the graph source view, its shader tabs and shader files opened from the
+Project Explorer. `luslc format --range`, the Slang adapter's `--range` and the
+LUSL language server's range requests give the same edits; see
 [Format a selection or statement](../modules/tooling/shader-language.md#format-a-selection-or-statement)
 and [Format shader source](../development/render-graph-authoring.md#format-shader-source).
 `CodeWhitespaceMap` pairs the two texts token by token, so each view maps its own
-cursors, folds and scroll position on the edit, Undo and Redo. **Remaining.** Slang
-ranges need a range request in the [Slang adapter](#slang-adapter).
+cursors, folds and scroll position on the edit, Undo and Redo. **Limits.** Slang's
+language server is `slangd`, which Ludus does not extend, so other editors get
+Slang ranges from the adapter instead of LSP. When Format Document reflows a
+Slang block comment, the marks inside it change; that edit places cursors by
+offset.
 
 ## Automatic formatting
 

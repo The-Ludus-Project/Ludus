@@ -691,6 +691,8 @@ add_library(ludus_editor_code STATIC
     src/internal/code_format_repair.h src/code_format_repair.cpp
     src/internal/lusl_formatting.h src/lusl_formatting.cpp
     src/internal/slang_formatting.h src/slang_formatting.cpp
+    src/internal/shader_format_result.h src/shader_format_result.cpp
+    src/internal/shader_formatting.h src/shader_formatting.cpp
     src/internal/language_profiles.h src/language_profiles.cpp
     src/internal/in_process_language_server.h
     src/internal/lusl_language_server.h src/lusl_language_server.cpp
@@ -944,6 +946,7 @@ target_link_libraries(ludus_editor_render_graph_authoring
         Ludus::FoundationProfiling Ludus::RenderCallbacks
     PRIVATE
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayCamera>"
+        "$<COMPILE_ONLY:Ludus::GraphicsSprites>"
         "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>")
 
 # The content browser, its catalog and imports.
@@ -1013,6 +1016,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/render_preview.cpp
     src/preview_gpu_generation.cpp
     src/internal/preview_gpu_generation.h
+    src/preview_sprites.cpp
+    src/internal/preview_sprites.h
     src/viewport_reference_capture.cpp
     src/internal/viewport_reference_capture.h
     src/reference_display_pass.cpp
@@ -1309,6 +1314,9 @@ target_link_libraries(ludus_editor_application
         Ludus::GameplayWorld
         Ludus::ContentVoxel
         Ludus::GraphicsRenderer
+        # Sprites of a World whose game draws them, over the raster viewport.
+        Ludus::GraphicsSprites
+        Ludus::SpriteAtlas
         # Explore as Player uses the same walking controller as the built-in player.
         Ludus::GameplayTraversal
         Ludus::Resources
@@ -1852,7 +1860,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_accessibility_tests PROPERTIES LABELS "unit;editor;native;accessibility"
             TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
     endif()
-    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_completion_ranking_tests.cpp tests/code_literal_tests.cpp tests/lusl_argument_binding_tests.cpp tests/lusl_formatting_tests.cpp tests/code_reference_tests.cpp tests/debug_inspection_tests.cpp tests/code_m9_tests.cpp tests/code_editor_benchmark.cpp)
+    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_completion_ranking_tests.cpp tests/code_literal_tests.cpp tests/lusl_argument_binding_tests.cpp tests/lusl_formatting_tests.cpp tests/shader_formatting_tests.cpp tests/code_reference_tests.cpp tests/debug_inspection_tests.cpp tests/code_m9_tests.cpp tests/code_editor_benchmark.cpp)
     target_include_directories(ludus_code_editor_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(ludus_code_editor_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
     configure_file(tests/formatter_fixture.py generated/formatter_fixture.py COPYONLY)
@@ -2255,9 +2263,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # The World Demo sample's editor journeys; with the option OFF the tests compile nothing from apps/world_demo.
         target_sources(ludus_editor_tests PRIVATE
             tests/world_demo_support_listener.cpp
+            tests/world_demo_sprite_tests.cpp
             tests/world_demo_workspace_tests.cpp
             tests/world_scatter_panel_tests.cpp)
-        target_compile_definitions(ludus_editor_tests PRIVATE LUDUS_EDITOR_WORLD_DEMO=1)
+        target_compile_definitions(ludus_editor_tests PRIVATE LUDUS_EDITOR_WORLD_DEMO=1
+            LUDUS_WORLD_SPRITE_FIXTURES="${PROJECT_SOURCE_DIR}/apps/world_demo/tests/sprites")
     endif()
     if(WIN32)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::FoundationFilesystem)
@@ -2953,6 +2963,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         Qt6::Widgets Qt6::Test Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationProfiling
         Catch2::Catch2
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayCamera>"
+        "$<COMPILE_ONLY:Ludus::GraphicsSprites>"
         "$<COMPILE_ONLY:Ludus::ContentTerrain>" "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>"
         "$<COMPILE_ONLY:Ludus::GameplayWeather>" "$<COMPILE_ONLY:Ludus::GameplayPlayableWorld>")
     ludus_apply_project_defaults(ludus_render_graph_configuration_tests)

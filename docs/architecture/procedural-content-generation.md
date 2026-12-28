@@ -1396,9 +1396,8 @@ so both assemblies are reused. An entry stored under the catalog's key with
 library B's closure, or with none, is reported as `DependencyMismatch` and
 rebuilt, and both assemblies are reused. An in-place edit of the connected
 library under a pending candidate is refused, and the accepted manifest is
-unchanged. The World demo does not consume modular assembly yet, so this
-fixture's output has no World-to-SDK handoff. The installed-SDK check is
-deferred until the World demo consumes an assembly.
+unchanged. The P1 catalog comparison stops at assembly products. The P2 courtyard
+exercises the World-to-SDK handoff for a tiled plan.
 
 The quality fixture stages two revisions of the two-scope fixture against the
 same accepted manifest, each with the same placement count. Both are checked
@@ -1426,3 +1425,113 @@ candidate's as run in candidate 2, or reused from candidate 1 for the other
 room. It lists the stone under its layer with the eligibility rule that removed
 it and selects it in the placement list. After rejecting, saving and reading
 the World, the World demo places the accepted placements.
+
+### P2: inspect and play a tiled courtyard
+
+Open a World Demo room in the Editor. On **Scatter**, choose **Inspect courtyard
+building trial**. This offline exercise owns a separate World. Accepting an
+example replaces the trial World without editing the open room. The left grid
+shows the candidate before mesh assembly. The right grid reads the accepted
+World's floor and facade components.
+
+![The selected entrance spans the two terrain pages. The blocked cell is marked with a cross.](../assets/editor/courtyard-clearance.png)
+
+1. With **Obstruction and pending check**, select a failed check to highlight
+   its full clearance. Select a clearance cell to locate the same check.
+   The detail line gives the candidate revision, doorway ID, extent and pages.
+   **Pending** means evidence is missing. Only a fully checked plan can publish.
+2. To compare inspection methods, turn **Link plan and checks** off and on.
+   Each change starts a fresh trial and clears the selection. In each mode,
+   select the door needing an edit and then the door needing evidence. Click
+   the obstructed cell in the candidate grid to stop the timer. Once both
+   trials finish, compare their elapsed times and wrong selections below the
+   plan. Only the linked mode coordinates selection between the two views.
+3. Choose **Restore entrance** to undo the obstruction and supply the missing
+   check. **Accept** installs the new World. Compare **Seed 23** with seed 17.
+   The entrance and its reserved footprint stay fixed. A floor can change
+   between stone (50) and timber (51).
+4. Try moving the switch behind the gate, disabling its transition, removing
+   a required door or adding a shortcut. Inspect the affected room IDs.
+   **Learn from disconnected rooms** removes the two links to the south.
+   **Skip a route step** keeps the doors and breaks the walk at the entrance.
+   **Discard** clears the candidate and retains the last accepted World.
+5. Choose **Change shared windows**. Compare the two ground branches with
+   the upper storey before accepting. The pairs in each bay give slot and
+   module. Hover for the sill height. **Add neighboring lot** tests the same
+   facade against a frozen projection of adjacent occupancy.
+
+![Two ground branches change to module 60. The upper slots keep module 40 and the entrance stays open.](../assets/editor/courtyard-facade.png)
+
+#### Plan and publication contract
+
+Link `Ludus::ProceduralArchitecture` and include
+`<ludus/content/procedural/architecture/building_plan.h>`. Supply a
+`BuildingInput`, a generation cache and a separate output `BuildingPlan` to
+`TryPlanBuilding`. Borrowed input arrays live through the call. The solver
+replaces the preview on every attempt. Check the returned `GenerationStatus`
+before cooking. A failed plan can contain partial geometry and a subject,
+related room and conflict cell. Keep the last accepted product separately.
+
+The horizontal grid is at most 32 by 32 terrain cells. The origin is signed.
+Every cell has exactly one owner, resolved by terrain floor division. Supply
+the complete intersecting tile set from one revision. Duplicate owners, missing
+tiles and inconsistent edge or corner samples fail. Visual LOD never changes
+the occupancy lattice. This planar fixture requires level ground. Authors
+supply protected land as exclusions and solids as obstacles. It does not infer
+slope limits or foundations from the elevation samples.
+
+The courtyard spans two eight-cell pages at X −1 and 0. Its apron starts at
+local (7, 0). Door 11 reserves columns 7 and 8 across rows 0 and 1. The court
+occupies columns 6 through 9 in rows 3 through 5. A separate notch opens to
+the west. A row-major mask checks the footprints independently. A second cook
+uses four-cell pages so the walk crosses distinct X and Z boundaries. Floor
+IDs use building scope, span zero and slot `32 * z + x`. Repacking pages and
+changing the seed preserve the IDs.
+
+Movement uses four neighbors. Shared walls require explicit openings even
+when a different path reaches the goal. The solver checks direct links before
+searching the cell graph with a closed and an open state. A single optional
+action can unlock one opening. The fixture owns switch 21 and gate 16.
+An authored sketch must also work in order, including the interaction.
+An expansion limit bounds the search. There are no automatic retries.
+The switch, held-input behavior and door script are sample rules, with no
+general scripting interpreter in the generator.
+
+The front of building 1204 uses facade 30. The reserved two-cell gap leaves
+seven cells on each side. With minimum width three, the last bay absorbs one
+cell. Slot identity uses a separate range of 32 ordinals per side and floor.
+The upper selector sets a 90 cm sill on slots 65 and 96 in one rule. Slots
+0, 1, 32 and 33 share a ground production. A separate upper production starts
+with the same window. Full, partial and absent lot coverage choose wall,
+screen and window respectively. Each branch reads only its own projected
+coverage. The shared generation executor caches the four branches separately.
+
+`BuildingSession` in the World demo checks active plus candidate placement
+counts and encoded bytes before cooking. These limits exclude allocator
+overhead, solver scratch and the separately bounded generation cache. A
+successful cook writes a versioned little-endian product with a digest.
+Publication checks the candidate revision and loads into a fresh entity
+registry before replacing the active one. The trial uses cell navigation
+and modular placements. It does not generate render meshes.
+
+#### Reproduce the checks
+
+Run `ludus_building_tests` for the mask, seam, LOD, adjacency, action,
+facade and admission cases. The World demo filters its fixed ports using
+the directed neighbors observed in the example layout. The authored catalog declares six directed pairs.
+One complete example reproduces those six pairs. Omitting the two connections
+to the south room strands the switch even though every retained pair is
+allowed. For the final east wing, ordinary enumeration visits eleven offsets
+and pairwise intersection visits one. A one-cell shift puts the aligned ports
+in the excluded courtyard. Search time is a diagnostic, never a tie breaker.
+
+The native installed SDK consumer builds `ludus_building_replay` under
+`gameplay_agents`. Run it first with `cook <directory>`, then in a fresh
+process with `play <directory>`, using the same existing writable directory.
+The cook accepts behavior revision 1, rejects revision 2 with the transition
+disabled and saves restored revision 3. The player loads `courtyard.building` and
+four separately cooked edits for seed 23, the shared windows, the wider
+right bay and the adjoining lot. For each product it checks all floor IDs,
+openings, facade slots and sills against the fixture's expected layout. It
+walks the loop, tries the closed gate with a held interaction, returns to the
+switch and presses again to reach the exit.

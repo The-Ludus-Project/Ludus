@@ -32,6 +32,12 @@ def load_linux_vulkan_plan() -> list:
     """The Linux Vulkan pixel batch job's checks (scripts/ci/linux_vulkan.py), in run order."""
     return ci_checks.load_plan(Path(__file__).resolve().parents[2] / "scripts/ci/linux_vulkan.py")
 
+
+def load_linux_development_plan() -> list:
+    """The Development and SDK batch job's checks (scripts/ci/linux_development.py), in run order."""
+    return ci_checks.load_plan(Path(__file__).resolve().parents[2] / "scripts/ci/linux_development.py")
+
+
 LLVM_MAJOR = engine.pinned_llvm_major(engine.repo_root())
 CLANG_TIDY = engine.pinned_llvm_tool(engine.repo_root(), "clang-tidy")
 
@@ -1544,15 +1550,17 @@ class BatchWorkflowDefinitionTests(unittest.TestCase):
         results = [test["results"] for tests in suites.values() for test in tests]
         self.assertEqual(len(results), len(set(results)))
         workflows = "".join(path.read_text() for path in (self.ROOT / ".github/workflows").glob("*.yml"))
+        # A job's check plan may run a test too; the candidate owns that plan.
+        plans = "".join(path.read_text() for path in (self.ROOT / "scripts/ci").glob("*.py"))
         for script in sorted((self.ROOT / "tests/sdk_consumer").glob("*-browser-test.mjs")):
             with self.subTest(script=script.name):
                 # A workflow-named test changes only with main's definitions.
                 self.assertNotIn(f"tests/sdk_consumer/{script.name} out/build/", workflows)
-                if f"tests/sdk_consumer/{script.name}" not in workflows:
+                if f"tests/sdk_consumer/{script.name}" not in workflows + plans:
                     self.assertIn(script.name, listed)
         for script in listed:
             self.assertTrue((self.ROOT / "tests/sdk_consumer" / script).is_file(), script)
-            self.assertNotIn(f"tests/sdk_consumer/{script}", workflows)
+            self.assertNotIn(f"tests/sdk_consumer/{script}", workflows + plans)
 
     def test_one_browser_job_runs_every_candidate_renderer_suite(self):
         # The packaged tests and the renderer suites share one job and one runner; the job
@@ -1913,6 +1921,54 @@ class LinuxVulkanPlanTests(unittest.TestCase):
         job = self.read_job("pch")
         self.assertIn("compiler-cache: 'false'", job)
         self.assertNotIn("cache-variant:", job)
+
+
+class LinuxDevelopmentPlanTests(unittest.TestCase):
+    """The Development and SDK job reports every failure instead of stopping at the first."""
+
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def transitive_needs(self, checks, identifier):
+        needs = set(checks[identifier].needs)
+        for need in checks[identifier].needs:
+            needs |= self.transitive_needs(checks, need)
+        return needs
+
+    def test_job_runs_only_its_plan(self):
+        workflow = (self.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = re.split(r"\n  [A-Za-z0-9_-]+:\n", workflow.split("\n  development:\n", 1)[1], maxsplit=1)[0]
+        steps = re.split(r"\n      - ", job.split("\n    steps:\n", 1)[1])
+        commands = [step for step in steps if "\n        run:" in step and "if: always()" not in step]
+        self.assertEqual(len(commands), 1, "put Development and SDK commands in scripts/ci/linux_development.py")
+        self.assertIn("scripts/python/ci_checks.py scripts/ci/linux_development.py", commands[0])
+        # The browser checks need the pinned Node, so its setup comes before the plan.
+        self.assertLess(job.index("actions/setup-node@"), job.index("ci_checks.py"))
+        outputs = set(re.findall(r"steps\.checks\.outputs\.([\w-]+)", job))
+        self.assertEqual(outputs, {"script-provider"})
+        self.assertLessEqual(outputs, {check.id for check in load_linux_development_plan()})
+
+    def test_a_failed_test_or_scripting_stage_does_not_hide_the_sdk_checks(self):
+        # Batch 52199290698: a one-second test hid the broken render-graph package check for a whole batch.
+        checks = {check.id: check for check in load_linux_development_plan()}
+        self.assertEqual(list(checks)[0], "build")
+        stages = {"luau-probe", "script-interaction", "script-session", "script-provider", "visual-sequence"}
+        for check in checks.values():
+            with self.subTest(check=check.id):
+                self.assertNotIn("development-tests", check.needs)
+        for identifier in ("development-tests", "sdk-install", "relocated-sdk", "shader-contracts", "wayland-lifecycle",
+                           "render-callbacks", "render-graph-packages", "render-graph-execution",
+                           "render-graph-browser", "reference-scene-sanitized", "cornell-box"):
+            with self.subTest(check=identifier):
+                self.assertEqual(self.transitive_needs(checks, identifier) & stages, set())
+        # Without script-provider the installed SDK has no Behavior component to check.
+        for identifier in ("behavior-sdk", "behavior-optional"):
+            self.assertEqual(checks[identifier].needs, ("sdk-install", "script-provider"))
+
+    def test_the_sdk_installs_before_the_shader_tools_with_fixed_options(self):
+        checks = {check.id: check for check in load_linux_development_plan()}
+        order = list(checks)
+        self.assertLess(order.index("sdk-install"), order.index("shader-tools"))
+        self.assertIn("-DLUDUS_WARNINGS_AS_ERRORS=ON -DLUDUS_COMPILED_LOG_LEVEL=2", checks["sdk-install"].run)
 
 
 class EditorReferenceComputeRegistrationTests(unittest.TestCase):

@@ -104,6 +104,27 @@ bool ValidColor(float64 value) noexcept
 {
     return value >= 0 && value <= 1;
 }
+/// Size the canvas drawing buffer to the presented target, as WebGPU's surface configuration does.
+bool MatchCanvasToTarget() noexcept
+{
+    // Thanks to WHATWG, "HTML Living Standard", section 4.12.5 (the canvas element), and Khronos,
+    // "WebGL 2.0 Specification", section 2.2 (the drawing buffer):
+    // https://html.spec.whatwg.org/multipage/canvas.html#the-canvas-element
+    // https://registry.khronos.org/webgl/specs/latest/1.0/#2.2
+    // Assigning a canvas dimension clears the drawing buffer, even to the same value. Only a frame that
+    // draws the surface in this browser task may do it, so the last image stays until its replacement.
+    const char* selector = GetWebGl().Selector.GetData();
+    const int32 width = static_cast<int32>(GetWebGl().Target.Width);
+    const int32 height = static_cast<int32>(GetWebGl().Target.Height);
+    int32 canvasWidth = 0;
+    int32 canvasHeight = 0;
+    if (emscripten_get_canvas_element_size(selector, &canvasWidth, &canvasHeight) != EMSCRIPTEN_RESULT_SUCCESS)
+    {
+        return false;
+    }
+    return (canvasWidth == width && canvasHeight == height) ||
+           emscripten_set_canvas_element_size(selector, width, height) == EMSCRIPTEN_RESULT_SUCCESS;
+}
 } // namespace
 
 void TimingBegin() noexcept;
@@ -254,6 +275,13 @@ FrameStatus Begin() noexcept
         internal::Fail(GetWebGl().Session, StartupError::RenderingUnavailable);
         return FrameStatus::Failed;
     }
+    // Platform's resize observer sizes its own canvas and the app mirrors that into the FrameTarget,
+    // so this only resizes a canvas outside Platform.
+    if (GetWebGl().Target.ShouldPresentToSurface == true && MatchCanvasToTarget() == false)
+    {
+        internal::Fail(GetWebGl().Session, StartupError::RenderingUnavailable);
+        return FrameStatus::Failed;
+    }
     TimingBegin();
     if (GetWebGl().Target.ShouldPresentToSurface == false)
     {
@@ -270,9 +298,7 @@ FrameStatus Begin() noexcept
         };
         return FrameStatus::Ready;
     }
-    // Default framebuffer (the canvas). Resize is a viewport change; the backing
-    // store is sized by Platform's resize observer, which the app mirrors into
-    // the FrameTarget width/height. A canvas outside Platform is sized by its owner.
+    // Default framebuffer (the canvas), already sized to the target.
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, static_cast<GLsizei>(GetWebGl().Target.Width), static_cast<GLsizei>(GetWebGl().Target.Height));
     glDisable(GL_SCISSOR_TEST);

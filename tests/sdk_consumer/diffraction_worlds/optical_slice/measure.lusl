@@ -1,0 +1,67 @@
+#include "graph_resources.luslh"
+#include "scene_shader.luslh"
+#include "virtual_detector_layout.luslh"
+
+// Host admission: ValidateOpticalSlice. One work item per source point, including no-root seeds.
+// Both signs of the screen crossing have the same Jacobian (optical_slice.cpp). Invert analytically here.
+float32x3 MeasureDetectorSample(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                                in MeasureDetectorSampleResources resources)
+{
+    uint32 index = launch.WorkItemIndex;
+    SceneDetector detector;
+    DetectorSampleRecord record = 0;
+    if (index < LUDUS_SLICE_DRAWS * LUDUS_SLICE_METHOD_COUNT && TryGetSceneDetector(scene = scene, outDetector => detector) == true)
+    {
+        uint32 event = index % LUDUS_SLICE_DRAWS;
+        uint32x2 key = uint32x2(LUDUS_SLICE_KEY, 0);
+        uint32x2 scope = uint32x2(0, 0);
+        float32x2 offset = float32x2(0.0);
+        float32 weight = 1.0;
+        if (index < LUDUS_SLICE_DRAWS)
+        {
+            float32 u = SampleRandomFloat01(key, MakeRandomAddress(scope, event, 0));
+            float32 v = SampleRandomFloat01(key, MakeRandomAddress(scope, event, 1));
+            float32 branch = SampleRandomFloat01(key, MakeRandomAddress(scope, event, 2));
+            if (u >= LUDUS_SLICE_SEED_LIMIT)
+            {
+                weight = 0.0;
+            }
+            else
+            {
+                float32 radius = 2.0 * u / (1.0 + sqrt(1.0 - u));
+                offset = float32x2(branch < 0.5 ? -radius : radius, v - 0.5);
+                weight = 1.0 / (1.0 - 0.5 * radius);
+            }
+        }
+        else
+        {
+            float32x2 point;
+            if (index < 2 * LUDUS_SLICE_DRAWS)
+            {
+                point = float32x2(SampleRandomFloat01(key, MakeRandomAddress(scope, event, LUDUS_SLICE_UNIFORM_X)),
+                                  SampleRandomFloat01(key, MakeRandomAddress(scope, event, LUDUS_SLICE_UNIFORM_Y)));
+            }
+            else
+            {
+                point = (float32x2(float32(event % LUDUS_SLICE_GRID_SIDE), float32(event / LUDUS_SLICE_GRID_SIDE)) + 0.5) /
+                    float32(LUDUS_SLICE_GRID_SIDE);
+            }
+            offset = float32x2(2.0 * point.x - 1.0, point.y - 0.5);
+        }
+        if (weight > 0.0)
+        {
+            detector.LightWorld += float32x3(offset.x * LUDUS_SLICE_HALF_WIDTH_WORLD, offset.y * LUDUS_SLICE_HEIGHT_WORLD, 0.0);
+            SceneDetectorSample sample = MeasureSceneDetectorPoint(scene         = scene, queries <=> queries, detector = detector,
+                                                                   receiverWorld = detector.CenterWorld);
+            record.Header = sample.Header;
+            record.Fields.x = asuint(dot(sample.Fields.xy, sample.Fields.xy) * weight);
+        }
+        else
+        {
+            // An explicit null marker distinguishes zero-power draws from unwritten or unresolved samples.
+            record.Header.y = 1;
+        }
+    }
+    resources.Samples.Store(index, record);
+    return float32x3(0.0);
+}

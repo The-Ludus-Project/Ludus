@@ -1,5 +1,6 @@
 #include "internal/world_demo_editor.h"
 
+#include "internal/building_preview.h"
 #include "internal/level.h"
 #include "internal/world_demo_adapter.h"
 #include "internal/world_demo_support.h"
@@ -8,10 +9,12 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
+#include <QPushButton>
 #include <QStringList>
 #include <QVBoxLayout>
 #include <QVector>
@@ -28,6 +31,13 @@ public:
     {
         QVBoxLayout* layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
+        QPushButton* trial = new QPushButton(QStringLiteral("Inspect courtyard building trial…"), this);
+        layout->addWidget(trial);
+        connect(trial, &QPushButton::clicked, this, [this] {
+            QDialog* preview = CreateBuildingPreview(*this);
+            preview->setAttribute(Qt::WA_DeleteOnClose);
+            preview->open();
+        });
         layout->addWidget(mPanel);
         connect(mPanel, &WorldScatterPanel::SavedRecordChanged, this, &WorldDemoScatterTab::RecordChanged);
     }

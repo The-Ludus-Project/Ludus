@@ -7313,6 +7313,76 @@ inspection camera's view.
 - Do not add relative power to camera radiance. They have different units.
 - A detector is an editing and research tool. It is not cooked into games.
 
+#### Qualify an incoherent source at a knife edge
+
+The optical slice experiment selects the detector centre R. Its emitter A is a
+uniform 0.125 m × 0.0625 m rectangle in XY centred on the bench point light.
+The light marks the centre only. For source point S, let V be straight visibility
+and D the complex single-edge field, both relative to the unobstructed field
+from S to R. Measure the dimensionless mean
+
+    P(R) = ∫_A |V(S,R) + D(S,R)|² dA(S) / area(A).
+
+Each point is its own coherence group. Sum amplitudes within that group,
+then average powers across points. This normalization gives each point equal
+weight even when distances differ. There is no receiver cosine, camera
+response or conversion to radiance.
+
+Use one absorbing half-plane at z = 0 with edge along Y at x = 0. Source and
+receiver centres have x = 0, on the positive and negative Z sides respectively.
+The straight ray's absolute X crossing on the screen, divided by the crossing
+for the source rim, is r = |S.x| / a with a the half width. With b the source
+height, use the auxiliary coordinate r to fold the two sides into the seed map
+
+    u = r − r²/4,   v = (S.y − centre.y)/b + 1/2.
+
+For uniform u,v in [0,1), u ≥ 3/4 is a null of mass 1/4. Keep it in the mean
+with value zero. Otherwise invert on [0,1], choose either signed root with
+probability 1/2 and use J = (1 − r/2)/(a b) per square metre. The seam has
+zero area and uses the limiting density. The output density q = J/2 integrates
+to 3/4 and is positive throughout the source interior. Score a draw as
+|V + D|² / (area(A) q). A failed solve or unsupported scene invalidates the
+experiment. Never turn it into a null.
+
+Use `ValidateOpticalSlice` before replaying `DrawOpticalSlice` and
+`EvaluateOpticalSliceDensity`. Use `MeasureOpticalPower` for a full CPU
+estimate. The detector must have footprint 1. A mesh remains in every
+visibility query. **Block Only** omits its own diffraction. Multiple screens,
+a tilted or displaced edge, a directional light or a different detector
+domain have no qualified map. The normal coherent graph is unchanged.
+
+The `[optical-slice]` renderer tests use a mixed bench with a partial mesh
+blocker. The installed `tests/sdk_consumer/diffraction_worlds` project adds
+the mirrored blocker to the saved knife-edge World and runs
+`ctest -R ludus_sdk_diffraction_optical_slice -V`. Its two qualification kernels replace
+the installed template's measure and resolve passes for this test only.
+They generate and trace one connection per non-null draw on the GPU, then
+reduce three raw powers at the same receiver. Read records 0, 1 and 2 as
+slice, uniform and midpoint power respectively. The field lanes are unused.
+There is no complex field for the whole source.
+
+Each estimator uses 16,384 draws. Addressed key 3690, scope zero, event
+equal to the draw index and dimensions 0–2 reproduce the slice draws.
+Uniform area uses dimensions 3–4. Require agreement with 128 × 128 midpoint
+quadrature within five sample standard errors plus 0.005 absolute for the
+discretized blocker boundary. The negative control |V|² + |D|² must fall
+outside that interval. Require GPU means within 0.004 absolute of their
+matched CPU estimates before display conversion. There is no claim that
+the folded map reduces variance. It spends a quarter of its seeds on nulls
+and samples both the illuminated and shadowed sides equally.
+
+The installed SDK run on Apple M5 Metal at `15b209492` produced these
+dimensionless powers for the saved World with the partial blocker.
+
+| Method | CPU | Metal |
+| --- | ---: | ---: |
+| Folded slice, 4,114 nulls retained | 0.25589874 | 0.25589901 |
+| Uniform area | 0.25333119 | 0.25333136 |
+| Midpoint quadrature | 0.25868566 | 0.25868613 |
+
+Dropping the interference term raised CPU midpoint power to 0.40502495.
+See the [GPU coverage ledger](gpu-coverage-ledger.md) for physical backend gaps.
+
 #### Evidence for the virtual detector
 
 The CPU cases (`virtual_detector_tests.cpp`, `[virtual-detector]`) compare complex
@@ -14383,41 +14453,44 @@ Existing UTF-8 BOMs, Unicode text and CRLF line endings survive ordinary edits.
 
 #### Format shader source
 
-In a LUSL source, put the caret in a statement and press Alt+Shift+F, or choose
-**Format Selection or Statement** in the source context menu. With a selection,
-the command formats the complete statements or declarations in it. With several
-cursors, it formats each one's statement. **Format Document** formats the whole
-file. Both keymap profiles use these shortcuts, and you can change them.
+In a LUSL or Slang source, put the caret in a statement and press Alt+Shift+F, or
+choose **Format Selection or Statement** in the source context menu. With a
+selection, the command formats the complete statements or declarations in it.
+With several cursors, it formats each one's statement. **Format Document** formats
+the whole file. Both keymap profiles use these shortcuts, and you can change them.
+The commands work the same in the source view, in shader tabs and in shader files
+opened from the Project Explorer.
 
-Only whitespace changes. Each cursor and selection stays with its code, folds
-and scroll position are kept, and one Undo restores the previous layout.
+Only the space between tokens changes. Each cursor and selection stays with its
+code, folds and scroll position are kept, and one Undo restores the previous
+layout. Formatting never saves a file or runs on Save.
 
 When a selection starts or ends inside a statement, nothing changes and a menu
 opens at the selection. **Expand to Statement** and **Select Enclosing
 Declaration** highlight what they would format; choose one, or press Escape.
+
+![A selection of two arguments, the whole call highlighted, and a menu with Expand to Statement, Select Enclosing Declaration and Format Document](../assets/editor/format-repair-menu.png)
+
+![The same call after Expand to Statement: its arguments fill the line and the next statement is unchanged](../assets/editor/format-repair-result.png)
+
 Formatting a read-only generated source shows a button that opens the file it
 came from.
 
-LUSL formatting is built in. The rest of this section covers Slang.
+LUSL formatting is built in. Slang formatting needs the native desktop editor and
+the pinned `clang-format` version in `config/tool_versions.json` (currently
+23.1.3). Ludus tries the build toolchain, then `clang-format-23`/`clang-format` on
+PATH; **Choose Formatter...** selects an executable explicitly. The process
+verifies its version before formatting. The project's `.lusl-format` or
+`.clang-format` sets the style, and the Ludus preset applies without either. See
+[Format Slang](../modules/tooling/shader-language.md#format-slang) for the style
+order, protected regions and the same command in the SDK.
 
-On native desktop, use **Format Document** in the source context menu or its
-shortcut. It requires the pinned `clang-format` version in
-`config/tool_versions.json` (currently 23.1.3). Ludus tries the build toolchain,
-then `clang-format-23`/`clang-format` on PATH; **Choose Formatter...** selects an
-executable explicitly. The process verifies its version before formatting.
-The project's `.lusl-format` or `.clang-format` sets the style, and the Ludus
-preset applies without either. Formatting changes only the space between tokens.
-See [Format Slang](../modules/tooling/shader-language.md#format-slang) for the
-style order, protected regions and the same command in the SDK. This command is
-shader-only and unavailable in the browser host.
-
-Formatting runs asynchronously, preserves selection/scroll and is one undoable
-draft edit. Continuing to type makes the result stale; switching source/project
-cancels it. Repeating the command during a run formats the newest text once that
-run ends. Failure, timeout, incomplete parse or output beyond document limits
-preserves the source. Formatting never saves a file or runs automatically on
-Save. The shared document/controller and formatter boundary can be reused by
-scripting without a dependency on shader compilation or graph schemas.
+Slang formatting runs asynchronously. Continuing to type makes the result stale;
+switching source or project cancels it. If only the cursors moved, a layout is
+still applied to the statements you asked for, but a refused selection reports its
+reason without a menu. Repeating the command during a run formats the newest text
+once that run ends. Failure, timeout, incomplete parse or output beyond document
+limits preserves the source.
 
 Ordinary edits convert only inserted UTF-16 ranges to UTF-8; whole-source byte
 copies use implicit sharing until changed. Tree/interface/watch refreshes remain
