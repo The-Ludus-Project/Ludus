@@ -11,7 +11,7 @@ import time
 import numpy as np
 from scipy.special import stdtr, stdtrit
 
-from capture_hdr import HEADER_BYTES, PIXEL, decode
+from capture_hdr import HEADER_BYTES, PIXEL, REFERENCE_PROFILE_VERSION, decode
 
 WIDTH, HEIGHT, SPP = 96, 64, 8
 REPEATS, RUNS = 16, 10
@@ -109,7 +109,7 @@ def family(raw, expected, names, count=RUNS):
 
 def read_run(data, path, index, identity):
     meta, pixels = decode(data)
-    expected = dict(width=WIDTH, height=HEIGHT, profile=8, target_samples=SPP, minimum_samples=SPP,
+    expected = dict(width=WIDTH, height=HEIGHT, profile=REFERENCE_PROFILE_VERSION, target_samples=SPP, minimum_samples=SPP,
                     maximum_samples=SPP, max_depth=1, roulette_depth=1, sampler=1, light_count=0,
                     flags=6 | (1 if path == "cpu" else 64), traversal=TRAVERSAL[path],
                     world_to_clip=np.eye(4).ravel().tolist(), camera_position=[0, 0, 1],

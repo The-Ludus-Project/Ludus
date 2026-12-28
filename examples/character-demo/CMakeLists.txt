@@ -29,12 +29,16 @@ endfunction()
 
 # Simulation: no renderer, RHI or window dependency.
 add_library(character_demo_simulation STATIC
-    src/character_assets.cpp src/character_meshes.cpp src/character_motion.cpp)
+    src/character_assets.cpp src/animation_edit.cpp src/animation_file.cpp src/character_meshes.cpp src/character_motion.cpp)
 target_include_directories(character_demo_simulation PUBLIC src)
 target_link_libraries(character_demo_simulation
     PUBLIC Ludus::ProceduralCharacter Ludus::Animation Ludus::FoundationMath
-    PRIVATE Ludus::FoundationLogging)
+    PRIVATE Ludus::FoundationLogging Ludus::FoundationParsingJson)
 character_demo_configure(character_demo_simulation)
+
+if(COMMAND ludus_apply_project_defaults AND NOT LUDUS_SLANG_COMPILER)
+    return()
+endif()
 
 add_library(character_demo_scene STATIC src/character_scene.cpp)
 target_link_libraries(character_demo_scene
@@ -64,7 +68,7 @@ if(BUILD_TESTING)
 endif()
 if(LUDUS_BUILD_TESTS AND COMMAND ludus_enable_test_exceptions)
     find_package(Catch2 3 REQUIRED CONFIG)
-    add_executable(character_demo_tests tests/character_motion_tests.cpp tests/lod_deformation_tests.cpp
+    add_executable(character_demo_tests tests/character_motion_tests.cpp tests/animation_edit_tests.cpp tests/lod_deformation_tests.cpp
         tests/mesh_simplifier.cpp)
     target_compile_definitions(character_demo_tests PRIVATE "LUDUS_CHARACTER_ASSETS=\"${character_assets}\"")
     target_link_libraries(character_demo_tests PRIVATE character_demo_simulation Catch2::Catch2WithMain)

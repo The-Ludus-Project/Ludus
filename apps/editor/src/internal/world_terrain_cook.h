@@ -37,6 +37,8 @@ struct TerrainCookedInspection final
     QList<foundation::float32> SourceHeightsMetres;
     /// Pages regenerated and reused on the last successful refresh, including one-sample halo dependencies.
     content::terrain::TerrainRecookSummary Summary{};
+    /// Field digest and full cook or incremental recook, excluding inspection readback.
+    foundation::uint64 CookNanoseconds = 0;
     /// Decoded height of every sample in local metres, row-major like the terrain mesh.
     QList<foundation::float64> HeightsMetres;
     /// Largest |decoded - source| over every page core, in metres.

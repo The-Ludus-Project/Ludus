@@ -2221,7 +2221,7 @@ bool PresentKnives(WorldDataSession& inoutSession, ludus::foundation::uint64 fra
 `GetRecords` then returns the bytes, the entity behind each row, the changed
 row ranges, the removed keys and whether rows moved to other entities. Patch
 the ranges only onto the version directly before it. Copy in full from any
-other base. The views last until the next `Present`, `Complete`, `Replace` or
+other base. The views last until the next `Present`, `Complete`, `CompleteProducer`, `Replace` or
 `Activate`. Use `WorldDataCapture` to keep a version longer.
 
 Choose the change kind by what happened. The session derives the affected
@@ -2262,7 +2262,123 @@ the World query does.
 loop and compares each settled version with a full extraction. The installed
 fixture is `tests/sdk_consumer/world_data.cpp`. Editor declarations have a
 [separate delivery step](../architecture/render-graph-authoring.md#world-data-delivery),
-so no Editor preview uses the session yet.
+so the preview example below uses a host-supplied declaration.
+
+### Compute World Data in project C++
+
+Keep the query, reflected record, graph port and LUSL loads when a value needs
+arithmetic. Use the ordinary column mapping for direct reads. For example,
+a direct mapping might read a knife's stored distance. A project callback can
+instead compute that distance from the presented positions of the knife and
+the light. Moving either then changes the value.
+
+In a native SDK project, save this declaration as `distance.json`. The input
+capacity must cover the query bound. The output capacity must fit the graph
+layout. For a `Record` producer the two capacities are equal.
+
+```json
+{
+  "version": 1, "name": "Distance", "mode": "Record",
+  "input_capacity": 16, "output_capacity": 16,
+  "reads": [
+    {"name":"OriginWorld","kind":"PositionWorld","type":"Float32","lanes":3,"unit":"m","space":"World"},
+    {"name":"SourceWorld","kind":"PositionWorld","entity":"light","type":"Float32","lanes":3,"unit":"m","space":"World"}
+  ],
+  "outputs": [{"name":"Distance","type":"Float32","unit":"m"}]
+}
+```
+
+Add the following to the project after `find_package(Ludus CONFIG REQUIRED)`.
+Replace `player` with your executable target. Use a distinct C++ name for
+each producer. CMake generates the header during configuration and watches
+the declaration and the project source.
+
+```cmake
+ludus_add_world_data_producer(distances SCHEMA distance.json SOURCE distance.cpp PREVIEW)
+target_link_libraries(player PRIVATE distances)
+```
+
+In `distance.cpp`, implement the generated signature. The input and writer
+last for this call only. A failed status discards the entire candidate.
+
+```cpp
+#include <ludus/foundation/math/vector.hpp>
+#include <ludus_world/Distance.hpp>
+
+namespace ludus_world::Distance
+{
+callbacks::Status Evaluate(const Input& input, Writer& inoutWriter) noexcept
+{
+    const ludus::foundation::math::Vector3 deltaWorld{
+        input.OriginWorld[0] - input.SourceWorld[0],
+        input.OriginWorld[1] - input.SourceWorld[1],
+        input.OriginWorld[2] - input.SourceWorld[2]};
+    if (inoutWriter.Emit({ludus::foundation::math::Length(deltaWorld)}) == false)
+    {
+        return callbacks::Fail(callbacks::Outcome::Failed, "Emit one distance per knife.");
+    }
+    return callbacks::Succeed();
+}
+}
+```
+
+Include the generated header in the player. Keep the executor alive for
+the session. Starting with the declaration from the previous section, keep
+the destination mapping for `Distance` with `Unit = "m"` and its source empty
+for automatic name matching. Change the source before `Activate` or `Replace`.
+
+```cpp
+ludus::runtime::render_callbacks::StaticExecutor executor(ludus_world::Distance::GetRegistry());
+declaration.Columns = {};
+declaration.ProducerOrNull = &ludus_world::Distance::PRODUCER;
+declaration.ExecutorOrNull = &executor;
+```
+
+- **Reads.** Use `Property` with `component` and `property`, or a pose kind
+  (`PositionWorld`, `AxisXWorld`, `AxisYWorld`, `AxisZWorld`). Omit `entity`
+  for a per-match value. Each list has 1–32 named fields with 1–4 lanes of
+  `Float32`, `Float64`, `Int32` or `UInt32`. Units, spaces and conversions
+  on the result follow the [packing rules](#pack-world-data-from-typed-host-values).
+  Invalid fields and missing reads fail the operation. Producers cannot read
+  other producers or their own result, so feedback cycles are rejected at generation.
+- **Record.** The adapter calls the function once per dirty match. Emit exactly
+  once. A match keeps its entity key even when its row moves.
+- **Collection.** Set `mode` to `Collection` and implement
+  `Evaluate(BorrowedView<const Input> inputs, Writer& inoutWriter)`. Any relevant
+  change supplies the complete selection in ascending entity-key order.
+  Call `inoutWriter.Emit(sourceIndex, localId, value)` zero or more times.
+  The first two arguments are unsigned 32-bit integers. Choose a stable ID
+  for each element of that source, independent of emission order. The host
+  appends `#` and eight lowercase hex digits to the source key and sorts by
+  the result. Reserve nine bytes of the entity key limit for this suffix.
+  `SourceId` continues to identify the source entity. An empty selection can
+  publish zero elements. A duplicate key, invalid index, nonfinite value or
+  overflow rejects the entire update, even if project code ignores a failed emit.
+  See `modules/runtime/world_data/tests/distance.cpp` for a variable count.
+- **Preview.** Link a native preview host to `distances_schema`. Launch
+  `distances_worker` with the [render callback worker](#write-a-render-callback-in-c),
+  the generated `PRODUCER.Digest` and one operation. Use that worker as the
+  declaration's dedicated executor. Forward its completion to
+  `CompleteProducer(run, status, outputs)` on the session thread. Use
+  `CancelProducer(declarationIndex)` to stop a pending run and resnapshot at the next
+  presentation. For a code edit, rebuild, check the new worker handshake,
+  then call `Replace` with the new producer and executor. A late reply from
+  the retired run returns Stale. During motion, a valid older reply covers
+  only its frozen revisions. Check `Prepare` before drawing. After a fault,
+  fix the producer and replace it or use `Retry` for a transient error.
+- **Limits.** Each callback direction fits 16 KiB including the full reserved
+  rows, a four-byte count, a 64-byte digest on input and eight bytes per
+  collection output identity. The worker runs trusted project code in a
+  separate process. The installed player runs it synchronously. Omit
+  `PREVIEW` to build only the static path. This is a native C++ host API.
+  There is no World Data canvas command for project code, Luau or visual
+  producer, browser worker, GPU preparation callback or device-handle access.
+  The existing publication and named input paths consume the resulting bytes.
+
+The Editor worker regression compares computed and stored distances during
+motion. The installed `tests/sdk_consumer/external_inputs` project compares
+the record producer with direct packing before submitting the project bytes
+to the unchanged directions and probe shaders.
 
 ### Publish World Data across frames in flight
 
@@ -7125,15 +7241,18 @@ to both authors.
 
 ### Trace analytic spheres and planes
 
-An analytic surface is an exact sphere, an unbounded plane or a half-plane. It has
-no mesh, so a silhouette has no facets, a plane has no edge and a half-plane has
-exactly one, without ends. Scene query interface v2
+An analytic surface is an exact sphere, an unbounded plane, a half-plane or a
+[planar mask](#read-a-planar-mask-in-a-graph): a plane with one or two openings. It
+has no mesh, so a silhouette has no facets, a plane has no edge, a half-plane has
+exactly one, without ends, and a mask has one at each end of an opening. Scene query
+interface v2
 finds analytic surfaces and triangles through the same calls
 ([issue 3684](https://github.com/The-Ludus-Project/Ludus/issues/3684)). A tracer
 written for v2 needs no change to see them.
 
 **In the editor.** Choose **Add World Preset → Analytic Sphere**, **Analytic
-Plane** or **Analytic Half-Plane**, then follow [Place analytic surfaces](editor-workspace.md#place-analytic-surfaces).
+Plane**, **Analytic Half-Plane** or **Analytic Planar Mask**, then follow
+[Place analytic surfaces](editor-workspace.md#place-analytic-surfaces).
 
 **In the package.** List the providers that the kernel's v2 queries use:
 
@@ -7172,11 +7291,12 @@ either surface may win from pixel to pixel. Move one of them slightly.
 | Sphere | The local unit sphere. The transform's scale is the radius, and an uneven scale gives an ellipsoid. The outside is the front. |
 | Plane | Local z = 0, unbounded. The local +Z side is the front. |
 | Half-plane | The part of the plane with local x ≥ 0, including its edge. The edge is the local Y axis and is unbounded. |
+| Planar mask | The plane outside its openings, which are open intervals of local x. Both ends of an opening are opaque. |
 | Mirrored transform | Keeps the same front side. |
 | Ray parallel to a plane | Misses, also when the ray lies in the plane. |
 | Ray inside a sphere | Hits the far side, as a back face. |
-| Texture coordinates | Longitude and colatitude in [0, 1] on a sphere; local x and y on a plane or half-plane. |
-| Bounds | A plane or half-plane is outside the BVH and the scene's finite bounds. A shadow ray toward a directional light or the environment therefore searches 10<sup>12</sup> m when the scene has one. |
+| Texture coordinates | Longitude and colatitude in [0, 1] on a sphere; local x and y on a plane, half-plane or mask. |
+| Bounds | A plane, half-plane or mask is outside the BVH and the scene's finite bounds. A shadow ray toward a directional light or the environment therefore searches 10<sup>12</sup> m when the scene has one. |
 | Self-intersection | `SpawnInteractionRay` offsets the origin by the hit's position error. Excluding a sphere also removes its far side, so leave it in the query for a ray that travels inside it. |
 
 Read a surface directly with `GetAnalyticSurfaceCount` and `GetAnalyticSurface`.
@@ -7195,8 +7315,8 @@ repairs: add `"Analytic"` to `scene_query_providers` and build again, or turn of
 ray passes draws the rest of the World and lists the surfaces under
 [features it does not render](#find-what-a-graph-does-not-render).
 
-A graph built before half-planes would trace one as another shape. It refuses a
-World with a half-plane, and the message asks you to build the graph again.
+A graph built before half-planes or planar masks would trace one as another shape. It
+refuses a World with that shape, and the message asks you to build the graph again.
 
 Limits of this release:
 
@@ -7217,11 +7337,99 @@ tracer with next-event estimation and BSDF continuation against the BVH, the sca
 and both provider orders. An independent binary64 CPU oracle replays every query
 and every path vertex, and compares raw linear radiance.
 
+### Read a planar mask in a graph
+
+A **planar mask** is a thin opaque screen with one or two openings. One ordered list
+of openings decides which points are opaque and where light diffracts, so a graph's
+visibility and its edges cannot disagree
+([issue 4166](https://github.com/The-Ludus-Project/Ludus/issues/4166)).
+
+| Mask | Openings along local x | Boundaries |
+| --- | --- | --- |
+| Knife edge | One, without an end on one side | 1 |
+| Single slit | One | 2 |
+| Double slit | Two, with an opaque strip between them | 4 |
+
+The mask lies in local z = 0, and its front faces local +Z. Its openings run along
+local Y without ends. Transform scale multiplies their positions and widths. The
+openings are in ascending order and never touch. An opening's index is its identity,
+and boundary `2 * opening + end` identifies each end: 0 for the lower, 1 for the upper.
+Together with the surface's source identity it stays the same when the World is saved
+or another surface is added.
+
+**In the editor.** Follow [Place a planar mask](editor-workspace.md#place-a-planar-mask).
+
+**In C++.** Set `AnalyticSurface::Mask` with `AnalyticSurfaceKind::PlanarMask`
+(`ludus/graphics/renderer/analytic_surface.hpp`). `TryGetAnalyticEdge` and
+`IsAnalyticScreenSegmentBlocked` are the binary64 references of the shader functions.
+
+**In a shader.** `scene_shader.luslh` declares these functions for any ray graph whose
+providers include `Analytic`. `SCENE_PLANAR_MASK_API_VERSION` is their version,
+now 1. A half-plane answers them as a mask with one boundary.
+
+| Function | Purpose |
+| --- | --- |
+| `GetAnalyticSurface(scene, index).Mask`, `IsScenePlanarMaskOpen(mask, x)` | Membership of a local x. A boundary is opaque |
+| `GetSceneScreenEdgeCount(scene, surfaceIndex)` | Number of diffraction edges: zero for a sphere or plane |
+| `GetSceneScreenEdge(scene, surfaceIndex, edgeIndex)` | One edge: source and boundary identities, a point, the unit tangent and the unit direction into the opaque side |
+| `IsSceneScreenSegmentBlocked(scene, segment, owned)` | Whether an opaque part of any screen crosses a segment. Charges no query |
+| `GetSceneDetectorCellFootprint(detector, cellIndex)` | Centre, half axes and area of a [detector](#measure-a-field-on-a-virtual-detector) cell |
+| `GetSceneDetectorWindowPosition`, `TryFindSceneDetectorCell` | World position to window coordinates, and window coordinates to the cell |
+| `TryIntersectSceneDetectorPlane(detector, ray, out distanceWorld, out window)` | Where a ray meets the detector's unbounded plane |
+
+`TraceClosestInteraction` and `TestRayVisibility` also find masks, with the other
+analytic surfaces.
+
+`TryGetSceneDetector` returns the detector's frame and its light for any number of edges,
+voxel grids and distance fields. Those limit only the built-in field estimator, which
+reports them in `SceneDetector.Status`. The light is missing only when the scene has no
+single point or directional light with zero extent.
+
+**Test the legs of a diffracted path.** Each leg starts or ends on the screen that owns
+the edge. Pass that edge as `owned`:
+
+```c
+SceneScreenEdge edge = GetSceneScreenEdge(scene, 0, 0);
+bool isBlocked = IsSceneScreenSegmentBlocked(scene, sourceToEdge, edge) == true ||
+                 IsSceneScreenSegmentBlocked(scene, edgeToDetector, edge) == true;
+```
+
+Leave the same margin out at both ends of a segment and store it in
+`MinDistanceWorld`. The owning screen is skipped only when an end of the segment lies on
+the edge's line within that margin. Every other screen is tested, and naming an edge
+never opens the mask to a segment that crosses it. Spheres, planes and meshes do not
+count here. Test them with `TestRayVisibility`.
+
+**Where masks work.**
+
+| Consumer | Support |
+| --- | --- |
+| Saved Worlds and their cells | Yes. A mask is unbounded, so it stays loaded in every cell |
+| Cooked scenes | Yes, from [LUSCN v25](../architecture/content-resources.md#typed-source-materials-luscn-v7). A scene without a mask keeps its earlier version and bytes |
+| Ray graphs with the `Analytic` provider | Yes, through interface v2. Graphs built before masks refuse the World and ask for a build |
+| Virtual detector, CPU and GPU | Yes, up to four edges in the scene. The detector itself exists only in the Editor and is not cooked |
+| Raster passes, CPU reference capture, wave power | No, as for [every analytic surface](#trace-analytic-spheres-and-planes) |
+
+Limits:
+
+- A mask has at most two openings, and its boundaries are parallel.
+- The screen has no thickness, and the detector treats it as absorbing.
+- Boundary coordinates are at most 10<sup>6</sup> local units.
+
+The `planar_mask` fixture (`tests/sdk_consumer/rg2/planar_mask`) is a complete graph
+that uses these functions without the detector's field estimator. It writes raw records
+that `render_graph_planar_mask_tests.cpp` compares with the CPU, and that the installed SDK
+test `ludus_sdk_planar_mask` compares with plane geometry written out by hand. The CPU cases
+(`planar_mask_tests.cpp`) compare membership, edges and sides with
+[planar constructive geometry](../modules/foundation/geometry.md), which shares no code with masks,
+and the field of a double slit with the sum of two Fresnel–Kirchhoff slits. The
+[coverage ledger](gpu-coverage-ledger.md) records the adapters.
+
 ### Measure a field on a virtual detector
 
 A **virtual detector** is a passive rectangle in the scene. Each of its cells stores
-the complex field of one coherent light behind opaque half-planes, and the field's
-relative power. It is a measurement, separate from the picture: no camera, exposure
+the complex field of one coherent light behind opaque half-planes or a
+[planar mask](#read-a-planar-mask-in-a-graph), and the field's relative power. It is a measurement, separate from the picture: no camera, exposure
 or colour enters it ([issue 3689](https://github.com/The-Ludus-Project/Ludus/issues/3689)).
 
 **In the editor.** Follow
@@ -7265,16 +7473,16 @@ the centre, because averaging a field over a cell would cancel its phase.
 The field at a sample is
 
 ```text
-u = V + sum over half-planes h of u_h        relative power = |u|^2
+u = V + sum over screen edges h of u_h        relative power = |u|^2
 ```
 
-`V` is one when no half-plane crosses the straight path and zero otherwise. `u_h` is
-the [UTD edge field](#utd-edge-diffraction-connections) of half-plane `h`, evaluated
-on its unbounded edge line. The same half-planes decide the straight path and both
-legs of every diffracted path. The terms add as complex numbers before squaring, so
+`V` is one when no screen crosses the straight path and zero otherwise. `u_h` is
+the [UTD edge field](#utd-edge-diffraction-connections) of edge `h` of a half-plane or
+planar mask, evaluated on its unbounded line. The same boundaries decide the straight
+path and both legs of every diffracted path. The terms add as complex numbers before squaring, so
 the field stays continuous where the straight path disappears.
 
-The half-planes are **absorbing**: `u_h` is the mean of the soft and hard perfect
+The screens are **absorbing**: `u_h` is the mean of the soft and hard perfect
 conductors' fields, in which the reflected terms cancel. On the shadow boundary of
 one half-plane a plane wave leaves one half of the field, so the relative power is
 one quarter.
@@ -7288,12 +7496,12 @@ magenta. Nothing replaces it with an RGB estimate.
 | --- | --- |
 | Not exactly one lit light | Keep one light with a positive intensity |
 | The light is a spotlight, or has an angular radius or coherence width | Use a Point Light, or a Directional Light with both set to zero |
-| More than 4 half-planes | Remove or disable half-planes |
+| More than 4 screen edges: one for each half-plane and one at each end of a mask's openings | Remove or disable half-planes or masks |
 | A voxel grid in the scene | Disable it: no path tests voxels |
 | A distance field in the scene | Disable it: no path tests distance fields |
 | A mesh, sphere or plane meets a path | Move it, or set **Other geometry** to **Block Only** (`VirtualDetectorGeometry::BlockOnly`). The path is then blocked without an edge field of its own, and the cell is marked |
-| Another half-plane blocks one leg | Separate the half-planes: the field needs diffraction by two edges in a row |
-| The light or the cell lies in a half-plane or on its edge | Move the detector or the light |
+| Another screen blocks one leg | Separate the screens: the field needs diffraction by two edges in a row |
+| The light or the cell lies in the plane of a screen or on its edge | Move the detector or the light |
 | The light or the cell is too few wavelengths from an edge (kL < 10, point lights) | Move away from the edge or use a shorter wavelength |
 | Single-precision phase (GPU only) | Read the CPU value, move the scene closer to the origin or use a longer wavelength |
 
@@ -7302,10 +7510,11 @@ inspection camera's view.
 
 #### Virtual detector limits
 
-- Half-planes are absorbing and thin. Conducting screens, wedges and reflected
+- Half-planes and masks are absorbing and thin. Conducting screens, wedges and reflected
   fields are not measured.
-- Each path diffracts once, at half-planes only. Mesh edges block or reject; they
-  add no field. [Wave tracing](#utd-edge-diffraction-connections) diffracts at
+- Each path diffracts once, at half-planes and masks only. The sum leaves out light
+  that diffracts at one end of an opening and then at the other, so openings only a few
+  wavelengths wide are outside the model. Mesh edges block or reject; they add no field. [Wave tracing](#utd-edge-diffraction-connections) diffracts at
   finite mesh edges, with its adjacency and endpoint tests.
 - One detector and one coherent light per scene, at most 16,384 cells and 65,536
   samples. The light's colour, intensity and range do not change relative values.
@@ -7394,6 +7603,8 @@ fields and powers with references that share no code with the renderer:
   is the UTD distance parameter.
 - The Fresnel–Kirchhoff field of finite screens and of a slit. A screen's field
   approaches the unbounded half-plane's as the screen grows.
+- The coherent sum of two Fresnel–Kirchhoff slits for a mask with two openings, and two
+  half-planes for a mask with one (`planar_mask_tests.cpp`).
 - The finite-edge operator that wave tracing uses, for a long mesh edge on the same
   line.
 
@@ -8251,10 +8462,11 @@ even when its ray kernels draw the Atmosphere sky and aerial perspective.
 | Aerial perspective | `ApplyAerialPerspective(scene, originWorld, hitWorld, radiance)` | Call it on the radiance a camera ray brings back from a surface, in the closest-hit callback or in ray generation after shading, with the ray origin and the hit position. | Distant surfaces are neither hazed nor dimmed by the air. | Every segment uses the haze seen from the camera's altitude, read from a table resolved when the scene is prepared, up to 32 km. |
 | Northern lights | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The sky has no auroral curtains. | — |
 | Cloud layer | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The cloud layer and its shadows are absent. | — |
-| Analytic surfaces | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Analytic" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's analytic spheres, planes and half-planes are not drawn. | Interface v2 queries intersect them exactly, with constant opaque materials. Raster passes of the same graph omit them. |
+| Analytic surfaces | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Analytic" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's analytic spheres, planes, half-planes and planar masks are not drawn. | Interface v2 queries intersect them exactly, with constant opaque materials. Raster passes of the same graph omit them. |
 | Voxel grids | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add Voxel to scene_interface.scene_query_providers and use interface v2 closest and visibility queries. | The World's voxel assets are not drawn. | Cells are opaque. Emission is visible to continuation rays without a light proposal. Raster passes omit the grid. |
 | Distance fields | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Field" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's distance fields are not drawn. | Interface v2 queries march them within each field's step budget, with constant opaque materials; a march that runs out is a failed query, not a miss. They supply no diffracting edges, and raster passes of the same graph omit them. |
 | Foliage | — | Use the default raster graph with static species meshes and opaque or masked materials. | This graph cannot draw cooked foliage. Select the default raster graph to display the stand. | — |
+| Rain and wet surfaces | — | Use the clustered deferred raster graph and a World climate with precipitation. | Surfaces look dry and drops are hidden. Gameplay still resolves rain and shelter. | — |
 
 <!-- END GENERATED WORLD FEATURES -->
 

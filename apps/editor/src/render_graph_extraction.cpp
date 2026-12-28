@@ -59,6 +59,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
     extraction.Scene = scene;
     extraction.View = view;
     extraction.View.Atmosphere = scene.GetAtmosphereForView();
+    extraction.View.Rain = scene.Rain;
     extraction.Revision = revision;
     // Authored mesh documents carry no normals, and the forward renderer rejects a mesh without them
     // (issue 3005). Derive them before any geometry is borrowed; the extraction's scene copy owns them.
@@ -337,6 +338,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         renderer::AnalyticSurface surface;
         surface.SourceId = source.SourceId;
         surface.Kind = source.Kind;
+        surface.Mask = source.Mask;
         surface.ShapeToWorld = source.ShapeToWorld;
         surface.MaterialIndex = static_cast<uint32>(extraction.Materials.size());
         extraction.Materials.append(material);

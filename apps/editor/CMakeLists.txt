@@ -1165,6 +1165,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_foliage_scene.h src/world_foliage_scene.cpp
     src/internal/world_foliage_species.h src/world_foliage_species.cpp
     src/world_aperture.cpp
+    src/internal/world_planar_mask.h
+    src/world_planar_mask.cpp
     src/internal/world_virtual_detector.h
     src/world_virtual_detector.cpp
     src/internal/world_absorbing_medium.h
@@ -1596,6 +1598,19 @@ if(NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_application PUBLIC Ludus::RenderCallbacks)
 endif()
 
+if(TARGET character_demo_simulation)
+    add_library(ludus_editor_animation STATIC src/animation_workflow.cpp src/animation_preview.cpp)
+    target_include_directories(ludus_editor_animation PRIVATE src)
+    target_compile_definitions(ludus_editor_animation PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+    target_link_libraries(ludus_editor_animation PUBLIC Qt6::Widgets character_demo_simulation)
+    find_package(Qt6 6.4 QUIET COMPONENTS OpenGLWidgets)
+    if(TARGET Qt6::OpenGLWidgets)
+        target_link_libraries(ludus_editor_animation PRIVATE Qt6::OpenGLWidgets)
+    endif()
+    ludus_apply_project_defaults(ludus_editor_animation)
+    target_link_libraries(ludus_editor_application PUBLIC ludus_editor_animation)
+endif()
+
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
 # Project Luau runs in this process, never in the Editor: a stuck or crashing callback ends only its own worker.
 if(LUDUS_BUILD_RENDER_SCRIPTS AND NOT EMSCRIPTEN)
@@ -1832,6 +1847,18 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_test_main PUBLIC Qt6::Widgets Catch2::Catch2 Ludus::FoundationBase
         Ludus::FoundationContainers Ludus::FoundationProfiling ludus_editor_viewport_trace)
     ludus_enable_test_exceptions(ludus_editor_test_main)
+    if(TARGET ludus_editor_animation)
+        add_executable(ludus_animation_editor_tests tests/animation_editor_tests.cpp)
+        target_include_directories(ludus_animation_editor_tests PRIVATE src)
+        target_compile_definitions(ludus_animation_editor_tests PRIVATE
+            "LUDUS_EDITOR_PROJECT_ROOT=\"${PROJECT_SOURCE_DIR}\"")
+        target_link_libraries(ludus_animation_editor_tests PRIVATE ludus_editor_animation Qt6::Test Catch2::Catch2)
+        ludus_apply_project_defaults(ludus_animation_editor_tests)
+        ludus_enable_test_exceptions(ludus_animation_editor_tests)
+        add_test(NAME ludus_animation_editor_tests COMMAND ludus_animation_editor_tests)
+        set_tests_properties(ludus_animation_editor_tests PROPERTIES LABELS "unit;editor;animation" TIMEOUT 60
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
     add_executable(ludus_document_well_tests tests/document_pair_tests.cpp tests/rendering_layout_tests.cpp)
     set_target_properties(ludus_document_well_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_document_well_tests PRIVATE src)
@@ -1980,19 +2007,22 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             ENVIRONMENT "${editor_test_environment}")
     endif()
     if(TARGET ludus_editor_render_callbacks AND TARGET ludus_render_callbacks_fixture_worker)
-        add_executable(ludus_editor_render_callback_tests tests/render_callback_tests.cpp)
+        add_executable(ludus_editor_render_callback_tests tests/render_callback_tests.cpp
+            tests/world_data_worker_tests.cpp)
         set_target_properties(ludus_editor_render_callback_tests PROPERTIES AUTOMOC ON)
         target_include_directories(ludus_editor_render_callback_tests PRIVATE src)
         get_target_property(callback_fixture ludus_render_callbacks BINARY_DIR)
         target_compile_definitions(ludus_editor_render_callback_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
             LUDUS_SOURCE_DIR="${PROJECT_SOURCE_DIR}" LUDUS_CALLBACK_FIXTURE_DIR="${callback_fixture}/fixture"
+            LUDUS_DISTANCE_WORKER="$<TARGET_FILE:ludus_world_distance_worker>"
             LUDUS_CALLBACK_FIXTURE_WORKER="$<TARGET_FILE:ludus_render_callbacks_fixture_worker>"
             LUDUS_CALLBACK_FIXTURE_REPLAY="$<TARGET_FILE:ludus_render_callbacks_fixture_replay>")
         # Objects do not propagate through an object library, so the executable names the ones the panel uses.
         target_link_libraries(ludus_editor_render_callback_tests PRIVATE ludus_editor_render_callbacks
+            ludus_world_distance_schema ludus_world_data_shared_tests
             ludus_editor_render_graph_canvas ludus_editor_render_graph_model ludus_editor_presentation
             ludus_editor_icon_resources ludus_editor_test_main Qt6::Test)
-        add_dependencies(ludus_editor_render_callback_tests ludus_render_callbacks_fixture_worker
+        add_dependencies(ludus_editor_render_callback_tests ludus_render_callbacks_fixture_worker ludus_world_distance_worker
             ludus_render_callbacks_fixture_replay)
         ludus_apply_project_defaults(ludus_editor_render_callback_tests)
         ludus_enable_test_exceptions(ludus_editor_render_callback_tests)
@@ -2250,6 +2280,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             ludus_weather_golden_corpus
             # Show cooked pages must cook the terrain readback corpus revision.
             ludus_terrain_readback_corpus
+            ludus_terrain_stream_route
             Ludus::GameplayWeather
             Catch2::Catch2)
     ludus_apply_project_defaults(ludus_editor_tests)
@@ -2543,6 +2574,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${virtual_detector_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_VIRTUAL_DETECTOR_FIXTURE=\"${editor_virtual_detector_RUNTIME_PACKAGE}\"")
+        # The same World's planar mask, read by a graph that does not use the detector's estimator (#4166).
+        set(planar_mask_staged "${CMAKE_CURRENT_BINARY_DIR}/planar-mask-inputs")
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/planar_mask" "${planar_mask_staged}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_planar_mask
+            MANIFEST "${planar_mask_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_EDITOR_PLANAR_MASK_FIXTURE=\"${editor_planar_mask_RUNTIME_PACKAGE}\"")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_bvh
             MANIFEST "${compute_ray_staged}/main.lushader.json" CONFIGURATION ComputeBvh RUNTIME_PACKAGE)
         # Paired TriangleLoop variant of the exact same compute ray-tracing graph for bounded experiment tests.
@@ -2732,6 +2770,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_cells COMMAND ludus_editor_tests "[world-cells]")
     set_tests_properties(ludus_editor_world_cells PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    string(APPEND editor_shard_filter "~[terrain-stream]")
+    add_test(NAME ludus_editor_terrain_stream COMMAND ludus_editor_tests "[terrain-stream]" -s)
+    set_tests_properties(ludus_editor_terrain_stream PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_switch COMMAND ludus_editor_tests "[world-switch]")
     set_tests_properties(ludus_editor_world_switch PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
@@ -2839,10 +2881,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "[reference-compute][aperture]" --durations yes)
         add_test(NAME ludus_editor_reference_virtual_detector COMMAND ludus_editor_tests
             "[reference-compute][virtual-detector]" --durations yes)
+        add_test(NAME ludus_editor_reference_window_pane COMMAND ludus_editor_tests
+            "[reference-compute][pane-shadow]" --durations yes)
         set_tests_properties(ludus_editor_reference_emissive_patches ludus_editor_reference_oracle_parity
             ludus_editor_reference_sample_presets ludus_editor_reference_project_provider
             ludus_editor_reference_static_groom ludus_editor_reference_skin_bust ludus_editor_reference_aperture_power
-            ludus_editor_reference_virtual_detector
+            ludus_editor_reference_virtual_detector ludus_editor_reference_window_pane
             PROPERTIES LABELS "unit;editor;gpu" TIMEOUT "${editor_reference_case_timeout}" SKIP_RETURN_CODE 4
             ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
     endif()
@@ -3101,7 +3145,7 @@ ludus_editor_apply_precompiled_headers(
 )
 
 # Every editor test executable links the one compiled Catch2 entry point.
-foreach(target IN ITEMS ludus_document_well_tests ludus_editor_accessibility_tests ludus_code_editor_tests
+foreach(target IN ITEMS ludus_animation_editor_tests ludus_document_well_tests ludus_editor_accessibility_tests ludus_code_editor_tests
         ludus_editor_browser_content_tests ludus_project_explorer_tests ludus_editor_tests
         ludus_texture_display_conversion_tests ludus_render_graph_pipeline_tests ludus_shader_interface_tests
         ludus_render_graph_configuration_tests ludus_render_graph_live_build_tests)

@@ -28,6 +28,12 @@ struct DeferredViewParameters
     float4 Options;
     // X: DeferredLightingView code. Y: one-based isolated light index or zero. Z: work light enabled.
     float4 LightingView;
+    float4 RainFilm;
+    float4 RoofBoundsWorld;
+    float4 ReceiverMinimumWorld;
+    float4 ReceiverMaximumWorld;
+    float4 GroundResponse;
+    float4 ReceiverResponse;
 #if LUDUS_ATMOSPHERE_SURFACE != 0
     float4 AtmosphereRadialUpWorld;    // xyz: unit radial up, w: altitude in kilometres.
     float4 AtmosphereSunWorld;         // xyz: toward the Sun, w: one-based light index.

@@ -3515,8 +3515,9 @@ TEST_CASE("Compute reference status retains the selected failure and addressed s
     constexpr usize WORD_COUNT = internal::REFERENCE_COMPUTE_STATUS_BYTES / sizeof(uint32);
     // First two vectors: sample extrema, commits, invalid pixels, and query/event counts.
     // Third vector: the same lowest failing pixel's index, depth, capacity count, reason.
+    // Fourth vector: samples that lost a light behind solid glass, then padding.
     StaticArray<uint32, WORD_COUNT> words{
-        {7, 8, 15, 2, 31, 19, 4, 3, 128, 1, 0, LUDUS_REFERENCE_FAILURE_INVALID_BSDF_SAMPLE}};
+        {7, 8, 15, 2, 31, 19, 4, 3, 128, 1, 0, LUDUS_REFERENCE_FAILURE_INVALID_BSDF_SAMPLE, 6}};
     StaticArray<uint8, internal::REFERENCE_COMPUTE_STATUS_BYTES> bytes{};
     const auto encodeStatus = [&words, &bytes]() {
         for (usize index = 0; index < words.GetSize(); ++index)
@@ -3542,6 +3543,7 @@ TEST_CASE("Compute reference status retains the selected failure and addressed s
     CHECK(information.VisibilityQueries == 19);
     CHECK(information.NullBsdfSamples == 4);
     CHECK(information.RouletteTerminations == 3);
+    CHECK(information.GlassBlockedLightSamples == 6);
     words[10] = 1;
     words[11] = LUDUS_REFERENCE_FAILURE_TRAVERSAL_CAPACITY_EXCEEDED;
     encodeStatus();

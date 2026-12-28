@@ -1,0 +1,265 @@
+{
+  "configurations": [
+    {
+      "id": "Default",
+      "inputs": [],
+      "outputs": [],
+      "nodes": [
+        {
+          "id": "scene",
+          "kind": "Scene"
+        },
+        {
+          "active": true,
+          "id": "camera",
+          "kind": "Camera",
+          "role": "Offscreen",
+          "target_type": "ColorTexture"
+        },
+        {
+          "extent": [
+            96,
+            64
+          ],
+          "format": "RGBA8Unorm",
+          "id": "color",
+          "imported": false,
+          "initialized": false,
+          "kind": "Target",
+          "presentation": false,
+          "samples": 1,
+          "type": "ColorTexture"
+        },
+        {
+          "id": "output",
+          "kind": "Export",
+          "type": "ColorTexture"
+        },
+        {
+          "id": "cells",
+          "kind": "Buffer",
+          "shader_struct": {
+            "source": "main_shaders/planar_mask_records.luslh",
+            "type": "PlanarMaskCellRecord",
+            "count": 64
+          }
+        },
+        {
+          "id": "edges",
+          "kind": "Buffer",
+          "shader_struct": {
+            "source": "main_shaders/planar_mask_records.luslh",
+            "type": "PlanarMaskEdgeRecord",
+            "count": 8
+          }
+        },
+        {
+          "id": "query",
+          "kind": "ComputePipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "cells",
+              "type": "Buffer",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "cells",
+              "target": "cells",
+              "type": "Buffer",
+              "format": "Bytes",
+              "load": "Load",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "compute",
+              "stage": "compute",
+              "program": "QueryMaskCells"
+            }
+          ],
+          "state": {
+            "group_size": [
+              8,
+              8,
+              1
+            ]
+          },
+          "invocation": {
+            "work_items": 64,
+            "traversal": "ComputeBvh"
+          }
+        },
+        {
+          "id": "list",
+          "kind": "ComputePipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "edges",
+              "type": "Buffer",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "edges",
+              "target": "edges",
+              "type": "Buffer",
+              "format": "Bytes",
+              "load": "Load",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "compute",
+              "stage": "compute",
+              "program": "ListMaskEdges"
+            }
+          ],
+          "state": {
+            "group_size": [
+              8,
+              8,
+              1
+            ]
+          },
+          "invocation": {
+            "work_items": 8,
+            "traversal": "ComputeBvh"
+          }
+        },
+        {
+          "id": "resolve",
+          "kind": "ComputePipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "view",
+              "type": "View",
+              "required": true
+            },
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "required": true
+            },
+            {
+              "id": "cells",
+              "type": "Buffer",
+              "required": true
+            },
+            {
+              "id": "edges",
+              "type": "Buffer",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "target": "color",
+              "format": "RGBA8Unorm",
+              "load": "Clear",
+              "store": "Store"
+            },
+            {
+              "id": "cells",
+              "target": "cells",
+              "type": "Buffer",
+              "format": "Bytes",
+              "load": "Load",
+              "store": "Store"
+            },
+            {
+              "id": "edges",
+              "target": "edges",
+              "type": "Buffer",
+              "format": "Bytes",
+              "load": "Load",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "compute",
+              "stage": "compute",
+              "program": "DrawMaskCells"
+            }
+          ],
+          "state": {},
+          "invocation": {
+            "dimensions": "ColorTarget",
+            "traversal": "ComputeBvh"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "color.texture",
+          "to": "camera.target"
+        },
+        {
+          "from": "scene.scene",
+          "to": "query.scene"
+        },
+        {
+          "from": "cells.buffer",
+          "to": "query.cells"
+        },
+        {
+          "from": "scene.scene",
+          "to": "list.scene"
+        },
+        {
+          "from": "edges.buffer",
+          "to": "list.edges"
+        },
+        {
+          "from": "scene.scene",
+          "to": "resolve.scene"
+        },
+        {
+          "from": "camera.view",
+          "to": "resolve.view"
+        },
+        {
+          "from": "color.texture",
+          "to": "resolve.color"
+        },
+        {
+          "from": "query.cells",
+          "to": "resolve.cells"
+        },
+        {
+          "from": "list.edges",
+          "to": "resolve.edges"
+        },
+        {
+          "from": "resolve.color",
+          "to": "output.texture"
+        }
+      ]
+    }
+  ],
+  "default": "Default",
+  "id": "Main",
+  "version": 2
+}

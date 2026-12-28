@@ -252,8 +252,16 @@ def check_interface(program, result, build):
                           'Layout', program['id'], 'deferred material layout differs from the owned ABI')
         if group == 'DeferredLighting' and stage == 'fragment':
             view = next((entry for entry in entries if entry['binding'] == 15), {})
-            layout = {'size': 128, 'offsets': {'ClipToWorldRows': 0, 'EyeWorld': 64, 'TargetSizePixel': 80, 'Options': 96, 'LightingView': 112},
-                      'shapes': {'ClipToWorldRows': 'Float4Array', 'EyeWorld': 'Float4', 'TargetSizePixel': 'Float4', 'Options': 'Float4', 'LightingView': 'Float4'}}
+            # Keep the reflection contract in lockstep with render_graph_forward.cpp. The matrix is four
+            # float4 rows and every following member occupies one full word.
+            members = ('EyeWorld', 'TargetSizePixel', 'Options', 'LightingView', 'RainFilm', 'RoofBoundsWorld',
+                       'ReceiverMinimumWorld', 'ReceiverMaximumWorld', 'GroundResponse', 'ReceiverResponse')
+            rows, word_bytes = 4, 16
+            layout = {
+                'size': (rows + len(members)) * word_bytes,
+                'offsets': {'ClipToWorldRows': 0, **{name: i * word_bytes for i, name in enumerate(members, rows)}},
+                'shapes': {'ClipToWorldRows': 'Float4Array', **dict.fromkeys(members, 'Float4')},
+            }
             build.require(all(view.get(field) == value for field, value in layout.items()),
                           'Layout', program['id'], 'deferred view layout differs from the owned ABI')
         return []

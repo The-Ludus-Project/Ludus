@@ -19,6 +19,8 @@ struct Publication final
     usize Stride = 0;
     usize Capacity = 0;
     Array<uint8> Bytes;
+    bool IsCollection = false;
+    Array<content::identity_records::WorldQueryMember> Elements;
     Array<WorldDataRange> ChangedRows;
     Array<ResourceId> Removed;
     bool IsRemapped = false;
@@ -58,6 +60,7 @@ struct Candidate final
     /// Rows taken from the pending work, as rows of the index that marked them.
     Array<uint32> Taken;
     Index Next;
+    Array<content::identity_records::WorldQueryMember> Elements;
     Array<HostValue> Shared;
     /// Rows to read, ascending, in the candidate's index.
     Array<uint32> Rows;
@@ -108,6 +111,12 @@ public:
     [[nodiscard]] bool Represents(uint64 revision, uint64 newestRevision) const noexcept;
     [[nodiscard]] WorldDataRecords GetRecords(uint64 newestRevision) const noexcept;
 
+    [[nodiscard]] WorldDataStatus EncodeSnapshot(Array<uint8>& outBytes) noexcept;
+    [[nodiscard]] WorldDataStatus FinishProducer(const render_callbacks::Status& status,
+                                                 BorrowedView<const uint8> outputs) noexcept;
+    render_callbacks::Executor* ExecutorOrNull = nullptr;
+    uint64 ProducerRun = 0;
+
     PendingWork Pending;
     Candidate Work;
     WorldDataError Error;
@@ -115,6 +124,7 @@ public:
     bool IsRunning = false;
 
 private:
+    [[nodiscard]] const Array<content::identity_records::WorldQueryMember>& getPublishedMembers() const noexcept;
     [[nodiscard]] const Index& getNewestIndex() const noexcept;
     [[nodiscard]] uint64 getLastRevision(uint64 newestRevision) const noexcept;
     [[nodiscard]] WorldDataStatus failMemory() noexcept;

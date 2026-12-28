@@ -19,6 +19,12 @@ struct DeferredViewParameters
     float4 Options;
     // X: DeferredLightingView code. Y: one-based isolated light index or zero. Z: work light enabled.
     float4 LightingView;
+    float4 RainFilm;
+    float4 RoofBoundsWorld;
+    float4 ReceiverMinimumWorld;
+    float4 ReceiverMaximumWorld;
+    float4 GroundResponse;
+    float4 ReceiverResponse;
 #ifdef LUDUS_ATMOSPHERE_SURFACE
     float4 AtmosphereRadialUpWorld;    // xyz: unit radial up, w: altitude in kilometres.
     float4 AtmosphereSunWorld;         // xyz: toward the Sun, w: one-based light index.
@@ -297,7 +303,8 @@ DeferredLightingOutput ResolveDeferredLighting(in DeferredVarying value)
     output.Depth = radiance.Depth;
     return output;
 }
-[shader("fragment")] DeferredLightingOutput DeferredLightingMain(in DeferredVarying value) {
+[shader("fragment")] DeferredLightingOutput DeferredLightingMain(in DeferredVarying value)
+{
     return ResolveDeferredLighting(value);
 }
 #ifdef LUDUS_DEFERRED_SKIN
@@ -309,7 +316,8 @@ struct DeferredSkinLightingOutput
     float4 Radiance : SV_Target0;
     float4 Diffuse : SV_Target1;
 };
-[shader("fragment")] DeferredSkinLightingOutput DeferredSkinLightingMain(in DeferredVarying value) {
+[shader("fragment")] DeferredSkinLightingOutput DeferredSkinLightingMain(in DeferredVarying value)
+{
     DeferredRadiance radiance = ResolveDeferredRadiance(value, true);
     DeferredSkinLightingOutput output;
     output.Radiance = float4(radiance.Radiance, 1);
