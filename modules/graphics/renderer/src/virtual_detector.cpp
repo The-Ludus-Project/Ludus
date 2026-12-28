@@ -160,7 +160,8 @@ VirtualDetectorStatus AddEdgeField(const DetectorScene& scene,
                                    const AnalyticEdge& edge,
                                    math::Vector3d receiverWorld,
                                    DetectorSample& inoutSample,
-                                   bool& outIsStraightPathClear) noexcept
+                                   bool& outIsStraightPathClear,
+                                   DetectorPaths* pathsOrNull) noexcept
 {
     const VirtualDetectorSource& source = scene.Source;
     const math::Vector3d sourceWorld = GetSourceVector(source);
@@ -185,15 +186,34 @@ VirtualDetectorStatus AddEdgeField(const DetectorScene& scene,
     const float64 marginWorld = LUDUS_DETECTOR_SEGMENT_MARGIN * scaleWorld;
     const DetectorSegment sourceLeg = MakeSourceSegment(source, field.PointWorld, marginWorld);
     const DetectorSegment receiverLeg = MakeSegment(field.PointWorld, receiverWorld, marginWorld);
-    if (IsScreened(scene, sourceLeg, edge) == true || IsScreened(scene, receiverLeg, edge) == true)
+    DetectorEdgePath candidate;
+    DetectorEdgePath& path = pathsOrNull == nullptr ? candidate : pathsOrNull->Edges[pathsOrNull->EdgeCount++];
+    path.SourceId = edge.SourceId;
+    path.PointWorld = field.PointWorld;
+    path.Field = field.Field;
+    if (IsScreened(scene, sourceLeg, edge) == true)
     {
+        path.Incident = DetectorLeg::Screen;
+        return VirtualDetectorStatus::MultipleDiffraction;
+    }
+    if (IsScreened(scene, receiverLeg, edge) == true)
+    {
+        path.Outgoing = DetectorLeg::Screen;
         return VirtualDetectorStatus::MultipleDiffraction;
     }
     bool isBlocked = false;
     Status status = TestGeometry(scene, sourceLeg, isBlocked);
-    if (status == Status::Ready && isBlocked == false)
+    if (status == Status::Ready)
     {
-        status = TestGeometry(scene, receiverLeg, isBlocked);
+        path.Incident = isBlocked == true ? DetectorLeg::Geometry : DetectorLeg::Clear;
+        if (isBlocked == false)
+        {
+            status = TestGeometry(scene, receiverLeg, isBlocked);
+            if (status == Status::Ready)
+            {
+                path.Outgoing = isBlocked == true ? DetectorLeg::Geometry : DetectorLeg::Clear;
+            }
+        }
     }
     if (status != Status::Ready)
     {
@@ -210,9 +230,9 @@ VirtualDetectorStatus AddEdgeField(const DetectorScene& scene,
     inoutSample.DiffractedField.Imaginary += field.Field.Imaginary;
     return VirtualDetectorStatus::Measured;
 }
-} // namespace
 /// scene_detector.slang MeasureSceneDetectorPoint in binary64, without its bound on binary32 phases.
-DetectorSample internal::MeasureDetectorPoint(const DetectorScene& scene, math::Vector3d receiverWorld) noexcept
+DetectorSample
+MeasurePoint(const DetectorScene& scene, math::Vector3d receiverWorld, DetectorPaths* pathsOrNull) noexcept
 {
     const VirtualDetectorSource& source = scene.Source;
     const bool isBlockOnly = scene.Detector.Geometry == VirtualDetectorGeometry::BlockOnly;
@@ -234,7 +254,7 @@ DetectorSample internal::MeasureDetectorPoint(const DetectorScene& scene, math::
                 return MakeUnresolved(VirtualDetectorStatus::EdgePlane);
             }
             bool isClear = false;
-            const VirtualDetectorStatus status = AddEdgeField(scene, edge, receiverWorld, result, isClear);
+            const VirtualDetectorStatus status = AddEdgeField(scene, edge, receiverWorld, result, isClear, pathsOrNull);
             if (status != VirtualDetectorStatus::Measured)
             {
                 return MakeUnresolved(status);
@@ -262,6 +282,10 @@ DetectorSample internal::MeasureDetectorPoint(const DetectorScene& scene, math::
         {
             return MakeUnresolved(VirtualDetectorStatus::QueryFailure);
         }
+        if (pathsOrNull != nullptr)
+        {
+            pathsOrNull->Direct = isBlocked == true ? DetectorLeg::Geometry : DetectorLeg::Clear;
+        }
         if (isBlocked == true)
         {
             if (isBlockOnly == false)
@@ -272,13 +296,22 @@ DetectorSample internal::MeasureDetectorPoint(const DetectorScene& scene, math::
             result.IsDirectVisible = false;
         }
     }
+    else if (pathsOrNull != nullptr)
+    {
+        pathsOrNull->Direct = DetectorLeg::Screen;
+    }
     result.Field = result.DiffractedField;
     result.Field.Real += result.IsDirectVisible == true ? 1 : 0;
     return result;
 }
+} // namespace
+DetectorSample internal::MeasureDetectorPoint(const DetectorScene& scene, math::Vector3d receiverWorld) noexcept
+{
+    return MeasurePoint(scene, receiverWorld, nullptr);
+}
 namespace
 {
-VirtualDetectorCell MeasureCell(const DetectorScene& scene, uint32 cellIndex) noexcept
+VirtualDetectorCell MeasureCell(const DetectorScene& scene, uint32 cellIndex, DetectorPaths* pathsOrNull) noexcept
 {
     VirtualDetectorCell cell;
     cell.PositionWorld = GetVirtualDetectorSamplePosition(scene.Detector, cellIndex, 0);
@@ -293,8 +326,9 @@ VirtualDetectorCell MeasureCell(const DetectorScene& scene, uint32 cellIndex) no
     bool hasBlockedPath = false;
     for (uint32 index = 0; index < samples; ++index)
     {
-        const DetectorSample sample =
-            internal::MeasureDetectorPoint(scene, GetVirtualDetectorSamplePosition(scene.Detector, cellIndex, index));
+        const DetectorSample sample = MeasurePoint(scene,
+                                                   GetVirtualDetectorSamplePosition(scene.Detector, cellIndex, index),
+                                                   index == 0 ? pathsOrNull : nullptr);
         if (sample.Status != VirtualDetectorStatus::Measured)
         {
             cell.Status = sample.Status;
@@ -552,7 +586,15 @@ Status MeasureVirtualDetector(const RenderGraphSceneDescription& scene,
                               usize byteBudget,
                               BorrowedView<VirtualDetectorCell> outCells) noexcept
 {
-    if (scene.Inputs.DetectorOrNull == nullptr ||
+    return MeasureVirtualDetectorPaths(scene, byteBudget, outCells, {});
+}
+Status MeasureVirtualDetectorPaths(const RenderGraphSceneDescription& scene,
+                                   usize byteBudget,
+                                   BorrowedView<VirtualDetectorCell> outCells,
+                                   BorrowedView<DetectorPaths> outPaths) noexcept
+{
+    if (outPaths.IsValid() == false || (outPaths.IsEmpty() == false && outPaths.GetSize() != outCells.GetSize()) ||
+        scene.Inputs.DetectorOrNull == nullptr ||
         ValidateDetectorMeasurement(scene.Inputs) != VirtualDetectorError::None || outCells.IsValid() == false ||
         outCells.GetSize() != usize{scene.Inputs.DetectorOrNull->Columns} * scene.Inputs.DetectorOrNull->Rows)
     {
@@ -578,7 +620,12 @@ Status MeasureVirtualDetector(const RenderGraphSceneDescription& scene,
     };
     for (usize index = 0; index < outCells.GetSize(); ++index)
     {
-        outCells[index] = MeasureCell(frozen, static_cast<uint32>(index));
+        DetectorPaths* pathsOrNull = outPaths.IsEmpty() == true ? nullptr : &outPaths[index];
+        if (pathsOrNull != nullptr)
+        {
+            *pathsOrNull = {};
+        }
+        outCells[index] = MeasureCell(frozen, static_cast<uint32>(index), pathsOrNull);
     }
     return Status::Ready;
 }
