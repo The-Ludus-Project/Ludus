@@ -893,8 +893,8 @@ TEST_CASE("CPU resolve converts exactly and cancellation at the final joined pas
             .Passes = {&pass, 1},
             .Exports = {&resolve.Destination, 1},
             .Cancellation = {[](void* context) noexcept { return *static_cast<const bool*>(context); }, &hasJoined},
-            .Progress = {[](void* context, uint32 completed, uint32 total) noexcept {
-                             *static_cast<bool*>(context) = completed == 1 && total == 1;
+            .Progress = {[](void* context, const CpuExecutionReport& current, uint32 total) noexcept {
+                             *static_cast<bool*>(context) = current.CompletedPassCount == 1 && total == 1;
                          },
                          &hasJoined},
         };

@@ -168,9 +168,9 @@ def _emit(work, package, plan, admitted, selection, frames, reset_at):
     lines.append('constexpr CpuGraphResource RESOURCES[] = {')
     for item in resources:
         if 'buffer_bytes' in item:
-            lines.append('{.BufferBytes = %d},' % item['buffer_bytes'])
+            lines.append('{.BufferBytes = %d, .Initial = {}},' % item['buffer_bytes'])
         else:
-            lines.append('{.Texture = {CpuTextureFormat::%s, %d, %d}, .IsExported = %s},' %
+            lines.append('{.Texture = {CpuTextureFormat::%s, %d, %d}, .IsExported = %s, .Initial = {}},' %
                          (FORMATS[item['format']][0], item['width'], item['height'], _boolean(item.get('exported'))))
     lines.append('};')
     lines.append('constexpr Output OUTPUTS[] = {')

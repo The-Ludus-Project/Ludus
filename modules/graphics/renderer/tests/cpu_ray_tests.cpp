@@ -813,9 +813,9 @@ TEST_CASE("A CPU graph publishes a single frame including Buffer records and acc
     const ShadowScene source;
     constexpr usize RECORD_BYTES = PIXEL_COUNT * HIT_RECORD_BYTES;
     const renderer::CpuGraphResource resources[] = {
-        { .BufferBytes = RECORD_BYTES },
-        { .Texture = {CpuTextureFormat::Rgba32Float, WIDTH, HEIGHT}, .IsExported = true },
-        { .Texture = {CpuTextureFormat::Rgba32Float, WIDTH, HEIGHT} },
+        { .BufferBytes = RECORD_BYTES, .Initial = {} },
+        { .Texture = {CpuTextureFormat::Rgba32Float, WIDTH, HEIGHT}, .IsExported = true, .Initial = {} },
+        { .Texture = {CpuTextureFormat::Rgba32Float, WIDTH, HEIGHT}, .Initial = {} },
     };
     const renderer::CpuGraphBinding binding{GRAPH_BUFFER, 0, true};
     renderer::CpuGraphOperation operations[] = {
@@ -871,10 +871,10 @@ TEST_CASE("A CPU graph publishes a single frame including Buffer records and acc
     const renderer::CpuGraphFrame cancelled
     {
         .ShouldReset = true,
-        .Progress = {[](void* context, uint32 completed, uint32 total) noexcept {
-                         if (total == 4 && completed == *static_cast<uint32*>(context) + 1)
+        .Progress = {[](void* context, const CpuExecutionReport& current, uint32 total) noexcept {
+                         if (total == 4 && current.CompletedPassCount == *static_cast<uint32*>(context) + 1)
                          {
-                             *static_cast<uint32*>(context) = completed;
+                             *static_cast<uint32*>(context) = current.CompletedPassCount;
                          }
                      },
                      &progress},

@@ -251,7 +251,7 @@ CpuGraphStatus CpuGraphExecutor::processPlan(CpuResourceStore& inoutStore,
             if (plan.Progress.NotifyOrNull != nullptr)
             {
                 plan.Progress.NotifyOrNull(plan.Progress.ContextOrNull,
-                                           outReport.CompletedPassCount,
+                                           outReport,
                                            static_cast<uint32>(plan.Passes.GetSize()));
             }
             if (IsStopped(plan.Cancellation) == true)

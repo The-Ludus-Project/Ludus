@@ -41,12 +41,15 @@ struct CpuPass final
     const CpuColorResolve* ResolveOrNull = nullptr;
 };
 
+struct CpuExecutionReport;
+
 /// Optional owner-thread progress notification between joined passes, before publication.
 struct CpuProgress final
 {
-    /// Receives completed and total execution passes. Do not reenter the executor or touch its store.
+    /// Borrows the cumulative report and total pass count during the callback. Do not reenter the executor or touch its
+    /// store.
     void (*NotifyOrNull)(void* contextOrNull,
-                         foundation::uint32 completed,
+                         const CpuExecutionReport& report,
                          foundation::uint32 total) noexcept = nullptr;
     void* ContextOrNull = nullptr; ///< Caller data borrowed until Execute returns.
 };

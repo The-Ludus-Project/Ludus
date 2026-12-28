@@ -18,7 +18,7 @@ struct CpuGraphResource final
     foundation::usize BufferBytes = 0; ///< Nonzero for a persistent graph Buffer, initially zero-filled.
     bool IsExported = false;           ///< Keep the final image available to ReadOutput.
     /// Optional initial contents, copied during Prepare. A missing import cannot satisfy a Load.
-    foundation::BorrowedView<const foundation::uint8> Initial{};
+    foundation::BorrowedView<const foundation::uint8> Initial;
 };
 
 /// A graph resource bound to a named shader parameter. Names are borrowed until the graph is destroyed or replaced.
@@ -43,7 +43,7 @@ struct CpuGraphOperation final
     render_graph_cpu::CpuRasterState Raster{};                   ///< Selected fixed-function recipe.
     const render_graph_cpu::CpuKernel* ComputeOrNull = nullptr;  ///< Scene kernel instead of a raster pair.
     CpuRayPassDescription Launch{}; ///< Program, samples, curve and work items. Prepare sets image size and camera.
-    foundation::BorrowedView<const CpuGraphBinding> Bindings{}; ///< Ordered graph inputs, copied by Prepare.
+    foundation::BorrowedView<const CpuGraphBinding> Bindings; ///< Ordered graph inputs, copied by Prepare.
 };
 
 /// One frame request. No change to the selected executor or configuration is possible between passes.
