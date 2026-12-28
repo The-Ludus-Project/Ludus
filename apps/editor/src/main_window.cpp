@@ -24,6 +24,7 @@
 #include "internal/graph_bindings_document.h"
 #include "internal/graph_bindings_settings.h"
 #if LUDUS_TARGET_OS != LUDUS_OS_WEB
+#    include "internal/animation_workflow.h"
 #    include "internal/biome_workflow.h"
 #    include "internal/environment_graph.h"
 #    include "internal/environment_pack_workflow.h"
@@ -1111,6 +1112,9 @@ void MainWindow::BuildMenus()
     });
     toolsMenu->addAction(QStringLiteral("UI Settings…"), this, [this]() {
         OpenUiWorkflow(*this, QFileInfo(Controller_->State().DescriptorPath).absolutePath());
+    });
+    toolsMenu->addAction(QStringLiteral("Character Animation…"), this, [this]() {
+        OpenAnimationWorkflow(*this, Controller_->State().DescriptorPath, Controller_->Tooling().ToolingRoot);
     });
     toolsMenu->addAction(QStringLiteral("Biome Definitions…"), this, [this]() {
         OpenBiomeWorkflow(*this, QFileInfo(Controller_->State().DescriptorPath).absolutePath());

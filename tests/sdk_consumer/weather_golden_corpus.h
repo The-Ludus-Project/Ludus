@@ -14,8 +14,8 @@ namespace ludus::gameplay::weather::testing
 /// codes or the corpus itself changes it; update it only with an explained behavior change.
 inline constexpr foundation::Fingerprint128 EXPECTED_WEATHER_GOLDEN_DIGEST
 {
-    .Low = 0x169b9711f78b6255ULL,
-    .High = 0x32e9833167f46ab9ULL,
+    .Low = 0x7c580c589aa69e01ULL,
+    .High = 0xd6f1b898bea79c0aULL,
 };
 
 /// Fixed tick rate of the corpus climate: Play's PLAYABLE_WORLD_TICKS_PER_SECOND, so a World climate can cook to it.
@@ -39,8 +39,8 @@ bool TryComputeWeatherGoldenDigest(foundation::Fingerprint128& outDigest) noexce
 /// Digest of the World-space turn through the valley feather, including events and saved state.
 inline constexpr foundation::Fingerprint128 EXPECTED_HANDOFF_DIGEST
 {
-    .Low = 0xe65f6e4db20e2ba2ULL,
-    .High = 0x10d3ebe7df43abceULL,
+    .Low = 0x4dafdb386b48e431ULL,
+    .High = 0xc23d3625bea51be3ULL,
 };
 /// Verify the interrupted route across camera positions, step sizes and restoration.
 bool TryComputeHandoffDigest(foundation::Fingerprint128& outDigest) noexcept;

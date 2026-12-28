@@ -261,8 +261,11 @@ void Index::Swap(Index& inoutOther) noexcept
 WorldDataStatus
 CompileDefinition(const WorldDataDeclaration& declaration, Definition& outDefinition, WorldDataError& outError) noexcept
 {
-    const usize columnCount = declaration.Columns.GetSize();
-    if (declaration.Columns.IsValid() == false || columnCount == 0 || columnCount > MAX_COLUMNS)
+    const WorldDataProducer* producerOrNull = declaration.ProducerOrNull;
+    const BorrowedView<const WorldDataColumn> columns =
+        producerOrNull == nullptr ? declaration.Columns : producerOrNull->Columns;
+    const usize columnCount = columns.GetSize();
+    if (columns.IsValid() == false || columnCount == 0 || columnCount > MAX_COLUMNS)
     {
         return Fail(outError, WorldDataStatus::InvalidPlan, "Declare 1 to 32 World Data columns");
     }
@@ -276,30 +279,58 @@ CompileDefinition(const WorldDataDeclaration& declaration, Definition& outDefini
     const usize selected =
         declaration.Query.Cardinality == WorldQueryCardinality::ExactlyOne ? 1 : declaration.Query.Capacity;
     const bool isExpanded = definition.Elements.IsActive();
-    if (selected == 0 || (isExpanded == false && selected > declaration.Layout.Capacity))
+    const bool isCollection = producerOrNull != nullptr && producerOrNull->Mode == ExtractionMode::Collection;
+    if (selected == 0 || (isExpanded == false && isCollection == false && selected > declaration.Layout.Capacity))
     {
         return Fail(outError,
                     WorldDataStatus::InvalidPlan,
-                    isExpanded == true ? "Set a positive query capacity"
-                                       : "Set a positive query capacity within the record layout's capacity");
+                    isExpanded == true || isCollection == true
+                        ? "Set a positive query capacity"
+                        : "Set a positive query capacity within the record layout's capacity");
     }
     StaticArray<render_script_staging::WorldRecordInput, MAX_COLUMNS> inputs{};
-    definition.HasRowPose = definition.Elements.HasPose;
-    for (usize i = 0; i < columnCount; ++i)
+    if ((producerOrNull == nullptr) != (declaration.ExecutorOrNull == nullptr) ||
+        (producerOrNull != nullptr && declaration.Columns.IsEmpty() == false))
     {
-        Column& column = definition.Columns[i];
-        const WorldDataStatus status = CompileColumn(declaration.Columns[i], definition.Elements, column, outError);
+        return Fail(outError,
+                    WorldDataStatus::InvalidPlan,
+                    "Use either direct columns or a generated World Data producer with its own executor");
+    }
+    if (producerOrNull != nullptr && isExpanded == true)
+    {
+        return Fail(outError,
+                    WorldDataStatus::InvalidPlan,
+                    "Use either an element expansion or a generated World Data producer");
+    }
+    definition.HasRowPose = definition.Elements.HasPose;
+    if (producerOrNull != nullptr)
+    {
+        const WorldDataStatus status =
+            CompileProducer(*producerOrNull, selected, declaration.Layout.Capacity, definition.Producer, outError);
         if (status != WorldDataStatus::Ready)
         {
             return status;
         }
-        inputs[i] = declaration.Columns[i].Input;
+    }
+    for (usize i = 0; i < columnCount; ++i)
+    {
+        Column& column = definition.Columns[i];
+        const WorldDataStatus status = CompileColumn(columns[i], definition.Elements, column, outError);
+        if (status != WorldDataStatus::Ready)
+        {
+            return status;
+        }
+        inputs[i] = columns[i].Input;
         column.FirstLane = definition.RowWidth;
         definition.RowWidth += column.Lanes;
         definition.HasRowPose = definition.HasRowPose == true || (IsPose(column) == true && column.Entity.Length == 0);
     }
-    const render_script_staging::WorldRecordResult compiled =
-        definition.Plan.Compile(declaration.Layout, {inputs.GetData(), columnCount}, declaration.Mappings);
+    const render_script_staging::WorldRecordResult compiled = definition.Plan.Compile(
+        declaration.Layout,
+        producerOrNull == nullptr
+            ? BorrowedView<const render_script_staging::WorldRecordInput>{inputs.GetData(), columnCount}
+            : producerOrNull->Outputs,
+        declaration.Mappings);
     if (compiled.Code != render_script_staging::Status::Ready)
     {
         return Fail(outError, WorldDataStatus::InvalidPlan, compiled.Repair);
@@ -308,7 +339,7 @@ CompileDefinition(const WorldDataDeclaration& declaration, Definition& outDefini
     definition.LayoutKey = declaration.Layout.Key;
     definition.Stride = declaration.Layout.Stride;
     definition.Capacity = declaration.Layout.Capacity;
-    definition.MaxMembers = isExpanded == true ? selected : declaration.Layout.Capacity;
+    definition.MaxMembers = selected;
     definition.DeferredRows = declaration.DeferredRows;
     definition.ColumnCount = columnCount;
     return WorldDataStatus::Ready;
@@ -356,8 +387,9 @@ WorldDataStatus BuildIndex(WorldDataSource& inoutSource,
     {
         return Fail(outError,
                     WorldDataStatus::Limit,
-                    definition.Elements.IsActive() == true ? "Narrow the selection or raise the query capacity"
-                                                           : "Narrow the selection or raise the record capacity");
+                    definition.Elements.IsActive() == true || definition.Producer.IsCollection == true
+                        ? "Narrow the selection or raise the query capacity"
+                        : "Narrow the selection or raise the record capacity");
     }
     for (usize row = 1; row < members.GetSize(); ++row)
     {

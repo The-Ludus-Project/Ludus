@@ -27,9 +27,10 @@ enum class WorldFeature : foundation::uint8
     VoxelGrids,     ///< Cooked grids drawn by v2 queries.
     DistanceFields, ///< Bounded signed-distance fields marched by v2 queries.
     Foliage,        ///< Rigid cooked placement pages using direct raster instancing.
+    Rain,           ///< Depth-tested rain and retained surface film.
 };
 /// Number of WorldFeature values.
-inline constexpr foundation::usize WORLD_FEATURE_COUNT = 8;
+inline constexpr foundation::usize WORLD_FEATURE_COUNT = 9;
 /// One bit per WorldFeature, bit index equal to the enum value.
 using WorldFeatureMask = foundation::uint32;
 
@@ -146,8 +147,16 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
         .Callback = "Use the default raster graph with static species meshes and opaque or masked materials.",
         .Omission = "This graph cannot draw cooked foliage. Select the default raster graph to display the stand.",
     };
+    constexpr WorldFeatureDescription RAIN
+    {
+        .Name = "Rain and wet surfaces",
+        .Callback = "Use the clustered deferred raster graph and a World climate with precipitation.",
+        .Omission = "Surfaces look dry and drops are hidden. Gameplay still resolves rain and shelter.",
+    };
     switch (feature)
     {
+        case WorldFeature::Rain:
+            return RAIN;
         case WorldFeature::Foliage:
             return FOLIAGE;
         case WorldFeature::DistanceFields:

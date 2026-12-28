@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.29)
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     project(ExternalInputConsumer LANGUAGES CXX)
-    find_package(Ludus CONFIG REQUIRED COMPONENTS RenderScriptStaging GraphicsRenderer)
+    find_package(Ludus CONFIG REQUIRED COMPONENTS RenderScriptStaging GraphicsRenderer WorldData)
     enable_testing()
 endif()
 
@@ -19,11 +19,12 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${inputs} "${fixt
     prepare.py directions.lusl probe.lusl pair.lusl)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/prepare.py" "${graph}" ${profiles}
                 COMMAND_ERROR_IS_FATAL ANY)
+ludus_add_world_data_producer(ludus_edge_projection SCHEMA edges.json SOURCE edges.cpp)
 add_executable(ludus_sdk_external_inputs main.cpp)
 target_compile_features(ludus_sdk_external_inputs PRIVATE cxx_std_23)
 set_target_properties(ludus_sdk_external_inputs PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(ludus_sdk_external_inputs PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
-target_link_libraries(ludus_sdk_external_inputs PRIVATE Ludus::RenderScriptStaging Ludus::GraphicsRenderer
+target_link_libraries(ludus_sdk_external_inputs PRIVATE ludus_edge_projection Ludus::RenderScriptStaging Ludus::GraphicsRenderer
     Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::FoundationThreading Ludus::FoundationLogging)
 ludus_compile_renderer_shaders(TARGET ludus_sdk_external_inputs SHADERS renderer_composite)
 foreach(configuration Directions Probe Pair)

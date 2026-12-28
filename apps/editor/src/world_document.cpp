@@ -1300,6 +1300,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QString(WORLD_EARTH_OBSERVER),
                                                      QString(WORLD_CLIMATE),
                                                      QString(WORLD_WEATHER_START),
+                                                     QString(WORLD_RAIN),
                                                      QString(WORLD_ENVIRONMENT_COMPARISON),
                                                      QString(WORLD_MAP_AREAS),
                                                      QStringLiteral("ambience"),
@@ -1316,6 +1317,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QString(WORLD_EARTH_OBSERVER),
                                                      QString(WORLD_CLIMATE),
                                                      QString(WORLD_WEATHER_START),
+                                                     QString(WORLD_RAIN),
                                                      QString(WORLD_ENVIRONMENT_COMPARISON),
                                                      QString(WORLD_MAP_AREAS),
                                                      QStringLiteral("ambience"),
@@ -1470,6 +1472,19 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         if (TryCookWorldClimate(climate, cooked, climateError) == false)
         {
             return Fail(error, QStringLiteral("World climate: %1").arg(climateError));
+        }
+    }
+    if (candidate.contains(WORLD_RAIN) == true)
+    {
+        first_person::PlayableRain rain;
+        if (mIsBuiltInSchema == false)
+        {
+            return Fail(error,
+                        QStringLiteral("Use the built-in World schema to author rain or remove the rain member."));
+        }
+        if (TryReadWorldRain(candidate.value(WORLD_RAIN), rain, error) == false)
+        {
+            return false;
         }
     }
     if (candidate.contains(WORLD_WEATHER_START) == true)
@@ -3079,6 +3094,13 @@ bool WorldDocument::SetAmbienceZones(const QJsonObject& member, QString& outErro
     }
     return commit(candidate, outError, "Edit Ambience Zones");
 }
+bool WorldDocument::SetRain(const QJsonObject& settings, QString& outError)
+{
+    QJsonObject candidate = Draft_;
+    candidate.insert(WORLD_RAIN, settings);
+    return commit(candidate, outError, "Edit Rain");
+}
+
 bool WorldDocument::SetClimate(const QJsonValue& climate, QString& outError, bool shouldRemoveWeatherStart)
 {
     QJsonObject candidate = Draft_;

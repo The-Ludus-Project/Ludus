@@ -73,6 +73,7 @@ WorldDataStatus
 Declaration::Compile(const WorldDataDeclaration& declaration, uint64 revision, WorldDataError& outError) noexcept
 {
     const WorldDataStatus status = CompileDefinition(declaration, mDefinition, outError);
+    ExecutorOrNull = declaration.ExecutorOrNull;
     MarkFull(revision);
     return status;
 }
@@ -270,12 +271,18 @@ Declaration::expand(WorldDataSource& inoutSource, bool isEveryRowDirty, WorldDat
     return WorldDataStatus::Ready;
 }
 
+const Array<WorldQueryMember>& Declaration::getPublishedMembers() const noexcept
+{
+    return mPublished.IsCollection == true ? mPublished.CollectionMembers : mIndex.Selection.Members;
+}
+
 // Merge the published and selected members, both in ascending key order. A row is copied when its entity
 // kept its row data: no committed change marked it and its authored fields have the same revision.
 bool Declaration::planSelectedRows(bool isEveryRowDirty) noexcept
 {
-    const Array<WorldQueryMember>& previous = mIndex.Selection.Members;
-    const Array<WorldQueryMember>& next = Work.Next.Selection.Members;
+    const Array<WorldQueryMember>& previous = getPublishedMembers();
+    const Array<WorldQueryMember>& next =
+        mDefinition.Producer.IsCollection == true ? Work.CollectionMembers : Work.Next.Selection.Members;
     if (Work.Origins.TryResize(next.GetSize()) == false ||
         Work.Bytes.TryResize(next.GetSize() * mDefinition.Stride) == false)
     {
@@ -398,6 +405,20 @@ Declaration::Gather(WorldDataSource& inoutSource, uint64 revision, WorldDataCoun
             return status;
         }
     }
+    else if (mDefinition.Producer.IsCollection == true)
+    {
+        // A collection may reduce or expand the selection. Plan output rows only after evaluation.
+        Work.Elements.Clear();
+        Work.IsReplacing = true;
+        if (Work.Rows.TryResize(getCandidateIndex().Selection.Members.GetSize()) == false)
+        {
+            return failMemory();
+        }
+        for (usize row = 0; row < Work.Rows.GetSize(); ++row)
+        {
+            Work.Rows[row] = static_cast<uint32>(row);
+        }
+    }
     else
     {
         Work.Elements.Clear();
@@ -423,7 +444,8 @@ Declaration::Gather(WorldDataSource& inoutSource, uint64 revision, WorldDataCoun
         WriteElementLanes(mDefinition, mElements, Work.Elements, Work.Values);
     }
     inoutCounters.RowVisits += Work.Rows.GetSize();
-    if (Work.Staged.TryResize(Work.Rows.GetSize() * mDefinition.Stride) == false)
+    if (mDefinition.Producer.IsCollection == false &&
+        Work.Staged.TryResize(Work.Rows.GetSize() * mDefinition.Stride) == false)
     {
         return failMemory();
     }
@@ -445,7 +467,7 @@ WorldDataStatus Declaration::Pack() noexcept
 WorldDataStatus Declaration::FailPack(const render_script_staging::WorldRecordResult& result) noexcept
 {
     const BorrowedView<const uint32> members = getRowMembers();
-    const bool hasEntity = result.Row < members.GetSize();
+    const bool hasEntity = mDefinition.Producer.IsCollection == false && result.Row < members.GetSize();
     (void)Fail(Error,
                WorldDataStatus::InvalidValue,
                result.Repair,
@@ -505,6 +527,7 @@ bool Declaration::Publish(WorldDataCounters& inoutCounters) noexcept
     const bool isExpanded = mDefinition.Elements.IsActive();
     const bool isSameLayout = mPublished.LayoutKey == mDefinition.LayoutKey &&
                               mPublished.Capacity == mDefinition.Capacity && mPublished.IsExpanded == isExpanded;
+    mPublished.IsCollection = mDefinition.Producer.IsCollection;
     if (Work.IsReplacing == true)
     {
         assembleSelected();
@@ -512,6 +535,10 @@ bool Declaration::Publish(WorldDataCounters& inoutCounters) noexcept
     else
     {
         patchMarked();
+    }
+    if (mPublished.IsCollection == true)
+    {
+        mPublished.CollectionMembers.Swap(Work.CollectionMembers);
     }
     if (Work.IsSelecting == true)
     {
@@ -595,7 +622,7 @@ WorldDataRecords Declaration::GetRecords(uint64 newestRevision) const noexcept
     records.Stride = mPublished.Stride;
     records.Capacity = mPublished.Capacity;
     records.Bytes = mPublished.Bytes;
-    records.Members = mIndex.Selection.Members;
+    records.Members = getPublishedMembers();
     records.ChangedRows = mPublished.ChangedRows;
     records.Removed = mPublished.Removed;
     records.IsExpanded = mPublished.IsExpanded;

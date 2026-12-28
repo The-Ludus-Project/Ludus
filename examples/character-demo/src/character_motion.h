@@ -1,5 +1,6 @@
 #pragma once
 
+#include "animation_edit.h"
 #include "character_assets.h"
 
 #include <ludus/animation/modifiers.hpp>
@@ -77,6 +78,10 @@ public:
     /// @return False after logging the failure; the last published pose stays readable and the caller stops ticking.
     [[nodiscard]] bool TryTick(const CharacterInput& input) noexcept;
 
+    /// Start a looping editor take on a prepared motion. Sample exact times with TrySeekEdit.
+    [[nodiscard]] bool TryPlayEdit(const AnimationEdit& edit) noexcept;
+    [[nodiscard]] bool TrySeekEdit(float64 seconds, EditSample& outSample) noexcept;
+
     /// The cooked rig, valid for the lifetime of this instance.
     [[nodiscard]] const content::procedural::HumanRig& GetRig() const noexcept;
     /// Bind-mesh to posed-mesh palette of a mesh level at the last tick. Valid until the next TryTick.
@@ -116,6 +121,10 @@ private:
                                                          const animation::ComponentPose& pose) const noexcept;
     [[nodiscard]] animation::RootTransform getJointFrame(const animation::LocalPose& pose, uint32 joint) const noexcept;
 
+    EditSampler mSampler;
+    bool mIsEditing = false;
+    bool mHasProp = false;
+    uint64 mEditTick = 0;
     CharacterAssets mAssets;
     animation::PosePlan mPlan;
     animation::ModifierPipeline mBody;

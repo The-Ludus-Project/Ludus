@@ -40,10 +40,30 @@ struct Column final
     ResourceId Entity;
 };
 
+/// Value-only wire layout for one RV4 operation. The executor belongs to the host, outside the plan.
+struct ProducerPlan final
+{
+    StaticArray<uint8, render_callbacks::DIGEST_BYTES> Digest{};
+    usize InputBytes = 0;
+    usize OutputBytes = 0;
+    usize InputCapacity = 0;
+    usize OutputCapacity = 0;
+    usize OutputWidth = 0;
+    StaticArray<HostType, render_script_staging::MAX_RECORD_FIELDS * render_script_staging::MAX_VECTOR_LANES> Types{};
+    bool IsCollection = false;
+};
+
+[[nodiscard]] WorldDataStatus CompileProducer(const WorldDataProducer& producer,
+                                              usize selected,
+                                              usize capacity,
+                                              ProducerPlan& outPlan,
+                                              WorldDataError& outError) noexcept;
+
 /// Compiled declaration.
 struct Definition final
 {
     WorldQuery Query;
+    ProducerPlan Producer;
     WorldRecordPlan Plan;
     WorldRecordKey LayoutKey;
     usize Stride = 0;

@@ -10,6 +10,7 @@
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/graphics/renderer/rain.hpp>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
 
 #include <cstddef>
@@ -80,6 +81,12 @@ struct ViewParameters final
     math::Vector4 Options;
     // X: DeferredLightingView code. Y: one-based isolated light index or zero. Z: work light enabled.
     math::Vector4 LightingView{};
+    math::Vector4 RainFilm{};
+    math::Vector4 RoofBoundsWorld{};
+    math::Vector4 ReceiverMinimumWorld{};
+    math::Vector4 ReceiverMaximumWorld{};
+    math::Vector4 GroundResponse{};
+    math::Vector4 ReceiverResponse{};
     math::Vector4 AtmosphereRadialUpWorld{};
     math::Vector4 AtmosphereSunWorld{};
     math::Vector4 AtmosphereIlluminance{};
@@ -1030,6 +1037,26 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
                                static_cast<float32>(lights.LightingViewLightIndex),
                                shouldShowWorkLight == true ? 1.0F : 0.0F,
                                static_cast<float32>(lights.NearTableWord)};
+    if (camera.Reference == false)
+    {
+        const RainDescription& rain = camera.Rain;
+        const auto packResponse = [&rain](float32 wetness) noexcept {
+            const WetSurfaceResponse response = ComputeWetSurfaceResponse(wetness, rain.Porosity);
+            // The normal ramps never overlap. W fades normal detail over [0,1], then flattens the face over [1,2].
+            return math::Vector4{response.Darkening,
+                                 response.Smoothing,
+                                 response.WaterInterface,
+                                 response.NormalFade + response.Puddle};
+        };
+        parameters.GroundResponse = packResponse(rain.Wetness);
+        parameters.ReceiverResponse = packResponse(rain.ReceiverWetness);
+        parameters.RainFilm = {rain.Wetness, 0, rain.Intensity, rain.PhaseSeconds};
+        parameters.RoofBoundsWorld = rain.RoofBoundsWorld;
+        const math::Vector3 minimumWorld = rain.ReceiverMinimumWorld;
+        const math::Vector3 maximumWorld = rain.ReceiverMaximumWorld;
+        parameters.ReceiverMinimumWorld = {minimumWorld.X, minimumWorld.Y, minimumWorld.Z, rain.RoofYWorld};
+        parameters.ReceiverMaximumWorld = {maximumWorld.X, maximumWorld.Y, maximumWorld.Z, rain.ReceiverWetness};
+    }
     if (atmosphere.IsEnabled == true && atmosphere.ShouldLightScene == true)
     {
         constexpr float64 METRES_PER_KILOMETRE = LUDUS_ATMOSPHERE_METRES_PER_KILOMETRE;
@@ -1518,7 +1545,7 @@ Status RenderGraphDeferredPass::pollSkin() noexcept
         {
             .Binding = skin_slots::SKIN_VIEW,
             .Buffer = mParameters,
-            .Size = VIEW_BYTES,
+            .Size = offsetof(ViewParameters, RainFilm),
         };
         diffusion[skin_slots::SKIN_KERNEL] =
         {

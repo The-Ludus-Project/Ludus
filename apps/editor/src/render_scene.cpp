@@ -23,6 +23,8 @@
 #include "internal/world_visibility.h"
 #include "internal/world_weather_start.h"
 
+#include <ludus/gameplay/playable_world/playable_rain.h>
+
 #include <ludus/content/scene_format/limits.h>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material_program.h>
@@ -338,6 +340,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.Detector = authored.Detector;
     inoutScene.Medium = authored.Medium;
     inoutScene.GroomOrNull = authored.GroomOrNull;
+    inoutScene.Rain = authored.Rain;
     inoutScene.Atmosphere = authored.Atmosphere;
     inoutScene.IsAtmosphereSunSwitchedOff = authored.IsAtmosphereSunSwitchedOff;
     inoutScene.IsAtmosphereMoonSwitchedOff = authored.IsAtmosphereMoonSwitchedOff;
@@ -1285,17 +1288,13 @@ constexpr float32 CLIMATE_CLOUD_EDGE_FADE_METRES = 30000;
 /// fields. The shared sampling path resolves regional controls and the reference deck at Play's first tick
 /// (WORLD_WEATHER_START). The climate's temperature and humidity describe the air at the World
 /// origin, so the deck's base is the lifting condensation level above the origin's height over the Atmosphere anchor.
-/// The Environment tool reports a climate that cannot be cooked; the manual layer then stays.
-void ApplyWorldClimateClouds(const WorldDocument& world,
+/// Cloud displacement and the exposed film come from one replay of the saved World clock.
+void ApplyWorldClimateClouds(const gameplay::weather::WeatherSimulation& simulation,
                              const math::TransformTRS& placement,
                              rr::AtmosphereDescription& inoutAtmosphere)
 {
-    gameplay::weather::WeatherSimulation simulation;
     first_person::PlayableClouds deck;
-    QString error;
-    if (world.Draft().contains(WORLD_CLIMATE) == false ||
-        TryMountWorldStartWeather(world.Draft(), simulation, error) == false ||
-        first_person::TrySamplePlayableClouds(simulation, deck) == false)
+    if (simulation.IsMounted() == false || first_person::TrySamplePlayableClouds(simulation, deck) == false)
     {
         return;
     }
@@ -1323,7 +1322,10 @@ void ApplyWorldClimateClouds(const WorldDocument& world,
     }
 }
 
-void ExtractWorldAtmosphere(const WorldDocument& world, const QJsonObject& transformBinding, RenderScene& inoutScene)
+void ExtractWorldAtmosphere(const WorldDocument& world,
+                            const QJsonObject& transformBinding,
+                            const gameplay::weather::WeatherSimulation& simulation,
+                            RenderScene& inoutScene)
 {
     if (world.HasBuiltInSchema() == false)
     {
@@ -1383,7 +1385,7 @@ void ExtractWorldAtmosphere(const WorldDocument& world, const QJsonObject& trans
         .ShouldLightScene = true,
     };
     ExtractWorldCloudLayer(properties, placement, inoutScene.Atmosphere.Clouds);
-    ApplyWorldClimateClouds(world, placement, inoutScene.Atmosphere);
+    ApplyWorldClimateClouds(simulation, placement, inoutScene.Atmosphere);
     inoutScene.Atmosphere.Aurora =
     {
         .IsEnabled = properties.value(QStringLiteral("aurora")).toBool(false),
@@ -1719,7 +1721,18 @@ bool RenderScene::Load(const QString& root,
             }
         }
     }
-    ExtractWorldAtmosphere(world, transform, candidate);
+    gameplay::weather::WeatherSimulation simulation;
+    if (world.Draft().contains(WORLD_CLIMATE) == true)
+    {
+        first_person::PlayableRain rain;
+        if (TryReadWorldRain(world.Draft().value(WORLD_RAIN), rain, outError) == false ||
+            TryMountWorldStartWeather(world.Draft(), simulation, outError) == false)
+        {
+            return false;
+        }
+        candidate.Rain = first_person::MakePlayableRain(rain, simulation);
+    }
+    ExtractWorldAtmosphere(world, transform, simulation, candidate);
     bool bounds = false;
     bool hasAuthoredLighting = false;
     usize terrainVertices = 0;
@@ -2806,6 +2819,10 @@ void RenderScene::ApplyEnvironment(const PreviewEnvironment& environment)
         // Without an Earth light the sky keeps its authored light; the comparison reports that.
         QString error;
         static_cast<void>(TrySampleEarthTime(environment.UtcDays, error));
+    }
+    if (environment.HasWeather == true)
+    {
+        Rain = environment.Rain;
     }
     if (environment.HasWeather == true && Atmosphere.IsEnabled == true && Atmosphere.Clouds.Weather.IsEnabled == true)
     {

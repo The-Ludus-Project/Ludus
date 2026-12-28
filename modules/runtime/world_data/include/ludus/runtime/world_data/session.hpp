@@ -12,6 +12,7 @@
 
 #include <ludus/content/content.h>
 #include <ludus/content/identity_records/world_query.h>
+#include <ludus/runtime/render_callbacks/session.hpp>
 #include <ludus/runtime/render_script_staging/world_record.hpp>
 #include <ludus/runtime/render_variables/schedule.hpp>
 #include <ludus/runtime/world_data/elements.hpp>
@@ -55,12 +56,37 @@ struct WorldDataColumn final
     std::string_view Entity = "";
 };
 
+/// How project C++ transforms the declared columns.
+enum class ExtractionMode : uint8
+{
+    Record,     ///< One result per dirty match, with the original key.
+    Collection, ///< Evaluate all matches together and emit zero or more keyed elements.
+};
+
+/// Generated contract for a project C++ producer. All views are borrowed only during Activate or Replace.
+struct WorldDataProducer final
+{
+    /// Digest announced by this producer's preview worker.
+    std::string_view Digest;
+    /// Per-match or whole-selection callback.
+    ExtractionMode Mode{};
+    /// Largest snapshot the adapter accepts.
+    usize InputCapacity = 0;
+    /// Maximum emitted records per invocation.
+    usize OutputCapacity = 0;
+    /// The only World reads available to project code.
+    BorrowedView<const WorldDataColumn> Columns;
+    /// Typed result columns supplied to the usual record mapping.
+    BorrowedView<const render_script_staging::WorldRecordInput> Outputs;
+};
+
 /// Selection and packing of one record array.
 struct WorldDataDeclaration final
 {
     /// Selection. Keep the document behind Bindings alive and unchanged until Replace, Activate or destruction.
     content::identity_records::WorldQuery Query;
-    /// Generated layout. Its capacity must hold the query's, or the filtered elements of an expansion.
+    /// Generated layout. Its capacity must hold the query's for direct mappings. For a collection producer or an
+    /// expansion it bounds the output instead.
     render_script_staging::WorldRecordLayout Layout;
     /// Source columns in mapping order.
     BorrowedView<const WorldDataColumn> Columns;
@@ -69,7 +95,14 @@ struct WorldDataDeclaration final
     /// Rows from which packing may move to a WorldDataJobRunner. Zero always packs on the owner thread.
     usize DeferredRows = 0;
     /// Optional expansion of each selected entity into elements. By default each entity is one row.
+    /// Leave it empty when ProducerOrNull is set.
     WorldElementPlan Elements{};
+    /// Optional generated producer. Leave Columns empty when this supplies the reads. Custom packing
+    /// completes on the owner thread after evaluation, independently of DeferredRows.
+    const WorldDataProducer* ProducerOrNull = nullptr;
+    /// Dedicated host executor for ProducerOrNull. Keep it alive until replacement, reactivation or
+    /// destruction. A preview forwards deferred results to CompleteProducer on the owner thread.
+    render_callbacks::Executor* ExecutorOrNull = nullptr;
 };
 
 /// What the host committed for one entity.
@@ -122,8 +155,8 @@ struct WorldDataRange final
     usize Count = 0;
 };
 
-/// One complete published version. Views stay valid until the session's next Present, Complete, Replace or
-/// Activate, or until a capture that owns them changes.
+/// One complete published version. Views stay valid until the session's next Present, Complete, CompleteProducer,
+/// Replace or Activate, or until a capture that owns them changes.
 struct WorldDataRecords final
 {
     /// Zero before the first publication, then one higher per published change within an activation.
@@ -143,8 +176,9 @@ struct WorldDataRecords final
     /// Packed rows. Its size is the active count times Stride.
     BorrowedView<const uint8> Bytes;
     /// Matched entities in ascending key order. Without expansion these are the rows, and its size is the active
-    /// count. A FieldRevision dates from the last selection, so compare Version or ChangedRows to detect later
-    /// value changes.
+    /// count. A collection producer's rows append '#' and eight lowercase hex digits for the local ID, and SourceId
+    /// still names the entity. A FieldRevision dates from the last selection, so compare Version or ChangedRows to
+    /// detect later value changes.
     BorrowedView<const content::identity_records::WorldQueryMember> Members;
     /// Whether the version expands entities into elements. Its rows are then Elements instead of Members.
     bool IsExpanded = false;
@@ -343,6 +377,14 @@ public:
     /// declaration or an earlier activation. The last complete version survives Blocked and Stale.
     [[nodiscard]] variables::Progress Complete(WorldDataJob& inoutJob) noexcept;
 
+    /// Deliver one deferred project evaluation. Borrow outputs only for this call. A fault or invalid
+    /// result blocks publication and keeps the old records. Returns Stale for a cancelled or repeated run.
+    [[nodiscard]] variables::Progress
+    CompleteProducer(uint64 run, const render_callbacks::Status& status, BorrowedView<const uint8> outputs) noexcept;
+    /// Stop this declaration's pending project evaluation and request a fresh snapshot at the next
+    /// presentation. Returns Stale if there is no pending producer at this index.
+    [[nodiscard]] variables::Progress CancelProducer(usize declaration) noexcept;
+
     /// Newest committed World revision. Activate starts at one.
     [[nodiscard]] uint64 GetRevision() const noexcept;
     /// Last complete version of one declaration, or an empty one with Version zero.
@@ -353,7 +395,8 @@ public:
     [[nodiscard]] WorldDataError GetError(usize declaration) const noexcept;
     /// Work since Activate.
     [[nodiscard]] WorldDataCounters GetCounters() const noexcept;
-    /// Whether an accepted job has not been reported yet, including jobs of earlier activations.
+    /// Whether a packing runner still owes a Complete, including jobs of earlier activations.
+    /// Deferred producer evaluations are stopped automatically on replacement or destruction.
     [[nodiscard]] bool HasJobs() const noexcept;
 
 private:

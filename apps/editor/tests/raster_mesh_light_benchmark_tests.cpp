@@ -2,10 +2,12 @@
 // Thanks to Joshua Barczak, "Comments on Future Directions for Compute in Graphics", The Burning Basis Vector
 // (2017), "Visibility Buffers and Shading", https://www.joshbarczak.com/blog/?p=1317, for motivating a matched
 // clustered-forward control before testing an opaque visibility resolve.
+#include "../../../tests/sdk_consumer/rain_world/rain_route.h"
 #include "internal/controller.h"
 #include "internal/level_workspace.h"
 #include "internal/material_inspection.h"
 #include "internal/offscreen_frame_reader.h"
+#include "internal/playable_world.h"
 #include "internal/project_store.h"
 #include "internal/render_graph_defaults.h"
 #include "internal/render_graph_preview.h"
@@ -775,7 +777,11 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
         viewport.RestoreNavigation(navigation.object());
     }
     renderer::ViewDescription view;
-    REQUIRE(viewport.DescribeConventionalView(BENCHMARK_WIDTH, BENCHMARK_HEIGHT, view, error) == true);
+    const QString rainSnapshot = qEnvironmentVariable("LUDUS_RASTER_BENCHMARK_RAIN");
+    const bool isRain = rainSnapshot.isEmpty() == false;
+    const uint32 width = isRain == true ? ludus::rain_testing::WIDTH : BENCHMARK_WIDTH;
+    const uint32 height = isRain == true ? ludus::rain_testing::HEIGHT : BENCHMARK_HEIGHT;
+    REQUIRE(viewport.DescribeConventionalView(width, height, view, error) == true);
     if (shouldCompareHair == true || shouldCompareEye == true)
     {
         view.WorldGrid.IsVisible = false;
@@ -783,15 +789,34 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
     RenderGraphExtraction extraction;
     REQUIRE(MakeRenderGraphExtraction(scene, view, 1, extraction, error) == true);
 
+    if (isRain == true)
+    {
+        const bool isPrepared = PrepareSavedPlayableWorld(root,
+                                                          QStringLiteral("assets/") + worldName,
+                                                          QStringLiteral("raster"),
+                                                          rainSnapshot,
+                                                          error);
+        INFO(error.toStdString());
+        REQUIRE(isPrepared == true);
+        const QByteArray snapshotBytes = tests::ReadTestFile(rainSnapshot);
+        ludus::first_person::PlayableSnapshot snapshot;
+        REQUIRE(ludus::first_person::DecodePlayableSnapshot({reinterpret_cast<const uint8*>(snapshotBytes.constData()),
+                                                             static_cast<usize>(snapshotBytes.size())},
+                                                            snapshot) == true);
+        const QByteArray directory = QFileInfo(output).absolutePath().toUtf8();
+        REQUIRE(ludus::rain_testing::ApplyRoute(snapshot,
+                                                extraction.View,
+                                                {directory.constData(), static_cast<usize>(directory.size())}) == true);
+    }
+
     rhi::Shutdown();
     // The editor viewport's budgets: its per-frame draw limit decides how fast mesh-light shadow faces complete.
     rhi::DeviceDescription description = MakeViewportDeviceDescription();
     description.EnableGpuTiming = true;
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
-    REQUIRE(
-        rhi::CreateDevice({}, { .Width = BENCHMARK_WIDTH, .Height = BENCHMARK_HEIGHT }, description, device, surface) ==
-        rhi::DeviceStatus::Ready);
+    REQUIRE(rhi::CreateDevice({}, { .Width = width, .Height = height }, description, device, surface) ==
+            rhi::DeviceStatus::Ready);
     rhi::MeasurementAdapter adapter;
     REQUIRE(rhi::GetMeasurementAdapter(device, adapter) == rhi::RasterStatus::Ready);
     QJsonObject result;
@@ -804,7 +829,7 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
             package.GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
         INFO("Supply a cooked lit raster runtime package.");
         REQUIRE((programs.HasClusteredForward == true || shouldCompareHair == true ||
-                 (shouldCompareEye == true && programs.HasClusteredDeferred == true)));
+                 ((shouldCompareEye == true || isRain == true) && programs.HasClusteredDeferred == true)));
         if (shouldCompareEye == true)
         {
             REQUIRE(programs.HasClusteredDeferred == true);
@@ -814,8 +839,7 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
             REQUIRE(programs.HasClusteredDeferred == false);
         }
         renderer::RenderGraph graph;
-        rhi::RasterStatus status =
-            graph.Initialize(device, package.GetPlan(), programs, nullptr, BENCHMARK_WIDTH, BENCHMARK_HEIGHT);
+        rhi::RasterStatus status = graph.Initialize(device, package.GetPlan(), programs, nullptr, width, height);
         QElapsedTimer timer;
         timer.start();
         const auto waitReady = [&graph, &timer](rhi::RasterStatus initial) {
@@ -843,7 +867,7 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
         const auto renderFrame = [&]() {
             REQUIRE(rhi::ArmGpuTiming(device) == rhi::RasterStatus::Ready);
             rhi::SubmissionToken completion;
-            REQUIRE(graph.Render(surface, BENCHMARK_WIDTH, BENCHMARK_HEIGHT, completion) == rhi::RasterStatus::Ready);
+            REQUIRE(graph.Render(surface, width, height, completion) == rhi::RasterStatus::Ready);
             timer.restart();
             rhi::RasterStatus frameStatus = rhi::GetStatus(device, completion);
             while (frameStatus == rhi::RasterStatus::Pending && timer.elapsed() < PREPARATION_TIMEOUT_MILLISECONDS)
@@ -886,7 +910,7 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
             REQUIRE(rhi::ArmGpuPassTimings(device, shouldMeasure) == rhi::RasterStatus::Ready);
             rhi::SubmissionToken completion;
             timer.restart();
-            status = graph.Render(surface, BENCHMARK_WIDTH, BENCHMARK_HEIGHT, completion);
+            status = graph.Render(surface, width, height, completion);
             const float64 cpuMilliseconds = static_cast<float64>(timer.nsecsElapsed()) / NANOSECONDS_PER_MILLISECOND;
             REQUIRE(status == rhi::RasterStatus::Ready);
             timer.restart();
@@ -969,7 +993,7 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
             rhi::TextureAspect aspect = rhi::TextureAspect::Color;
             REQUIRE(graph.GetExport(exported, texture, aspect) == rhi::RasterStatus::Ready);
             OffscreenFrameReader reader;
-            REQUIRE(reader.Begin(device, texture, BENCHMARK_WIDTH, BENCHMARK_HEIGHT) == true);
+            REQUIRE(reader.Begin(device, texture, width, height) == true);
             timer.restart();
             OffscreenReadStatus read = reader.Poll();
             while (read == OffscreenReadStatus::Pending && timer.elapsed() < PREPARATION_TIMEOUT_MILLISECONDS)
@@ -1099,8 +1123,8 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
              programs.HasClusteredDeferred == true  ? QStringLiteral("ClusteredDeferred")
              : programs.HasClusteredForward == true ? QStringLiteral("ClusteredForward")
                                                     : QStringLiteral("ForwardLit")},
-            {QStringLiteral("width"), static_cast<int32>(BENCHMARK_WIDTH)},
-            {QStringLiteral("height"), static_cast<int32>(BENCHMARK_HEIGHT)},
+            {QStringLiteral("width"), static_cast<int32>(width)},
+            {QStringLiteral("height"), static_cast<int32>(height)},
             {QStringLiteral("deferred_attachment_bytes"), static_cast<qint64>(allocations.DeferredAttachmentBytes)},
             {QStringLiteral("deferred_skin_allocations"), static_cast<qint64>(allocations.DeferredSkinAllocations)},
             {QStringLiteral("deferred_skin_attachment_bytes"),

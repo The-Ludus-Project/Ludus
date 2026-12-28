@@ -2,6 +2,7 @@
 #include "weather_golden_corpus.h"
 
 #include <ludus/gameplay/weather/climate.h>
+#include <ludus/gameplay/weather/rain.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -179,7 +180,7 @@ TEST_CASE("Malformed or unsupported saves leave the state unchanged", "[weather]
 
     constexpr usize VERSION_OFFSET = 8;
     Array<uint8> future = saved;
-    future[VERSION_OFFSET] = 3;
+    future[VERSION_OFFSET] = 4;
     CHECK(target.TryLoadState({future.GetData(), future.GetSize()}) ==
           WeatherSimulationStatus::UnsupportedStateVersion);
 
@@ -215,16 +216,31 @@ TEST_CASE("A save from before the cloud displacement restores with a zero displa
     const WeatherSimulation original = MakeBusySimulation(climate);
     REQUIRE(original.GetCloudDisplacementWorld() != ludus::foundation::math::Vector3d{});
     const Array<uint8> saved = Save(original);
+    // Version 2 predates the surface film.
+    constexpr usize FILM_OFFSET = 88;
+    Array<uint8> versionTwo;
+    for (usize i = 0; i < saved.GetSize(); ++i)
+    {
+        if (i < FILM_OFFSET || i >= FILM_OFFSET + sizeof(uint32))
+        {
+            versionTwo.Add(saved[i]);
+        }
+    }
     // Version 1 is version 2 without the three int64 displacement fields after the event ordinal.
     constexpr usize VERSION_OFFSET = 8;
     constexpr usize DISPLACEMENT_OFFSET = 64;
     constexpr usize DISPLACEMENT_BYTES = 24;
+    versionTwo[VERSION_OFFSET] = 2;
+    WeatherSimulation previous = Mount(climate);
+    REQUIRE(previous.TryLoadState(versionTwo.AsView()) == WeatherSimulationStatus::Success);
+    CHECK(previous.GetState().Wetness == 0);
+    CHECK(previous.GetCloudDisplacementWorld() == original.GetCloudDisplacementWorld());
     Array<uint8> versionOne;
-    for (usize i = 0; i < saved.GetSize(); ++i)
+    for (usize i = 0; i < versionTwo.GetSize(); ++i)
     {
         if (i < DISPLACEMENT_OFFSET || i >= DISPLACEMENT_OFFSET + DISPLACEMENT_BYTES)
         {
-            versionOne.Add(saved[i]);
+            versionOne.Add(versionTwo[i]);
         }
     }
     versionOne[VERSION_OFFSET] = 1;
@@ -339,4 +355,52 @@ TEST_CASE("A start the climate cannot honour leaves the simulation unchanged", "
     CHECK(mount({ .HeldPresetId = MISSING_ID }) == WeatherSimulationStatus::UnknownPreset);
     CHECK(mount({ .HeldPresetId = STORM, .RegionId = MISSING_ID }) == WeatherSimulationStatus::InvalidArgument);
     CHECK(Save(simulation) == before);
+}
+
+TEST_CASE("Rain exposure follows the receiver and a wet object dries across the eave", "[weather][rain]")
+{
+    constexpr RainShelter ROOF{true, -2, -2, 0, 2, 3};
+    constexpr uint32 TICKS = weather_testing::GOLDEN_TICKS_PER_SECOND;
+    WeatherSimulation session;
+    REQUIRE(WeatherSimulation::TryMountAt(LoadGolden(), TICKS, 0, { .HeldPresetId = STORM }, session) ==
+            WeatherSimulationStatus::Success);
+    RainSample exposed;
+    RainSample inside;
+    RainSample top;
+    REQUIRE(TrySampleRain(session, ROOF, {0, 1, 0}, exposed) == WeatherSimulationStatus::Success);
+    REQUIRE(TrySampleRain(session, ROOF, {-1, 1, 0}, inside) == WeatherSimulationStatus::Success);
+    REQUIRE(TrySampleRain(session, ROOF, {-1, 3, 0}, top) == WeatherSimulationStatus::Success);
+    REQUIRE(exposed.ExposedRate > 0);
+    CHECK(inside.OutdoorRate == exposed.OutdoorRate);
+    CHECK(inside.ExposedRate == 0);
+    CHECK(top.ExposedRate == exposed.ExposedRate);
+    RainSample open;
+    REQUIRE(TrySampleRain(session, {}, {-1, 1, 0}, open) == WeatherSimulationStatus::Success);
+    CHECK(inside.WindWorld == open.WindWorld);
+    CHECK(open.ExposedRate == inside.OutdoorRate);
+    CHECK(session.GetState().Wetness == 0);
+    const uint32 carried = AdvanceWetness(0, exposed.ExposedRate, TICKS, TICKS);
+    (void)Advance(session, TICKS);
+    REQUIRE(session.GetState().Wetness == carried);
+    const uint32 retained = AdvanceWetness(carried, inside.ExposedRate, TICKS, TICKS);
+    CHECK(retained > 0);
+    CHECK(retained < carried);
+    CHECK(AdvanceWetness(retained, exposed.ExposedRate, TICKS) > retained);
+    CHECK(AdvanceWetness(retained, 0, TICKS, uint64{8} * TICKS) == 0);
+    CHECK(AdvanceWetness(0, 0, TICKS) == 0);
+    CHECK(AdvanceWetness(0, format::MAX_PRECIPITATION_CODE, TICKS, MAX_WEATHER_START_TICK) == SATURATED_WETNESS);
+
+    RainShelter invalid = ROOF;
+    invalid.MaximumXWorld = invalid.MinimumXWorld;
+    CHECK(TrySampleRain(session, invalid, {}, exposed) == WeatherSimulationStatus::InvalidArgument);
+    CHECK(TrySampleRain(session, ROOF, {0, 1e9, 0}, exposed) == WeatherSimulationStatus::OutsideDomain);
+    CHECK(exposed.ExposedRate == top.ExposedRate);
+    Array<uint8> saved = Save(session);
+    WeatherSimulation restored = Mount(LoadGolden());
+    REQUIRE(restored.TryLoadState(saved.AsView()) == WeatherSimulationStatus::Success);
+    CHECK(restored.GetState().Wetness == carried);
+    constexpr usize FILM_HIGH_BYTE = 91;
+    saved[FILM_HIGH_BYTE] = 255;
+    CHECK(restored.TryLoadState(saved.AsView()) == WeatherSimulationStatus::InvalidState);
+    CHECK(restored.GetState().Wetness == carried);
 }
