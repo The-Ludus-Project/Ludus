@@ -66,6 +66,9 @@ public:
     void Reset() noexcept;
 
 private:
+    friend class WorldPreparation;
+    [[nodiscard]] rhi::RasterStatus
+    create(rhi::DeviceHandle device, const RenderGraphExternalInputDescription& description, bool isGpuOutput) noexcept;
     friend class RenderGraph;
     friend class RenderGraphActivation;
     foundation::SharedPtr<internal::ExternalInputPublication> mPublication;

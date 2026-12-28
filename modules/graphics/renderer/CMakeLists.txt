@@ -199,6 +199,17 @@ if(EMSCRIPTEN)
     # tens-of-KiB RenderGraphPrograms temporaries during compilation, as Resources does.
     set_source_files_properties(src/render_graph_activation.cpp PROPERTIES COMPILE_OPTIONS -Wframe-larger-than=16384)
 endif()
+# Keep the World session, extraction and publication dependencies local to hosts that prepare collections.
+add_library(ludus_world_preparation STATIC src/world_preparation.cpp)
+add_library(Ludus::WorldPreparation ALIAS ludus_world_preparation)
+set_target_properties(ludus_world_preparation PROPERTIES EXPORT_NAME WorldPreparation)
+target_sources(ludus_world_preparation PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
+    FILES include/ludus/graphics/renderer/world_preparation.hpp)
+target_link_libraries(ludus_world_preparation PUBLIC Ludus::GraphicsRenderer Ludus::WorldDataPublication)
+ludus_apply_project_defaults(ludus_world_preparation)
+install(TARGETS ludus_world_preparation EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+
 install(TARGETS ludus_graphics_renderer EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 # Source is cooked by the existing installed shader helper; no runtime compiler dependency.
