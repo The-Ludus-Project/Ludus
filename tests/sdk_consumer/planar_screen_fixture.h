@@ -29,7 +29,7 @@ inline constexpr foundation::StaticArray<Node, OPAQUE_NODES> OPAQUE_SCREEN = {{
     { .Id = 24, .Operation = Operation::Union, .First = 0, .Second = 1 },
     { .Id = 25, .Operation = Operation::Union, .First = 3, .Second = 2 },
 }};
-constexpr foundation::usize SCREEN_BYTES = 64 * 1024;
+constexpr foundation::usize SCREEN_BYTES = foundation::usize{64} * 1024;
 [[nodiscard]] inline bool BuildDoubleSlit(bool isCut, graphics::renderer::PlanarMask& outMask) noexcept
 {
     const geometry::PlanarConstruction input =

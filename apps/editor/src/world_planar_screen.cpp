@@ -23,7 +23,7 @@ constexpr int32 SCREEN_VERSION = 1;
 constexpr qsizetype SCREEN_FIELDS = 4;
 // Bound work even when an expression simplifies to just one slit.
 constexpr usize SCREEN_INSTANCES = 4096;
-constexpr usize SCREEN_BYTES = 4 * 1024 * 1024;
+constexpr usize SCREEN_BYTES = usize{4} * 1024 * 1024;
 
 bool ReadNode(QJsonObject fields, const NodeIndices& indices, Node& outNode)
 {
