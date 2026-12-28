@@ -180,7 +180,8 @@ struct Varying
 #endif
 };
 
-[shader("vertex")] Varying VertexMain(Input input) {
+[shader("vertex")] Varying VertexMain(Input input)
+{
     Varying output;
     float4 p = float4(input.PositionMesh, 1);
     output.PositionClip = float4(dot(input.MeshToClipRow0, p),
@@ -238,7 +239,8 @@ struct Varying
     output.DebugDepthRange = input.Color.zw;
 #endif
     return output;
-} float ComputeFifth(float x)
+}
+float ComputeFifth(float x)
 {
     float square = x * x;
     return square * square * x;

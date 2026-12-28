@@ -68,4 +68,7 @@ GBufferOutput PackDeferredSurfaceChartMaterial(in SurfaceSample surface, in Vary
     return output;
 }
 #endif
-[shader("fragment")] GBufferOutput GBufferMain(in Varying input) { return PackDeferredMaterial(SampleMaterial(input)); }
+[shader("fragment")] GBufferOutput GBufferMain(in Varying input)
+{
+    return PackDeferredMaterial(SampleMaterial(input));
+}
