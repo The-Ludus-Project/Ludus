@@ -4,6 +4,7 @@
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
+#include <ludus/content/scene_format/planar_mask.h>
 #include <ludus/content/scene_format/terrain_layers.h>
 
 #include <ludus/foundation/base/types.h>
@@ -421,7 +422,8 @@ TEST_CASE("Coated conductors store a coat and a conductor alpha in LUSCN v15 and
     CHECK(format::IsSupportedVersion(format::VERSION_22) == true);
     CHECK(format::IsSupportedVersion(format::VERSION_23) == true);
     CHECK(format::IsSupportedVersion(format::VERSION_24) == true);
-    CHECK(format::IsSupportedVersion(format::VERSION_24 + 1) == false);
+    CHECK(format::IsSupportedVersion(format::VERSION_25) == true);
+    CHECK(format::IsSupportedVersion(format::VERSION_25 + 1) == false);
     CHECK(format::HasFoliage(format::VERSION_23) == false);
     CHECK(format::HasFoliage(format::VERSION_24) == true);
     CHECK(format::HasTerrainLayerMaps(format::VERSION_21) == false);
@@ -433,6 +435,9 @@ TEST_CASE("Coated conductors store a coat and a conductor alpha in LUSCN v15 and
     CHECK(format::IsAnalyticSurfaceKind(format::VERSION_22, format::ANALYTIC_HALF_PLANE) == false);
     CHECK(format::IsAnalyticSurfaceKind(format::VERSION_23, format::ANALYTIC_HALF_PLANE) == true);
     CHECK(format::IsAnalyticSurfaceKind(format::VERSION_23, format::ANALYTIC_HALF_PLANE + 1) == false);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_24, format::ANALYTIC_PLANAR_MASK) == false);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_25, format::ANALYTIC_PLANAR_MASK) == true);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_25, format::ANALYTIC_PLANAR_MASK + 1) == false);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_17, format::EMISSION_DISPLAY_ONLY, 0, true) == false);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_18, format::EMISSION_DISPLAY_ONLY, 0, true) == true);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_18, format::EMISSION_DISPLAY_ONLY, 1, true) == false);
@@ -804,6 +809,66 @@ bool TryReadTerrain(const TerrainControl& control, format::TerrainLayerDimension
                                          outDimensions);
 }
 } // namespace
+
+TEST_CASE("A planar mask lists openings in order without contact", "[scene_format][planar-mask]")
+{
+    using format::PlanarMask;
+    using format::PlanarMaskError;
+    constexpr PlanarMask DOUBLE_SLIT =
+    {
+        .OpeningCount = 2,
+        .Openings = {{-3, -1}, {1, 3}},
+    };
+    constexpr format::PlanarMaskBoundaries BOUNDARIES = format::GetPlanarMaskBoundaries(DOUBLE_SLIT);
+    STATIC_REQUIRE(BOUNDARIES.Count == format::MAX_PLANAR_MASK_BOUNDARIES);
+    CHECK(BOUNDARIES.IsOpenBelow == false);
+    CHECK(BOUNDARIES.ValuesLocal[0] == -3);
+    CHECK(BOUNDARIES.ValuesLocal[3] == 3);
+    CHECK(format::IsPlanarMaskOpen(BOUNDARIES, -2) == true);
+    CHECK(format::IsPlanarMaskOpen(BOUNDARIES, 0) == false);
+    CHECK(format::IsPlanarMaskOpen(BOUNDARIES, 2) == true);
+    CHECK(format::IsPlanarMaskOpen(BOUNDARIES, 4) == false);
+    // Each boundary is opaque from both sides.
+    for (const format::float32 boundary : BOUNDARIES.ValuesLocal)
+    {
+        CHECK(format::IsPlanarMaskOpen(BOUNDARIES, static_cast<format::float64>(boundary)) == false);
+    }
+
+    // A knife ignores the end that it does not have, whatever is stored there.
+    PlanarMask knife =
+    {
+        .OpeningCount = 1,
+        .Flags = format::PLANAR_MASK_OPEN_BELOW,
+        .Openings = {{std::numeric_limits<format::float32>::quiet_NaN(), 5}},
+    };
+    REQUIRE(format::FindPlanarMaskProblem(knife).Error == PlanarMaskError::None);
+    CHECK(format::GetPlanarMaskBoundaries(knife).Count == 1);
+    CHECK(format::IsPlanarMaskOpen(format::GetPlanarMaskBoundaries(knife), -1000) == true);
+    CHECK(format::IsPlanarMaskOpen(format::GetPlanarMaskBoundaries(knife), 6) == false);
+    knife = { .OpeningCount = 1, .Flags = format::PLANAR_MASK_OPEN_ABOVE, .Openings = {{5, 0}} };
+    CHECK(format::IsPlanarMaskOpen(format::GetPlanarMaskBoundaries(knife), 6) == true);
+    CHECK(format::IsPlanarMaskOpen(format::GetPlanarMaskBoundaries(knife), 4) == false);
+
+    const auto check = [](const PlanarMask& mask, PlanarMaskError error, format::uint32 opening) {
+        const format::PlanarMaskProblem problem = format::FindPlanarMaskProblem(mask);
+        CHECK(problem.Error == error);
+        CHECK(problem.Opening == opening);
+        CHECK(format::GetPlanarMaskBoundaries(mask).Count == 0);
+    };
+    constexpr format::float32 INFINITE_COORDINATE = std::numeric_limits<format::float32>::infinity();
+    check({}, PlanarMaskError::OpeningCount, 0);
+    check({ .OpeningCount = format::MAX_PLANAR_MASK_OPENINGS + 1 }, PlanarMaskError::OpeningCount, 0);
+    check({ .OpeningCount = 1, .Flags = 4, .Openings = {{0, 1}} }, PlanarMaskError::OpeningCount, 0);
+    check({ .OpeningCount = 1, .Openings = {{1, -1}} }, PlanarMaskError::Inverted, 0);
+    check({ .OpeningCount = 1, .Openings = {{1, 1}} }, PlanarMaskError::Inverted, 0);
+    check({ .OpeningCount = 1, .Openings = {{0, INFINITE_COORDINATE}} }, PlanarMaskError::Coordinate, 0);
+    check({ .OpeningCount = 2, .Openings = {{-3, -1}, {-2, 3}} }, PlanarMaskError::Overlapping, 1);
+    check({ .OpeningCount = 2, .Openings = {{1, 3}, {-3, -1}} }, PlanarMaskError::Overlapping, 1);
+    check({ .OpeningCount = 2, .Openings = {{-3, -1}, {-1, 3}} }, PlanarMaskError::Touching, 1);
+    check({ .OpeningCount = 1, .Flags = format::PLANAR_MASK_OPEN_BELOW | format::PLANAR_MASK_OPEN_ABOVE },
+          PlanarMaskError::NoBoundary,
+          0);
+}
 
 TEST_CASE("A terrain control image declares its exact extent", "[scene_format][terrain]")
 {

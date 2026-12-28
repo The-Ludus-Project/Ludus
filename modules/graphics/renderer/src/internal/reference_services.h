@@ -70,6 +70,20 @@ constexpr usize FINGERPRINT_LUMINAIRE_BYTES = sizeof(uint64) + 15 * sizeof(float
 constexpr usize FINGERPRINT_ANALYTIC_COLUMNS = 4;
 constexpr usize FINGERPRINT_ANALYTIC_BYTES =
     sizeof(uint64) + 2 * sizeof(uint32) + FINGERPRINT_ANALYTIC_COLUMNS * FINGERPRINT_VECTOR_BYTES;
+// A planar mask appends its canonical boundaries: their count, whether it is open below them, and their positions.
+[[nodiscard]] usize GetMaskFingerprintBytes(const Array<internal::ReferenceAnalyticSurface>& surfaces) noexcept
+{
+    usize bytes = 0;
+    for (const internal::ReferenceAnalyticSurface& analytic : surfaces)
+    {
+        if (analytic.Surface.Kind == AnalyticSurfaceKind::PlanarMask)
+        {
+            bytes += 2 * sizeof(uint32) +
+                     content::scene_format::GetPlanarMaskBoundaries(analytic.Surface.Mask).Count * sizeof(float32);
+        }
+    }
+    return bytes;
+}
 constexpr uint32 FINGERPRINT_SURFACE_MAP_TAG = 0x53555246; // Numeric SURF tag; encoded little-endian.
 // A positive-distance skin instance appends a tag and its scattering distance; other instances hash no extra bytes.
 constexpr uint32 FINGERPRINT_SUBSURFACE_TAG = 0x53535342; // Numeric BSSS tag; encoded little-endian.
@@ -728,6 +742,7 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         (inoutJob.AnalyticSurfaces.IsEmpty() == false
              ? sizeof(uint32) + inoutJob.AnalyticSurfaces.GetSize() * FINGERPRINT_ANALYTIC_BYTES
              : 0) +
+        GetMaskFingerprintBytes(inoutJob.AnalyticSurfaces) +
         (inoutJob.VoxelWords.GetSize() + inoutJob.FieldWords.GetSize()) * sizeof(math::Vector4) +
         FINGERPRINT_ENVIRONMENT_BYTES +
         (inoutJob.EnvironmentOrNull != nullptr ? 2 * sizeof(uint64) + 2 * sizeof(uint32) : 0) +
@@ -961,6 +976,17 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
             vector(column);
         }
         vector(analytic.Surface.ShapeToWorld.Translation);
+        if (analytic.Surface.Kind == AnalyticSurfaceKind::PlanarMask)
+        {
+            const content::scene_format::PlanarMaskBoundaries boundaries =
+                content::scene_format::GetPlanarMaskBoundaries(analytic.Surface.Mask);
+            word(boundaries.Count);
+            word(boundaries.IsOpenBelow == true ? 1 : 0);
+            for (uint32 index = 0; index < boundaries.Count; ++index)
+            {
+                scalar(boundaries.ValuesLocal[index]);
+            }
+        }
     }
     for (const Array<math::Vector4>* const words : {&inoutJob.VoxelWords, &inoutJob.FieldWords})
     {

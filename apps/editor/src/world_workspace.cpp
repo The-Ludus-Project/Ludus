@@ -1471,6 +1471,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                   QStringLiteral("Analytic Sphere"),
                                   QStringLiteral("Analytic Plane"),
                                   QStringLiteral("Analytic Half-Plane"),
+                                  QStringLiteral("Analytic Planar Mask"),
                                   QStringLiteral("Point Light"),
                                   QStringLiteral("Spot Light"),
                                   QStringLiteral("Directional Light"),
