@@ -461,6 +461,38 @@ bool TryIntersectVirtualDetectorPlane(const VirtualDetector& detector,
     outHit.Window = GetVirtualDetectorWindowPosition(detector, originWorld + directionWorld * distanceWorld);
     return true;
 }
+VirtualDetectorError ValidateDetectorMeasurement(const SceneShaderInputs& inputs, float32 graphWavelengthWorld) noexcept
+{
+    if (inputs.DetectorOrNull == nullptr || inputs.Lights.IsValid() == false)
+    {
+        return VirtualDetectorError::Identity;
+    }
+    const VirtualDetectorError error = ValidateVirtualDetector(*inputs.DetectorOrNull);
+    if (error != VirtualDetectorError::None)
+    {
+        return error;
+    }
+    const float32 wavelengthWorld = inputs.DetectorOrNull->WavelengthWorld;
+    if (graphWavelengthWorld != 0 && graphWavelengthWorld != wavelengthWorld)
+    {
+        return VirtualDetectorError::WavelengthConflict;
+    }
+    SceneShaderInputs lighting;
+    lighting.Lights = inputs.Lights;
+    const VirtualDetectorSource source = ResolveVirtualDetectorSource(lighting);
+    if (source.Status == VirtualDetectorStatus::Measured)
+    {
+        for (const DirectLight& light : inputs.Lights)
+        {
+            if (light.SourceId == source.LightId && light.WavelengthWorld != 0 &&
+                light.WavelengthWorld != wavelengthWorld)
+            {
+                return VirtualDetectorError::WavelengthConflict;
+            }
+        }
+    }
+    return VirtualDetectorError::None;
+}
 VirtualDetectorSource ResolveVirtualDetectorSource(const SceneShaderInputs& inputs) noexcept
 {
     VirtualDetectorSource source;
@@ -532,8 +564,7 @@ Status MeasureVirtualDetector(const RenderGraphSceneDescription& scene,
                               BorrowedView<VirtualDetectorCell> outCells) noexcept
 {
     if (scene.Inputs.DetectorOrNull == nullptr ||
-        ValidateVirtualDetector(*scene.Inputs.DetectorOrNull) != VirtualDetectorError::None ||
-        outCells.IsValid() == false ||
+        ValidateDetectorMeasurement(scene.Inputs) != VirtualDetectorError::None || outCells.IsValid() == false ||
         outCells.GetSize() != usize{scene.Inputs.DetectorOrNull->Columns} * scene.Inputs.DetectorOrNull->Rows)
     {
         return Status::InvalidDescription;
@@ -663,6 +694,8 @@ const char* DescribeVirtualDetectorError(VirtualDetectorError error) noexcept
             return "The detector's footprint takes one to four samples per axis.";
         case VirtualDetectorError::Samples:
             return "The detector needs more than 65,536 samples. Lower its columns, rows or footprint samples.";
+        case VirtualDetectorError::WavelengthConflict:
+            return "Match the Light, Virtual Detector and graph wavelengths in metres before measuring.";
         case VirtualDetectorError::Wavelength:
             return "The detector's wavelength must be positive.";
     }

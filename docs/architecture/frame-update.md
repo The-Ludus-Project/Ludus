@@ -308,6 +308,7 @@ contract and its tests.
 | Intent | Active player/AI state, input, current positions | Movement/attack intent, timers, AI state. |
 | Motion and collision | Intents, motion, transforms, level geometry | Current transforms/velocities and typed collision/trigger events. |
 | Player pose (World Demo) | Active player, prepared clip, fixed step | Advance playback and evaluate the component pose. Stage the weapon tip and its radial reach through the [native modifier pipeline](skeletal-animation.md#a4-native-modifiers). |
+| Player pose (Character demo) | Accepted input, fixed step | Advance the motor, gait, upper-body layer and recoil, solve feet and the support hand, and publish the skinning palettes. Presentation uploads them after the tick. See [A5](skeletal-animation.md#a5-skinned-character-and-demo). |
 | Gameplay consequences | Collision/attack events, required joints, health, objectives | Damage, rewards, outcomes, pending-destroy flags, spawn/destroy commands, presentation requests. |
 | Commit | Recorded structural commands | Preflight then publish complete spawns/removals, invalidate destroyed handles, produce next-tick spawn outcomes. |
 | EndTick | Updated world and staged presentation requests | Validate optional debug invariants, publish completed tick number, tick trace, and this tick's presentation requests. |

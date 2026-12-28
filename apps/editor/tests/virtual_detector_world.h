@@ -72,13 +72,13 @@ inline bool EditComponent(WorldDocument& inoutWorld,
     components.insert(component, values);
     return inoutWorld.Edit(key, components, entity.value(QStringLiteral("name")).toString(), outError);
 }
-inline RenderScene LoadScene(const WorldDocument& world)
+inline RenderScene LoadScene(const WorldDocument& world, bool shouldComposeLighting = false)
 {
     const QTemporaryDir root;
     REQUIRE(root.isValid() == true);
     RenderScene scene;
     QString error;
-    const bool isLoaded = RenderScene::Load(root.path(), world, scene, error, false);
+    const bool isLoaded = RenderScene::Load(root.path(), world, scene, error, shouldComposeLighting);
     INFO(error.toStdString());
     REQUIRE(isLoaded == true);
     return scene;

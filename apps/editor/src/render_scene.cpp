@@ -315,6 +315,13 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.LightBinding = authored.LightBinding;
     inoutScene.LightFixtures = authored.LightFixtures;
     inoutScene.LightNames = authored.LightNames;
+    // Keep the cooked placement (including any fixture transform) and restore only the optical metadata.
+    inoutScene.LightWavelengthsWorld = authored.LightWavelengthsWorld;
+    for (uint32 i = 0; i < inoutScene.AuthoredLights.Count; ++i)
+    {
+        rr::DirectLight& light = inoutScene.AuthoredLights.Lights[i];
+        light.WavelengthWorld = inoutScene.LightWavelengthsWorld.value(light.SourceId);
+    }
     inoutScene.RasterUnshadowedLightIds = authored.RasterUnshadowedLightIds;
     inoutScene.AlwaysOnLightIds = authored.AlwaysOnLightIds;
     inoutScene.ProbeGrid = authored.ProbeGrid;
@@ -1818,6 +1825,37 @@ bool RenderScene::Load(const QString& root,
         {
             return Fail(outError, name + QStringLiteral(": missing or invalid transform. ") + outError);
         }
+        math::TransformTRS opticalPlacement = trs;
+        if (hasBuiltInSchema == true && components.contains(WORLD_TRANSFORM_PARENT) == true &&
+            (hasDetector == true || Attached(entity, analyticBinding) == true ||
+             Attached(entity, lightBinding) == true))
+        {
+            const QString parent = world.GetHierarchyParent(entity);
+            if (parent.isEmpty() == false)
+            {
+                const math::TransformTRS hinge = world.GetHingeToWorld(parent);
+                opticalPlacement.Translation = hinge.Translation + math::Rotate(hinge.Rotation, trs.Translation);
+                if (math::TryNormalize(hinge.Rotation * trs.Rotation, opticalPlacement.Rotation) !=
+                        math::MathStatus::Success ||
+                    math::IsFinite(opticalPlacement.Translation) == false)
+                {
+                    return Fail(outError, name + QStringLiteral(": use a finite, rigid hinge transform."));
+                }
+                // The local values below already contribute to the identity. Include the composed parent pose.
+                const math::Affine3 hingeToWorld = math::ToAffine3(hinge);
+                const auto encodeVector = [](math::Vector3 value) {
+                    return QJsonArray{static_cast<float64>(value.X),
+                                      static_cast<float64>(value.Y),
+                                      static_cast<float64>(value.Z)};
+                };
+                QJsonArray pose{parent, encodeVector(hinge.Translation)};
+                for (const math::Vector3 axis : hingeToWorld.Columns)
+                {
+                    pose.append(encodeVector(axis));
+                }
+                assetsIdentity += QJsonDocument(pose).toJson(QJsonDocument::Compact);
+            }
+        }
         if (hasMedium == true)
         {
             // An invisible boundary: no mesh or object, so raster and render graph views never see it. The box is
@@ -1878,14 +1916,26 @@ bool RenderScene::Load(const QString& root,
                 const QJsonObject lightProperties = MakeWorldLightValues(
                     entity.value(QStringLiteral("components")).toObject().value(QStringLiteral("light")).toObject(),
                     world.Draft());
-                light.Position = trs.Translation;
-                light.Direction = math::Rotate(trs.Rotation, {0, 0, -1});
+                light.Position = opticalPlacement.Translation;
+                light.Direction = math::Rotate(opticalPlacement.Rotation, {0, 0, -1});
                 light.InnerCos = math::Cos(math::DegreesToRadians(innerDegrees));
                 light.OuterCos = math::Cos(math::DegreesToRadians(outerDegrees));
                 light.SourceId = ComputeSourceId(id);
                 const bool isBuiltInLight =
                     IsBuiltInWorld(world) == true &&
                     lightBinding.value(QStringLiteral("component")) == QJsonValue(QStringLiteral("light"));
+                if (isBuiltInLight == true)
+                {
+                    const QJsonValue wavelength =
+                        components.value(QStringLiteral("light")).toObject().value(QStringLiteral("wavelength"));
+                    light.WavelengthWorld = static_cast<float32>(wavelength.toDouble());
+                    if (light.WavelengthWorld != 0)
+                    {
+                        candidate.LightWavelengthsWorld.insert(light.SourceId, light.WavelengthWorld);
+                        assetsIdentity += QJsonDocument(QJsonObject{{QStringLiteral("wavelength"), wavelength}})
+                                              .toJson(QJsonDocument::Compact);
+                    }
+                }
                 const QString fixtureMesh = lightProperties.value(WORLD_LIGHT_FIXTURE_MESH).toString();
                 if (world.HasBuiltInSchema() == true && isBuiltInLight == true && fixtureMesh.isEmpty() == false)
                 {
@@ -2035,7 +2085,11 @@ bool RenderScene::Load(const QString& root,
             extracted.Name = name;
             extracted.WindowWidth = static_cast<float32>(detector.value(QStringLiteral("width")).toDouble());
             extracted.WindowHeight = static_cast<float32>(detector.value(QStringLiteral("height")).toDouble());
-            if (ReadWorldVirtualDetector(detector, trs, ComputeSourceId(id), extracted.Detector, outError) == false)
+            if (ReadWorldVirtualDetector(detector,
+                                         opticalPlacement,
+                                         ComputeSourceId(id),
+                                         extracted.Detector,
+                                         outError) == false)
             {
                 return Fail(outError, name + QStringLiteral(": ") + outError);
             }
@@ -2062,7 +2116,7 @@ bool RenderScene::Load(const QString& root,
                                                       "choose another Shape.")
                                            .arg(GetWorldPlanarMaskProperties().join(QStringLiteral(", "))));
                 }
-                if (ReadAnalyticSurface(values, trs, surface, outError) == false)
+                if (ReadAnalyticSurface(values, opticalPlacement, surface, outError) == false)
                 {
                     return Fail(outError, name + QStringLiteral(": ") + outError);
                 }
@@ -2076,6 +2130,16 @@ bool RenderScene::Load(const QString& root,
                 surface.Id = id;
                 surface.Name = name;
                 surface.SourceId = ComputeSourceId(id);
+                if (hasBuiltInSchema == true && surface.Kind == rr::AnalyticSurfaceKind::HalfPlane &&
+                    components.value(GetAnalyticSurfaceComponentId())
+                            .toObject()
+                            .value(QStringLiteral("flipCoveredSide"))
+                            .toBool() == true)
+                {
+                    surface.IsCoveredSideFlipped = true;
+                    surface.ShapeToWorld.Columns[0] = surface.ShapeToWorld.Columns[0] * -1.0F;
+                    assetsIdentity += QByteArrayLiteral("flipCoveredSide");
+                }
                 candidate.AnalyticSurfaces.append(surface);
                 assetsIdentity += QJsonDocument(QJsonObject{{QStringLiteral("id"), id},
                                                             {ANALYTIC_SURFACE, values},

@@ -19,6 +19,14 @@
       "unit": ""
     },
     {
+      "id": "flipCoveredSide",
+      "label": "Flip Covered Side",
+      "type": "boolean",
+      "default": false,
+      "help": "On a half-plane, cover local negative X instead of positive X. Keep the front normal and edge direction.",
+      "unit": ""
+    },
+    {
       "id": "enabled",
       "label": "Enabled",
       "type": "boolean",

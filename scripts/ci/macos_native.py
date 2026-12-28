@@ -557,4 +557,9 @@ out/host-tools/venv/bin/cmake --build out/sdk-persistence-consumer
 out/sdk-persistence-consumer/ludus_persistence_consumer
 out/host-tools/bin/clang-tidy -p out/sdk-persistence-consumer --warnings-as-errors='*' tests/sdk_consumer/persistence.cpp
 """),
+    # Last, after every build: builds add stages without evicting any, and the job saves the store next
+    # (docs/development/continuous-integration.md#shared-shader-stages).
+    Check('shader-stage-limit', 'Bound the shader stages before they are saved', needs=('build',),
+          run=r"""PYTHONPATH=scripts/python python3 -m ludus_tools.render_graph_stage_cache "$LUDUS_SHADER_STAGE_CACHE"
+"""),
 ]

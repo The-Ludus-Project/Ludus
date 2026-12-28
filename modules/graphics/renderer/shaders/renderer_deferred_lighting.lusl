@@ -53,6 +53,7 @@ extern slang "display_tone_mapping.slang"
 };
 
 #define LUDUS_RASTER_CLEAR_COAT_TRIAL 0
+#define LUDUS_SKINNED 0
 #include "renderer_lit.luslh"
 
 extern slang "renderer_mesh_lights.slang"

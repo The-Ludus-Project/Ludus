@@ -3,6 +3,7 @@
 #include "internal/record_json.h"
 
 #include <ludus/content/identity_records/world_records.h>
+#include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/containers/sort.hpp>
 
 namespace ludus::content::identity_records
@@ -320,7 +321,9 @@ struct Candidate final
                 }
             }
             writer.Close('}');
-            const std::string_view parent = ReadText(item.Scene.Get("parent"));
+            const std::string_view parent = item.Scene.Valid() == true
+                                                ? ReadText(item.Scene.Get("parent"))
+                                                : ReadText(item.Components.Get("transformParent").Get("entity"));
             if (parent.empty() == true)
             {
                 break;
@@ -410,6 +413,13 @@ IdentityRecordStatus ResolveWorldQuery(JsonValue world,
         if (ComputeFields(candidates, index, schema, query, member.FieldRevision, outError) != Result::Success)
         {
             return outError.Status;
+        }
+        // Same UTF-8 key as the World cooker, excluding the membership delimiter.
+        const Digest digest = Hash({reinterpret_cast<const uint8*>(member.Key.Data), member.Key.Length});
+        static_cast<void>(foundation::TryReadLittleEndian({digest.Data, sizeof(member.SourceId)}, member.SourceId));
+        if (member.SourceId == 0)
+        {
+            member.SourceId = 1;
         }
         if (result.Members.TryAdd(member) == false)
         {

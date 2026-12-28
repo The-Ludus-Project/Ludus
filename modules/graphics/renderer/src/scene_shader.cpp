@@ -537,7 +537,7 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     }
     if (input.Inputs.DetectorOrNull != nullptr)
     {
-        diagnostics.DetectorError = ValidateVirtualDetector(*input.Inputs.DetectorOrNull);
+        diagnostics.DetectorError = ValidateDetectorMeasurement(input.Inputs);
         if (diagnostics.DetectorError != VirtualDetectorError::None)
         {
             diagnostics.ErrorSourceId = input.Inputs.DetectorOrNull->SourceId;

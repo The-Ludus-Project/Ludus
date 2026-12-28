@@ -1,0 +1,96 @@
+// Screen motion of opaque geometry between the previously presented frame and this one, for temporal filters.
+// The target is RGBA16F: xy is the offset in top-left UV units that takes a pixel to where its surface point was
+// in the previous frame, z is zero, and w is one when the object has a usable history. An object without one
+// (spawned, teleported or replaced) carries the camera's motion alone and w is zero. The clear value supplies the
+// background.
+//
+// LUDUS_SKINNED selects the skinned vertex stage, which deforms the vertex by the current and the previous palette
+// before the current and previous mesh-to-clip rows.
+#include "foundation_math.luslh"
+#if LUDUS_SKINNED != 0
+#    include "renderer_skinning.luslh"
+
+extern slang "renderer_skinning_motion_bindings.slang"
+{
+    StructuredBuffer<float32x4> skinPreviousPalette;
+};
+
+float32x4 BlendPreviousSkinRow(in SkinInfluence influence, in uint32 row)
+{
+    return skinPreviousPalette[influence.Entries.x + row] * influence.Weights.x +
+        skinPreviousPalette[influence.Entries.y + row] * influence.Weights.y +
+        skinPreviousPalette[influence.Entries.z + row] * influence.Weights.z +
+        skinPreviousPalette[influence.Entries.w + row] * influence.Weights.w;
+}
+#endif
+
+struct Input
+{
+    float32x3 PositionMesh;
+    float32x4 MeshToClipRow0;
+    float32x4 MeshToClipRow1;
+    float32x4 MeshToClipRow2;
+    float32x4 MeshToClipRow3;
+    float32x4 PreviousMeshToClipRow0;
+    float32x4 PreviousMeshToClipRow1;
+    float32x4 PreviousMeshToClipRow2;
+    float32x4 PreviousMeshToClipRow3;
+    // X: one when the object has a usable history.
+    float32x4 History;
+};
+
+struct Varying
+{
+    float32x4 PositionClip : ClipPosition;
+    // Clip x, y and w, divided per pixel: the quotient is not linear across a triangle.
+    float32x3 CurrentClip;
+    float32x3 PreviousClip;
+    float32 HistoryWeight;
+};
+
+#if LUDUS_SKINNED != 0
+[stage(vertex)]
+Varying VertexMain(in Input input, in uint32 vertexIndex : VertexIndex)
+#else
+    [stage(vertex)]
+    Varying VertexMain(in Input input)
+#endif
+{
+#if LUDUS_SKINNED != 0
+    SkinInfluence influence = LoadSkinInfluence(vertexIndex);
+    SkinTransform current = BlendSkin(influence);
+    SkinTransform previous = 0;
+    previous.Row0 = BlendPreviousSkinRow(influence, 0);
+    previous.Row1 = BlendPreviousSkinRow(influence, 1);
+    previous.Row2 = BlendPreviousSkinRow(influence, 2);
+    float32x4 positionMesh = float32x4(TransformSkinPoint(current, input.PositionMesh), 1);
+    float32x4 previousPositionMesh = float32x4(TransformSkinPoint(previous, input.PositionMesh), 1);
+#else
+    float32x4 positionMesh = float32x4(input.PositionMesh, 1);
+    float32x4 previousPositionMesh = positionMesh;
+#endif
+    Varying output = 0;
+    output.PositionClip = float32x4(dot(input.MeshToClipRow0, positionMesh),
+                                    dot(input.MeshToClipRow1, positionMesh),
+                                    dot(input.MeshToClipRow2, positionMesh),
+                                    dot(input.MeshToClipRow3, positionMesh));
+    output.CurrentClip = output.PositionClip.xyw;
+    output.PreviousClip = float32x3(dot(input.PreviousMeshToClipRow0, previousPositionMesh),
+                                    dot(input.PreviousMeshToClipRow1, previousPositionMesh),
+                                    dot(input.PreviousMeshToClipRow3, previousPositionMesh));
+    output.HistoryWeight = input.History.x;
+    return output;
+}
+
+[stage(fragment)]
+float32x4 FragmentMain(in Varying input)
+{
+    // A point behind the previous camera has no previous pixel.
+    if (input.PreviousClip.z <= 0)
+    {
+        return float32x4(0);
+    }
+    float32x2 offsetNdc = input.PreviousClip.xy / input.PreviousClip.z - input.CurrentClip.xy / input.CurrentClip.z;
+    // NDC spans two units per UV unit and its y axis points up.
+    return float32x4(offsetNdc.x * 0.5, -offsetNdc.y * 0.5, 0, input.HistoryWeight >= 0.5 ? 1.0 : 0.0);
+}
