@@ -16,6 +16,7 @@
 #include <ludus/foundation/strings/static_string.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
 #include <ludus/gameplay/playable_world/playable_lighting.h>
+#include <ludus/gameplay/playable_world/playable_rain.h>
 #include <ludus/gameplay/weather/climate.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/gameplay/world/celestial_transform.hpp>
@@ -153,6 +154,7 @@ struct PlayableSnapshot final
     graphics::renderer::AtmosphereDescription Atmosphere; ///< Sky and clouds the World authors.
     PlayerEarthSettings Earth;                            ///< Earth observer and celestial lights.
     PlayerAmbienceBinding Ambience;        ///< One World or Play session loop, independent of the scene geometry.
+    PlayableRain Rain;                     ///< Shelter and surface settings for the mounted climate.
     PlayerAmbienceZones AmbienceZones;     ///< Spatial ambience mixed at the player's head.
     foundation::Array<PlayerSpawn> Spawns; ///< Spawn points in manifest order.
     foundation::Array<PlayerBehaviorBinding> Behaviors;   ///< Cooked interactions.

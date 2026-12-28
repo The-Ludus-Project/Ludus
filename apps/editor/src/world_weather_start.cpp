@@ -4,6 +4,11 @@
 
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/parsing/json.hpp>
+#include <ludus/gameplay/playable_world/playable_rain.h>
+#include <ludus/graphics/renderer/rain.hpp>
+
+#include <QJsonDocument>
 
 namespace ludus::editor
 {
@@ -39,6 +44,29 @@ bool TryReadWhole(const QJsonValue& value, uint64 maximum, uint64& outValue)
     return true;
 }
 } // namespace
+
+bool TryReadWorldRain(const QJsonValue& member, first_person::PlayableRain& outRain, QString& outError)
+{
+    if (member.isUndefined() == true)
+    {
+        outRain = {};
+        return true;
+    }
+    const QByteArray bytes = QJsonDocument(member.toObject()).toJson(QJsonDocument::Compact);
+    foundation::parsing::JsonDocument document;
+    foundation::parsing::ParseError error;
+    if (document.Read({bytes.constData(), static_cast<foundation::usize>(bytes.size())}, error) !=
+            foundation::parsing::ParseStatus::Ok ||
+        first_person::TryReadPlayableRain(document.Root(), outRain) == false)
+    {
+        return Fail(outError,
+                    QStringLiteral("Check the World rain object. Set groundY in metres, particles from 0 to %1, "
+                                   "heightMap to true or false and optional porosity from 0 to 1. Set roof to null "
+                                   "or give west < east, north < south and height above groundY.")
+                        .arg(graphics::renderer::MAX_RAIN_PARTICLES));
+    }
+    return true;
+}
 
 bool TryReadWorldWeatherStart(const QJsonValue& member, weather::WeatherStart& outStart, QString& outError)
 {

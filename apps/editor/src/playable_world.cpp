@@ -161,7 +161,9 @@ bool EncodeClimate(const WorldDocument& world, const QString& relativeWorld, QJs
         return false;
     }
     const QByteArray bytes(reinterpret_cast<const char*>(cooked.GetData()), static_cast<qsizetype>(cooked.GetSize()));
-    outClimate = QJsonObject{{"bytes"_L1, QString::fromLatin1(bytes.toHex())}, {"sha256"_L1, ComputeDigest(bytes)}};
+    const QJsonObject climate{{"bytes"_L1, QString::fromLatin1(bytes.toHex())}, {"sha256"_L1, ComputeDigest(bytes)}};
+    const QJsonValue rain = world.Draft().value(WORLD_RAIN);
+    outClimate = rain.isUndefined() == true ? climate : QJsonObject{{"climate"_L1, climate}, {"rain"_L1, rain}};
     return true;
 }
 

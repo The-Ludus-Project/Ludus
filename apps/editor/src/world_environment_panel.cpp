@@ -5,6 +5,7 @@
 
 #include "internal/world_climate.h"
 #include "internal/world_climate_generator.h"
+#include "internal/world_weather_start.h"
 #include "internal/world_wind_fields.h"
 
 #include <ludus/content/scene_format/playable_world.h>
@@ -13,7 +14,10 @@
 #include <ludus/gameplay/weather/climate.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 
+#include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -264,6 +268,11 @@ WorldEnvironmentPanel::WorldEnvironmentPanel(QWidget* parentOrNull)
 void WorldEnvironmentPanel::buildLayout()
 {
     QVBoxLayout* layout = new QVBoxLayout(this);
+    mRainOrNull = new QPushButton(QStringLiteral("Rain and wet surfaces…"), this);
+    mRainOrNull->setObjectName(QStringLiteral("worldRain"));
+    mRainOrNull->setEnabled(false);
+    layout->addWidget(mRainOrNull);
+    connect(mRainOrNull, &QPushButton::clicked, this, &WorldEnvironmentPanel::RainRequested);
     mAmbienceOrNull = new QPushButton(QStringLiteral("World Ambience…"), this);
     mAmbienceOrNull->setObjectName(QStringLiteral("worldAmbience"));
     mAmbienceOrNull->setEnabled(false);
@@ -563,6 +572,7 @@ void WorldEnvironmentPanel::SetCommittedClimate(const QJsonValue& climate, bool 
     const bool shouldKeepDraft = shouldReplaceDraft == false && HasPendingEdits() == true;
     mCommitted = climate;
     mCanAuthor = canAuthor;
+    mRainOrNull->setEnabled(canAuthor);
     mAmbienceOrNull->setEnabled(canAuthor);
     mAmbienceZonesOrNull->setEnabled(canAuthor);
     if (shouldKeepDraft == false && (hasChanged == true || shouldReplaceDraft == true))
@@ -583,6 +593,106 @@ void WorldEnvironmentPanel::SetCommittedClimate(const QJsonValue& climate, bool 
     }
     mApply->setEnabled(mCanAuthor == true && HasPendingEdits() == true);
     mRevert->setEnabled(HasPendingEdits() == true);
+}
+
+void WorldEnvironmentPanel::SetRainSettings(const QJsonValue& settings)
+{
+    if (mRainSettings != settings)
+    {
+        mRainSettings = settings;
+        updateInspection();
+    }
+}
+
+bool WorldEnvironmentPanel::TryEditRain(const QJsonObject& settings, QJsonObject& outSettings)
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(u"Rain and wet surfaces"_s);
+    QFormLayout form(&dialog);
+    QLabel hint(
+        u"Set precipitation in a climate preset. A particle limit of zero keeps wet surfaces and gameplay exposure active."_s);
+    hint.setWordWrap(true);
+    form.addRow(&hint);
+    const auto metres = [](QWidget* parent, const QString& name, float64 value) {
+        QDoubleSpinBox* field =
+            MakeNumberField(parent, name, -MAX_COORDINATE_METRES, MAX_COORDINATE_METRES, WIND_DECIMALS);
+        field->setValue(value);
+        field->setSuffix(u" m"_s);
+        return field;
+    };
+    QDoubleSpinBox* ground = metres(&dialog, u"rainGround"_s, settings.value("groundY"_L1).toDouble());
+    form.addRow(u"Ground Y"_s, ground);
+    QDoubleSpinBox* porosity = MakeNumberField(&dialog, u"rainPorosity"_s, 0, 1, FRACTION_DECIMALS);
+    porosity->setValue(settings.value("porosity"_L1).toDouble(1));
+    form.addRow(u"Porosity (0 hard, 1 porous)"_s, porosity);
+    QSpinBox particles;
+    particles.setObjectName(u"rainParticles"_s);
+    particles.setRange(0, graphics::renderer::MAX_RAIN_PARTICLES);
+    particles.setValue(settings.value("particles"_L1).toInt(particles.maximum()));
+    form.addRow(u"Particles per view"_s, &particles);
+    QGroupBox roof(u"Intercept rain under a roof"_s);
+    roof.setObjectName(u"rainRoof"_s);
+    roof.setCheckable(true);
+    const QJsonObject bounds = settings.value("roof"_L1).toObject();
+    roof.setChecked(bounds.isEmpty() == false);
+    QFormLayout roofForm(&roof);
+    constexpr float64 DEFAULT_HEIGHT_METRES = 3;
+    QDoubleSpinBox* west = metres(&roof, u"rainWest"_s, bounds.value("west"_L1).toDouble(-2));
+    QDoubleSpinBox* east = metres(&roof, u"rainEast"_s, bounds.value("east"_L1).toDouble(2));
+    QDoubleSpinBox* north = metres(&roof, u"rainNorth"_s, bounds.value("north"_L1).toDouble(-2));
+    QDoubleSpinBox* south = metres(&roof, u"rainSouth"_s, bounds.value("south"_L1).toDouble(2));
+    QDoubleSpinBox* top =
+        metres(&roof, u"rainTop"_s, bounds.value("height"_L1).toDouble(ground->value() + DEFAULT_HEIGHT_METRES));
+    roofForm.addRow(u"West X"_s, west);
+    roofForm.addRow(u"East X"_s, east);
+    roofForm.addRow(u"North Z"_s, north);
+    roofForm.addRow(u"South Z"_s, south);
+    roofForm.addRow(u"Roof Y"_s, top);
+    QCheckBox heightMap(u"Compare point-sampled particle clipping"_s);
+    heightMap.setChecked(settings.value("heightMap"_L1).toBool());
+    roofForm.addRow(&heightMap);
+    form.addRow(&roof);
+    QLabel status;
+    status.setObjectName(u"rainStatus"_s);
+    status.setWordWrap(true);
+    form.addRow(&status);
+    QDialogButtonBox actions(QDialogButtonBox::Cancel);
+    QPushButton* apply = actions.addButton(u"Apply rain settings"_s, QDialogButtonBox::AcceptRole);
+    apply->setObjectName(u"rainApply"_s);
+    apply->setAutoDefault(false);
+    actions.button(QDialogButtonBox::Cancel)->setDefault(true);
+    form.addRow(&actions);
+    connect(&roof, &QGroupBox::toggled, &dialog, [apply, &bounds](bool isChecked) {
+        apply->setText(isChecked == false && bounds.isEmpty() == false ? u"Remove roof and apply"_s
+                                                                       : u"Apply rain settings"_s);
+    });
+    connect(&actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(&actions, &QDialogButtonBox::accepted, &dialog, [&]() {
+        QJsonValue shelter(QJsonValue::Null);
+        if (roof.isChecked() == true)
+        {
+            shelter = QJsonObject{{"west"_L1, west->value()},
+                                  {"east"_L1, east->value()},
+                                  {"north"_L1, north->value()},
+                                  {"south"_L1, south->value()},
+                                  {"height"_L1, top->value()}};
+        }
+        const QJsonObject candidate{{"groundY"_L1, ground->value()},
+                                    {"porosity"_L1, porosity->value()},
+                                    {"particles"_L1, particles.value()},
+                                    {"heightMap"_L1, heightMap.isChecked()},
+                                    {"roof"_L1, shelter}};
+        first_person::PlayableRain parsed;
+        QString error;
+        if (TryReadWorldRain(candidate, parsed, error) == false)
+        {
+            status.setText(error);
+            return;
+        }
+        outSettings = candidate;
+        dialog.accept();
+    });
+    return dialog.exec() == QDialog::Accepted;
 }
 
 bool WorldEnvironmentPanel::HasPendingEdits() const noexcept
@@ -1063,6 +1173,20 @@ void WorldEnvironmentPanel::updateInspection()
         weights.append(QStringLiteral("%1 %2").arg(name, FormatPercent(weight.Weight)));
     }
     const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
+    first_person::PlayableRain rain;
+    if (TryReadWorldRain(mRainSettings, rain, error) == false)
+    {
+        mInspection->setText(error);
+        return;
+    }
+    const bool isSheltered =
+        weather::IsRainSheltered(rain.Shelter, {mInspectX->value(), mInspectY->value(), mInspectZ->value()});
+    const QString exposure = isSheltered == true
+                                 ? u"Rain exposure under roof: 0 mm/h"_s
+                                 : u"Outdoor rain exposure: %1 mm/h"_s.arg(conditions.PrecipitationMillimetresPerHour,
+                                                                           0,
+                                                                           'f',
+                                                                           PRECIPITATION_CODE_DECIMALS);
     const format::ClimateHeaderRecord& header = climate.GetHeader();
     const QString season = DescribeWorldClimateSeason(mDraft, static_cast<foundation::uint64>(mPreviewTick->value()));
     const QString source =
@@ -1087,7 +1211,7 @@ void WorldEnvironmentPanel::updateInspection()
                              .arg(conditions.GroundWindWorld.Y, 0, 'f', 1)
                              .arg(conditions.GroundWindWorld.Z, 0, 'f', 1)
                              .arg(conditions.FogExtinctionPerMetre, 0, 'g', FOG_DECIMALS) +
-                         QStringLiteral("\n") + mWindPreview.Text);
+                         QStringLiteral("\n") + exposure + QStringLiteral("\n") + mWindPreview.Text);
 }
 
 void WorldEnvironmentPanel::updateOrigins()
