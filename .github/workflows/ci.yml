@@ -1473,6 +1473,14 @@ jobs:
       # The configured editor and test graph must compile each source in one target.
       - name: Check that each source compiles once
         run: out/host-tools/venv/bin/python tools/check_build_graph.py out/build/linux-clang-development --summary "$GITHUB_STEP_SUMMARY" --report out/build-graph/linux-clang-development.json
+      # Build the candidate target first in the same Ninja tree. The normal build
+      # reuses it, and the complete luslc_tests check below remains authoritative.
+      - name: Check LUSL formatting early (advisory)
+        if: needs.changes.outputs.validation_tier == 'integration'
+        continue-on-error: true
+        run: |
+          out/host-tools/venv/bin/cmake --build --preset linux-clang-development --target luslc
+          out/host-tools/venv/bin/python tools/luslc/check_format.py --luslc out/build/linux-clang-development/tools/luslc/luslc
       - name: Build every default target with the Editor and shader worker
         run: out/host-tools/venv/bin/cmake --build --preset linux-clang-development
       # The Editor application, GameHost, the World provider and the Renderer build

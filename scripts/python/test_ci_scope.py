@@ -583,6 +583,7 @@ class RequiredGateTests(unittest.TestCase):
         # And the checked list of sub-second unit and Editor tests the build already produced
         # (docs/development/continuous-integration.md#quick-pull-request-tests).
         quick_tests = "Run quick unit and Editor tests"
+        early_format = "Check LUSL formatting early (advisory)"
         camera_pilot = "Run advisory RenderGraph camera pilot"
         # Reads the batch suite's JUnit report even after a failure; never a test or a gate
         # (docs/development/continuous-integration.md#ctest-timeout-headroom).
@@ -590,10 +591,18 @@ class RequiredGateTests(unittest.TestCase):
         titles = [title for title, _ in steps]
         self.assertIn(quick_tests, titles)
         self.assertIn(camera_pilot, titles)
+        self.assertLess(titles.index("Check that each source compiles once"), titles.index(early_format))
+        self.assertLess(titles.index(early_format), titles.index("Build every default target with the Editor and shader worker"))
         for title, body in steps:
             with self.subTest(step=title):
                 runs_tests = "ctest" in body or "ludus_editor_tests" in body or "upload-artifact" in title
-                if title == camera_pilot:
+                if title == early_format:
+                    self.assertIn("if: needs.changes.outputs.validation_tier == 'integration'", body)
+                    self.assertIn("continue-on-error: true", body)
+                    build = "cmake --build --preset linux-clang-development --target luslc"
+                    check = "tools/luslc/check_format.py --luslc out/build/linux-clang-development/tools/luslc/luslc"
+                    self.assertLess(body.index(build), body.index(check))
+                elif title == camera_pilot:
                     self.assertIn("validation_tier == 'integration' && needs.changes.outputs.camera_pilot == 'true'", body)
                     self.assertIn("continue-on-error: true", body)
                     self.assertIn("python3 scripts/python/camera_pilot.py", body)
@@ -1006,6 +1015,10 @@ class DevelopCompilerCacheTests(unittest.TestCase):
         # to the steps a pull request runs before the batch-only tests and journeys.
         compile_steps = editor.split("      - name: Verify unit and Editor tests", 1)[0]
         configure_and_build = self.runs(compile_steps)
+        # Integration builds one default target early in this same tree. No separate
+        # configuration, compiler flags or target exclusions in the warm or full build.
+        self.assertEqual(configure_and_build.pop(1),
+                         "out/host-tools/venv/bin/cmake --build --preset linux-clang-development --target luslc")
         self.assertEqual(self.runs(cache), configure_and_build)
         self.assertEqual(len(configure_and_build), 2)
         self.assertEqual(develop["configure-editor-only"], "'true'")

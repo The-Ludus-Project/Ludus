@@ -51,6 +51,12 @@ inline constexpr foundation::uint32 MAX_CPU_STAGE_INTERFACE_FIELDS = MAX_CPU_STA
 inline constexpr foundation::uint32 MAX_CPU_STAGE_FIELDS = 2U * MAX_CPU_STAGE_INTERFACE_FIELDS;
 /// Largest element stride of a stage input or output, MAX_CPU_STAGE_INTERFACE_FIELDS four-component values.
 inline constexpr foundation::uint32 MAX_CPU_STAGE_STRIDE = MAX_CPU_STAGE_INTERFACE_FIELDS * 16U;
+/// Size of CpuGroupRange in the host kernel ABI.
+inline constexpr foundation::usize CPU_GROUP_RANGE_BYTES = 24;
+/// Size of CpuBufferDescriptor in the host kernel ABI.
+inline constexpr foundation::usize CPU_BUFFER_DESCRIPTOR_BYTES = 40;
+/// Size of CpuDispatchRecord in the host kernel ABI.
+inline constexpr foundation::usize CPU_DISPATCH_RECORD_BYTES = 72;
 /// Largest global parameter block of one kernel: MAX_CPU_BINDINGS pointer-and-count slots.
 inline constexpr foundation::uint32 MAX_CPU_GLOBAL_BYTES = 512;
 /// Byte alignment required of every bound buffer range, and provided by every host allocation.
@@ -261,7 +267,7 @@ LUDUS_INLINE constexpr bool IsCpuDispatchRecordValid(const CpuDispatchRecord& re
 static_assert(sizeof(CpuLayoutHeader) == CPU_LAYOUT_HEADER_BYTES, "CpuLayoutHeader ABI size changed.");
 static_assert(sizeof(CpuParameterRecord) == CPU_PARAMETER_RECORD_BYTES, "CpuParameterRecord ABI size changed.");
 static_assert(sizeof(CpuStageFieldRecord) == CPU_STAGE_FIELD_RECORD_BYTES, "CpuStageFieldRecord ABI size changed.");
-static_assert(sizeof(CpuGroupRange) == 24, "CpuGroupRange ABI size changed.");
-static_assert(sizeof(CpuBufferDescriptor) == 40, "CpuBufferDescriptor ABI size changed.");
-static_assert(sizeof(CpuDispatchRecord) == 72, "CpuDispatchRecord ABI size changed.");
+static_assert(sizeof(CpuGroupRange) == CPU_GROUP_RANGE_BYTES, "CpuGroupRange ABI size changed.");
+static_assert(sizeof(CpuBufferDescriptor) == CPU_BUFFER_DESCRIPTOR_BYTES, "CpuBufferDescriptor ABI size changed.");
+static_assert(sizeof(CpuDispatchRecord) == CPU_DISPATCH_RECORD_BYTES, "CpuDispatchRecord ABI size changed.");
 } // namespace ludus::content::render_graph_format
