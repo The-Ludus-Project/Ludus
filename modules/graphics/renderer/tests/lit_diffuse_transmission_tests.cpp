@@ -27,20 +27,21 @@ constexpr math::Vector3 WHITE{1, 1, 1};
 
 /// Midpoint integration of A(viewCosine) in binary64 with the Lambert cosine mapped out: incident directions are
 /// uniform in azimuth and in squared sine, so their projections cover the unit disk evenly.
-[[nodiscard]] float64 IntegrateTransmission(float64 viewCosine, usize strataPerAxis) noexcept
+template <usize StrataPerAxis>
+[[nodiscard]] float64 IntegrateTransmission(float64 viewCosine) noexcept
 {
     const float64 viewSine = math::Sqrt(1 - viewCosine * viewCosine);
     float64 total = 0;
-    for (usize row = 0; row < strataPerAxis; ++row)
+    for (usize row = 0; row < StrataPerAxis; ++row)
     {
-        const float64 sineSquared = (static_cast<float64>(row) + HALF) / static_cast<float64>(strataPerAxis);
+        const float64 sineSquared = (static_cast<float64>(row) + HALF) / static_cast<float64>(StrataPerAxis);
         const float64 sine = math::Sqrt(sineSquared);
         const float64 cosine = math::Sqrt(1 - sineSquared);
-        for (usize column = 0; column < strataPerAxis; ++column)
+        for (usize column = 0; column < StrataPerAxis; ++column)
         {
             // The integrand is symmetric about the view plane, so half a turn suffices.
             const float64 azimuth =
-                math::kPi * (static_cast<float64>(column) + HALF) / static_cast<float64>(strataPerAxis);
+                math::kPi * (static_cast<float64>(column) + HALF) / static_cast<float64>(StrataPerAxis);
             const float64 lightView = viewSine * sine * math::Cos(azimuth) + viewCosine * cosine;
             // For unit l and v, l.h = sqrt((1 + l.v) / 2).
             const float64 complement = 1 - math::Sqrt(HALF * (1 + lightView));
@@ -48,7 +49,7 @@ constexpr math::Vector3 WHITE{1, 1, 1};
             total += 1 - square * square * complement;
         }
     }
-    return total / static_cast<float64>(strataPerAxis * strataPerAxis);
+    return total / static_cast<float64>(StrataPerAxis * StrataPerAxis);
 }
 
 /// A square emitter facing the receiver at the origin from one metre away.
@@ -149,9 +150,9 @@ TEST_CASE("Lit diffuse transmission fits the integrated Fresnel-weighted Lambert
     for (usize step = 0; step <= COSINE_STEPS; ++step)
     {
         const float64 viewCosine = static_cast<float64>(step) / COSINE_STEPS;
-        const float64 reference = IntegrateTransmission(viewCosine, FINE_STRATA);
+        const float64 reference = IntegrateTransmission<FINE_STRATA>(viewCosine);
         largestRefinement =
-            math::Max(largestRefinement, math::Abs(reference - IntegrateTransmission(viewCosine, COARSE_STRATA)));
+            math::Max(largestRefinement, math::Abs(reference - IntegrateTransmission<COARSE_STRATA>(viewCosine)));
         const float32 fitted = renderer::ComputeLitDiffuseTransmission(static_cast<float32>(viewCosine));
         largestError = math::Max(largestError, math::Abs(static_cast<float64>(fitted) - reference));
         // Never brighter than a white Lambert surface, and never darker towards the normal.

@@ -180,7 +180,9 @@ public:
     /// The reference's mean red radiance of the receiver's diffuse lobe.
     float32 MeasureReference(float32 viewCosine)
     {
-        return captureReference(viewCosine, 1) - captureReference(viewCosine, 0);
+        const float32 white = captureReference(viewCosine, makeSnapshot(1, mProgram));
+        const float32 black = captureReference(viewCosine, makeSnapshot(0, mProgram));
+        return white - black;
     }
 
 private:
@@ -214,12 +216,12 @@ private:
         return snapshot;
     }
 
-    [[nodiscard]] float32 captureReference(float32 viewCosine, float32 albedo)
+    /// Captures the snapshot's mean red radiance and releases the snapshot.
+    [[nodiscard]] float32 captureReference(float32 viewCosine, rr::Snapshot snapshot)
     {
         constexpr uint32 SAMPLES = 4096;
         constexpr usize PIXEL_COUNT = usize{EXTENT} * EXTENT;
         const ObliqueCamera camera = MakeObliqueCamera(viewCosine);
-        rr::Snapshot snapshot = makeSnapshot(albedo, mProgram);
         rr::ReferenceCaptureDescription description;
         description.WorldToClip = camera.WorldToClip;
         description.OrthographicCamera = true;
@@ -259,7 +261,7 @@ private:
 } // namespace
 
 TEST_CASE("Raster environment diffuse matches the reference's Fresnel-weighted Lambert up to grazing views",
-          "[renderer][gpu][environment][lit-diffuse]")
+          "[renderer][gpu][environment][lit-diffuse][reference-compute]")
 {
     rhi::Shutdown();
     const DeviceGuard guard;
