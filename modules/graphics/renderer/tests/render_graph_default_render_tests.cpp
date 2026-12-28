@@ -862,9 +862,30 @@ TEST_CASE("default clustered deferred adds the baked probe volume to GI Probe Re
     CHECK(fixture.Pixels[center + 1] < 10);
     CHECK(fixture.Pixels[center + 2] < 10);
 
+    // The bounce keeps the lit profile's hemispherical diffuse weight up to grazing views. The staged default writes
+    // clamped linear RGBA8, and unclamped probe irradiance is the unit atlas value times its scale.
+    uint64 revision = 1;
+    const renderer::ViewDescription facingCamera = fixture.Cameras[0];
+    fixture.Cameras[0].OrthographicCamera = true;
+    for (const float32 viewCosine : {1.0F, .5F, .2F, .1F})
+    {
+        fixture.Cameras[0].CameraForward = {math::Sqrt(1 - viewCosine * viewCosine), 0, -viewCosine};
+        REQUIRE(update(++revision) == rhi::RasterStatus::Ready);
+        render();
+        constexpr float32 DIELECTRIC_F0 = .04F;
+        constexpr float32 CODE_SCALE = 255;
+        // Declared before measuring: half-float G-buffer storage and the RGBA8 target.
+        constexpr float32 CODE_TOLERANCE = 2;
+        const float32 expectedCodes = CODE_SCALE * inputs.ProbeVolume.IrradianceScale / math::kPiF *
+                                      (1 - DIELECTRIC_F0) * renderer::ComputeLitDiffuseTransmission(viewCosine);
+        CAPTURE(viewCosine, fixture.Pixels[center], expectedCodes);
+        CHECK(math::Abs(static_cast<float32>(fixture.Pixels[center]) - expectedCodes) <= CODE_TOLERANCE);
+    }
+    fixture.Cameras[0] = facingCamera;
+
     // A draw that is not a receiver keeps the realtime G-buffer and stays dark.
     receiverId = fixture.Items[0].SourceId + 1;
-    REQUIRE(update(2) == rhi::RasterStatus::Ready);
+    REQUIRE(update(++revision) == rhi::RasterStatus::Ready);
     CHECK(fixture.Graph.GetReport().Resources.ProbeReceiverDraws == 0);
     render();
     CHECK(fixture.Pixels[center] < 10);
@@ -872,7 +893,7 @@ TEST_CASE("default clustered deferred adds the baked probe volume to GI Probe Re
     // A receiver list with an atlas that does not match its grid is rejected.
     receiverId = fixture.Items[0].SourceId;
     inputs.ProbeVolume.Atlas.Height = ATLAS_HEIGHT + 1;
-    CHECK(update(3) == rhi::RasterStatus::InvalidDescription);
+    CHECK(update(++revision) == rhi::RasterStatus::InvalidDescription);
     CHECK(fixture.Graph.GetReport().Resources.ProbeReceiverDraws == 0);
 }
 
@@ -1548,6 +1569,21 @@ TEST_CASE("default deferred mesh area lights illuminate a receiver with CPU chec
                                                         0,
                                                         1);
         CHECK(math::Abs(float32(fixture.Pixels[center]) - cameraExpected.X * 255) <= 2);
+        // A grazing camera keeps the diffuse light that the CPU check keeps.
+        constexpr float32 GRAZING_COSINE = .1F;
+        viewWorld = {math::Sqrt(1 - GRAZING_COSINE * GRAZING_COSINE), 0, GRAZING_COSINE};
+        fixture.Cameras[0].CameraForward = -viewWorld;
+        REQUIRE(update(false) == rhi::RasterStatus::Ready);
+        render();
+        const math::Vector3 grazingExpected =
+            renderer::internal::EvaluateRasterMeshLight({words.GetData(), words.GetSize()},
+                                                        positionWorld,
+                                                        {0, 0, 1},
+                                                        viewWorld,
+                                                        {.5F, .5F, .5F},
+                                                        0,
+                                                        1);
+        CHECK(math::Abs(float32(fixture.Pixels[center]) - grazingExpected.X * 255) <= 2);
         CHECK(fixture.Graph.GetReport().Resources.CreatedMeshes == beforeCamera.CreatedMeshes);
         CHECK(fixture.Graph.GetReport().Resources.MeshLightBytes == beforeCamera.MeshLightBytes);
         fixture.Cameras[0].CameraForward = {0, 0, -1};

@@ -478,4 +478,11 @@ struct LightingOutput final
                                                 ludus::foundation::math::Vector3 view,
                                                 ludus::foundation::math::Vector3 light,
                                                 ludus::foundation::math::Vector3& output) noexcept;
+/// Share of a uniform environment's irradiance that the Fresnel-weighted Lambert lobe of EvaluateLitBrdf reflects,
+/// before base color: A(viewCosine) = (1 / pi) * integral of (1 - (1 - l.h)^5) * max(n.l, 0) over incident directions
+/// l, with h the half vector. The lobe's directional albedo is baseColor * (1 - metallic) * (1 - F0) * A. The raster
+/// profile weights environment, baked and mesh-light irradiance with it, through the same cubic fit.
+/// @param viewCosine N dot V in [0,1]; values outside are clamped and NaN is not admitted.
+/// @return A within 1e-4 of its integral, between 0.971 at grazing and 1 at normal view.
+[[nodiscard]] ludus::foundation::float32 ComputeLitDiffuseTransmission(ludus::foundation::float32 viewCosine) noexcept;
 } // namespace ludus::graphics::renderer

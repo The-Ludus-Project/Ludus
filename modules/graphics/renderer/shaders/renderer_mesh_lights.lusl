@@ -25,7 +25,7 @@ extern slang "renderer_shadow_depth.slang"
 };
 extern slang
 {
-    float32 ComputeFifth(float32 x);
+    float32 ComputeLitDiffuseTransmission(float32 viewCosine);
     Texture2D<float32x4> meshLightShadowAtlas;
     StructuredBuffer<float32x4> meshLightWords;
     struct SurfaceSample
@@ -341,8 +341,8 @@ MeshLightReceiver MakeMeshLightReceiver(in SurfaceSample surface, float32x3 posi
                                       dot(surface.ViewDirectionWorld, receiver.BitangentWorld),
                                       nv);
     float32x3 f0 = lerp(float32x3(MESH_LIGHT_DIELECTRIC_F0), surface.BaseColor.rgb, surface.Metallic);
-    float32x3 fresnel = f0 + (1 - f0) * ComputeFifth(1 - nv);
-    receiver.DiffuseAlbedo = surface.BaseColor.rgb * (1 - surface.Metallic) * (1 - fresnel);
+    // The lobe's mean over the hemisphere stands in for its mean over the emitter (render-graph-authoring.md).
+    receiver.DiffuseAlbedo = surface.BaseColor.rgb * (1 - surface.Metallic) * (1 - f0) * ComputeLitDiffuseTransmission(nv);
     SpecularLtc specular = LookupSpecularLtc(surface.Roughness, viewTangent, f0);
     receiver.HasSpecular = TryMakeLinearlyTransformedCosine(inverseTransform = specular.InverseTransform, outDistribution => receiver.Distribution);
     receiver.SpecularAlbedo = ComputeSpecularLtcAlbedo(specular, f0);
