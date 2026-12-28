@@ -195,6 +195,11 @@ if(LUDUS_BUILD_TESTS)
     target_link_libraries(ludus_rhi_reference_backend PRIVATE Ludus::GraphicsRhi)
     target_compile_options(ludus_rhi_reference_backend PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
     ludus_apply_project_defaults(ludus_rhi_reference_backend)
+    # The renderer and World Data publication tests drive the reference backend through this device.
+    add_library(ludus_rhi_reference_device OBJECT tests/reference_device.cpp)
+    target_include_directories(ludus_rhi_reference_device PRIVATE src)
+    target_link_libraries(ludus_rhi_reference_device PRIVATE Ludus::GraphicsRhi)
+    ludus_apply_project_defaults(ludus_rhi_reference_device)
     add_executable(ludus_rhi_lifecycle_tests
         tests/lifecycle_tests.cpp
         tests/gpu_scope_tests.cpp
