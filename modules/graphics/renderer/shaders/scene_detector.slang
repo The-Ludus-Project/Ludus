@@ -460,12 +460,14 @@ SceneDetectorCell FinishSceneDetectorCell(SceneContext scene, SceneDetector dete
         cell.Field.w = PackSceneDetectorHeader(sum.Status, sum.Flags & 262144u);
         return cell;
     }
-    float power = (sum.PowerSamples > 0u) ? (sum.Power / sum.Sensitivity) : dot(sum.CenterFields.xy, sum.CenterFields.xy);
+#line 532 "scene_detector.lusl"
+    float weight = ((sum.Flags & 262144u) != 0u) ? sum.Sensitivity : float(sum.PowerSamples);
+    float power = (sum.PowerSamples > 0u) ? (sum.Power / weight) : dot(sum.CenterFields.xy, sum.CenterFields.xy);
     cell.Field = uint4(asuint(sum.CenterFields.xy), asuint(power), PackSceneDetectorHeader(sum.Status, sum.Flags));
     cell.Diffracted.xy = asuint(sum.CenterFields.zw);
     return cell;
 }
-#line 538 "scene_detector.lusl"
+#line 540 "scene_detector.lusl"
 bool TryIntersectSceneDetector(SceneDetector detector, Ray ray, out float outDistanceWorld, out uint outCellIndex)
 {
     outDistanceWorld = 0.0f;
@@ -483,7 +485,7 @@ bool TryIntersectSceneDetector(SceneDetector detector, Ray ray, out float outDis
     }
     float3 offsetWorld = (ray.OriginWorld + (ray.DirectionWorld * alongWorld)) - detector.CenterWorld;
     float2 window = (float2(dot(offsetWorld, detector.AxisXWorld), dot(offsetWorld, detector.AxisYWorld)) / detector.SizeWorld) + 0.5f;
-#line 556 "scene_detector.lusl"
+#line 558 "scene_detector.lusl"
     if (((((window.x >= 0.0f) && (window.x < 1.0f)) && (window.y >= 0.0f)) && (window.y < 1.0f)) == false)
     {
         return false;

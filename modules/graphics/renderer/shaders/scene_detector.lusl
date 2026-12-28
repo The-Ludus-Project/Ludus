@@ -528,7 +528,9 @@ SceneDetectorCell FinishSceneDetectorCell(SceneContext scene, SceneDetector dete
         cell.Field.w = PackSceneDetectorHeader(sum.Status, sum.Flags & LUDUS_DETECTOR_HEADER_LINEAR_X_V1);
         return cell;
     }
-    float32 power = sum.PowerSamples > 0 ? sum.Power / sum.Sensitivity : dot(sum.CenterFields.xy, sum.CenterFields.xy);
+    // Uniform estimators such as the optical slice count every draw, including null draws with zero power.
+    float32 weight = (sum.Flags & LUDUS_DETECTOR_HEADER_LINEAR_X_V1) != 0 ? sum.Sensitivity : float32(sum.PowerSamples);
+    float32 power = sum.PowerSamples > 0 ? sum.Power / weight : dot(sum.CenterFields.xy, sum.CenterFields.xy);
     cell.Field = uint32x4(asuint(sum.CenterFields.xy), asuint(power), PackSceneDetectorHeader(sum.Status, sum.Flags));
     cell.Diffracted.xy = asuint(sum.CenterFields.zw);
     return cell;
