@@ -70,6 +70,18 @@ struct Access final
     {
         return mapOrNull != nullptr ? mapOrNull->mDataOrNull : nullptr;
     }
+    static uint64 Owner(SkinPose value) noexcept
+    {
+        return value.mOwner;
+    }
+    static uint64 Generation(SkinPose value) noexcept
+    {
+        return value.mGeneration;
+    }
+    static usize Slot(SkinPose value) noexcept
+    {
+        return value.mSlot;
+    }
     template <typename T>
     static uint64 Owner(T value) noexcept
     {
@@ -97,6 +109,14 @@ struct Access final
         value.Owner = identity.Owner;
         value.Generation = identity.Generation;
         value.Slot = static_cast<uint32>(identity.Slot);
+        return value;
+    }
+    static SkinPose MakeSkinPose(Identity identity) noexcept
+    {
+        SkinPose value;
+        value.mOwner = identity.Owner;
+        value.mGeneration = identity.Generation;
+        value.mSlot = static_cast<uint32>(identity.Slot);
         return value;
     }
 };
@@ -4586,7 +4606,7 @@ Status Renderer::CreateSkinPose(Mesh mesh, const SkinPoseDescription& descriptio
     const Status created = mState->SkinPoses.Create(mState->Device, source, description, identity);
     if (Accepted(created) == true)
     {
-        outPose = Access::Make<SkinPose>({mState->Owner, identity.Generation, identity.Slot});
+        outPose = Access::MakeSkinPose({mState->Owner, identity.Generation, identity.Slot});
     }
     return created;
 }

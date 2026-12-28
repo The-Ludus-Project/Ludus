@@ -61,9 +61,9 @@ struct SkinnedVertex final
 struct SkinPose final
 {
 private:
-    ludus::foundation::uint64 Owner = 0;
-    ludus::foundation::uint64 Generation = 0;
-    ludus::foundation::uint32 Slot = 0;
+    ludus::foundation::uint64 mOwner = 0;
+    ludus::foundation::uint64 mGeneration = 0;
+    ludus::foundation::uint32 mSlot = 0;
     /// Grants the private renderer access to assign and validate this incarnation.
     friend struct internal::Access;
 };
