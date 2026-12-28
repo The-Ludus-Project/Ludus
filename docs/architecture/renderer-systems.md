@@ -3860,6 +3860,23 @@ That is 2.9 µm at 3 m and 95 µm at 100 m, measured along the ray. An occluder
 farther from the light still casts its shadow. On the bare Flower filament, coil
 turns inside the remainder add back about 0.2% of the light that they should block.
 
+**What each path lost before.** Each regression lights a receiver 3 m away with a
+square wire 2 µm across. The GPU preview uses a grid of 1,024 such wires, because
+its output holds 8 bits per channel. The table gives the share of the light that
+each path kept while its ray ended one representable step early. All of them now
+stay within their test's tolerance.
+
+| Path | Light kept | Test tolerance |
+| --- | --- | --- |
+| Render graph, compute BVH, from LUSL or Slang | 70.9% | 0.2% |
+| GPU preview, software traversal | 88.6% | 1% |
+| One-more-vertex oracle, CPU | 97.2% | 0.2% |
+
+The GPU paths round more because they intersect in `float32`. The regressions also
+place a blocker 15 µm in front of the wire, which must hide all of its light. On the
+GPU paths, a blocker 2.2 µm in front of a point light must hide it too. That blocker
+is inside the remainder, so it shows that point lights keep the one-step rule.
+
 **Why not skip the sampled triangle.** On that filament a quarter of the wrongly
 blocked `float32` rays hit a neighbouring emitter triangle. Skipping only the
 sampled one still lost 1.1% of the light.

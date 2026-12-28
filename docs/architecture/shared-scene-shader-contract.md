@@ -404,8 +404,9 @@ light it offsets the endpoint against the sample's direction, toward the positio
 the sample was taken from, and excludes the numerical endpoint from the segment.
 Any endpoint with a valid `TriangleIndex` lies on a surface, and its segment ends
 at the [surface endpoint bound](renderer-systems.md#exclude-a-shadow-rays-own-endpoint).
-Point and spot lights, and any other endpoint without a triangle, end one
-representable step early.
+Another surface within that bound of the endpoint is ignored with it. Point and
+spot lights, and any other endpoint without a triangle, end one representable
+step early.
 Offsetting toward the already offset ray origin would put both points on the same
 side when the endpoint lies on the origin's own surface, leaving no unit direction. Other triangles of the same emitter can occlude.
 An infinite endpoint traces to a conservative scene exit distance; this shadow
