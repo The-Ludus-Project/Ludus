@@ -163,6 +163,7 @@ public:
     [[nodiscard]] SpriteAtlasStatus
     TryGetFrame(uint32 slot, SpriteFrame& outFrame, SpriteAtlasDiagnostic& outDiagnostic) const noexcept;
     /// @brief Find a clip by its exact name.
+    /// @param name Clip name from the recipe.
     /// @param outClip Written only on Ok.
     /// @return Ok, InvalidArgument for an invalid view, or ClipUnavailable.
     [[nodiscard]] SpriteAtlasStatus TryFindClip(std::string_view name, SpriteClip& outClip) const noexcept;

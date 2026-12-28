@@ -15,11 +15,11 @@
 ///
 /// An atlas is little-endian and tightly packed, in this order:
 ///
-///   1. A HEADER_BYTES header.
-///   2. PageCount page records (PAGE_RECORD_BYTES each).
-///   3. FrameCount frame records (FRAME_RECORD_BYTES each) in authored slot order.
-///   4. ClipCount clip records (CLIP_RECORD_BYTES each).
-///   5. The pages' texels in page order, without gaps: rows top to bottom, TEXEL_BYTES per texel.
+/// 1. A HEADER_BYTES header.
+/// 2. PageCount page records (PAGE_RECORD_BYTES each).
+/// 3. FrameCount frame records (FRAME_RECORD_BYTES each) in authored slot order.
+/// 4. ClipCount clip records (CLIP_RECORD_BYTES each).
+/// 5. The pages' texels in page order, without gaps: rows top to bottom, TEXEL_BYTES per texel.
 ///
 /// - A texel is RGBA8. RGB is the sRGB encoding of linear colour multiplied by coverage; A is linear coverage. A
 ///   renderer samples pages through an sRGB view, so decoding precedes filtering and a transparent edge cannot add

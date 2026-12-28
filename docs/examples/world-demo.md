@@ -266,6 +266,9 @@ frames and differ by tint.
 
 ![The first room in the Editor's World viewport and in Play, with the same walk sprites at the same pixels](images/world-demo-sprites.png)
 
+The capture above holds both actors on one frame each, so the images can be
+compared. The lower row enlarges the player and the guard four times.
+
 To use your own art, draw a PNG grid and describe it in a recipe beside it:
 
 ```json

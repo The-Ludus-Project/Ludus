@@ -1,3 +1,3 @@
-# Sprites
+# GraphicsSprites
 
-See [Atlas-backed sprites](../../../docs/architecture/renderer-systems.md#atlas-backed-sprites).
+Read the [atlas-backed sprites guide](../../../docs/architecture/renderer-systems.md#atlas-backed-sprites) for the canonical documentation.

@@ -5882,13 +5882,41 @@ as the World demo's spawn dust, lie beneath them.
 
 **Pairing with the view.** `RasterViewport::UpdateWithOverlay` makes a view and
 its sprites drawable together. Until both are ready, and after either fails, the
-previous pair stays on screen.
+previous pair stays on screen. The World demo starts no newer view while one is
+still preparing. When an upload takes longer than a frame, that frame repeats the
+last image: about one frame in ten on llvmpipe.
 
 **Editor viewport.** The World viewport draws the same atlas, placement and
 Reinhard tone curve as the game when it shows the unlit Albedo view. It turns off
 spatial antialiasing there, since that filter would blend pixel edges the game
 keeps sharp. Other views, ray inspection and the browser Editor draw actors as
 the coloured quads they are picked by.
+
+#### Editor, Play and installed player
+
+On Linux with software Vulkan (llvmpipe), the same World was drawn in the Editor's
+World viewport, in Play and by a player built against the installed SDK. That
+player ran from another folder with the SDK and its build tree moved away. The
+World holds four sprites on fixed slots over two layers, two of them mirrored.
+
+The test allows a difference of two codes in each eight-bit channel. All three
+images were identical at 577 × 754 pixels (three pixels per texel) and at
+450 × 424 pixels (two per texel), after resizing the same viewport between them.
+The corner under the Editor's axis gizmo is not compared. In Play and in the
+installed player, a walking guard also stepped from slot 2 to slot 3 and wrapped
+from slot 5 to slot 0. A World being edited shows the clip's first frame.
+
+![Marker sprites at two scales in the Editor, Play and the relocated installed player; the grey player covers a guard, and mirrored cells keep their pink corner on the outer side](../assets/renderer/sprite-marker-comparison.png)
+
+Metal, Direct3D 12, WebGPU and physical Vulkan adapters have not run this
+comparison. The [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger)
+lists those gaps. To repeat the comparison with an installed player, set
+`LUDUS_TEST_WORLD_DEMO_PLAYER` to its path:
+
+```bash
+LUDUS_TEST_WORLD_DEMO_PLAYER=/path/to/ludus_world_demo xvfb-run -a -s '-screen 0 1600x1000x24' \
+  env QT_QPA_PLATFORM=xcb out/build/linux-clang-development/apps/editor/ludus_editor_tests '[sprites][.play-native]'
+```
 
 #### Trimmed frames
 
