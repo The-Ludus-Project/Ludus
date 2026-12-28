@@ -31,6 +31,13 @@ class PullRequestTestListTests(unittest.TestCase):
         tests = [record("a_tests"), record("b_tests", ("editor", "layout"), TIMEOUT=MAX_TIMEOUT_SECONDS)]
         self.assertEqual(test_failures(["a_tests", "b_tests"], tests), [])
 
+    def test_accepts_a_quick_build_contract_and_lists_the_browser_dependency_check(self):
+        # Batch 52199290698: this one-second check failed eight jobs minutes after the change that broke it merged.
+        name = "ludus_editor_browser_dependencies"
+        self.assertIn(name, read_names(LIST.read_text(encoding="utf-8")))
+        self.assertEqual(test_failures([name], [record(name, ("build-contract", "editor"), TIMEOUT=120)]), [])
+        self.assertEqual(len(test_failures([name], [record(name, ("build-contract",))])), 1)
+
     def test_reports_each_entry_that_cannot_run_quickly_and_once(self):
         tests = [
             record("gpu_tests", ("unit", "gpu")),
