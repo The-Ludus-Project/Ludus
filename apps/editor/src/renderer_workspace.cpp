@@ -60,6 +60,7 @@
 #include "internal/render_script_panel.h"
 #include "internal/renderer_workspace.h"
 #include "internal/theme_colour.h"
+#include "internal/window_teardown.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -118,6 +119,7 @@
 #include <QPair>
 #include <QPalette>
 #include <QPlainTextEdit>
+#include <QPoint>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -1759,14 +1761,15 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
             &ViewportFramePump::Wake);
 #endif
     connect(mLayoutX, &QSpinBox::editingFinished, this, [this]() {
-        if (mSelectedNode.isEmpty() == false)
+        // Focus loss finishes editing even when nothing was typed. Storing the shown position then would add a layout
+        // entry to a node that has none, and mark the graph as changed.
+        const QPoint position(mLayoutX->value(), mLayoutY->value());
+        if (mSelectedNode.isEmpty() == true || position == getSelectedNodePosition())
         {
-            documentEdited(mDocument.MoveNode(mSelectedFile,
-                                              mSelectedConfiguration,
-                                              mSelectedNode,
-                                              mLayoutX->value(),
-                                              mLayoutY->value()));
+            return;
         }
+        documentEdited(
+            mDocument.MoveNode(mSelectedFile, mSelectedConfiguration, mSelectedNode, position.x(), position.y()));
     });
     connect(mLayoutY, &QSpinBox::editingFinished, mLayoutX, &QSpinBox::editingFinished);
     connect(remove, &QPushButton::clicked, this, &RendererWorkspace::RemoveSelectedNodes);
@@ -2077,6 +2080,12 @@ bool RendererWorkspace::RestoreSourceViewState(const QJsonObject& state)
 
 RendererWorkspace::~RendererWorkspace()
 {
+    // ~QWidget closes a workspace shown as its own window after the members are gone, and a focused field would then
+    // commit into them. Hide it first, so that commit reaches a whole workspace.
+    if (isWindow() == true)
+    {
+        hide();
+    }
     // The panel and actions read the controller, which reads the document and preview.
     delete mLogicPanelOrNull;
     mLogicPanelOrNull = nullptr;
@@ -4030,6 +4039,11 @@ void RendererWorkspace::documentEdited(RenderGraphDocumentStatus status,
         mStatus->setText(DescribeStatus(status));
         return;
     }
+    // The document already holds the edit, and a window that is being destroyed deletes these views: skip the refresh.
+    if (IsWindowBeingDestroyed(*this) == true)
+    {
+        return;
+    }
     if (mDocument.GetFiles().contains(mSelectedFile) == false)
     {
         mSelectedFile = mDocument.GetRootGraph();
@@ -4240,6 +4254,11 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
 
 void RendererWorkspace::renderInspector()
 {
+    // TakeInspectorPanel lets another window own the panel, and that window can be destroyed while a field has focus.
+    if (IsWindowBeingDestroyed(*mInspector) == true)
+    {
+        return;
+    }
     // A field's own commit (Return, focus loss, activation, Apply) re-renders the inspector
     // from inside that widget's event handler. Deleting the widget there is a use-after-free,
     // so detach and hide the old rows now and let the event loop delete them.
@@ -4306,24 +4325,29 @@ void RendererWorkspace::renderInspector()
     populateGraphSettings(*mFields, *mInspector);
     populateLightTransport(*mFields, *mInspector);
     FitPropertiesToWidth(*mInspector);
-    int32 x = 0;
-    int32 y = 0;
-    const QJsonObject layout = selectedConfiguration().value(QStringLiteral("layout")).toObject();
-    const QJsonArray positions = layout.value(QStringLiteral("positions")).toArray();
-    for (const QJsonValueConstRef position : positions)
-    {
-        if (position.toObject().value(QStringLiteral("node")).toString() == mSelectedNode)
-        {
-            x = position.toObject().value(QStringLiteral("x")).toInt();
-            y = position.toObject().value(QStringLiteral("y")).toInt();
-        }
-    }
+    const QPoint position = getSelectedNodePosition();
     mLayoutX->blockSignals(true);
     mLayoutY->blockSignals(true);
-    mLayoutX->setValue(x);
-    mLayoutY->setValue(y);
+    mLayoutX->setValue(position.x());
+    mLayoutY->setValue(position.y());
     mLayoutX->blockSignals(false);
     mLayoutY->blockSignals(false);
+}
+
+QPoint RendererWorkspace::getSelectedNodePosition() const
+{
+    const QJsonObject layout = selectedConfiguration().value(QStringLiteral("layout")).toObject();
+    const QJsonArray entries = layout.value(QStringLiteral("positions")).toArray();
+    QPoint position;
+    for (const QJsonValueConstRef value : entries)
+    {
+        const QJsonObject entry = value.toObject();
+        if (entry.value(QStringLiteral("node")).toString() == mSelectedNode)
+        {
+            position = QPoint(entry.value(QStringLiteral("x")).toInt(), entry.value(QStringLiteral("y")).toInt());
+        }
+    }
+    return position;
 }
 
 void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inoutParent)
