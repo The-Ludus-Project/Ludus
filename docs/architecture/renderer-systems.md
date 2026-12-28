@@ -9008,6 +9008,86 @@ for [CPU skin](../assets/renderer/reference-skin-bust/front-skin-cpu.png),
 [Metal skin](../assets/renderer/reference-skin-bust/front-skin-gpu.png), and the
 [Metal control](../assets/renderer/reference-skin-bust/front-control-gpu.png).
 
+#### Vulkan finite-slab validation
+
+On a physical Intel UHD Graphics 620 (Mesa 26.2.4, Ubuntu 26.04.1), the same
+cases passed at commit `38e49961c` with kernel version 24, built with the
+`linux-clang-development` preset. Seeds, samples and tolerances match the
+[Metal run](#metal-finite-slab-validation).
+
+| Thickness | Red base colour | Reflected, comparator | CPU | Vulkan | Transmitted, comparator | CPU | Vulkan |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 mm | 0.8 | 0.2515 | 0.2516 | 0.2516 | 0.2301 | 0.2326 | 0.2326 |
+| 15 mm | 0.8 | 0.5288 | 0.5376 | 0.5376 | 0.3286 | 0.3294 | 0.3294 |
+| 25 mm | 0.8 | 0.6392 | 0.6486 | 0.6486 | 0.2551 | 0.2576 | 0.2576 |
+| 50 mm | 0.8 | 0.7171 | 0.7256 | 0.7256 | 0.1073 | 0.1099 | 0.1099 |
+| 160 mm | 0.8 | 0.7346 | 0.7418 | 0.7418 | 0.0028 | 0.0029 | 0.0029 |
+| 100 mm | 0.788224 | 0.7227 | 0.7305 | 0.7305 | 0.0181 | 0.0185 | 0.0185 |
+
+The largest CPU/Vulkan mean difference was 0.000029, and the Vulkan and Metal means
+differ by at most 0.000006. The largest difference from the comparator was the
+same 0.0094 as on Metal, at 25 mm. Reflected plus transmitted light stayed within
+the incident light in every channel. The 1 m control returned exactly zero light
+to its unlit side.
+
+At the authored distances, each bin of the shadow-edge profile agrees between the CPU
+oracle and Vulkan within 0.000004. At a thousandth of them, the largest difference is
+0.0012, in the narrow transition where a few paths decide the result. Both
+implementations pass the analytic edge check.
+
+The lit room ran six seeds at depths 1 and 4 with both light-sampling modes. Every
+seed's image means agree within 0.00006 per channel for direct light and total
+radiance, and within 0.0000002 for indirect light. No camera ray sees the emitter,
+so emission is zero. The scene has no directional light, so the two modes return
+the same values. The Slang-original and LUSL kernels committed identical pixels.
+
+The [raw Vulkan measurements](../assets/renderer/reference-skin-slab-vulkan.json)
+hold every slab channel, shadow-edge bin and lit-room seed. To repeat the run, name
+the driver so that the loader cannot select a software adapter:
+
+```sh
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json ctest -V \
+  --test-dir out/build/linux-clang-development \
+  -R 'ludus_renderer_reference: Reference skin'
+```
+
+The first run compiles each reference kernel in the driver. On this machine, one
+compile takes several minutes and about 3 GB of memory. The lit-room case prepares
+two kernels and exceeded its 300-second CTest limit until the driver's shader cache
+held both. It then passed in 53 seconds.
+
+The [character bust](#current-character-bust-and-ear) was replayed at the same commit
+through the `[skin-bust]` case of `ludus_editor_tests`: 96×96 pixels, 1,024 samples
+per pixel, depth 3 and seed 1373. The columns match the Metal table above.
+
+| View | Skin CPU | Skin Vulkan | Metallic/roughness Vulkan | Skin / control | CPU/Vulkan mean pixel difference, relative to brightest pixel |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Front | 633.700131 | 633.703706 | 634.571699 | 0.9986 | 1.80215e-06 |
+| Back | 33.806343 | 33.806546 | 32.919483 | 1.0269 | 3.78828e-07 |
+
+The visible ear totals 8.751718 on the CPU oracle, 8.751725 on Vulkan and 8.309035
+for the Vulkan control, the same 5.33% gain as on Metal. The two CPU images are
+identical to the ones shown above, and no 8-bit channel in the Vulkan images differs
+from Metal by more than one level. The
+[raw Vulkan totals and capture hashes](../assets/renderer/reference-skin-bust/linear-totals-vulkan.json)
+include the ear region.
+
+**Direct3D 12 and WebGPU.** Neither profile is qualified:
+
+- Direct3D 12 builds exclude the reference kernels because they
+  [fail DXIL validation](windows-direct3d12.md).
+  [#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242) owns admission. No
+  physical Windows adapter is available either.
+- Chrome 159 on the same Intel adapter accepts the trace kernel's WGSL but cannot
+  create its pipeline. In three of three attempts the browser's GPU process ended
+  after 10 to 18 minutes of compiling, having grown to about 5.3 GB in the two
+  attempts that were sampled. The attempt with browser logging reported a trap (exit
+  code 133). [#4324](https://github.com/The-Ludus-Project/Ludus/issues/4324) owns
+  the repair.
+
+[#4325](https://github.com/The-Ludus-Project/Ludus/issues/4325) tracks the skin
+captures on both backends.
+
 #### Separating skin reflectance and diffusion
 
 [Study #2545](https://github.com/The-Ludus-Project/Ludus/issues/2545) asks whether

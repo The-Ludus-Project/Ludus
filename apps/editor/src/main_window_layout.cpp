@@ -844,6 +844,7 @@ void MainWindow::BuildUi()
     RuntimeLabel_ = new QLabel(inspector);
     RuntimeLabel_->setObjectName(QStringLiteral("runtimeStatus"));
     RuntimeLabel_->setText(QStringLiteral("No runtime."));
+    RuntimeLabel_->setTextFormat(Qt::PlainText);
     RuntimeLabel_->setWordWrap(true);
     Properties_ = new QTableWidget(inspector);
     Properties_->setColumnCount(3);
