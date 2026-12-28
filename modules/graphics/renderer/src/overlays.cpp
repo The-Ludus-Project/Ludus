@@ -865,7 +865,7 @@ Status OverlayRenderer::GetStatus(PreparedOverlay overlay) noexcept
     {
         return v->Setup;
     }
-    if (v->IsUploadOwned)
+    if (v->IsUploadOwned == true)
     {
         auto status = rhi::GetStatus(s.Device, v->Upload);
         if (status != Status::Ready)

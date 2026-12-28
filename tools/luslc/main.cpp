@@ -50,7 +50,7 @@ const std::string_view USAGE =
     "       luslc lsp    [--root DIR] [--include-directory DIR]... [--style strict|warn|off]\n"
     "                    [--argument-bindings compatible|directional] [--define NAME=VALUE]...\n"
     "                    [--translation-unit SOURCE]\n"
-    "format packs calls at ColumnLimit (default 120). Set ColumnLimit to 0 in .lusl-format to keep call breaks.\n"
+    "format wraps shaders at ColumnLimit (default 120). Set ColumnLimit to 0 in .lusl-format to keep authored breaks.\n"
     "--show-style lists the Ludus preset and inherited shader properties with their origins, without edits.\n"
     "SOURCE, FILE and --include-directory are '/'-separated paths relative to --root (default: the\n"
     "current directory). Calls with an out or inout parameter name every argument: 'name = input',\n"
@@ -556,8 +556,8 @@ int RunFormat(const Options& options, const filesystem::Directory& root) noexcep
         const language::Status resolved = language::ResolveFormatStyle(root, MakeView(path), dialect, style);
         for (const language::StyleProperty& diagnostic : style.Diagnostics)
         {
-            const Line line = DescribeStyleProperty(diagnostic);
-            WriteError(line.GetView());
+            const language::StyleRowText row = language::DescribeStyleProperty(diagnostic);
+            WriteError(row.GetView());
             WriteError("\n");
         }
         if (resolved != language::Status::Ready)
@@ -582,9 +582,8 @@ int RunFormat(const Options& options, const filesystem::Directory& root) noexcep
             }
             for (const language::StyleProperty& property : style.Properties)
             {
-                Line line = DescribeStyleProperty(property);
-                line.Append("\n");
-                if (WriteAll(STANDARD_OUTPUT, line.GetView()) == false)
+                const language::StyleRowText row = language::DescribeStyleProperty(property);
+                if (WriteAll(STANDARD_OUTPUT, row.GetView()) == false || WriteAll(STANDARD_OUTPUT, "\n") == false)
                 {
                     return EXIT_FAILED;
                 }
@@ -593,7 +592,8 @@ int RunFormat(const Options& options, const filesystem::Directory& root) noexcep
         }
         if (isSlang == true)
         {
-            WriteError("Use --show-style to inspect Slang. luslc formats LUSL only.\n");
+            WriteError("luslc formats LUSL only. Format Slang with the SDK's ludus_tools/slang_format.py; "
+                       "--show-style inspects its options.\n");
             return EXIT_FAILED;
         }
         const std::string_view text = ViewText(snapshot.GetFiles()[0].Text);

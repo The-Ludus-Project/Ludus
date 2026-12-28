@@ -2995,9 +2995,14 @@ void WorldWorkspace::SceneCompleted(bool accepted)
     ValidatedWorld_ = Document_.Encode();
     Render();
     restoreVoxelPreview();
-    Changed(isImporting == true
-                ? QStringLiteral("Scene imported. Select its entities to edit placement and gameplay components.")
-                : QStringLiteral("Scene assets validated."));
+    QString status = QStringLiteral("Scene assets validated.");
+    if (isImporting == true)
+    {
+        status = Scene_->GetPublicationNotice().isEmpty() == false
+                     ? Scene_->GetPublicationNotice()
+                     : QStringLiteral("Scene imported. Select its entities to edit placement and gameplay components.");
+    }
+    Changed(status);
     if (SavePending_)
     {
         SavePending_ = false;

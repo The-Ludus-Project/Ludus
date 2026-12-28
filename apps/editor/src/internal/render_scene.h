@@ -40,6 +40,7 @@ struct ViewDescription;
 namespace ludus::editor
 {
 class WorldDocument;
+struct PreviewGroom;
 
 /// Where a World's render extraction comes from; one World has at most one source.
 enum class RenderSceneSource : foundation::uint8
@@ -396,6 +397,8 @@ struct RenderScene final
     PreviewSprites Sprites;
     /// Display curve of the Albedo view. A scene that shows a game's own image uses that game's curve.
     graphics::renderer::ToneCurve DisplayCurve = VIEWPORT_TONE_CURVE;
+    /// Immutable, world-space geometry for reference capture only. Shared across frozen generations.
+    foundation::SharedPtr<const PreviewGroom> GroomOrNull;
     foundation::math::Vector3 Center{};
     foundation::float32 Radius = 1;
     QByteArray Identity;

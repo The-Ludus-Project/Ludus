@@ -33,6 +33,7 @@ ludus_editor_environment_pack_tests
 ludus_editor_geometry_tests
 ludus_editor_problem_report_tests
 ludus_editor_reference_window_layout
+ludus_editor_scene_publication
 ludus_editor_spacing_lint
 ludus_editor_ui_settings_tests
 ludus_editor_voxel_edits
@@ -82,6 +83,7 @@ ludus_geometry_alloc_tests
 ludus_geometry_content_alloc_tests
 ludus_geometry_content_tests
 ludus_geometry_format_tests
+ludus_graphics_sprites_tests
 ludus_graphics_text_tests
 ludus_human_hair_tests
 ludus_human_population_tests
@@ -150,6 +152,8 @@ ludus_shader_interface_tests
 ludus_shader_language_tests
 ludus_smoke_lifecycle_tests
 ludus_smoke_simulation_tests
+ludus_sprite_atlas_tests
+ludus_sprite_format_tests
 ludus_static_game_host_tests
 ludus_string_dictionary_format_tests
 ludus_string_dictionary_tests
