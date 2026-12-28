@@ -8,6 +8,7 @@
 #include "internal/main_window.h"
 #include "internal/native_debug_workspace.h"
 #include "internal/play_capture.h"
+#include "internal/play_process.h"
 #include "internal/script_workspace.h"
 #include "internal/state_view.h"
 
@@ -20,6 +21,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -40,6 +42,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBlock>
 #include <QTextBrowser>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -1111,4 +1114,418 @@ TEST_CASE("Luau completes the hosted binding and formats the authored draft", "[
     REQUIRE(Await([&]() { return editor->toPlainText().contains(QStringLiteral("local answer = 1")); }) == true);
     workspace.Undo();
     CHECK(editor->toPlainText() == unformatted);
+}
+
+namespace
+{
+constexpr QStringView SCRIPT_PRESET = u"linux-clang-development";
+constexpr QStringView GRAPH_ASSET = u"0000000000000100";
+constexpr QStringView SOURCE_ASSET = u"0000000000000101";
+/// Lines of encounter.luau that the fixture program runs, in order.
+constexpr int FIRST_SCRIPT_LINE = 11;
+constexpr int SECOND_SCRIPT_LINE = 12;
+constexpr int LAST_SCRIPT_LINE = 13;
+constexpr int BIND_WAIT_MILLISECONDS = 10000;
+
+struct PausedScriptProgram
+{
+    /// Asset that the simulated host runs; its cooked evidence matches the saved project sources.
+    QString Asset;
+    /// Compiled [line, node] pairs in execution order.
+    QJsonArray Lines;
+    /// Script invocations that one advancing tick starts.
+    int ScriptsPerTick = 1;
+};
+
+/// SHA-256 of a graph without its layout, as the cook records it. The sample's nodes and variables are sorted.
+QString GetAuthoredGraphHash(const QByteArray& graph)
+{
+    QJsonObject value = QJsonDocument::fromJson(graph).object();
+    value.remove(QStringLiteral("layout"));
+    const QByteArray bytes = QJsonDocument(value).toJson(QJsonDocument::Compact);
+    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
+
+/// A cooked scripted-game copy whose Play supervisor is paused_script_host_fixture.py. The sample's own module
+/// starts no script under Editor Pause, so a real session of it cannot reach a breakpoint through Step.
+struct PausedScriptProject
+{
+    QTemporaryDir Directory;
+    QString Package = QString(64, QLatin1Char('a'));
+
+    PausedScriptProject()
+    {
+        REQUIRE(Directory.isValid());
+        const QString root = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+        CopyScriptedGame(root, Directory);
+        REQUIRE(QDir(Directory.path()).mkpath(QStringLiteral("scripts/python")));
+        REQUIRE(QFile::copy(QDir(root).filePath(QStringLiteral("apps/editor/tests/paused_script_host_fixture.py")),
+                            Directory.filePath(QStringLiteral("scripts/python/play_tool.py"))));
+        const QByteArray source = ReadScript(Directory.filePath(QStringLiteral("behaviors/encounter.luau")));
+        const QByteArray graph = ReadScript(Directory.filePath(QStringLiteral("behaviors/encounter.json")));
+        const QJsonObject sourceProgram{
+            {QStringLiteral("asset"), SOURCE_ASSET.toString()},
+            {QStringLiteral("authored"),
+             QString::fromLatin1(QCryptographicHash::hash(source, QCryptographicHash::Sha256).toHex())},
+            // Compiled line N is authored line N.
+            {QStringLiteral("first_line"), 2}};
+        const QJsonObject graphProgram{{QStringLiteral("asset"), GRAPH_ASSET.toString()},
+                                       {QStringLiteral("authored"), GetAuthoredGraphHash(graph)},
+                                       {QStringLiteral("first_line"), 2}};
+        const QString output =
+            Directory.filePath(QStringLiteral("out/build/") + SCRIPT_PRESET.toString() + QStringLiteral("/encounter"));
+        REQUIRE(QDir().mkpath(QDir(output).filePath(Package)));
+        WriteScript(QDir(output).filePath(QStringLiteral("current.json")),
+                    QJsonDocument(QJsonObject{{QStringLiteral("key"), Package}}).toJson());
+        WriteScript(QDir(output).filePath(Package + QStringLiteral("/evidence.json")),
+                    QJsonDocument(QJsonObject{{QStringLiteral("key"), Package},
+                                              {QStringLiteral("programs"), QJsonArray{graphProgram, sourceProgram}}})
+                        .toJson());
+    }
+
+    void StartPlay(EditorController& inoutController, const PausedScriptProgram& program) const
+    {
+        PlayProcess* play = inoutController.findChild<PlayProcess*>();
+        REQUIRE(play != nullptr);
+        PlayLaunch launch;
+        launch.Python = QString::fromUtf8(LUDUS_TEST_PYTHON);
+        launch.ToolingRoot = Directory.path();
+        launch.Epoch = 1;
+        launch.StartRequest = {{QStringLiteral("type"), QStringLiteral("start")},
+                               {QStringLiteral("asset"), program.Asset},
+                               {QStringLiteral("package"), Package},
+                               {QStringLiteral("lines"), program.Lines},
+                               {QStringLiteral("scripts_per_tick"), program.ScriptsPerTick}};
+        REQUIRE(play->Start(launch) == true);
+        REQUIRE(Await([&]() { return inoutController.PlayState().Phase == PlayPhase::Running; }) == true);
+    }
+};
+
+/// The source program: three executable lines without authored nodes.
+PausedScriptProgram MakeSourceProgram(int scriptsPerTick = 1)
+{
+    return
+    {
+        .Asset = SOURCE_ASSET.toString(),
+        .Lines = {QJsonArray{FIRST_SCRIPT_LINE, QString()},
+                  QJsonArray{SECOND_SCRIPT_LINE, QString()},
+                  QJsonArray{LAST_SCRIPT_LINE, QString()}},
+        .ScriptsPerTick = scriptsPerTick,
+    };
+}
+
+bool AwaitIdleDebugger(const EditorController& controller, bool isScriptPaused)
+{
+    return Await([&]() {
+        const PlaySnapshot& play = controller.PlayState();
+        return play.ScriptBusy == false && play.ScriptPaused == isScriptPaused &&
+               play.ScriptStatus.value(QStringLiteral("partial")).toBool() == isScriptPaused;
+    });
+}
+
+int GetStoppedLine(const EditorController& controller)
+{
+    return controller.PlayState()
+        .ScriptStatus.value(QStringLiteral("frames"))
+        .toArray()
+        .at(0)
+        .toObject()
+        .value(QStringLiteral("line"))
+        .toInt();
+}
+
+/// Sets a breakpoint through the editor's gutter request and waits until the host resolved it.
+void BindBreakpoint(CodeEditor& inoutSource, int line)
+{
+    const qsizetype count = inoutSource.GetBreakpointMarkers().size();
+    Q_EMIT inoutSource.BreakpointLineRequested(line);
+    const bool isBound = QTest::qWaitFor(
+        [&]() {
+            const QList<CodeBreakpointMarker>& markers = inoutSource.GetBreakpointMarkers();
+            return markers.size() == count + 1 && markers.constLast().IsVerified == true;
+        },
+        BIND_WAIT_MILLISECONDS);
+    REQUIRE(inoutSource.GetBreakpointMarkers().size() == count + 1);
+    INFO(inoutSource.GetBreakpointMarkers().constLast().Description.toStdString());
+    REQUIRE(isBound == true);
+}
+
+void PausePlay(EditorController& inoutController)
+{
+    inoutController.PlayCommand(QStringLiteral("Pause"));
+    REQUIRE(Await([&]() { return inoutController.PlayState().Phase == PlayPhase::Paused; }) == true);
+}
+
+/// Stops Play and waits until the supervisor process has exited.
+void StopPlay(EditorController& inoutController)
+{
+    const PlayProcess* play = inoutController.findChild<PlayProcess*>();
+    REQUIRE(play != nullptr);
+    inoutController.Stop();
+    REQUIRE(Await([&]() { return play->Active() == false; }) == true);
+    CHECK(inoutController.PlayState().Phase == PlayPhase::Stopped);
+}
+
+/// Checks that every debugger control rests, as GameHost would reject its command.
+void CheckDebuggerRests(const ScriptWorkspace& workspace)
+{
+    for (const QString& caption : {QStringLiteral("Inspect"),
+                                   QStringLiteral("Interact"),
+                                   QStringLiteral("Continue"),
+                                   QStringLiteral("Into"),
+                                   QStringLiteral("Over"),
+                                   QStringLiteral("Out"),
+                                   QStringLiteral("Restart behavior"),
+                                   QStringLiteral("Set breakpoint"),
+                                   QStringLiteral("Clear breakpoint"),
+                                   QStringLiteral("Run to Cursor"),
+                                   QStringLiteral("Step Over Node"),
+                                   QStringLiteral("Capture Play"),
+                                   QStringLiteral("Replay to Bookmark")})
+    {
+        INFO(caption.toStdString());
+        const QPushButton* button = Button(workspace, caption);
+        REQUIRE(button != nullptr);
+        CHECK(button->isEnabled() == false);
+    }
+}
+
+void ClickEnabled(const ScriptWorkspace& workspace, const QString& caption)
+{
+    INFO(caption.toStdString());
+    QPushButton* button = Button(workspace, caption);
+    REQUIRE(button != nullptr);
+    REQUIRE(button->isEnabled() == true);
+    button->click();
+}
+} // namespace
+
+TEST_CASE("script debugger drives a script that a paused Step suspended", "[editor][scripts][paused-step]")
+{
+    const PausedScriptProject project;
+    const QString root = project.Directory.path();
+    EditorController controller({});
+    ScriptWorkspace workspace(&controller);
+    workspace.SetProject(root, root, SCRIPT_PRESET.toString());
+    workspace.findChild<QComboBox*>(QStringLiteral("scriptAssets"))->setCurrentIndex(1);
+    CodeEditor* source = workspace.findChild<CodeEditor*>(QStringLiteral("scriptText"));
+    REQUIRE(source != nullptr);
+    project.StartPlay(controller, MakeSourceProgram());
+    BindBreakpoint(*source, FIRST_SCRIPT_LINE);
+
+    // Editor Pause without a suspended script: nothing is sent, and the binding stays visible.
+    PausePlay(controller);
+    CheckDebuggerRests(workspace);
+    CHECK(source->GetBreakpointMarkers().constFirst().IsVerified == true);
+    controller.ScriptCommand({{QStringLiteral("version"), 1}, {QStringLiteral("action"), QStringLiteral("inspect")}});
+    CHECK(controller.PlayState().ScriptBusy == false);
+    // A breakpoint chosen now waits for the debugger instead of asking for Play to start.
+    Q_EMIT source->BreakpointLineRequested(LAST_SCRIPT_LINE);
+    REQUIRE(source->GetBreakpointMarkers().size() == 2);
+    CHECK(source->GetBreakpointMarkers().constLast().IsVerified == false);
+    CHECK(source->GetBreakpointMarkers().constLast().Description.contains(QStringLiteral("Resume Live Play")) == true);
+
+    // The Busy reply does not say that a script stopped; the Editor asks, then inspects the stop.
+    REQUIRE(controller.CanAdvancePausedPlay() == true);
+    controller.PlayCommand(QStringLiteral("Step"));
+    REQUIRE(AwaitIdleDebugger(controller, true) == true);
+    CHECK(controller.PlayState().Phase == PlayPhase::Paused);
+    CHECK(controller.CanAdvancePausedPlay() == false);
+    CHECK(GetStoppedLine(controller) == FIRST_SCRIPT_LINE);
+    CHECK(source->GetDebugLine() == FIRST_SCRIPT_LINE);
+    REQUIRE(Await([&]() { return source->GetBreakpointMarkers().constLast().IsVerified; }) == true);
+
+    ClickEnabled(workspace, QStringLiteral("Into"));
+    REQUIRE(AwaitIdleDebugger(controller, true) == true);
+    CHECK(GetStoppedLine(controller) == SECOND_SCRIPT_LINE);
+    ClickEnabled(workspace, QStringLiteral("Continue"));
+    REQUIRE(AwaitIdleDebugger(controller, true) == true);
+    CHECK(GetStoppedLine(controller) == LAST_SCRIPT_LINE);
+    source->setTextCursor(QTextCursor(source->document()->findBlockByNumber(LAST_SCRIPT_LINE - 1)));
+    ClickEnabled(workspace, QStringLiteral("Clear breakpoint"));
+    REQUIRE(Await([&]() { return source->GetBreakpointMarkers().size() == 1; }) == true);
+    ClickEnabled(workspace, QStringLiteral("Inspect"));
+    REQUIRE(AwaitIdleDebugger(controller, true) == true);
+
+    // The resumed script finishes the tick; Play stays paused for the next Step.
+    ClickEnabled(workspace, QStringLiteral("Over"));
+    REQUIRE(AwaitIdleDebugger(controller, false) == true);
+    CHECK(controller.PlayState().Phase == PlayPhase::Paused);
+    CHECK(controller.PlayState().ScriptMessage.isEmpty() == true);
+    CHECK(source->GetDebugLine() == 0);
+    CheckDebuggerRests(workspace);
+    REQUIRE(controller.CanAdvancePausedPlay() == true);
+    controller.PlayCommand(QStringLiteral("Step"));
+    REQUIRE(AwaitIdleDebugger(controller, true) == true);
+    CHECK(GetStoppedLine(controller) == FIRST_SCRIPT_LINE);
+    ClickEnabled(workspace, QStringLiteral("Out"));
+    REQUIRE(AwaitIdleDebugger(controller, true) == true);
+    ClickEnabled(workspace, QStringLiteral("Continue"));
+    REQUIRE(AwaitIdleDebugger(controller, false) == true);
+    controller.PlayCommand(QStringLiteral("Resume"));
+    REQUIRE(Await([&]() { return controller.PlayState().Phase == PlayPhase::Running; }) == true);
+    CHECK(Button(workspace, QStringLiteral("Inspect"))->isEnabled() == true);
+    CHECK(controller.PlayState().ScriptMessage.isEmpty() == true);
+    StopPlay(controller);
+}
+
+TEST_CASE("script debugger finds the next script that stops in the same paused tick", "[editor][scripts][paused-step]")
+{
+    constexpr int SCRIPTS_PER_TICK = 2;
+    const PausedScriptProject project;
+    const QString root = project.Directory.path();
+    EditorController controller({});
+    ScriptWorkspace workspace(&controller);
+    workspace.SetProject(root, root, SCRIPT_PRESET.toString());
+    workspace.findChild<QComboBox*>(QStringLiteral("scriptAssets"))->setCurrentIndex(1);
+    CodeEditor* source = workspace.findChild<CodeEditor*>(QStringLiteral("scriptText"));
+    REQUIRE(source != nullptr);
+    project.StartPlay(controller, MakeSourceProgram(SCRIPTS_PER_TICK));
+    BindBreakpoint(*source, FIRST_SCRIPT_LINE);
+    PausePlay(controller);
+    controller.PlayCommand(QStringLiteral("Step"));
+    REQUIRE(AwaitIdleDebugger(controller, true) == true);
+    const QJsonValue firstStop = controller.PlayState().ScriptStatus.value(QStringLiteral("stop"));
+    ClickEnabled(workspace, QStringLiteral("Continue"));
+    REQUIRE(Await([&]() {
+                const PlaySnapshot& play = controller.PlayState();
+                return play.ScriptBusy == false && play.IsPausedInScript() == true &&
+                       play.ScriptStatus.value(QStringLiteral("partial")).toBool() == true &&
+                       play.ScriptStatus.value(QStringLiteral("stop")) != firstStop;
+            }) == true);
+    CHECK(source->GetDebugLine() == FIRST_SCRIPT_LINE);
+    ClickEnabled(workspace, QStringLiteral("Continue"));
+    REQUIRE(AwaitIdleDebugger(controller, false) == true);
+    CHECK(controller.PlayState().Phase == PlayPhase::Paused);
+    StopPlay(controller);
+}
+
+TEST_CASE("node stepping works on a script that a paused Step suspended", "[editor][scripts][paused-step]")
+{
+    constexpr int LAST_NODE_LINE = 23;
+    const QString firstNode = QStringLiteral("0000000000000020");
+    const QString secondNode = QStringLiteral("0000000000000030");
+    const PausedScriptProject project;
+    const QString root = project.Directory.path();
+    EditorController controller({});
+    ScriptWorkspace workspace(&controller);
+    workspace.SetProject(root, root, SCRIPT_PRESET.toString());
+    // Two compiled lines belong to the first node, so one node step takes two debugger steps.
+    project.StartPlay(controller,
+                      {
+                          .Asset = GRAPH_ASSET.toString(),
+                          .Lines = {QJsonArray{FIRST_SCRIPT_LINE, firstNode},
+                                    QJsonArray{SECOND_SCRIPT_LINE, firstNode},
+                                    QJsonArray{LAST_NODE_LINE, secondNode}},
+                      });
+    // The workspace inspects a new session on its own.
+    REQUIRE(Await([&]() { return controller.PlayState().ScriptStatus.isEmpty() == false; }) == true);
+    REQUIRE(AwaitIdleDebugger(controller, false) == true);
+    const QJsonObject cursor = controller.PlayState().ScriptStatus;
+    controller.ScriptCommand({{QStringLiteral("version"), 1},
+                              {QStringLiteral("action"), QStringLiteral("breakpoint")},
+                              {QStringLiteral("stop"), cursor.value(QStringLiteral("stop"))},
+                              {QStringLiteral("line"), FIRST_SCRIPT_LINE},
+                              {QStringLiteral("enabled"), true}});
+    REQUIRE(AwaitIdleDebugger(controller, false) == true);
+    PausePlay(controller);
+    CheckDebuggerRests(workspace);
+    controller.PlayCommand(QStringLiteral("Step"));
+    REQUIRE(AwaitIdleDebugger(controller, true) == true);
+    CHECK(GetStoppedLine(controller) == FIRST_SCRIPT_LINE);
+
+    ClickEnabled(workspace, QStringLiteral("Step Over Node"));
+    REQUIRE(Await([&]() {
+                return GetStoppedLine(controller) == LAST_NODE_LINE &&
+                       Button(workspace, QStringLiteral("Step Over Node"))->isEnabled() == true;
+            }) == true);
+    // The last node ends the invocation, which ends the node step without leaving Editor Pause.
+    ClickEnabled(workspace, QStringLiteral("Step Over Node"));
+    REQUIRE(AwaitIdleDebugger(controller, false) == true);
+    CHECK(controller.PlayState().Phase == PlayPhase::Paused);
+    CheckDebuggerRests(workspace);
+    StopPlay(controller);
+}
+
+TEST_CASE("play capture reads a suspended script under Editor Pause but does not replay",
+          "[editor][scripts][paused-step]")
+{
+    const PausedScriptProject project;
+    const QString root = project.Directory.path();
+    EditorController controller({});
+    ScriptWorkspace workspace(&controller);
+    workspace.SetProject(root, root, SCRIPT_PRESET.toString());
+    workspace.findChild<QComboBox*>(QStringLiteral("scriptAssets"))->setCurrentIndex(1);
+    CodeEditor* source = workspace.findChild<CodeEditor*>(QStringLiteral("scriptText"));
+    REQUIRE(source != nullptr);
+    project.StartPlay(controller, MakeSourceProgram());
+    BindBreakpoint(*source, FIRST_SCRIPT_LINE);
+    CHECK(Button(workspace, QStringLiteral("Replay to Bookmark"))->isEnabled() == true);
+    PausePlay(controller);
+    controller.PlayCommand(QStringLiteral("Step"));
+    REQUIRE(AwaitIdleDebugger(controller, true) == true);
+    // A replay restarts the behavior, after which the paused host accepts no further debugger command.
+    CHECK(Button(workspace, QStringLiteral("Replay to Bookmark"))->isEnabled() == false);
+    const QLabel* status = workspace.findChild<QLabel*>(QStringLiteral("playCaptureStatus"));
+    REQUIRE(status != nullptr);
+    ClickEnabled(workspace, QStringLiteral("Capture Play"));
+    REQUIRE(Await([&]() { return status->text().isEmpty() == false; }) == true);
+    CHECK(status->text().startsWith(QStringLiteral("Play capture saved")) == true);
+    CHECK(controller.PlayState().IsPausedInScript() == true);
+    StopPlay(controller);
+}
+
+TEST_CASE("Step and Resume explain why a suspended script holds them", "[editor][scripts][paused-step]")
+{
+    const PausedScriptProject project;
+    EditorController controller({});
+    MainWindow window(&controller, nullptr, project.Directory.filePath(QStringLiteral("layout.ini")));
+    controller.OpenProject(project.Directory.filePath(QStringLiteral("ludus.project.json")));
+    REQUIRE(controller.State().Document == DocumentState::ProjectLoaded);
+    ScriptWorkspace* workspace = window.findChild<ScriptWorkspace*>();
+    REQUIRE(workspace != nullptr);
+    REQUIRE(window.GetDocumentWell().OpenDocument(workspace) == true);
+    workspace->findChild<QComboBox*>(QStringLiteral("scriptAssets"))->setCurrentIndex(1);
+    CodeEditor* source = workspace->findChild<CodeEditor*>(QStringLiteral("scriptText"));
+    const QAction* step = window.findChild<QAction*>(QStringLiteral("play.step"));
+    const QAction* resume = window.findChild<QAction*>(QStringLiteral("play.resume"));
+    const QLabel* runtime = window.findChild<QLabel*>(QStringLiteral("runtimeStatus"));
+    REQUIRE(source != nullptr);
+    REQUIRE(step != nullptr);
+    REQUIRE(resume != nullptr);
+    REQUIRE(runtime != nullptr);
+    project.StartPlay(controller, MakeSourceProgram());
+    CHECK(step->isEnabled() == false);
+    BindBreakpoint(*source, FIRST_SCRIPT_LINE);
+    PausePlay(controller);
+    CHECK(step->isEnabled() == true);
+    CHECK(resume->isEnabled() == true);
+    CHECK(step->toolTip().contains(QStringLiteral("one step")) == true);
+
+    window.findChild<QAction*>(QStringLiteral("play.step"))->trigger();
+    REQUIRE(AwaitIdleDebugger(controller, true) == true);
+    const QString screenshot = qEnvironmentVariable("LUDUS_TEST_PAUSED_STEP_SCREENSHOT");
+    if (screenshot.isEmpty() == false)
+    {
+        constexpr int SCREENSHOT_WIDTH = 1600;
+        constexpr int SCREENSHOT_HEIGHT = 1000;
+        window.resize(SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT);
+        window.show();
+        QApplication::processEvents();
+        REQUIRE(window.grab().save(screenshot) == true);
+    }
+    CHECK(step->isEnabled() == false);
+    CHECK(resume->isEnabled() == false);
+    CHECK(step->toolTip().contains(QStringLiteral("Continue or step it in Scripts")) == true);
+    CHECK(resume->toolTip() == step->toolTip());
+    CHECK(runtime->text().contains(QStringLiteral("Paused inside a script")) == true);
+    CHECK(runtime->text().contains(QStringLiteral("Busy")) == false);
+
+    ClickEnabled(*workspace, QStringLiteral("Continue"));
+    REQUIRE(AwaitIdleDebugger(controller, false) == true);
+    CHECK(step->isEnabled() == true);
+    CHECK(resume->isEnabled() == true);
+    CHECK(step->toolTip().contains(QStringLiteral("one step")) == true);
+    CHECK(runtime->text().contains(QStringLiteral("Paused inside a script")) == false);
+    StopPlay(controller);
 }

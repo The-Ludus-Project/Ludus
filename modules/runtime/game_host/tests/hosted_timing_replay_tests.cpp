@@ -1,6 +1,7 @@
 // Replay the ABI 1 timing decision through the native loader, frame loop, input
 // reducer and Play protocol. Replay window observations and supervisor commands
 // exercise the normal loop. The trace forwards to the admitted Update callback.
+#include "hosted_frame_trace.h"
 #include "internal/frame_presenter.h"
 #include "internal/host_session.h"
 #include "internal/protocol_codec.h"
@@ -32,38 +33,7 @@ namespace ludus::runtime::game_host::tests
 {
 using namespace foundation;
 using protocol::CommandKind;
-using UpdateCallback = decltype(game_api::GameApiTable::Update);
 namespace time = foundation::time;
-
-struct HostedFrameTraceAccess
-{
-    static void AttachWindow(FramePresenter& inoutPresenter, core::UniquePtr<platform::Window> window) noexcept
-    {
-        inoutPresenter.mWindow = core::Move(window);
-        inoutPresenter.attachKeyboardSink();
-    }
-
-    static uint32 GetAbiMinor(const HostSession& session) noexcept
-    {
-        return session.mActive.Table().AbiMinor;
-    }
-
-    static UpdateCallback ReplaceUpdate(HostSession& inoutSession, UpdateCallback callback) noexcept
-    {
-        game_api::GameApiTable& table = inoutSession.mActive.Table_;
-        const UpdateCallback original = table.Update;
-        table.Update = callback;
-        return original;
-    }
-    static uint64 GetSessionId(const HostSession& session) noexcept
-    {
-        return session.mSessionId;
-    }
-    static TimingReport GetTiming(const HostSession& session) noexcept
-    {
-        return session.mTiming.GetReport();
-    }
-};
 
 namespace
 {

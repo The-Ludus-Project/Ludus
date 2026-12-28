@@ -1861,6 +1861,11 @@ bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
     hasToneMap = mProjectGraph.isNull() == false && mProjectGraph->GetRasterToneMappingExposure() > 0;
 #endif
     mMessage += DescribeDisplay(exposureView, mDisplay, hasToneMap);
+    if (mPreview->Scene().GroomOrNull != nullptr)
+    {
+        mMessage += QStringLiteral(" Static groom with backlight. Direct tracks one strand ID, Indirect tracks "
+                                   "two or more. Raster does not draw these strands.");
+    }
     const PreviewMedium& medium = mPreview->Scene().Medium;
     if (medium.IsPresent() == true)
     {

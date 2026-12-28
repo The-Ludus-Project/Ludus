@@ -14,6 +14,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -377,6 +378,98 @@ void StripRecordedImportOptions(const QString& root)
     return true;
 }
 } // namespace
+
+TEST_CASE("A verified save survives a lost reply and rejects a later external edit", "[editor][scene-publication]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString path = QDir(root).filePath(QStringLiteral("scene.lulevel"));
+    LevelWorkspace workspace(MakeSceneTools());
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Create(path) == true);
+    const QJsonObject draft = workspace.Document();
+    workspace.DropNextPublicationResponseForTest();
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(WaitUntil([&workspace]() { return workspace.Busy() == false; }) == true);
+    CHECK(workspace.GetPublicationNotice().contains(QStringLiteral("Verified")) == true);
+    CHECK(workspace.Dirty() == false);
+    CHECK(workspace.Document() == draft);
+    const QByteArray saved = ReadBytes(path);
+    REQUIRE(QJsonDocument::fromJson(saved).object() == draft);
+    // The accepted digest must now match this file, even though no JSON reply reached Completed.
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(WaitUntil([&workspace]() { return workspace.Busy() == false; }) == true);
+    CHECK(workspace.StatusText().contains(QStringLiteral("Scene saved")) == true);
+    CHECK(ReadBytes(path) == saved);
+
+    QFile external(path);
+    REQUIRE(external.open(QIODevice::WriteOnly | QIODevice::Append) == true);
+    REQUIRE(external.write(" ") == 1);
+    external.close();
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(WaitUntil([&workspace]() { return workspace.Busy() == false; }) == true);
+    CHECK(workspace.StatusText().contains(QStringLiteral("changed on disk")) == true);
+    CHECK(ReadBytes(path) == saved + ' ');
+    CHECK(workspace.Document() == draft);
+    LevelWorkspace reopened(MakeSceneTools());
+    reopened.SetProject(root, 2);
+    REQUIRE(reopened.Open(path) == true);
+    REQUIRE(WaitUntil([&reopened]() { return reopened.Busy() == false; }) == true);
+    CHECK(reopened.Document() == draft);
+    CHECK(ReadBytes(path) == saved + ' ');
+}
+
+TEST_CASE("A lost catalog reply creates one undoable World edit and never republishes on reopen",
+          "[editor][scene-publication]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString source = QDir(root).filePath(QStringLiteral("external"));
+    WriteGeneralScene(source, QStringLiteral("room.pbrt"));
+    const QString entry = QDir(source).filePath(QStringLiteral("room.pbrt"));
+    const QString path = QDir(root).filePath(QStringLiteral("main.world.json"));
+    const QString catalog = QDir(root).filePath(QStringLiteral("assets/catalog.json"));
+    WorldWorkspace workspace(MakeSceneTools(), nullptr);
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Create(path) == true);
+    LevelWorkspace* levelOrNull = workspace.findChild<LevelWorkspace*>();
+    REQUIRE(levelOrNull != nullptr);
+    const QJsonObject before = workspace.Document().Draft();
+    const ludus::foundation::usize cursor = workspace.Document().GetHistory().GetCursor();
+    REQUIRE(workspace.ImportScene(entry) == true);
+    levelOrNull->CancelOperation();
+    REQUIRE(WaitUntil([&workspace]() { return workspace.CanSave() == true; }) == true);
+    CHECK(workspace.Document().Draft() == before);
+    CHECK(workspace.Document().GetHistory().GetCursor() == cursor);
+    CHECK(QFileInfo::exists(catalog) == false);
+
+    levelOrNull->DropNextPublicationResponseForTest();
+    REQUIRE(workspace.ImportScene(entry) == true);
+    REQUIRE(WaitUntil([&workspace]() { return workspace.CanUndo() == true; }) == true);
+    CHECK(levelOrNull->GetPublicationNotice().contains(QStringLiteral("Verified")) == true);
+    const QJsonObject imported = workspace.Document().Draft();
+    REQUIRE(imported != before);
+    CHECK(workspace.Document().GetHistory().GetCursor() == cursor + 1);
+    const QByteArray published = ReadBytes(catalog);
+    REQUIRE(published.isEmpty() == false);
+    workspace.Undo();
+    REQUIRE(WaitUntil([&workspace]() { return workspace.CanRedo() == true; }) == true);
+    CHECK(workspace.Document().Draft() == before);
+    workspace.Redo();
+    REQUIRE(WaitUntil([&workspace]() { return workspace.CanSave() == true; }) == true);
+    CHECK(workspace.Document().Draft() == imported);
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(WaitUntil([&workspace]() { return workspace.Dirty() == false && workspace.CanSave() == true; }) == true);
+    CHECK(ReadBytes(catalog) == published);
+    WorldWorkspace reopened(MakeSceneTools(), nullptr);
+    reopened.SetProject(root, 2);
+    REQUIRE(reopened.Open(path) == true);
+    REQUIRE(WaitUntil([&reopened]() { return reopened.CanSave() == true; }) == true);
+    CHECK(reopened.Document().Draft() == imported);
+    CHECK(ReadBytes(catalog) == published);
+}
 
 TEST_CASE("World Reimport starts from stored import options, repairs a missing file and keeps the accepted import",
           "[editor][import][environment][reimport]")

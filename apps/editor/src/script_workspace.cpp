@@ -1277,8 +1277,7 @@ void ScriptWorkspace::Refresh()
                       Controller_->State().Busy() == false);
     Reload_->setEnabled(Path_.isEmpty() == false && Dirty_ == false &&
                         (Controller_->CanBuildReload() || Controller_->Caps().CanBuild));
-    const bool isReady = Path_.isEmpty() == false && play.Phase == PlayPhase::Running && play.ScriptBusy == false &&
-                         play.DebuggerStopped == false;
+    const bool isReady = Path_.isEmpty() == false && play.CanDebugScripts() == true && play.ScriptBusy == false;
     for (auto* control : DebugControls_)
     {
         const auto action = control->property("scriptAction").toString();
@@ -1316,6 +1315,9 @@ void ScriptWorkspace::Refresh()
         Dirty_ ? QStringLiteral("Unsaved asset draft; save before cooking.")
         : MapsMatch() == false
             ? QStringLiteral("Source maps are stale; cook, then build/reload before setting breakpoints.")
+        : play.IsPausedInScript() == true
+            ? QStringLiteral("Paused script under Editor Pause: state/effects are unpublished. Continue or step it to "
+                             "finish the tick; Play then stays paused.")
         : play.ScriptPaused
             ? QStringLiteral(
                   "Paused script: state/effects are unpublished. Continue/step or restart before native reload.")

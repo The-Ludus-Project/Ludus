@@ -60,6 +60,7 @@ which the import records. For third-party terms see the
 | `diffraction/knife-edge.luscene.json` | A thin half-plane with one central straight edge, under a point light. The receiver crosses the geometric shadow boundary at x = 0. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
 | `diffraction/right-angle-wedge.luscene.json` | Two perpendicular faces with a shared vertical edge, under a point light. The receiver crosses the geometric shadow boundary at x = 1 m. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
 | `diffraction/double-slit.luscene.json` | A thin screen with two fixed vertical openings, each 4 cm wide and 1 m tall, with their centres 20 cm apart, under a point light. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
+| `diffraction/virtual-detector/authoring/knife-edge.world.json`, `single-slit.world.json` | Editable Worlds, not scene sources: unbounded half-planes, one point light and a virtual detector. | [Analytic diffraction controls](#analytic-diffraction-controls), the `[diffraction-worlds]` tests of `ludus_editor_tests` and `ludus_sdk_diffraction_*` |
 | `materials/closure-program-block.luscene.json` | A weathered gold block on a grey floor under a square one-sided ceiling light. The block's [closure program](#closure-program) mixes a rust diffuse lobe, a gold conductor and a cosine-power sheen whose weights read the metallic and base colour inputs. | The closure-program cook check of `ludus_scene_import_tests` and the `[program]` World import test of `ludus_editor_tests` |
 | `materials/skin-diffusion-bench.luscene.json` | A head-sized bench for [skin](#skin): a skin block beside a glossy white non-skin block at the same depth, a dark bar floating in front that casts a sharp shadow band across both faces, and a small one-sided light in front of them. The bar's silhouette is a depth edge over the skin and the white block a material edge at equal depth. Its scattering distances are exaggerated so the spread covers several pixels of the test image. | The skin cook and decode check of `ludus_scene_import_tests` |
 | `materials/grain-mix-board.luscene.json` | A board leaning back on a grey floor under a square one-sided ceiling light. Its [closure program](#closure-program) reads a scalar grain mask from the base colour input: a white diffuse lobe takes the complement and a glossy gold conductor takes the mask. The authored base colour is an interior mask; a base texture supplies the grain. | The `[scene-source]` check of `ludus_render_graph_ray_tests`, which requires the file to compile to the [texture-weighted mixing](renderer-systems.md#texture-weighted-mixing-of-distinct-lobes) tests' program record, and the grain-mix cook check of `ludus_scene_import_tests` |
@@ -312,42 +313,55 @@ against the Kirchhoff area integral of the connection's Gaussian beam.
 
 #### Analytic diffraction controls
 
-**Proposed** in [the UTD bench design](rendering-algorithms.md#reusable-utd-test-bench).
-Keep the finite `.luscene.json` inputs above for mesh import, endpoint and
-wall-radiance checks. Ship separate editable Worlds beside them. A detector
+The knife edge and the single slit ship as editable Worlds in
+`tests/scenes/diffraction/virtual-detector`. Follow
+[Measure the shipped knife edge and slit](../development/editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
+to open and change them. The double slit is **proposed** in
+[the UTD bench design](rendering-algorithms.md#reusable-utd-test-bench).
+The finite `.luscene.json` inputs above remain for mesh import, endpoint and
+wall-radiance checks. A [virtual detector](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector)
 is a measurement in the World. It needs no diffuse material or receiver
-triangles. This proposal adds no keys to the current scene source parser.
+triangles, and adds no keys to the scene source format.
 
-Hold the point light at (0, 0, 0.5) m, screen at z = 0, wavelength at 5 mm
-and detector centre at (0, 0, −1) m. Use +X for columns, +Y for rows and
-+Z for the detector normal. The thin absorbing mask extends along Y without
-end. The light-to-detector segment crosses the screen at one third of the
-detector x coordinate. These intervals predict **direct visibility only**.
+Each World holds the point light at (0, 0, 0.5) m, the screen at z = 0,
+the wavelength at 5 mm and the detector centre at (0, 0, −1) m. +X runs along
+columns, +Y along rows and +Z is the detector normal. The thin absorbing
+half-planes extend along Y without end. The light-to-detector segment crosses
+the screen at one third of the detector x coordinate. These intervals predict
+**direct visibility only**: a blocked centre can still measure diffracted light.
 
-| World | Open x on the screen (m) | Boundary lines | Directly lit x on the detector (m) |
-| --- | --- | ---: | --- |
-| Knife edge | x > 0 | 1 | x > 0 |
-| Single slit | (−0.025, 0.025) | 2 | (−0.075, 0.075) |
-| Double slit | (−0.12, −0.08) and (0.08, 0.12) | 4 | (−0.36, −0.24) and (0.24, 0.36) |
+| World | Open x on the screen (m) | Boundary lines | Directly lit x on the detector (m) | Status |
+| --- | --- | ---: | --- | --- |
+| Knife edge | x > 0 | 1 | x > 0 | `authoring/knife-edge.world.json` |
+| Single slit | (−0.025, 0.025) | 2 | (−0.075, 0.075) | `authoring/single-slit.world.json` |
+| Double slit | (−0.12, −0.08) and (0.08, 0.12) | 4 | (−0.36, −0.24) and (0.24, 0.36) | Proposed |
 
-For exact transitions, compare the limiting total field under the declared
-boundary convention. A blocked centre can still measure diffracted light.
-Check the quarter-power knife-edge reference with the matching absorbing
-plane-wave control. Keep that source change separate from the point-light
-series.
+The window is 0.8 m square. Both files store 121 × 121 cells with one
+footprint sample, which is a point value at each cell's centre, so a column
+lies on x = 0. With 120 × 120 cells x = 0 falls between columns.
 
-Start with a 0.8 m square window. Test 121 × 121 and 120 × 120 centre
-samples so the knife boundary passes through a column and between columns.
-At fixed resolution change only the footprint, then refine at fixed extent.
-Record physical sample coordinates, raw centre fields, mean relative power,
-unresolved counts and area weights. Check symmetry with the centred source,
-then move it sideways to expose accidentally mirrored results. Use a
-matched independent reference and a negative control that drops the
-interference terms. Compare any finite mesh approximation only after
-matching source, material, units and detector support.
+| Check on the shipped files | Tolerance |
+| --- | --- |
+| Complex field at cell centres against the exact point-source solution, for 121 and 120 cells | 0.012/(kL) + 10⁻⁶ for each edge: 3.0 × 10⁻⁵ for the knife and 5.9 × 10⁻⁵ for the slit |
+| Relative power of the same cells, and mean power over 4 × 4 footprints for 61 and 60 cells | The power error that the field tolerance allows |
+| Direct field changes at x = 0 (knife) and ±0.075 m (slit) only, while the total field stays continuous | 10 µm on either side of the boundary |
+| Knife power falls steadily into the shadow, and slit power is symmetric | Each cell |
+| Saved, reopened, moved and undone Worlds | Equal cells |
+| An off-window cube marks only the cells whose paths it crosses | Each cell |
+| GPU graph against the CPU, in the Editor and in an installed SDK program | Field 1.5 × 10⁻³, power 4 × 10⁻³, position 1 µm |
 
-The [first pair](https://github.com/The-Ludus-Project/Ludus/issues/4165)
-uses one and two half-planes. The [planar mask provider](https://github.com/The-Ludus-Project/Ludus/issues/4166)
+The exact solution is Macdonald's field of a point source behind one
+half-plane. Its slit adds the changes of the two edges. Light that diffracts at
+both edges in turn is in neither the reference nor the detector, so agreement
+does not measure that omission. The comparison also fails a slit whose
+interference terms are dropped. `world_diffraction_worlds_tests.cpp`
+runs the Editor checks, and `tests/sdk_consumer/diffraction_worlds` reads the
+same saved files with an installed SDK. The
+[coverage ledger](../development/gpu-coverage-ledger.md) lists the adapters.
+[Unresolved cells](../development/render-graph-authoring.md#unresolved-cells)
+lists the failures and their repairs.
+
+The [planar mask provider](https://github.com/The-Ludus-Project/Ludus/issues/4166)
 adds an opaque central strip for the [third World](https://github.com/The-Ludus-Project/Ludus/issues/4167).
 The [detector response test](https://github.com/The-Ludus-Project/Ludus/issues/4168)
 can start with the first pair.
