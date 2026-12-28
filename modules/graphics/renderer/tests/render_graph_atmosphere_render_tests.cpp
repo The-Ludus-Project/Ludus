@@ -2635,6 +2635,33 @@ TEST_CASE("Cloud layer weather reproduces clear sky and the homogeneous layer an
     constexpr float64 PERIOD_METRES = renderer::CloudLayerWeather::NOISE_PERIOD_CELLS * FEATURE_METRES;
     camera.Atmosphere.Clouds = makeWeather(PARTIAL_COVERAGE, 0.6F, WIND_TRAVEL_METRES + PERIOD_METRES, 0);
     CHECK(draw() == carried);
+
+    // Looking straight down the tilted layer's up axis keeps local X and Z at zero. In World XZ the entire
+    // cloud segment is east of the last map column, even at the base. Only that column contains cloud.
+    const math::Vector3 tiltedUpWorld{0.6F, 0.8F, 0};
+    camera.Atmosphere.SurfaceUpWorld = tiltedUpWorld;
+    camera.Atmosphere.DirectionToSunWorld = tiltedUpWorld;
+    camera.CameraPosition = tiltedUpWorld * CAMERA_HEIGHT_METRES;
+    SetCloudCamera(camera, -tiltedUpWorld, viewUpWorld);
+    camera.Atmosphere.Clouds = {};
+    const StaticArray<uint8, PIXEL_BYTES> tiltedClear = draw();
+    camera.Atmosphere.Clouds = makeWeather(1, 0, 0, 0);
+    const StaticArray<uint8, PIXEL_BYTES> tiltedFull = draw();
+    renderer::CloudWeatherMap& tiltedMap = camera.Atmosphere.Clouds.Weather.Map;
+    tiltedMap.IsEnabled = true;
+    tiltedMap.SpacingMetres = {static_cast<float64>(CLOUD_BASE_METRES) / 2, SPACING_METRES};
+    for (usize i = 0; i < tiltedMap.CELL_COUNT; ++i)
+    {
+        tiltedMap.Cells[i].Coverage = 1;
+        tiltedMap.Cells[i].Density = i % tiltedMap.SIDE == tiltedMap.SIDE - 1 ? 1.0F : 0.0F;
+    }
+    const StaticArray<uint8, PIXEL_BYTES> tiltedRegional = draw();
+    for (usize channel = 0; channel < RGB_CHANNELS; ++channel)
+    {
+        CAPTURE(channel);
+        REQUIRE(tiltedFull[pixel + channel] != tiltedClear[pixel + channel]);
+        CHECK(tiltedRegional[pixel + channel] == tiltedFull[pixel + channel]);
+    }
 }
 
 TEST_CASE("A weather layer's view march resolves clouds without grain on long grazing paths",

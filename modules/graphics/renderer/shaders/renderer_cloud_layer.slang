@@ -429,7 +429,7 @@ float3 SampleCloudMap(CloudLayerParameters cloud, float3 positionLocal)
     {
         return float3(cloud.Weather.xy, 1.0f);
     }
-    float2 offsetWorld = (positionLocal.x * cloud.AxisXWorld.xz) + (positionLocal.z * cloud.AxisZWorld.xz);
+    float2 offsetWorld = ((positionLocal.x * cloud.AxisXWorld.xz) + (positionLocal.y * cloud.UpWorld.xz)) + (positionLocal.z * cloud.AxisZWorld.xz);
     float2 grid = (offsetWorld - cloud.MapTransform.xy) * cloud.MapTransform.zw;
     uint MIDDLE = 3u;
     uint LAST = 6u;

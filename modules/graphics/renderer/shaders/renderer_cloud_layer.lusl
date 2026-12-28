@@ -308,15 +308,15 @@ float32x3 SampleCloudMap(in CloudLayerParameters cloud, in float32x3 positionLoc
     {
         return float32x3(cloud.Weather.xy, 1);
     }
-    float32x2 offsetWorld = positionLocal.x * cloud.AxisXWorld.xz + positionLocal.z * cloud.AxisZWorld.xz;
+    float32x2 offsetWorld = positionLocal.x * cloud.AxisXWorld.xz + positionLocal.y * cloud.UpWorld.xz + positionLocal.z * cloud.AxisZWorld.xz;
     float32x2 grid = (offsetWorld - cloud.MapTransform.xy) * cloud.MapTransform.zw;
     static const uint32 MIDDLE = LUDUS_CLOUD_MAP_SIDE;
     static const uint32 LAST = 2 * LUDUS_CLOUD_MAP_SIDE;
     float32x3 north = InterpolateCloudRow(cloud.MapCells[0].xyz, cloud.MapCells[1].xyz, cloud.MapCells[2].xyz, grid.x);
     float32x3 center = InterpolateCloudRow(cloud.MapCells[MIDDLE].xyz, cloud.MapCells[MIDDLE + 1].xyz,
-                                         cloud.MapCells[MIDDLE + 2].xyz, grid.x);
+                                           cloud.MapCells[MIDDLE + 2].xyz, grid.x);
     float32x3 south = InterpolateCloudRow(cloud.MapCells[LAST].xyz, cloud.MapCells[LAST + 1].xyz,
-                                        cloud.MapCells[LAST + 2].xyz, grid.x);
+                                          cloud.MapCells[LAST + 2].xyz, grid.x);
     return InterpolateCloudRow(north, center, south, grid.y);
 }
 
