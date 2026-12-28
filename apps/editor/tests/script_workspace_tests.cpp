@@ -1118,9 +1118,9 @@ TEST_CASE("Luau completes the hosted binding and formats the authored draft", "[
 
 namespace
 {
-const QString SCRIPT_PRESET = QStringLiteral("linux-clang-development");
-const QString GRAPH_ASSET = QStringLiteral("0000000000000100");
-const QString SOURCE_ASSET = QStringLiteral("0000000000000101");
+constexpr QStringView SCRIPT_PRESET = u"linux-clang-development";
+constexpr QStringView GRAPH_ASSET = u"0000000000000100";
+constexpr QStringView SOURCE_ASSET = u"0000000000000101";
 /// Lines of encounter.luau that the fixture program runs, in order.
 constexpr int FIRST_SCRIPT_LINE = 11;
 constexpr int SECOND_SCRIPT_LINE = 12;
@@ -1164,16 +1164,16 @@ struct PausedScriptProject
         const QByteArray source = ReadScript(Directory.filePath(QStringLiteral("behaviors/encounter.luau")));
         const QByteArray graph = ReadScript(Directory.filePath(QStringLiteral("behaviors/encounter.json")));
         const QJsonObject sourceProgram{
-            {QStringLiteral("asset"), SOURCE_ASSET},
+            {QStringLiteral("asset"), SOURCE_ASSET.toString()},
             {QStringLiteral("authored"),
              QString::fromLatin1(QCryptographicHash::hash(source, QCryptographicHash::Sha256).toHex())},
             // Compiled line N is authored line N.
             {QStringLiteral("first_line"), 2}};
-        const QJsonObject graphProgram{{QStringLiteral("asset"), GRAPH_ASSET},
+        const QJsonObject graphProgram{{QStringLiteral("asset"), GRAPH_ASSET.toString()},
                                        {QStringLiteral("authored"), GetAuthoredGraphHash(graph)},
                                        {QStringLiteral("first_line"), 2}};
         const QString output =
-            Directory.filePath(QStringLiteral("out/build/") + SCRIPT_PRESET + QStringLiteral("/encounter"));
+            Directory.filePath(QStringLiteral("out/build/") + SCRIPT_PRESET.toString() + QStringLiteral("/encounter"));
         REQUIRE(QDir().mkpath(QDir(output).filePath(Package)));
         WriteScript(QDir(output).filePath(QStringLiteral("current.json")),
                     QJsonDocument(QJsonObject{{QStringLiteral("key"), Package}}).toJson());
@@ -1206,7 +1206,7 @@ PausedScriptProgram MakeSourceProgram(int scriptsPerTick = 1)
 {
     return
     {
-        .Asset = SOURCE_ASSET,
+        .Asset = SOURCE_ASSET.toString(),
         .Lines = {QJsonArray{FIRST_SCRIPT_LINE, QString()},
                   QJsonArray{SECOND_SCRIPT_LINE, QString()},
                   QJsonArray{LAST_SCRIPT_LINE, QString()}},
@@ -1306,7 +1306,7 @@ TEST_CASE("script debugger drives a script that a paused Step suspended", "[edit
     const QString root = project.Directory.path();
     EditorController controller({});
     ScriptWorkspace workspace(&controller);
-    workspace.SetProject(root, root, SCRIPT_PRESET);
+    workspace.SetProject(root, root, SCRIPT_PRESET.toString());
     workspace.findChild<QComboBox*>(QStringLiteral("scriptAssets"))->setCurrentIndex(1);
     CodeEditor* source = workspace.findChild<CodeEditor*>(QStringLiteral("scriptText"));
     REQUIRE(source != nullptr);
@@ -1376,7 +1376,7 @@ TEST_CASE("script debugger finds the next script that stops in the same paused t
     const QString root = project.Directory.path();
     EditorController controller({});
     ScriptWorkspace workspace(&controller);
-    workspace.SetProject(root, root, SCRIPT_PRESET);
+    workspace.SetProject(root, root, SCRIPT_PRESET.toString());
     workspace.findChild<QComboBox*>(QStringLiteral("scriptAssets"))->setCurrentIndex(1);
     CodeEditor* source = workspace.findChild<CodeEditor*>(QStringLiteral("scriptText"));
     REQUIRE(source != nullptr);
@@ -1409,11 +1409,11 @@ TEST_CASE("node stepping works on a script that a paused Step suspended", "[edit
     const QString root = project.Directory.path();
     EditorController controller({});
     ScriptWorkspace workspace(&controller);
-    workspace.SetProject(root, root, SCRIPT_PRESET);
+    workspace.SetProject(root, root, SCRIPT_PRESET.toString());
     // Two compiled lines belong to the first node, so one node step takes two debugger steps.
     project.StartPlay(controller,
                       {
-                          .Asset = GRAPH_ASSET,
+                          .Asset = GRAPH_ASSET.toString(),
                           .Lines = {QJsonArray{FIRST_SCRIPT_LINE, firstNode},
                                     QJsonArray{SECOND_SCRIPT_LINE, firstNode},
                                     QJsonArray{LAST_NODE_LINE, secondNode}},
@@ -1454,7 +1454,7 @@ TEST_CASE("play capture reads a suspended script under Editor Pause but does not
     const QString root = project.Directory.path();
     EditorController controller({});
     ScriptWorkspace workspace(&controller);
-    workspace.SetProject(root, root, SCRIPT_PRESET);
+    workspace.SetProject(root, root, SCRIPT_PRESET.toString());
     workspace.findChild<QComboBox*>(QStringLiteral("scriptAssets"))->setCurrentIndex(1);
     CodeEditor* source = workspace.findChild<CodeEditor*>(QStringLiteral("scriptText"));
     REQUIRE(source != nullptr);
