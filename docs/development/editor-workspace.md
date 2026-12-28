@@ -3942,6 +3942,8 @@ The **Camera** tab beside **Lights** and **Materials** edits the lens, sensor, s
 exposure, white balance and effect settings of that same camera. A World without an
 imported scene has no such camera, and the tab says how to add one.
 
+![World workspace with the Camera tab in Simple mode after a focus pick. The tab reports the new focus distance and lists the derived values above the lens fields](../assets/editor/world-camera-tab.png)
+
 - **Mode** chooses the authored value of the view. **Simple** sets the vertical field of
   view and derives the focal length. **Physical** sets the focal length and derives the
   field of view. Switching keeps the image.
@@ -3956,6 +3958,8 @@ imported scene has no such camera, and the tab says how to add one.
 - **Pick focus in viewport**, or **View → Focus camera on a surface…**, waits for a click
   on a surface and sets the focus distance to its depth from the current view. Esc cancels.
   The view and its orbit point stay where they are.
+
+![Every group of the Camera tab in Physical mode: derived values, lens, sensor, shutter, exposure, white balance and effects](../assets/editor/world-camera-physical.png)
 
 Every edit is one World edit: Undo restores the previous settings and **Save World** keeps
 them. A new focal length or field of view also changes the viewport's, so you see it. The

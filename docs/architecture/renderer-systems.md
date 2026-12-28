@@ -7989,6 +7989,12 @@ confusion within 10%, about five times the sampling error.
 focus. Physical adapters are
 [gap rows](../development/gpu-coverage-ledger.md#ledger).
 
+![Five dark strands at 1.1, 1.5, 2, 3 and 5 world units, left to right. The pinhole image is sharp everywhere. Focusing at 2 units keeps only the middle strand sharp on the CPU oracle and on the GPU path tracer. Focusing at 5 units moves the sharp strand to the far right](../assets/renderer/thin-lens-strands.png)
+
+The strands above use a six-blade aperture 0.18 units wide. The CPU images are 320 × 180
+with 64 samples per pixel. The GPU image, from lavapipe, is 160 × 90 with 16 samples. It
+differs from a CPU image with the same settings by at most 0.00013 in linear radiance.
+
 Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys,
 [*Physically Based Rendering*, fourth edition, §5.2.3](https://pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models#TheThinLensModelandDepthofField),
 for the aperture and focus-plane construction.
