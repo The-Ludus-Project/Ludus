@@ -300,7 +300,8 @@ def compare_anisotropy(package, export, evidence, env, indices, decode):
                     raise RuntimeError(f"{output}: capture is incomplete or differs from {baseline_path.name}")
                 results[case][f"{label}PixelError"] = relative_error(pixels, reference)
             captures[case] = (actual, pixels)
-            shutil.copyfile(package / output, evidence / output)
+            # The app never overwrites a capture, and the next fixture reuses this package.
+            shutil.move(package / output, evidence / output)
     return results, captures
 
 

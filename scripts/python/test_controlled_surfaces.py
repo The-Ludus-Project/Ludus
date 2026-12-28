@@ -125,6 +125,19 @@ class ControlledSurfaceTests(unittest.TestCase):
                 else:
                     self.assertLess(entry["pixelError"], 1e-9)
 
+    def test_pixels_with_a_sliver_of_another_region_are_edges(self):
+        # The brush border at x = -1.5 falls a twentieth of a pixel inside column 5, beyond its last subsample.
+        pixel_width = 2 * 8 * 2 * HALF_FOV_TANGENT / CAPTURE["width"]
+        eye = -1.5 + 2.05 * pixel_width
+        matrix = list(CAPTURE["world_to_clip"])
+        matrix[12] = -eye * matrix[0]
+        traced = surfaces.trace_pixels("patch", dict(CAPTURE, camera_position=[eye, 0, 8], world_to_clip=matrix))
+        middle_row = CAPTURE["width"] * (CAPTURE["height"] // 2 - 1)
+        hits, region = traced[middle_row + 5]
+        self.assertEqual({hit[0] for _, hit in hits}, {"Brush 0 mapped"})
+        self.assertEqual(region, "edge")
+        self.assertEqual([traced[middle_row + column][1] for column in (4, 6)], ["Brush 0 mapped", "Brush 90 mapped"])
+
     def test_verifier_names_each_failed_measurement(self):
         analytic = {"sdk": {"pixelError": 0.01, "regions": {"Brush axial": {"pixelError": 0.01, "axisErrorDegrees": 0.1}}}}
         report = {"pixelTolerance": 0.03, "axisToleranceDegrees": 0.5,

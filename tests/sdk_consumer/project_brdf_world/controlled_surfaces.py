@@ -269,18 +269,28 @@ def trace_pixels(fixture, capture, subsamples=4):
     matrix = capture["world_to_clip"]
     rows = [tuple(matrix[row + 4 * column] for column in range(3)) for row in range(4)]
     origin = capture["camera_position"]
+
+    def trace_at(across, down):
+        """Trace the image point that many pixels from the top left corner. Return its direction and hit."""
+        x = 2 * across / capture["width"] - 1
+        y = 1 - 2 * down / capture["height"]
+        # A direction keeps clip x and y fixed when it is orthogonal to both of these rows.
+        direction = normalize(cross(combine((1, rows[0]), (-x, rows[3])), combine((1, rows[1]), (-y, rows[3]))))
+        if dot(rows[3], direction) < 0:
+            direction = combine((-1, direction))
+        return direction, trace(fixture, origin, direction)
+
+    # The subsamples stop short of a pixel's border, where a sliver of the next region would still reach the capture.
+    corners = [[trace_at(column, row)[1] for column in range(capture["width"] + 1)]
+               for row in range(capture["height"] + 1)]
     traced = []
     for row in range(capture["height"]):
         for column in range(capture["width"]):
-            hits, seen = [], set()
+            hits = []
+            seen = {hit[0] if hit else None for line in corners[row:row + 2] for hit in line[column:column + 2]}
             for index in range(subsamples * subsamples):
-                x = 2 * (column + (index % subsamples + 0.5) / subsamples) / capture["width"] - 1
-                y = 1 - 2 * (row + (index // subsamples + 0.5) / subsamples) / capture["height"]
-                # A direction keeps clip x and y fixed when it is orthogonal to both of these rows.
-                direction = normalize(cross(combine((1, rows[0]), (-x, rows[3])), combine((1, rows[1]), (-y, rows[3]))))
-                if dot(rows[3], direction) < 0:
-                    direction = combine((-1, direction))
-                hit = trace(fixture, origin, direction)
+                direction, hit = trace_at(column + (index % subsamples + 0.5) / subsamples,
+                                          row + (index // subsamples + 0.5) / subsamples)
                 seen.add(hit[0] if hit else None)
                 if hit is not None:
                     hits.append((combine((-1, direction)), hit))
