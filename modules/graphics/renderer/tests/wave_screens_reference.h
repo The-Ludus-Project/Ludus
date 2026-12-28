@@ -7,18 +7,19 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/wave_tracing.hpp>
 
-// The field of a point source behind one or two absorbing half-planes in the plane z = 0 (issue 4165), for the tests of
-// the Worlds in tests/scenes/diffraction/virtual-detector. It adds Macdonald's exact field of each edge, credited in
-// wave_half_plane_point_reference.h, and places its own receivers, so it shares no code with the detector. Two edges
-// are added as the detector's model adds them: V + sum(u_h) with one diffraction per path. Diffraction by both edges in
-// turn is absent from the reference and from the detector.
+// The field of a point source behind an absorbing screen in the plane z = 0 with one or two openings (issues 4165 and
+// 4167), for the tests of the Worlds in tests/scenes/diffraction/virtual-detector. It adds Macdonald's exact field of
+// each edge, credited in wave_half_plane_point_reference.h, and places its own receivers, so it shares no code with the
+// detector. Edges are added as the detector's model adds them: V + sum(u_h) with one diffraction per path. Diffraction
+// by two edges in turn is absent from the reference and from the detector.
 namespace wave_test
 {
-inline constexpr usize MAX_SCREENS = 2;
+/// Both ends of two openings.
+inline constexpr usize MAX_SCREENS = 4;
 /// Simpson intervals of one edge's field. Over the Worlds' windows (k R up to about 2000) the field is within 2e-8 of
 /// the default's 60,000 intervals, against an admitted error above 2e-5.
 inline constexpr usize SCREEN_INTERVALS = 16000;
-/// A half-plane in z = 0 whose edge is parallel to y.
+/// The half-plane in z = 0 that covers everything beyond one end of an opening, with its edge parallel to y.
 struct Screen final
 {
     float64 EdgeXWorld = 0;          ///< x of the edge, in metres.
@@ -29,6 +30,7 @@ struct ScreenBench final
     math::Vector3d SourceWorld{}; ///< Point source with a positive z, in metres.
     ludus::foundation::StaticArray<Screen, MAX_SCREENS> Screens{};
     usize ScreenCount = 0;
+    usize OpeningCount = 1;      ///< Openings that the screens' edges bound. They do not overlap.
     float64 WavelengthWorld = 0; ///< In metres.
 };
 /// The cells of a window that faces +z, with its columns along +x and its rows along +y.
@@ -80,17 +82,38 @@ EvaluateScreenField(const ScreenBench& bench, const Screen& screen, const math::
         SCREEN_INTERVALS);
 }
 /// The coherent field at the receiver: every edge's diffracted field and the direct field, added before any power.
-/// Each screen's exact field holds the direct one, so all but one of them is taken off again. The screens cover
-/// disjoint parts of z = 0, so a straight path crosses at most one of them.
+/// One opening transmits what is left when each of its ends takes its part off the unobstructed field, and the openings
+/// of one screen add. The sum therefore needs no visibility of its own.
 inline WaveField EvaluateScreensField(const ScreenBench& bench, const math::Vector3d& receiverWorld)
 {
-    WaveField total{1, 0};
+    WaveField total{static_cast<float64>(bench.OpeningCount), 0};
     for (usize index = 0; index < bench.ScreenCount; ++index)
     {
         const WaveField field = EvaluateScreenField(bench, bench.Screens[index], receiverWorld);
         total = {total.Real + field.Real - 1, total.Imaginary + field.Imaginary};
     }
     return total;
+}
+/// A deliberately wrong power, for negative controls: the direct field's and every edge's own powers without their
+/// interference.
+inline float64 EvaluateIncoherentPower(const ScreenBench& bench, const math::Vector3d& receiverWorld)
+{
+    // Where the straight path meets z = 0.
+    const float64 fraction = bench.SourceWorld.Z / (bench.SourceWorld.Z - receiverWorld.Z);
+    const float64 crossingX = bench.SourceWorld.X + (receiverWorld.X - bench.SourceWorld.X) * fraction;
+    float64 direct = static_cast<float64>(bench.OpeningCount);
+    float64 power = 0;
+    for (usize index = 0; index < bench.ScreenCount; ++index)
+    {
+        const Screen& screen = bench.Screens[index];
+        const bool isPassed =
+            screen.IsCoveringPositiveX == true ? crossingX < screen.EdgeXWorld : crossingX > screen.EdgeXWorld;
+        const float64 passed = isPassed == true ? 1 : 0;
+        const WaveField field = EvaluateScreenField(bench, screen, receiverWorld);
+        power += ComputePower({field.Real - passed, field.Imaginary});
+        direct += passed - 1;
+    }
+    return power + direct * direct;
 }
 /// Centre of midpoint sample (sampleX, sampleY) of a cell; a cell's only sample is its centre.
 inline math::Vector3d ComputeReceiverPosition(const ReceiverWindow& window,
