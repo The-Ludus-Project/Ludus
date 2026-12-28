@@ -853,7 +853,8 @@ paths or reopen inputs. Original license text is retained in the required closur
 
 Import writes immutable artifacts privately, prepares a candidate catalog and
 validates an interchange packet on a worker. The published catalog stays unchanged
-while the renderer prepares the candidate. After its first rendered frame, a
+while the renderer prepares the candidate. After the first completed frame
+[of that candidate](editor-gui-systems.md#which-completion-may-accept-an-import), a
 compare-and-publish operation checks the expected catalog digest and source inputs,
 then atomically commits the catalog before activating the document/viewport.
 Cancellation, renderer admission failure and source/catalog conflicts retain the
