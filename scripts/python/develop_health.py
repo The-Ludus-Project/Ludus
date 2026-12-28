@@ -58,7 +58,10 @@ BROWSER_TESTS_JOB = "Packaged browser tests (software GPU)"
 # until promotion a batch can fail a step that a branch dispatch runs only in the successor; either
 # job is then accepted, and the failed step decides which one proves the fix. Remove an entry once
 # main defines the successor.
-PENDING_PROMOTION_SUCCESSORS: dict[tuple[str, str], str] = {}
+PENDING_PROMOTION_SUCCESSORS: dict[tuple[str, str], str] = {
+    ("native", "Clang static analysis (0)"): "Clang static analysis",
+    ("native", "Clang static analysis (1)"): "Clang static analysis",
+}
 WORKFLOW_DIRECTORY = Path(".github/workflows")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
 MAX_DECLARATIONS = 32
@@ -291,7 +294,10 @@ def dispatch_command(suite: str, branch: str, job: str = "", root: Path | None =
             text = ((root or Path.cwd()) / WORKFLOW_DIRECTORY / workflow).read_text(encoding="utf-8")
         except OSError:
             text = ""
+        successor = PENDING_PROMOTION_SUCCESSORS.get((suite, job))
         job_id = native_job_id(text, job) if job else None
+        if job_id is None and successor is not None:
+            job_id = native_job_id(text, successor)
         if job_id is not None:
             options += f" -f evidence_job={job_id}"
     elif suite == "browser" and job == "compile-and-package":

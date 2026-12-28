@@ -44,6 +44,9 @@ struct LayoutCell final
     bool IsBarrier = false;
     bool IsDirective = false;
     bool IsGeneric = false;
+    bool IsVerbatim = false; // Includes the preceding gap, starting after a standalone marker.
+    bool ShouldKeepBreaks = false;
+    bool IsMarker = false;
     bool IsPlanned = false;
     /// A `{` that opens a block rather than an initializer list.
     bool IsBlockOpen = false;

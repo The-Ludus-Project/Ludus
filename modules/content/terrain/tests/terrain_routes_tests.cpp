@@ -679,6 +679,39 @@ TEST_CASE("An anchor on the way becomes part of the road", "[terrain][routes]")
     CHECK(routes.Routes[1].LengthMetres == 56);
 }
 
+TEST_CASE("Route points lie on ground folded along the documented diagonal", "[terrain][routes]")
+{
+    // The valley floor follows the (0,0)-(1,1) diagonals of docs/architecture/terrain.md, so |x - z| gives the exact
+    // height between samples as well as on them. The other fold bridges every cell on the floor.
+    constexpr uint32 SAMPLES = 9;
+    constexpr float32 SPACING = 4;
+    constexpr float32 SLOPE = 0.05F;
+    Land land =
+        MakeLand(SAMPLES, SAMPLES, SPACING, [](float32 x, float32 z) -> float32 { return SLOPE * math::Abs(x - z); });
+    land.Classes.Add(MakeTerrainTrailClass());
+    Plan plan;
+    plan.AddAnchor(WEST, {2, 2});
+    plan.AddAnchor(SOUTH, {30, 30});
+    plan.AddEdge(FIRST_FREE, WEST, SOUTH);
+    plan.Waypoints.Add({10, 10});
+    plan.Waypoints.Add({19, 17});
+    plan.Waypoints.Add({22, 22});
+    plan.Edges[0].WaypointCount = static_cast<uint32>(plan.Waypoints.GetSize());
+    const TerrainRoutes routes = Solve(land, plan);
+    const TerrainRoute& route = FindRoute(routes, FIRST_FREE);
+    REQUIRE(route.PointCount > plan.Waypoints.GetSize());
+    uint32 betweenSamples = 0;
+    for (uint32 index = 0; index < route.PointCount; ++index)
+    {
+        const Vector3 point = routes.PointsMetres[route.FirstPoint + index];
+        CAPTURE(point.X, point.Y, point.Z);
+        CHECK(math::Abs(point.Y - (SLOPE * math::Abs(point.X - point.Z))) < TOLERANCE);
+        const float64 column = static_cast<float64>(point.X) / static_cast<float64>(SPACING);
+        betweenSamples += column == math::Floor(column) ? 0 : 1;
+    }
+    CHECK(betweenSamples >= 3);
+}
+
 TEST_CASE("Routes match an independent reference on small grids", "[terrain][routes][reference]")
 {
     constexpr uint32 COLUMNS = 8;

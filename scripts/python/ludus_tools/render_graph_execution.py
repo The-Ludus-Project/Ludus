@@ -101,11 +101,12 @@ def resolve_generation(path):
 def lowered_resources(plan):
     """Return the plan resources that become runtime resource records, in record order.
 
-    Structured buffers (with a stride) are bound separately and get no record; textures and
-    per-pixel Buffers do. lower_plan and encode_resource_names share this list, so the names
-    sidecar always lists exactly the runtime records.
+    Structured buffers (with a stride) and external inputs are bound separately and get no record;
+    textures and per-pixel Buffers do. lower_plan and encode_resource_names share this list, so the
+    names sidecar always lists exactly the runtime records.
     """
-    return sorted(name for name, value in plan['resources'].items() if 'stride' not in value)
+    return sorted(name for name, value in plan['resources'].items()
+                  if 'stride' not in value and not buffers.is_external_input(value.get('shader_struct')))
 
 
 def runtime_operations(plan):
@@ -199,6 +200,11 @@ def lower_plan(package, configuration):
     sampled_texture_count = max((len(buffers.get_sampled_textures(operation)) for operation in operations), default=0)
     has_storage_texture = any(operation.get('storage_texture', False) for operation in operations)
     named_texture_count = max((len(operation.get('storage_textures', ())) for operation in operations), default=0)
+    external_inputs = buffers.get_plan_external_inputs(plan)
+    build.require(len(external_inputs) <= buffers.MAX_PLAN_EXTERNAL_INPUTS, 'Capacity', configuration,
+                  f'at most {buffers.MAX_PLAN_EXTERNAL_INPUTS} external inputs per configuration; '
+                  f'received {len(external_inputs)}')
+    external_input_count = buffers.get_external_input_count(operations)
     ray_colors = {}
     visibility_producers = {}
     for operation in operations:
@@ -249,6 +255,7 @@ def lower_plan(package, configuration):
                        recipe.get('sampled_texture_count', int(recipe.get('color_input', False))) == sampled_texture_count and
                        recipe.get('storage_texture', False) == has_storage_texture and
                        recipe.get('named_texture_count', 0) == named_texture_count and
+                       recipe.get('external_input_count', 0) == external_input_count and
                        recipe.get('native_ray_queries', True) == ray.requires_native_queries(plan)]
             variants = recipes[0].get('ray_programs', [list(ray.get_callback_variant(operation['pipeline']))]) if recipes else [list(ray.get_callback_variant(operation['pipeline']))]
             variant = list(ray.get_callback_variant(operation['pipeline']))
@@ -383,6 +390,9 @@ def lower_plan(package, configuration):
                           'the generation predates scene domains; build the graph again')
             record['SceneIntent'] = domains.intent_word(plan['scene_domains']['domains'])
             record['SceneService'] = domains.service_word(operation['scene_service'])
+        # Last: a generated header initializes Pass members in declaration order.
+        if operation.get('external_inputs'):
+            record['ExternalInputs'] = [external_inputs.index(use['resource']) for use in operation['external_inputs']]
         for attachment in operation.get('attachments', {}).values():
             build.require(not plan['resources'][attachment['resource']].get('storage_texture') or
                           operation.get('storage_texture', False), 'Capability', operation['id'],
@@ -525,6 +535,8 @@ SPATIAL_ANTIALIASING_PACKAGE_VERSION = 55
 SCENE_DOMAIN_PACKAGE_VERSION = 56
 # Version 57 declares that every authored lit stage samples layered terrain materials; it appends nothing.
 TERRAIN_LAYER_PACKAGE_VERSION = 57
+# Version 58 appends the external input table and each pass's external slots, written only when a pass reads one.
+EXTERNAL_INPUT_PACKAGE_VERSION = 58
 DRAW_SELECTIONS = ('OpaqueAndMasked', 'Opaque', 'Masked', 'Transparent')
 # Runtime program names of the per-program kernels, indexed by Pass::RayProgram.
 RAY_PROGRAM_COMPUTES = tuple(f'RayProgram{index}' for index in range(ray.MAX_RAY_PROGRAMS))
@@ -735,6 +747,7 @@ def _runtime_contents(path, configuration, dropped_exports=()):
                                  if p['Program'] == 'RayTracing' and p['SourceColor'] != ABSENT), default=0)
     has_storage_texture = any(p.get('HasStorageTexture', False) for p in passes)
     named_texture_count = max((len(p.get('ShaderTextures', ())) for p in passes), default=0)
+    external_input_count = max((len(p.get('ExternalInputs', ())) for p in passes), default=0)
     selected_techniques = set(plan['techniques'])
     ray_recipes = [recipe for recipe in package['recipes'] if ray.TECHNIQUE in selected_techniques and
                    recipe['technique'] == ray.TECHNIQUE and
@@ -743,6 +756,7 @@ def _runtime_contents(path, configuration, dropped_exports=()):
                    recipe.get('sampled_texture_count', int(recipe.get('color_input', False))) == sampled_texture_count and
                    recipe.get('storage_texture', False) == has_storage_texture and
                    recipe.get('named_texture_count', 0) == named_texture_count and
+                   recipe.get('external_input_count', 0) == external_input_count and
                    recipe.get('native_ray_queries', True) == ray.requires_native_queries(plan)]
     stages = {}
     roles = program_roles(package)
@@ -815,7 +829,7 @@ def _runtime_contents(path, configuration, dropped_exports=()):
     for camera in cameras:
         choices = [c for c in plan['cameras'] if c['id'] == camera and c['active']]
         build.require(len(choices) == 1, 'Configuration', camera, 'active camera target required')
-        camera_targets.append(sorted(name for name, value in plan['resources'].items() if 'stride' not in value).index(choices[0]['target']))
+        camera_targets.append(lowered_resources(plan).index(choices[0]['target']))
     value_count, bindings, blocks, fields, uniform_interface = _lower_uniforms(package, stages)
     storage_buffers = buffers.lower_bindings(plan, stages, build)
     artifacts = {}
@@ -872,8 +886,11 @@ def _runtime_contents(path, configuration, dropped_exports=()):
                  **_cpu_vertex_interface(vertex_schemas[0], stages),
                  'uniform_schemas': uniform_interface}
     world_records = _world_records(plan, ray_recipes)
-    if world_records:
-        interface['world_records'] = world_records
+    # The runtime compares every publication with its input's layout digest, so a host need not be compiled for them.
+    compiled_records = [record for record in world_records if
+                        not buffers.is_external_input(plan['resources'][record['resource']]['shader_struct'])]
+    if compiled_records:
+        interface['world_records'] = compiled_records
     scene_versions = {r.get('scene_interface_version', 0) for r in ray_recipes}
     build.require(all(type(version) is int for version in scene_versions) and scene_versions <= {0, 1} and len(scene_versions) <= 1, 'Package', 'ray interface', 'inconsistent scene callback profile')
     warmup_profiles = [recipe.get('capture_warmup_samples', [0] * len(recipe.get('ray_programs', [None])))
@@ -964,6 +981,7 @@ def _runtime_contents(path, configuration, dropped_exports=()):
             'record_reader_mask': reader_mask,
             'program_compute_mask': program_compute_mask,
             'world_records': world_records,
+            'external_inputs': _external_inputs(plan, world_records),
             'interface_identity': build.identity(interface),
             # The same interface without uniform schemas, for hosts that fill uniform values by name.
             'vertex_interface_identity': build.identity({**interface, 'uniform_schemas': []}),
@@ -1032,8 +1050,10 @@ def _uniform_constants(contents):
 
 
 def _format_plan_field(field, value, kinds):
-    if field in ('ShaderTextures', 'AdditionalSampledTextures'):
-        capacity = buffers.MAX_TEXTURES if field == 'ShaderTextures' else len(buffers.SAMPLED_TEXTURE_SLOTS) - 1
+    capacities = {'ShaderTextures': buffers.MAX_TEXTURES, 'ExternalInputs': len(buffers.EXTERNAL_INPUT_SLOTS),
+                  'AdditionalSampledTextures': len(buffers.SAMPLED_TEXTURE_SLOTS) - 1}
+    if field in capacities:
+        capacity = capacities[field]
         slots = value + [ABSENT] * (capacity - len(value))
         return '{' + ', '.join('format::ABSENT' if slot == ABSENT else str(slot) for slot in slots) + '}'
     if field == 'Target':
@@ -1067,8 +1087,42 @@ def _world_records(plan, recipes):
                       'Package', resource, 'Rebuild the World Data buffer with matching count and allocation.')
         layout = {'resource': resource, 'source': record['source'], 'type': record['type'],
                   'count': count, 'stride': stride, 'fields': value['world_fields']}
-        records.append({**layout, 'keys': {target: build.identity({'target': target, **layout}) for target in targets}})
+        identified = layout
+        if buffers.is_external_input(record):
+            # A publication serves every graph that reads this record, so its key names neither the graph's resource nor
+            # the package path of the declaration. The host compares capacity separately.
+            identified = {'external_input': record['external_input'], 'type': record['type'], 'stride': stride,
+                          'fields': value['world_fields']}
+        records.append({**layout, 'keys': {target: build.identity({'target': target, **identified})
+                                           for target in targets}})
     return records
+
+
+def _external_inputs(plan, world_records):
+    """Runtime rows of the external inputs that a pass reads, in Pass::ExternalInputs index order."""
+    layouts = {record['resource']: record for record in world_records}
+    return [{'resource': resource, 'version': plan['resources'][resource]['shader_struct']['external_input']['version'],
+             **{field: layouts[resource][field] for field in ('stride', 'count', 'keys')}}
+            for resource in buffers.get_plan_external_inputs(plan)]
+
+
+def _external_input_constants(inputs):
+    if not inputs:
+        return []
+    lines = [f'inline constexpr foundation::usize EXTERNAL_INPUT_COUNT = {len(inputs)};',
+             '/// Names, by index, that RenderGraph::SetExternalInput accepts.',
+             'inline constexpr foundation::StaticArray<foundation::BorrowedView<const char>, EXTERNAL_INPUT_COUNT> '
+             'EXTERNAL_INPUT_NAMES', '{', '    {']
+    lines += ['        {' + json.dumps(row['resource']) + f', {len(row["resource"].encode())}' + '},' for row in inputs]
+    lines += ['    },', '};',
+              'inline constexpr foundation::StaticArray<format::ExternalInput, EXTERNAL_INPUT_COUNT> EXTERNAL_INPUTS',
+              '{', '    {']
+    for row in inputs:
+        mask = sum(1 << TARGET_CODES[target] for target in row['keys'])
+        digests = ', '.join('{' + ', '.join(map(str, bytes.fromhex(row['keys'][target]))) + '}' if target in row['keys']
+                            else '{}' for target in sorted(TARGET_CODES, key=TARGET_CODES.get))
+        lines.append(f'        {{{row["version"]}, {row["stride"]}, {row["count"]}, {mask}, {{{digests}}}}},')
+    return lines + ['    },', '};']
 
 
 def _world_record_constants(records):
@@ -1121,6 +1175,7 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
     if contents.get('world_records'):
         lines.insert(5, '#include <ludus/runtime/render_script_staging/world_record.hpp>')
         lines += _world_record_constants(contents['world_records'])
+        lines += _external_input_constants(contents.get('external_inputs'))
     pass_names = [operation['id'] for operation in runtime_operations(plan)]
     for label in pass_names:
         build.require(0 < len(label.encode('utf-8')) <= MAX_PASS_NAME_BYTES and '\0' not in label,
@@ -1161,7 +1216,10 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
               '        {RESOURCES.GetData(), RESOURCES.GetSize()}, {CAMERAS.GetData(), CAMERAS.GetSize()}, {PASSES.GetData(), PASSES.GetSize()},',
               '        ' + ', '.join(view(label, values) for label, values in
                                     [('UNIFORM_BINDINGS', contents['bindings']), ('UNIFORM_BLOCKS', contents['blocks']),
-                                     ('UNIFORM_FIELDS', contents['fields'])]) + ', {PASS_NAMES.GetData(), PASS_NAMES.GetSize()}, ' + view('STORAGE_BUFFERS', contents['storage_buffers']) + '};', '}']
+                                     ('UNIFORM_FIELDS', contents['fields'])]) + ', {PASS_NAMES.GetData(), PASS_NAMES.GetSize()}, ' + view('STORAGE_BUFFERS', contents['storage_buffers']) +
+              (', {EXTERNAL_INPUTS.GetData(), EXTERNAL_INPUTS.GetSize()}, '
+               '{EXTERNAL_INPUT_NAMES.GetData(), EXTERNAL_INPUT_NAMES.GetSize()}' if contents.get('external_inputs') else '') +
+              '};', '}']
     identity = bytes.fromhex(contents['interface_identity'])
     lines += ['/// SHA-256 of the CPU-visible vertex/instance and uniform interface this host was compiled against (RG3).',
               '/// Runtime generations with another identity are rejected with RestartRequired.',
@@ -1386,7 +1444,13 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
     build.require(not (has_scene_domains and contents.get('clustered_deferred', False)) or
                   contents.get('point_shadow_face_refinement', False), 'Package', 'Scene domains',
                   'the generation predates per-face point shadows; build the graph again')
-    version = (TERRAIN_LAYER_PACKAGE_VERSION if contents.get('terrain_layers', False) else
+    external_inputs = contents.get('external_inputs', [])
+    build.require(not external_inputs or
+                  (not contents.get('clustered_deferred', False) or contents.get('point_shadow_face_refinement', False)) and
+                  (not contents.get('forward_lit', False) or contents.get('terrain_layers', False)),
+                  'Package', 'External inputs', 'the generation predates layered terrain; build the graph again')
+    version = (EXTERNAL_INPUT_PACKAGE_VERSION if external_inputs else
+               TERRAIN_LAYER_PACKAGE_VERSION if contents.get('terrain_layers', False) else
                SCENE_DOMAIN_PACKAGE_VERSION if has_scene_domains else
                SPATIAL_ANTIALIASING_PACKAGE_VERSION if has_antialiasing else
                POINT_SHADOW_FACE_PACKAGE_VERSION if contents.get('point_shadow_face_refinement', False) else
@@ -1512,6 +1576,19 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
     if version >= SCENE_DOMAIN_PACKAGE_VERSION:
         for record in contents['passes']:
             data += u32(record.get('SceneIntent', 0), record.get('SceneService', 0))
+    if version >= EXTERNAL_INPUT_PACKAGE_VERSION:
+        data += u32(len(external_inputs))
+        for row in external_inputs:
+            name = row['resource'].encode('utf-8')
+            build.require(0 < len(name) <= MAX_PASS_NAME_BYTES and b'\0' not in name, 'Capacity', row['resource'],
+                          f'the external input name exceeds {MAX_PASS_NAME_BYTES} UTF-8 bytes. Shorten its graph or node ID.')
+            targets = sorted(row['keys'], key=TARGET_CODES.get)
+            data += u32(row['version'], row['stride'], row['count'], sum(1 << TARGET_CODES[target] for target in targets))
+            data += b''.join(bytes.fromhex(row['keys'][target]) for target in targets)
+            data += u32(len(name)) + name + bytes(-len(name) % 4)
+        for record in contents['passes']:
+            slots = record.get('ExternalInputs', [])
+            data += u32(*slots, *([ABSENT] * (len(buffers.EXTERNAL_INPUT_SLOTS) - len(slots))))
     build.require(len(data) <= MAX_RUNTIME_BYTES, 'Capacity', 'runtime package', 'runtime generation exceeds 16 MiB')
     return bytes(data)
 
@@ -1564,6 +1641,10 @@ def encode_resource_names(contents, *, runtime_identity=""):
     # What each pass serves per scene role, and the Scene that supplies it, for tools that explain participation.
     services = [{'operation': operation['id'], 'roles': operation['scene_service']}
                 for operation in plan['passes'] if 'scene_service' in operation]
+    if contents.get('external_inputs'):
+        document['external_inputs'] = [
+            {'name': row['resource'], 'type': plan['resources'][row['resource']]['shader_struct']['type'],
+             'capacity': row['count'], 'stride': row['stride']} for row in contents['external_inputs']]
     if services:
         scene = next(operation['scene'] for operation in plan['passes'] if 'scene_service' in operation)
         document['scene'] = {'id': scene, 'services': services}

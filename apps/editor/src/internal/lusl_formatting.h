@@ -21,7 +21,7 @@ class CodeEditor;
 /// @brief Format the bound LUSL document in process with the LUSL formatter
 /// (docs/modules/tooling/shader-language.md#formatting), as one undoable edit.
 ///
-/// The formatter changes only whitespace, so every cursor stays with its token
+/// Cursors follow tokens and words across whitespace and verified comment reflow
 /// (CodeDocumentController::ApplyWhitespaceEdits). A source that does not lex, or
 /// whose layout is already canonical, is left untouched. GUI thread only.
 /// @return The status-bar message describing the outcome.

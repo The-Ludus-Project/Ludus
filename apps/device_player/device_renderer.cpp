@@ -75,6 +75,9 @@ template <typename Poll>
         case rr::RenderGraphSceneRejection::TerrainLayers:
             return "The demo's graph was built before layered terrain. Rebuild the graph in the Editor or turn off "
                    "Layered materials on the Terrain, then prepare and deploy the demo again.";
+        case rr::RenderGraphSceneRejection::Foliage:
+            return "The demo's World has painted foliage that its graph cannot draw. Use Engine Raster, or remove the "
+                   "layers under Paint Foliage in the Editor, then prepare and deploy the demo again.";
         case rr::RenderGraphSceneRejection::AnalyticSurfaceProvider:
             return "The demo's World has analytic spheres or planes that its graph's ray queries cannot intersect. Add "
                    "the Analytic query provider to the graph and build it again, or disable them in the Editor, then "
@@ -168,6 +171,12 @@ Status DeviceRenderer::updateScene(const DeviceCamera& camera) noexcept
     if (camera.BuildView(mFit.Width, mFit.Height, mView) == false)
     {
         return Status::InvalidDescription;
+    }
+    // This player has no World Data producer. Its graph reads empty sets instead of failing the first frame.
+    const Status bound = mGraph.BindEmptyExternalInputs();
+    if (bound != Status::Ready)
+    {
+        return bound;
     }
     // Only the camera moves, so every other domain keeps its first revision and its GPU buffers.
     const rr::RenderGraphSceneRevisions revisions

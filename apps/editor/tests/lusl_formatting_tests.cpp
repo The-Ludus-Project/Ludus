@@ -435,6 +435,36 @@ TEST_CASE("Formatting the SampleKnife statement keeps every cursor on its token"
     CHECK(view.Controller.Capture().Identity == identity);
 }
 
+TEST_CASE("Verified prose reflow keeps both LUSL views on their words", "[editor][text][lusl][formatter]")
+{
+    const QString source = QStringLiteral("/// A short\n/// description.\n/// @param x input\nvoid F(uint32 x);\n");
+    const QString expected = QStringLiteral("/// A short description.\n///\n/// @param x input\nvoid F(uint32 x);\n");
+    Draft draft(source);
+    View view(draft.GetHost());
+    View second(draft.GetHost());
+    QObject::connect(&view.Controller, &CodeDocumentController::DraftTextChanged, &second.Controller, [&second]() {
+        second.Controller.Synchronize();
+    });
+    const int32 word = static_cast<int32>(source.indexOf(QStringLiteral("description")));
+    const int32 parameter = static_cast<int32>(source.indexOf(QStringLiteral("input")));
+    view.Select(word + 1, word + 1);
+    second.Select(parameter + 1, parameter + 1);
+    const auto checkViews = [&](const QString& text) {
+        CHECK(view.Editor.toPlainText() == text);
+        CHECK(second.Editor.toPlainText() == text);
+        CHECK(DescribeCursors(view.Editor) == QStringList{QStringLiteral("d|escription")});
+        CHECK(DescribeCursors(second.Editor) == QStringList{QStringLiteral("i|nput")});
+    };
+    Q_EMIT view.Editor.FormatRequested();
+    REQUIRE(draft.GetText() == expected.toUtf8());
+    checkViews(expected);
+    view.Editor.Undo();
+    checkViews(source);
+    CHECK(draft.GetHost().CanUndo() == false);
+    view.Editor.Redo();
+    checkViews(expected);
+}
+
 TEST_CASE("Formatting one statement leaves the others and their lines alone", "[editor][text][lusl][format-selection]")
 {
     Draft draft(QStringLiteral("void F()\n{\n  a=1;\n  b=2;\n  c=3;\n}\n"));

@@ -75,6 +75,11 @@ inline QByteArray MakeKey(const RenderScene& scene)
         stream << object.Transform.Translation.X << object.Transform.Translation.Y << object.Transform.Translation.Z;
         stream << object.Tint.X << object.Tint.Y << object.Tint.Z << object.Tint.W;
     }
+    for (const PreviewFoliageSet& set : scene.FoliageSets)
+    {
+        stream << QByteArrayLiteral("foliage") << set.SampleMetres << set.OriginWorld.X << set.OriginWorld.Y
+               << set.OriginWorld.Z << set.Pages;
+    }
     for (const PreviewSurface& surface : scene.Surfaces)
     {
         stream << surface.Texture << surface.Repeat << surface.Metallic << surface.Roughness;
@@ -203,14 +208,15 @@ struct Inputs final
     uint64 DependencyRevision = 0;
 };
 
-/// Reuse a nonemissive surface’s first draw material when its tint matches.
+/// Reuse a nonemissive surface’s first draw material when its tint matches. Entries of plant parts follow the objects'.
 [[nodiscard]] inline bool BuildMaterialOwners(const RenderScene& scene, Array<usize>& outOwners) noexcept
 {
     Array<usize> firstUse;
     Array<usize> owners;
     const usize surfaceCount = static_cast<usize>(scene.Surfaces.size());
     const usize objectCount = static_cast<usize>(scene.Objects.size());
-    if (firstUse.TryResize(surfaceCount) == false || owners.TryResize(objectCount) == false)
+    const usize partCount = static_cast<usize>(scene.FoliageParts.size());
+    if (firstUse.TryResize(surfaceCount) == false || owners.TryResize(objectCount + partCount) == false)
     {
         return false;
     }
@@ -242,6 +248,21 @@ struct Inputs final
         {
             owners[index] = first;
         }
+    }
+    // Plant parts follow the objects and share a material among themselves, because baked objects replace theirs.
+    for (usize part = 0; part < partCount; ++part)
+    {
+        const int32 surface = scene.FoliageParts[static_cast<qsizetype>(part)].Draw.Surface;
+        if (static_cast<usize>(surface) >= surfaceCount)
+        {
+            return false;
+        }
+        usize first = 0;
+        while (scene.FoliageParts[static_cast<qsizetype>(first)].Draw.Surface != surface)
+        {
+            ++first;
+        }
+        owners[objectCount + part] = objectCount + first;
     }
     outOwners = Move(owners);
     return true;

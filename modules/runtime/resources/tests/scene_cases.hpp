@@ -1,5 +1,8 @@
 #pragma once
 
+#include "foliage_pages_golden.h"
+
+#include <ludus/content/foliage_pages/foliage_pages.h>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/terrain_layers.h>
 #include <ludus/foundation/base/byte_order.hpp>
@@ -10,6 +13,7 @@
 
 namespace
 {
+namespace foliageGolden = ludus::content::foliage_pages::golden;
 Array<uint8> SceneFixture(uint32 version = 1)
 {
     Array<uint8> bytes;
@@ -957,4 +961,144 @@ TEST_CASE("Cooked v21 to v23 carry analytic surfaces and reject invalid ones ato
     // A mirrored transform is invertible, so it is valid.
     const Array<uint8> mirrored = MakeAnalyticFixture({ .SphereRadius = -2 });
     CHECK(r::SceneDefinition::Decode(mirrored.GetData(), mirrored.GetSize(), scene) == r::Status::Ok);
+}
+
+namespace
+{
+/// Trailer of a version 24 bundle: no analytic surfaces, the golden LUFOL page set and one part of its first species.
+struct FoliageTrailerFixture final
+{
+    uint32 SetCount = 1;
+    uint32 PartCount = 1;
+    uint64 SourceId = 81;
+    uint64 DomainId = foliageGolden::DOMAIN_ID;
+    uint64 TerrainRevision = foliageGolden::TERRAIN_REVISION;
+    float32 SampleMetres = 0.5F;
+    uint32 PageBytes = foliageGolden::ENCODED_BYTES;
+    uint64 SpeciesKey = foliageGolden::SPECIES[0].Key;
+    uint32 Set = 0;
+    uint32 Variant = 2;
+    uint32 Mesh = 0;
+    uint32 Material = 0;
+    uint32 LodMesh = 0;
+    float32 LodPixels = 24;
+    uint32 Flags = sceneFormat::FOLIAGE_PART_COSMETIC;
+    uint32 Reserved = 0;
+    bool HasTrailingByte = false;
+};
+constexpr float32 FOLIAGE_ORIGIN_Y = 3;
+Array<uint8> MakeFoliageFixture(const FoliageTrailerFixture& fixture = {})
+{
+    SurfaceFixture base;
+    base.Version = sceneFormat::VERSION_24;
+    Array<uint8> bytes = MakeSurfaceFixture(base);
+    const auto writeInteger = [&]<typename IntegerType>(IntegerType value) {
+        const usize offset = bytes.GetSize();
+        REQUIRE(bytes.TryResize(offset + sizeof(value)) == true);
+        REQUIRE(ludus::foundation::core::TryWriteLittleEndian<IntegerType>(value,
+                                                                           {bytes.GetData() + offset, sizeof(value)}) ==
+                true);
+    };
+    const auto writeNumber = [&](float32 value) {
+        uint32 bits = 0;
+        std::memcpy(&bits, &value, sizeof(value));
+        writeInteger(bits);
+    };
+    writeInteger(fixture.SetCount);
+    writeInteger(fixture.PartCount);
+    writeInteger(fixture.SourceId);
+    writeInteger(fixture.DomainId);
+    writeInteger(fixture.TerrainRevision);
+    for (const float32 value : {fixture.SampleMetres, 1.F, FOLIAGE_ORIGIN_Y, -2.F})
+    {
+        writeNumber(value);
+    }
+    writeInteger(fixture.PageBytes);
+    const usize pageOffset = bytes.GetSize();
+    REQUIRE(bytes.TryResize(pageOffset + foliageGolden::ENCODED_BYTES) == true);
+    usize written = 0;
+    ludus::content::foliage_pages::FoliagePageDiagnostic diagnostic;
+    REQUIRE(ludus::content::foliage_pages::WriteFoliagePageSet(
+                foliageGolden::MakeDescription(),
+                {},
+                {bytes.GetData() + pageOffset, foliageGolden::ENCODED_BYTES},
+                written,
+                diagnostic) == ludus::content::foliage_pages::FoliagePageStatus::Ok);
+    writeInteger(fixture.SpeciesKey);
+    for (const uint32 value : {fixture.Set, fixture.Variant, fixture.Mesh, fixture.Material, fixture.LodMesh})
+    {
+        writeInteger(value);
+    }
+    writeNumber(fixture.LodPixels);
+    writeInteger(fixture.Flags);
+    writeInteger(fixture.Reserved);
+    if (fixture.HasTrailingByte == true)
+    {
+        REQUIRE(bytes.TryAdd(0) == true);
+    }
+    return bytes;
+}
+} // namespace
+TEST_CASE("Cooked v24 carries foliage page sets and rejects invalid ones atomically", "[resources][scene][foliage]")
+{
+    const Array<uint8> bytes = MakeFoliageFixture();
+    r::SceneDefinition scene;
+    REQUIRE(r::SceneDefinition::Decode(bytes.GetData(), bytes.GetSize(), scene) == r::Status::Ok);
+    r::SceneDefinition copy;
+    REQUIRE(scene.TryCopyTo(copy) == r::Status::Ok);
+    CHECK(copy.Bytes() == scene.Bytes());
+    CHECK(scene.Bytes() > foliageGolden::ENCODED_BYTES);
+    for (const r::SceneDefinition* definition : {&scene, &copy})
+    {
+        REQUIRE(definition->FoliageSets.GetSize() == 1);
+        const r::SceneFoliageSet& set = definition->FoliageSets[0];
+        CHECK(set.SourceId == 81);
+        CHECK(set.DomainId == foliageGolden::DOMAIN_ID);
+        CHECK(set.TerrainRevision == foliageGolden::TERRAIN_REVISION);
+        CHECK(set.SampleMetres == 0.5F);
+        CHECK(set.OriginWorld.Y == FOLIAGE_ORIGIN_Y);
+        CHECK(foliageGolden::ComputeDigest(set.Pages.AsView()) == foliageGolden::ENCODED_DIGEST);
+        REQUIRE(definition->FoliageParts.GetSize() == 1);
+        const r::SceneFoliagePart& part = definition->FoliageParts[0];
+        CHECK(part.SpeciesKey == foliageGolden::SPECIES[0].Key);
+        CHECK(part.Variant == 2);
+        CHECK(part.LodPixels == 24);
+        CHECK(part.IsCosmetic == true);
+    }
+
+    // Any truncation, including inside the page set, keeps the last good definition.
+    for (usize count = 0; count < bytes.GetSize(); ++count)
+    {
+        REQUIRE(r::SceneDefinition::Decode(bytes.GetData(), count, scene) == r::Status::Failed);
+        REQUIRE(scene.FoliageSets.GetSize() == 1);
+    }
+    for (const FoliageTrailerFixture& invalid :
+         {FoliageTrailerFixture{ .SetCount = 0 },
+          FoliageTrailerFixture{ .SetCount = 2 },
+          FoliageTrailerFixture{ .SetCount = sceneFormat::MAX_FOLIAGE_SETS + 1 },
+          FoliageTrailerFixture{ .PartCount = 0 },
+          FoliageTrailerFixture{ .PartCount = 2 },
+          FoliageTrailerFixture{ .PartCount = sceneFormat::MAX_FOLIAGE_PARTS + 1 },
+          FoliageTrailerFixture{ .SourceId = 0 },
+          FoliageTrailerFixture{ .DomainId = foliageGolden::DOMAIN_ID + 1 },
+          FoliageTrailerFixture{ .TerrainRevision = foliageGolden::TERRAIN_REVISION + 1 },
+          FoliageTrailerFixture{ .SampleMetres = 0 },
+          FoliageTrailerFixture{ .SampleMetres = std::numeric_limits<float32>::infinity() },
+          FoliageTrailerFixture{ .PageBytes = foliageGolden::ENCODED_BYTES - 1 },
+          FoliageTrailerFixture{ .PageBytes = std::numeric_limits<uint32>::max() },
+          FoliageTrailerFixture{ .SpeciesKey = 1 },
+          FoliageTrailerFixture{ .Set = 1 },
+          FoliageTrailerFixture{ .Variant = foliageGolden::SPECIES[0].VariantCount },
+          FoliageTrailerFixture{ .Mesh = 1 },
+          FoliageTrailerFixture{ .Material = 1 },
+          FoliageTrailerFixture{ .LodMesh = 1 },
+          FoliageTrailerFixture{ .LodPixels = -1 },
+          FoliageTrailerFixture{ .Flags = sceneFormat::FOLIAGE_PART_COSMETIC << 1U },
+          FoliageTrailerFixture{ .Reserved = 1 },
+          FoliageTrailerFixture{ .HasTrailingByte = true }})
+    {
+        const Array<uint8> malformed = MakeFoliageFixture(invalid);
+        REQUIRE(r::SceneDefinition::Decode(malformed.GetData(), malformed.GetSize(), scene) == r::Status::Failed);
+        REQUIRE(scene.FoliageSets.GetSize() == 1);
+    }
 }
