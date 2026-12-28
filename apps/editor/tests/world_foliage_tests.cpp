@@ -630,7 +630,8 @@ TEST_CASE("Foliage follows terrain edits and names the repair when its lattice m
                     QJsonArray{QJsonObject{{QStringLiteral("radius"), 3},
                                            {QStringLiteral("kind"), QStringLiteral("RaiseLower")},
                                            {QStringLiteral("amount"), 0.4},
-                                           {QStringLiteral("points"), QJsonArray{QJsonArray{-8, -8}}}}});
+                                           // Without QJsonValue, MSVC copies the inner array instead of nesting it.
+                                           {QStringLiteral("points"), QJsonArray{QJsonValue(QJsonArray{-8, -8})}}}});
     SetTerrainRecipeVersion(sculpted);
     WorldFoliageBuild moved = build;
     Cook(sculpted, moved);

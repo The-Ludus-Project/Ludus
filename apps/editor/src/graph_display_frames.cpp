@@ -497,8 +497,9 @@ void GraphDisplayFrames::releaseRead(ViewportFrameRead& inoutRead) noexcept
 {
     LUDUS_REQUIRE(inoutRead.Slot < DISPLAY_SLOT_COUNT);
     DisplaySlot& slot = mSlots[inoutRead.Slot];
-    // The native lease has retired. Readers pin this slot across republication of its clean image.
-    LUDUS_REQUIRE(slot.Readers > 0 && slot.ReadProducerOrdinal == inoutRead.Image.ProducerOrdinal);
+    // The native lease has retired. Readers pin this slot across republication of its clean image, and each
+    // composition from it in between gives later readers a later submission.
+    LUDUS_REQUIRE(slot.Readers > 0 && slot.ReadProducerOrdinal >= inoutRead.Image.ProducerOrdinal);
     --slot.Readers;
     inoutRead = {};
     Q_EMIT CapacityAvailable();
@@ -730,6 +731,12 @@ rhi::RasterStatus GraphDisplayFrames::beginCompose(int32 cleanIndex, int32 targe
     rhi::SubmissionToken token;
     const rhi::RasterStatus submitted = rhi::EndFrame(mDevice, token);
     release();
+    if (submitted == rhi::RasterStatus::Ready)
+    {
+        // The composition samples the clean image, and a read of that image must name its latest submission. With the
+        // copy's token, the clean image could never be shown again once the outline is withdrawn.
+        clean.Producer = token;
+    }
     if (status != rhi::RasterStatus::Ready || submitted != rhi::RasterStatus::Ready)
     {
         return status != rhi::RasterStatus::Ready ? status : submitted;

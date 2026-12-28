@@ -2660,7 +2660,7 @@ Status Renderer::AdvanceReferenceCapture(ReferenceCapture handle, rhi::SurfaceHa
                 {
                     return fail(Status::Failed);
                 }
-                path.ShadowTransmittances[shadow] = hit == 0 ? 1 : 0;
+                path.ShadowTransmittances[shadow] = hit == 0 ? 1.0F : 0.0F;
                 path.CanCrossPanes[shadow] = hit == 1 && path.CanCrossPanes[shadow] == true;
             }
             path.HasNext = path.NextQuery != ~usize{0};
