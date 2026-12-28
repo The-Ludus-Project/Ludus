@@ -36,10 +36,12 @@ struct RecordsIdentity final
 /// Header and active records.
 [[nodiscard]] usize GetActiveBytes(const RecordsIdentity& identity) noexcept;
 
-/// Row identities, shared by every version until a remap.
+/// Row identities, shared by every version until they change.
 struct RowMembers final
 {
     foundation::Array<content::identity_records::WorldQueryMember> Members;
+    bool IsExpanded = false;
+    foundation::Array<WorldElementRow> Elements;
 };
 
 /// Buffer and identities of one published version. It pins the buffer.
