@@ -28,7 +28,8 @@ out/host-tools/emsdk/emsdk activate 4.0.23
 Verify the checksum before extraction; stop if any command fails. No shell
 startup-file changes are needed. Downloads require network access. Keep an
 existing SDK elsewhere and pass `--sdk /absolute/path/to/emsdk` to each command
-if necessary. The build fetches the SDK-pinned, checksum-verified WebGPU port.
+if necessary. The build [restores the pinned WebGPU port](../web-packaging.md#restore-the-webgpu-port)
+from the checked-in Dawn source ZIP.
 
 ## Build, analyze, and package
 

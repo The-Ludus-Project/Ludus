@@ -99,6 +99,7 @@ struct ProtocolEvent
         Command,
         Targets,
         Output,
+        StartupRecooked,
         RuntimeStarted,
         /// The built-in player presented its first frame and takes input (PlayWorld only).
         RuntimeReady,
@@ -180,6 +181,7 @@ struct ToolLaunch
     QString ReleaseProfile;
     QString ReleaseVersion;
     QString ReleaseSdk;
+    QString ConfigurationValidator;
     QString EditorExecutable;
     QString BuiltInPlayer;
     QString WorldPath;

@@ -1,6 +1,8 @@
 #include "internal/world_voxel_panel.h"
 
 #include "internal/render_preview.h"
+#include "internal/voxel_asset_usage.h"
+#include "internal/world_grid_save.h"
 
 #include <QColor>
 #include <QComboBox>
@@ -28,6 +30,8 @@ constexpr int32 OPERATION_REMOVE = 1;
 constexpr int32 OPERATION_PAINT = 2;
 constexpr int32 REGION_BOX = 1;
 constexpr int32 SWATCH_SIZE = 12;
+/// Worlds the sharing line names before it counts the rest.
+constexpr qsizetype MAX_NAMED_WORLDS = 2;
 
 [[nodiscard]] QSpinBox* MakeCoordinateSpin(QWidget* parentOrNull, const QString& objectName)
 {
@@ -49,7 +53,7 @@ constexpr int32 SWATCH_SIZE = 12;
 }
 } // namespace
 
-WorldVoxelPanel::WorldVoxelPanel(QWidget* parentOrNull) : QWidget(parentOrNull)
+WorldVoxelPanel::WorldVoxelPanel(QWidget* parentOrNull) : QWidget(parentOrNull), mSaveWriter(&GetDefaultSaveWriter())
 {
     setObjectName(QStringLiteral("worldVoxelPanel"));
     QVBoxLayout* rootLayout = new QVBoxLayout(this);
@@ -58,6 +62,13 @@ WorldVoxelPanel::WorldVoxelPanel(QWidget* parentOrNull) : QWidget(parentOrNull)
     mTitleOrNull->setObjectName(QStringLiteral("worldVoxelTitle"));
     mTitleOrNull->setWordWrap(true);
     rootLayout->addWidget(mTitleOrNull);
+
+    mSharingOrNull = new QLabel(this);
+    mSharingOrNull->setObjectName(QStringLiteral("worldVoxelSharing"));
+    mSharingOrNull->setWordWrap(true);
+    mSharingOrNull->setTextFormat(Qt::PlainText);
+    mSharingOrNull->hide();
+    rootLayout->addWidget(mSharingOrNull);
 
     QScrollArea* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
@@ -130,11 +141,17 @@ WorldVoxelPanel::WorldVoxelPanel(QWidget* parentOrNull) : QWidget(parentOrNull)
     QHBoxLayout* fileButtons = new QHBoxLayout;
     mSaveOrNull = new QPushButton(QStringLiteral("Save Asset"), this);
     mSaveOrNull->setObjectName(QStringLiteral("worldVoxelSave"));
+    mPrivateCopyOrNull = new QPushButton(QStringLiteral("Private Copy"), this);
+    mPrivateCopyOrNull->setObjectName(QStringLiteral("worldVoxelPrivateCopy"));
+    mPrivateCopyOrNull->setToolTip(
+        QStringLiteral("Write these cells to a new asset and use it for this entity. The current asset keeps its saved "
+                       "cells for every World and entity that uses it. Undo returns the entity to it."));
     mImportOrNull = new QPushButton(QStringLiteral("Import .vox…"), this);
     mImportOrNull->setObjectName(QStringLiteral("worldVoxelImport"));
     mCloseOrNull = new QPushButton(QStringLiteral("Close"), this);
     mCloseOrNull->setObjectName(QStringLiteral("worldVoxelClose"));
     fileButtons->addWidget(mSaveOrNull);
+    fileButtons->addWidget(mPrivateCopyOrNull);
     fileButtons->addWidget(mImportOrNull);
     fileButtons->addWidget(mCloseOrNull);
     rootLayout->addLayout(fileButtons);
@@ -154,6 +171,7 @@ WorldVoxelPanel::WorldVoxelPanel(QWidget* parentOrNull) : QWidget(parentOrNull)
     connect(mUndoOrNull, &QPushButton::clicked, this, &WorldVoxelPanel::UndoRequested);
     connect(mRedoOrNull, &QPushButton::clicked, this, &WorldVoxelPanel::RedoRequested);
     connect(mSaveOrNull, &QPushButton::clicked, this, [this]() { Q_EMIT SaveRequested(); });
+    connect(mPrivateCopyOrNull, &QPushButton::clicked, this, &WorldVoxelPanel::PrivateCopyRequested);
     connect(mImportOrNull, &QPushButton::clicked, this, [this]() { Q_EMIT ImportRequested(); });
     connect(mCloseOrNull, &QPushButton::clicked, this, &WorldVoxelPanel::CloseRequested);
 
@@ -230,8 +248,8 @@ void WorldVoxelPanel::Accept(VoxelEditSession&& candidate,
     mWorldGeneration = worldGeneration;
     mObjectToWorld = objectToWorld;
     mHasLastError = false;
-    mTitleOrNull->setText(
-        QStringLiteral("Voxel Editor — %1 (%2)").arg(mSession.GetEntityName(), mSession.GetProjectRelativePath()));
+    refreshTitle();
+    mSharingOrNull->hide();
     refreshBounds();
     refreshPalette();
     refreshInspection(readRequestFromControls().Box.Minimum);
@@ -316,7 +334,7 @@ bool WorldVoxelPanel::TryPublishRebuild(uint64 candidateRevision, QString& outEr
 
 bool WorldVoxelPanel::SaveAsset(QString& outError)
 {
-    if (mSession.Save(outError) == false)
+    if (mSession.Save(outError, *mSaveWriter) == false)
     {
         ShowError(outError);
         return false;
@@ -325,6 +343,68 @@ bool WorldVoxelPanel::SaveAsset(QString& outError)
     mStatusOrNull->setText(mSession.FormatStatusSummary());
     refreshControls();
     return true;
+}
+
+void WorldVoxelPanel::AcknowledgeSave(const QByteArray& savedBytes)
+{
+    mSession.AcknowledgeSave(savedBytes);
+    mHasLastError = false;
+    refreshControls();
+}
+
+bool WorldVoxelPanel::SaveAsCopy(const QString& projectRelativePath, const QString& absolutePath, QString& outError)
+{
+    if (mSession.SaveAsCopy(projectRelativePath, absolutePath, outError, *mSaveWriter) == false)
+    {
+        ShowError(outError);
+        return false;
+    }
+    mHasLastError = false;
+    refreshTitle();
+    refreshControls();
+    return true;
+}
+
+bool WorldVoxelPanel::UseAsset(const QString& projectRelativePath)
+{
+    if (mSession.UseAsset(projectRelativePath) == false)
+    {
+        return false;
+    }
+    refreshTitle();
+    refreshControls();
+    return true;
+}
+
+void WorldVoxelPanel::SetSharing(const VoxelAssetUsage& usage, int32 otherEntityCount)
+{
+    QStringList users = usage.Worlds.first(qMin(usage.Worlds.size(), MAX_NAMED_WORLDS));
+    if (usage.Worlds.size() > users.size())
+    {
+        users.append(QStringLiteral("%1 more World(s)").arg(usage.Worlds.size() - users.size()));
+    }
+    if (otherEntityCount > 0)
+    {
+        users.append(QStringLiteral("%1 other entity(s) here").arg(otherEntityCount));
+    }
+    const bool isShared = users.isEmpty() == false;
+    if (isShared == true)
+    {
+        mSharingOrNull->setText(QStringLiteral("Shared with %1. Saving changes the grid there too; Private Copy "
+                                               "edits this entity alone.")
+                                    .arg(users.join(QStringLiteral(", "))));
+    }
+    else if (usage.IsComplete == false)
+    {
+        mSharingOrNull->setText(QStringLiteral("Not every World in the project could be checked. Others may use this "
+                                               "asset; Private Copy edits this entity alone."));
+    }
+    mSharingOrNull->setVisible(isShared == true || usage.IsComplete == false);
+}
+
+void WorldVoxelPanel::SetSaveWriter(SaveFileWriter& inoutWriter) noexcept
+{
+    mSaveWriter = &inoutWriter;
 }
 
 void WorldVoxelPanel::InspectPickedCell(const voxel::VoxelCellCoordinate& cell)
@@ -389,6 +469,12 @@ void WorldVoxelPanel::updateRegionVisibility()
     mMaxZOrNull->setEnabled(isBox);
 }
 
+void WorldVoxelPanel::refreshTitle()
+{
+    mTitleOrNull->setText(
+        QStringLiteral("Voxel Editor — %1 (%2)").arg(mSession.GetEntityName(), mSession.GetProjectRelativePath()));
+}
+
 void WorldVoxelPanel::refreshPalette()
 {
     const QSignalBlocker block(mMaterialOrNull);
@@ -440,6 +526,7 @@ void WorldVoxelPanel::refreshControls()
     mMaterialOrNull->setEnabled(isOpen == true && isRemove == false && mMaterialOrNull->count() > 0);
     mApplyOrNull->setEnabled(isOpen);
     mSaveOrNull->setEnabled(mSession.IsDirty());
+    mPrivateCopyOrNull->setEnabled(isOpen);
     if (mHasLastError == false && isOpen == true)
     {
         mStatusOrNull->setText(mSession.FormatStatusSummary());

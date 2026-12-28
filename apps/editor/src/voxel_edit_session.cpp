@@ -3,6 +3,7 @@
 #include "internal/editor_file_write.h"
 #include "internal/render_scene.h"
 #include "internal/render_scene_limits.h"
+#include "internal/world_grid_save.h"
 
 #include <ludus/content/voxel/magica_voxel.h>
 #include <ludus/content/voxel/voxel_cook.h>
@@ -617,6 +618,8 @@ bool VoxelEditSession::loadBytes(const QString& entityKey,
     mEntityName = entityName;
     mProjectRelativePath = projectRelativePath;
     mAbsolutePath = absolutePath;
+    mSavedDigest = ComputeSaveDigest(bytes);
+    mOtherAssets.clear();
     mWorkingGrid = decoded;
     mPublishedGrid = decoded;
     mPublishedCache = foundation::Move(cache);
@@ -691,14 +694,21 @@ bool VoxelEditSession::PrepareImport(const VoxelEditSession& current,
                                      QString& outError)
 {
     QByteArray bytes;
-    return CookVoxelSource(sourcePath, cellSizeMicrometres, bytes, outError) == true &&
-           loadBytes(current.mEntityKey,
-                     current.mEntityName,
-                     current.mProjectRelativePath,
-                     current.mAbsolutePath,
-                     current.GetRequestedRevision() + 1,
-                     bytes,
-                     outError) == true;
+    if (CookVoxelSource(sourcePath, cellSizeMicrometres, bytes, outError) == false ||
+        loadBytes(current.mEntityKey,
+                  current.mEntityName,
+                  current.mProjectRelativePath,
+                  current.mAbsolutePath,
+                  current.GetRequestedRevision() + 1,
+                  bytes,
+                  outError) == false)
+    {
+        return false;
+    }
+    // The import replaces the revision the user has open, not one another writer saved since.
+    mSavedDigest = current.mSavedDigest;
+    mOtherAssets = current.mOtherAssets;
+    return true;
 }
 
 void VoxelEditSession::Clear() noexcept
@@ -708,6 +718,8 @@ void VoxelEditSession::Clear() noexcept
     mEntityName.clear();
     mProjectRelativePath.clear();
     mAbsolutePath.clear();
+    mSavedDigest.clear();
+    mOtherAssets.clear();
     mWorkingGrid = voxel::VoxelGrid{};
     mPublishedGrid = voxel::VoxelGrid{};
     mPublishedCache.Clear();
@@ -882,7 +894,7 @@ bool VoxelEditSession::TryPublishPendingRebuild(uint64 candidateRevision, QStrin
     return true;
 }
 
-bool VoxelEditSession::Save(QString& outError)
+bool VoxelEditSession::CookWorkingGrid(QByteArray& outBytes, QString& outError)
 {
     if (mIsOpen == false)
     {
@@ -896,15 +908,101 @@ bool VoxelEditSession::Save(QString& outError)
                                QStringLiteral("Could not cook voxel asset before saving (%1). Fix the grid and retry.")
                                    .arg(DescribeVoxelFailure(cookResult)));
     }
-    const QByteArray bytes(reinterpret_cast<const char*>(cookedBytes.GetData()),
-                           static_cast<qsizetype>(cookedBytes.GetSize()));
-    if (WriteEditorFileAtomically(mAbsolutePath, bytes, outError) == false)
+    outBytes =
+        QByteArray(reinterpret_cast<const char*>(cookedBytes.GetData()), static_cast<qsizetype>(cookedBytes.GetSize()));
+    return true;
+}
+
+bool VoxelEditSession::Save(QString& outError, SaveFileWriter& inoutWriter)
+{
+    QByteArray bytes;
+    if (CookWorkingGrid(bytes, outError) == false)
     {
-        return failWithMessage(outError, outError);
+        return false;
     }
+    const WorldGridSaveResult result = SaveGridRevision(mAbsolutePath, mSavedDigest, bytes, inoutWriter);
+    if (result.Status != WorldGridSaveStatus::Saved)
+    {
+        // A write that landed although it reported a failure is this session's own revision, not a conflict.
+        const QByteArray digest = ComputeSaveDigest(bytes);
+        if (result.Status == WorldGridSaveStatus::Interrupted &&
+            CheckGridRevision(mAbsolutePath, digest) == WorldGridSaveStatus::Saved)
+        {
+            ExpectSavedDigest(digest);
+        }
+        return failWithMessage(outError, DescribeGridSaveFailure(mProjectRelativePath, result));
+    }
+    AcknowledgeSave(bytes);
+    return true;
+}
+
+void VoxelEditSession::AcknowledgeSave(const QByteArray& savedBytes)
+{
+    ExpectSavedDigest(ComputeSaveDigest(savedBytes));
     mSavedRevision = mWorkingRevision;
     mLastError.clear();
+}
+
+void VoxelEditSession::ExpectSavedDigest(const QByteArray& digest)
+{
+    mSavedDigest = digest;
+}
+
+bool VoxelEditSession::SaveAsCopy(const QString& projectRelativePath,
+                                  const QString& absolutePath,
+                                  QString& outError,
+                                  SaveFileWriter& inoutWriter)
+{
+    QByteArray bytes;
+    if (CookWorkingGrid(bytes, outError) == false)
+    {
+        return false;
+    }
+    const WorldGridSaveResult result = CreateGridFile(absolutePath, bytes, inoutWriter);
+    if (result.Status != WorldGridSaveStatus::Saved)
+    {
+        return failWithMessage(
+            outError,
+            QStringLiteral("Could not create %1%2. Your cells remain open. Check write access and "
+                           "available space, then retry.")
+                .arg(projectRelativePath,
+                     result.Detail.isEmpty() == true ? QString() : QStringLiteral(" (%1)").arg(result.Detail)));
+    }
+    mOtherAssets.append(
+    {
+        .ProjectRelativePath = mProjectRelativePath,
+        .AbsolutePath = mAbsolutePath,
+        .SavedDigest = mSavedDigest,
+        .SavedRevision = mSavedRevision,
+    });
+    mProjectRelativePath = projectRelativePath;
+    mAbsolutePath = absolutePath;
+    AcknowledgeSave(bytes);
     return true;
+}
+
+bool VoxelEditSession::UseAsset(const QString& projectRelativePath)
+{
+    for (OtherAsset& other : mOtherAssets)
+    {
+        if (other.ProjectRelativePath == projectRelativePath)
+        {
+            const OtherAsset next = other;
+            other =
+            {
+                .ProjectRelativePath = mProjectRelativePath,
+                .AbsolutePath = mAbsolutePath,
+                .SavedDigest = mSavedDigest,
+                .SavedRevision = mSavedRevision,
+            };
+            mProjectRelativePath = next.ProjectRelativePath;
+            mAbsolutePath = next.AbsolutePath;
+            mSavedDigest = next.SavedDigest;
+            mSavedRevision = next.SavedRevision;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool VoxelEditSession::ApplyToRenderScene(const math::Affine3& objectToWorld,

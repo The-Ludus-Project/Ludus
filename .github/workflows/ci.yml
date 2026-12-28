@@ -220,6 +220,16 @@ jobs:
       - name: Run macOS native checks
         id: checks
         run: out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/macos_native.py
+      - name: Preserve the packaged World frame and Raster comparison
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-release-metal
+          path: |
+            ${{ runner.temp }}/world-release-graph/*/metal/
+            ${{ runner.temp }}/world-release-graph/*/play.log
+          if-no-files-found: warn
+          retention-days: 14
       - name: Preserve per-test macOS timings
         if: always()
         uses: actions/upload-artifact@v4

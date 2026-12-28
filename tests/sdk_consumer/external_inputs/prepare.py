@@ -8,7 +8,9 @@ CAPACITY = 4
 WIDTH, HEIGHT = 8, 2
 # One header row and three uint4 rows per record; see main_shaders/probe.lusl.
 PROBE_BYTES = 16 * (1 + 3 * CAPACITY)
-PROGRAMS = {'Directions': 'ShadeDirections', 'Probe': 'ProbeRecords', 'Pair': 'ShadePair'}
+# Source file and function of each program. Every program but ProbeImage names a configuration.
+PROGRAMS = {'Directions': ('directions', 'ShadeDirections'), 'Probe': ('probe', 'ProbeRecords'),
+            'ProbeImage': ('probe', 'ShadeProbe'), 'Pair': ('pair', 'ShadePair')}
 
 
 def external_buffer(name, kind):
@@ -18,7 +20,11 @@ def external_buffer(name, kind):
 
 
 def configuration(name, externals, storage=None):
-    """One scene compute pass that reads each external Buffer and optionally writes a graph-owned one."""
+    """One scene compute pass that shades the image from each external Buffer.
+
+    With storage, a pass without an image runs the program first and copies the records there. The image pass then
+    reads both, so each of the two kinds of pass has to follow a new publication.
+    """
     port = lambda identity, kind: {'id': identity, 'type': kind, 'required': True}
     buffers = [*externals, *([storage] if storage else [])]
     outputs = [{'id': 'color', 'type': 'ColorTexture', 'target': 'color', 'format': 'RGBA8Unorm',
@@ -36,11 +42,22 @@ def configuration(name, externals, storage=None):
         {'id': 'shade', 'kind': 'ComputePipeline',
          'inputs': [port('scene', 'Scene'), port('view', 'View'), port('color', 'ColorTexture'),
                     *(port(buffer['id'], 'Buffer') for buffer in buffers)],
-         'outputs': outputs, 'shaders': [{'id': 'compute', 'stage': 'compute', 'program': name}], 'state': {},
-         'invocation': {'dimensions': 'ColorTarget', 'traversal': 'ComputeBvh'}}]
+         'outputs': outputs, 'shaders': [{'id': 'compute', 'stage': 'compute', 'program': name + 'Image' if storage else name}],
+         'state': {}, 'invocation': {'dimensions': 'ColorTarget', 'traversal': 'ComputeBvh'}}]
     edges = [('color.texture', 'camera.target'), ('scene.scene', 'shade.scene'), ('camera.view', 'shade.view'),
              ('color.texture', 'shade.color'), ('shade.color', 'output.texture'),
-             *((buffer['id'] + '.buffer', 'shade.' + buffer['id']) for buffer in buffers)]
+             *((buffer['id'] + '.buffer', 'shade.' + buffer['id']) for buffer in externals)]
+    if storage:
+        records = storage['id']
+        nodes.append({
+            'id': 'copy', 'kind': 'ComputePipeline',
+            'inputs': [port('scene', 'Scene'), *(port(buffer['id'], 'Buffer') for buffer in buffers)],
+            'outputs': [{'id': records, 'type': 'Buffer', 'target': records, 'format': 'Bytes', 'load': 'Load',
+                         'store': 'Store'}],
+            'shaders': [{'id': 'compute', 'stage': 'compute', 'program': name}], 'state': {'group_size': [8, 8, 1]},
+            'invocation': {'work_items': CAPACITY, 'traversal': 'ComputeBvh'}})
+        edges += [('scene.scene', 'copy.scene'), ('copy.' + records, 'shade.' + records),
+                  *((buffer['id'] + '.buffer', 'copy.' + buffer['id']) for buffer in buffers)]
     return {'id': name, 'inputs': [], 'outputs': [], 'nodes': nodes,
             'edges': [{'from': source, 'to': destination} for source, destination in edges]}
 
@@ -49,20 +66,20 @@ def prepare(source, profiles):
     here = Path(__file__).resolve().parent
     fixture = here.parent / 'rg2/native_edge_table'
     # A second external input exceeds the storage buffers that WebGPU guarantees per stage.
-    programs = {name: function for name, function in PROGRAMS.items() if name != 'Pair' or 'wgsl' not in profiles}
+    programs = {name: program for name, program in PROGRAMS.items() if name != 'Pair' or 'wgsl' not in profiles}
     shaders = source / 'main_shaders'
     shaders.mkdir(parents=True, exist_ok=True)
     for name in ('closest.slang', 'color.slang', 'depth.slang', 'geometry.slang', 'miss.slang', 'payload.slang'):
         shutil.copyfile(fixture / 'main_shaders' / name, shaders / name)
     shutil.copyfile(here.parent / 'world_records/records.luslh', shaders / 'records.luslh')
-    for name in programs:
-        shutil.copyfile(here / f'{name.lower()}.lusl', shaders / f'{name.lower()}.lusl')
+    for file in {file for file, _ in programs.values()}:
+        shutil.copyfile(here / f'{file}.lusl', shaders / f'{file}.lusl')
     manifest = json.loads((fixture / 'main.lushader.json.in').read_text().replace(
         '@RG2_TEST_PROFILES@', json.dumps(profiles)))
     manifest['programs'] = [program for program in manifest['programs'] if program['id'] not in ('Primary', 'Shade')]
     manifest['programs'] += [
-        {'id': name, 'stage': 'compute', 'source': f'main_shaders/{name.lower()}.lusl', 'function': function,
-         'input': 'RayLaunch', 'output': 'Radiance', 'bindings': []} for name, function in programs.items()]
+        {'id': name, 'stage': 'compute', 'source': f'main_shaders/{file}.lusl', 'function': function,
+         'input': 'RayLaunch', 'output': 'Radiance', 'bindings': []} for name, (file, function) in programs.items()]
     technique = next(item for item in manifest['techniques'] if item['configuration'] == 'RayTracing')
     for stage in ('ray_generation', 'miss', 'closest_hit'):
         del technique[stage]

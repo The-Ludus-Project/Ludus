@@ -344,13 +344,10 @@ void RendererWorkspace::setUpGraphCodeFormatting(CodeDocumentTab& inoutTab)
     editor.SetCanFormat(CodeFormatter::IsAvailable());
     connect(&editor, &CodeEditor::FormatRequested, &inoutTab, [this, &inoutTab, formatter]() {
         const QString path = QDir(mDocument.GetPackageRoot()).filePath(inoutTab.GetPath());
-        const bool hasStarted = formatter->Start(MakeShaderFormatter(FindShaderFormatter(), path));
-        inoutTab.GetEditor().SetCanFormat(hasStarted == false);
-        mSourceStatus->setText(formatter->GetMessage());
+        mSourceStatus->setText(requestSlangFormatting(*formatter, path));
     });
-    connect(formatter, &CodeFormatter::Finished, &inoutTab, [this, &editor](bool, const QString& message) {
+    connect(formatter, &CodeFormatter::Finished, &inoutTab, [this](bool, const QString& message) {
         mSourceStatus->setText(message);
-        editor.SetCanFormat(CodeFormatter::IsAvailable());
     });
     connect(&inoutTab, &CodeDocumentTab::SessionClosed, formatter, &CodeFormatter::Cancel);
     connect(&editor, &CodeEditor::ChooseFormatterRequested, &inoutTab, [&inoutTab]() {

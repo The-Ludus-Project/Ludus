@@ -25,14 +25,14 @@ struct RenderGraphExternalInputDescription final
     /// Shader target of the layout. A graph running on another backend rejects the publication.
     content::render_graph_format::ShaderTarget Target = content::render_graph_format::ShaderTarget::Spirv;
     /// IDENTITY_BYTES digest of the record layout for Target (content::render_graph_format::ExternalInput).
-    foundation::BorrowedView<const foundation::uint8> LayoutDigest{};
+    foundation::BorrowedView<const foundation::uint8> LayoutDigest;
     foundation::usize Stride = 0;      ///< Record size in bytes with tail padding, a positive multiple of four.
     foundation::usize Capacity = 0;    ///< Declared record capacity; equal to the graph's declaration.
     foundation::uint64 Revision = 0;   ///< Nonzero identity of these records, chosen by the producer.
     foundation::usize ActiveCount = 0; ///< Records the shader may load. Zero publishes an empty set.
     /// Packed little-endian records: at least ActiveCount and at most Capacity whole records. Records after the active
     /// ones are uploaded but no generated load can reach them.
-    foundation::BorrowedView<const foundation::uint8> Records{};
+    foundation::BorrowedView<const foundation::uint8> Records;
 };
 /// Immutable read-only GPU publication of one external input's records and their active count.
 ///

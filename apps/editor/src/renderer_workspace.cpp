@@ -59,6 +59,7 @@
 #include "internal/render_script_controller.h"
 #include "internal/render_script_panel.h"
 #include "internal/renderer_workspace.h"
+#include "internal/slang_formatting.h"
 #include "internal/theme_colour.h"
 
 #include <ludus/foundation/base/core.h>
@@ -1818,16 +1819,10 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
             return;
         }
         const QString sourcePath = QDir(mDocument.GetPackageRoot()).filePath(mSourceFile->currentText());
-        const bool hasStarted = mSourceFormatter->Start(MakeShaderFormatter(FindShaderFormatter(), sourcePath));
-        mStatus->setText(mSourceFormatter->GetMessage());
-        if (hasStarted == true)
-        {
-            mSource->SetCanFormat(false);
-        }
+        mStatus->setText(requestSlangFormatting(*mSourceFormatter, sourcePath));
     });
-    connect(mSourceFormatter, &CodeFormatter::Finished, this, [this](bool, const QString& message) {
+    connect(mSourceFormatter, &CodeFormatter::Finished, mStatus, [this](bool, const QString& message) {
         mStatus->setText(message);
-        mSource->SetCanFormat(canFormatSource());
     });
     connect(mSource, &CodeEditor::ChooseFormatterRequested, this, [this]() {
         const QString program =
@@ -5300,10 +5295,29 @@ void RendererWorkspace::renderSourceStatus()
 
 bool RendererWorkspace::canFormatSource() const
 {
-    // LUSL formats in process; Slang needs the clang-format process and no run in progress.
+    // LUSL formats in process; Slang needs the clang-format process. A request during a run stays pending.
     return mSource->GetLanguage() == CodeLanguage::Lusl ||
-           (CodeFormatter::IsAvailable() == true && mSourceFormatter->IsRunning() == false &&
-            mSource->GetLanguage() == CodeLanguage::Slang);
+           (CodeFormatter::IsAvailable() == true && mSource->GetLanguage() == CodeLanguage::Slang);
+}
+
+QString RendererWorkspace::requestSlangFormatting(CodeFormatter& inoutFormatter, const QString& sourcePath)
+{
+    const SlangFormatRequest request =
+    {
+        .ProjectRoot = mProjectRoot,
+        .SourcePath = sourcePath,
+        .ClangFormat = FindShaderFormatter(),
+        .ToolingRoot = mTooling.ToolingRoot,
+        .PythonPath = mTooling.PythonPath,
+    };
+    CodeFormatterTool tool;
+    QString problem;
+    if (PrepareSlangFormatter(request, mShaderFormatStyle, tool, problem) == false)
+    {
+        return problem;
+    }
+    static_cast<void>(inoutFormatter.Request(tool));
+    return inoutFormatter.GetMessage();
 }
 
 void RendererWorkspace::renderSource()

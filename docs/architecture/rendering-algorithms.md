@@ -561,8 +561,9 @@ independently after the same simple scenes pass.
 ## Planar CSG for slit screens
 
 [FoundationGeometry evaluates parallel strips](../modules/foundation/geometry.md#evaluate-a-parallel-slit-screen)
-in plane coordinates. World persistence, viewport editing, provider integration
-and bounded contours remain separate steps in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).
+and [rectangular openings](../modules/foundation/geometry.md#evaluate-a-rectangular-opening)
+in plane coordinates. World persistence, viewport editing and provider
+integration remain separate steps in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).
 
 The [slit workflow](rendering-workflows.md#build-single-and-double-slits-in-the-viewport)
 uses constructive solid geometry (CSG) operations on regions of a common
@@ -689,7 +690,8 @@ are outside the parallel-strip evaluator.
 
 #### Boundary topology for rectangular openings
 
-**Proposed in [#4219](https://github.com/The-Ludus-Project/Ludus/issues/4219).**
+[FoundationGeometry evaluates these contours](../modules/foundation/geometry.md#evaluate-a-rectangular-opening).
+The generated World and LUSL sources that expose them are still proposed.
 A rectangular cut varies along both screen axes. Evaluate membership in
 the supporting plane and keep the **oriented contours of the result**.
 The [rectangular aperture walkthrough](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
@@ -745,7 +747,8 @@ higher diffraction orders separately. A model that includes endpoint
 effects must identify any overlap before adding a separate corner term.
 Reject an incompatible complete measurement. Label intentional omissions
 in a partial experiment. A corner can still be inspected with no corner
-solver. A checked visibility query may exclude only the owned contact
+solver. `CheckPlanarConsumer` compares declared finite-side and corner support
+with an evaluated boundary. A checked visibility query may exclude only the owned contact
 in the frozen generation, leaving unrelated blockers in force.
 
 ### Planar geometry delivery

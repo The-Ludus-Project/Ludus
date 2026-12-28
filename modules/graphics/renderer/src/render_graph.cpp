@@ -1407,6 +1407,22 @@ struct RenderGraph::State final
         }
         return storage;
     }
+    /// Whether the kernel of a pass binds other external input storage after a replacement. Unread slots count, because
+    /// they borrow the table's first input.
+    [[nodiscard]] bool HasReplacedExternalInputs(const format::Pass& pass,
+                                                 const ExternalInputSet& bound,
+                                                 const ExternalInputSet& replacement) const noexcept
+    {
+        for (uint32 slot = 0; slot < KernelExternalInputCount; ++slot)
+        {
+            const uint32 input = pass.ExternalInputs[slot] == format::ABSENT ? 0 : pass.ExternalInputs[slot];
+            if (bound[input].Get() != replacement[input].Get())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
     /// The pass with its live replacements: the capture's sample limit first, then the requested one. A pass that
     /// does not accumulate or tone map keeps its zero, which disables either.
     [[nodiscard]] format::Pass ResolvePass(usize pass, const PassInputs& inputs) const noexcept
@@ -1522,6 +1538,7 @@ struct RenderGraph::State final
         usize QueuedCameraCount = 0;
         uint64 QueuedRevision = 0;
         internal::DirectionalNearFootprint QueuedFootprint{};
+        ExternalInputSet QueuedExternalInputs{};
         /// Samples whose every band was submitted; one per frame when untiled.
         uint32 SubmittedRaySamples = 0;
         /// First grid cell of the band the next ray frame dispatches; zero at a sample boundary.
@@ -1640,9 +1657,12 @@ struct RenderGraph::State final
     {
         return IsUsed[static_cast<usize>(format::Technique::RayTracing)] == false && HasVisibilityInputs == false;
     }
+    /// Prepare replacements for what a camera update changes in the current scene: the view values of passes with a
+    /// camera, and the bindings of every pass whose external input storage changed.
     Status PrepareCameras(BorrowedView<const ViewDescription> cameras,
                           uint64 revision,
-                          const internal::DirectionalNearFootprint& footprint) noexcept
+                          const internal::DirectionalNearFootprint& footprint,
+                          const ExternalInputSet& externalInputs) noexcept
     {
         LUDUS_PROFILE_SCOPE(RenderGraphPrepareCameras);
         CameraUpdate* allocationOrNull = new (std::nothrow) CameraUpdate;
@@ -1663,7 +1683,10 @@ struct RenderGraph::State final
         }
         candidate->Revision = revision;
         candidate->Inputs = RequestedInputs;
-        candidate->ExternalInputs = RequestedExternalInputs;
+        candidate->ExternalInputs = externalInputs;
+        // Buffer-only launches were created with this projection (RenderGraphRayPass::Initialize).
+        ViewDescription neutralView;
+        neutralView.OrthographicCamera = true;
         for (usize i = 0; i < cameras.GetSize(); ++i)
         {
             candidate->Cameras[i] = cameras[i];
@@ -1672,7 +1695,11 @@ struct RenderGraph::State final
         for (usize i = 0; i < Header.PassCount; ++i)
         {
             const format::Pass& pass = Passes[i];
-            if (format::IsImageTechnique(pass.Program) == true || pass.WorkItemCount != 0)
+            const bool isBufferDispatch = pass.WorkItemCount != 0;
+            // A pass without a camera keeps its bindings unless they name storage that this update releases.
+            if (format::IsImageTechnique(pass.Program) == true ||
+                (isBufferDispatch == true &&
+                 HasReplacedExternalInputs(pass, Current->ExternalInputs, candidate->ExternalInputs) == false))
             {
                 continue;
             }
@@ -1681,7 +1708,7 @@ struct RenderGraph::State final
             {
                 const format::Pass operation = ResolvePass(i, candidate->Inputs);
                 status =
-                    Current->RayPasses[i].PrepareCamera(cameras[pass.Camera],
+                    Current->RayPasses[i].PrepareCamera(isBufferDispatch == true ? neutralView : cameras[pass.Camera],
                                                         revision,
                                                         operation.ToneMappingExposure,
                                                         operation.AccumulationSamples,
@@ -1717,7 +1744,8 @@ struct RenderGraph::State final
         CameraUpdate& update = *PendingCamera;
         for (usize i = 0; i < Header.PassCount; ++i)
         {
-            if (format::IsImageTechnique(Passes[i].Program) == true || Passes[i].WorkItemCount != 0)
+            if (format::IsImageTechnique(Passes[i].Program) == true ||
+                (Passes[i].WorkItemCount != 0 && update.HasRayCamera[i] == false))
             {
                 continue;
             }
@@ -1765,7 +1793,8 @@ struct RenderGraph::State final
         // Publication cannot allocate or fail, and no producer is open.
         for (usize i = 0; i < Header.PassCount; ++i)
         {
-            if (format::IsImageTechnique(Passes[i].Program) == true || Passes[i].WorkItemCount != 0)
+            if (format::IsImageTechnique(Passes[i].Program) == true ||
+                (Passes[i].WorkItemCount != 0 && update.HasRayCamera[i] == false))
             {
                 continue;
             }
@@ -2781,6 +2810,7 @@ Status RenderGraph::BindEmptyExternalInputs() noexcept
                     .Stride = declared.Stride,
                     .Capacity = declared.Count,
                     .Revision = internal::EMPTY_EXTERNAL_INPUT_REVISION,
+                    .Records = {},
                 });
             if (IsAccepted(published) == false)
             {
@@ -4388,9 +4418,12 @@ Status RenderGraph::pollPreparation() noexcept
             if (current.HasQueuedCameras == true)
             {
                 current.HasQueuedCameras = false;
+                const State::ExternalInputSet queuedInputs = current.QueuedExternalInputs;
+                current.QueuedExternalInputs = {}; // The camera update owns them from here.
                 return state.PrepareCameras({current.QueuedCameras.GetData(), current.QueuedCameraCount},
                                             current.QueuedRevision,
-                                            current.QueuedFootprint);
+                                            current.QueuedFootprint,
+                                            queuedInputs);
             }
         }
         else if (ready != Status::Pending)
@@ -4707,7 +4740,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         state.LatestMembers = state.Current->Members;
         state.LatestRevision = sceneRevision;
         state.Step = RenderGraphFailureStage::ScenePreparation;
-        const Status prepared = state.PrepareCameras(cameras, sceneRevision, footprint);
+        const Status prepared = state.PrepareCameras(cameras, sceneRevision, footprint, state.RequestedExternalInputs);
         if (prepared != Status::IdentityExhausted || meshes.IsEmpty() == true)
         {
             if (IsAccepted(prepared) == true)
@@ -4760,6 +4793,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             pending.QueuedCameraCount = cameras.GetSize();
             pending.QueuedRevision = sceneRevision;
             pending.QueuedFootprint = footprint;
+            pending.QueuedExternalInputs = state.RequestedExternalInputs;
             state.Step = RenderGraphFailureStage::ScenePreparation;
             state.Report.SceneRevision = sceneRevision;
             state.Report.IsAccepted = true;

@@ -163,6 +163,9 @@ inline constexpr ResourceSpelling RESOURCE_SPELLINGS[] = {
     return kind == ResourceKind::RWTexture2D || kind == ResourceKind::RWStructuredBuffer;
 }
 
+/// Resolve a numeric type spelling without building a semantic model. Unknown names yield Error.
+[[nodiscard]] SemanticType ReadBuiltinShape(std::string_view name) noexcept;
+
 /// Fixed-width spelling of a scalar, such as `uint32`.
 [[nodiscard]] std::string_view GetScalarName(ScalarKind kind) noexcept;
 } // namespace ludus::tooling::shader_language::internal

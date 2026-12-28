@@ -10,6 +10,7 @@ ReferenceStrandStep LudusRendererReferenceStrandBridgeZero0()
     ReferenceStrandStep value;
     value.Status = 0u;
     value.Primitive = 0u;
+    value.Strand = 0u;
     value.PositionWorld = float3(0.0f);
     value.DirectionWorld = float3(0.0f);
     value.Weight = float3(0.0f);
@@ -35,12 +36,13 @@ struct ReferenceStrandStep
 {
     uint Status;
     uint Primitive;
+    uint Strand;
     float3 PositionWorld;
     float3 DirectionWorld;
     float3 Weight;
     bool HasSample;
 };
-#line 90 "renderer_reference_strand_bridge.lusl"
+#line 91 "renderer_reference_strand_bridge.lusl"
 ReferenceStrandStep SampleReferenceStrandStep(BvhRay ray, uint excludedPrimitive, float4 draws)
 {
     ReferenceStrandStep step = LudusRendererReferenceStrandBridgeZero0();
@@ -77,9 +79,10 @@ ReferenceStrandStep SampleReferenceStrandStep(BvhRay ray, uint excludedPrimitive
     ReferenceFiberSample scatter = SampleReferenceFiber(material, hit.SignedOffset, viewTangent, draws);
     step.PositionWorld = ray.OriginWorld + (ray.DirectionWorld * hit.DistanceWorld);
     step.DirectionWorld = normalize(((hit.TangentWorld * scatter.DirectionTangent.x) + (facingWorld * scatter.DirectionTangent.y)) + (bitangentWorld * scatter.DirectionTangent.z));
-#line 128 "renderer_reference_strand_bridge.lusl"
+#line 129 "renderer_reference_strand_bridge.lusl"
     step.Weight = scatter.Weight;
     step.Primitive = hit.Primitive;
+    step.Strand = hit.Strand;
     step.HasSample = scatter.Pdf > 0.0f;
     return step;
 }

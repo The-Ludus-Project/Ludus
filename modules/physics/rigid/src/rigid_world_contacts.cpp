@@ -13,6 +13,7 @@
 
 #include "internal/rigid_world_contacts.h"
 
+#include "internal/rigid_world_joints.h"
 #include "internal/rigid_world_solver.h"
 
 #include <ludus/foundation/base/core.h>
@@ -324,6 +325,12 @@ Status RigidWorldContacts::Detect(RigidWorld& inoutWorld, uint64 tick) noexcept
                         (world.mBodies[otherAttachment.Body].Motion == MotionType::Dynamic &&
                          other.Slot < colliderSlot))
                     {
+                        continue;
+                    }
+                    if (world.mSuppressedBodyPairCount > 0 &&
+                        RigidWorldJoints::IsContactSuppressed(world, bodyIndex, otherAttachment.Body) == true)
+                    {
+                        ++diagnostics.JointSuppressedPairCount;
                         continue;
                     }
                     const bool isFirst = colliderSlot < other.Slot;

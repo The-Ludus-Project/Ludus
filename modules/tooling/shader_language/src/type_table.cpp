@@ -58,9 +58,9 @@ constexpr foundation::StaticArray<ScalarSpelling, ALIAS_COUNT> ALIAS_NAMES = {{
 }};
 
 /// Value of a single dimension digit 2 to 4, or zero.
-[[nodiscard]] uint32 ReadDimension(char digit) noexcept
+[[nodiscard]] foundation::uint8 ReadDimension(char digit) noexcept
 {
-    return digit >= '2' && digit <= '4' ? static_cast<uint32>(digit - '0') : 0;
+    return digit >= '2' && digit <= '4' ? static_cast<foundation::uint8>(digit - '0') : 0;
 }
 } // namespace
 
@@ -263,7 +263,7 @@ TypeOutcome TypeTable::TryGetNamed(TypeKind kind, ScalarKind underlying, uint32 
     return TypeOutcome::Ok;
 }
 
-uint32 TypeTable::FindBuiltin(std::string_view name) const noexcept
+SemanticType ReadBuiltinShape(std::string_view name) noexcept
 {
     // Fixed-width spellings: `float32`, `float32x3`, `float32x4x4`.
     for (const ScalarSpelling& spelling : FIXED_WIDTH_NAMES)
@@ -275,17 +275,20 @@ uint32 TypeTable::FindBuiltin(std::string_view name) const noexcept
         const std::string_view rest = name.substr(spelling.Name.size());
         if (rest.empty() == true)
         {
-            return GetScalar(spelling.Kind);
+            return {TypeKind::Scalar, spelling.Kind};
         }
         if (rest.size() == 2 && rest[0] == 'x' && ReadDimension(rest[1]) != 0)
         {
-            return GetVector(spelling.Kind, ReadDimension(rest[1]));
+            return {TypeKind::Vector, spelling.Kind, ReadDimension(rest[1])};
         }
         // `x<rows>x<columns>`.
         if (rest.size() == FIXED_MATRIX_SUFFIX_BYTES && rest[0] == 'x' && rest[2] == 'x' &&
             ReadDimension(rest[1]) != 0 && ReadDimension(rest[FIXED_MATRIX_COLUMNS_OFFSET]) != 0)
         {
-            return GetMatrix(spelling.Kind, ReadDimension(rest[1]), ReadDimension(rest[FIXED_MATRIX_COLUMNS_OFFSET]));
+            return {TypeKind::Matrix,
+                    spelling.Kind,
+                    ReadDimension(rest[1]),
+                    ReadDimension(rest[FIXED_MATRIX_COLUMNS_OFFSET])};
         }
     }
     // Slang/HLSL aliases: `float`, `float3`, `float4x4`.
@@ -298,19 +301,35 @@ uint32 TypeTable::FindBuiltin(std::string_view name) const noexcept
         const std::string_view rest = name.substr(spelling.Name.size());
         if (rest.empty() == true)
         {
-            return GetScalar(spelling.Kind);
+            return {TypeKind::Scalar, spelling.Kind};
         }
         if (rest.size() == 1 && ReadDimension(rest[0]) != 0)
         {
-            return GetVector(spelling.Kind, ReadDimension(rest[0]));
+            return {TypeKind::Vector, spelling.Kind, ReadDimension(rest[0])};
         }
         // `<rows>x<columns>`.
         if (rest.size() == ALIAS_MATRIX_SUFFIX_BYTES && rest[1] == 'x' && ReadDimension(rest[0]) != 0 &&
             ReadDimension(rest[2]) != 0)
         {
-            return GetMatrix(spelling.Kind, ReadDimension(rest[0]), ReadDimension(rest[2]));
+            return {TypeKind::Matrix, spelling.Kind, ReadDimension(rest[0]), ReadDimension(rest[2])};
         }
     }
-    return NO_TYPE;
+    return {};
+}
+
+uint32 TypeTable::FindBuiltin(std::string_view name) const noexcept
+{
+    const SemanticType shape = ReadBuiltinShape(name);
+    switch (shape.Kind)
+    {
+        case TypeKind::Matrix:
+            return GetMatrix(shape.Scalar, shape.Rows, shape.Columns);
+        case TypeKind::Vector:
+            return GetVector(shape.Scalar, shape.Rows);
+        case TypeKind::Scalar:
+            return GetScalar(shape.Scalar);
+        default:
+            return NO_TYPE;
+    }
 }
 } // namespace ludus::tooling::shader_language::internal

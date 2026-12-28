@@ -166,6 +166,7 @@ struct Consumer final
     rhi::DeviceHandle Device{};
     rhi::SurfaceHandle Surface{};
     renderer::RenderGraphActivation Activation{};
+    uint32 ImagePass = 0; ///< Pass that shades the image.
 
     [[nodiscard]] bool Load(std::string_view path) noexcept
     {
@@ -182,6 +183,8 @@ struct Consumer final
         camera.OrthographicCamera = true;
         renderer::SceneShaderInputs scene;
         renderer::RenderGraphReport report;
+        // One content revision lets the graph keep its prepared scene when only the records change.
+        constexpr uint64 SCENE_CONTENT = 1;
         const BorrowedView<const renderer::RenderGraphItem> noItems{};
         return Activation.Update({},
                                  noItems,
@@ -189,7 +192,8 @@ struct Consumer final
                                  revision,
                                  renderer::RenderGraphCoveragePolicy::RejectIncomplete,
                                  report,
-                                 &scene);
+                                 &scene,
+                                 SCENE_CONTENT);
     }
     /// Offer the scene, draw one sample and wait for the submission.
     [[nodiscard]] bool Draw(uint64 revision) noexcept
@@ -224,8 +228,8 @@ struct Consumer final
     {
         rhi::BufferHandle buffer;
         PixelSums sums{};
-        if (Expect(Activation.GetActiveOrNull()->GetAccumulation(0, buffer) == RasterStatus::Ready, "accumulation") ==
-                false ||
+        if (Expect(Activation.GetActiveOrNull()->GetAccumulation(ImagePass, buffer) == RasterStatus::Ready,
+                   "accumulation") == false ||
             Read(buffer, sums) == false)
         {
             return false;
@@ -518,6 +522,7 @@ bool RunSharedPublications(rhi::DeviceHandle device,
     }
     Consumer directions{device, surface, {}};
     Consumer probe{device, surface, {}};
+    probe.ImagePass = 1; // The copy runs first.
     if (directions.Load(directionsPath) == false || probe.Load(probePath) == false)
     {
         return false;
@@ -557,11 +562,14 @@ bool RunSharedPublications(rhi::DeviceHandle device,
             }
             // The producer drops its share here; the graphs keep the records alive.
         }
-        // The scene never changes, so later steps replace only the view values and the records.
+        // The scene never changes, so later steps replace only the view values and the records. The probe's copy has
+        // work items and no camera, so only the new publication reaches that pass.
         if (directions.Draw(1) == false || probe.Draw(1) == false || directions.CheckPixels([&](usize column) {
                 return GetDirectionColor(column, activeCount, step);
             }) == false ||
-            CheckProbe(probe, records, activeCount) == false)
+            CheckProbe(probe, records, activeCount) == false || probe.CheckPixels([&](usize) {
+                return math::Vector3{static_cast<float32>(activeCount), static_cast<float32>(activeCount), 0};
+            }) == false)
         {
             return false;
         }
