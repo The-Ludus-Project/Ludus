@@ -587,11 +587,12 @@ TEST_CASE("A graph of its own reads a saved World's double slit in the Editor",
     constexpr foundation::int32 VIEW_PIXELS = 128;
     // planar_mask_records.luslh: 64 cells of nine float4 words and eight edges of four.
     constexpr foundation::int32 WORDS = 4;
-    constexpr foundation::int32 VECTOR_BYTES = 16;
+    constexpr foundation::int32 READ_WORDS = 2 * WORDS;
     constexpr foundation::int32 CELL_BYTES = 144;
     constexpr foundation::int32 EDGE_BYTES = 64;
     constexpr foundation::int32 CELL_COUNT = 64;
-    constexpr foundation::int32 ROW_RECORDS = 8;
+    constexpr foundation::int32 EDGE_RECORDS = 8;
+    constexpr foundation::int32 READ_RECORDS = 4;
     const Bench bench = MakeDoubleSlitBench(CELL_COUNT);
     const RenderScene scene = LoadScene(Reopen(bench.World));
     RenderPreview preview;
@@ -613,83 +614,87 @@ TEST_CASE("A graph of its own reads a saved World's double slit in the Editor",
     REQUIRE(hasPresented == true);
     RenderGraphPreview& graph = *project.GetWorkspace().GetPreviewOrNull();
     foundation::uint64 serial = 0;
-    // One float4 word of up to eight records per read: the reader delivers at most 32 separate values.
-    const auto read =
-        [&](const QString& resource, foundation::int32 offset, foundation::int32 stride, const QString& type) {
-            QJsonArray fields;
-            for (foundation::int32 word = 0; word < WORDS; ++word)
-            {
-                fields.append(QJsonObject{{QStringLiteral("type"), type}});
-            }
-            const QJsonArray ports{QJsonObject{
-                {QStringLiteral("kind"), QStringLiteral("Buffer")},
-                {QStringLiteral("resource"), resource},
-                {QStringLiteral("count"), ROW_RECORDS},
-                {QStringLiteral("offset"), offset},
-                {QStringLiteral("layout"),
-                 QJsonObject{{QStringLiteral("stride"), stride}, {QStringLiteral("fields"), fields}}},
-            }};
-            RenderGraphResultValues result;
-            bool isOrdered = false;
-            QString problem;
-            const foundation::uint64 request = ++serial;
-            QObject context;
-            QObject::connect(&graph, &RenderGraphPreview::ResultsReadable, &context, [&]() {
-                if (isOrdered == false)
-                {
-                    isOrdered = graph.RequestResults(request, ports, problem);
-                }
-            });
-            QObject::connect(&graph,
-                             &RenderGraphPreview::ResultsRead,
-                             &context,
-                             [&](const RenderGraphResultValues& values) {
-                                 if (values.Request == request)
-                                 {
-                                     result = values;
-                                 }
-                             });
-            const bool hasRead = QTest::qWaitFor(
-                [&]() {
-                    graph.Tick();
-                    return result.Request == request;
-                },
-                TIMEOUT_MILLISECONDS);
-            INFO(problem.toStdString());
-            REQUIRE(hasRead == true);
-            INFO(result.Problem.toStdString());
-            REQUIRE(result.Values.size() == qsizetype{ROW_RECORDS} * WORDS);
-            return result.Values;
-        };
-    const QString unsignedWord = QStringLiteral("UInt32");
-    // Four edges of the only surface, in boundary order, then four empty slots.
-    const QVector<foundation::float64> identities = read(QStringLiteral("edges"), 0, EDGE_BYTES, unsignedWord);
-    const QVector<foundation::float64> points =
-        read(QStringLiteral("edges"), VECTOR_BYTES, EDGE_BYTES, QStringLiteral("Float32"));
-    const foundation::StaticArray<float64, WORDS> positions{{-0.12, -0.08, 0.08, 0.12}};
-    for (qsizetype edge = 0; edge < ROW_RECORDS; ++edge)
-    {
-        CAPTURE(edge);
-        CHECK(identities[edge * WORDS + 3] == (edge < WORDS ? 1 : 0));
-        if (edge < WORDS)
+    // The first two vectors of four records per read: the reader delivers at most 32 separate values. The first vector
+    // holds unsigned words, and secondType names the second one's.
+    const auto read = [&](const QString& resource,
+                          foundation::int32 first,
+                          foundation::int32 stride,
+                          const QString& secondType) {
+        QJsonArray fields;
+        for (foundation::int32 word = 0; word < READ_WORDS; ++word)
         {
-            CHECK(identities[edge * WORDS + 1] == edge);
-            CHECK(points[edge * WORDS] == Catch::Approx(positions[static_cast<foundation::usize>(edge)]));
+            fields.append(QJsonObject{{QStringLiteral("type"), word < WORDS ? QStringLiteral("UInt32") : secondType}});
+        }
+        const QJsonArray ports{QJsonObject{
+            {QStringLiteral("kind"), QStringLiteral("Buffer")},
+            {QStringLiteral("resource"), resource},
+            {QStringLiteral("count"), READ_RECORDS},
+            {QStringLiteral("offset"), first * stride},
+            {QStringLiteral("layout"),
+             QJsonObject{{QStringLiteral("stride"), stride}, {QStringLiteral("fields"), fields}}},
+        }};
+        RenderGraphResultValues result;
+        bool isOrdered = false;
+        QString problem;
+        const foundation::uint64 request = ++serial;
+        QObject context;
+        QObject::connect(&graph, &RenderGraphPreview::ResultsReadable, &context, [&]() {
+            if (isOrdered == false)
+            {
+                isOrdered = graph.RequestResults(request, ports, problem);
+            }
+        });
+        QObject::connect(&graph,
+                         &RenderGraphPreview::ResultsRead,
+                         &context,
+                         [&](const RenderGraphResultValues& values) {
+                             if (values.Request == request)
+                             {
+                                 result = values;
+                             }
+                         });
+        const bool hasRead = QTest::qWaitFor(
+            [&]() {
+                graph.Tick();
+                return result.Request == request;
+            },
+            TIMEOUT_MILLISECONDS);
+        INFO(problem.toStdString());
+        REQUIRE(hasRead == true);
+        INFO(result.Problem.toStdString());
+        REQUIRE(result.Values.size() == qsizetype{READ_RECORDS} * READ_WORDS);
+        return result.Values;
+    };
+    // Four edges of the only surface, in boundary order, then four empty slots.
+    const foundation::StaticArray<float64, WORDS> positions{{-0.12, -0.08, 0.08, 0.12}};
+    for (foundation::int32 first = 0; first < EDGE_RECORDS; first += READ_RECORDS)
+    {
+        const QVector<float64> edges = read(QStringLiteral("Main/edges"), first, EDGE_BYTES, QStringLiteral("Float32"));
+        for (foundation::int32 index = 0; index < READ_RECORDS; ++index)
+        {
+            const foundation::int32 edge = first + index;
+            CAPTURE(edge);
+            const qsizetype base = qsizetype{index} * READ_WORDS;
+            CHECK(edges[base + 3] == (edge < WORDS ? 1 : 0));
+            if (edge < WORDS)
+            {
+                CHECK(edges[base + 1] == edge);
+                CHECK(edges[base + WORDS] == Catch::Approx(positions[static_cast<foundation::usize>(edge)]));
+            }
         }
     }
     // Every cell's line of sight to the light, against the openings written out by hand.
     const DetectorMeasurement reference = Measure(scene);
     foundation::uint32 openCells = 0;
-    for (foundation::int32 first = 0; first < CELL_COUNT; first += ROW_RECORDS)
+    for (foundation::int32 first = 0; first < CELL_COUNT; first += READ_RECORDS)
     {
-        const QVector<foundation::float64> blocked =
-            read(QStringLiteral("cells"), first * CELL_BYTES + VECTOR_BYTES, CELL_BYTES, unsignedWord);
-        for (foundation::int32 index = 0; index < ROW_RECORDS; ++index)
+        const QVector<float64> cells = read(QStringLiteral("Main/cells"), first, CELL_BYTES, QStringLiteral("UInt32"));
+        for (foundation::int32 index = 0; index < READ_RECORDS; ++index)
         {
             const float64 pierce = FindMaskPierce(reference.Cells[first + index].PositionWorld);
             const bool isOpen = IsInDoubleSlit(pierce);
             CAPTURE(first + index, pierce);
-            CHECK(blocked[index * WORDS + 1] == (isOpen == true ? 0 : 1));
+            CHECK(cells[qsizetype{index} * READ_WORDS + WORDS + 1] == (isOpen == true ? 0 : 1));
             openCells += isOpen == true ? 1 : 0;
         }
     }

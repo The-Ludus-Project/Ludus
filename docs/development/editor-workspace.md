@@ -1373,7 +1373,12 @@ refuses other values and names the opening, its numbers and the field to change.
 **Enabled** off to pass through such a state while editing.
 
 [Virtual detectors](#measure-a-field-on-a-virtual-detector) measure the light behind a
-mask. [Read a planar mask in a graph](render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+mask. This plot shows the CPU reference of the double slit in the table, one metre
+behind the mask, with a point light half a metre in front:
+
+![Relative power behind a double slit: two fringed peaks where the light is directly visible, weak fringes in the shaded centre](../assets/editor/planar-mask-double-slit.png)
+
+[Read a planar mask in a graph](render-graph-authoring.md#read-a-planar-mask-in-a-graph)
 lists the conventions, shader functions and where masks are available. Existing Worlds
 open unchanged. Changing an Analytic Surface's **Shape** to **Planar Mask** starts from
 the 50 mm slit. A project with its own `render.preview.json` reads masks after you add
