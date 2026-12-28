@@ -7803,9 +7803,22 @@ Status Renderer::prepareGpuPreviewCamera(GpuPreview handle,
         return Status::NotReady;
     }
     internal::GpuPreviewRecord& job = *jobOrNull;
+    if (AreExternalInputsBindable(*mState->GpuPreview,
+                                  inputs.ExternalInputs,
+                                  {job.GraphBuffers.GetData(), job.GraphBuffers.GetSize()},
+                                  job.RayPathCapture) == false)
+    {
+        return Status::InvalidDescription;
+    }
     StaticArray<rhi::RasterBindingResource, internal::GPU_PREVIEW_COMPUTE_BINDING_CAPACITY> bindings{};
-    // The camera update replaces the uniform and the failure summary; every other binding is the job's.
-    static_cast<void>(MakeGpuComputeBindings(*mState->GpuPreview, job, job.Parameters, job.Failures, bindings));
+    // The camera update replaces the uniform, the failure summary and the external inputs; every other binding is the
+    // job's.
+    static_cast<void>(MakeGpuComputeBindings(*mState->GpuPreview,
+                                             job,
+                                             job.Parameters,
+                                             job.Failures,
+                                             inputs.ExternalInputs,
+                                             bindings));
     if (sizeof(internal::GpuPreviewUniform) > mState->GpuPreview->Options.GpuByteBudget - mState->GpuPreview->GpuBytes)
     {
         return Status::CapacityExceeded;
@@ -7822,6 +7835,7 @@ Status Renderer::prepareGpuPreviewCamera(GpuPreview handle,
     job.HasPendingCamera = status == Status::Ready || status == Status::Pending;
     if (job.HasPendingCamera == true)
     {
+        job.PendingExternalInputs = inputs.ExternalInputs;
         job.GpuBytes += sizeof(internal::GpuPreviewUniform);
         mState->GpuPreview->GpuBytes += sizeof(internal::GpuPreviewUniform);
     }
@@ -7842,6 +7856,8 @@ void Renderer::commitGpuPreviewCamera(GpuPreview handle) noexcept
     static_cast<void>(rhi::Destroy(mState->Device, job.Parameters));
     static_cast<void>(rhi::Destroy(mState->Device, job.Failures));
     job.CameraUpdate.Commit(job.Uniform, job.Parameters, job.ComputeBindings, job.Failures);
+    job.ExternalInputs = job.PendingExternalInputs;
+    job.PendingExternalInputs = {};
     // The bands copied the previous camera's uniform; RenderGraph prepares them again for the new one.
     internal::ReleaseGpuPreviewTiles(mState->Device, *mState->GpuPreview, job);
     job.HasPendingCamera = false;
@@ -7861,6 +7877,7 @@ void Renderer::discardGpuPreviewCamera(GpuPreview handle) noexcept
         mState->GpuPreview->GpuBytes -= sizeof(internal::GpuPreviewUniform);
         job.HasPendingCamera = false;
     }
+    job.PendingExternalInputs = {};
     job.CameraUpdate.Reset();
 }
 Status Renderer::prepareGpuPreviewTile(GpuPreview handle,
@@ -7941,7 +7958,8 @@ Status Renderer::prepareGpuPreviewTile(GpuPreview handle,
             return ready;
         }
         StaticArray<rhi::RasterBindingResource, internal::GPU_PREVIEW_COMPUTE_BINDING_CAPACITY> bindings{};
-        const usize bindingCount = MakeGpuComputeBindings(state, job, tiles.Parameters, job.Failures, bindings);
+        const usize bindingCount =
+            MakeGpuComputeBindings(state, job, tiles.Parameters, job.Failures, job.ExternalInputs, bindings);
         const Status bound = rhi::CreateBindingSet(mState->Device,
                                                    GetGpuComputeLayout(state, job),
                                                    {bindings.GetData(), bindingCount},

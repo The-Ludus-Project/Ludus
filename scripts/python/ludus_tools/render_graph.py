@@ -241,7 +241,7 @@ def _validate_node(node, where):
     elif kind == "Buffer":
         if 'shader_struct' in node:
             record = node['shader_struct']
-            _keys(record, ('source', 'type', 'count'), where, ('access', 'world_data'))
+            _keys(record, ('source', 'type', 'count'), where, ('access', 'world_data', 'external_input'))
             if 'access' in record:
                 _enum(record['access'], ('Structured', 'PackedWords'), where + '/shader_struct/access')
             source = record['source']
@@ -255,6 +255,8 @@ def _validate_node(node, where):
                 _boolean(record['world_data'], where + '/shader_struct/world_data')
                 _require(not record['world_data'] or (source.endswith('.luslh') and not buffers.is_native_record(record)),
                          'Schema', where, 'World Data needs a shared .luslh record with PackedWords access.')
+            if 'external_input' in record:
+                buffers.validate_external_declaration(record, where + '/shader_struct', sys.modules[__name__])
             name = _identifier(record['type'], where)
             _require('-' not in name, 'Schema', where, 'enter a shader struct identifier')
             _integer(record['count'], 1, ray.MAX_BUFFER_BYTES, where)
@@ -935,6 +937,8 @@ def _operation_resource_uses(operation):
         yield use['resource'], use['input_version'], use['output_version'], True
     for use in operation.get('sampled_textures', ()):
         yield use['resource'], use['input_version'], None, None
+    for use in operation.get('external_inputs', ()):
+        yield use['resource'], 0, None, None
     for field in ('visibility', 'visibility_depth', 'source_color'):
         if field in operation:
             use = operation[field]
@@ -1058,6 +1062,8 @@ class _Compiler:
                                          'samples': 1, 'imported': False, 'initialized': True, 'presentation': False}
                 if 'shader_struct' in node:
                     self.resources[where]['shader_struct'] = node['shader_struct']
+                    # The host supplies the publication, so the graph never allocates or clears this storage.
+                    self.resources[where]['imported'] = buffers.is_external_input(node['shader_struct'])
                 if 'bytes_per_pixel' in node:
                     self.resources[where]['bytes_per_pixel'] = node['bytes_per_pixel']
                     if inputs['size'].scale:
@@ -1152,9 +1158,11 @@ class _Compiler:
                          'replace the StructuredBuffer with a Buffer node (bytes or bytes_per_pixel).',
                          port=structured[0] if structured else None, direction='input', expected='Buffer', actual='StructuredBuffer',
                          repair='Connect a Buffer node instead of a StructuredBuffer.')
+                external_uses, local_ports = buffers.plan_external_inputs(
+                    authored_pipeline, inputs, self.resources, where, sys.modules[__name__])
                 buffer_uses = []
                 buffer_outputs = {}
-                for slot, port in enumerate(port for port in authored_pipeline['inputs'] if port['type'] == 'Buffer'):
+                for slot, port in enumerate(local_ports):
                     identity = 'buffer:' + port['id']
                     resource = self.resources[inputs[identity].resource]
                     if 'stride' in resource:
@@ -1261,6 +1269,7 @@ class _Compiler:
                     'persistent_buffers': buffer_uses, 'buffers': storage, **texture_reads,
                     **({'storage_textures': storage_textures} if storage_textures else {}),
                     **({'sampled_textures': sampled_textures} if sampled_textures else {}),
+                    **({'external_inputs': external_uses} if external_uses else {}),
                     'attachments': attachments})
                 if is_compute:
                     # Only the offline plan names the source; the numeric pass record stays RayTracing (design D1).

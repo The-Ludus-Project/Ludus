@@ -96,9 +96,17 @@ RenderGraphSettingsEditor::RenderGraphSettingsEditor(const QJsonArray& settings,
             control->setSingleStep(SETTING_STEP);
             control->setValue(value.toDouble());
             fields->addRow(label, control);
-            connect(control, &QDoubleSpinBox::editingFinished, this, [this, identity, control]() {
-                Q_EMIT SettingEdited(identity, control->value());
-            });
+            // The box rounds the authored value for display; leaving it untouched must not publish the rounded one.
+            connect(control,
+                    &QDoubleSpinBox::editingFinished,
+                    this,
+                    [this, identity, control, shown = control->value()]() mutable {
+                        if (control->value() != shown)
+                        {
+                            shown = control->value();
+                            Q_EMIT SettingEdited(identity, shown);
+                        }
+                    });
         }
     }
     for (int32 row = 0; row < fields->rowCount(); ++row)

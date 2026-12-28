@@ -55,12 +55,15 @@ public:
         QString Collapsed;
         /// First entity the sequence shows although the World hides it, or empty.
         QString HiddenInWorld;
+        /// First terrain the sequence moves away from its foliage, which stays hidden meanwhile, or empty.
+        QString MovedFoliage;
     };
     /// Convert overrides to preview transforms and hidden objects. Camera members stay unchanged.
+    /// Foliage is cooked in World space, so it is hidden while its terrain is hidden or away from its authored place.
     void MakePreview(foundation::BorrowedView<const gameplay::sequencer::SequenceTargetOverride> overrides,
                      SequencePreviewSample& inoutSample,
                      PreviewLimits& outLimits) const;
-    /// Carry an uncommitted pose of one entity to its geometry and all descendants.
+    /// Carry an uncommitted pose of one entity to its geometry and all descendants. Foliage follows as in MakePreview.
     /// @param currentToWorld The entity's sampled local-to-world transform already in `inoutSample`.
     void ApplyPose(foundation::usize targetIndex,
                    const foundation::math::Affine3& currentToWorld,
@@ -78,6 +81,16 @@ private:
         bool HasOffset = false;
         bool IsCollapsed = false;
     };
+    /// Foliage part of a terrain that Capture found among the scene's objects.
+    struct PreviewFoliage final
+    {
+        QString Id;
+        QString TerrainId;
+        foundation::math::Affine3 TerrainToWorld;
+    };
+    /// Hide each part whose terrain the sample hides or moves, and show the others.
+    /// @return First terrain that moved, or empty.
+    QString updateFoliage(SequencePreviewSample& inoutSample) const;
     [[nodiscard]] bool isInSubtree(foundation::usize targetIndex, foundation::usize rootIndex) const noexcept;
 
     gameplay::sequencer::SequenceWorldReference mWorld;
@@ -89,5 +102,6 @@ private:
     QVector<foundation::math::Affine3> mParentsToWorld;
     QHash<QString, foundation::usize> mIndices;
     QVector<PreviewGeometry> mGeometry;
+    QVector<PreviewFoliage> mFoliage;
 };
 } // namespace ludus::editor

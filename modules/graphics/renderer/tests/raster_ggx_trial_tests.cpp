@@ -7,6 +7,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
 
@@ -419,13 +420,11 @@ TEST_CASE("Compare raster rough-metal compensation by light family", "[.raster-g
                     const math::Vector3 diffuse =
                         internal::EvaluateRasterMeshLight(words, {}, NORMAL_WORLD, viewWorld, WHITE, 0, roughness) -
                         internal::EvaluateRasterMeshLight(words, {}, NORMAL_WORLD, viewWorld, {}, 0, roughness);
-                    // The existing diffuse LTC term includes view Fresnel. Divide it out to recover the cosine form
-                    // factor.
-                    const float32 oneMinusCosine = 1 - viewWorld.Z;
-                    const float32 cosineSquare = oneMinusCosine * oneMinusCosine;
+                    // The diffuse LTC term includes the lit profile's hemispherical weight. Divide it out to recover
+                    // the cosine form factor.
                     constexpr float32 DIELECTRIC_FRESNEL = 0.04F;
                     const float32 diffuseWeight =
-                        (1 - DIELECTRIC_FRESNEL) * (1 - cosineSquare * cosineSquare * oneMinusCosine);
+                        (1 - DIELECTRIC_FRESNEL) * rr::ComputeLitDiffuseTransmission(viewWorld.Z);
                     const float32 projectedFormFactor = diffuse.X / diffuseWeight;
                     CHECK(math::Abs(projectedFormFactor / (MATCHED_IRRADIANCE / math::kPiF) - 1) <
                           NORMALIZATION_TOLERANCE);

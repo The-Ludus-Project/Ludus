@@ -45,9 +45,10 @@ inline constexpr ludus::foundation::usize RASTER_FORMAT_COUNT =
     static_cast<ludus::foundation::usize>(RasterFormat::Bc5RgUnorm) + 1;
 /// Group-zero binding slots for graphics stages and dynamic offset tables.
 inline constexpr ludus::foundation::usize RASTER_BINDING_COUNT = 16;
-/// Group-zero binding slots for compute stages. Slots beyond RASTER_BINDING_COUNT accept sampled color textures.
+/// Group-zero binding slots for compute stages. Slots from RASTER_BINDING_COUNT accept sampled color textures and
+/// read-only storage buffers without dynamic offsets.
 /// Enabled per-stage descriptor counts may be lower; query DeviceProfile before authoring layouts.
-inline constexpr ludus::foundation::usize RASTER_COMPUTE_BINDING_COUNT = 18;
+inline constexpr ludus::foundation::usize RASTER_COMPUTE_BINDING_COUNT = 20;
 /// Reserved uniform binding for an RHI-owned immutable runtime table length.
 /// Runtime layouts reserve this slot; callers never supply or mutate its buffer.
 inline constexpr ludus::foundation::uint32 RUNTIME_BINDING_LENGTH_SLOT = RASTER_BINDING_COUNT - 2;

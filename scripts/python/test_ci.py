@@ -1120,6 +1120,49 @@ class AnalysisTests(unittest.TestCase):
                 engine.run_tidy_sources(self.root, "macos-clang-development", ["apps/editor/src/controller.cpp"])
             runner.assert_not_called()
 
+    def test_generated_sources_come_from_custom_commands_only(self):
+        listing = "\n".join((
+            "modules/a/generated/table.hpp: CUSTOM_COMMAND",
+            "/checkout/out/build/modules/a/generated/table.hpp: CUSTOM_COMMAND",
+            "/checkout/generated/registry.cpp: CUSTOM_COMMAND",
+            "assets/world.lupak: CUSTOM_COMMAND",
+            "CMakeFiles/a.dir/a.cpp.o: CXX_COMPILER__a_RelWithDebInfo",
+            "generate_tables: phony",
+            "build.ninja: RERUN_CMAKE"))
+        self.assertEqual(engine.generated_cxx_files(listing, Path("/checkout/out/build")),
+                         ["/checkout/generated/registry.cpp", "modules/a/generated/table.hpp"])
+
+    def build_generated(self, stdout, returncode=0):
+        listing = subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="ninja: error: loading 'build.ninja'")
+        with patch.object(engine.subprocess, "run", return_value=listing), \
+                patch.object(engine, "cmake_build") as build, contextlib.redirect_stdout(io.StringIO()):
+            engine.build_generated_sources(self.root, "linux-clang-development")
+        return [call.args[2] for call in build.call_args_list]
+
+    def test_generated_source_build_names_every_file_in_bounded_commands(self):
+        names = [f"generated/{index:04}.h" for index in range(engine.MAX_GENERATED_TARGETS_PER_BUILD + 1)]
+        commands = self.build_generated("".join(f"{name}: CUSTOM_COMMAND\n" for name in names))
+        self.assertEqual(len(commands), 2)
+        self.assertTrue(all(command[0] == "--target" for command in commands))
+        self.assertEqual([name for command in commands for name in command[1:]], names)
+
+    def test_generated_source_build_fails_without_a_usable_build_graph(self):
+        with self.assertRaisesRegex(engine.EngineError, "loading 'build.ninja'"):
+            self.build_generated("", returncode=1)
+        with self.assertRaisesRegex(engine.EngineError, "generates no C\\+\\+ file"):
+            self.build_generated("a.o: CXX_COMPILER__a\n")
+
+    def test_generated_source_option_selects_the_targets_itself(self):
+        arguments = engine.make_parser().parse_args(["build", "--generated-sources", "linux-clang-development"])
+        self.assertTrue(arguments.generated_sources)
+        self.assertEqual((arguments.preset, arguments.extra), ("linux-clang-development", []))
+        arguments.extra = ["--target", "ludus_editor"]
+        with patch.object(engine, "ensure_bootstrap_for_preset"), patch.object(engine, "cmake_configure"), \
+                patch.object(engine, "cmake_build") as build:
+            with self.assertRaisesRegex(engine.EngineError, "selects its own targets"):
+                engine.command_build(arguments)
+        build.assert_not_called()
+
     def test_listed_source_process_failure_preserves_all_diagnostics(self):
         self.listed_source_fixture()
         analyzer = self.root / "fake-tidy"

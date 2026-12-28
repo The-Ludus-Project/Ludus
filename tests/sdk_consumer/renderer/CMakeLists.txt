@@ -14,6 +14,9 @@ if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(../masked_prepass masked-prepass)
 endif()
 
+# A World's cooked scene with painted foliage, natively and in the browser.
+add_subdirectory(../cooked_foliage cooked-foliage)
+
 add_executable(ludus_sdk_renderer_consumer ../renderer.cpp)
 target_link_libraries(ludus_sdk_renderer_consumer PRIVATE Ludus::Resources Ludus::GraphicsRenderer Ludus::FoundationTime)
 target_compile_options(ludus_sdk_renderer_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
@@ -582,6 +585,7 @@ endif()
 
 if(NOT EMSCRIPTEN AND NOT WIN32)
     add_subdirectory(../world_records world-records)
+    add_subdirectory(../external_inputs external-inputs)
     # The shipped knife-edge and single-slit Worlds through the installed Virtual detector graph (issue 4165).
     add_subdirectory(../diffraction_worlds diffraction-worlds)
     add_executable(ludus_sdk_ray_storage_consumer ../ray_storage.cpp)

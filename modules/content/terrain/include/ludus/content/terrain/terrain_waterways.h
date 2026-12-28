@@ -247,8 +247,8 @@ struct TerrainWaterways final
     /// Lakes in ascending order of their first sample.
     foundation::Array<TerrainLake> Lakes;
     /// Shoreline points in metres from the grid's first sample. Each lies on an edge of the terrain's triangles
-    /// (diagonals join column + 1 to row + 1) where the carved ground meets the lake level. Where a river enters or
-    /// leaves, both ends of the edge are under water and the point is the edge's middle.
+    /// (diagonals join a cell's (0,0) to its (1,1) sample) where the carved ground meets the lake level. Where a river
+    /// enters or leaves, both ends of the edge are under water and the point is the edge's middle.
     foundation::Array<foundation::math::Vector2> ShorePointsMetres;
     /// Shorelines. Walking a loop from above with +X right and +Z down keeps the lake on one side throughout.
     foundation::Array<TerrainShoreLoop> ShoreLoops;

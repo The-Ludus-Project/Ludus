@@ -78,8 +78,9 @@ and [reflects buffer records](../development/render-graph-authoring.md#size-an-o
 [Project tags and World queries](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches),
 [SDK host packing](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values)
 and [SDK publication across frames](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
-are available. The World Data mapping controls, passive plane binding and
-active-count access below are design targets. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
+are available. A host can also [publish packed records to a named input](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input),
+and the shader reads their active count. The World Data mapping controls and
+passive plane binding below are design targets. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
 and the [World Data delivery plan](render-graph-authoring.md#world-data-delivery)
 separately. This example uses one record per half-plane.
 
@@ -157,7 +158,7 @@ plane in this World's graph configuration. Keep the visibility scene separate.
 Use **Shader API → Add Buffer Access** if the callback lacks the generated
 `MeasureResources resources` parameter and `graph_resources.luslh` include.
 For a first check, route the pass
-colour to the display and use this proposed LUSL callback body.
+colour to the display and use this LUSL callback body.
 
 ```c
 uint32 count = resources.KnifeEdges.GetActiveCount();
@@ -488,7 +489,7 @@ of a scene compute pass named `Measure`. Bind the light and passive plane
 as single inputs and connect the scene with its analytic visibility provider.
 Use [Shader API → Add Buffer Access](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name)
 if the callback lacks `MeasureResources resources` and the generated
-`graph_resources.luslh` include. The proposed `GetActiveCount()` reports
+`graph_resources.luslh` include. `GetActiveCount()` reports
 populated rows. `GetCount()` reports allocated capacity.
 
 For a temporary pixel dispatch at least five columns wide, compile this
