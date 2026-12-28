@@ -380,7 +380,7 @@ alone can select a different link of the player.
 With the approved raw dump and retained files, run the following offline.
 The script reads the crashing thread's ARM64 frame chain and resolves the
 controlled assertion caller with the specified DWARF file. It needs Xcode
-command-line tools, the two Python symbol scripts and no Editor or build tree.
+command-line tools, the Python symbol scripts including `world_minidump.py` and no Editor or build tree.
 
 ```bash
 python3 scripts/python/macos_world_symbols.py out/private-world-report/report.dmp \
@@ -472,6 +472,142 @@ and **Relay**, `formdata.rs`, `merge_formdata`
 ([source](https://github.com/getsentry/relay/blob/master/relay-server/src/processing/errors/errors/utils/formdata.rs)),
 for DSN routing and the optional JSON event form field. This adapter uses
 Crashpad directly rather than embedding the Sentry SDK.
+
+## Linux Release World demo crash reporting
+
+The [World demo](../examples/world-demo.md) has an opt-in Linux x86-64
+package in `tests/sdk_consumer/world_linux`. The app builds the pinned
+Crashpad client and a sibling handler from the checkout. The engine and
+installed SDK have no reporting dependency. The handler reuses the
+[diagnostics manifest](#crash-diagnostics-manifest) and the bounded event
+attachment. It runs outside the faulting process.
+
+### Build and qualify a package
+
+Use a prepared Linux checkout with Clang and LLD 23, GNU binutils,
+`llvm-addr2line-23`, Wayland, curl and zlib development packages. Run the
+[Linux bootstrap](building.md) for `linux-clang-release` and
+`./scripts/shader-probe bootstrap`. Use a fresh build and install directory
+for each variant. The analysis tools and the capture install step use
+pyelftools. Run these commands from the repository root.
+
+```bash
+export PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH"
+export CC=clang-23 CXX=clang++-23
+python3 -m venv out/world-tools
+. out/world-tools/bin/activate
+python3 -m pip install pyelftools==0.33
+cmake --preset linux-clang-release -DLUDUS_RELEASE_LINE_TABLES=ON \
+    -DLUDUS_PLATFORM_ENABLE_WAYLAND=ON -DLUDUS_WARNINGS_AS_ERRORS=ON
+./scripts/install-sdk linux-clang-release
+sdk="$PWD/out/world-sdk"
+mv out/install/linux-clang-release "$sdk"
+
+build_linux_player() {
+    variant=$1
+    shift
+    cmake -G Ninja -S tests/sdk_consumer/world_linux -B "out/$variant" \
+        -DCMAKE_BUILD_TYPE=Release -DLudus_DIR="$sdk/lib/cmake/Ludus" \
+        -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+        -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val" "$@" &&
+    cmake --build "out/$variant" &&
+    cmake --install "out/$variant" --prefix "$PWD/out/$variant-package"
+}
+build_linux_player plain
+build_linux_player capture -DLUDUS_WORLD_CRASH_CAPTURE=ON \
+    -DLUDUS_WORLD_BUILD_ID=linux-4020 -DLUDUS_WORLD_CRASH_QUALIFICATION=ON
+build_linux_player small -DLUDUS_WORLD_CRASH_CAPTURE=ON \
+    -DLUDUS_WORLD_BUILD_ID=linux-stack-control -DLUDUS_WORLD_CRASH_QUALIFICATION=ON \
+    -DLUDUS_WORLD_DEFAULT_STACK_CONTROL=ON
+python3 tests/sdk_consumer/world_linux/qualify.py out/capture-package \
+    out/plain-package out/small-package out/capture/symbols \
+    /lib/x86_64-linux-gnu/libc.so.6 linux-4020
+```
+
+Adjust the libc path to the host's actual image. **Keep qualification builds
+private.** They expose deliberate crashes, disposable profiles and a loopback
+receiver. The default-stack control refuses registration with a visible error
+when Crashpad supplies less than 64 KiB. The normal build raises the minimum
+in Crashpad's allocator and uses its pthread wrapper for worker stacks.
+The [original trial](../architecture/engineering-quality.md#linux-release-trial)
+lost reports with the default stack.
+
+For a distribution, configure from the intended revision with capture enabled,
+a unique `LUDUS_WORLD_BUILD_ID` label and both test options off. Leave
+`LUDUS_WORLD_SENTRY_DSN` empty for local-only builds or supply the player's
+public `https://PUBLIC_KEY@HOST/PROJECT_NUMBER` destination. Ship just the
+install directory. Keep its notices and the handler beside the player.
+Check the [host libraries](game-packaging-publishing.md) before distribution.
+
+### Consent and local storage
+
+Only `--send-crash-reports` as the first player argument authorizes uploads
+of pending and new reports for that launch. It requires a configured
+destination. The Editor's preferences have no effect. Without the flag the
+handler receives no upload URL. Changing the endpoint selects a different
+database, including when switching from local-only capture.
+
+Reports live under `$HOME/.ludus-world-crashes/<SHA-256 of endpoint>/`.
+The player requires owner-only directories (0700), refuses symlinks there
+and locks the database for one player session. Dumps are private (0600).
+Crashpad prunes reports older than 365 days or beyond its 128 MiB database
+threshold on startup and periodically. Usage can temporarily exceed that
+threshold. The next launch removes staging copies of the two attachments.
+The operating system's own core-dump handler can still run and store a
+separate copy under its own policy. Dumps can contain user data and secrets.
+Keep them and private symbols in restricted storage, outside issue trackers.
+
+### Maintainer handoff
+
+The link requests `--build-id=sha1`. Retain the entire
+`out/<variant>/symbols/<ELF build ID>/` directory for each supported build.
+It pairs the exact stripped `ludus_world_demo` with `ludus_world_demo.debug`.
+The release label identifies the distribution. The ELF ID selects the files.
+
+```bash
+python3 tests/sdk_consumer/world_linux/symbols.py private/report.dmp \
+    private/symbols --libc private/system/libc.so.6
+```
+
+Use trusted binaries. The tool reads the exception thread and prints
+module-relative PCs from the executable's and libc's `.eh_frame` before
+opening the debug file. It supports x86-64 position-independent images,
+a register plus offset for the canonical frame address and stack-saved
+return addresses. It stops on unsupported unwind rules. Then it resolves
+player functions and source lines. Missing or mismatched symbols leave the
+PCs unresolved and identify the required build ID.
+
+An assertion can start in libc. If the maintainer has a different libc,
+obtain the matching image from a trusted distribution archive using the
+reported build ID. If unavailable, keep the report unresolved and use the
+assertion kind, location and breadcrumbs in `ludus-crash-diagnostics.json`.
+Never substitute the nearest library version.
+
+### Linux qualification evidence
+
+On Debian 13 x86-64 with Clang/LLD 23.1.9, the relocated Release SDK and
+relocated player passed the three fault cases. Each main-thread null store,
+worker null store and failed `LUDUS_REQUIRE` left one local report, sent
+nothing before consent and delivered identical dump and attachment bytes
+once to loopback after opt-in. A second opt-in produced no duplicate.
+The control ran headless without the reporter. All three packages passed
+`validate_native` with no debug sections or player transport dependencies.
+
+For example, the assertion run recovered the return PCs `0x92a846`,
+`0x92a83e`, `0x92a836` and `0x92a7cb` in the player. The test checks
+the four calls against disassembly for each build. The matching symbols
+resolved `TriggerFault`, `CallFault`, `EnterFault`, `RunFault` and the
+engine's `TerminateForAssertion` at `diagnostics_linux.cpp:89`. Missing
+and wrong-build symbol and libc controls reported the required IDs.
+
+Keep `LUDUS_RELEASE_LINE_TABLES` **off by default**. Enabling
+`-gline-tables-only` for this SDK grew 95 installed archives from 29,257,200
+to 46,492,384 bytes (+58.9%). Enable it when producing an SDK for this
+handoff so engine frames have source lines. Release frame-pointer policy
+is unchanged. This evidence covers local capture and loopback on one
+distribution. It does not qualify live ingestion, the Linux Editor, hangs
+or GPU failures.
+
 ## Report a problem from the Editor
 
 Use **Help > Report a Problem** in the desktop Editor. Describe what you expected

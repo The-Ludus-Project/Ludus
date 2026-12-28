@@ -32,6 +32,10 @@ struct CodeFormatterTool final
     /// expiry the process is stopped and the source is retained.
     foundation::int32 TimeoutMilliseconds = DEFAULT_FORMAT_TIMEOUT_MILLISECONDS;
     bool IsWholeText = false;
+    /// Bytes written to the formatting process ahead of the source, such as a resolved style.
+    QByteArray InputHeader{};
+    /// Append the first line the tool wrote to standard error to a successful result's message.
+    bool ShouldReportWarnings = false;
 };
 
 /// Replacement positions refer to the captured UTF-8 source, in ascending order.
@@ -64,6 +68,12 @@ public:
     /// not positive. A successful launch
     /// reports completion through Finished; failure leaves the document untouched.
     [[nodiscard]] bool Start(const CodeFormatterTool& tool);
+    /// Start the request, or keep it as the only pending request while another one runs. A newer request
+    /// replaces the pending one. It starts after the active request finishes and formats the text of that
+    /// moment. Each started request reports its own Finished.
+    /// @return False if unavailable, unbound or the deadline is not positive; GetMessage() has the repair.
+    [[nodiscard]] bool Request(const CodeFormatterTool& tool);
+    /// Stop the active request, drop the pending one and retain the source.
     void Cancel();
     [[nodiscard]] bool IsRunning() const noexcept;
     [[nodiscard]] static bool IsAvailable() noexcept;
@@ -87,8 +97,12 @@ private:
     void decodeWholeText();
     void publish();
     void finish(bool isSuccessful, const QString& message);
+    [[nodiscard]] bool canStart(const CodeFormatterTool& tool);
+    void stopProcess();
     CodeDocumentController& mDocument;
     CodeFormatterTool mTool;
+    CodeFormatterTool mPendingTool;
+    bool mHasPendingTool = false;
     CodeTextCapture mCapture;
     CodeFormatResult mResult;
     QByteArray mOutput;
@@ -106,8 +120,9 @@ private:
 #endif
 };
 
-/// Pinned Slang formatting profile; sourcePath locates the authored style file.
-[[nodiscard]] CodeFormatterTool MakeShaderFormatter(const QString& program, const QString& sourcePath);
+/// Pinned C and C++ formatting profile; sourcePath locates the authored style file. Slang goes through
+/// PrepareSlangFormatter, whose adapter protects the constructs that C++ reads differently.
+[[nodiscard]] CodeFormatterTool MakeNativeCodeFormatter(const QString& program, const QString& sourcePath);
 /// Finds the configured host tool without installation or other side effects.
 [[nodiscard]] QString FindShaderFormatter();
 /// Pinned StyLua profile, with style discovery starting at the source path.

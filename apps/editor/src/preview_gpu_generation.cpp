@@ -499,7 +499,7 @@ bool PreviewGpuGeneration::enableReferenceRendering(QString& outError) noexcept
         return false;
     }
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
-    if (shouldUseAuthoredLighting() == false || Shading != PreviewShading::Lit)
+    if ((shouldUseAuthoredLighting() == false && Source.GroomOrNull == nullptr) || Shading != PreviewShading::Lit)
     {
         outError = QStringLiteral("Reference capture needs a lit scene: add a light or an emissive surface.");
         return false;

@@ -364,7 +364,7 @@ endif()
 # do not depend on them, and the reference UI admits only compiled capabilities.
 function(ludus_editor_enable_reference_queries target)
     if(NOT WIN32)
-        ludus_compile_renderer_shaders(TARGET ${target} SHADERS renderer_reference renderer_reference_reduce)
+        ludus_compile_renderer_shaders(TARGET ${target} SHADERS renderer_reference renderer_reference_strand renderer_reference_reduce)
         target_compile_definitions(${target} PUBLIC LUDUS_EDITOR_REFERENCE_COMPUTE=1)
     endif()
     if(NOT WIN32 AND LUDUS_SPIRV_CROSS)
@@ -688,6 +688,7 @@ add_library(ludus_editor_code STATIC
     src/internal/code_document_controller.h src/code_document_controller.cpp
     src/internal/code_formatter.h src/code_formatter.cpp
     src/internal/lusl_formatting.h src/lusl_formatting.cpp
+    src/internal/slang_formatting.h src/slang_formatting.cpp
     src/internal/language_profiles.h src/language_profiles.cpp
     src/internal/in_process_language_server.h
     src/internal/lusl_language_server.h src/lusl_language_server.cpp
@@ -1004,6 +1005,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/preview_viewport.h
     ${editor_viewport_sources}
     src/render_scene.cpp
+    src/internal/world_static_groom.h src/world_static_groom.cpp
     src/render_graph_luminaire_world.cpp
     src/world_lighting_scene.cpp
     src/render_preview.cpp
@@ -1118,6 +1120,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_voxel_panel.cpp
     src/internal/voxel_edit_session.h
     src/voxel_edit_session.cpp
+    src/internal/voxel_asset_usage.h
+    src/voxel_asset_usage.cpp
+    src/internal/world_grid_save.h
+    src/world_grid_save.cpp
+    src/world_grid_recovery.cpp
     src/internal/world_terrain_geography.h
     src/world_terrain_geography.cpp
     src/internal/world_terrain_stroke.h
@@ -1849,7 +1856,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_SCENE_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_shader.luslh\""
         "LUDUS_MATH_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/foundation_math.luslh\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
-        "LUDUS_FORMATTER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/formatter_fixture.py\"")
+        "LUDUS_FORMATTER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/formatter_fixture.py\""
+        "LUDUS_TEST_TOOLING_ROOT=\"${PROJECT_SOURCE_DIR}\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
         "LUDUS_TEST_CMAKE=\"${CMAKE_COMMAND}\""
         "LUDUS_TEST_NINJA=\"${CMAKE_MAKE_PROGRAM}\""
@@ -2239,7 +2247,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_sources(ludus_editor_tests PRIVATE tests/world_lighting_latency_tests.cpp
             tests/world_depth_separation_tests.cpp
             tests/voxel_world_tests.cpp
-            tests/voxel_edit_tests.cpp)
+            tests/voxel_edit_tests.cpp
+            tests/world_grid_save_tests.cpp)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::ContentVoxel ludus_voxel_golden_corpus)
         if(LUDUS_VOXEL_GI_STUDY)
             target_sources(ludus_editor_tests PRIVATE tests/voxel_gi/replay.cpp)
@@ -2252,6 +2261,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # ludus_editor_application.
         target_sources(ludus_editor_tests PRIVATE tests/preview_shader_reload_tests.cpp)
         target_sources(ludus_editor_tests PRIVATE tests/viewport_reference_capture_tests.cpp
+            tests/static_groom_tests.cpp
             tests/reference_comparison_tests.cpp
             tests/rendering_experiment_tests.cpp
             tests/reconstruction_comparison_tests.cpp)
@@ -2262,7 +2272,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         endif()
         get_target_property(editor_reference_cold_timeout Ludus::GraphicsRenderer LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS)
         target_include_directories(ludus_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/tests")
-        set_source_files_properties(tests/viewport_reference_capture_tests.cpp tests/render_graph_preview_tests.cpp
+        set_source_files_properties(tests/viewport_reference_capture_tests.cpp tests/static_groom_tests.cpp tests/render_graph_preview_tests.cpp
             tests/world_aperture_tests.cpp tests/reconstruction_comparison_tests.cpp PROPERTIES COMPILE_DEFINITIONS
             "LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS=${editor_reference_cold_timeout}")
         target_sources(ludus_editor_tests PRIVATE tests/viewport_performance_tests.cpp tests/viewport_density_tests.cpp
@@ -2627,6 +2637,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         endforeach()
     endfunction()
     set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]~[property-transactions]~[shared-renderable]~[wave-fft-capture]")
+    string(APPEND editor_shard_filter "~[scene-publication]")
+    add_test(NAME ludus_editor_scene_publication COMMAND ludus_editor_tests "[scene-publication]")
+    set_tests_properties(ludus_editor_scene_publication PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_property_transactions COMMAND ludus_editor_tests "[property-transactions]")
     # The quick PR suite runs these widget fixtures without shared resources.
     set_tests_properties(ludus_editor_world_property_transactions PROPERTIES LABELS "unit;editor"
@@ -2665,8 +2679,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_measurement_filter
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
-        add_test(NAME ludus_editor_voxel_edits COMMAND ludus_editor_tests "[voxel-edit]")
+        add_test(NAME ludus_editor_voxel_edits COMMAND ludus_editor_tests "[voxel-edit]~[world-grid-save]")
         set_tests_properties(ludus_editor_voxel_edits PROPERTIES LABELS "unit;editor"
+            TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+        add_test(NAME ludus_editor_world_grid_saves COMMAND ludus_editor_tests "[world-grid-save]")
+        set_tests_properties(ludus_editor_world_grid_saves PROPERTIES LABELS "unit;editor"
             TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
         string(APPEND editor_shard_filter "~[voxel-edit]")
         string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]~[voxel-world]")
@@ -2743,6 +2760,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "[reference-compute][sample-presets]" --durations yes)
         add_test(NAME ludus_editor_reference_project_provider COMMAND ludus_editor_tests
             "[reference-compute][project-provider]" --durations yes)
+        add_test(NAME ludus_editor_reference_static_groom COMMAND ludus_editor_tests
+            "[reference-compute][static-groom]" --durations yes)
         add_test(NAME ludus_editor_reference_skin_bust COMMAND ludus_editor_tests
             "[reference-compute][skin-bust]" --durations yes)
         add_test(NAME ludus_editor_reference_aperture_power COMMAND ludus_editor_tests
@@ -2751,7 +2770,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "[reference-compute][virtual-detector]" --durations yes)
         set_tests_properties(ludus_editor_reference_emissive_patches ludus_editor_reference_oracle_parity
             ludus_editor_reference_sample_presets ludus_editor_reference_project_provider
-            ludus_editor_reference_skin_bust ludus_editor_reference_aperture_power
+            ludus_editor_reference_static_groom ludus_editor_reference_skin_bust ludus_editor_reference_aperture_power
             ludus_editor_reference_virtual_detector
             PROPERTIES LABELS "unit;editor;gpu" TIMEOUT "${editor_reference_case_timeout}" SKIP_RETURN_CODE 4
             ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
@@ -2782,10 +2801,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
 endif()
 
 if(EMSCRIPTEN)
-    find_package(Qt6 6.10.3 EXACT REQUIRED COMPONENTS CorePrivate GuiPrivate)
-    # editor_files.cpp compiles in this object library, before the final editor's usage requirements apply.
+    file(READ "${PROJECT_SOURCE_DIR}/config/editor_web_toolchain.json" editor_web_toolchain)
+    string(JSON editor_qt_version GET "${editor_web_toolchain}" qt)
+    find_package(Qt6 ${editor_qt_version} EXACT REQUIRED COMPONENTS CorePrivate)
+    # Both editor_files.cpp and browser_host_folder.cpp use QtCore/private/qstdweb_p.h here.
     target_link_libraries(ludus_editor_content PRIVATE Qt6::CorePrivate)
-    target_link_libraries(ludus_editor PRIVATE Qt6::GuiPrivate)
     set_property(TARGET ludus_editor APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/browser/files.js"
         "${CMAKE_CURRENT_SOURCE_DIR}/browser/suspended_input.js" "${CMAKE_CURRENT_SOURCE_DIR}/browser/host_folder.js")
     set_target_properties(ludus_editor PROPERTIES QT_WASM_INITIAL_MEMORY 33554432

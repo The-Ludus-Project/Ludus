@@ -147,8 +147,6 @@ def manifest_files(value: object, location: str) -> list[str]:
 
 
 def named_files(value: object, location: str) -> dict[str, list[str]]:
-    if type(value) is not dict or any(not SELECTION_NAME.fullmatch(name) for name in value):
-        raise ValueError(f"{location}: use a table of named selections with letters, digits, hyphens or underscores")
     return {name: manifest_files(files, f"{location}.{name}") for name, files in value.items()}
 
 
@@ -160,9 +158,7 @@ def compatible_names(value: object, choices: dict, location: str) -> list[str]:
     return value
 
 
-def cook_startup(manifest: Path, output: Path, validator: Path, profile: str,
-                 device: str | None, quality: str | None, schema_id: str | None = None,
-                 observed: dict[Path, str] | None = None) -> bytes:
+def read_manifest(manifest: Path, observed: dict[Path, str] | None = None) -> dict:
     document = read_toml(manifest, observed)
     if (document.keys() - {"version", "engine", "project", "profiles", "devices", "qualities"}
             or type(document.get("version")) is not int or document["version"] != STARTUP_VERSION):
@@ -170,6 +166,18 @@ def cook_startup(manifest: Path, output: Path, validator: Path, profile: str,
     profiles = document.get("profiles")
     if type(profiles) is not dict or not profiles:
         raise ValueError("declare at least one profile in the startup manifest")
+    for table in ("profiles", "devices", "qualities"):
+        choices = document.get(table, {})
+        if type(choices) is not dict or any(not SELECTION_NAME.fullmatch(name) for name in choices):
+            raise ValueError(f"{table}: use a table of names with letters, digits, hyphens or underscores")
+    return document
+
+
+def cook_startup(manifest: Path, output: Path, validator: Path, profile: str,
+                 device: str | None, quality: str | None, schema_id: str | None = None,
+                 observed: dict[Path, str] | None = None) -> bytes:
+    document = read_manifest(manifest, observed)
+    profiles = document["profiles"]
     devices = named_files(document.get("devices", {}), "devices")
     qualities = named_files(document.get("qualities", {}), "qualities")
     selected = {}
@@ -178,7 +186,7 @@ def cook_startup(manifest: Path, output: Path, validator: Path, profile: str,
         selected[layer] = manifest_files(document.get(layer, []), layer)
         all_files.update(selected[layer])
     for name, definition in profiles.items():
-        if (not SELECTION_NAME.fullmatch(name) or type(definition) is not dict
+        if (type(definition) is not dict
                 or "files" not in definition or definition.keys() - {"files", "devices", "qualities"}):
             raise ValueError(f"profiles.{name}: declare files and optional devices and qualities lists")
         files = manifest_files(definition["files"], f"profiles.{name}.files")
@@ -194,13 +202,13 @@ def cook_startup(manifest: Path, output: Path, validator: Path, profile: str,
                 if choice is None:
                     continue
                 if choice not in candidates:
-                    raise ValueError(f"unknown {layer} '{choice}'; choose a declared {layer}")
+                    raise ValueError(f"unknown {layer} '{choice}'; choose from {list(candidates)} or omit --{layer}")
                 if choice not in allowed:
                     raise ValueError(f"{layer} '{choice}' is incompatible with profile '{profile}'; "
                                      f"choose from {allowed} or omit --{layer}")
                 selected[layer] = candidates[choice]
     if profile not in profiles:
-        raise ValueError(f"unknown profile '{profile}'; choose a profile declared in the manifest")
+        raise ValueError(f"unknown profile '{profile}'; choose from {list(profiles)} in the manifest")
     for files in (*devices.values(), *qualities.values()):
         all_files.update(files)
     destination = output.resolve()
