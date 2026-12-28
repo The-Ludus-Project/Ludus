@@ -1426,7 +1426,8 @@ full colour is 25%.*
 The remaining filament pixels differ in both directions, so the GPU is no longer
 darker overall. The Intel adapter has not rerun the fix. Metal, D3D12, WebGPU and
 native ray queries have not run these pairs. The
-[GPU coverage ledger](gpu-coverage-ledger.md#ledger) lists them.
+[GPU coverage ledger](gpu-coverage-ledger.md#ledger) lists them, and
+[#4399](https://github.com/The-Ludus-Project/Ludus/issues/4399) tracks the runs.
 
 ### Which sampler the SMS slab needs
 
