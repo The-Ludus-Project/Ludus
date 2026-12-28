@@ -87,6 +87,30 @@ inline void WriteError(std::string_view text) noexcept
     (void)WriteAll(STANDARD_ERROR, text);
 }
 
+/// Bytes requested from standard input at a time.
+inline constexpr usize READ_CHUNK_BYTES = usize{64} * 1024;
+
+/// Append what standard input holds next: the byte count, zero at its end, or negative on failure.
+[[nodiscard]] inline isize ReadStandardInput(Array<char>& inoutText) noexcept
+{
+    StaticArray<char, READ_CHUNK_BYTES> chunk{};
+    isize count = -1;
+    do
+    {
+#if defined(LUDUS_PLATFORM_WINDOWS)
+        count = ::_read(STANDARD_INPUT, chunk.GetData(), static_cast<unsigned int>(chunk.GetSize()));
+#else
+        count = ::read(STANDARD_INPUT, chunk.GetData(), chunk.GetSize());
+#endif
+    } while (count < 0 && errno == EINTR);
+    if (count > 0 &&
+        inoutText.TryAddRange(BorrowedView<const char>(chunk.GetData(), static_cast<usize>(count))) == false)
+    {
+        return -1;
+    }
+    return count;
+}
+
 /// A bounded line of diagnostic output.
 class Line final
 {

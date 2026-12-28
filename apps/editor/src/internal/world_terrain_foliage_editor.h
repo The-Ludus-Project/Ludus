@@ -63,6 +63,10 @@ public:
     void StopTool();
     /// What the tool does next, naming the layer it changes.
     [[nodiscard]] QString DescribeTool() const;
+    /// The tool and the layer it changes, for the label above the viewport. Empty without a tool.
+    [[nodiscard]] QString DescribeTarget() const;
+    /// What a drag in progress does to which layer.
+    [[nodiscard]] QString DescribeLiveStroke() const;
 
     /// Append a dragged stroke to the selected layer of a recipe.
     /// @param points Terrain-local [X, Z] pairs of the drag.

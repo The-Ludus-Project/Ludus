@@ -1073,7 +1073,7 @@ struct PreviewViewport::State final
     QAction* AddTerrainActionOrNull = nullptr;
     QAction* EditTerrainActionOrNull = nullptr;
     QAction* PaintFoliageActionOrNull = nullptr;
-    QLabel* TerrainPreviewLabelOrNull = nullptr;
+    QLabel* TerrainLabelOrNull = nullptr;
     EmptyWorldView* MessageOrNull = nullptr;
     uint64 Presented = 0;
     WorldLightingFrame PresentedWorldLighting;
@@ -3985,10 +3985,10 @@ void PreviewViewport::SetTerrainActions()
                   mState->FrameAllActionOrNull,
                   *mState->PaintFoliageActionOrNull,
                   QStringLiteral("viewportPaintFoliageButton"));
-    mState->TerrainPreviewLabelOrNull = new QLabel(QStringLiteral("Terrain preview"), this);
-    mState->TerrainPreviewLabelOrNull->setObjectName(QStringLiteral("viewportTerrainPreviewLabel"));
-    mState->Layout->insertWidget(1, mState->TerrainPreviewLabelOrNull);
-    mState->TerrainPreviewLabelOrNull->hide();
+    mState->TerrainLabelOrNull = new QLabel(this);
+    mState->TerrainLabelOrNull->setObjectName(QStringLiteral("viewportTerrainLabel"));
+    mState->Layout->insertWidget(1, mState->TerrainLabelOrNull);
+    mState->TerrainLabelOrNull->hide();
 }
 QAction& PreviewViewport::GetAddTerrainAction() noexcept
 {
@@ -4005,11 +4005,12 @@ QAction& PreviewViewport::GetPaintFoliageAction() noexcept
     LUDUS_REQUIRE(mState->PaintFoliageActionOrNull != nullptr);
     return *mState->PaintFoliageActionOrNull;
 }
-void PreviewViewport::SetTerrainPreviewLabel(bool isVisible)
+void PreviewViewport::SetTerrainLabel(const QString& text)
 {
-    if (mState->TerrainPreviewLabelOrNull != nullptr)
+    if (mState->TerrainLabelOrNull != nullptr)
     {
-        mState->TerrainPreviewLabelOrNull->setVisible(isVisible);
+        mState->TerrainLabelOrNull->setText(text);
+        mState->TerrainLabelOrNull->setVisible(text.isEmpty() == false);
     }
 }
 bool PreviewViewport::SaveScreenshot(const QString& path, QString& outError)

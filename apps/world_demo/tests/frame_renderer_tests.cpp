@@ -2,6 +2,7 @@
 #include "internal/frame_renderer.h"
 #include "internal/room_shot.h"
 #include "internal/world.h"
+#include "tests/frame_gpu.h"
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstdlib>
@@ -20,49 +21,15 @@ using namespace ludus::world_demo;
 namespace math = ludus::foundation::math;
 namespace rhi = ludus::graphics::rhi;
 using ludus::foundation::time::NANOSECONDS_PER_SECOND;
-using ludus::foundation::time::NowTicks;
 namespace
 {
 constexpr uint32 WIDTH = 192;
 constexpr uint32 HEIGHT = 128;
-constexpr usize BYTES_PER_PIXEL = 4;
-constexpr uint32 STAGING_ROW_ALIGNMENT = 256;
-// Every asynchronous GPU step must finish well inside this bound.
-constexpr uint64 TIMEOUT_NANOSECONDS = 15 * NANOSECONDS_PER_SECOND;
 // Rounding of the 8-bit linear scene target and the 8-bit display image.
 constexpr int32 CHANNEL_TOLERANCE = 2;
 // Pixel centres this close (world units) to a box edge are skipped: coverage there is
 // a rasterization rule, not part of the contract.
 constexpr float32 EDGE_TOLERANCE = 0.05F;
-struct Gpu final
-{
-    rhi::DeviceHandle Device;
-    rhi::SurfaceHandle Surface;
-    bool HasDevice = false;
-    ~Gpu()
-    {
-        if (HasDevice == true)
-        {
-            (void)rhi::DestroyDevice(Device);
-        }
-    }
-};
-// Poll an asynchronous step to completion, servicing RHI lifetime between polls.
-template <typename Poll>
-rhi::RasterStatus WaitFor(const Gpu& gpu, Poll poll)
-{
-    const uint64 started = NowTicks();
-    while (NowTicks() - started < TIMEOUT_NANOSECONDS)
-    {
-        (void)rhi::PollLifetime(gpu.Device);
-        const rhi::RasterStatus status = poll();
-        if (status != rhi::RasterStatus::Pending && status != rhi::RasterStatus::NotReady)
-        {
-            return status;
-        }
-    }
-    return rhi::RasterStatus::Pending;
-}
 RenderFrame ExtractExample(bool shouldFollowPlayer = false, uint64 shotTick = 0)
 {
     Session session;
@@ -175,19 +142,7 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
           "[world-demo][renderer][gpu]")
 {
     Gpu gpu;
-    rhi::DeviceDescription description;
-    description.Required.PortableRaster = true;
-    const rhi::DeviceStatus created =
-        rhi::CreateDevice({}, { .Width = WIDTH, .Height = HEIGHT }, description, gpu.Device, gpu.Surface);
-    REQUIRE((created == rhi::DeviceStatus::Ready || created == rhi::DeviceStatus::Pending));
-    gpu.HasDevice = true;
-    rhi::DeviceInfo info;
-    const uint64 started = NowTicks();
-    while (rhi::GetDeviceInfo(gpu.Device, info) == rhi::DeviceStatus::Pending &&
-           NowTicks() - started < TIMEOUT_NANOSECONDS)
-    {
-    }
-    REQUIRE(rhi::GetDeviceInfo(gpu.Device, info) == rhi::DeviceStatus::Ready);
+    CreateHeadlessGpu(gpu, WIDTH, HEIGHT);
 
     FrameRenderer renderer;
     REQUIRE(WaitFor(gpu, [&] { return renderer.Prepare(gpu.Device); }) == rhi::RasterStatus::Ready);
@@ -248,29 +203,10 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
     REQUIRE(image.Height == HEIGHT);
     const rhi::TextureHandle target = image.Texture;
 
-    // Read back in bands that each fit one transfer slice.
-    rhi::LifetimeCapabilities capabilities;
-    REQUIRE(rhi::GetLifetimeCapabilities(gpu.Device, capabilities) == rhi::RasterStatus::Ready);
     const usize rowPitch = WIDTH * BYTES_PER_PIXEL;
-    const usize stagingRow = (rowPitch + STAGING_ROW_ALIGNMENT - 1) / STAGING_ROW_ALIGNMENT * STAGING_ROW_ALIGNMENT;
-    const uint32 rowsPerBand = static_cast<uint32>(capabilities.TransferBytes / stagingRow);
-    REQUIRE(rowsPerBand > 0);
     // Static: the image is too large to keep on the test's stack comfortably.
     static ludus::foundation::StaticArray<uint8, BYTES_PER_PIXEL * WIDTH * HEIGHT> pixels{};
-    for (uint32 row = 0; row < HEIGHT; row += rowsPerBand)
-    {
-        const uint32 rows = row + rowsPerBand > HEIGHT ? HEIGHT - row : rowsPerBand;
-        rhi::ReadbackTicket ticket;
-        REQUIRE(rhi::RequestTextureReadback(gpu.Device,
-                                            target,
-                                            { .Mip = 0, .X = 0, .Y = row, .Width = WIDTH, .Height = rows },
-                                            rowPitch,
-                                            ticket) == rhi::RasterStatus::Pending);
-        REQUIRE(WaitFor(gpu, [&] { return rhi::GetStatus(gpu.Device, ticket); }) == rhi::RasterStatus::Ready);
-        REQUIRE(rhi::CopyReadback(gpu.Device, ticket, pixels.GetData() + row * rowPitch, rows * rowPitch) ==
-                rhi::RasterStatus::Ready);
-        REQUIRE(rhi::Release(gpu.Device, ticket) == rhi::RasterStatus::Ready);
-    }
+    ReadTexture(gpu, target, WIDTH, HEIGHT, pixels.GetData());
 
 #if defined(LUDUS_WORLD_TEST_SURFACE_READBACK)
     // The headless Vulkan surface is a distinct render target. Its raw bytes should match

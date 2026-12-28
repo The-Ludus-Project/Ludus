@@ -30,9 +30,11 @@ using namespace foundation;
     }
     return position;
 }
-// The first prefix anchors a paragraph. Treat only its repetitions on consecutive lines as
-// layout, keeping UTF-16 positions identical to those of the original text.
-[[nodiscard]] QString MaskRepeatedPrefixes(QStringView text)
+
+// The first prefix anchors a paragraph. Treat only its repetitions on consecutive lines, and the
+// backslash that continues a line, as layout, keeping UTF-16 positions identical to those of the
+// original text.
+[[nodiscard]] QString MaskShaderLayout(QStringView text)
 {
     QString masked = text.toString();
     isize previous = 0;
@@ -51,6 +53,10 @@ using namespace foundation;
             {
                 masked[offset + i] = QLatin1Char(' ');
             }
+        }
+        if (line.endsWith(u'\\') == true)
+        {
+            masked[line.data() - text.data() + line.size() - 1] = QLatin1Char(' ');
         }
         previous = length;
         start = end + 1;
@@ -122,14 +128,14 @@ bool CodeWhitespaceMap::Make(QStringView before, QStringView after, CodeWhitespa
     return true;
 }
 
-bool CodeWhitespaceMap::MakeForLusl(QStringView before, QStringView after, CodeWhitespaceMap& outMap)
+bool CodeWhitespaceMap::MakeForShader(QStringView before, QStringView after, CodeWhitespaceMap& outMap)
 {
     if (Make(before, after, outMap) == true)
     {
         return true;
     }
-    const QString maskedBefore = MaskRepeatedPrefixes(before);
-    const QString maskedAfter = MaskRepeatedPrefixes(after);
+    const QString maskedBefore = MaskShaderLayout(before);
+    const QString maskedAfter = MaskShaderLayout(after);
     if (Make(maskedBefore, maskedAfter, outMap) == false)
     {
         return false;

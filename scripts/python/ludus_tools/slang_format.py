@@ -203,6 +203,12 @@ def translate_style(rows: list[StyleRow]) -> Style:
                           unavailable_markers=tuple(values[key] for key in UNAVAILABLE_MARKERS if key in values))
 
 
+def keep_comments(style: Style) -> Style:
+    """The same style without comment reflow, so a selection can take or leave each gap between tokens."""
+    text = re.sub(r"ReflowComments: [^,{}]*, ", "", style.text)
+    return style._replace(text=text[:-1] + ", ReflowComments: Never}")
+
+
 def select_style(rows: list[StyleRow], source: Path, root: Path) -> Style:
     """The style of ``source``: its ``.lusl-format``, else the nearest ``.clang-format``, else Ludus.
 
@@ -716,6 +722,25 @@ def inspect_style(luslc, root: Path, source: Path, timeout: float) -> list[Style
     return parse_style_rows(completed.stdout.decode("utf-8"))
 
 
+def select_ranges(luslc, root: Path, source: Path, ranges: list[str], layout: str, timeout: float) -> bytes:
+    """``source`` with only the statements in ``ranges`` laid out as in ``layout``.
+
+    luslc owns the selection rules, the repairs it prints and the check that no token changed, so LUSL and
+    Slang ranges mean the same.
+    """
+    relative = os.path.relpath(source, root).replace(os.sep, "/")
+    arguments = [argument for value in ranges for argument in ("--range", value)]
+    try:
+        completed = subprocess.run([str(luslc), "format", "--root", str(root), *arguments, "--layout-stdin", relative],
+                                   input=layout.encode("utf-8"), capture_output=True, timeout=timeout, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise SlangFormatError(f"luslc could not select the ranges: {error}. Repair the SDK or pass --luslc.") from error
+    if completed.returncode != 0:
+        raise SlangFormatError(completed.stderr.decode("utf-8", errors="replace").strip()[:MAX_TOOL_MESSAGE]
+                               or "luslc could not select the ranges.")
+    return completed.stdout
+
+
 def find_luslc(explicit=None) -> str | None:
     """The explicit luslc, $LUDUS_LUSLC, or bin/luslc of the SDK this file is installed in."""
     for candidate in (explicit, os.environ.get("LUDUS_LUSLC")):
@@ -822,6 +847,8 @@ def _format_document(options) -> int:
     if is_generated(source) is True:
         raise SlangFormatError(f"{path.name} is generated. Edit the source its header names and regenerate it.")
     style = select_style(parse_style_rows(_decode(data[:options.style_bytes], "The style")), path, Path(options.root))
+    if options.keep_comments is True:
+        style = keep_comments(style)
     edits = compute_edits(source, path, options.clang_format, style, options.timeout)
     for warning in style.warnings:
         print(warning, file=sys.stderr)
@@ -845,16 +872,25 @@ def _format_files(options) -> int:
                 continue
             style = _resolve_file_style(options, path, root)
             warnings.update(dict.fromkeys(style.warnings))
+            if options.ranges:
+                style = keep_comments(style)
             formatted = apply_edits(source, compute_edits(source, path, options.clang_format, style, options.timeout))
+            result = formatted.encode("utf-8")
+            if options.ranges:
+                luslc = find_luslc(options.luslc)
+                if luslc is None:
+                    raise SlangFormatError("--range needs luslc to find the statements. Pass --luslc or set LUDUS_LUSLC.")
+                result = select_ranges(luslc, root, path, options.ranges, formatted, options.timeout)
+            is_changed = result != source.encode("utf-8")
             if options.write is True:
-                if formatted != source:
-                    _write(path, formatted.encode("utf-8"))
+                if is_changed is True:
+                    _write(path, result)
             elif options.check is True:
-                if formatted != source:
+                if is_changed is True:
                     print(f"{name}: not formatted; run slang_format.py --write", file=sys.stderr)
                     status = 1
             else:
-                sys.stdout.buffer.write(formatted.encode("utf-8"))
+                sys.stdout.buffer.write(result)
         except (SlangFormatError, OSError) as error:
             print(f"{name}: {error}", file=sys.stderr)
             status = 1
@@ -875,10 +911,16 @@ def main(arguments=None) -> int:
     mode.add_argument("--write", action="store_true", help="format sources in place")
     mode.add_argument("--assume-filename", help="format a draft from stdin and print replacement XML")
     parser.add_argument("--style-bytes", type=int, default=0, help="bytes of resolved style rows before the draft")
+    parser.add_argument("--keep-comments", action="store_true", help="leave comment text and line breaks as they are")
+    parser.add_argument("--range", action="append", dest="ranges", metavar="OFFSET:LENGTH",
+                        help="format the complete statements in LENGTH bytes at byte OFFSET, or the statement at OFFSET "
+                             "when LENGTH is 0, and leave the rest of the one source as it is; can be repeated")
     parser.add_argument("sources", nargs="*", help="Slang sources, relative to --root")
     options = parser.parse_args(arguments)
     if options.timeout <= 0 or options.style_bytes < 0 or options.style_bytes > MAX_STYLE_BYTES:
         parser.error("--timeout must be positive and --style-bytes within its limit")
+    if options.ranges and (options.assume_filename is not None or len(options.sources) != 1):
+        parser.error("--range takes one Slang source and no --assume-filename")
     try:
         if options.assume_filename is not None or options.version is True:
             _own_process_tree()

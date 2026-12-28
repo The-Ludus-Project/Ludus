@@ -5905,6 +5905,21 @@ measurement of the same detector. An edited World makes the shown measurement st
 [What a cell holds](render-graph-authoring.md#what-a-cell-holds) defines the values,
 and [Virtual detector limits](render-graph-authoring.md#virtual-detector-limits) lists what is not measured.
 
+**Replay an extended-source proposal.** Open the knife-edge World below and
+choose **Measure**. The report adds a separate **Optical slice** experiment
+at the detector centre. It treats the light as the centre of a uniform
+rectangle. The table still shows the coherent point-light measurement.
+Copy the source and detector IDs, shared World revision, random key and draw
+index from the report. Repeating **Measure** with this World repeats the
+roots, branch probabilities, selected offset, Jacobian and density per square
+metre. **Save…** includes that report in the optional `sliceReplay` field.
+
+Compare the first successful draw with the first null and the deliberately
+short one-step solve. A null counts as zero. An exhausted solve invalidates
+the estimate. Opening the slit instead reports a missing geometry mapping.
+See [the integral and limits](render-graph-authoring.md#qualify-an-incoherent-source-at-a-knife-edge)
+before interpreting the draw.
+
 #### Measure the shipped knife edge and slit
 
 `tests/scenes/diffraction/virtual-detector` holds two Worlds that are ready to measure.

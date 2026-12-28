@@ -440,7 +440,7 @@ public:
     void Redo();
     void SetCanFormat(bool canFormat);
     /// Enable Format Selection or Statement, or disable it with the reason its shortcut reports.
-    /// An empty reason enables it. Editors start disabled, because only LUSL formats ranges.
+    /// An empty reason enables it. Editors start disabled, because only shaders format ranges.
     void SetFormatSelectionUnavailableReason(const QString& reason);
     /// Highlight the code a proposed command would act on; an empty cursor clears it.
     void SetProposedRange(const QTextCursor& range);

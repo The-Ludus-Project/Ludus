@@ -104,7 +104,7 @@ endif()
 target_sources(ludus_graphics_renderer PRIVATE src/wave_tracing.cpp src/wave_scene_queries.cpp src/wave_connection.cpp
     src/wave_edge_diffraction.cpp src/wave_sampling.cpp src/wave_polarization.cpp
     src/wave_fraunhofer_diffraction.cpp src/spectral_sensor.cpp src/scene_edge_hit.cpp
-    src/scene_edge_visibility.cpp src/virtual_detector.cpp)
+    src/scene_edge_visibility.cpp src/virtual_detector.cpp src/optical_slice.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/reference_sky.cpp)
 add_library(Ludus::GraphicsRenderer ALIAS ludus_graphics_renderer)
 install(FILES "${PROJECT_SOURCE_DIR}/third_party/pbrt/LICENSE.txt" DESTINATION "${CMAKE_INSTALL_DATADIR}/${LUDUS_ENGINE_PACKAGE_NAME}/licenses" RENAME pbrt-LICENSE)
@@ -144,6 +144,7 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/bounded_field.hpp
     include/ludus/graphics/renderer/virtual_detector_layout.h
     include/ludus/graphics/renderer/virtual_detector.hpp
+    include/ludus/graphics/renderer/optical_slice.hpp
     include/ludus/graphics/renderer/voxel_query.hpp
     include/ludus/graphics/renderer/scene_shader.hpp
     include/ludus/graphics/renderer/external_input.hpp
@@ -209,6 +210,7 @@ install(FILES
     shaders/renderer_gpu_preview_layout.luslh
     shaders/renderer_reference_layout.luslh
     include/ludus/graphics/renderer/scene_shader_layout.luslh
+    include/ludus/graphics/renderer/virtual_detector_layout.luslh
     include/ludus/graphics/renderer/deferred_layout.luslh
     include/ludus/graphics/renderer/detail/deferred_binding_slots.luslh
     shaders/renderer_deferred_fullscreen.luslh
@@ -513,6 +515,7 @@ if(LUDUS_BUILD_TESTS)
         tests/scene_edge_hit_tests.cpp
         tests/scene_edge_visibility_tests.cpp
         tests/virtual_detector_tests.cpp
+        tests/optical_slice_tests.cpp
         tests/single_slit_visibility_tests.cpp
         tests/reference_emitter_selection_tests.cpp
         tests/reference_path_trace_tests.cpp
@@ -790,7 +793,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     add_executable(ludus_renderer_render_tests tests/render_tests.cpp tests/denoising_tests.cpp tests/gpu_preview_tests.cpp tests/ray_opacity_tests.cpp tests/visibility_tests.cpp tests/reference_compute_tests.cpp tests/reference_light_sampling_benchmark.cpp tests/gpu_random_tests.cpp tests/projected_solid_angle_parity_tests.cpp tests/power_cdf_parity_tests.cpp tests/ris_projected_solid_angle_weight_tests.cpp tests/reference_light_sampling_parity_tests.cpp tests/polygonal_light_sampling_parity_tests.cpp tests/slice_sampling_luminaire_estimator_tests.cpp tests/metropolis_parity_tests.cpp tests/steinberg_physical_optics_parity_tests.cpp tests/wave_polarization_parity_tests.cpp tests/restir_selection_tests.cpp tests/pairwise_reuse_tests.cpp tests/guided_fg_parity_tests.cpp tests/authored_tests.cpp tests/terrain_layers_render_tests.cpp tests/terrain_layers_oracle.cpp tests/render_graph_render_tests.cpp tests/directional_near_render_tests.cpp tests/render_graph_default_render_tests.cpp tests/render_graph_depth_precision_render_tests.cpp tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_hair_card_render_tests.cpp tests/render_graph_skin_render_tests.cpp tests/render_graph_reload_render_tests.cpp tests/render_graph_pool_render_tests.cpp tests/render_graph_ordered_render_tests.cpp tests/render_graph_merge_render_tests.cpp tests/selection_outline_render_tests.cpp
         tests/render_graph_depth_separation_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp)
-    target_sources(ludus_renderer_render_tests PRIVATE tests/overlay_stroke_render_tests.cpp tests/raster_clear_coat_tests.cpp
+    target_sources(ludus_renderer_render_tests PRIVATE tests/overlay_stroke_render_tests.cpp tests/overlay_page_render_tests.cpp tests/raster_clear_coat_tests.cpp
         tests/lit_diffuse_transmission_gpu_tests.cpp)
     set_source_files_properties(tests/raster_clear_coat_tests.cpp tests/lit_diffuse_transmission_gpu_tests.cpp PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")

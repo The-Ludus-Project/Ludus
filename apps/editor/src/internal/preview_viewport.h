@@ -180,7 +180,8 @@ public:
     [[nodiscard]] QAction& GetAddTerrainAction() noexcept;
     [[nodiscard]] QAction& GetEditTerrainAction() noexcept;
     [[nodiscard]] QAction& GetPaintFoliageAction() noexcept;
-    void SetTerrainPreviewLabel(bool isVisible);
+    /// Show what the terrain dock drafts or brushes above the image. Empty text hides the label.
+    void SetTerrainLabel(const QString& text);
     /// @brief Save the render result this viewport currently shows as a PNG file (View → Save screenshot…).
     ///
     /// The file holds the presented frame only, at the resolution it was rendered at: editor overlays

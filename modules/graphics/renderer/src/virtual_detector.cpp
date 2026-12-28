@@ -59,22 +59,8 @@ float32 PackWord(uint32 value) noexcept
 {
     return std::bit_cast<float32>(value);
 }
-/// A frozen scene with its detector and source, and the analytic surfaces split by whether they diffract.
-struct DetectorScene final
-{
-    const internal::ReferenceSceneData* MeshesOrNull = nullptr;
-    BorrowedView<const AnalyticSurface> Surfaces;
-    VirtualDetector Detector{};
-    VirtualDetectorSource Source{};
-};
-struct DetectorSample final
-{
-    VirtualDetectorStatus Status = VirtualDetectorStatus::Measured;
-    WaveField Field{};
-    WaveField DiffractedField{};
-    bool IsDirectVisible = false;
-    bool HasBlockedPath = false;
-};
+using internal::DetectorSample;
+using internal::DetectorScene;
 /// A path between two points, or with IsUnbounded from BeginWorld along the unit DirectionWorld.
 struct DetectorSegment final
 {
@@ -164,8 +150,9 @@ DetectorSample MakeUnresolved(VirtualDetectorStatus status) noexcept
     sample.Status = status;
     return sample;
 }
+} // namespace
 /// scene_detector.slang MeasureSceneDetectorPoint in binary64, without its bound on binary32 phases.
-DetectorSample MeasurePoint(const DetectorScene& scene, math::Vector3d receiverWorld) noexcept
+DetectorSample internal::MeasureDetectorPoint(const DetectorScene& scene, math::Vector3d receiverWorld) noexcept
 {
     const VirtualDetectorSource& source = scene.Source;
     const math::Vector3d sourceWorld = GetSourceVector(source);
@@ -251,6 +238,8 @@ DetectorSample MeasurePoint(const DetectorScene& scene, math::Vector3d receiverW
     result.Field.Real += result.IsDirectVisible == true ? 1 : 0;
     return result;
 }
+namespace
+{
 VirtualDetectorCell MeasureCell(const DetectorScene& scene, uint32 cellIndex) noexcept
 {
     VirtualDetectorCell cell;
@@ -267,7 +256,7 @@ VirtualDetectorCell MeasureCell(const DetectorScene& scene, uint32 cellIndex) no
     for (uint32 index = 0; index < samples; ++index)
     {
         const DetectorSample sample =
-            MeasurePoint(scene, GetVirtualDetectorSamplePosition(scene.Detector, cellIndex, index));
+            internal::MeasureDetectorPoint(scene, GetVirtualDetectorSamplePosition(scene.Detector, cellIndex, index));
         if (sample.Status != VirtualDetectorStatus::Measured)
         {
             cell.Status = sample.Status;

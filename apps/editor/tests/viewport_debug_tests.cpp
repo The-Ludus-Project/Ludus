@@ -1196,7 +1196,7 @@ TEST_CASE("Pass bars end before the value column so every timing keeps a plain b
                                         "Trace: 8.12 ms\nDeferred/Lighting: 7.99 ms");
     constexpr qsizetype FIRST_BARRED_LINE = 2;
     constexpr qsizetype BARRED_LINES = 2;
-    // Qt before 6.7 cannot request tabular digits, so the row with the widest value depends on the font.
+    // Either barred value can be the wider one when the installed font has no tabular figures.
     const qreal valueWidth = std::max(metrics.horizontalAdvance(QStringLiteral("8.12 ms")),
                                       metrics.horizontalAdvance(QStringLiteral("7.99 ms")));
     const qreal lineHeight = GetViewportHudLineHeight(font);

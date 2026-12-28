@@ -828,13 +828,15 @@ every row works with Properties hidden.
    plant** takes away only that plant. **Restore removed plants** brings back every
    plant removed from the layer.
 
-A brush changes only the layer selected in **Layers**. **Density**, **Coverage without
+A brush changes only the layer selected in **Layers**. The label above the viewport
+names the tool and that layer, and the dock's status names it during a drag.
+Selecting another layer during a drag drops the stroke. **Density**, **Coverage without
 strokes**, **Steepest ground** and **Seed** are drafts, shown in the viewport until
 **Apply Layer Settings** keeps them as one undo step or **Cancel** drops them. Switching
 layers keeps each layer's draft. Adding or removing a layer, removing a plant and
 painting commit at once, so finish or cancel a settings draft first.
 
-![The Paint Foliage dock with a broadleaf and a grass layer. The last erase stroke's outline surrounds the clearing it left in the grass](../assets/foliage/paint-dock.png)
+![The Paint Foliage dock on macOS with a broadleaf and a grass layer. The label above the viewport names the tool and layer. The last erase stroke's outline surrounds the clearing it left in the grass. The panels and the Metal frame were captured separately at the same moment and joined](../assets/foliage/paint-dock.png)
 
 ![The same World after the view turned and changed size. The black shapes are shadows: this World has a sun and no sky light](../assets/foliage/paint-world.png)
 
@@ -843,8 +845,10 @@ in terrain-local metres, the removed plants and the lattice identity. The plants
 never stored: opening the World cooks the same keys, transforms and page bytes
 again. An edit recooks only the pages within its reach. The
 coverage, clearings and strokes of one layer never change another layer's mask.
-A layer still competes with the others for room, so a stroke can recook a page
-whose plants all stay where they were.
+Layers of the same kind compete for room: Broadleaf Tree with Conifer, Shrub with
+Shrub and Grass with Grass. Editing one of them can add or remove plants of the
+other where they meet. Layers of different kinds never move each other's plants,
+although a stroke can recook a page that holds both.
 
 **In a sequence.** Plants are cooked in World space, so they do not follow a terrain
 that the [Sequencer](sequencer-cinematics.md) moves. The preview hides them while a
@@ -923,7 +927,7 @@ declared hardware.
 | --- | --- |
 | [F0 — Terrain placement and cook](https://github.com/The-Ludus-Project/Ludus/issues/1694) | Serial, shuffled, parallel and isolated seam cooks match golden bytes in the declared native/browser profile. Exercise negative coordinates, holes, dirty halos, occupancy and rejection of corrupt or excessive input. |
 | [F1 — Direct raster](https://github.com/The-Ludus-Project/Ludus/issues/1695) | Verify depth, color, picking, off-camera shadows, LOD, failed uploads and the stress benchmark on declared profiles. |
-| [F2 — World authoring and SDK](https://github.com/The-Ludus-Project/Ludus/issues/1696) | [Paint Foliage](#paint-foliage-in-world) paints, erases, inspects, undoes, saves and reopens with Properties hidden, and keeps the last view while a draft is pending or refused. The [installed SDK](#check-a-cooked-scene-against-its-world) mounts the Editor's cooked scene natively and in a browser with the same placement digest. Physical adapters remain open in the [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger). |
+| [F2 — World authoring and SDK](https://github.com/The-Ludus-Project/Ludus/issues/1696) | [Paint Foliage](#paint-foliage-in-world) paints, erases, inspects, undoes, saves and reopens with Properties hidden, and keeps the last view while a draft is pending or refused. The [installed SDK](#check-a-cooked-scene-against-its-world) mounts the Editor's cooked scene natively and in a browser with the same placement digest. Physical Vulkan and D3D12 adapters remain open in the [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger). |
 | [F3 — Wind](https://github.com/The-Ludus-Project/Ludus/issues/1697) | Verify exact calm, bounded gusts, roots, pass agreement, rebases, long clocks and measured deformation cost. |
 | [F4 — Interactive trees](https://github.com/The-Ludus-Project/Ludus/issues/1698) | Qualify one harvestable tree, matching collision, persistent promotion, failure rollback and independent collision residency. |
 | [Conditional GPU visibility](https://github.com/The-Ludus-Project/Ludus/issues/1699) | Prototype only if CPU visibility or submission misses the budget. Compare same-scene visibility and LOD with bounded compaction, explicit overflow and direct fallback. Qualify compute-to-draw hazards and avoid synchronous count readback. Review indirect capabilities under [#1237](https://github.com/The-Ludus-Project/Ludus/issues/1237). |
