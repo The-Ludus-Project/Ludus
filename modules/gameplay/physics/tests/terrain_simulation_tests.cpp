@@ -29,7 +29,7 @@ TEST_CASE("A page exit rolls back and a pending destruction prevents further tic
     const TerrainMotion motion{ .PositionWorld = {0.5, 2, 2}, .VelocityWorld = {-60, 0, 0}, .RadiusMetres = RADIUS };
     CHECK(simulation.TryInstall(registry, entity, stream, 0, motion) == Status::NotResident);
     surface::TerrainCookedRevision cooked;
-    REQUIRE(TryCook(1, 0, cooked) == true);
+    REQUIRE(TryCook(INITIAL_PAGE, cooked) == true);
     uint64 generation = 0;
     constexpr usize PAGE = 0;
     REQUIRE(stream.TryBegin(cooked.GetManifestBytes(), {{}, {&PAGE, 1}}, generation) == Status::Success);

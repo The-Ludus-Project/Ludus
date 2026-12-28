@@ -87,7 +87,7 @@ struct Session final
         Particle particle;
         if (meshOrNull == nullptr ||
             Simulation.TryProbe(ORIGIN, {2, HIT_END, 2}, RADIUS, lines, probe) != Status::Success ||
-            probe.Revision != 1 || probe.Tick != before.Motion.Tick || probe.Hit.HasHit == false ||
+            probe.Revision != INITIAL_PAGE.Revision || probe.Tick != before.Motion.Tick || probe.Hit.HasHit == false ||
             probe.Hit.HasNormal == false || probe.Hit.NormalWorld.Y < 1 - METRE_TOLERANCE ||
             math::Abs(probe.Hit.DistanceMeters - HIT_DISTANCE) > METRE_TOLERANCE ||
             particle.Advance(*meshOrNull, (HIT_END - START) * world::DEFAULT_TICKS_PER_SECOND) == false ||
@@ -123,11 +123,11 @@ struct Session final
     }
 };
 
-bool Prepare(TerrainStream& inoutStream, uint64 revision, float32 height, uint64& outGeneration) noexcept
+bool Prepare(TerrainStream& inoutStream, FlatPage page, uint64& outGeneration) noexcept
 {
     surface::TerrainCookedRevision cooked;
     TerrainPageRequest request;
-    if (TryCook(revision, height, cooked) == false ||
+    if (TryCook(page, cooked) == false ||
         inoutStream.TryBegin(cooked.GetManifestBytes(), {{}, {&PAGE, 1}}, outGeneration) != Status::Success ||
         inoutStream.GetNext(request) != Status::Pending || request.Offset != 0 ||
         request.Bytes != cooked.GetPagePackBytes().GetSize())
@@ -144,7 +144,7 @@ bool ExerciseInstalledTerrainPhysics() noexcept
     Session session;
     uint64 generation = 0;
     const TerrainMotion spawn{ .PositionWorld = ORIGIN, .RadiusMetres = RADIUS };
-    if (stream.TryInitialize(2, CELLS) != Status::Success || Prepare(stream, 1, 0, generation) == false ||
+    if (stream.TryInitialize(2, CELLS) != Status::Success || Prepare(stream, INITIAL_PAGE, generation) == false ||
         stream.TryCommit(generation) != Status::Success || session.Initialize(stream, spawn) == false ||
         session.Simulation.TryStep(session.Registry) != world::Status::InvalidPhase ||
         session.CheckFrozen(stream) == false)
@@ -174,7 +174,7 @@ bool ExerciseInstalledTerrainPhysics() noexcept
     }
     const TerrainFrame& last = recording[TICKS - 1];
     if (last.Contacts == 0 || math::Abs(last.Motion.PositionWorld.Y - RADIUS) > 0.02 ||
-        Prepare(stream, 2, -1, generation) == false || session.CheckFrozen(stream) == false ||
+        Prepare(stream, LOWER_PAGE, generation) == false || session.CheckFrozen(stream) == false ||
         stream.TryCommit(generation) != Status::Success)
     {
         return false;
@@ -184,10 +184,10 @@ bool ExerciseInstalledTerrainPhysics() noexcept
     TerrainSimulation& simulation = session.Simulation;
     Session reloaded;
     if (simulation.TryInstall(session.Registry, session.Entity, stream, PAGE, invalid) != Status::NotResident ||
-        simulation.GetFrame().Revision != 1 || simulation.GetFrame().StateHash != last.StateHash ||
+        simulation.GetFrame().Revision != INITIAL_PAGE.Revision || simulation.GetFrame().StateHash != last.StateHash ||
         simulation.TryInstall(session.Registry, session.Entity, stream, PAGE, last.Motion) != Status::Success ||
         simulation.TryInstall(session.Registry, session.Entity, stream, PAGE, last.Motion) != Status::Stale ||
-        simulation.GetFrame().Revision != 2 || simulation.GetFrame().Motion.Tick != TICKS ||
+        simulation.GetFrame().Revision != LOWER_PAGE.Revision || simulation.GetFrame().Motion.Tick != TICKS ||
         reloaded.Initialize(stream, last.Motion) == false || reloaded.Entity == session.Entity ||
         session.Driver.Step({Session::Run, &session}) != world::Status::Success ||
         reloaded.Driver.Step({Session::Run, &reloaded}) != world::Status::Success ||

@@ -21,7 +21,7 @@ namespace fixture = terrain_physics_fixture;
 TerrainCookedInspection CookInspection()
 {
     TerrainCookedInspection inspection;
-    REQUIRE(fixture::TryCook(1, 0, inspection.Revision) == true);
+    REQUIRE(fixture::TryCook(fixture::INITIAL_PAGE, inspection.Revision) == true);
     content::terrain::TerrainManifest manifest;
     REQUIRE(content::terrain::TryReadTerrainManifest(inspection.Revision.GetManifestBytes(), manifest) ==
             content::terrain::TerrainCookStatus::Success);
