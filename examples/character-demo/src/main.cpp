@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 
 #ifndef LUDUS_CHARACTER_ASSETS
 #    define LUDUS_CHARACTER_ASSETS "assets/neutral-human"
@@ -10,6 +11,7 @@
 namespace
 {
 using namespace ludus::character_demo;
+namespace math = ludus::foundation::math;
 constexpr ludus::foundation::logging::LogCategory DEMO_LOG{"CharacterDemo"};
 constexpr uint64 DECIMAL_BASE = 10;
 constexpr uint64 MAXIMUM_FRAME_LIMIT = 1'000'000;
@@ -18,6 +20,8 @@ struct Options final
 {
     std::string_view Assets = LUDUS_CHARACTER_ASSETS;
     std::string_view Build = "builds/neutral.json";
+    std::string_view Project;
+    bool ShouldInspect = false;
     RunOptions Run;
 };
 bool TryReadCount(std::string_view text, uint64& outValue) noexcept
@@ -51,7 +55,16 @@ bool TryReadOptions(int argumentCount, char** arguments, Options& inoutOptions) 
             inoutOptions.Run.IsScripted = true;
             continue;
         }
-        if (flag == "--assets")
+        if (flag == "--inspect-animation")
+        {
+            inoutOptions.ShouldInspect = true;
+            continue;
+        }
+        if (flag == "--animation")
+        {
+            inoutOptions.Project = value;
+        }
+        else if (flag == "--assets")
         {
             inoutOptions.Assets = value;
         }
@@ -71,7 +84,7 @@ bool TryReadOptions(int argumentCount, char** arguments, Options& inoutOptions) 
         {
             LUDUS_LOG_ERROR(DEMO_LOG,
                             "Cannot use {} {}. Options: --assets DIRECTORY, --build builds/NAME.json, "
-                            "--capture DIRECTORY, --script, --frames COUNT.",
+                            "--capture DIRECTORY, --script, --frames COUNT, --animation PROJECT [--inspect-animation].",
                             flag,
                             value);
             return false;
@@ -89,6 +102,53 @@ int Run(int argumentCount, char** arguments) noexcept
         TryLoadCharacter(options.Assets, options.Build, assets) == false ||
         motion.TryPrepare(ludus::foundation::Move(assets)) == false)
     {
+        return 1;
+    }
+    if (options.Project.empty() == false)
+    {
+        AnimationEdit edit;
+        ludus::content::Digest digest;
+        if (options.Build != "builds/neutral.json" ||
+            ReadAnimationEdit(options.Project, edit, digest) != ludus::content::Status::Ok ||
+            motion.TryPlayEdit(edit) == false)
+        {
+            LUDUS_LOG_ERROR(
+                DEMO_LOG,
+                "Open Animation in the project, save a valid character-animation.json and use the neutral build.");
+            return 1;
+        }
+        if (options.ShouldInspect == true)
+        {
+            constexpr float64 OFF_KEY_SECONDS = 0.007;
+            const float64 left = edit.PeakSeconds - edit.HalfWindowSeconds;
+            const float64 right = edit.PeakSeconds + edit.HalfWindowSeconds;
+            for (const float64 time : {math::Max(0.0, left - OFF_KEY_SECONDS),
+                                       left,
+                                       edit.PeakSeconds,
+                                       right,
+                                       math::Min(CLIP_SECONDS, right + OFF_KEY_SECONDS)})
+            {
+                EditSample sample;
+                if (motion.TrySeekEdit(time, sample) == false)
+                {
+                    return 1;
+                }
+                LUDUS_LOG_INFO(DEMO_LOG,
+                               "{} s wrist {} {} {} sole {} {} {}",
+                               time,
+                               sample.WristWorld.X,
+                               sample.WristWorld.Y,
+                               sample.WristWorld.Z,
+                               sample.SoleWorld.X,
+                               sample.SoleWorld.Y,
+                               sample.SoleWorld.Z);
+            }
+            return 0;
+        }
+    }
+    else if (options.ShouldInspect == true)
+    {
+        LUDUS_LOG_ERROR(DEMO_LOG, "Pass --animation PROJECT with --inspect-animation.");
         return 1;
     }
     return options.Run.CaptureDirectory.empty() == true ? RunWindow(motion, options.Run)

@@ -253,13 +253,21 @@ class ReferenceExportTests(unittest.TestCase):
         self.assertEqual(pixels[0],(1,2,3,4))
 
     def test_surface_profile_version_is_preserved(self):
-        for profile in (1, 2, 3, 4, 5, 6, 7, 8):
+        for profile in range(1, hdr.REFERENCE_PROFILE_VERSION + 1):
             with self.subTest(profile=profile):
                 data = self.capture()
                 struct.pack_into('<I', data, 12, profile)
                 metadata, pixels = hdr.decode(data)
                 self.assertEqual(metadata['profile'], profile)
                 self.assertEqual(pixels[0], (1, 2, 3, 4))
+
+    def test_reader_accepts_the_version_the_renderer_writes(self):
+        layout = ROOT / 'modules/graphics/renderer/include/ludus/graphics/renderer/lighting_layout.h'
+        version = re.search(r'LIGHTING_PROFILE_VERSION = (\d+)', layout.read_text(encoding='utf-8'))
+        self.assertEqual(hdr.REFERENCE_PROFILE_VERSION, int(version.group(1)))
+        data = self.capture()
+        struct.pack_into('<I', data, 12, hdr.REFERENCE_PROFILE_VERSION + 1)
+        with self.assertRaises(ValueError): hdr.decode(data)
 
     def test_traversal_flags_name_each_implementation(self):
         for flags, traversal in ((32, 'native_queries'), (33, 'cpu_oracle'), (96, 'gpu_compute')):
@@ -450,7 +458,7 @@ class ReferenceExportTests(unittest.TestCase):
         struct.pack_into('<f',data,256,float('nan'))
         with self.assertRaises(ValueError): hdr.decode(data)
         data = self.capture()
-        struct.pack_into('<I',data,12,9)
+        struct.pack_into('<I', data, 12, hdr.REFERENCE_PROFILE_VERSION + 1)
         with self.assertRaises(ValueError): hdr.decode(data)
         with self.assertRaises(ValueError): hdr.decode(self.capture()[:-1])
 

@@ -16,6 +16,7 @@
 #include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/gameplay/weather/cloud_deck.h>
+#include <ludus/gameplay/weather/rain.h>
 
 namespace ludus::gameplay::weather
 {
@@ -485,11 +486,9 @@ WeatherSimulationStatus SampleStateWind(const Climate& climate,
     return status;
 }
 
-/// Carry the cloud layer with the wind of the state's tick for a number of ticks. Returns false when the displacement
+/// Carry the deck and integrate surface water over the same held weather interval. Returns false when the displacement
 /// cannot represent it.
-bool TryAccumulateCloudDisplacement(const Climate& climate,
-                                    WeatherSimulationState& inoutState,
-                                    int64 tickCount = 1) noexcept
+bool TryIntegrateWeather(const Climate& climate, WeatherSimulationState& inoutState, int64 tickCount = 1) noexcept
 {
     float64 xWorld = 0;
     float64 zWorld = 0;
@@ -505,6 +504,10 @@ bool TryAccumulateCloudDisplacement(const Climate& climate,
         return false;
     }
     inoutState.CloudDisplacement = next;
+    inoutState.Wetness = AdvanceWetness(inoutState.Wetness,
+                                        static_cast<uint32>(sample.Channels.Get(WeatherChannel::Precipitation)),
+                                        climate.GetHeader().TicksPerSecond,
+                                        static_cast<uint64>(tickCount));
     return true;
 }
 
@@ -680,7 +683,7 @@ WeatherSimulationStatus WeatherSimulation::TryMountAt(const Climate& climate,
     {
         // Weather is constant while every schedule holds, so those ticks add the same wind and emit nothing.
         const uint64 held = CountHeldTicks(simulation.mClimate, state, start.Tick - state.Tick);
-        if (TryAccumulateCloudDisplacement(simulation.mClimate, state, static_cast<int64>(held)) == false)
+        if (TryIntegrateWeather(simulation.mClimate, state, static_cast<int64>(held)) == false)
         {
             return WeatherSimulationStatus::TickOverflow;
         }
@@ -762,7 +765,7 @@ WeatherSimulationStatus WeatherSimulation::TryAdvance(uint32 tickCount,
     EventCollector events(outEvents, state.NextEventOrdinal);
     while (state.Tick < endTick)
     {
-        if (TryAccumulateCloudDisplacement(mClimate, state) == false)
+        if (TryIntegrateWeather(mClimate, state) == false)
         {
             return WeatherSimulationStatus::TickOverflow;
         }

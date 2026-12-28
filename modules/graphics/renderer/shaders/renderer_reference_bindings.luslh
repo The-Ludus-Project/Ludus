@@ -196,6 +196,7 @@ extern slang "renderer_reference_bindings.slang"
     WavePhaseModel GetMediumPhaseModel();
     float32 EvaluateWavePhase(in WavePhaseModel model, in float32 cosine);
     float32 ComputeDielectricIndex(in float32 indexD, in float32 abbeNumber, in float32 wavelengthNanometers);
+    float32 ComputeThinDielectricReflectance(in float32 cosine, in float32 eta);
     float32x3 ComputeDirectionalGgxWorld(in float32x2 widths,
                                          in float32x3 normalWorld,
                                          in float32x4 tangentWorld,

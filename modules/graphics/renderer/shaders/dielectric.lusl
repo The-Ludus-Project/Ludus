@@ -55,6 +55,19 @@ float32 ComputeDielectricFresnel(float32 cosine, float32 eta)
     float32 perpendicular = (cosine - eta * transmittedCosine) / (cosine + eta * transmittedCosine);
     return (parallel * parallel + perpendicular * perpendicular) * 0.5;
 }
+/// Unpolarized reflectance of a thin nonabsorbing slab of relative index eta, summed over its internal reflections;
+/// the slab transmits the rest undeviated.
+float32 ComputeThinDielectricReflectance(float32 cosine, float32 eta)
+{
+    float32 reflectance = ComputeDielectricFresnel(cosine, eta);
+    if (reflectance >= 1)
+    {
+        return reflectance;
+    }
+    // Sum the slab's internal reflections, a geometric series in the interface reflectance.
+    float32 transmittance = 1 - reflectance;
+    return reflectance + transmittance * transmittance * reflectance / (1 - reflectance * reflectance);
+}
 /// Reflect with probability equal to the reflectance, otherwise refract (or pass a thin slab).
 /// normalWorld faces viewWorld; isViewerInside selects the inverse relative index of a solid dielectric.
 DielectricSample SampleDielectric(MaterialModel model,
@@ -72,13 +85,8 @@ DielectricSample SampleDielectric(MaterialModel model,
     }
     bool isThin = model == MaterialModel::ThinDielectric;
     float32 relativeEta = isThin == false && isViewerInside == true ? 1 / eta : eta;
-    float32 reflectance = ComputeDielectricFresnel(cosine, relativeEta);
-    if (isThin == true && reflectance < 1)
-    {
-        // Sum the slab's internal reflections, a geometric series in the interface reflectance.
-        float32 transmittance = 1 - reflectance;
-        reflectance += transmittance * transmittance * reflectance / (1 - reflectance * reflectance);
-    }
+    float32 reflectance = isThin == true ? ComputeThinDielectricReflectance(cosine, relativeEta)
+        : ComputeDielectricFresnel(cosine, relativeEta);
     result.HasSample = true;
     result.Weight = float32x3(1);
     if (lobeSample < reflectance)

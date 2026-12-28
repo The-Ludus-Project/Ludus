@@ -15,6 +15,7 @@
 #include <ludus/graphics/renderer/gpu_preview.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/materials.hpp>
+#include <ludus/graphics/renderer/rain.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
 #include <ludus/graphics/renderer/skinning.hpp>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
@@ -443,6 +444,8 @@ struct ViewDescription final
     /// clustered deferred programs draws what its ray kernels call World-feature functions for
     /// (GetWorldFeatureSupport) and reports the rest in RenderGraphReport::UnrenderedWorldFeatures.
     AtmosphereDescription Atmosphere{};
+    /// Fixed-tick precipitation and retained film for the clustered deferred graph. Dry by default.
+    RainDescription Rain{};
     /// Add a short-range, shadowless camera spotlight to the clustered deferred graph's final colour.
     /// Points along the centre ray. Starts at the eye in perspective and the centre of the near plane in
     /// orthographic views. Off by default. Reference views, lighting diagnostics and other entry points

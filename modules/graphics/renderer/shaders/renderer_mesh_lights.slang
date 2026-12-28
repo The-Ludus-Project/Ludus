@@ -107,6 +107,7 @@
 // lie from the surface along the view ray; the shadow comparison allows for it. positionPixel, the sample's pixel
 // position, turns its shadow taps. With shouldSeparateDiffuse, the diffuse integrals go to outDiffuse and the result
 // holds only the specular ones, for a skin resolve that spreads the diffuse lighting; otherwise outDiffuse is zero.
+// Keep the dry entry point for installed graphs that do not resolve a wet film.
 #include "renderer_shadow_depth.slang"
 #include "math.slang"
 #include "complex.slang"
@@ -391,7 +392,7 @@ MeshLightLobes EvaluateMeshLightRecord(MeshLightReceiver receiver, uint first)
     return lobes;
 }
 #line 331 "renderer_mesh_lights.lusl"
-MeshLightReceiver MakeMeshLightReceiver(SurfaceSample surface, float3 positionWorld, float nv)
+MeshLightReceiver MakeMeshLightReceiver(SurfaceSample surface, float3 positionWorld, float nv, float dielectricF0)
 {
     MeshLightReceiver receiver = LudusRendererMeshLightsZero6();
     receiver.PositionWorld = positionWorld;
@@ -402,7 +403,7 @@ MeshLightReceiver MakeMeshLightReceiver(SurfaceSample surface, float3 positionWo
     receiver.BitangentWorld = cross(surface.NormalWorld, receiver.TangentWorld);
     float3 viewTangent = float3(dot(surface.ViewDirectionWorld, receiver.TangentWorld), dot(surface.ViewDirectionWorld, receiver.BitangentWorld), nv);
 #line 343 "renderer_mesh_lights.lusl"
-    float3 f0 = lerp(float3(MESH_LIGHT_DIELECTRIC_F0), surface.BaseColor.rgb, surface.Metallic);
+    float3 f0 = lerp(float3(dielectricF0), surface.BaseColor.rgb, surface.Metallic);
 #line 345 "renderer_mesh_lights.lusl"
     receiver.DiffuseAlbedo = ((surface.BaseColor.rgb * (1.0f - surface.Metallic)) * (1.0f - f0)) * ComputeLitDiffuseTransmission(nv);
     SpecularLtc specular = LookupSpecularLtc(surface.Roughness, viewTangent, f0);
@@ -833,9 +834,9 @@ uint GetMeshLightGridEntry(uint entryWord, uint entry)
     return uint((lane == 0u) ? packed.x : ((lane == 1u) ? packed.y : ((lane == 2u) ? packed.z : packed.w)));
 }
 #line 864 "renderer_mesh_lights.lusl"
-float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld, float3 positionUncertaintyWorld, float2 positionPixel, uint polygonCount, uint gridWord, bool shouldSeparateDiffuse, out float3 outDiffuse)
+float3 EvaluateRasterMeshLightLobesWithF0(SurfaceSample surface, float dielectricF0, float3 positionWorld, float3 positionUncertaintyWorld, float2 positionPixel, uint polygonCount, uint gridWord, bool shouldSeparateDiffuse, out float3 outDiffuse)
 {
-#line 873 "renderer_mesh_lights.lusl"
+#line 874 "renderer_mesh_lights.lusl"
     outDiffuse = float3(0.0f);
     float nv = max(dot(surface.NormalWorld, surface.ViewDirectionWorld), 0.0f);
     if ((nv <= 0.0f) || (polygonCount == 0u))
@@ -851,10 +852,10 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
     {
         float4 origin = meshLightWords[gridWord];
         float4 cells = meshLightWords[gridWord + 1u];
-#line 890 "renderer_mesh_lights.lusl"
+#line 891 "renderer_mesh_lights.lusl"
         uint3 lastCell = uint3(cells.xyz) - 1u;
         uint3 cell = min(uint3(clamp(floor((positionWorld - origin.xyz) / origin.w), float3(0.0f), cells.xyz - 1.0f)), lastCell);
-#line 893 "renderer_mesh_lights.lusl"
+#line 894 "renderer_mesh_lights.lusl"
         uint index = cell.x + (uint(cells.x) * (cell.y + (uint(cells.y) * cell.z)));
         float4 pair = meshLightWords[(gridWord + MESH_LIGHT_GRID_HEADER_WORDS) + (index / MESH_LIGHT_GRID_CELLS_PER_WORD)];
         bool isSecond = (index % MESH_LIGHT_GRID_CELLS_PER_WORD) != 0u;
@@ -869,13 +870,13 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
             return float3(0.0f);
         }
     }
-#line 908 "renderer_mesh_lights.lusl"
+#line 909 "renderer_mesh_lights.lusl"
     MeshLightReceiver receiver = LudusRendererMeshLightsZero6();
     bool hasReceiver = false;
     float3 result = float3(0.0f);
     float3 diffuseSum = float3(0.0f);
     uint first = 0u;
-#line 914 "renderer_mesh_lights.lusl"
+#line 915 "renderer_mesh_lights.lusl"
     uint visibleCaster = 4294967295u;
     float visibility = 1.0f;
     float2 shadowNoise = ComputeMeshLightShadowNoise(positionPixel);
@@ -890,14 +891,14 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
         {
             first += MESH_LIGHT_POLYGON_HEADER_WORDS + min(uint(meshLightWords[first + 1u].w), MAX_MESH_LIGHT_POLYGON_CORNERS);
         }
-#line 929 "renderer_mesh_lights.lusl"
+#line 930 "renderer_mesh_lights.lusl"
         if (CanMeshLightRecordReach(record, positionWorld, cullThreshold) == false)
         {
             continue;
         }
         if (hasReceiver == false)
         {
-            receiver = MakeMeshLightReceiver(surface, positionWorld, nv);
+            receiver = MakeMeshLightReceiver(surface, positionWorld, nv, dielectricF0);
             hasReceiver = true;
         }
         MeshLightLobes lobes;
@@ -911,11 +912,11 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
             continue;
         }
         uint casterKey = uint(meshLightWords[(record + MESH_LIGHT_POLYGON_HEADER_WORDS) + MESH_LIGHT_SHADOW_CASTER_CORNER].w);
-#line 950 "renderer_mesh_lights.lusl"
+#line 951 "renderer_mesh_lights.lusl"
         if (casterKey != visibleCaster)
         {
             visibility = ComputeMeshLightShadowVisibility(shadowTableWord, casterKey, positionWorld, positionUncertaintyWorld, surface.NormalWorld, shadowNoise);
-#line 958 "renderer_mesh_lights.lusl"
+#line 959 "renderer_mesh_lights.lusl"
             visibleCaster = casterKey;
         }
         if (shouldSeparateDiffuse == true)
@@ -931,9 +932,16 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
     outDiffuse = max(diffuseSum, float3(0.0f));
     return max(result, float3(0.0f));
 }
+#line 975 "renderer_mesh_lights.lusl"
+float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld, float3 positionUncertaintyWorld, float2 positionPixel, uint polygonCount, uint gridWord, bool shouldSeparateDiffuse, out float3 outDiffuse)
+{
+#line 984 "renderer_mesh_lights.lusl"
+    return EvaluateRasterMeshLightLobesWithF0(surface, MESH_LIGHT_DIELECTRIC_F0, positionWorld, positionUncertaintyWorld, positionPixel, polygonCount, gridWord, shouldSeparateDiffuse, outDiffuse);
+}
+#line 994 "renderer_mesh_lights.lusl"
 float3 EvaluateRasterMeshLights(SurfaceSample surface, float3 positionWorld, float3 positionUncertaintyWorld, float2 positionPixel, uint polygonCount, uint gridWord)
 {
-#line 980 "renderer_mesh_lights.lusl"
+#line 1001 "renderer_mesh_lights.lusl"
     float3 diffuse;
     return EvaluateRasterMeshLightLobes(surface, positionWorld, positionUncertaintyWorld, positionPixel, polygonCount, gridWord, false, diffuse);
 }

@@ -72,6 +72,7 @@
 #include "internal/world_materials_panel.h"
 #include "internal/world_terrain.h"
 #include "internal/world_visibility.h"
+#include "internal/world_weather_start.h"
 
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/playable_world.h>
@@ -1472,6 +1473,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                   QStringLiteral("Analytic Sphere"),
                                   QStringLiteral("Analytic Plane"),
                                   QStringLiteral("Analytic Half-Plane"),
+                                  QStringLiteral("Analytic Planar Mask"),
                                   QStringLiteral("Point Light"),
                                   QStringLiteral("Spot Light"),
                                   QStringLiteral("Directional Light"),
@@ -1551,6 +1553,30 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         mWorldLists->setTabVisible(mWorldLists->indexOf(mScatterTabOrNull), false);
         connect(mScatterTabOrNull, &WorldDemoScatterTab::RecordChanged, this, &WorldWorkspace::applyScatterRecord);
     }
+    connect(mEnvironmentPanel, &WorldEnvironmentPanel::RainRequested, this, [this]() {
+        if (SceneBusy() == true || Pending_ == true || Document_.Draft().contains(WORLD_CLIMATE) == false)
+        {
+            mEnvironmentPanel->ShowStatus(
+                QStringLiteral("Apply a climate and finish pending World edits before editing rain."));
+            return;
+        }
+        QJsonObject settings;
+        if (mEnvironmentPanel->TryEditRain(Document_.Draft().value(WORLD_RAIN).toObject(), settings) == false)
+        {
+            return;
+        }
+        QString error;
+        if (Document_.SetRain(settings, error) == false)
+        {
+            mEnvironmentPanel->ShowStatus(error);
+            return;
+        }
+        Render();
+        Snapshot();
+        const QString message = QStringLiteral("Rain settings applied. Undo is available. Save before Play.");
+        mEnvironmentPanel->ShowStatus(message);
+        Changed(message);
+    });
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::ApplyRequested, this, &WorldWorkspace::applyClimateChange);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::GenerationRequested, this, &WorldWorkspace::generateClimate);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::AmbienceRequested, this, &WorldWorkspace::editAmbience);
@@ -3087,6 +3113,7 @@ void WorldWorkspace::Render()
         CollectWorldMaterialRows(Document_, Scene_->GetPresentedLevel(), Scene_->GetPresentedScene()));
     renderCamera();
     mEnvironmentPanel->SetTerrains(ListClimateTerrains(Document_));
+    mEnvironmentPanel->SetRainSettings(Document_.Draft().value(WORLD_RAIN));
     mEnvironmentPanel->SetCommittedClimate(Document_.Draft().value(WORLD_CLIMATE),
                                            Document_.Loaded() == true && Document_.HasBuiltInSchema() == true,
                                            false);

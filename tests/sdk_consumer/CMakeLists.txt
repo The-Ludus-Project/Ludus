@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-find_package(Ludus CONFIG REQUIRED COMPONENTS WorldRestore Resources NetworkReplication GameplayCamera GameplayCameraPhysics PhysicalCameraSource GameplaySequencer Animation AnimationCook FoundationReflection FoundationSerialization GamePropertyBinding Ui UiAuthoring FoundationParsing FoundationParsingJson FoundationConfig FoundationConfigJson RuntimeConfiguration RuntimeConfigurationSchemas AudioConfiguration Localization StringDictionary StringDictionaryWriter SpriteAtlas SpriteAtlasWriter GraphicsSprites FoliagePages TerrainFormat ContentTerrain WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel ProceduralCore ProceduralEnvironment ProceduralBiome EnvironmentPack ProceduralClimate ContentAmbience GameplayAmbience GameplayWildlife ProceduralAmbience OPTIONAL_COMPONENTS MissingUiTestComponent)
+find_package(Ludus CONFIG REQUIRED COMPONENTS WorldRestore Resources NetworkReplication GameplayCamera GameplayCameraPhysics PhysicalCameraSource GameplaySequencer Animation AnimationCook FoundationReflection FoundationSerialization GamePropertyBinding Ui UiAuthoring FoundationParsing FoundationParsingJson FoundationConfig FoundationConfigJson RuntimeConfiguration RuntimeConfigurationSchemas AudioConfiguration Localization StringDictionary StringDictionaryWriter SpriteAtlas SpriteAtlasWriter GraphicsSprites FoliagePages TerrainFormat ContentTerrain GameplayTerrain WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel ProceduralCore ProceduralEnvironment ProceduralBiome EnvironmentPack ProceduralClimate ContentAmbience GameplayAmbience GameplayWildlife ProceduralAmbience OPTIONAL_COMPONENTS MissingUiTestComponent)
 # Direct CMake exports and CLI/editor project admission must agree. A target can
 # be installed successfully while missing from the identity manifest (#196), so
 # every exported Ludus module must be listed. Bundled third-party libraries are
@@ -112,7 +112,9 @@ if(NOT EMSCRIPTEN)
     get_filename_component(settings_share "${Ludus_SDK_MANIFEST}" DIRECTORY)
     target_compile_definitions(ludus_sdk_consumer PRIVATE "SETTINGS_SHARE=\"${settings_share}\"")
     target_link_libraries(ludus_sdk_consumer PRIVATE Ludus::UiAuthoring)
-    target_sources(ludus_sdk_consumer PRIVATE terrain_drainage_fixtures.cpp)
+    target_sources(ludus_sdk_consumer PRIVATE terrain_drainage_fixtures.cpp terrain_stream_route.cpp ../support/test_files.cpp)
+    target_include_directories(ludus_sdk_consumer PRIVATE ../support)
+    target_link_libraries(ludus_sdk_consumer PRIVATE Ludus::GameplayTerrain Ludus::GraphicsTerrain)
     include("${CMAKE_CURRENT_SOURCE_DIR}/geometry.cmake")
     ludus_add_sdk_geometry_exercise(ludus_sdk_consumer)
     # configuration.cpp exercises the schema catalog and the audio configuration adapters.

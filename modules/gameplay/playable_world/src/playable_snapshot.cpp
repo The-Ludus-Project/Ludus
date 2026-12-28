@@ -11,6 +11,7 @@
 #include <ludus/foundation/math/quaternion.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/strings/utf8.hpp>
+#include <ludus/gameplay/playable_world/playable_rain.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 
 namespace ludus::first_person
@@ -89,22 +90,27 @@ bool ReadHashedBytes(JsonValue value, usize maximumBytes, Array<uint8>& outBytes
 }
 
 /// Decode the manifest's climate member with the runtime loader that also validates the Editor's cooker output.
-bool ReadClimate(JsonValue value, gameplay::weather::Climate& outClimate) noexcept
+bool ReadClimate(JsonValue value, PlayableSnapshot& inoutSnapshot) noexcept
 {
     if (value.Null() == true)
     {
-        outClimate = {};
+        inoutSnapshot.Climate = {};
         return true;
     }
     Array<uint8> bytes;
     gameplay::weather::Climate climate;
-    if (ReadHashedBytes(value, content::weather_format::MAX_CLIMATE_BYTES, bytes) == false ||
+    const bool hasRain = value.Get("rain").Valid();
+    if ((hasRain == true && value.Fields({"climate", "rain"}) == false) ||
+        TryReadPlayableRain(value.Get("rain"), inoutSnapshot.Rain) == false ||
+        ReadHashedBytes(hasRain == true ? value.Get("climate") : value,
+                        content::weather_format::MAX_CLIMATE_BYTES,
+                        bytes) == false ||
         gameplay::weather::TryLoadClimate({bytes.GetData(), bytes.GetSize()}, climate) !=
             content::weather_format::WeatherFormatStatus::Success)
     {
         return false;
     }
-    outClimate = Move(climate);
+    inoutSnapshot.Climate = Move(climate);
     return true;
 }
 
@@ -1167,7 +1173,7 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          resources::SceneDefinition::Decode(bundle.data(), bundle.size(), candidate.Scene) != resources::Status::Ok) ||
         (hasDayNightFormat == true && ReadEarthSettings(earthObserver, candidate.Scene, candidate.Earth) == false) ||
         ReadAtmosphere(root.Get("atmosphere"), candidate.Atmosphere) == false ||
-        ReadClimate(root.Get("climate"), candidate.Climate) == false ||
+        ReadClimate(root.Get("climate"), candidate) == false ||
         (hasWeatherStart == true && ReadWeatherStart(weatherStart, candidate) == false) ||
         ReadBindings(root, version, candidate) == false)
     {

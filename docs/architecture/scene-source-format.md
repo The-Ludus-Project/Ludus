@@ -361,8 +361,8 @@ same saved files with an installed SDK. The
 [Unresolved cells](../development/render-graph-authoring.md#unresolved-cells)
 lists the failures and their repairs.
 
-The [planar mask provider](https://github.com/The-Ludus-Project/Ludus/issues/4166)
-adds an opaque central strip for the [third World](https://github.com/The-Ludus-Project/Ludus/issues/4167).
+A [planar mask](../development/render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+supplies the opaque central strip for the [third World](https://github.com/The-Ludus-Project/Ludus/issues/4167).
 The [detector response test](https://github.com/The-Ludus-Project/Ludus/issues/4168)
 can start with the first pair.
 

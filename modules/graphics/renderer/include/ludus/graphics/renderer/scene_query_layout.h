@@ -21,6 +21,13 @@
 #define LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE 5U
 // A bounded signed-distance field (BoundedField), marched within a finite step budget.
 #define LUDUS_SCENE_PRIMITIVE_KIND_FIELD 6U
+// An analytic plane z = 0 outside its openings, open intervals of local x (AnalyticSurface::Mask).
+#define LUDUS_SCENE_PRIMITIVE_KIND_PLANAR_MASK 7U
+
+// Logical revision of the planar mask and detector frame operations: GetSceneScreenEdge, IsSceneScreenSegmentBlocked
+// (scene_analytic.lusl), GetSceneDetectorCellFootprint, TryIntersectSceneDetectorPlane and TryFindSceneDetectorCell
+// (scene_detector.lusl). A shader can test the macro to build against an SDK without them.
+#define LUDUS_SCENE_PLANAR_MASK_API_VERSION 1
 
 // Grid descriptor in float4 words, followed by packed groups of four node indices.
 #define LUDUS_VOXEL_GRID_WORDS 6U
@@ -72,7 +79,8 @@
 // SceneContext.Representations bits: the representations a pass's query view admits. A v1 (triangle-only)
 // query rejects a view with any other bit, and a v2 query rejects a bit none of the kernel's providers serves.
 #define LUDUS_SCENE_REPRESENTATION_TRIANGLES 1U
-// Analytic spheres, unbounded planes and half-planes, admitted by the package's "Analytic" scene query provider.
+// Analytic spheres, unbounded planes, half-planes and planar masks, admitted by the package's "Analytic" scene query
+// provider.
 #define LUDUS_SCENE_REPRESENTATION_ANALYTIC 2U
 // Voxel provider bit of the scene query view.
 #define LUDUS_SCENE_REPRESENTATION_VOXEL 4U
@@ -89,13 +97,14 @@
 #define LUDUS_SCENE_HIT_CODEC_HALF_PLANE 5U
 // Position in the field's local space, in field units.
 #define LUDUS_SCENE_HIT_CODEC_FIELD 6U
+#define LUDUS_SCENE_HIT_CODEC_PLANAR_MASK 7U
 // Revision of the record layout below; zero marks memory no producer wrote.
 #define LUDUS_SCENE_HIT_RECORD_REVISION 1U
 // uint4 words in one record and its size in bytes.
 #define LUDUS_SCENE_HIT_RECORD_WORDS 3U
 #define LUDUS_SCENE_HIT_RECORD_BYTES 48U
 // 32-bit payload words the v2 profile admits, and the words each codec uses: two barycentrics, a sphere's unit
-// local position, or a plane's or half-plane's local x and y.
+// local position, or the local x and y on a plane, half-plane or planar mask.
 #define LUDUS_SCENE_HIT_PAYLOAD_CAPACITY 4U
 #define LUDUS_SCENE_HIT_TRIANGLE_PAYLOAD_WORDS 2U
 #define LUDUS_SCENE_HIT_SPHERE_PAYLOAD_WORDS 3U

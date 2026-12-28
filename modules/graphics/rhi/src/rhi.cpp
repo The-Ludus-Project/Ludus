@@ -211,9 +211,9 @@ void Fail(uint32 token, StartupError error) noexcept
         FinishNativeInteropShutdown();
     }
 }
-void FaultRasterSession() noexcept
+void FaultRasterSession(StartupError error) noexcept
 {
-    Fail(GetSession().Token, StartupError::RenderingUnavailable);
+    Fail(GetSession().Token, error);
 }
 void Complete(uint32 token, StartupError error, const BackendLimits& limits) noexcept
 {

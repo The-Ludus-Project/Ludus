@@ -29,6 +29,7 @@ enum class Motion : uint8
     RunLate, ///< The run again, entered half a cycle later so either foot can lead.
     Carry,
     Aim,
+    Reach,
     Count,
 };
 inline constexpr usize MOTION_COUNT = static_cast<usize>(Motion::Count);

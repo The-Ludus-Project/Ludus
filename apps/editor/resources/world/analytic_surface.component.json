@@ -1,7 +1,7 @@
 {
   "id": "analyticSurface",
   "label": "Analytic Surface",
-  "help": "Exact sphere, unbounded plane or half-plane without a mesh. The Transform places it: a sphere's radius is its scale, a plane faces its local +Z, and a half-plane covers local X ≥ 0 with its edge on local Y. Only render graphs that trace rays with the Analytic scene query provider draw it; raster graphs omit it, and it does not collide in Play.",
+  "help": "Exact sphere, unbounded plane, half-plane or planar mask without a mesh. The Transform places it: a sphere's radius is its scale, a plane faces its local +Z, and a half-plane covers local X ≥ 0 with its edge on local Y, and a planar mask covers that plane outside its openings along local X. Only render graphs that trace rays with the Analytic scene query provider draw it; raster graphs omit it, and it does not collide in Play.",
   "required": false,
   "properties": [
     {
@@ -11,10 +11,11 @@
       "choices": [
         "sphere",
         "plane",
-        "halfPlane"
+        "halfPlane",
+        "planarMask"
       ],
       "default": "sphere",
-      "help": "Sphere: scale is the radius. Plane: unbounded, through the Transform's origin. Half Plane: the part of that plane at local X ≥ 0; its edge has no end.",
+      "help": "Sphere: scale is the radius. Plane: unbounded, through the Transform's origin. Half Plane: the part of that plane at local X ≥ 0; its edge has no end. Planar Mask: that plane outside one or two openings, a knife edge, a slit or a double slit; its edges have no end.",
       "unit": ""
     },
     {
@@ -82,6 +83,72 @@
       "unit": "",
       "min": 0.045,
       "max": 1
+    },
+    {
+      "id": "maskOpenings",
+      "label": "Mask openings",
+      "type": "integer",
+      "default": 1,
+      "help": "Planar Mask only: number of openings, in ascending order along local X.",
+      "unit": "",
+      "min": 1,
+      "max": 2
+    },
+    {
+      "id": "opening1Begin",
+      "label": "Opening 1 begin",
+      "type": "number",
+      "default": -0.025,
+      "help": "Planar Mask only: lower local X of opening 1, before the Transform scale. Ignored with Open toward −X.",
+      "unit": "m",
+      "min": -1000000,
+      "max": 1000000
+    },
+    {
+      "id": "opening1End",
+      "label": "Opening 1 end",
+      "type": "number",
+      "default": 0.025,
+      "help": "Planar Mask only: upper local X of opening 1, before the Transform scale. Ignored for one opening with Open toward +X.",
+      "unit": "m",
+      "min": -1000000,
+      "max": 1000000
+    },
+    {
+      "id": "opening2Begin",
+      "label": "Opening 2 begin",
+      "type": "number",
+      "default": 0.08,
+      "help": "Planar Mask only, with two openings: lower local X of opening 2. Keep it above the end of opening 1; the gap is the opaque strip.",
+      "unit": "m",
+      "min": -1000000,
+      "max": 1000000
+    },
+    {
+      "id": "opening2End",
+      "label": "Opening 2 end",
+      "type": "number",
+      "default": 0.12,
+      "help": "Planar Mask only, with two openings: upper local X of opening 2. Ignored with Open toward +X.",
+      "unit": "m",
+      "min": -1000000,
+      "max": 1000000
+    },
+    {
+      "id": "maskOpenBelow",
+      "label": "Open toward −X",
+      "type": "boolean",
+      "default": false,
+      "help": "Planar Mask only: the first opening has no begin, so no screen lies toward −X.",
+      "unit": ""
+    },
+    {
+      "id": "maskOpenAbove",
+      "label": "Open toward +X",
+      "type": "boolean",
+      "default": false,
+      "help": "Planar Mask only: the last opening has no end, so no screen lies toward +X. One opening with this set is a knife edge.",
+      "unit": ""
     }
   ]
 }

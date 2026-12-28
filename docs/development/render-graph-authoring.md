@@ -7125,15 +7125,18 @@ to both authors.
 
 ### Trace analytic spheres and planes
 
-An analytic surface is an exact sphere, an unbounded plane or a half-plane. It has
-no mesh, so a silhouette has no facets, a plane has no edge and a half-plane has
-exactly one, without ends. Scene query interface v2
+An analytic surface is an exact sphere, an unbounded plane, a half-plane or a
+[planar mask](#read-a-planar-mask-in-a-graph): a plane with one or two openings. It
+has no mesh, so a silhouette has no facets, a plane has no edge, a half-plane has
+exactly one, without ends, and a mask has one at each end of an opening. Scene query
+interface v2
 finds analytic surfaces and triangles through the same calls
 ([issue 3684](https://github.com/The-Ludus-Project/Ludus/issues/3684)). A tracer
 written for v2 needs no change to see them.
 
 **In the editor.** Choose **Add World Preset → Analytic Sphere**, **Analytic
-Plane** or **Analytic Half-Plane**, then follow [Place analytic surfaces](editor-workspace.md#place-analytic-surfaces).
+Plane**, **Analytic Half-Plane** or **Analytic Planar Mask**, then follow
+[Place analytic surfaces](editor-workspace.md#place-analytic-surfaces).
 
 **In the package.** List the providers that the kernel's v2 queries use:
 
@@ -7172,11 +7175,12 @@ either surface may win from pixel to pixel. Move one of them slightly.
 | Sphere | The local unit sphere. The transform's scale is the radius, and an uneven scale gives an ellipsoid. The outside is the front. |
 | Plane | Local z = 0, unbounded. The local +Z side is the front. |
 | Half-plane | The part of the plane with local x ≥ 0, including its edge. The edge is the local Y axis and is unbounded. |
+| Planar mask | The plane outside its openings, which are open intervals of local x. Both ends of an opening are opaque. |
 | Mirrored transform | Keeps the same front side. |
 | Ray parallel to a plane | Misses, also when the ray lies in the plane. |
 | Ray inside a sphere | Hits the far side, as a back face. |
-| Texture coordinates | Longitude and colatitude in [0, 1] on a sphere; local x and y on a plane or half-plane. |
-| Bounds | A plane or half-plane is outside the BVH and the scene's finite bounds. A shadow ray toward a directional light or the environment therefore searches 10<sup>12</sup> m when the scene has one. |
+| Texture coordinates | Longitude and colatitude in [0, 1] on a sphere; local x and y on a plane, half-plane or mask. |
+| Bounds | A plane, half-plane or mask is outside the BVH and the scene's finite bounds. A shadow ray toward a directional light or the environment therefore searches 10<sup>12</sup> m when the scene has one. |
 | Self-intersection | `SpawnInteractionRay` offsets the origin by the hit's position error. Excluding a sphere also removes its far side, so leave it in the query for a ray that travels inside it. |
 
 Read a surface directly with `GetAnalyticSurfaceCount` and `GetAnalyticSurface`.
@@ -7195,8 +7199,8 @@ repairs: add `"Analytic"` to `scene_query_providers` and build again, or turn of
 ray passes draws the rest of the World and lists the surfaces under
 [features it does not render](#find-what-a-graph-does-not-render).
 
-A graph built before half-planes would trace one as another shape. It refuses a
-World with a half-plane, and the message asks you to build the graph again.
+A graph built before half-planes or planar masks would trace one as another shape. It
+refuses a World with that shape, and the message asks you to build the graph again.
 
 Limits of this release:
 
@@ -7217,11 +7221,99 @@ tracer with next-event estimation and BSDF continuation against the BVH, the sca
 and both provider orders. An independent binary64 CPU oracle replays every query
 and every path vertex, and compares raw linear radiance.
 
+### Read a planar mask in a graph
+
+A **planar mask** is a thin opaque screen with one or two openings. One ordered list
+of openings decides which points are opaque and where light diffracts, so a graph's
+visibility and its edges cannot disagree
+([issue 4166](https://github.com/The-Ludus-Project/Ludus/issues/4166)).
+
+| Mask | Openings along local x | Boundaries |
+| --- | --- | --- |
+| Knife edge | One, without an end on one side | 1 |
+| Single slit | One | 2 |
+| Double slit | Two, with an opaque strip between them | 4 |
+
+The mask lies in local z = 0, and its front faces local +Z. Its openings run along
+local Y without ends. Transform scale multiplies their positions and widths. The
+openings are in ascending order and never touch. An opening's index is its identity,
+and boundary `2 * opening + end` identifies each end: 0 for the lower, 1 for the upper.
+Together with the surface's source identity it stays the same when the World is saved
+or another surface is added.
+
+**In the editor.** Follow [Place a planar mask](editor-workspace.md#place-a-planar-mask).
+
+**In C++.** Set `AnalyticSurface::Mask` with `AnalyticSurfaceKind::PlanarMask`
+(`ludus/graphics/renderer/analytic_surface.hpp`). `TryGetAnalyticEdge` and
+`IsAnalyticScreenSegmentBlocked` are the binary64 references of the shader functions.
+
+**In a shader.** `scene_shader.luslh` declares these functions for any ray graph whose
+providers include `Analytic`. `SCENE_PLANAR_MASK_API_VERSION` is their version,
+now 1. A half-plane answers them as a mask with one boundary.
+
+| Function | Purpose |
+| --- | --- |
+| `GetAnalyticSurface(scene, index).Mask`, `IsScenePlanarMaskOpen(mask, x)` | Membership of a local x. A boundary is opaque |
+| `GetSceneScreenEdgeCount(scene, surfaceIndex)` | Number of diffraction edges: zero for a sphere or plane |
+| `GetSceneScreenEdge(scene, surfaceIndex, edgeIndex)` | One edge: source and boundary identities, a point, the unit tangent and the unit direction into the opaque side |
+| `IsSceneScreenSegmentBlocked(scene, segment, owned)` | Whether an opaque part of any screen crosses a segment. Charges no query |
+| `GetSceneDetectorCellFootprint(detector, cellIndex)` | Centre, half axes and area of a [detector](#measure-a-field-on-a-virtual-detector) cell |
+| `GetSceneDetectorWindowPosition`, `TryFindSceneDetectorCell` | World position to window coordinates, and window coordinates to the cell |
+| `TryIntersectSceneDetectorPlane(detector, ray, out distanceWorld, out window)` | Where a ray meets the detector's unbounded plane |
+
+`TraceClosestInteraction` and `TestRayVisibility` also find masks, with the other
+analytic surfaces.
+
+`TryGetSceneDetector` returns the detector's frame and its light for any number of edges,
+voxel grids and distance fields. Those limit only the built-in field estimator, which
+reports them in `SceneDetector.Status`. The light is missing only when the scene has no
+single point or directional light with zero extent.
+
+**Test the legs of a diffracted path.** Each leg starts or ends on the screen that owns
+the edge. Pass that edge as `owned`:
+
+```c
+SceneScreenEdge edge = GetSceneScreenEdge(scene, 0, 0);
+bool isBlocked = IsSceneScreenSegmentBlocked(scene, sourceToEdge, edge) == true ||
+                 IsSceneScreenSegmentBlocked(scene, edgeToDetector, edge) == true;
+```
+
+Leave the same margin out at both ends of a segment and store it in
+`MinDistanceWorld`. The owning screen is skipped only when an end of the segment lies on
+the edge's line within that margin. Every other screen is tested, and naming an edge
+never opens the mask to a segment that crosses it. Spheres, planes and meshes do not
+count here. Test them with `TestRayVisibility`.
+
+**Where masks work.**
+
+| Consumer | Support |
+| --- | --- |
+| Saved Worlds and their cells | Yes. A mask is unbounded, so it stays loaded in every cell |
+| Cooked scenes | Yes, from [LUSCN v25](../architecture/content-resources.md#typed-source-materials-luscn-v7). A scene without a mask keeps its earlier version and bytes |
+| Ray graphs with the `Analytic` provider | Yes, through interface v2. Graphs built before masks refuse the World and ask for a build |
+| Virtual detector, CPU and GPU | Yes, up to four edges in the scene. The detector itself exists only in the Editor and is not cooked |
+| Raster passes, CPU reference capture, wave power | No, as for [every analytic surface](#trace-analytic-spheres-and-planes) |
+
+Limits:
+
+- A mask has at most two openings, and its boundaries are parallel.
+- The screen has no thickness, and the detector treats it as absorbing.
+- Boundary coordinates are at most 10<sup>6</sup> local units.
+
+The `planar_mask` fixture (`tests/sdk_consumer/rg2/planar_mask`) is a complete graph
+that uses these functions without the detector's field estimator. It writes raw records
+that `render_graph_planar_mask_tests.cpp` compares with the CPU, and that the installed SDK
+test `ludus_sdk_planar_mask` compares with plane geometry written out by hand. The CPU cases
+(`planar_mask_tests.cpp`) compare membership, edges and sides with
+[planar constructive geometry](../modules/foundation/geometry.md), which shares no code with masks,
+and the field of a double slit with the sum of two Fresnel–Kirchhoff slits. The
+[coverage ledger](gpu-coverage-ledger.md) records the adapters.
+
 ### Measure a field on a virtual detector
 
 A **virtual detector** is a passive rectangle in the scene. Each of its cells stores
-the complex field of one coherent light behind opaque half-planes, and the field's
-relative power. It is a measurement, separate from the picture: no camera, exposure
+the complex field of one coherent light behind opaque half-planes or a
+[planar mask](#read-a-planar-mask-in-a-graph), and the field's relative power. It is a measurement, separate from the picture: no camera, exposure
 or colour enters it ([issue 3689](https://github.com/The-Ludus-Project/Ludus/issues/3689)).
 
 **In the editor.** Follow
@@ -7265,16 +7357,16 @@ the centre, because averaging a field over a cell would cancel its phase.
 The field at a sample is
 
 ```text
-u = V + sum over half-planes h of u_h        relative power = |u|^2
+u = V + sum over screen edges h of u_h        relative power = |u|^2
 ```
 
-`V` is one when no half-plane crosses the straight path and zero otherwise. `u_h` is
-the [UTD edge field](#utd-edge-diffraction-connections) of half-plane `h`, evaluated
-on its unbounded edge line. The same half-planes decide the straight path and both
-legs of every diffracted path. The terms add as complex numbers before squaring, so
+`V` is one when no screen crosses the straight path and zero otherwise. `u_h` is
+the [UTD edge field](#utd-edge-diffraction-connections) of edge `h` of a half-plane or
+planar mask, evaluated on its unbounded line. The same boundaries decide the straight
+path and both legs of every diffracted path. The terms add as complex numbers before squaring, so
 the field stays continuous where the straight path disappears.
 
-The half-planes are **absorbing**: `u_h` is the mean of the soft and hard perfect
+The screens are **absorbing**: `u_h` is the mean of the soft and hard perfect
 conductors' fields, in which the reflected terms cancel. On the shadow boundary of
 one half-plane a plane wave leaves one half of the field, so the relative power is
 one quarter.
@@ -7288,12 +7380,12 @@ magenta. Nothing replaces it with an RGB estimate.
 | --- | --- |
 | Not exactly one lit light | Keep one light with a positive intensity |
 | The light is a spotlight, or has an angular radius or coherence width | Use a Point Light, or a Directional Light with both set to zero |
-| More than 4 half-planes | Remove or disable half-planes |
+| More than 4 screen edges: one for each half-plane and one at each end of a mask's openings | Remove or disable half-planes or masks |
 | A voxel grid in the scene | Disable it: no path tests voxels |
 | A distance field in the scene | Disable it: no path tests distance fields |
 | A mesh, sphere or plane meets a path | Move it, or set **Other geometry** to **Block Only** (`VirtualDetectorGeometry::BlockOnly`). The path is then blocked without an edge field of its own, and the cell is marked |
-| Another half-plane blocks one leg | Separate the half-planes: the field needs diffraction by two edges in a row |
-| The light or the cell lies in a half-plane or on its edge | Move the detector or the light |
+| Another screen blocks one leg | Separate the screens: the field needs diffraction by two edges in a row |
+| The light or the cell lies in the plane of a screen or on its edge | Move the detector or the light |
 | The light or the cell is too few wavelengths from an edge (kL < 10, point lights) | Move away from the edge or use a shorter wavelength |
 | Single-precision phase (GPU only) | Read the CPU value, move the scene closer to the origin or use a longer wavelength |
 
@@ -7302,10 +7394,11 @@ inspection camera's view.
 
 #### Virtual detector limits
 
-- Half-planes are absorbing and thin. Conducting screens, wedges and reflected
+- Half-planes and masks are absorbing and thin. Conducting screens, wedges and reflected
   fields are not measured.
-- Each path diffracts once, at half-planes only. Mesh edges block or reject; they
-  add no field. [Wave tracing](#utd-edge-diffraction-connections) diffracts at
+- Each path diffracts once, at half-planes and masks only. The sum leaves out light
+  that diffracts at one end of an opening and then at the other, so openings only a few
+  wavelengths wide are outside the model. Mesh edges block or reject; they add no field. [Wave tracing](#utd-edge-diffraction-connections) diffracts at
   finite mesh edges, with its adjacency and endpoint tests.
 - One detector and one coherent light per scene, at most 16,384 cells and 65,536
   samples. The light's colour, intensity and range do not change relative values.
@@ -7394,6 +7487,8 @@ fields and powers with references that share no code with the renderer:
   is the UTD distance parameter.
 - The Fresnel–Kirchhoff field of finite screens and of a slit. A screen's field
   approaches the unbounded half-plane's as the screen grows.
+- The coherent sum of two Fresnel–Kirchhoff slits for a mask with two openings, and two
+  half-planes for a mask with one (`planar_mask_tests.cpp`).
 - The finite-edge operator that wave tracing uses, for a long mesh edge on the same
   line.
 
@@ -8252,10 +8347,11 @@ even when its ray kernels draw the Atmosphere sky and aerial perspective.
 | Aerial perspective | `ApplyAerialPerspective(scene, originWorld, hitWorld, radiance)` | Call it on the radiance a camera ray brings back from a surface, in the closest-hit callback or in ray generation after shading, with the ray origin and the hit position. | Distant surfaces are neither hazed nor dimmed by the air. | Every segment uses the haze seen from the camera's altitude, read from a table resolved when the scene is prepared, up to 32 km. |
 | Northern lights | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The sky has no auroral curtains. | — |
 | Cloud layer | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The cloud layer and its shadows are absent. | — |
-| Analytic surfaces | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Analytic" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's analytic spheres, planes and half-planes are not drawn. | Interface v2 queries intersect them exactly, with constant opaque materials. Raster passes of the same graph omit them. |
+| Analytic surfaces | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Analytic" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's analytic spheres, planes, half-planes and planar masks are not drawn. | Interface v2 queries intersect them exactly, with constant opaque materials. Raster passes of the same graph omit them. |
 | Voxel grids | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add Voxel to scene_interface.scene_query_providers and use interface v2 closest and visibility queries. | The World's voxel assets are not drawn. | Cells are opaque. Emission is visible to continuation rays without a light proposal. Raster passes omit the grid. |
 | Distance fields | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Field" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's distance fields are not drawn. | Interface v2 queries march them within each field's step budget, with constant opaque materials; a march that runs out is a failed query, not a miss. They supply no diffracting edges, and raster passes of the same graph omit them. |
 | Foliage | — | Use the default raster graph with static species meshes and opaque or masked materials. | This graph cannot draw cooked foliage. Select the default raster graph to display the stand. | — |
+| Rain and wet surfaces | — | Use the clustered deferred raster graph and a World climate with precipitation. | Surfaces look dry and drops are hidden. Gameplay still resolves rain and shelter. | — |
 
 <!-- END GENERATED WORLD FEATURES -->
 

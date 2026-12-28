@@ -5048,6 +5048,14 @@ alternating cold compiles, each kernel's peak was 20-80 MB below that candidate'
 Compare candidates with this whole-module measure: count each function's MSL once per
 inlined copy, from every `[[kernel]]` and `noinline` root.
 
+Shadow segments through clear panes ([#4085](https://github.com/The-Ludus-Project/Ludus/issues/4085))
+first added a second traversal to every light sample. Mesa inlines `[noinline]` functions
+too, so a cold geometric pipeline pair on lavapipe took 200 s against 161 s. One loop
+now serves the any-hit query and the nearest-hit walk with a single inlined traversal,
+and `TryCrossShadowInterface` keeps the pane's surface map and transmittance out of line.
+The pair then took 181 s against 159 s, and the whole-module MSL measure grew by 3 %.
+Metal compile time and memory were not measured for this change.
+
 ### Metal size optimization and out-of-line calls
 
 Render-graph ray kernels set `RasterShaderDescription::ShouldUseMetalDefaultOptimization`,
@@ -7777,7 +7785,7 @@ Artist-facing reflectivity and edge-tint parameters are
 
 ### Smooth dielectric reference
 
-Reference profile 8 renders pbrt-v4's smooth `dielectric` and `thindielectric`
+Reference profile 9 renders pbrt-v4's smooth `dielectric` and `thindielectric`
 materials, such as the glass balustrade beside the staircase. `Dielectric` is the
 interface of a nonabsorbing medium with one declared real index: `n_d` in every
 `Eta` channel and its Abbe number in `K[0]` (see
@@ -7808,9 +7816,10 @@ surface; any other lobe stays on the viewer's side. Specular vertices skip
 next-event estimation, because no light proposal can reach a delta direction.
 Emission or environment found after a specular bounce takes full weight instead of
 a MIS weight (`ReferenceBsdfSample::IsSpecular`), also under `OpticalWavelengthWorld`,
-whose wave connections carry all other light but cannot reach a delta direction. Shadow rays stay opaque to glass,
-as in pbrt-v4, so a surface behind glass receives light through it only by BSDF
-sampling. Delta bounces count towards `MaxDepth` and roulette like any other event.
+whose wave connections carry all other light but cannot reach a delta direction. Emissive meshes and the
+environment light a surface behind glass only by BSDF sampling, as in pbrt-v4; other lights follow
+[Delta lights through clear panes](#delta-lights-through-clear-panes).
+Delta bounces count towards `MaxDepth` and roulette like any other event.
 `Metropolis` captures report `Unsupported` for dielectrics.
 
 Scene assets need no format extension: LUSCN v7 already stores the model tag,
@@ -7822,7 +7831,55 @@ is an opt-in exception for clustered deferred views. The typed `pbrt-reference-m
 cooker and best-effort importer preserve isotropic roughness on solid glass.
 Only the best-effort path can replace unsupported widths with smooth glass,
 reporting `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
-separates these captures from the opaque approximation.
+separated these captures from the opaque approximation, and version 9 separates
+them from captures whose panes blocked delta lights. Cooked World lighting of an
+earlier version is baked again.
+
+#### Delta lights through clear panes
+
+No BSDF-sampled path reaches a directional, point, spot or analytic area light,
+and a specular vertex samples no light. With shadow rays that stop at glass, as in
+pbrt-v4, one clear pane therefore removes all of that light from the surfaces
+behind it. RT1 instead continues the shadow segment of these lights straight
+through every `ThinDielectric` surface and multiplies the light sample by each
+slab's transmittance, `1 - (R + T^2 R / (1 - R^2))`, at the angle between the
+segment and the pane's shading normal. A thin slab does not bend light, so the
+straight segment is the exact unreflected path and adds no noise. Pane masks
+and surface maps apply as they do to a camera ray. This is the
+default and has no capture setting: a scene without panes keeps its previous
+result, and no other estimator covers the path, so nothing counts it twice.
+
+The route covers surface, medium and diffuse-probe lighting, static lighting bakes
+and the ray-path debugger. The debugger records a segment that crossed only panes as
+visible. A blocked one names the opaque surface that stops the light, or else the
+first solid glass, and measures its distance from the receiver. These cases keep
+their earlier results:
+
+- Emissive meshes and the environment reach surfaces behind glass by specular
+  continuation. Their shadow rays still stop at glass, because a second route
+  would count their light twice.
+- Solid `Dielectric` glass and water bend light, so they still block these lights.
+  `ReferenceCaptureInfo::GlassBlockedLightSamples` counts the path samples that
+  lost light this way, and the World **Reference capture** window warns when it is
+  nonzero. An opaque surface on the same segment is an ordinary shadow and is not
+  counted. The connection through curved or thick glass is
+  [#1956](https://github.com/The-Ludus-Project/Ludus/issues/1956).
+- Light reflected by a pane onto another surface remains missing for these lights.
+- `OpticalWavelengthWorld` captures, polarized ones included, and strand captures
+  keep opaque shadow segments.
+- The [GPU preview](#gpu-resident-progressive-preview) and render-graph `TestVisibility` keep
+  opaque shadow rays.
+
+A segment crosses at most `LUDUS_REFERENCE_MAX_SHADOW_INTERFACES` (64) dielectric
+triangles; a longer one counts as blocked by glass. `VisibilityQueries` counts a
+segment once, however many panes it crosses.
+
+The goal of connecting receivers to lights through glass follows Guillaume Loubet,
+Tizian Zeltner, Nicolas Holzschuch and Wenzel Jakob,
+[Slope-Space Integrals for Specular Next Event Estimation](https://rgl.epfl.ch/publications/Loubet2020Slope)
+(ACM Transactions on Graphics 39(6), 2020). The paper solves connections through
+refracting and reflecting interfaces; the undeviated pane is a Ludus special case
+and not a method of the paper.
 
 #### Rough solid glass
 

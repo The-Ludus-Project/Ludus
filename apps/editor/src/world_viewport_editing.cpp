@@ -209,8 +209,10 @@ void WorldWorkspace::frameEntity(const QString& id)
     {
         if (isFramed == false && surface.Id == id && surface.Kind != graphics::renderer::AnalyticSurfaceKind::Sphere)
         {
-            // An unbounded plane or half-plane has no extent to frame, so frame the outline that marks its Transform.
-            isFramed = preview.FrameBounds(ComputePlaneOutlineBounds(surface.ShapeToWorld));
+            // An unbounded plane or screen has no extent to frame, so frame the outline that marks its Transform.
+            isFramed = preview.FrameBounds(surface.Kind == graphics::renderer::AnalyticSurfaceKind::PlanarMask
+                                               ? ComputePlanarMaskOutlineBounds(surface.Mask, surface.ShapeToWorld)
+                                               : ComputePlaneOutlineBounds(surface.ShapeToWorld));
         }
     }
     if (isFramed == false)

@@ -11,6 +11,8 @@ HEADER_BYTES = 256
 PIXEL = struct.Struct('<fffI')
 GRAPH_MAGIC = b'LURGCAP\0'
 REFERENCE_MAGIC = b'LUHDR01\0'
+# LIGHTING_PROFILE_VERSION (modules/graphics/renderer/include/ludus/graphics/renderer/lighting_layout.h).
+REFERENCE_PROFILE_VERSION = 9
 
 # LUHDR01 flags and the combinations each one admits. The owner is REFERENCE_HDR_FLAG_RULES in
 # modules/graphics/renderer/src/internal/reference_hdr_format.h; test_ray_reference.py compares the two.
@@ -132,7 +134,7 @@ def decode(data, *, keep_pixels=True):
     schema, profile, sampler, header, width, height, target, depth, roulette, flags = struct.unpack_from('<10I', data, 8)
     # Sampler 1 is UniformArea light sampling; flag 128 marks the resampled samplers, 2 for
     # ResampledProjectedSolidAngle and 3 for ResampledFormFactor. Sampler 4 separates directional lights.
-    if (schema, header) != (1, HEADER_BYTES) or profile not in (1, 2, 3, 4, 5, 6, 7, 8) or not width or not height:
+    if (schema, header) != (1, HEADER_BYTES) or not 1 <= profile <= REFERENCE_PROFILE_VERSION or not width or not height:
         raise ValueError('Unsupported capture profile/header')
     names = read_reference_flags(flags)
     if (sampler, 'resampled_light' in names) not in ((1, False), (2, True), (3, True), (4, False)):

@@ -7,7 +7,7 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "python"))
-from capture_hdr import decode as decode
+from capture_hdr import REFERENCE_PROFILE_VERSION as REFERENCE_PROFILE_VERSION, decode as decode
 
 
 def main():
