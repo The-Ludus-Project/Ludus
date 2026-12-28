@@ -55,6 +55,7 @@ struct RayMetalScene final
     id<MTLCommandBuffer> Command = nil;
     internal::StorageArray<foundation::usize> Geometries;
     foundation::usize GeometryCount = 0;
+    bool HasMaskedInstances = false;
 };
 struct RayMetalBatch final
 {
@@ -613,6 +614,7 @@ RasterStatus RayMetalBuildScene(usize slot,
             // per instance, leaving masked candidates available to the calling shader.
             instance.options = MTLAccelerationStructureInstanceOptionDisableTriangleCulling |
                                (source.IsOpaque == true ? MTLAccelerationStructureInstanceOptionOpaque : 0);
+            scene.HasMaskedInstances = scene.HasMaskedInstances == true || source.IsOpaque == false;
             instance.mask = source.Mask;
             instance.accelerationStructureIndex = static_cast<uint32>(index);
         }
@@ -715,7 +717,12 @@ RasterStatus RaySubmit(usize slot, const internal::NativeRaySubmission& submissi
         [encoder setBuffer:batch.Inputs offset:0 atIndex:1];
         [encoder setBuffer:batch.Outputs offset:0 atIndex:2];
         [encoder setBuffer:source.Opacity offset:0 atIndex:3];
-        const uint32 parameters[4]{static_cast<uint32>(count), 0, 0, 0};
+        // The second word of the query uint4 requests uniform candidate filtering for masked scenes.
+        constexpr usize PARAMETER_WORDS = 4;
+        const uint32 parameters[PARAMETER_WORDS]{static_cast<uint32>(count),
+                                                 static_cast<uint32>(source.HasMaskedInstances),
+                                                 0,
+                                                 0};
         [encoder setBytes:parameters length:sizeof(parameters) atIndex:4];
         for (usize i = 0; i < source.GeometryCount; ++i)
         {

@@ -1,5 +1,5 @@
-# The shipped diffraction Worlds (issue 4165), measured from their saved files by the installed CPU reference and the
-# installed Virtual detector graph.
+# The shipped diffraction Worlds (issues 4165 and 4167), measured from their saved files by the installed CPU reference
+# and the installed Virtual detector graph.
 cmake_minimum_required(VERSION 3.29)
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     project(LudusDiffractionWorldsConsumer LANGUAGES CXX)
@@ -32,7 +32,7 @@ ludus_compile_render_graph(TARGET ludus_sdk_diffraction_worlds NAME diffraction_
 cmake_path(GET diffraction_worlds_RUNTIME_PACKAGE PARENT_PATH diffraction_package_directory)
 cmake_path(GET diffraction_worlds_RUNTIME_PACKAGE FILENAME diffraction_package_file)
 set(diffraction_authoring "${CMAKE_CURRENT_SOURCE_DIR}/../../scenes/diffraction/virtual-detector/authoring")
-foreach(diffraction_world IN ITEMS knife-edge single-slit)
+foreach(diffraction_world IN ITEMS knife-edge single-slit double-slit)
     string(REPLACE "-" "_" diffraction_name "${diffraction_world}")
     add_test(NAME ludus_sdk_diffraction_${diffraction_name} COMMAND ludus_sdk_diffraction_worlds
         "${diffraction_package_directory}" "${diffraction_package_file}"

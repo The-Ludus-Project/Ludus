@@ -131,6 +131,13 @@ axes, which remain colored in Solid mode. Reports retain those RGB samples and
 failure screenshots so an overlay or layout change cannot silently qualify a
 material result.
 
+The Editor draws an imported scene before it publishes it, and it disables Save
+and **Import scene…** until then. A click on either has no effect during that
+time. When the next step uses one of them, wrap the import in `publishImport`
+from `editor_world_edit.mjs`, and call `traceWorldActions` before opening the
+page. The wait ends when the World holds the scene and both actions are enabled.
+Drawn frames or a new asset catalog do not show that.
+
 The authored-graph acceptance takes the browser Editor payload and an
 installed browser SDK.
 

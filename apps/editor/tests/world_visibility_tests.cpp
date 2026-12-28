@@ -2,6 +2,7 @@
 #include "internal/level_workspace.h"
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
+#include "internal/world_document_data.h"
 #include "internal/world_entity_search.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_query.h"
@@ -523,6 +524,11 @@ TEST_CASE("A hidden mesh takes its collider and attached fixture light with it",
     REQUIRE(RenderScene::Load(directory.path(), document, shown, error, false) == true);
     CHECK(shown.AuthoredLights.Count == 1);
     CHECK(shown.LightFixtures.isEmpty() == false);
+    // World Data composes the light's pose with its fixture, as the scene does.
+    const WorldDocumentData data(document);
+    ludus::foundation::math::Affine3 lightToFixture;
+    CHECK(data.GetParent(document.Entity(light)) == QStringLiteral("shaft"));
+    CHECK(data.ReadPlacement(document.Entity(light), lightToFixture) == WorldDataPlacement::InParent);
 
     REQUIRE(SetWorldEntitiesVisible(document, {QStringLiteral("shaft")}, false, {}, error) == true);
     CHECK(GetWorldStaticColliderEntityIds(document) == QSet<QString>{QStringLiteral("floor")});

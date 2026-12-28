@@ -81,6 +81,7 @@ float32 WrapNear(float32 position, float32 center) noexcept
 
 // Thanks to Waylon Brinck, "The Technical Art of Uncharted 4", SIGGRAPH 2016, slides 59–66,
 // https://advances.realtimerendering.com/other/2016/naughty_dog/index.html for the staged porous response.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): film, then material
 WetSurfaceResponse ComputeWetSurfaceResponse(float32 wetness, float32 porosity) noexcept
 {
     constexpr float32 DARKEN_END = 0.35F;

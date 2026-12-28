@@ -756,7 +756,7 @@ def cmd_render_graph(args) -> int:
             payload = {"migration": render_graph_authoring.migrate_values(Path(args.old), Path(args.new), values, defaults)}
         human = _json.dumps(payload, indent=2)
     elif args.graph_action == "buffer-layout":
-        from .render_graph_build import inspect_buffer_stride
+        from .render_graph_build import inspect_buffer_layout
         options = {"helper": args.helper, "compiler": args.compiler}
         if args.project:
             from .render_graph_project import resolve_build_tools
@@ -764,9 +764,9 @@ def cmd_render_graph(args) -> int:
                                             assistance_only=True, store=_store(args), **options)
         if not options["helper"] or not options["compiler"]:
             raise ToolingError("MissingTools", "Select project shader tools or supply --helper and --compiler.")
-        stride = inspect_buffer_stride(args.manifest, args.source, args.type, root=args.root, **options)
-        payload = {"buffer_layout": {"stride": stride}}
-        human = f"{stride} bytes per element"
+        layout = inspect_buffer_layout(args.manifest, args.source, args.type, root=args.root, **options)
+        payload = {"buffer_layout": layout}
+        human = f"{layout['stride']} bytes per element"
     elif args.graph_action == "providers":
         from contextlib import nullcontext
         from .render_graph_provider_library import describe, format_inventory

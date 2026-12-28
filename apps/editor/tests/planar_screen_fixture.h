@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ludus/foundation/base/types.h>
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -7,7 +9,7 @@
 namespace ludus::editor::tests
 {
 /// The centred two-copy slit from the World contract. Table slots differ from persistent IDs.
-inline QJsonObject MakeSlitConstruction()
+inline QJsonObject MakeSlitConstruction(foundation::float64 pitch = 0.2)
 {
     using namespace Qt::StringLiterals;
     return {
@@ -23,7 +25,7 @@ inline QJsonObject MakeSlitConstruction()
                          {"first"_L1, 20},
                          {"enabled"_L1, true},
                          {"count"_L1, 2},
-                         {"pitch"_L1, 0.2},
+                         {"pitch"_L1, pitch},
                          {"centred"_L1, true}},
              QJsonObject{{"id"_L1, 40},
                          {"operation"_L1, "difference"_L1},

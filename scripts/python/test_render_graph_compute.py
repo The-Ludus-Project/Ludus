@@ -643,6 +643,32 @@ class NativeSceneComputeTests(unittest.TestCase):
             execution.cook_runtime(package, cooked, configuration='Directions')
             self.assertEqual(execution.EXTERNAL_INPUT_PACKAGE_VERSION, struct_module.unpack_from('<I', cooked.read_bytes(), 4)[0])
 
+    def test_reflected_layout_matches_the_external_input_of_the_built_graph(self):
+        """The Editor packs records from the reflected draft, so its keys must be the ones that the package compares."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest_path, options = self.stage_external_inputs(root, ['metal'])
+            package = Path(build.build_package(manifest_path, root / 'build', **options)['package'])
+            expected = execution._runtime_contents(package, 'Pair')['external_inputs']
+            tools = {name: options[name] for name in ('helper', 'compiler')}
+            inspect = lambda type_name: build.inspect_buffer_layout(
+                manifest_path, 'main_shaders/records.luslh', type_name, root=manifest_path.parent, **tools)
+            for row, type_name in zip(expected, ('KnifeEdgeData', 'Measurement'), strict=True):
+                with self.subTest(type_name=type_name):
+                    layout = inspect(type_name)
+                    self.assertEqual(row['stride'], layout['stride'])
+                    self.assertEqual(row['keys']['metal'], layout['world_data']['keys']['metal'])
+                    self.assertEqual(set(execution.TARGET_CODES), set(layout['world_data']['keys']))
+            self.assertEqual([('SampleUv', 'float32', 2), ('Index', 'uint32', 1), ('Sign', 'int32', 1)],
+                             [(field['name'], field['scalar'], field['lanes']) for field in layout['world_data']['fields']])
+            # A struct that records cannot fill still has a stride, and says what to change.
+            header = manifest_path.parent / 'main_shaders/records.luslh'
+            header.write_text(header.read_text() + '\nstruct Nested\n{\n    Measurement Inner;\n};\n')
+            nested = inspect('Nested')
+            self.assertGreater(nested['stride'], 0)
+            self.assertIn('Nested', nested['world_data']['problem'])
+            self.assertNotIn('keys', nested['world_data'])
+
     def test_webgpu_admits_one_external_input_per_pass(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
