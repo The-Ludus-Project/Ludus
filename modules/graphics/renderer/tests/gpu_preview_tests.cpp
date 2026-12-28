@@ -12,6 +12,7 @@
 #include "renderer_flat.h"
 #include "renderer_gpu_preview.h"
 #include "renderer_gpu_preview_image.h"
+#include "renderer_gpu_preview_software.h"
 #include "renderer_lit.h"
 #include "renderer_lit_shadow.h"
 #include "renderer_output.h"
@@ -19,11 +20,13 @@
 #include "renderer_shadow.h"
 #include "renderer_surface.h"
 #include "renderer_surface_shadow.h"
+#include "thin_emitter_scene.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <ludus/foundation/base/compiler.h>
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/time/time.hpp>
@@ -1938,5 +1941,307 @@ TEST_CASE("The LUSL GPU preview image recipe renders its Slang original's pixels
             CHECK(std::memcmp(lusl.GetData(), previous.GetData(), IMAGE_PARITY_BYTES) != 0);
         }
         previous = lusl;
+    }
+}
+
+namespace
+{
+namespace thin = ludus::graphics::renderer::testing;
+
+/// The display output holds eight bits after an exposure of at most 1e4, so one micrometre wire is too dim to measure.
+/// Wires this far apart add up without shadowing each other and stay within micrometres of the origin's precision.
+constexpr usize PREVIEW_WIRES_PER_AXIS = 32;
+constexpr usize PREVIEW_WIRE_COUNT = PREVIEW_WIRES_PER_AXIS * PREVIEW_WIRES_PER_AXIS;
+constexpr float32 PREVIEW_WIRE_SPACING_WORLD = 1e-4F;
+constexpr float32 PREVIEW_WIRE_RADIANCE = 10000;
+constexpr float32 PREVIEW_EXPOSURE = 10000;
+constexpr uint32 PREVIEW_THIN_EXTENT = 16;
+constexpr usize PREVIEW_THIN_BYTES = usize{PREVIEW_THIN_EXTENT} * PREVIEW_THIN_EXTENT * 4;
+constexpr usize PREVIEW_THIN_ITEM_COUNT = 3;
+constexpr usize PREVIEW_BUDGET_BYTES = usize{64} * 1024 * 1024;
+
+/// One mesh of quads, each with its own flat normal.
+rr::Mesh CreateQuadMesh(rr::Renderer& inoutRenderer, const Array<thin::ThinEmitterQuad>& quads)
+{
+    Array<math::Vector3> positions;
+    Array<math::Vector3> normals;
+    Array<uint32> indices;
+    for (const thin::ThinEmitterQuad& quad : quads)
+    {
+        const math::Vector3 crossWorld = math::Cross(quad[1] - quad[0], quad[3] - quad[0]);
+        const uint32 first = static_cast<uint32>(positions.GetSize());
+        for (const math::Vector3& cornerWorld : quad)
+        {
+            REQUIRE(positions.TryAdd(cornerWorld) == true);
+            REQUIRE(normals.TryAdd(crossWorld / math::Length(crossWorld)) == true);
+        }
+        for (const uint32 corner : thin::THIN_EMITTER_TRIANGULATION)
+        {
+            REQUIRE(indices.TryAdd(first + corner) == true);
+        }
+    }
+    rr::MeshDescription description{positions.GetData(), positions.GetSize(), indices.GetData(), indices.GetSize()};
+    description.Normals = normals.GetData();
+    rr::Mesh mesh;
+    S status = inoutRenderer.CreateMesh(description, mesh);
+    const uint64 start = time::NowTicks();
+    while (status == S::Pending && time::NowTicks() - start < 10 * time::NANOSECONDS_PER_SECOND)
+    {
+        status = inoutRenderer.GetStatus(mesh);
+    }
+    REQUIRE(status == S::Ready);
+    return mesh;
+}
+/// A Diffuse item with one-sided emission.
+rr::SceneItem CreateQuadItem(rr::Renderer& inoutRenderer,
+                             rr::MaterialProgram program,
+                             const Array<thin::ThinEmitterQuad>& quads,
+                             float32 albedo,
+                             float32 radiance)
+{
+    rr::LitMaterialDescription material;
+    material.Surface.Tint = {albedo, albedo, albedo, 1};
+    material.Scattering.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+    material.Emission = {radiance, radiance, radiance};
+    material.IsEmissionTwoSided = false;
+    rr::LightSelection selection;
+    rr::SceneItem item;
+    S status = inoutRenderer.CreateLitMaterial(program, material, item.Surface, selection);
+    const uint64 start = time::NowTicks();
+    while (status == S::Pending && time::NowTicks() - start < 10 * time::NANOSECONDS_PER_SECOND)
+    {
+        status = inoutRenderer.GetStatus(item.Surface);
+    }
+    REQUIRE(status == S::Ready);
+    item.Geometry = CreateQuadMesh(inoutRenderer, quads);
+    return item;
+}
+/// The receiver, the optional grid of micrometre wires and the optional blocker at blockerDepthWorld. A blocker depth
+/// of zero omits it.
+rr::Snapshot CreateThinPreviewSnapshot(rr::Renderer& inoutRenderer,
+                                       rr::MaterialProgram program,
+                                       bool hasWires,
+                                       float32 blockerDepthWorld)
+{
+    StaticArray<rr::SceneItem, PREVIEW_THIN_ITEM_COUNT> items{};
+    usize count = 0;
+    Array<thin::ThinEmitterQuad> quads;
+    REQUIRE(quads.TryAdd(thin::MakeFacingSquare(thin::THIN_RECEIVER_HALF_EXTENT_WORLD,
+                                                thin::THIN_RECEIVER_DISTANCE_WORLD)) == true);
+    items[count++] = CreateQuadItem(inoutRenderer, program, quads, 1, 0);
+    if (hasWires == true)
+    {
+        quads.Clear();
+        for (usize wire = 0; wire < PREVIEW_WIRE_COUNT; ++wire)
+        {
+            const float32 column = static_cast<float32>(wire % PREVIEW_WIRES_PER_AXIS);
+            const float32 row = static_cast<float32>(wire / PREVIEW_WIRES_PER_AXIS);
+            constexpr float32 CENTER = (static_cast<float32>(PREVIEW_WIRES_PER_AXIS) - 1) / 2;
+            const math::Vector3 centerWorld{(column - CENTER) * PREVIEW_WIRE_SPACING_WORLD,
+                                            (row - CENTER) * PREVIEW_WIRE_SPACING_WORLD,
+                                            0};
+            for (usize face = 0; face < thin::WIRE_FACE_COUNT; ++face)
+            {
+                thin::ThinEmitterQuad quad = thin::MakeWireFace(face, 1);
+                for (math::Vector3& cornerWorld : quad)
+                {
+                    cornerWorld = cornerWorld + centerWorld;
+                }
+                REQUIRE(quads.TryAdd(quad) == true);
+            }
+        }
+        items[count++] = CreateQuadItem(inoutRenderer, program, quads, 0, PREVIEW_WIRE_RADIANCE);
+    }
+    if (blockerDepthWorld > 0)
+    {
+        quads.Clear();
+        REQUIRE(quads.TryAdd(thin::MakeThinBlocker(blockerDepthWorld)) == true);
+        items[count++] = CreateQuadItem(inoutRenderer, program, quads, 0, 0);
+    }
+    for (usize index = 0; index < count; ++index)
+    {
+        items[index].SourceId = index + 1;
+    }
+    rr::Snapshot snapshot;
+    REQUIRE(inoutRenderer.CreateSnapshot(items.GetData(), count, snapshot) == S::Ready);
+    for (usize index = 0; index < count; ++index)
+    {
+        static_cast<void>(inoutRenderer.Release(items[index].Surface));
+        static_cast<void>(inoutRenderer.Release(items[index].Geometry));
+    }
+    return snapshot;
+}
+/// Mean linear radiance of a grey preview after its last sample. A failed pixel shows magenta and fails the case.
+float64 MeasurePreview(rhi::DeviceHandle device,
+                       rhi::SurfaceHandle surface,
+                       rr::Renderer& inoutRenderer,
+                       rr::Snapshot snapshot,
+                       const rr::ReferenceCaptureDescription& capture)
+{
+    rr::GpuPreview preview;
+    REQUIRE(BeginPreview(inoutRenderer, snapshot, capture, preview) == S::Ready);
+    for (uint32 sample = 1; sample <= capture.TargetSamples; ++sample)
+    {
+        rhi::SubmissionToken token;
+        REQUIRE(inoutRenderer.AdvanceGpuPreview(preview, surface, token) == S::Ready);
+        WaitPreview(inoutRenderer, preview, sample);
+    }
+    rr::GpuPreviewFrame frame;
+    rr::GpuPreviewImage image;
+    REQUIRE(inoutRenderer.AcquireGpuPreviewFrame(preview, frame, image) == S::Ready);
+    StaticArray<uint8, PREVIEW_THIN_BYTES> pixels{};
+    ReadImage(device, image, pixels.GetData(), pixels.GetSize());
+    REQUIRE(inoutRenderer.Release(frame) == S::Ready);
+    REQUIRE(inoutRenderer.Release(preview) == S::Ready);
+    float64 sum = 0;
+    for (usize pixel = 0; pixel < PREVIEW_THIN_BYTES; pixel += 4)
+    {
+        REQUIRE(pixels[pixel] == pixels[pixel + 1]);
+        REQUIRE(pixels[pixel] < 255);
+        // Invert Display: sRGB, then Reinhard.
+        const float64 encoded = static_cast<float64>(pixels[pixel]) / 255;
+        const float64 display = encoded <= .04045 ? encoded / 12.92 : std::pow((encoded + .055) / 1.055, 2.4);
+        sum += display / (1 - display) / static_cast<float64>(PREVIEW_EXPOSURE);
+    }
+    return sum / (static_cast<float64>(PREVIEW_THIN_EXTENT) * PREVIEW_THIN_EXTENT);
+}
+/// Mean radiance of the CPU oracle, which ends a ray toward a surface at the surface endpoint fraction.
+float64
+MeasureOracle(rr::Renderer& inoutRenderer, rr::Snapshot snapshot, const rr::ReferenceCaptureDescription& capture)
+{
+    rr::ReferenceCapture oracle;
+    REQUIRE(inoutRenderer.BeginReferenceCapture(snapshot, capture, oracle) == S::Ready);
+    S status = S::Pending;
+    const uint64 start = time::NowTicks();
+    while (status == S::Pending && time::NowTicks() - start < 60 * time::NANOSECONDS_PER_SECOND)
+    {
+        status = inoutRenderer.AdvanceReferenceCapture(oracle);
+    }
+    REQUIRE(status == S::Ready);
+    Array<rr::ReferencePixel> pixels;
+    REQUIRE(pixels.TryResize(usize{capture.Width} * capture.Height) == true);
+    REQUIRE(inoutRenderer.CopyReferencePixels(oracle, pixels.GetData(), pixels.GetSize()) == S::Ready);
+    REQUIRE(inoutRenderer.Release(oracle) == S::Ready);
+    float64 sum = 0;
+    for (const rr::ReferencePixel& pixel : pixels)
+    {
+        sum += static_cast<float64>(pixel.Radiance.X);
+    }
+    return sum / static_cast<float64>(pixels.GetSize());
+}
+} // namespace
+
+TEST_CASE("GPU preview keeps a micrometre-scale emitter's light and the shadows of nearby blockers",
+          "[renderer][gpu][gpu-preview][thin-emitter]")
+{
+    bool isNativeTraversal = false;
+    SECTION("software triangle traversal") {}
+    SECTION("native ray queries")
+    {
+        isNativeTraversal = true;
+    }
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    rhi::DeviceDescription description;
+    description.Required.PortableRaster = true;
+    description.Required.Compute = true;
+    description.Preferred.RayQueries = isNativeTraversal;
+    const rhi::DeviceStatus started = rhi::CreateDevice({}, { .Width = 8, .Height = 8 }, description, device, surface);
+#if defined(LUDUS_TEST_METAL)
+    if (started != rhi::DeviceStatus::Ready && rhi::GetStartup().Error == rhi::StartupError::AdapterUnavailable)
+    {
+        SKIP("No Metal adapter");
+    }
+#endif
+    REQUIRE(started == rhi::DeviceStatus::Ready);
+    rhi::RayCapabilities rayCapabilities;
+    if (isNativeTraversal == true && rhi::GetRayCapabilities(device, rayCapabilities) == S::Unsupported)
+    {
+        SKIP("[capability-unavailable:inline-ray-queries] Hardware raytracing is unavailable; the software traversal "
+             "section covers the shared transport");
+    }
+    rr::Renderer renderer;
+    REQUIRE(renderer.Initialize(device, shaders::renderer_flat::Vertex(), shaders::renderer_flat::Fragment()) ==
+            S::Ready);
+    S status = renderer.EnableGpuPreview(isNativeTraversal == true ? shaders::renderer_gpu_preview::Compute()
+                                                                   : shaders::renderer_gpu_preview_software::Compute(),
+                                         shaders::renderer_gpu_preview_image::Vertex(),
+                                         shaders::renderer_gpu_preview_image::Fragment(),
+                                         {PREVIEW_BUDGET_BYTES, PREVIEW_BUDGET_BYTES, PREVIEW_EXPOSURE});
+    const uint64 start = time::NowTicks();
+    while (status == S::Pending && time::NowTicks() - start < 60 * time::NANOSECONDS_PER_SECOND)
+    {
+        status = renderer.PollGpuPreview();
+    }
+    REQUIRE(status == S::Ready);
+    REQUIRE(renderer.InitializeViews(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment()) ==
+            S::Ready);
+    REQUIRE(renderer.InitializeLighting(shaders::renderer_output::Vertex(),
+                                        shaders::renderer_output::Fragment(),
+                                        shaders::renderer_shadow::Fragment()) == S::Ready);
+    rr::MaterialProgram program;
+    status = renderer.PrewarmLitProgram(shaders::renderer_lit::Vertex(),
+                                        shaders::renderer_lit::Fragment(),
+                                        shaders::renderer_lit_shadow::Fragment(),
+                                        program);
+    while (status == S::Pending && time::NowTicks() - start < 60 * time::NANOSECONDS_PER_SECOND)
+    {
+        status = renderer.GetStatus(program);
+    }
+    REQUIRE(status == S::Ready);
+    // Parallel rays along +z over [-1, 1] squared start one metre past the wires, so they see only the receiver.
+    rr::ReferenceCaptureDescription capture;
+    capture.Width = PREVIEW_THIN_EXTENT;
+    capture.Height = PREVIEW_THIN_EXTENT;
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[2].Z = .25F;
+    capture.WorldToClip.Columns[3].Z = -.25F;
+    capture.TargetSamples = 512;
+    capture.MaxDepth = 1;
+    capture.RouletteDepth = 1;
+    capture.Seed = 4069;
+    {
+        rr::Snapshot snapshot = CreateThinPreviewSnapshot(renderer, program, true, 0);
+        const float64 expected = MeasureOracle(renderer, snapshot, capture);
+        REQUIRE(expected > 0);
+        const float64 keptShare = MeasurePreview(device, surface, renderer, snapshot, capture) / expected;
+        CAPTURE(expected, keptShare);
+        constexpr float64 RELATIVE_TOLERANCE = 1e-2;
+        CHECK(math::Abs(keptShare - 1) <= RELATIVE_TOLERANCE);
+        REQUIRE(renderer.Release(snapshot) == S::Ready);
+    }
+    {
+        rr::Snapshot snapshot = CreateThinPreviewSnapshot(renderer, program, true, thin::THIN_BLOCKER_DISTANCE_WORLD);
+        CHECK(MeasurePreview(device, surface, renderer, snapshot, capture) == 0);
+        REQUIRE(renderer.Release(snapshot) == S::Ready);
+    }
+    // A point light is no surface, so its ray still ends one representable step before it.
+    rr::DirectLight light;
+    light.SourceId = 1;
+    light.Kind = rr::LightKind::Point;
+    light.Intensity = 1e-3F;
+    light.Range = 100;
+    capture.Lights = &light;
+    capture.LightCount = 1;
+    capture.TargetSamples = 1;
+    for (const bool hasBlocker : {false, true})
+    {
+        CAPTURE(hasBlocker);
+        rr::Snapshot snapshot =
+            CreateThinPreviewSnapshot(renderer,
+                                      program,
+                                      false,
+                                      hasBlocker == true ? thin::POINT_LIGHT_BLOCKER_DISTANCE_WORLD : 0);
+        const float64 mean = MeasurePreview(device, surface, renderer, snapshot, capture);
+        CHECK((mean == 0) == hasBlocker);
+        REQUIRE(renderer.Release(snapshot) == S::Ready);
     }
 }

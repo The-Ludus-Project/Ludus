@@ -1,4 +1,5 @@
 #include "one_more_vertex_oracle.h"
+#include "thin_emitter_scene.h"
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -172,4 +173,137 @@ TEST_CASE("CPU geometry samples on an uncovered reflector are null events with f
             CHECK(direct.Y > direct.Z);
         }
     }
+}
+
+namespace
+{
+namespace thin = ludus::graphics::renderer::testing;
+/// A thin-emitter variant as reference data: one surface each for the receiver, the wire and the blocker. The scene
+/// borrows this object's surfaces, so it is neither copied nor moved.
+struct ThinEmitterReference final
+{
+    static constexpr usize RECEIVER_SURFACE = 0;
+    static constexpr usize WIRE_SURFACE = 1;
+    static constexpr usize BLOCKER_SURFACE = 2;
+    StaticArray<renderer::internal::ReferenceSurfaceData, SURFACE_COUNT> Surfaces;
+    renderer::internal::ReferenceSceneData Scene;
+    explicit ThinEmitterReference(thin::ThinEmitterVariant variant)
+    {
+        for (renderer::internal::ReferenceSurfaceData& surface : Surfaces)
+        {
+            surface.Bsdf.Scattering.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+            surface.Bsdf.BaseColor = {};
+            surface.IsEmissionTwoSided = false;
+        }
+        Surfaces[RECEIVER_SURFACE].Bsdf.BaseColor = thin::THIN_RECEIVER_ALBEDO;
+        Surfaces[WIRE_SURFACE].Emission = {thin::WIRE_RADIANCE, thin::WIRE_RADIANCE, thin::WIRE_RADIANCE};
+        const thin::ThinEmitterQuads quads = thin::MakeThinEmitterQuads(variant);
+        const usize quadCount = thin::GetThinEmitterQuadCount(variant);
+        const usize surfaceCount = variant == thin::ThinEmitterVariant::Blocked ? SURFACE_COUNT : SURFACE_COUNT - 1;
+        REQUIRE(Scene.Instances.TryResize(surfaceCount) == true);
+        REQUIRE(Scene.Triangles.TryResize(quadCount * 2) == true);
+        Scene.InstanceCount = surfaceCount;
+        for (uint32 index = 0; index < Scene.Triangles.GetSize(); ++index)
+        {
+            const usize quad = index / 2;
+            const usize surface = quad == thin::THIN_RECEIVER_QUAD  ? RECEIVER_SURFACE
+                                  : quad == thin::THIN_BLOCKER_QUAD ? BLOCKER_SURFACE
+                                                                    : WIRE_SURFACE;
+            renderer::internal::ReferenceInstance& instance = Scene.Instances[surface];
+            instance.Surface = &Surfaces[surface];
+            if (instance.TriangleCount == 0)
+            {
+                instance.FirstTriangle = index;
+            }
+            renderer::internal::ReferenceTriangle& triangle = Scene.Triangles[index];
+            triangle.Instance = static_cast<uint32>(surface);
+            triangle.Primitive = static_cast<uint32>(instance.TriangleCount);
+            ++instance.TriangleCount;
+            for (usize corner = 0; corner < CORNER_COUNT; ++corner)
+            {
+                triangle.Positions[corner] =
+                    quads[quad][thin::THIN_EMITTER_TRIANGULATION[(index % 2) * CORNER_COUNT + corner]];
+                triangle.Colors[corner] = {1, 1, 1, 1};
+            }
+            // Position error as scene preparation bounds it: affine rounding plus the triangle's extent.
+            constexpr float32 EXTENT_ERROR = 2e-6F;
+            float32 extentWorld = 0;
+            for (const math::Vector3& positionWorld : triangle.Positions)
+            {
+                const math::Vector3 errorWorld = renderer::internal::ComputeReferencePositionError({}, positionWorld);
+                triangle.Error = {math::Max(triangle.Error.X, errorWorld.X),
+                                  math::Max(triangle.Error.Y, errorWorld.Y),
+                                  math::Max(triangle.Error.Z, errorWorld.Z)};
+                const math::Vector3 edgeWorld = positionWorld - triangle.Positions[0];
+                extentWorld = math::Max(
+                    extentWorld,
+                    math::Max(math::Abs(edgeWorld.X), math::Max(math::Abs(edgeWorld.Y), math::Abs(edgeWorld.Z))));
+            }
+            const float32 extentErrorWorld = extentWorld * EXTENT_ERROR;
+            triangle.Error = triangle.Error + math::Vector3{extentErrorWorld, extentErrorWorld, extentErrorWorld};
+            const math::Vector3 crossWorld = math::Cross(triangle.Positions[1] - triangle.Positions[0],
+                                                         triangle.Positions[2] - triangle.Positions[0]);
+            triangle.Area = math::Length(crossWorld) * 0.5F;
+            triangle.GeometricNormal = crossWorld / math::Length(crossWorld);
+            for (math::Vector3& normalWorld : triangle.Normals)
+            {
+                normalWorld = triangle.GeometricNormal;
+            }
+            if (surface == WIRE_SURFACE)
+            {
+                REQUIRE(Scene.Emitters.TryAdd(index) == true);
+            }
+        }
+        REQUIRE(renderer::internal::BuildReferenceBvh(Scene) == ludus::graphics::rhi::RasterStatus::Ready);
+    }
+    ThinEmitterReference(const ThinEmitterReference&) = delete;
+    ThinEmitterReference& operator=(const ThinEmitterReference&) = delete;
+};
+
+/// Mean direct radiance, red channel, that the oracle estimates over the receiver square [-1, 1].
+float64 MeasureThinEmitterDirect(thin::ThinEmitterVariant variant)
+{
+    const ThinEmitterReference fixture(variant);
+    renderer::testing::OneMoreVertexOracle oracle;
+    REQUIRE(oracle.Build(fixture.Scene) == true);
+    constexpr uint32 IMAGE_EXTENT = 16;
+    constexpr uint32 SAMPLE_COUNT = 1024;
+    constexpr uint32 GEOMETRY_ESTIMATOR = 1;
+    const math::RandomKey key{4069};
+    float64 sum = 0;
+    for (uint32 pixel = 0; pixel < IMAGE_EXTENT * IMAGE_EXTENT; ++pixel)
+    {
+        // Parallel rays along +z start past the wire, so they see only the receiver.
+        ludus::graphics::rhi::RayInput ray;
+        ray.Origin[0] = (static_cast<float32>(pixel % IMAGE_EXTENT) + .5F) * 2 / IMAGE_EXTENT - 1;
+        ray.Origin[1] = (static_cast<float32>(pixel / IMAGE_EXTENT) + .5F) * 2 / IMAGE_EXTENT - 1;
+        ray.Origin[2] = 1;
+        ray.Direction[2] = 1;
+        ray.MaxDistance = thin::THIN_RECEIVER_DISTANCE_WORLD;
+        for (uint32 sample = 0; sample < SAMPLE_COUNT; ++sample)
+        {
+            math::Vector3 emission;
+            math::Vector3 direct;
+            math::Vector3 indirect;
+            const math::Vector3 total =
+                oracle.Evaluate(fixture.Scene, ray, key, pixel, sample, GEOMETRY_ESTIMATOR, emission, direct, indirect);
+            REQUIRE(math::IsFinite(total) == true);
+            sum += static_cast<float64>(direct.X);
+        }
+    }
+    return sum / (static_cast<float64>(IMAGE_EXTENT) * IMAGE_EXTENT * SAMPLE_COUNT);
+}
+} // namespace
+
+TEST_CASE("The one-more-vertex oracle keeps a micrometre-scale emitter's light and its nearby blocker's shadow",
+          "[renderer][one-more-vertex-nee][cpu][thin-emitter]")
+{
+    constexpr float64 RELATIVE_TOLERANCE = 2e-3;
+    const float64 controlMean = MeasureThinEmitterDirect(thin::ThinEmitterVariant::Control);
+    REQUIRE(controlMean > 0);
+    const float64 thinMean = MeasureThinEmitterDirect(thin::ThinEmitterVariant::Thin);
+    const float64 keptShare = thinMean * thin::WIRE_CONTROL_AREA_SCALE / controlMean;
+    CAPTURE(thinMean, controlMean, keptShare);
+    CHECK(math::Abs(keptShare - 1) <= RELATIVE_TOLERANCE);
+    CHECK(MeasureThinEmitterDirect(thin::ThinEmitterVariant::Blocked) == 0);
 }

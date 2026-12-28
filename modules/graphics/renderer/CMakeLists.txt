@@ -929,7 +929,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang"
                 "${restir_di_oracle_shaders}/pairwise_weights.slang"
                 "${restir_di_oracle_shaders}/pairwise_distribution.slang")
-    ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_gpu_preview renderer_gpu_preview_visibility_full renderer_gpu_preview_hit_cached renderer_gpu_preview_group32 renderer_gpu_preview_group64 renderer_gpu_preview_group128 renderer_gpu_preview_group8x8)
+    ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_gpu_preview renderer_gpu_preview_software renderer_gpu_preview_visibility_full renderer_gpu_preview_hit_cached renderer_gpu_preview_group32 renderer_gpu_preview_group64 renderer_gpu_preview_group128 renderer_gpu_preview_group8x8)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_gpu_preview_image)
     # The GPU preview tests draw the image pass with renderer_gpu_preview_image.lusl and its Slang original.
     ludus_compile_renderer_slang_baselines(ludus_renderer_render_tests renderer_gpu_preview_image)

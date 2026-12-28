@@ -27,6 +27,7 @@
 #include "renderer_reference_repeat_closest.h"
 #include "renderer_reference_repeat_visibility.h"
 #include "renderer_shadow.h"
+#include "thin_emitter_scene.h"
 #if defined(LUDUS_TEST_RAY)
 #    include "ray_query.h"
 #endif
@@ -3298,59 +3299,25 @@ TEST_CASE("RT1 diffuse uses the shading cosine inside the geometric hemisphere",
 
 namespace
 {
-/// The thin wire of the micrometre emitter regression: a square tube whose faces no world axis is normal to, because
-/// traversal solves axis-aligned faces with an exact plane distance that hides hit-distance error.
-constexpr usize WIRE_FACE_COUNT = 4;
-constexpr float32 WIRE_RADIUS_WORLD = 1.5e-6F;
-constexpr float32 WIRE_HALF_LENGTH_WORLD = 1e-5F;
-constexpr float32 WIRE_ROLL_RADIANS = .35F;
-/// Orthonormal axis and cross-section frame. The axis leans toward the receiver, so light leaves the faces at grazing
-/// angles, where a small direction error moves a hit far along the ray.
-constexpr math::Vector3 WIRE_AXIS_WORLD{.28F, 0, .96F};
-constexpr math::Vector3 WIRE_SIDE_WORLD{0, 1, 0};
-constexpr math::Vector3 WIRE_FRONT_WORLD{.96F, 0, -.28F};
-constexpr float32 WIRE_RADIANCE = 8000;
-
-/// The wire's four outward faces, with its cross-section and length multiplied by `scale`.
-void MakeWire(float32 scale, StaticArray<QuadItem, WIRE_FACE_COUNT>& outFaces)
+/// The quads of a thin-emitter scene with the materials of their roles.
+usize MakeThinEmitterItems(ludus::graphics::renderer::testing::ThinEmitterVariant variant,
+                           StaticArray<QuadItem, ludus::graphics::renderer::testing::THIN_EMITTER_QUAD_COUNT>& outItems)
 {
-    constexpr float32 QUARTER_TURN = math::kPiF / 2;
-    const auto getCorner = [scale](float32 angleRadians) {
-        return (WIRE_SIDE_WORLD * math::Sin(angleRadians) + WIRE_FRONT_WORLD * math::Cos(angleRadians)) *
-               (WIRE_RADIUS_WORLD * scale);
-    };
-    const math::Vector3 alongWorld = WIRE_AXIS_WORLD * (WIRE_HALF_LENGTH_WORLD * scale);
-    for (usize face = 0; face < WIRE_FACE_COUNT; ++face)
+    namespace thin = ludus::graphics::renderer::testing;
+    const thin::ThinEmitterQuads quads = thin::MakeThinEmitterQuads(variant);
+    for (usize index = 0; index < thin::THIN_EMITTER_QUAD_COUNT; ++index)
     {
-        const float32 angleRadians = WIRE_ROLL_RADIANS + QUARTER_TURN * static_cast<float32>(face);
-        const math::Vector3 firstWorld = getCorner(angleRadians);
-        const math::Vector3 secondWorld = getCorner(angleRadians + QUARTER_TURN);
-        QuadItem& quad = outFaces[face];
-        // BuildQuadSnapshot faces a quad along its first edge crossed with its last.
-        quad.CornersWorld = {
-            {firstWorld - alongWorld, firstWorld + alongWorld, secondWorld + alongWorld, secondWorld - alongWorld}};
-        if (math::Dot(math::Cross(alongWorld, secondWorld - firstWorld), firstWorld + secondWorld) < 0)
+        QuadItem& item = outItems[index];
+        item.CornersWorld = quads[index];
+        item.BaseColor = index == thin::THIN_RECEIVER_QUAD ? thin::THIN_RECEIVER_ALBEDO : math::Vector3{};
+        item.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+        if (index >= thin::THIN_FIRST_WIRE_QUAD && index < thin::THIN_BLOCKER_QUAD)
         {
-            quad.CornersWorld = {
-                {firstWorld - alongWorld, secondWorld - alongWorld, secondWorld + alongWorld, firstWorld + alongWorld}};
+            item.Emission = {thin::WIRE_RADIANCE, thin::WIRE_RADIANCE, thin::WIRE_RADIANCE};
+            item.IsEmissionTwoSided = false;
         }
-        quad.Emission = {WIRE_RADIANCE, WIRE_RADIANCE, WIRE_RADIANCE};
-        quad.IsEmissionTwoSided = false;
-        quad.BaseColor = {};
-        quad.Model = ludus::content::scene_format::MaterialModel::Diffuse;
     }
-}
-/// A diffuse square facing -z, centred on the z axis.
-QuadItem MakeFacingSquare(float32 halfExtentWorld, float32 depthWorld, math::Vector3 albedo)
-{
-    QuadItem quad;
-    quad.CornersWorld = {{{-halfExtentWorld, -halfExtentWorld, depthWorld},
-                          {-halfExtentWorld, halfExtentWorld, depthWorld},
-                          {halfExtentWorld, halfExtentWorld, depthWorld},
-                          {halfExtentWorld, -halfExtentWorld, depthWorld}}};
-    quad.BaseColor = albedo;
-    quad.Model = ludus::content::scene_format::MaterialModel::Diffuse;
-    return quad;
+    return thin::GetThinEmitterQuadCount(variant);
 }
 } // namespace
 
@@ -3371,26 +3338,11 @@ TEST_CASE("A micrometre-scale emitter lights a receiver metres away unless a nea
     {
         SKIP("No Metal adapter");
     }
-    // The wire enlarged this much is ordinary geometry. A convex tube does not occlude itself, and both sizes are tiny
-    // beside the receiver distance, so equal random draws light the receiver in proportion to the emitting area.
-    constexpr float32 CONTROL_SCALE = 1000;
-    constexpr float64 CONTROL_AREA_SCALE = static_cast<float64>(CONTROL_SCALE) * static_cast<float64>(CONTROL_SCALE);
-    constexpr float32 RECEIVER_DISTANCE_WORLD = 3;
-    constexpr float32 RECEIVER_HALF_EXTENT_WORLD = 4;
-    // Beyond the wire's end and about five times the length that a shadow ray leaves out at the receiver distance.
-    constexpr float32 BLOCKER_DISTANCE_WORLD = 1.5e-5F;
-    constexpr float32 BLOCKER_HALF_EXTENT_WORLD = 5e-3F;
+    using ludus::graphics::renderer::testing::ThinEmitterVariant;
     constexpr uint32 IMAGE_EXTENT = 16;
     constexpr uint32 SAMPLE_COUNT = 1024;
     // Ending one representable step before the endpoint loses 0.7% of this light on the CPU and 5% on llvmpipe.
     constexpr float64 RELATIVE_TOLERANCE = 2e-3;
-    constexpr usize SCENE_QUAD_COUNT = WIRE_FACE_COUNT + 2;
-    enum class WireScene : uint8
-    {
-        Control,
-        Thin,
-        Blocked,
-    };
     // Parallel rays along +z over [-1, 1] squared start one metre past the wire, so they see only the receiver.
     rr::ReferenceCaptureDescription capture;
     capture.Width = IMAGE_EXTENT;
@@ -3429,35 +3381,30 @@ TEST_CASE("A micrometre-scale emitter lights a receiver metres away unless a nea
         }
         REQUIRE(status == S::Ready);
         float64 controlMean = 0;
-        for (const WireScene scene : {WireScene::Control, WireScene::Thin, WireScene::Blocked})
+        for (const ThinEmitterVariant scene :
+             {ThinEmitterVariant::Control, ThinEmitterVariant::Thin, ThinEmitterVariant::Blocked})
         {
             CAPTURE(static_cast<uint32>(scene));
-            StaticArray<QuadItem, WIRE_FACE_COUNT> wire{};
-            MakeWire(scene == WireScene::Control ? CONTROL_SCALE : 1, wire);
-            const QuadItem quads[SCENE_QUAD_COUNT]{
-                MakeFacingSquare(RECEIVER_HALF_EXTENT_WORLD, RECEIVER_DISTANCE_WORLD, {.75F, .5F, .25F}),
-                wire[0],
-                wire[1],
-                wire[2],
-                wire[3],
-                MakeFacingSquare(BLOCKER_HALF_EXTENT_WORLD, BLOCKER_DISTANCE_WORLD, {})};
-            const usize quadCount = scene == WireScene::Blocked ? SCENE_QUAD_COUNT : SCENE_QUAD_COUNT - 1;
+            StaticArray<QuadItem, ludus::graphics::renderer::testing::THIN_EMITTER_QUAD_COUNT> quads{};
+            const usize quadCount = MakeThinEmitterItems(scene, quads);
             REQUIRE(session.Renderer.Release(session.Snapshot) == S::Ready);
-            REQUIRE(BuildQuadSnapshot(session.Renderer, session.Program, quads, quadCount, session.Snapshot) ==
-                    S::Ready);
+            REQUIRE(
+                BuildQuadSnapshot(session.Renderer, session.Program, quads.GetData(), quadCount, session.Snapshot) ==
+                S::Ready);
             Array<rr::ReferencePixel> pixels;
             rr::ReferenceCaptureInfo info;
             Capture(session, capture, surface, pixels, info);
             CHECK(info.InvalidContributions == 0);
             const float64 mean = static_cast<float64>(MeasureImage(pixels).Direct.X);
-            if (scene == WireScene::Control)
+            if (scene == ThinEmitterVariant::Control)
             {
                 controlMean = mean;
                 REQUIRE(controlMean > 0);
             }
-            else if (scene == WireScene::Thin)
+            else if (scene == ThinEmitterVariant::Thin)
             {
-                const float64 keptShare = mean * CONTROL_AREA_SCALE / controlMean;
+                const float64 keptShare =
+                    mean * ludus::graphics::renderer::testing::WIRE_CONTROL_AREA_SCALE / controlMean;
                 CAPTURE(mean, controlMean, keptShare);
                 CHECK(math::Abs(keptShare - 1) <= RELATIVE_TOLERANCE);
                 if (traversal == rr::ReferenceTraversal::CpuOracle)

@@ -53,6 +53,7 @@
 #include "rg2_visibility_secondary_rays_template.h"
 #include "rg2_visibility_sequence.h"
 #include "shadow_occlusion_oracle.h"
+#include "thin_emitter_scene.h"
 
 #include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
@@ -14585,4 +14586,165 @@ TEST_CASE("Rough pair graph captures fresh and cached analytic transport in line
     CHECK(math::Abs(pixels[0].Mean.X - .00370181F) < ABSOLUTE_TOLERANCE);
     CHECK(math::Abs(pixels[MIDDLE * CAPTURE_EXTENT + MIDDLE].Mean.X - .05130686F) < ABSOLUTE_TOLERANCE);
     CHECK(math::Abs(pixels[(MIDDLE + 1) * CAPTURE_EXTENT - 1].Mean.X - .01486625F) < ABSOLUTE_TOLERANCE);
+}
+
+namespace
+{
+/// Material slots of the thin-emitter scenes.
+constexpr uint32 THIN_RECEIVER_MATERIAL = 0;
+constexpr uint32 THIN_WIRE_MATERIAL = 1;
+constexpr uint32 THIN_BLOCKER_MATERIAL = 2;
+constexpr usize THIN_MATERIAL_COUNT = 3;
+
+/// Thin-emitter quads as one mesh, seen from one metre past the wire. The mesh borrows this object's arrays, so it is
+/// neither copied nor moved.
+struct ThinEmitterRoom final
+{
+    static constexpr usize QUAD_CAPACITY = testing::THIN_EMITTER_QUAD_COUNT;
+    StaticArray<math::Vector3, QUAD_CAPACITY * testing::THIN_EMITTER_QUAD_CORNERS> Positions{};
+    StaticArray<uint32, QUAD_CAPACITY * testing::THIN_EMITTER_QUAD_INDICES> Indices{};
+    StaticArray<uint32, QUAD_CAPACITY * 2> Slots{};
+    StaticArray<uint32, THIN_MATERIAL_COUNT> Bindings{
+        {THIN_RECEIVER_MATERIAL, THIN_WIRE_MATERIAL, THIN_BLOCKER_MATERIAL}};
+    StaticArray<renderer::SceneShaderMaterial, THIN_MATERIAL_COUNT> Materials{};
+    StaticArray<renderer::RenderGraphMesh, 1> Meshes{};
+    StaticArray<renderer::RenderGraphItem, 1> Items{};
+    StaticArray<renderer::ViewDescription, 1> Cameras{};
+    StaticArray<renderer::DirectLight, 1> Lights{};
+    renderer::SceneShaderInputs Inputs;
+    usize QuadCount = 0;
+
+    explicit ThinEmitterRoom(testing::ThinEmitterVariant variant) : ThinEmitterRoom()
+    {
+        const testing::ThinEmitterQuads quads = testing::MakeThinEmitterQuads(variant);
+        for (usize quad = 0; quad < testing::GetThinEmitterQuadCount(variant); ++quad)
+        {
+            addQuad(quads[quad],
+                    quad == testing::THIN_RECEIVER_QUAD  ? THIN_RECEIVER_MATERIAL
+                    : quad == testing::THIN_BLOCKER_QUAD ? THIN_BLOCKER_MATERIAL
+                                                         : THIN_WIRE_MATERIAL);
+        }
+    }
+    /// The receiver lit by a point light at the origin, with or without the blocker in front of the light.
+    explicit ThinEmitterRoom(bool hasPointLightBlocker) : ThinEmitterRoom()
+    {
+        addQuad(
+            testing::MakeFacingSquare(testing::THIN_RECEIVER_HALF_EXTENT_WORLD, testing::THIN_RECEIVER_DISTANCE_WORLD),
+            THIN_RECEIVER_MATERIAL);
+        if (hasPointLightBlocker == true)
+        {
+            addQuad(testing::MakeThinBlocker(testing::POINT_LIGHT_BLOCKER_DISTANCE_WORLD), THIN_BLOCKER_MATERIAL);
+        }
+        Lights[0].SourceId = 1;
+        Lights[0].Kind = renderer::LightKind::Point;
+        Lights[0].Range = 100;
+        Inputs.Lights = {Lights.GetData(), Lights.GetSize()};
+    }
+    ThinEmitterRoom(const ThinEmitterRoom&) = delete;
+    ThinEmitterRoom& operator=(const ThinEmitterRoom&) = delete;
+
+private:
+    ThinEmitterRoom()
+    {
+        Materials[THIN_RECEIVER_MATERIAL].BaseColor = testing::THIN_RECEIVER_ALBEDO;
+        Materials[THIN_WIRE_MATERIAL].BaseColor = {};
+        Materials[THIN_WIRE_MATERIAL].Emission = {testing::WIRE_RADIANCE,
+                                                  testing::WIRE_RADIANCE,
+                                                  testing::WIRE_RADIANCE};
+        Materials[THIN_BLOCKER_MATERIAL].BaseColor = {};
+        Items[0].SourceId = 1;
+        Inputs.Materials = {Materials.GetData(), Materials.GetSize()};
+        // A pinhole at z = 1 looks along +z, so its rays see only the receiver.
+        constexpr float32 EYE_Z_WORLD = 1;
+        constexpr float32 FOCAL_LENGTH = 2;
+        constexpr float32 NEAR_WORLD = .5F;
+        constexpr float32 FAR_WORLD = 10;
+        constexpr float32 DEPTH_SCALE = FAR_WORLD / (FAR_WORLD - NEAR_WORLD);
+        math::Matrix4& worldToClip = Cameras[0].WorldToClip;
+        worldToClip.Columns[0] = {FOCAL_LENGTH * static_cast<float32>(HEIGHT) / static_cast<float32>(WIDTH), 0, 0, 0};
+        worldToClip.Columns[1] = {0, FOCAL_LENGTH, 0, 0};
+        worldToClip.Columns[2] = {0, 0, DEPTH_SCALE, 1};
+        worldToClip.Columns[3] = {0, 0, -DEPTH_SCALE * (NEAR_WORLD + EYE_Z_WORLD), -EYE_Z_WORLD};
+        Cameras[0].CameraPosition = {0, 0, EYE_Z_WORLD};
+    }
+    void addQuad(const testing::ThinEmitterQuad& cornersWorld, uint32 material)
+    {
+        const usize firstVertex = QuadCount * testing::THIN_EMITTER_QUAD_CORNERS;
+        const usize firstIndex = QuadCount * testing::THIN_EMITTER_QUAD_INDICES;
+        for (usize corner = 0; corner < testing::THIN_EMITTER_QUAD_CORNERS; ++corner)
+        {
+            Positions[firstVertex + corner] = cornersWorld[corner];
+        }
+        for (usize index = 0; index < testing::THIN_EMITTER_QUAD_INDICES; ++index)
+        {
+            Indices[firstIndex + index] = static_cast<uint32>(firstVertex) + testing::THIN_EMITTER_TRIANGULATION[index];
+        }
+        Slots[QuadCount * 2] = material;
+        Slots[QuadCount * 2 + 1] = material;
+        ++QuadCount;
+        Meshes[0].Geometry = {Positions.GetData(),
+                              QuadCount * testing::THIN_EMITTER_QUAD_CORNERS,
+                              Indices.GetData(),
+                              QuadCount * testing::THIN_EMITTER_QUAD_INDICES};
+        Meshes[0].MaterialSlots = {Slots.GetData(), QuadCount * 2};
+        Meshes[0].MaterialBindings = {Bindings.GetData(), Bindings.GetSize()};
+    }
+};
+} // namespace
+
+TEST_CASE("Render graph shadow rays keep a micrometre-scale emitter's light and the shadows of nearby blockers",
+          "[render-graph][gpu][compute-ray-tracing][template][thin-emitter]")
+{
+    bool isNativeTraversal = false;
+    bool isSlangOriginal = false;
+    SECTION("ComputeBvh") {}
+    SECTION("ComputeBvh, Slang original")
+    {
+        isSlangOriginal = true;
+    }
+    SECTION("NativeQuery")
+    {
+        isNativeTraversal = true;
+    }
+    const PackageLocation location =
+        isNativeTraversal == true ? PackageLocation{LUDUS_RG3_COMPUTE_RAY_TRACING_TEMPLATE_DIRECTORY,
+                                                    "rg2_compute_ray_tracing_template.lurgrt"}
+        : isSlangOriginal == true ? PackageLocation{LUDUS_RG3_COMPUTE_RAY_TRACING_BVH_SLANG_ORACLE_DIRECTORY,
+                                                    "rg2_compute_ray_tracing_bvh_slang_oracle.lurgrt"}
+                                  : PackageLocation{LUDUS_RG3_COMPUTE_RAY_TRACING_BVH_TEMPLATE_DIRECTORY,
+                                                    "rg2_compute_ray_tracing_bvh_template.lurgrt"};
+    const GraphGpuFixture fixture(false, isNativeTraversal);
+    constexpr uint32 SHADE_PASS = 1;
+    constexpr uint64 REVISION = 1;
+    // Mean linear radiance, red channel. Equal revisions repeat the same random draws for every room.
+    const auto measure = [&fixture, &location](const ThinEmitterRoom& room, uint32 frameCount) {
+        PreparedGraph graph(fixture, location, room, REVISION);
+        for (uint32 frame = 0; frame < frameCount; ++frame)
+        {
+            RenderFrame(graph.Graph, fixture);
+        }
+        Array<uint8> pixels;
+        ReadExport(graph.Graph, fixture, graph.GetOnlyExport(), {}, pixels);
+        REQUIRE(CountFailurePixels(pixels) == 0);
+        Array<math::Vector4> records;
+        ReadAccumulation(graph.Graph, fixture, SHADE_PASS, records);
+        float64 sum = 0;
+        for (usize record = 0; record < records.GetSize(); record += renderer::RENDER_GRAPH_ACCUMULATION_WORDS)
+        {
+            sum += static_cast<float64>(records[record].X);
+        }
+        return sum / (static_cast<float64>(WIDTH) * HEIGHT * frameCount);
+    };
+    constexpr uint32 FRAME_COUNT = 64;
+    constexpr float64 RELATIVE_TOLERANCE = 2e-3;
+    const float64 controlMean = measure(ThinEmitterRoom(testing::ThinEmitterVariant::Control), FRAME_COUNT);
+    REQUIRE(controlMean > 0);
+    const float64 thinMean = measure(ThinEmitterRoom(testing::ThinEmitterVariant::Thin), FRAME_COUNT);
+    const float64 keptShare = thinMean * testing::WIRE_CONTROL_AREA_SCALE / controlMean;
+    CAPTURE(thinMean, controlMean, keptShare);
+    CHECK(math::Abs(keptShare - 1) <= RELATIVE_TOLERANCE);
+    CHECK(measure(ThinEmitterRoom(testing::ThinEmitterVariant::Blocked), FRAME_COUNT) == 0);
+    // A point light is no surface, so its ray still ends one representable step before it.
+    CHECK(measure(ThinEmitterRoom(false), 1) > 0);
+    CHECK(measure(ThinEmitterRoom(true), 1) == 0);
 }

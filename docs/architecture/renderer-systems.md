@@ -3833,11 +3833,20 @@ error. The ray therefore ends slightly early, by a bound on that error:
 | Case | Where the visibility ray ends |
 | --- | --- |
 | A light with a surface: triangles, panels and one-more-vertex connections | The bound above |
-| A point or spot light | One representable step before the light, which has no surface |
+| A point or spot light, or a free point such as a diffraction point | One representable step before the point, which has no surface |
 | A directional light or environment | The secondary range |
 
-The CPU oracle, both GPU kernels and native queries read the same fraction,
-`LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION`. Only the visibility test ends early.
+Every path below reads the same fraction,
+`LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION` in `renderer_gpu_preview_layout.h`:
+
+- RT1: the CPU oracle, both GPU kernels and native queries.
+- Render graphs: [`TestVisibility`](shared-scene-shader-contract.md) and
+  `TestInteractionVisibility`, for every light sample with a valid `TriangleIndex`.
+  The CPU edge-visibility oracle does the same.
+- The GPU preview's shadow rays toward emissive triangles.
+- The one-more-vertex test oracle, whose connections always join two surfaces.
+
+Only the visibility test ends early.
 Medium attenuation and optical connections keep the length to one representable
 step before the endpoint.
 
