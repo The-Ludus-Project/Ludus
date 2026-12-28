@@ -632,9 +632,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(renderer_test_reference_cold_gpu_timeout_seconds 180)
     set(renderer_test_case_timeout_seconds 300)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
-        set(renderer_test_cold_gpu_timeout_seconds 300)
+        # Hosted runners differ by up to three times on the same case. Batch 52253218714 spent 300 s on the
+        # first Guided FG sample, in a case that took 148 s in total one batch earlier.
+        set(renderer_test_cold_gpu_timeout_seconds 600)
         set(renderer_test_reference_cold_gpu_timeout_seconds 300)
-        set(renderer_test_case_timeout_seconds 600)
+        set(renderer_test_case_timeout_seconds 900)
     endif()
     set_source_files_properties(tests/render_graph_ray_tests.cpp tests/directional_near_render_tests.cpp
         tests/large_world_sky_tests.cpp tests/render_graph_default_render_tests.cpp tests/render_graph_depth_separation_tests.cpp
@@ -771,6 +773,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     # (batch 45514906937) with no renderer change; the same run was slow throughout.
     set(renderer_test_raster_timeout_seconds 120)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
+        set(renderer_test_scene_cold_gpu_timeout_seconds ${renderer_test_cold_gpu_timeout_seconds})
+        set(renderer_test_template_timeout_seconds ${renderer_test_case_timeout_seconds})
         set(renderer_test_raster_timeout_seconds 180)
     endif()
     # Lavapipe was still compiling or executing the first wave parity dispatch at the 120 s deadline.
@@ -3304,7 +3308,7 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
         TEST_PREFIX "ludus_render_graph_ray: " TEST_LIST LUDUS_RENDER_GRAPH_RAY_CASES
         EXTRA_ARGS --durations yes PROPERTIES TIMEOUT ${renderer_test_case_timeout_seconds} SKIP_RETURN_CODE 4 DISCOVERY_MODE PRE_TEST)
     # Template acceptance renders thousands of compute-BVH frames, including on
-    # software adapters. Discover each case with its own existing 600 s deadline;
+    # software adapters. Discover each case with its own deadline (600 s, or 900 s with sanitizers);
     # newly added templates receive the same isolation without editing a tag exclusion list.
     catch_discover_tests(ludus_render_graph_ray_tests TEST_SPEC "[template]"
         TEST_PREFIX "ludus_render_graph_template: " TEST_LIST LUDUS_RENDER_GRAPH_TEMPLATE_CASES
