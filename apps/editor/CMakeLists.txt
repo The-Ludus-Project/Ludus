@@ -1750,14 +1750,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_test_environment "QT_QPA_PLATFORM=offscreen")
     # The suite's wall time is mostly waiting (fixture servers, restart backoff),
     # and hosted macOS runs it about 1.6 times slower than a local M-series Mac.
-    # Hosted macOS took 26 s, 40 s after the crash tests' fixed restart backoff,
-    # 56 s, then exceeded 60 s on 2026-11-24 (local: 34.7 s wall, 8.1 s CPU, 233
-    # cases). Individual performance assertions still enforce their own limits.
-    set(code_editor_timeout 120)
+    # Hosted macOS exceeded 60 s on 2026-11-24 and took 90 to 100 s of the next
+    # limit, 120 s, on 2026-12-28 (108 s with ASan). Hosted Windows took 84 s.
+    # Individual performance assertions still enforce their own limits.
+    set(code_editor_timeout 180)
     if(WIN32)
         set(editor_test_environment "QT_QPA_PLATFORM=windows;QSG_RHI_PREFER_SOFTWARE_RENDERER=1;LUDUS_EDITOR_VIEWPORT=disabled")
-        # Hosted Windows took 50.5 s on 2026-11-24.
-        set(code_editor_timeout 120)
     endif()
     # Render-graph builds lower the forward profile's LUSL recipes. The substitute SDKs of these tests copy the
     # shader helpers without bin/luslc, so name this tree's luslc (render_graph_language.find_luslc).
@@ -1771,11 +1769,6 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     if(LUDUS_BUILD_RENDER_SCRIPTS)
         list(APPEND editor_test_environment
             "LUDUS_RENDER_SCRIPT_WORKER=$<TARGET_FILE:ludus_render_script_worker>")
-    endif()
-    if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
-        # Hosted Windows MSVC ASan took 67.7 s on 2026-11-24, 75% of the former
-        # 90 s limit; instrumented macOS runs grow with the same suite.
-        set(code_editor_timeout 180)
     endif()
     if(LUDUS_ENABLE_ASAN AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # LeakSanitizer cannot follow fontconfig's offset-encoded pattern elements (see the file).

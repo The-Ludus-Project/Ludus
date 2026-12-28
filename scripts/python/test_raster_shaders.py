@@ -472,6 +472,11 @@ class RasterReflectionTests(unittest.TestCase):
         self.assertIn('@location(0) position_0',normalized);self.assertIn('@location(1) uv_0',normalized)
         self.assertIn('@location(3) uv_1',normalized)
         with self.assertRaisesRegex(RuntimeError,'differs from reflection'):wgsl_contract(code.replace('uv_0','unknown_0'),value,'vertex')
+        # Palette skinning also takes the vertex index; a second located parameter remains an error.
+        indexed=code.replace('(input : Input)','( input : Input, @builtin(vertex_index) vertexIndex_1 : u32)')
+        self.assertIn('@location(0) position_0',wgsl_contract(indexed,value,'vertex'))
+        with self.assertRaisesRegex(RuntimeError,'one reflected flat struct'):
+            wgsl_contract(code.replace('(input : Input)','(input : Input, @location(4) weight : f32)'),value,'vertex')
 
     def test_essl_stage_names_are_linked_by_verified_location(self):
         vertex='out vec2 vertex_uv; void main() { vertex_uv=vec2(0); }'

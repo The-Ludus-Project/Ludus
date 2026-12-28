@@ -33,6 +33,7 @@
 #include "internal/gpu_preview_data.h"
 #include "internal/ltc_table_data.h"
 #include "internal/mesh_ranges.h"
+#include "internal/motion_pass.h"
 #include "internal/probe_volume.h"
 #include "internal/raster_mesh_light_shadows.h"
 #include "internal/reference_data.h"
@@ -40,10 +41,13 @@
 #include "internal/render_graph_ordered.h"
 #include "internal/render_graph_ray.h"
 #include "internal/sdr_compositor.h"
+#include "internal/skin_pose_table.h"
 #include "internal/terrain_levels.h"
 #include "internal/terrain_normals.h"
 #include "internal/uniform_set_table.h"
 #include "internal/visibility_buffer.h"
+
+#include "../shaders/skinning_layout.h"
 
 // Slot tables of the LUSL recipes the renderer binds, generated from the recipe sources
 // (ludus_generate_renderer_shader_slots; docs/architecture/shading-language.md#resources-and-bindings).
@@ -65,6 +69,18 @@ struct Access final
     static EnvironmentData* GetEnvironment(const EnvironmentMap* mapOrNull) noexcept
     {
         return mapOrNull != nullptr ? mapOrNull->mDataOrNull : nullptr;
+    }
+    static uint64 Owner(SkinPose value) noexcept
+    {
+        return value.mOwner;
+    }
+    static uint64 Generation(SkinPose value) noexcept
+    {
+        return value.mGeneration;
+    }
+    static usize Slot(SkinPose value) noexcept
+    {
+        return value.mSlot;
     }
     template <typename T>
     static uint64 Owner(T value) noexcept
@@ -95,6 +111,14 @@ struct Access final
         value.Slot = static_cast<uint32>(identity.Slot);
         return value;
     }
+    static SkinPose MakeSkinPose(Identity identity) noexcept
+    {
+        SkinPose value;
+        value.mOwner = identity.Owner;
+        value.mGeneration = identity.Generation;
+        value.mSlot = static_cast<uint32>(identity.Slot);
+        return value;
+    }
 };
 } // namespace internal
 namespace
@@ -109,6 +133,14 @@ constexpr usize CLIP_ROW_COUNT = 4;
 constexpr usize WORLD_ROW_COUNT = 3;
 /// Packet/item marker for a flat draw using the bound program's zero-filled default uniforms.
 constexpr usize NO_UNIFORM = ~usize{0};
+/// Item/packet marker for rigid geometry.
+constexpr usize NO_SKIN_POSE = ~usize{0};
+/// Fine and coarse representations of a scene item.
+constexpr usize ITEM_LEVEL_COUNT = 2;
+/// Influence and palette buffers a skinned lit vertex stage reads.
+constexpr usize SKIN_BINDING_COUNT = 2;
+/// Vertex storage buffers skinning needs: influences and the current and previous palettes of the motion pass.
+constexpr uint32 SKIN_VERTEX_STORAGE_COUNT = 3;
 constexpr usize LIT_SHADOW_OFFSET = FORWARD_SHADOW_OFFSET;
 constexpr usize CLUSTER_SHADOW_OFFSET = CLUSTERED_SHADOW_OFFSET;
 constexpr usize LIT_BYTES = FORWARD_SURFACE_OFFSET;
@@ -179,7 +211,8 @@ bool ValidCapacities(const Limits& limits) noexcept
                           limits.MaterialPrograms,
                           limits.Materials,
                           limits.ShadowAtlases,
-                          limits.UniformSets};
+                          limits.UniformSets,
+                          limits.SkinPoses};
     for (const auto count : counts)
     {
         if (count == 0 || count == invalid)
@@ -715,6 +748,13 @@ struct Renderer::State final
         core::UniquePtr<internal::ReferenceMeshData> Reference;
         rhi::BufferHandle Vertices{}, Indices{};
         uint32 VertexCount = 0, IndexCount = 0, References = 0;
+        /// Skinned meshes only: the influence buffer and one bind-mesh box per palette entry.
+        rhi::BufferHandle Influences{};
+        Array<math::Aabb3> SkinBounds;
+        [[nodiscard]] bool IsSkinned() const noexcept
+        {
+            return SkinBounds.IsEmpty() == false;
+        }
         bool HasNormals = false;
         Array<math::Aabb3> Blocks;
         internal::TerrainLevels Levels;
@@ -725,6 +765,9 @@ struct Renderer::State final
         SceneItem Input;
         usize MeshSlot = 0, MaterialSlot = NO_MATERIAL;
         usize UniformSlot = NO_UNIFORM;
+        /// Fine and coarse poses of a skinned item, and the material resources bound with each one's palette.
+        StaticArray<usize, ITEM_LEVEL_COUNT> SkinPoseSlots{NO_SKIN_POSE, NO_SKIN_POSE};
+        StaticArray<rhi::BindingSetHandle, ITEM_LEVEL_COUNT> SkinBindings{};
         math::Aabb3 Bounds;
     };
     struct SnapshotRecord final : SlotIdentity
@@ -745,6 +788,9 @@ struct Renderer::State final
         usize MaterialSlot = NO_MATERIAL;
         usize UniformSlot = NO_UNIFORM;
         internal::TerrainRange Terrain;
+        /// A skinned packet draws one item with these bindings instead of its material's.
+        usize SkinPoseSlot = NO_SKIN_POSE;
+        rhi::BindingSetHandle SkinBindings{};
     };
     struct ViewRecord final : SlotIdentity
     {
@@ -762,6 +808,10 @@ struct Renderer::State final
         Array<Packet> Packets;
         internal::VisibleRanges VisibleBlocks;
         usize RangePacket = 0;
+        /// DrawMotionView's instances cover packets below MotionCount.
+        rhi::BufferHandle MotionInstances{};
+        usize MotionCount = 0;
+        bool HasMotion = false;
     };
     struct PresentationRecord final : SlotIdentity
     {
@@ -806,6 +856,8 @@ struct Renderer::State final
         bool HasSurfaceMapProfile = false;
         bool HasAuthoredProfile = false;
         bool IsBakeBindingOmitted = false;
+        /// The vertex stage reads influences and a palette, which each snapshot item binds.
+        bool IsSkinned = false;
         uint32 VariantCount = 6;
         static constexpr usize REQUEST_CAPACITY =
             PROGRAM_VARIANT_COUNT + 1 + 2 * DEPTH_PIPELINE_COUNT + 2 * GBUFFER_PIPELINE_COUNT;
@@ -910,6 +962,9 @@ struct Renderer::State final
     bool IsTransparent = false;
     rhi::BufferHandle DefaultUniforms{};
     internal::UniformSetTable UniformSets;
+    internal::SkinPoseTable SkinPoses;
+    internal::MotionPass Motion;
+    Array<internal::MotionInstance> MotionInstances;
     rhi::RasterPipelineHandle Opaque{}, Overlay{};
     uint32 Phase = 0;
     Status Setup = Status::Pending;
@@ -941,6 +996,19 @@ struct Renderer::State final
     Limits Capacities;
     usize HostBytes = 0;
     Status ReserveStorage(const Limits&) noexcept;
+    /// Every resource a material binds, in the order its program's layout declares them.
+    usize DescribeMaterialBindings(
+        const MaterialRecord& material,
+        StaticArray<rhi::RasterBindingResource, rhi::RASTER_BINDING_COUNT>& outResources) const noexcept;
+    /// Validate an item's skinning against its meshes and material, and replace its bounds with the posed ones.
+    Status AdmitSkinnedItem(const SceneItem& item, Item& inoutItem) noexcept;
+    /// Bind each skinned level's influences and palette beside the item's material resources.
+    Status CreateSkinBindings(Item& inoutItem) noexcept;
+    void DestroySkinBindings(Item& inoutItem) const noexcept;
+    Status PrepareMotionInstances(const SnapshotRecord& snapshot,
+                                  const ViewDescription& description,
+                                  usize opaqueCount,
+                                  ViewRecord& inoutView) noexcept;
     Status MakeInstance(Snapshot handle,
                         const Item& item,
                         const math::Affine3& transform,
@@ -1014,6 +1082,7 @@ struct Renderer::State final
             {
                 static_cast<void>(rhi::Destroy(Device, mesh.Vertices));
                 static_cast<void>(rhi::Destroy(Device, mesh.Indices));
+                static_cast<void>(rhi::Destroy(Device, mesh.Influences));
             }
         }
         for (usize i = 0; i < Materials.GetSize(); ++i)
@@ -1074,6 +1143,8 @@ struct Renderer::State final
         static_cast<void>(rhi::Destroy(Device, Overlay));
         static_cast<void>(rhi::Destroy(Device, Opaque));
         UniformSets.Clear(Device);
+        Motion.Clear(Device);
+        SkinPoses.Clear(Device);
         static_cast<void>(rhi::Destroy(Device, DefaultUniforms));
         static_cast<void>(rhi::Destroy(Device, Bindings));
         static_cast<void>(rhi::Destroy(Device, Layout));
@@ -1217,6 +1288,7 @@ struct Renderer::State final
                     continue;
                 }
                 if (x.MeshSlot != y.MeshSlot || x.Input.Transform != y.Input.Transform ||
+                    x.SkinPoseSlots[0] != y.SkinPoseSlots[0] ||
                     x.Input.FoliageOrNull.Get() != y.Input.FoliageOrNull.Get())
                 {
                     return false;
@@ -1275,6 +1347,10 @@ struct Renderer::State final
         {
             static_cast<void>(rhi::Destroy(Device, mesh.Vertices));
             static_cast<void>(rhi::Destroy(Device, mesh.Indices));
+            static_cast<void>(rhi::Destroy(Device, mesh.Influences));
+            mesh.Influences = {};
+            HostBytes -= mesh.SkinBounds.GetCapacity() * sizeof(math::Aabb3);
+            mesh.SkinBounds = {};
             if (mesh.Reference && Reference)
             {
                 Reference->CpuBytes -= mesh.Reference->CpuBytes;
@@ -1312,6 +1388,15 @@ struct Renderer::State final
                 {
                     UniformSets.Unretain(Device, scene.Items[i].UniformSlot);
                 }
+                DestroySkinBindings(scene.Items[i]);
+                for (usize& pose : scene.Items[i].SkinPoseSlots)
+                {
+                    if (pose != NO_SKIN_POSE)
+                    {
+                        SkinPoses.Unretain(Device, pose);
+                        pose = NO_SKIN_POSE;
+                    }
+                }
             }
             Retire(scene);
         }
@@ -1332,6 +1417,9 @@ struct Renderer::State final
         {
             static_cast<void>(rhi::Destroy(Device, view.Instances));
         }
+        static_cast<void>(rhi::Destroy(Device, view.MotionInstances));
+        view.MotionInstances = {};
+        view.HasMotion = false;
         if (view.Grid.Get() != nullptr)
         {
             HostBytes -= sizeof(WorldGridBuffers);
@@ -1370,6 +1458,7 @@ Status Renderer::State::ReserveStorage(const Limits& limits) noexcept
         charge(groups, sizeof(math::FrustumRelation)) == false ||
         TryAdd(bytes, internal::UniformSetTable::GetHostBytes(limits.UniformSets, FlatUniforms.BufferBytes), bytes) ==
             false ||
+        TryAdd(bytes, internal::SkinPoseTable::GetHostBytes(limits.SkinPoses), bytes) == false ||
         bytes > limits.HostBytes)
     {
         return Status::CapacityExceeded;
@@ -1385,7 +1474,8 @@ Status Renderer::State::ReserveStorage(const Limits& limits) noexcept
         reserve(Presentations, limits.Presentations) == false || reserve(Candidates, limits.Objects) == false ||
         reserve(Scratch, limits.Objects) == false || reserve(Instances, limits.Objects) == false ||
         reserve(GroupRelations, groups) == false ||
-        UniformSets.Reserve(limits.UniformSets, FlatUniforms.BufferBytes) == false)
+        UniformSets.Reserve(limits.UniformSets, FlatUniforms.BufferBytes) == false ||
+        SkinPoses.Reserve(limits.SkinPoses) == false)
     {
         return Status::OutOfMemory;
     }
@@ -2494,7 +2584,7 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
                                    ? program.OpaqueGBufferPipelines[depthPipeline]
                                    : program.GBufferPipelines[depthPipeline];
                 }
-                bindings = material.Bindings;
+                bindings = packet.SkinPoseSlot != NO_SKIN_POSE ? packet.SkinBindings : material.Bindings;
             }
             if (isGBuffer == true && i == view.RangePacket && view.VisibleBlocks.Count != 0)
             {
@@ -2985,6 +3075,42 @@ Status Renderer::PrewarmLitProgram(const rhi::RasterShaderDescription& vertex,
 {
     return prewarmProgram(vertex, fragment, &shadowFragment, outProgram, depthOrNull, nullptr, nullptr, fillMode);
 }
+namespace
+{
+rhi::RasterBinding MakeSkinBinding(uint32 slot) noexcept
+{
+    rhi::RasterBinding binding;
+    binding.Binding = slot;
+    binding.Kind = rhi::RasterBindingKind::StorageRead;
+    binding.Visibility = rhi::RasterVisibility::Vertex;
+    binding.MinSize = sizeof(math::Vector4);
+    return binding;
+}
+/// Whether a vertex stage declares exactly the influence and palette buffers of renderer_skinning.luslh.
+template <typename Bindings>
+bool AreSkinBindingsValid(const Bindings& bindings) noexcept
+{
+    uint32 found = 0;
+    for (const rhi::RasterBinding& binding : bindings)
+    {
+        if (binding.Kind != rhi::RasterBindingKind::StorageRead ||
+            binding.Visibility != rhi::RasterVisibility::Vertex || binding.MinSize != sizeof(math::Vector4))
+        {
+            return false;
+        }
+        found |= binding.Binding == LUDUS_SKIN_INFLUENCE_BINDING ? 1U
+                 : binding.Binding == LUDUS_SKIN_PALETTE_BINDING ? 2U
+                                                                 : 0U;
+    }
+    return bindings.GetSize() == SKIN_BINDING_COUNT && found == (1U << SKIN_BINDING_COUNT) - 1;
+}
+bool CanReadSkinBuffers(rhi::DeviceHandle device) noexcept
+{
+    rhi::DeviceInfo info;
+    return rhi::GetDeviceInfo(device, info) == rhi::DeviceStatus::Ready &&
+           info.Profile.RasterStorage.MaxVertexStorageBuffers >= SKIN_VERTEX_STORAGE_COUNT;
+}
+} // namespace
 Status Renderer::prewarmProgram(const rhi::RasterShaderDescription& vertex,
                                 const rhi::RasterShaderDescription& fragment,
                                 const rhi::RasterShaderDescription* shadowOrNull,
@@ -3015,6 +3141,11 @@ Status Renderer::prewarmProgram(const rhi::RasterShaderDescription& vertex,
         (shadowOrNull == nullptr || depthOrNull->Artifact.Stage != rhi::ShaderStage::Fragment ||
          depthOrNull->Inputs.IsEmpty() == false || depthOrNull->Bindings.IsEmpty() == false ||
          depthOrNull->UniformMembers.IsEmpty() == false))
+    {
+        return Status::InvalidDescription;
+    }
+    const bool isSkinned = vertex.Bindings.IsEmpty() == false;
+    if (isSkinned == true && (isLit == false || AreSkinBindingsValid(vertex.Bindings) == false))
     {
         return Status::InvalidDescription;
     }
@@ -3065,9 +3196,8 @@ Status Renderer::prewarmProgram(const rhi::RasterShaderDescription& vertex,
     }
     if (vertex.Artifact.Stage != rhi::ShaderStage::Vertex || fragment.Artifact.Stage != rhi::ShaderStage::Fragment ||
         vertex.Inputs.GetSize() != (isLit == true ? LIT_VERTEX_ATTRIBUTE_COUNT : PLAIN_VERTEX_ATTRIBUTE_COUNT) ||
-        vertex.Bindings.IsEmpty() == false || vertex.UniformMembers.IsEmpty() == false ||
-        fragment.Inputs.IsEmpty() == false || fragment.Bindings.GetSize() != actualBindingCount ||
-        fragment.UniformMembers.GetSize() != memberCount)
+        vertex.UniformMembers.IsEmpty() == false || fragment.Inputs.IsEmpty() == false ||
+        fragment.Bindings.GetSize() != actualBindingCount || fragment.UniformMembers.GetSize() != memberCount)
     {
         return Status::InvalidDescription;
     }
@@ -3245,6 +3375,10 @@ Status Renderer::prewarmProgram(const rhi::RasterShaderDescription& vertex,
         {
             return Status::Unsupported;
         }
+        if (isSkinned == true && CanReadSkinBuffers(mState->Device) == false)
+        {
+            return Status::Unsupported;
+        }
     }
     auto& s = *mState;
     usize slot = 0;
@@ -3264,6 +3398,7 @@ Status Renderer::prewarmProgram(const rhi::RasterShaderDescription& vertex,
     p.HasSurfaceMapProfile = hasSurfaceMapProfile;
     p.HasAuthoredProfile = hasAuthoredProfile;
     p.IsBakeBindingOmitted = isBakeBindingOmitted;
+    p.IsSkinned = isSkinned;
     p.Hdr = isLit == true && s.Hdr;
     p.VariantCount = isLit == true && p.Hdr == false ? LDR_LIT_PROGRAM_VARIANT_COUNT : PROGRAM_VARIANT_COUNT;
     status = rhi::CreateRasterShader(s.Device, vertex, p.Vertex);
@@ -3284,7 +3419,18 @@ Status Renderer::prewarmProgram(const rhi::RasterShaderDescription& vertex,
                 expected[index] = expected[index + 1];
             }
         }
-        status = rhi::CreateBindingLayout(s.Device, {expected, actualBindingCount}, p.Layout);
+        StaticArray<rhi::RasterBinding, rhi::RASTER_BINDING_COUNT> layout;
+        usize layoutCount = 0;
+        for (; layoutCount < actualBindingCount; ++layoutCount)
+        {
+            layout[layoutCount] = expected[layoutCount];
+        }
+        if (isSkinned == true)
+        {
+            layout[layoutCount++] = MakeSkinBinding(LUDUS_SKIN_INFLUENCE_BINDING);
+            layout[layoutCount++] = MakeSkinBinding(LUDUS_SKIN_PALETTE_BINDING);
+        }
+        status = rhi::CreateBindingLayout(s.Device, {layout.GetData(), layoutCount}, p.Layout);
     }
     if (Accepted(status) == true && depthOrNull != nullptr)
     {
@@ -3825,6 +3971,56 @@ Status Renderer::CreateMaterialData(MaterialProgram program,
     output = handle;
     return status;
 }
+usize Renderer::State::DescribeMaterialBindings(
+    const MaterialRecord& material,
+    StaticArray<rhi::RasterBindingResource, rhi::RASTER_BINDING_COUNT>& outResources) const noexcept
+{
+    const ProgramRecord& program = Programs[material.ProgramSlot];
+    // Slots number every binding of the profile, including an omitted bake texture.
+    uint32 slot = 0;
+    usize count = 0;
+    const auto addTexture = [&](rhi::TextureViewHandle texture) noexcept {
+        outResources[count++] = {slot++, {}, 0, 0, texture, {}};
+    };
+    const auto addSampler = [&](rhi::SamplerHandle sampler) noexcept {
+        outResources[count++] = {slot++, {}, 0, 0, {}, sampler};
+    };
+    outResources[count++] = {slot++, material.Parameters, 0, material.ParameterSize, {}, {}};
+    addTexture(material.Texture);
+    addSampler(material.Sampler);
+    if (material.Lit == true)
+    {
+        if (program.IsBakeBindingOmitted == true)
+        {
+            ++slot;
+        }
+        else
+        {
+            addTexture(material.BakeTexture);
+        }
+        addTexture(material.ShadowTexture);
+        addSampler(material.ShadowSampler);
+        if (material.Clustered == true)
+        {
+            addTexture(material.ClusterView);
+        }
+        if (program.HasSurfaceMapProfile == true)
+        {
+            addTexture(material.SurfaceTexture);
+        }
+        else if (material.Clustered == true)
+        {
+            addSampler(material.ShadowSampler);
+        }
+    }
+    if (program.HasAuthoredProfile == true)
+    {
+        addTexture(material.EnvironmentTexture);
+        addSampler(material.EnvironmentOrNull != nullptr ? material.EnvironmentOrNull->Sampler : material.Sampler);
+        addTexture(material.EmissionTexture);
+    }
+    return count;
+}
 Status Renderer::GetStatus(MaterialVersion handle) noexcept
 {
     if (mState.Get() == nullptr)
@@ -3933,53 +4129,18 @@ Status Renderer::GetStatus(MaterialVersion handle) noexcept
             return ready;
         }
     }
+    if (s.Programs[m->ProgramSlot].IsSkinned == true)
+    {
+        // The program's layout also names a palette, so each snapshot item binds these resources with its pose.
+        return m->Setup = Status::Ready;
+    }
     if (m->BindingCreated == false)
     {
-        const bool hasSurfaceMapProfile = s.Programs[m->ProgramSlot].HasSurfaceMapProfile;
-        rhi::RasterBindingResource values[]{{0, m->Parameters, 0, m->ParameterSize, {}, {}},
-                                            {1, {}, 0, 0, m->Texture, {}},
-                                            {2, {}, 0, 0, {}, m->Sampler},
-                                            {3, {}, 0, 0, m->BakeTexture, {}},
-                                            {4, {}, 0, 0, m->ShadowTexture, {}},
-                                            {5, {}, 0, 0, {}, m->ShadowSampler},
-                                            {6, {}, 0, 0, m->Clustered ? m->ClusterView : m->SurfaceTexture, {}},
-                                            {7,
-                                             {},
-                                             0,
-                                             0,
-                                             hasSurfaceMapProfile ? m->SurfaceTexture : rhi::TextureViewHandle{},
-                                             hasSurfaceMapProfile ? rhi::SamplerHandle{} : m->ShadowSampler},
-                                            {8, {}, 0, 0, {}, {}},
-                                            {9, {}, 0, 0, {}, {}},
-                                            {10, {}, 0, 0, {}, {}}};
-        const bool hasAuthoredProfile = s.Programs[m->ProgramSlot].HasAuthoredProfile;
-        const usize bindingCount = (m->Clustered ? 8U
-                                    : m->Lit     ? (hasSurfaceMapProfile ? 7U : 6U)
-                                                 : 3U) +
-                                   (hasAuthoredProfile ? 3U : 0U);
-        if (hasAuthoredProfile == true)
-        {
-            values[bindingCount - 3] = {static_cast<uint32>(bindingCount - 3), {}, 0, 0, m->EnvironmentTexture, {}};
-            values[bindingCount - 2] = {static_cast<uint32>(bindingCount - 2),
-                                        {},
-                                        0,
-                                        0,
-                                        {},
-                                        m->EnvironmentOrNull != nullptr ? m->EnvironmentOrNull->Sampler : m->Sampler};
-            values[bindingCount - 1] = {static_cast<uint32>(bindingCount - 1), {}, 0, 0, m->EmissionTexture, {}};
-        }
-        const bool isBakeBindingOmitted = s.Programs[m->ProgramSlot].IsBakeBindingOmitted;
-        const usize actualBindingCount = bindingCount - (isBakeBindingOmitted == true ? 1 : 0);
-        if (isBakeBindingOmitted == true)
-        {
-            for (usize index = BAKE_TEXTURE_BINDING; index < actualBindingCount; ++index)
-            {
-                values[index] = values[index + 1];
-            }
-        }
+        StaticArray<rhi::RasterBindingResource, rhi::RASTER_BINDING_COUNT> resources{};
+        const usize bindingCount = s.DescribeMaterialBindings(*m, resources);
         const Status created = rhi::CreateBindingSet(s.Device,
                                                      s.Programs[m->ProgramSlot].Layout,
-                                                     {values, actualBindingCount},
+                                                     {resources.GetData(), bindingCount},
                                                      m->Bindings);
         if (Accepted(created) == false)
         {
@@ -4155,6 +4316,18 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
             }
         }
     }
+    const bool isSkinned = input.SkinInfluences.GetSize() != 0;
+    if (input.SkinInfluences.IsValid() == false ||
+        (isSkinned == true && input.SkinInfluences.GetSize() != input.VertexCount) ||
+        isSkinned != (input.SkinPaletteSize != 0))
+    {
+        return Status::InvalidDescription;
+    }
+    if (isSkinned == true && (mState->HasVisibilityInputs == true || mState->Reference.Get() != nullptr ||
+                              CanReadSkinBuffers(mState->Device) == false))
+    {
+        return Status::Unsupported;
+    }
     auto bounds = math::EmptyAabb3();
     for (usize i = 0; i < input.VertexCount; ++i)
     {
@@ -4219,6 +4392,24 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
                        input.Colors.IsEmpty() == false ? input.Colors[i] : math::Vector4{1, 1, 1, 1},
                        input.MaterialTexcoords1.IsEmpty() == false ? input.MaterialTexcoords1[i] : uv};
     }
+    Array<internal::SkinInfluenceRecord> influences;
+    Array<math::Aabb3> skinBounds;
+    if (isSkinned == true)
+    {
+        status = internal::EncodeSkinInfluences(input.SkinInfluences,
+                                                {input.Positions, input.VertexCount},
+                                                input.SkinPaletteSize,
+                                                influences,
+                                                skinBounds);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        if (skinBounds.GetCapacity() * sizeof(math::Aabb3) > mState->Capacities.HostBytes - mState->HostBytes)
+        {
+            return Status::CapacityExceeded;
+        }
+    }
     core::UniquePtr<internal::ReferenceMeshData> referenceMesh;
     if (mState->Reference)
     {
@@ -4251,7 +4442,7 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     {
         upload = visibilityIndices.AsView();
     }
-    else if (input.Normals != nullptr)
+    else if (input.Normals != nullptr && isSkinned == false)
     {
         const usize indexLimit = math::Min(MAX_MESH_ELEMENT_COUNT, caps.MaxBufferSize / sizeof(uint32));
         levels = internal::BuildTerrainLevels({input.Positions, input.VertexCount}, upload, indexLimit, terrainIndices);
@@ -4292,6 +4483,23 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
         static_cast<void>(rhi::Destroy(mState->Device, mesh.Vertices));
         return second;
     }
+    Status third = Status::Ready;
+    if (isSkinned == true)
+    {
+        const usize influenceBytes = influences.GetSize() * sizeof(internal::SkinInfluenceRecord);
+        third = rhi::CreateBuffer(mState->Device,
+                                  {rhi::BufferRole::Storage, influenceBytes},
+                                  {reinterpret_cast<const uint8*>(influences.GetData()), influenceBytes},
+                                  mesh.Influences);
+        if (Accepted(third) == false)
+        {
+            static_cast<void>(rhi::Destroy(mState->Device, mesh.Vertices));
+            static_cast<void>(rhi::Destroy(mState->Device, mesh.Indices));
+            return third;
+        }
+        mState->HostBytes += skinBounds.GetCapacity() * sizeof(math::Aabb3);
+    }
+    mesh.SkinBounds = Move(skinBounds);
     if (referenceMesh)
     {
         mState->Reference->CpuBytes += referenceMesh->CpuBytes;
@@ -4301,7 +4509,7 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     mesh.References = 0;
     mesh.VertexCount = static_cast<uint32>(hasVisibilityInputs == true ? input.IndexCount : vertices.GetSize());
     mesh.IndexCount = static_cast<uint32>(input.IndexCount);
-    if (hasVisibilityInputs == false && input.Normals != nullptr)
+    if (hasVisibilityInputs == false && input.Normals != nullptr && isSkinned == false)
     {
         internal::BuildBlockBounds(input.Positions,
                                    input.Indices,
@@ -4314,7 +4522,7 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     mesh.Bounds = bounds;
     mesh.HasNormals = input.Normals != nullptr;
     output = Access::Make<Mesh>({mState->Owner, mesh.Generation, slot});
-    return status == Status::Pending || second == Status::Pending ||
+    return status == Status::Pending || second == Status::Pending || third == Status::Pending ||
                    (mesh.Reference && mesh.Reference->NativeStatus == Status::Pending)
                ? Status::Pending
                : Status::Ready;
@@ -4334,6 +4542,10 @@ Status Renderer::GetStatus(Mesh handle) const noexcept
     if (status == Status::Ready)
     {
         status = rhi::GetStatus(mState->Device, mesh->Indices);
+    }
+    if (status == Status::Ready && mesh->IsSkinned() == true)
+    {
+        status = rhi::GetStatus(mState->Device, mesh->Influences);
     }
     if (status == Status::Ready && mesh->Reference && mesh->Reference->NativeStatus == Status::Pending)
     {
@@ -4356,6 +4568,169 @@ Status Renderer::Release(Mesh& handle) noexcept
     mState->DropMesh(Access::Slot(handle));
     handle = {};
     return Status::Ready;
+}
+Status Renderer::CreateSkinPose(Mesh mesh, const SkinPoseDescription& description, SkinPose& outPose) noexcept
+{
+    if (mState.Get() == nullptr || mState->Setup != Status::Ready)
+    {
+        return Status::NotReady;
+    }
+    if (Access::Owner(outPose) != 0)
+    {
+        return Status::InvalidState;
+    }
+    const Status admitted = RendererAdmission(mState->Device);
+    if (admitted != Status::Ready)
+    {
+        return admitted;
+    }
+    const Status ready = GetStatus(mesh);
+    if (ready != Status::Ready)
+    {
+        return ready == Status::Pending ? Status::NotReady : ready;
+    }
+    const State::MeshRecord& record = mState->MeshRecords[Access::Slot(mesh)];
+    if (record.IsSkinned() == false)
+    {
+        return Status::InvalidDescription;
+    }
+    const internal::SkinPoseMesh source
+    {
+        .Slot = Access::Slot(mesh),
+        .Generation = record.Generation,
+        .Influences = record.Influences,
+        .InfluenceBytes = record.VertexCount * sizeof(internal::SkinInfluenceRecord),
+        .EntryBounds = record.SkinBounds.AsView(),
+    };
+    internal::SkinPoseIdentity identity;
+    const Status created = mState->SkinPoses.Create(mState->Device, source, description, identity);
+    if (Accepted(created) == true)
+    {
+        outPose = Access::MakeSkinPose({mState->Owner, identity.Generation, identity.Slot});
+    }
+    return created;
+}
+Status Renderer::GetStatus(SkinPose handle) noexcept
+{
+    if (mState.Get() == nullptr || Access::Owner(handle) != mState->Owner)
+    {
+        return Status::InvalidHandle;
+    }
+    return mState->SkinPoses.GetStatus(mState->Device, Access::Slot(handle), Access::Generation(handle));
+}
+Status Renderer::Release(SkinPose& inoutHandle) noexcept
+{
+    if (mState.Get() == nullptr || Access::Owner(inoutHandle) != mState->Owner ||
+        mState->SkinPoses.IsOwned(Access::Slot(inoutHandle), Access::Generation(inoutHandle)) == false)
+    {
+        return Status::InvalidHandle;
+    }
+    mState->SkinPoses.Detach(mState->Device, Access::Slot(inoutHandle));
+    inoutHandle = {};
+    return Status::Ready;
+}
+Status Renderer::State::AdmitSkinnedItem(const SceneItem& item, Item& inoutItem) noexcept
+{
+    const StaticArray<Mesh, ITEM_LEVEL_COUNT> meshes{item.Geometry, item.LodGeometry};
+    const StaticArray<SkinPose, ITEM_LEVEL_COUNT> poses{item.Skin, item.LodSkin};
+    const bool isSkinned = MeshRecords[inoutItem.MeshSlot].IsSkinned();
+    const bool hasSkinnedProgram = inoutItem.MaterialSlot != NO_MATERIAL &&
+                                   Programs[Materials[inoutItem.MaterialSlot].ProgramSlot].IsSkinned == true;
+    if (item.HasPreviousTransform == true && math::IsFinite(item.PreviousTransform) == false)
+    {
+        return Status::InvalidDescription;
+    }
+    // A mismatch would draw the bind pose or read a missing palette.
+    if (isSkinned != hasSkinnedProgram)
+    {
+        return Status::InvalidDescription;
+    }
+    math::Aabb3 boundsWorld = math::EmptyAabb3();
+    for (usize level = 0; level < ITEM_LEVEL_COUNT; ++level)
+    {
+        const bool hasLevel = Access::Owner(meshes[level]) != 0;
+        const bool hasPose = Access::Owner(poses[level]) != 0;
+        if (hasPose != (hasLevel == true && isSkinned == true) ||
+            (hasLevel == true && MeshRecords[Access::Slot(meshes[level])].IsSkinned() != isSkinned))
+        {
+            return Status::InvalidDescription;
+        }
+        if (hasPose == false)
+        {
+            continue;
+        }
+        const usize pose = Access::Slot(poses[level]);
+        if (Access::Owner(poses[level]) != Owner)
+        {
+            return Status::InvalidHandle;
+        }
+        const Status ready = SkinPoses.GetStatus(Device, pose, Access::Generation(poses[level]));
+        if (ready != Status::Ready)
+        {
+            return ready == Status::Pending ? Status::NotReady : ready;
+        }
+        math::Aabb3 posedWorld;
+        if (SkinPoses.IsForMesh(pose, Access::Slot(meshes[level]), Access::Generation(meshes[level])) == false ||
+            math::TryTransformAabb(item.Transform, SkinPoses.GetBounds(pose), posedWorld) != math::MathStatus::Success)
+        {
+            return Status::InvalidDescription;
+        }
+        boundsWorld = math::Merge(boundsWorld, posedWorld);
+        inoutItem.SkinPoseSlots[level] = pose;
+    }
+    if (isSkinned == false)
+    {
+        return Status::Ready;
+    }
+    const MaterialRecord& material = Materials[inoutItem.MaterialSlot];
+    if (item.Pass != Layer::Opaque || item.FoliageOrNull.Get() != nullptr || material.HasBake == true ||
+        material.ClearGlassIndex > 0 || material.IsRasterWater == true)
+    {
+        return Status::Unsupported;
+    }
+    inoutItem.Bounds = boundsWorld;
+    return Status::Ready;
+}
+Status Renderer::State::CreateSkinBindings(Item& inoutItem) noexcept
+{
+    const StaticArray<usize, ITEM_LEVEL_COUNT> meshes{inoutItem.MeshSlot, Access::Slot(inoutItem.Input.LodGeometry)};
+    for (usize level = 0; level < ITEM_LEVEL_COUNT; ++level)
+    {
+        if (inoutItem.SkinPoseSlots[level] == NO_SKIN_POSE)
+        {
+            continue;
+        }
+        const MaterialRecord& material = Materials[inoutItem.MaterialSlot];
+        const MeshRecord& mesh = MeshRecords[meshes[level]];
+        StaticArray<rhi::RasterBindingResource, rhi::RASTER_BINDING_COUNT> resources{};
+        usize count = DescribeMaterialBindings(material, resources);
+        resources[count] = {};
+        resources[count].Binding = LUDUS_SKIN_INFLUENCE_BINDING;
+        resources[count].Buffer = mesh.Influences;
+        resources[count].Size = mesh.VertexCount * sizeof(internal::SkinInfluenceRecord);
+        ++count;
+        resources[count] = {};
+        resources[count].Binding = LUDUS_SKIN_PALETTE_BINDING;
+        resources[count].Buffer = SkinPoses.GetPalette(inoutItem.SkinPoseSlots[level], resources[count].Size);
+        ++count;
+        const Status created = rhi::CreateBindingSet(Device,
+                                                     Programs[material.ProgramSlot].Layout,
+                                                     {resources.GetData(), count},
+                                                     inoutItem.SkinBindings[level]);
+        if (Accepted(created) == false)
+        {
+            return created;
+        }
+    }
+    return Status::Ready;
+}
+void Renderer::State::DestroySkinBindings(Item& inoutItem) const noexcept
+{
+    for (rhi::BindingSetHandle& bindings : inoutItem.SkinBindings)
+    {
+        static_cast<void>(rhi::Destroy(Device, bindings));
+        bindings = {};
+    }
 }
 Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& output) noexcept
 {
@@ -4511,6 +4886,8 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
         destination.MeshSlot = Access::Slot(item.Geometry);
         destination.MaterialSlot = materialSlot;
         destination.UniformSlot = uniformSlot;
+        destination.SkinPoseSlots = {NO_SKIN_POSE, NO_SKIN_POSE};
+        destination.SkinBindings = {};
         if (math::TryTransformAabb(item.Transform,
                                    mState->MeshRecords[destination.MeshSlot].Bounds,
                                    destination.Bounds) != math::MathStatus::Success)
@@ -4534,6 +4911,11 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
                      math::Max(b.Max.Y, coarse.Max.Y),
                      math::Max(b.Max.Z, coarse.Max.Z)};
         }
+        status = mState->AdmitSkinnedItem(item, destination);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
         if (materialSlot != NO_MATERIAL && mState->Materials[materialSlot].Lit)
         {
             const auto& bounds = destination.Bounds;
@@ -4543,6 +4925,18 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
             {
                 return Status::InvalidDescription;
             }
+        }
+    }
+    for (usize i = 0; i < count; ++i)
+    {
+        status = mState->CreateSkinBindings(snapshot.Items[i]);
+        if (Accepted(status) == false)
+        {
+            for (usize created = 0; created <= i; ++created)
+            {
+                mState->DestroySkinBindings(snapshot.Items[created]);
+            }
+            return status;
         }
     }
     for (auto& used : snapshot.HasGroup)
@@ -4584,6 +4978,13 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
         if (snapshot.Items[i].UniformSlot != NO_UNIFORM)
         {
             mState->UniformSets.Retain(snapshot.Items[i].UniformSlot);
+        }
+        for (const usize pose : snapshot.Items[i].SkinPoseSlots)
+        {
+            if (pose != NO_SKIN_POSE)
+            {
+                mState->SkinPoses.Retain(pose);
+            }
         }
     }
     snapshot.Count = count;
@@ -4918,6 +5319,7 @@ Status Renderer::PrepareView(Snapshot handle,
     if (math::IsFinite(description.MaximumTerrainErrorMetres) == false || description.MaximumTerrainErrorMetres < 0 ||
         math::IsFinite(description.LodHysteresis) == false || description.LodHysteresis < 0 ||
         description.LodHysteresis > 0.5F ||
+        (description.HasPreviousCamera == true && math::IsFinite(description.PreviousWorldToClip) == false) ||
         (description.EnableLod && (description.LodWidth == 0 || description.LodHeight == 0)))
     {
         return Status::InvalidDescription;
@@ -4925,6 +5327,14 @@ Status Renderer::PrepareView(Snapshot handle,
     if (description.Depth == DepthConvention::ReverseZ && mState->ViewsSetup != Status::Ready)
     {
         return Status::NotReady;
+    }
+    if (description.ShouldPrepareMotion == true)
+    {
+        const Status motion = PollMotion();
+        if (motion != Status::Ready)
+        {
+            return motion == Status::Pending ? Status::NotReady : motion;
+        }
     }
     math::Vector3 cameraForward;
     if (math::TryNormalize(description.CameraForward, cameraForward) != math::MathStatus::Success)
@@ -5240,7 +5650,11 @@ Status Renderer::PrepareView(Snapshot handle,
             result.ShadowFallbacks +=
                 material.ShadowSlot != NO_SHADOW && (static_cast<uint32>(candidate.Data.Eye.W) & 1U) == 0 ? 1U : 0U;
         }
-        if (description.Reference == false && view.DrawCount != 0 &&
+        const State::Item& source = snapshot->Items[candidate.Item];
+        const usize level = candidate.Coarse == true ? 1 : 0;
+        const bool isSkinned = source.SkinPoseSlots[0] != NO_SKIN_POSE;
+        if (description.Reference == false && isSkinned == false && view.DrawCount != 0 &&
+            view.Packets[view.DrawCount - 1].SkinPoseSlot == NO_SKIN_POSE &&
             view.Packets[view.DrawCount - 1].MeshSlot == candidate.MeshSlot &&
             view.Packets[view.DrawCount - 1].Terrain.Offset == candidate.Terrain.Offset &&
             view.Packets[view.DrawCount - 1].Pass == item.Pass &&
@@ -5251,8 +5665,15 @@ Status Renderer::PrepareView(Snapshot handle,
         }
         else
         {
-            view.Packets[view.DrawCount++] =
-                {candidate.MeshSlot, i, 1, item.Pass, candidate.MaterialSlot, candidate.UniformSlot, candidate.Terrain};
+            view.Packets[view.DrawCount++] = {candidate.MeshSlot,
+                                              i,
+                                              1,
+                                              item.Pass,
+                                              candidate.MaterialSlot,
+                                              candidate.UniformSlot,
+                                              candidate.Terrain,
+                                              isSkinned == true ? source.SkinPoseSlots[level] : NO_SKIN_POSE,
+                                              isSkinned == true ? source.SkinBindings[level] : rhi::BindingSetHandle{}};
         }
     }
     // Limit per-view work to the largest individually drawn opaque mesh. A
@@ -5349,6 +5770,16 @@ Status Renderer::PrepareView(Snapshot handle,
         }
     }
     status = Status::Ready;
+    if (description.ShouldPrepareMotion == true)
+    {
+        status = mState->PrepareMotionInstances(*snapshot, description, opaqueCount, view);
+        if (Accepted(status) == false)
+        {
+            return status;
+        }
+    }
+    const Status motionStatus = status;
+    status = Status::Ready;
     if (count != 0)
     {
         const usize bytes = count * sizeof(Instance);
@@ -5371,9 +5802,13 @@ Status Renderer::PrepareView(Snapshot handle,
         }
         if (Accepted(status) == false)
         {
+            static_cast<void>(rhi::Destroy(mState->Device, view.MotionInstances));
+            view.MotionInstances = {};
+            view.HasMotion = false;
             return status;
         }
     }
+    status = motionStatus == Status::Pending ? motionStatus : status;
     view.Grid = Move(gridBuffers);
     if (view.Grid.Get() != nullptr)
     {
@@ -5493,7 +5928,193 @@ Status Renderer::GetStatus(PreparedView handle) const noexcept
             }
         }
     }
+    for (usize i = 0; i < view->DrawCount; ++i)
+    {
+        if (view->Packets[i].SkinPoseSlot != NO_SKIN_POSE)
+        {
+            const Status ready = rhi::GetStatus(mState->Device, view->Packets[i].SkinBindings);
+            if (ready != Status::Ready)
+            {
+                return ready;
+            }
+        }
+    }
+    if (view->HasMotion == true && view->MotionCount != 0)
+    {
+        const Status ready = rhi::GetStatus(mState->Device, view->MotionInstances);
+        if (ready != Status::Ready)
+        {
+            return ready;
+        }
+    }
     return view->Visible == 0 ? Status::Ready : rhi::GetStatus(mState->Device, view->Instances);
+}
+Status Renderer::InitializeMotion(const rhi::RasterShaderDescription& rigidVertex,
+                                  const rhi::RasterShaderDescription& fragment,
+                                  const rhi::RasterShaderDescription* skinnedVertexOrNull) noexcept
+{
+    if (mState.Get() == nullptr || mState->Setup != Status::Ready)
+    {
+        return Status::NotReady;
+    }
+    State& s = *mState;
+    const Status admitted = RendererAdmission(s.Device);
+    if (admitted != Status::Ready)
+    {
+        return admitted;
+    }
+    rhi::RasterCapabilities capabilities;
+    const Status ready = rhi::GetRasterCapabilities(s.Device, capabilities);
+    if (ready != Status::Ready)
+    {
+        return ready;
+    }
+    if (capabilities.HdrColor == false || s.HasVisibilityInputs == true || s.IsTransparent == true ||
+        (skinnedVertexOrNull != nullptr && CanReadSkinBuffers(s.Device) == false))
+    {
+        return Status::Unsupported;
+    }
+    usize bytes = 0;
+    if (TryMultiply(usize(s.Capacities.Objects), sizeof(internal::MotionInstance), bytes) == false ||
+        bytes > s.Capacities.HostBytes - s.HostBytes)
+    {
+        return Status::CapacityExceeded;
+    }
+    Array<internal::MotionInstance> instances;
+    if (instances.TryEnsureCapacity(s.Capacities.Objects) == false ||
+        instances.TryResize(s.Capacities.Objects) == false)
+    {
+        return Status::OutOfMemory;
+    }
+    rhi::BindingLayoutHandle skinLayout;
+    if (skinnedVertexOrNull != nullptr)
+    {
+        const Status layout = s.SkinPoses.GetMotionLayout(s.Device, skinLayout);
+        if (layout != Status::Ready)
+        {
+            return layout;
+        }
+    }
+    const Status status =
+        s.Motion.Initialize(s.Device, sizeof(Vertex), rigidVertex, skinnedVertexOrNull, fragment, skinLayout);
+    if (Accepted(status) == true)
+    {
+        s.MotionInstances = Move(instances);
+        s.HostBytes += bytes;
+    }
+    return status;
+}
+Status Renderer::PollMotion() noexcept
+{
+    return mState.Get() == nullptr ? Status::NotReady : mState->Motion.Poll(mState->Device);
+}
+Status Renderer::State::PrepareMotionInstances(const SnapshotRecord& snapshot,
+                                               const ViewDescription& description,
+                                               usize opaqueCount,
+                                               ViewRecord& inoutView) noexcept
+{
+    for (usize i = 0; i < opaqueCount; ++i)
+    {
+        const Candidate& candidate = Candidates[i];
+        const Item& item = snapshot.Items[candidate.Item];
+        const usize pose = item.SkinPoseSlots[candidate.Coarse == true ? 1 : 0];
+        const math::Affine3& previousTransform =
+            item.Input.HasPreviousTransform == true ? item.Input.PreviousTransform : item.Input.Transform;
+        const math::Matrix4& previousWorldToClip =
+            description.HasPreviousCamera == true ? description.PreviousWorldToClip : description.WorldToClip;
+        const math::Matrix4 previousClip = previousWorldToClip * Matrix(previousTransform);
+        if (math::IsFinite(previousClip) == false)
+        {
+            return Status::InvalidDescription;
+        }
+        const math::Matrix4 previousRows = math::Transpose(previousClip);
+        internal::MotionInstance& instance = MotionInstances[i];
+        for (usize row = 0; row < CLIP_ROW_COUNT; ++row)
+        {
+            instance.Rows[row] = candidate.Data.Rows[row];
+            instance.PreviousRows[row] = previousRows.Columns[row];
+        }
+        const bool hasHistory = description.HasPreviousCamera == true && item.Input.HasPreviousTransform == true &&
+                                (pose == NO_SKIN_POSE || SkinPoses.HasHistory(pose) == true);
+        instance.History = {hasHistory == true ? 1.0F : 0.0F, 0, 0, 0};
+    }
+    Status status = Status::Ready;
+    if (opaqueCount != 0)
+    {
+        const usize bytes = opaqueCount * sizeof(internal::MotionInstance);
+        status = rhi::CreateBuffer(Device,
+                                   {rhi::BufferRole::Vertex, bytes},
+                                   {reinterpret_cast<const uint8*>(MotionInstances.GetData()), bytes},
+                                   inoutView.MotionInstances);
+    }
+    inoutView.MotionCount = opaqueCount;
+    inoutView.HasMotion = Accepted(status);
+    return status;
+}
+Status Renderer::DrawMotionView(PreparedView handle, const rhi::RasterPassDescription& description) noexcept
+{
+    Status status = GetStatus(handle);
+    if (status != Status::Ready)
+    {
+        return status;
+    }
+    const State& s = *mState;
+    const State::ViewRecord& view = s.ViewRecords[Access::Slot(handle)];
+    if (view.HasMotion == false)
+    {
+        return Status::InvalidDescription;
+    }
+    rhi::TextureDescription texture;
+    status = rhi::GetTextureDescription(s.Device, description.Color, texture);
+    if (status != Status::Ready)
+    {
+        return status;
+    }
+    if (texture.Attachment == false || texture.Format != rhi::RasterFormat::Rgba16Float)
+    {
+        return Status::Unsupported;
+    }
+    const auto hasMotion = [&s, &view](const State::Packet& packet) noexcept {
+        return packet.Pass == Layer::Opaque && packet.First < view.MotionCount &&
+               (packet.MaterialSlot == NO_MATERIAL || s.Materials[packet.MaterialSlot].Alpha == MaterialAlpha::Opaque);
+    };
+    for (usize i = 0; i < view.DrawCount; ++i)
+    {
+        if (hasMotion(view.Packets[i]) == true && view.Packets[i].SkinPoseSlot != NO_SKIN_POSE &&
+            s.Motion.HasSkinning() == false)
+        {
+            return Status::Unsupported;
+        }
+    }
+    const bool isReverse = view.Depth == DepthConvention::ReverseZ;
+    rhi::RasterPassDescription pass = description;
+    pass.ClearDepth = isReverse == true ? 0.0F : 1.0F;
+    status = rhi::BeginRasterPass(s.Device, pass);
+    for (usize i = 0; i < view.DrawCount && status == Status::Ready; ++i)
+    {
+        const State::Packet& packet = view.Packets[i];
+        if (hasMotion(packet) == false)
+        {
+            continue;
+        }
+        const State::MeshRecord& mesh = s.MeshRecords[packet.MeshSlot];
+        const bool isSkinned = packet.SkinPoseSlot != NO_SKIN_POSE;
+        const rhi::RasterVertexSlice slices[]{{mesh.Vertices, 0, mesh.VertexCount * sizeof(Vertex)},
+                                              {view.MotionInstances,
+                                               packet.First * sizeof(internal::MotionInstance),
+                                               packet.Count * sizeof(internal::MotionInstance)}};
+        status = rhi::DrawIndexed(
+            s.Device,
+            {s.Motion.GetPipeline(isSkinned, isReverse),
+             isSkinned == true ? s.SkinPoses.GetMotionBindings(packet.SkinPoseSlot) : s.Motion.GetRigidBindings(),
+             slices,
+             mesh.Indices,
+             packet.Terrain.Offset,
+             packet.Terrain.Count == 0 ? mesh.IndexCount : packet.Terrain.Count,
+             mesh.VertexCount,
+             packet.Count});
+    }
+    return status;
 }
 Status Renderer::Submit(PreparedView handle, rhi::SurfaceHandle surface, rhi::SubmissionToken& completion) noexcept
 {
@@ -6651,11 +7272,14 @@ Status Renderer::DrawShadowAtlas(ShadowAtlas handle, uint32 reservedDraws) noexc
             const auto& mesh = s.MeshRecords[packet.MeshSlot];
             auto pipeline = s.FlatShadow;
             auto bindings = s.Bindings;
-            if (packet.MaterialSlot != NO_MATERIAL && s.Materials[packet.MaterialSlot].Alpha == MaterialAlpha::Masked)
+            // Skinned casters need their program's vertex stage; its shadow fragment stores the same raster depth.
+            const bool isSkinned = packet.SkinPoseSlot != NO_SKIN_POSE;
+            if (packet.MaterialSlot != NO_MATERIAL &&
+                (isSkinned == true || s.Materials[packet.MaterialSlot].Alpha == MaterialAlpha::Masked))
             {
                 const auto& material = s.Materials[packet.MaterialSlot];
                 pipeline = s.Programs[material.ProgramSlot].ShadowPipeline;
-                bindings = material.Bindings;
+                bindings = isSkinned == true ? packet.SkinBindings : material.Bindings;
             }
             const rhi::RasterVertexSlice slices[]{
                 {mesh.Vertices, 0, mesh.VertexCount * sizeof(Vertex)},
@@ -6784,16 +7408,23 @@ Status Renderer::prepareDeferredShadows(Snapshot snapshot,
                         return Status::OutOfMemory;
                     }
                     draw.Triangles += uint64{s.MeshRecords[item.MeshSlot].IndexCount} / TRIANGLE_INDEX_COUNT;
-                    if (packets.GetSize() > draw.FirstPacket &&
+                    const bool isSkinned = item.SkinPoseSlots[0] != NO_SKIN_POSE;
+                    const bool hasMaterialPipeline = isMasked == true || isSkinned == true;
+                    if (isSkinned == false && packets.GetSize() > draw.FirstPacket &&
+                        packets[packets.GetSize() - 1].IsSkinned == false &&
                         packets[packets.GetSize() - 1].MeshSlot == item.MeshSlot &&
                         packets[packets.GetSize() - 1].IsMasked == isMasked &&
                         (isMasked == false || packets[packets.GetSize() - 1].MaterialSlot == item.MaterialSlot))
                     {
                         ++packets[packets.GetSize() - 1].Count;
                     }
-                    else if (packets.TryAdd(
-                                 {item.MeshSlot, isMasked == true ? item.MaterialSlot : 0, isMasked, first, 1}) ==
-                             false)
+                    else if (packets.TryAdd({item.MeshSlot,
+                                             hasMaterialPipeline == true ? item.MaterialSlot : 0,
+                                             isMasked,
+                                             first,
+                                             1,
+                                             isSkinned,
+                                             item.SkinBindings[0]}) == false)
                     {
                         return Status::OutOfMemory;
                     }
@@ -6976,11 +7607,11 @@ Status Renderer::drawDeferredShadows(PreparedView frameView, internal::DeferredS
             const State::MeshRecord& mesh = s.MeshRecords[packet.MeshSlot];
             rhi::RasterPipelineHandle pipeline = s.FlatShadow;
             rhi::BindingSetHandle bindings = s.Bindings;
-            if (packet.IsMasked == true)
+            if (packet.IsMasked == true || packet.IsSkinned == true)
             {
                 const State::MaterialRecord& material = s.Materials[packet.MaterialSlot];
                 pipeline = s.Programs[material.ProgramSlot].ShadowPipeline;
-                bindings = material.Bindings;
+                bindings = packet.IsSkinned == true ? packet.SkinBindings : material.Bindings;
             }
             const rhi::RasterVertexSlice slices[]{
                 {mesh.Vertices, 0, mesh.VertexCount * sizeof(Vertex)},

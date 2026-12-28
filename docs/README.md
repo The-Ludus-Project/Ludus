@@ -118,6 +118,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 
 - [Associative container benchmark](development/tools/container-bench.md)
 - [Audio content sample](examples/audio-content.md)
+- [Character demo](examples/character-demo.md)
 - [Compare surface light](examples/diffraction-power.md)
 - [Cook and capture staircase2](examples/reference-scene.md)
 - [Edit the lighting in Light Court](examples/light-court.md)
