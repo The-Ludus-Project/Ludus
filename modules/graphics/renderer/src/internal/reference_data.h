@@ -277,7 +277,11 @@ inline constexpr usize REFERENCE_COMPUTE_READBACKS = 4;
 /// Committed-sum bytes read back per pixel: emission/count, direct/status, indirect.
 inline constexpr usize REFERENCE_COMPUTE_SUM_BYTES = LUDUS_REFERENCE_SUM_WORDS * sizeof(math::Vector4);
 /// Accumulation bytes per pixel on the device: committed sums and their compensation.
-inline constexpr usize REFERENCE_COMPUTE_PIXEL_BYTES = LUDUS_REFERENCE_PIXEL_WORDS * sizeof(math::Vector4);
+[[nodiscard]] constexpr usize GetComputePixelBytes(bool hasStrands) noexcept
+{
+    return (LUDUS_REFERENCE_PIXEL_WORDS + (hasStrands == true ? LUDUS_REFERENCE_STRAND_CONTINUATION_WORDS : 0)) *
+           sizeof(math::Vector4);
+}
 /// Reduced dispatch status bytes read back after every sample.
 inline constexpr usize REFERENCE_COMPUTE_STATUS_BYTES = LUDUS_REFERENCE_STATUS_WORDS * sizeof(math::Vector4);
 /// Apply a completed dispatch status without publishing pixels; preserves the addressed
@@ -312,17 +316,19 @@ struct ReferenceComputePipelines final
     rhi::RasterStatus Setup = rhi::RasterStatus::Pending;
 };
 /// Preserve the packed preview fields, including the reference-specific uses of Tile.
-/// A trailing uint4 distinguishes band-aware kernels in binding reflection.
+/// Two trailing uint4 words distinguish band-aware kernels in binding reflection.
 struct ReferenceComputeParameters final
 {
     StaticArray<uint8, LUDUS_GPU_PREVIEW_PARAMETERS_BYTES> Scene{};
     uint32 FirstRow = 0;
     uint32 EndRow = 0;
+    uint32 StrandDepth = 0;
+    uint32 StrandPixelOffset = 0;
     /// One-based start of the LUDUS_REFERENCE_LENS_WORDS thin-lens words; zero for a pinhole.
     uint32 LensWord = 0;
-    uint32 Reserved = 0;
+    StaticArray<uint32, 3> Reserved{};
 };
-static_assert(sizeof(ReferenceComputeParameters) == LUDUS_GPU_PREVIEW_PARAMETERS_BYTES + sizeof(math::Vector4));
+static_assert(sizeof(ReferenceComputeParameters) == LUDUS_GPU_PREVIEW_PARAMETERS_BYTES + 2 * sizeof(math::Vector4));
 
 /// One GPU-compute capture's device buffers and dispatch/readback progress.
 /// Destruction releases tickets and destroys handles; the RHI retains accepted
@@ -339,6 +345,7 @@ struct ReferenceComputeJob final
     bool IsBindingsCreated = false;
     ReferenceComputeParameters Uniform;
     uint32 BandIndex = 0;
+    usize AccumulationBytes = 0;
     usize SceneBytes = 0;
     usize TexelBytes = 0;
     usize GpuBytes = 0;
@@ -415,6 +422,8 @@ struct ReferenceJob final
     ReferenceSceneData Scene;
     ReferenceStrandScene StrandScene;
     ReferenceFiberParameters StrandMaterial;
+    math::Vector3 StrandBacklightDirectionWorld{};
+    bool ShouldGroupByStrand = false;
     usize StrandGeometryByteBudget = 0;
     Array<ReferenceSurfaceData> FlatSurfaces;
     uint64 SourceGeneration = 0;

@@ -3,8 +3,9 @@
 // Private GPU-compute RT1 ABI, shared verbatim by host dispatch/readback and
 // renderer_reference.slang. The packed scene and Parameters block reuse the GPU
 // preview layout (renderer_gpu_preview_layout.h) followed by a uint4 Band with
-// first row, exclusive end row, the one-based start of the optional thin-lens words and one reserved component. Strides
-// count 16-byte words. Update the kernel version when changing anything below.
+// first row, exclusive end row, strand depth and strand pixel offset, then a uint4 LensLayout with the one-based start
+// of the optional thin-lens words and three reserved components. Strides count 16-byte words. Update the kernel version
+// when changing anything below.
 #define LUDUS_REFERENCE_KERNEL_VERSION 25
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
@@ -166,9 +167,9 @@
 #define LUDUS_REFERENCE_LENS_FIRST_DIMENSION                                                                           \
     (LUDUS_REFERENCE_MEDIUM_FIRST_DIMENSION + LUDUS_REFERENCE_MEDIUM_DIMENSIONS * LUDUS_REFERENCE_MAX_DEPTH)
 #define LUDUS_REFERENCE_LENS_DIMENSIONS 2
-// Band.z holds the one-based word offset of the lens words after the packed scene; zero is a pinhole. AXIS_X: the unit
-// world axis of the first blade vertex, with the aperture radius in world units in w. AXIS_Y: the axis completing the
-// aperture plane, with the reciprocal focus distance (zero at infinity) in w. FORWARD: the unit view axis, with the
+// LensLayout.x holds the one-based word offset of the lens words after the packed scene; zero is a pinhole. AXIS_X: the
+// unit world axis of the first blade vertex, with the aperture radius in world units in w. AXIS_Y: the axis completing
+// the aperture plane, with the reciprocal focus distance (zero at infinity) in w. FORWARD: the unit view axis, with the
 // blade count (zero for a circle) in w.
 #define LUDUS_REFERENCE_LENS_WORDS 3
 #define LUDUS_REFERENCE_LENS_AXIS_X_WORD 0
@@ -258,6 +259,8 @@
 // the pixel's dispatch status, word 2 indirect transport plus its validation failure code.
 #define LUDUS_REFERENCE_SUM_WORDS 3
 #define LUDUS_REFERENCE_PIXEL_WORDS 6
+// Strand kernels append the next ray, throughput and identity to the two sum planes.
+#define LUDUS_REFERENCE_STRAND_CONTINUATION_WORDS 3
 
 // Status words written by the reduction pass: (minimum samples, maximum samples,
 // committed pixels, invalid pixels), (closest, visibility, null BSDF, roulette),

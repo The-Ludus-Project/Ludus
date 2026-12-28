@@ -1,4 +1,5 @@
 add_library(ludus_scene_cook STATIC
+    src/static_groom.cpp
     src/scene_cook.cpp src/asset_publication.cpp src/asset_store.cpp src/scene_assets.cpp src/python_compat.cpp src/python_json.cpp src/native_files.cpp src/uuid.cpp
     src/importers/import_diagnostics.cpp src/importers/decimal_number.cpp src/importers/transform_utilities.cpp
     src/importers/pbrt/pbrt_tokenizer.cpp src/importers/pbrt/ply_reader.cpp
@@ -11,11 +12,12 @@ add_library(ludus_scene_cook STATIC
 add_library(Ludus::SceneCook ALIAS ludus_scene_cook)
 set_target_properties(ludus_scene_cook PROPERTIES EXPORT_NAME SceneCook)
 target_sources(ludus_scene_cook PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
-    FILES include/ludus/content/scene_cook/asset_publication.h include/ludus/content/scene_cook/scene_cook.h include/ludus/content/scene_cook/scene_assets.h
+    FILES include/ludus/content/scene_cook/static_groom.h
+    include/ludus/content/scene_cook/asset_publication.h include/ludus/content/scene_cook/scene_cook.h include/ludus/content/scene_cook/scene_assets.h
     include/ludus/content/scene_cook/best_effort_import.h include/ludus/content/scene_cook/limits.h)
 target_link_libraries(ludus_scene_cook
-    PUBLIC Ludus::Content Ludus::FoundationContainers Ludus::FoundationIdentity Ludus::FoundationStrings
-    PRIVATE Ludus::GameplayCamera Ludus::PhysicalCameraSource Ludus::SceneFormat Ludus::SceneSource Ludus::ContentVoxel Ludus::FoundationMath Ludus::FoundationParsingJson Ludus::FoundationHash Ludus::FoundationThreading ludus_stb_image ludus_mikktspace)
+    PUBLIC Ludus::Content Ludus::FoundationParsingJson Ludus::FoundationGeometry Ludus::FoundationContainers Ludus::FoundationIdentity Ludus::FoundationStrings
+    PRIVATE Ludus::GameplayCamera Ludus::PhysicalCameraSource Ludus::SceneFormat Ludus::SceneSource Ludus::ContentVoxel Ludus::FoundationMath Ludus::FoundationHash Ludus::FoundationThreading ludus_stb_image ludus_mikktspace)
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     # Win32 file operations; the POSIX ones in native_files.cpp compile out.
     target_sources(ludus_scene_cook PRIVATE src/native_files_windows.cpp)

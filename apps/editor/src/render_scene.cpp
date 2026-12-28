@@ -13,6 +13,7 @@
 #include "internal/world_document.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
+#include "internal/world_static_groom.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_layers.h"
 #include "internal/world_virtual_detector.h"
@@ -280,6 +281,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.DistanceFields = authored.DistanceFields;
     inoutScene.Detector = authored.Detector;
     inoutScene.Medium = authored.Medium;
+    inoutScene.GroomOrNull = authored.GroomOrNull;
     inoutScene.Atmosphere = authored.Atmosphere;
     inoutScene.IsAtmosphereSunSwitchedOff = authored.IsAtmosphereSunSwitchedOff;
     inoutScene.IsAtmosphereMoonSwitchedOff = authored.IsAtmosphereMoonSwitchedOff;
@@ -2304,6 +2306,32 @@ bool RenderScene::Load(const QString& root,
                     QStringLiteral("Invalid luminaire half extent, beam profile or position, or a conflicting source "
                                    "identity."));
     }
+    if (world.Draft().contains(WORLD_STATIC_GROOM) == true)
+    {
+        content::scene_cook::StaticGroomSettings settings;
+        QByteArray source;
+        if (ParseWorldGroom(world.Draft().value(WORLD_STATIC_GROOM).toObject(), settings, outError) == false ||
+            Read(canonical,
+                 QString::fromUtf8(settings.Source.Data),
+                 source,
+                 outError,
+                 static_cast<int64>(content::scene_cook::MAX_GROOM_SOURCE_BYTES)) == false)
+        {
+            outError += QStringLiteral(" Check staticGroom.source and reduce the file to %1 bytes or less.")
+                            .arg(content::scene_cook::MAX_GROOM_SOURCE_BYTES);
+            return false;
+        }
+        if (AttachWorldGroom(settings, source, candidate, outError) == false)
+        {
+            return false;
+        }
+        assetsIdentity += QCryptographicHash::hash(source, QCryptographicHash::Sha256);
+        const math::Aabb3 groomBounds = candidate.GroomOrNull->BoundsWorld;
+        const math::Aabb3 combined = bounds == true ? math::Merge({low, high}, groomBounds) : groomBounds;
+        low = combined.Min;
+        high = combined.Max;
+        bounds = true;
+    }
     candidate.Center = (low + high) * 0.5F;
     candidate.Radius = bounds ? math::Max(0.001F, math::Length(high - low) * 0.5F) : 1.0F;
     candidate.AssetsIdentity = QCryptographicHash::hash(assetsIdentity, QCryptographicHash::Sha256);
@@ -2709,9 +2737,9 @@ float64 RenderScene::MeterDirectionalIlluminance(math::Vector3 upWorld) const no
 
 bool RenderScene::ShouldUseEmptyWorldView() const noexcept
 {
-    return Identity.isEmpty() == false && Objects.isEmpty() == true && Voxels.isEmpty() == true &&
-           DistanceFields.isEmpty() == true && Detector.IsPresent() == false && AnalyticSurfaces.isEmpty() == true &&
-           Atmosphere.IsEnabled == false && AtmosphereStatus.isEmpty() == true;
+    return GroomOrNull == nullptr && Identity.isEmpty() == false && Objects.isEmpty() == true &&
+           Voxels.isEmpty() == true && DistanceFields.isEmpty() == true && Detector.IsPresent() == false &&
+           AnalyticSurfaces.isEmpty() == true && Atmosphere.IsEnabled == false && AtmosphereStatus.isEmpty() == true;
 }
 QHash<QString, math::Aabb3> CollectSceneObjectBounds(const RenderScene& scene)
 {
@@ -2783,6 +2811,11 @@ bool RenderScene::TryGetBounds(const QString& id, math::Aabb3& outBoundsWorld) c
 {
     math::Aabb3 candidate = math::EmptyAabb3();
     bool hasPoint = false;
+    if (id.isEmpty() == true && GroomOrNull != nullptr)
+    {
+        candidate = GroomOrNull->BoundsWorld;
+        hasPoint = true;
+    }
     if (Definition != nullptr && Definition->Meshes.GetSize() != static_cast<usize>(Meshes.size()))
     {
         return false;

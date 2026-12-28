@@ -5612,14 +5612,44 @@ No traversal falls back to another. Work runs on the editor's GUI thread
 in short slices, so large images at high sample counts take minutes with the CPU
 oracle. GPU compute splits large samples into [row bands](../architecture/renderer-systems.md#gpu-compute-reference).
 Progress advances after the last band. The displayed image updates at powers
-of two, every 16th sample and at completion. A capture needs a lit scene
-(an authored light or an emissive surface). Content outside the reference
+of two, every 16th sample and at completion. A capture needs an authored
+light, an emissive surface or a [static groom with a backlight](#capture-a-static-groom). Content outside the reference
 profile fails with an explanation and keeps any samples already taken. Examples
 are a non-finite or zero-length vertex normal, or a texture format the
 profile does not retain. The integrator's declared limits apply: RGB only, no
 transmission or volumes, a fixed texture mip and a truncated depth. See the
 [reference workflow and frozen profile](../architecture/renderer-systems.md#reference-workflow-and-frozen-profile).
 Stopping the viewport's device cancels a running capture.
+
+#### Capture a static groom
+
+Use a separate default World for a static strand reference. Copy
+[lock.world.json](https://github.com/The-Ludus-Project/Ludus/blob/develop/tests/sdk_consumer/static_groom/lock.world.json)
+into your project and put the [Hair Curls black lock](benchmark-scenes.md#check-the-hair-curls-strand-proxy-budget)
+at `black_hair.pbrt` under the project root. The optional top-level
+`staticGroom` object is edited in JSON. Keep the geometry include with
+the World when moving the project.
+
+- `source` names a regular project-relative PBRT file. Use only cylindrical
+  uniform cubic B-splines with `point3 P` in world metres and a single
+  positive `float width` diameter per shape, in the order used by Hair Curls.
+  The limits are 32 MiB of source, 10,000 strands, 4–128 controls per strand,
+  640,000 total spans and 1 GiB of combined geometry. Trim the include
+  before reloading if it exceeds a limit.
+- `absorption` is a nonnegative linear RGB triple per fiber radius.
+  `backlight` is nonnegative peak RGB radiance with at least one positive
+  component. The light peaks along −Z and falls off as the squared cosine.
+- `camera.eye` is a world position. The orthographic camera looks down −Z
+  with +Y up. Give its vertical `span` and positive `near` and `far`
+  distances in metres, with `near` less than `far`.
+
+Open the World and select **Static groom** as the viewport camera.
+Choose **Reference…**, **RT1 reference** and **CPU oracle** or **GPU compute**.
+Set **Custom** to 64 samples and depth to 8 for a study pass. The viewport
+grid and ordinary raster views do not display strands. Omit other geometry,
+lights, Atmosphere and media. See the [capture profile](../architecture/renderer-systems.md#static-strands-in-reference-captures)
+for output channels and [paired reproduction](benchmark-scenes.md#reproduce-the-saved-groom-comparison)
+for the exact dimensions and seeds.
 
 #### Capture the render graph
 
@@ -5847,6 +5877,57 @@ measurement of the same detector. An edited World makes the shown measurement st
 
 [What a cell holds](render-graph-authoring.md#what-a-cell-holds) defines the values,
 and [Virtual detector limits](render-graph-authoring.md#virtual-detector-limits) lists what is not measured.
+
+#### Measure the shipped knife edge and slit
+
+`tests/scenes/diffraction/virtual-detector` holds two Worlds that are ready to measure.
+Each has one point source at (0, 0, 0.5) m, a screen at z = 0 and a 0.8 m square
+detector at z = −1 m with 121 × 121 cells and a 5 mm wavelength. Nothing else is in
+them, so they need no wall, mesh or import.
+
+| World | Screen entities | Opening |
+| --- | --- | --- |
+| `authoring/knife-edge.world.json` | **Knife** covers x < 0 | x > 0 |
+| `authoring/single-slit.world.json` | **Left screen** covers x < −0.025 m, **Right screen** covers x > 0.025 m | 50 mm, centred |
+
+1. Choose **File → Open Project** and select that folder. To use the
+   Worlds in your own project, copy the two files into its `authoring` folder instead.
+2. Choose **World → Open World…**, then `authoring/knife-edge.world.json`.
+3. Open **Reference… → Detector** and choose **Measure**. At x = 0 the relative power is
+   one quarter. In the lit half it ripples around 1, and in the shadow it falls towards 0.
+4. Open `authoring/single-slit.world.json` and measure again. The power is symmetric
+   about x = 0 and peaks at about 1.32 there.
+5. To move a boundary, select a screen and change **Position X** in **Properties**. The
+   edge is at the entity's origin. Clear **Enabled** on **Right screen** to go from two
+   boundaries to one. Choose **Apply Changes**, then measure.
+6. To move the window, change the detector's **Position**. The boundaries stay in place.
+7. **Undo** restores each edit. **Save** writes both the screen and the detector to the
+   World, and a reopened World measures the same values.
+8. To compare with the GPU, follow step 3 of
+   [Measure a field on a virtual detector](#measure-a-field-on-a-virtual-detector).
+
+![Relative power along the middle row of the detector. Behind the knife edge it rises through 0.25 at x = 0 to a first maximum of 1.37 and then oscillates around 1. Behind the slit it peaks at 1.32 at x = 0 and falls to small side lobes. Points of the exact solution lie on both curves](../assets/editor/virtual-detector-diffraction-worlds.png)
+
+The curves are the saved Worlds' measurements. The points are the exact solution, which
+shares no code with the measurement.
+
+To build the knife edge from an empty project:
+
+1. Choose **World → New World…** and remove any light that it contains.
+2. Choose **Add World Preset → Analytic Half-Plane** and set **Rotation Z** to 180. The
+   screen now covers x < 0.
+3. Choose **Add World Preset → Point Light** and set **Position** to 0, 0, 0.5.
+4. Choose **Add World Preset → Virtual Detector**. Set **Width** and **Height** to 0.8,
+   and **Columns** and **Rows** to 121. Apply the changes, save and measure.
+5. For the slit, set **Position X** of the half-plane to −0.025. Add a second **Analytic
+   Half-Plane** and set its **Position X** to 0.025.
+
+A detector takes at most 65,536 samples, so 121 × 121 cells allow only one footprint
+sample. To average each cell over 4 × 4 points, set **Columns** and **Rows** to 61 first.
+
+The detector is an Editor and SDK measurement: Play and cooked games do not run it. The
+[control scenes](../architecture/scene-source-format.md#analytic-diffraction-controls)
+list the tested values and tolerances.
 
 #### Measure wave power around a PEC screen
 

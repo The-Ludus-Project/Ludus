@@ -375,7 +375,8 @@ struct ReferenceRenderingOptions final
     /// True only when GpuCompute receives the renderer_reference_strand trace kernel.
     /// That kernel exclusively admits compact static strand captures.
     bool HasStrandTrace = false;
-    /// GpuCompute submissions per sample. Zero selects the measured row budget. A positive
+    /// GpuCompute row bands per sample. Strand captures submit one segment per tile per depth,
+    /// including the final escape query. Zero selects the measured row budget. A positive
     /// count overrides it, capped at the image height. One forces a full-image dispatch
     /// for comparisons and can exceed the device timeout on expensive captures.
     ludus::foundation::uint32 GpuBandCount = 0;
@@ -713,7 +714,8 @@ private:
 };
 /// Raw unexposed linear means and sample count for one top-left-oriented pixel.
 /// AOVs sum to Radiance: primary visible emission/sky, first-surface direct transport,
-/// and later indirect transport. Overlays, denoising and tone mapping are excluded.
+/// and later indirect transport. With ShouldGroupByStrand, Direct includes every single-ID
+/// path and Indirect requires at least two different IDs. Overlays, denoising and tone mapping are excluded.
 struct ReferencePixel final
 {
     /// Scene-linear RGB mean, zero while Samples is zero.

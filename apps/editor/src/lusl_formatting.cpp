@@ -85,17 +85,19 @@ QString FormatLuslDocument(CodeDocumentController& inoutDocument)
     return FormatLuslDocument(inoutDocument, {}, {}, cache);
 }
 
-QString FormatLuslDocument(CodeDocumentController& inoutDocument,
-                           const QString& projectRoot,
-                           const QString& sourcePath,
-                           LuslFormatCache& inoutCache)
+ShaderStyleResolution ResolveShaderFormatStyle(const QString& projectRoot,
+                                               const QString& sourcePath,
+                                               language::ShaderDialect dialect,
+                                               LuslFormatCache& inoutCache)
 {
+    ShaderStyleResolution resolution;
     if (inoutCache.StyleOrNull.Get() == nullptr)
     {
         inoutCache.StyleOrNull.Reset(new (std::nothrow) language::FormatStyle);
         if (inoutCache.StyleOrNull.Get() == nullptr)
         {
-            return QStringLiteral("Shader formatting needs more memory. Free memory and retry.");
+            resolution.Message = QStringLiteral("Shader formatting needs more memory. Free memory and retry.");
+            return resolution;
         }
     }
     language::FormatStyle& style = *inoutCache.StyleOrNull;
@@ -107,33 +109,49 @@ QString FormatLuslDocument(CodeDocumentController& inoutDocument,
         if (native.isEmpty() == true ||
             root.Open({native.constData(), static_cast<usize>(native.size())}).Succeeded() == false)
         {
-            return QStringLiteral("Reopen the project folder to resolve shader formatting. The source was retained.");
+            resolution.Message =
+                QStringLiteral("Reopen the project folder to resolve shader formatting. The source was retained.");
+            return resolution;
         }
         path = QDir(projectRoot).relativeFilePath(sourcePath).toUtf8();
     }
     const Sha256Digest previous = style.Revision;
-    const language::Status status = language::ResolveFormatStyle(root,
-                                                                 {path.constData(), static_cast<usize>(path.size())},
-                                                                 language::ShaderDialect::Lusl,
-                                                                 style);
-    QString diagnostic;
+    const language::Status status =
+        language::ResolveFormatStyle(root, {path.constData(), static_cast<usize>(path.size())}, dialect, style);
+    resolution.IsReady = status == language::Status::Ready;
+    resolution.IsNewRevision = previous != style.Revision;
     if (style.Diagnostics.IsEmpty() == false)
     {
         const language::StyleProperty& first = style.Diagnostics[0];
-        diagnostic = QStringLiteral("%1:%2 %3. %4")
-                         .arg(QString::fromUtf8(first.Path.GetData()))
-                         .arg(first.Line)
-                         .arg(QString::fromUtf8(first.Key.GetData()), QString::fromUtf8(first.Repair.GetData()));
+        resolution.Message =
+            QStringLiteral("%1:%2 %3. %4")
+                .arg(QString::fromUtf8(first.Path.GetData()))
+                .arg(first.Line)
+                .arg(QString::fromUtf8(first.Key.GetData()), QString::fromUtf8(first.Repair.GetData()));
     }
-    if (status != language::Status::Ready)
+    if (resolution.IsReady == false)
     {
-        if (diagnostic.isEmpty() == true)
-        {
-            diagnostic = QStringLiteral("Free memory and retry.");
-        }
-        return QStringLiteral("Shader formatting failed. The source was retained. %1").arg(diagnostic);
+        resolution.Message = QStringLiteral("Shader formatting failed. The source was retained. %1")
+                                 .arg(resolution.Message.isEmpty() == true ? QStringLiteral("Free memory and retry.")
+                                                                           : resolution.Message);
     }
-    const QString result = ApplyFormatting(inoutDocument, style);
-    return diagnostic.isEmpty() == true || previous == style.Revision ? result : result + QLatin1Char(' ') + diagnostic;
+    return resolution;
+}
+
+QString FormatLuslDocument(CodeDocumentController& inoutDocument,
+                           const QString& projectRoot,
+                           const QString& sourcePath,
+                           LuslFormatCache& inoutCache)
+{
+    const ShaderStyleResolution resolution =
+        ResolveShaderFormatStyle(projectRoot, sourcePath, language::ShaderDialect::Lusl, inoutCache);
+    if (resolution.IsReady == false)
+    {
+        return resolution.Message;
+    }
+    const QString result = ApplyFormatting(inoutDocument, *inoutCache.StyleOrNull);
+    return resolution.Message.isEmpty() == true || resolution.IsNewRevision == false
+               ? result
+               : result + QLatin1Char(' ') + resolution.Message;
 }
 } // namespace ludus::editor

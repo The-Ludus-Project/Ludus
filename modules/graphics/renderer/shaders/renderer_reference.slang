@@ -52,6 +52,7 @@ LUDUS_SHADER_BINDING(LUDUS_REFERENCE_PARAMETERS_BINDING) cbuffer Parameters
     uint4 SurfaceLayout; // surface stride, analytic light offset, profile version, environment offset + 1
     uint4 Tile;          // directional prefix length, medium offset/count, optional sky offset + 1
     uint4 Band;
+    uint4 LensLayout; // one-based start of the thin-lens words, reserved
 };
 LUDUS_SHADER_BINDING(LUDUS_REFERENCE_SCENE_BINDING) StructuredBuffer<uint4> sceneWords;
 LUDUS_SHADER_BINDING(LUDUS_REFERENCE_ACCUMULATION_BINDING) RWStructuredBuffer<float4> accumulation;
@@ -460,7 +461,7 @@ Hit TraceScene(Ray ray, bool isVisibility)
 // Replace a pinhole ray by the thin-lens ray of the same film point (BendReferenceCameraRay in reference_scene.cpp).
 bool BendCameraRay(uint pixel, uint sample, inout Ray inoutRay)
 {
-    uint lensWord = Band.z - 1;
+    uint lensWord = LensLayout.x - 1;
     float4 axisXAndRadius = SceneValue(lensWord + LUDUS_REFERENCE_LENS_AXIS_X_WORD);
     float4 axisYAndInverseFocus = SceneValue(lensWord + LUDUS_REFERENCE_LENS_AXIS_Y_WORD);
     float4 forwardAndBlades = SceneValue(lensWord + LUDUS_REFERENCE_LENS_FORWARD_WORD);
@@ -555,7 +556,7 @@ bool GenerateCameraRay(uint pixel, uint sample, out Ray outRay)
     outRay.DirectionWorld = directionWorld;
     outRay.MinimumDistanceWorld = minimumWorld;
     outRay.MaximumDistanceWorld = distanceWorld;
-    return Band.z == 0 ? true : BendCameraRay(pixel, sample, outRay);
+    return LensLayout.x == 0 ? true : BendCameraRay(pixel, sample, outRay);
 }
 
 // --- Sampling ---------------------------------------------------------------

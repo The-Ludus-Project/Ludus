@@ -202,8 +202,8 @@ public:
     ViewportReferenceCapture& operator=(const ViewportReferenceCapture&) = delete;
 
     /// Freeze scene and camera and begin preparation. view must describe width x height with the
-    /// viewport's camera. Any earlier capture is released first. Failure leaves the capture Failed
-    /// (or Idle for invalid arguments) and sets outError.
+    /// viewport's camera. Profile and shader checks precede release of any earlier capture.
+    /// Failure sets outError. A static groom uses the frozen World spans and backlight.
     [[nodiscard]] bool Start(graphics::rhi::DeviceHandle device,
                              graphics::rhi::SurfaceHandle surface,
                              const RenderScene& scene,
@@ -315,6 +315,7 @@ private:
     graphics::renderer::ReferenceCapture mCapture{};
     /// The frozen scene's absorbing medium, borrowing the generation's boundary corners.
     graphics::renderer::ReferenceMediumDescription mMedium{};
+    graphics::renderer::ReferenceStrandCaptureDescription mStrands{};
     ReferenceLightArray mLights{};
 #if !defined(Q_OS_WASM)
     /// Background resolution of the Atmosphere sky. Dropping it lets the job finish on its own copies.

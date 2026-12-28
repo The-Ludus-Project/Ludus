@@ -207,6 +207,28 @@ void RetireBand(ReferenceComputeJob& inoutCompute) noexcept
     inoutCompute.IsBindingsCreated = false;
 }
 
+// The 32 x 4 Hair Curls strip fits in two groups. Keep the same bound when
+// a viewport has many rows or even one row exceeds the measured workload.
+constexpr uint32 STRAND_SEGMENT_PIXELS = 2 * LUDUS_REFERENCE_GROUP_WIDTH;
+
+[[nodiscard]] uint32 GetRemainingBandPixels(const ReferenceJob& job) noexcept
+{
+    const ReferenceComputeParameters& uniform = job.Compute->Uniform;
+    return (uniform.EndRow - uniform.FirstRow) * job.Description.Width - uniform.StrandPixelOffset;
+}
+
+[[nodiscard]] bool HasAnotherStrandTile(const ReferenceJob& job) noexcept
+{
+    return job.StrandScene.Spans.IsEmpty() == false && GetRemainingBandPixels(job) > STRAND_SEGMENT_PIXELS;
+}
+
+// Keep a long strand walk off the device watchdog. Only the final segment of the last band
+// reduces the image. Terminated pixels keep their per-sample status across later segments.
+[[nodiscard]] bool HasAnotherStrandSegment(const ReferenceJob& job) noexcept
+{
+    return job.StrandScene.Spans.IsEmpty() == false && job.Compute->Uniform.StrandDepth < job.Description.MaxDepth;
+}
+
 // Import every buffer of the shared binding set, then order trace -> reduce writes.
 Status BuildDispatchGraph(const ReferenceComputePipelines& pipelines,
                           const ReferenceJob& job,
@@ -214,8 +236,7 @@ Status BuildDispatchGraph(const ReferenceComputePipelines& pipelines,
 {
     const ReferenceComputeJob& compute = *job.Compute;
     const rhi::DeviceHandle device = compute.Device;
-    const usize pixels = usize(job.Description.Width) * job.Description.Height;
-    const usize accumulationBytes = pixels * REFERENCE_COMPUTE_PIXEL_BYTES;
+    const usize accumulationBytes = compute.AccumulationBytes;
     Status status = rhi::CreateOrderedGraph(device, outGraph);
     rhi::GraphVersion parameters;
     rhi::GraphVersion scene;
@@ -304,13 +325,17 @@ Status BuildDispatchGraph(const ReferenceComputePipelines& pipelines,
     {
         // An optical capture reaches here only with the optical kernel (BeginReferenceCapture checks it).
         const bool isOptical = job.Description.OpticalWavelengthWorld > 0;
+        const bool hasStrands = job.StrandScene.Spans.IsEmpty() == false;
+        const uint32 width =
+            hasStrands == true ? math::Min(STRAND_SEGMENT_PIXELS, GetRemainingBandPixels(job)) : job.Description.Width;
         status = appendPass("Reference compute transport",
                             isOptical == true ? pipelines.OpticalTracePipeline : pipelines.TracePipeline,
-                            (job.Description.Width + LUDUS_REFERENCE_GROUP_WIDTH - 1) / LUDUS_REFERENCE_GROUP_WIDTH,
-                            compute.Uniform.EndRow - compute.Uniform.FirstRow);
+                            (width + LUDUS_REFERENCE_GROUP_WIDTH - 1) / LUDUS_REFERENCE_GROUP_WIDTH,
+                            hasStrands == true ? 1 : compute.Uniform.EndRow - compute.Uniform.FirstRow);
     }
     // All bands read the same minimum count. Reduce the entire image once, including failed pixels.
-    if (status == Status::Ready && compute.Uniform.EndRow == job.Description.Height)
+    if (status == Status::Ready && compute.Uniform.EndRow == job.Description.Height &&
+        HasAnotherStrandSegment(job) == false && HasAnotherStrandTile(job) == false)
     {
         status = appendPass("Reference compute reduction", pipelines.ReducePipeline, 1, 1);
     }
@@ -366,11 +391,10 @@ Status AdvanceSetup(const ReferenceComputePipelines& pipelines, ReferenceJob& in
     }
     if (compute.IsBindingsCreated == false)
     {
-        const usize pixels = usize(inoutJob.Description.Width) * inoutJob.Description.Height;
         const StaticArray<rhi::RasterBindingResource, LUDUS_REFERENCE_BINDING_COUNT> resources{{
             {LUDUS_REFERENCE_PARAMETERS_BINDING, compute.Parameters, 0, sizeof(compute.Uniform)},
             {LUDUS_REFERENCE_SCENE_BINDING, compute.Scene, 0, compute.SceneBytes},
-            {LUDUS_REFERENCE_ACCUMULATION_BINDING, compute.Accumulation, 0, pixels * REFERENCE_COMPUTE_PIXEL_BYTES},
+            {LUDUS_REFERENCE_ACCUMULATION_BINDING, compute.Accumulation, 0, compute.AccumulationBytes},
             {LUDUS_REFERENCE_STATUS_BINDING, compute.Status, 0, REFERENCE_COMPUTE_STATUS_BYTES},
             {LUDUS_REFERENCE_TEXELS_BINDING, compute.Texels, 0, compute.TexelBytes},
             {LUDUS_REFERENCE_LTC_TABLE_BINDING, pipelines.LtcTable, 0, sizeof(LTC_TABLE)},
@@ -441,10 +465,28 @@ Status AdvanceWaitDispatch(ReferenceJob& inoutJob) noexcept
     {
         return completion == Status::Pending ? completion : Fail(inoutJob, completion);
     }
-    if (compute.Uniform.EndRow < inoutJob.Description.Height)
+    const bool hasNextSegment = HasAnotherStrandSegment(inoutJob);
+    const bool hasNextTile = HasAnotherStrandTile(inoutJob);
+    if (hasNextSegment == true || hasNextTile == true || compute.Uniform.EndRow < inoutJob.Description.Height)
     {
         RetireBand(compute);
-        ++compute.BandIndex;
+        if (hasNextSegment == true)
+        {
+            ++compute.Uniform.StrandDepth;
+        }
+        else
+        {
+            compute.Uniform.StrandDepth = 0;
+            if (hasNextTile == true)
+            {
+                compute.Uniform.StrandPixelOffset += STRAND_SEGMENT_PIXELS;
+            }
+            else
+            {
+                compute.Uniform.StrandPixelOffset = 0;
+                ++compute.BandIndex;
+            }
+        }
         inoutJob.Stage = ReferenceStage::Dispatch;
         return Status::Pending;
     }
@@ -480,10 +522,12 @@ Status AdvanceReadStatus(ReferenceJob& inoutJob) noexcept
         return Fail(inoutJob, status);
     }
     static_assert(STATUS_WORD_COUNT > FAILURE_REASON_WORD, "status words cover every decoded field");
-    if (compute.BandIndex != 0)
+    if (compute.BandIndex != 0 || compute.Uniform.StrandDepth != 0 || compute.Uniform.StrandPixelOffset != 0)
     {
         RetireBand(compute);
         compute.BandIndex = 0;
+        compute.Uniform.StrandPixelOffset = 0;
+        compute.Uniform.StrandDepth = 0;
     }
     compute.Failure = ApplyReferenceComputeStatus(bytes, inoutJob.Info);
     if (compute.Failure == Status::Ready &&
@@ -779,7 +823,8 @@ Status CreateReferenceComputeJob(const ReferenceComputeInputs& inputs, Reference
     usize accumulationBytes = 0;
     usize gpuBytes = 0;
     if (inputs.Parameters.GetSize() != sizeof(GpuPreviewUniform) || pixels > LUDUS_REFERENCE_INVALID_PIXEL ||
-        TryMultiply(pixels, REFERENCE_COMPUTE_PIXEL_BYTES, accumulationBytes) == false ||
+        TryMultiply(pixels, GetComputePixelBytes(inoutJob.StrandScene.Spans.IsEmpty() == false), accumulationBytes) ==
+            false ||
         TryAdd(sceneBytes, texelBytes, gpuBytes) == false || TryAdd(gpuBytes, accumulationBytes, gpuBytes) == false ||
         TryAdd(gpuBytes, sizeof(ReferenceComputeParameters) + REFERENCE_COMPUTE_STATUS_BYTES, gpuBytes) == false ||
         inputs.Zeros.GetSize() < math::Max(accumulationBytes, REFERENCE_COMPUTE_STATUS_BYTES))
@@ -835,6 +880,7 @@ Status CreateReferenceComputeJob(const ReferenceComputeInputs& inputs, Reference
     core::UniquePtr<ReferenceComputeJob> job(allocation);
     job->Device = device;
     job->SceneBytes = sceneBytes;
+    job->AccumulationBytes = accumulationBytes;
     job->TexelBytes = texelBytes;
     job->GpuBytes = gpuBytes;
     job->ChunkPixels = chunkPixels;
@@ -915,7 +961,8 @@ Status ResumeReferenceCompute(ReferenceJob& inoutJob) noexcept
 {
     ReferenceComputeJob& compute = *inoutJob.Compute;
     const bool isIdle = inoutJob.Stage == ReferenceStage::Complete || inoutJob.Stage == ReferenceStage::Failed ||
-                        (inoutJob.Stage == ReferenceStage::Dispatch && compute.BandIndex == 0);
+                        (inoutJob.Stage == ReferenceStage::Dispatch && compute.BandIndex == 0 &&
+                         compute.Uniform.StrandDepth == 0 && compute.Uniform.StrandPixelOffset == 0);
     inoutJob.Info.Complete = false;
     if (isIdle == false)
     {

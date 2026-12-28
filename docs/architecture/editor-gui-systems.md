@@ -1604,25 +1604,27 @@ A skip on those paths supplies no rendered evidence.
 
 ### When the response fails after a write
 
-Once [SceneCook](../../modules/content/scene_cook/src/scene_assets.cpp)
-has replaced a level or published an import, acquiring a shared lock,
-assembling the closure, reading warnings or encoding a response can still
-fail. An editor rollback can restore a view but cannot undo a durable
-write. [#4261](https://github.com/The-Ludus-Project/Ludus/issues/4261) should distinguish these outcomes in the existing
-operation protocol.
+[SceneCook](../../modules/content/scene_cook/src/scene_assets.cpp) prepares the
+closure, warnings, import records and encoded response before replacing a
+level or catalog. The project writer lock covers preparation, the baseline
+check, replacement and readback. A caller that needs to recover a lost
+response passes an `EditorSceneReceipt` to `OperateEditorScene`. Keep it with
+the request's project, operation and destination. The receipt identifies
+the exact bytes installed, independently of the JSON response. The
+response's legacy `committed` field still refers only to catalog imports.
 
-| Observed state | Editor action |
+| Receipt | Editor action |
 | --- | --- |
-| Rejected before publication | Preserve the accepted disk baseline, draft and preview. Repair and retry against that baseline. |
-| Published and verified | Advance the baseline to the confirmed revision once. Preserve undo history. |
-| Published but response incomplete | Recover the response for that revision without resubmitting the write. Report what was saved and what needs refresh. |
-| Publication uncertain or another writer intervened | Read back the level and catalog under the existing ownership rules. Compare the expected and proposed revisions. Preserve divergent bytes for conflict resolution. |
+| `None` | No replacement occurred. On rejection retain the previous disk baseline, draft and preview. Repair the reported input before retrying. |
+| `SyncPending` | The rename succeeded. Retry the directory sync and check the installed bytes with `VerifyEditorScenePublication`. |
+| `Unverified` | Recheck the revision under the project lock. If access fails or the bytes differ, preserve the draft and the other writer's file. Restore access or compare with disk before retrying. |
+| `Verified` | Advance the saved digest or accept the prepared import once, even after a late cancellation. Undo edits the World without republishing its catalog. |
 
-Preflight source checks and response work where possible. Exercise a
-missing original with `ShouldVerifySourceInputs` enabled through the
-API, and a late read failure through the ordinary Editor. Check revision
-digests and restart behavior in both cases. A blind second save could
-overwrite the revision that caused the conflict.
+If a reply is missing, the Editor verifies the receipt and uses the retained
+draft or already decoded import candidate. It reports recovery in the
+operation status. Verification never repeats the write. Saving the World
+is still a separate action from importing its catalog. The paired
+`ImportSavedLevel` transaction has its own rollback contract.
 
 ### Project graph owns native World output
 
