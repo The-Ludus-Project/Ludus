@@ -1391,7 +1391,8 @@ void WorldWorkspace::initializeTerrainAuthoring()
     connect(Render_, &RenderPanel::Loaded, this, &WorldWorkspace::terrainBoundLoaded);
     connect(&Render_->Preview(), &RenderPreview::FrameReady, this, [this, panel]() {
         if (panel->Stage == WorldTerrainPanel::Request::DrawingWorld &&
-            panel->DrawingIdentity == Render_->Preview().Scene().Identity)
+            panel->DrawingIdentity == Render_->Preview().Scene().Identity &&
+            Render_->Preview().HasCurrentSceneFrame() == true)
         {
             finishTerrainPreview(true);
         }
@@ -1652,8 +1653,8 @@ void WorldWorkspace::terrainBoundLoaded(bool isAccepted)
         finishTerrainPreview(false, Render_->GetLoadError());
         return;
     }
-    if (PreviewViewport::CanPresent() == false ||
-        (Render_->Preview().FrameAvailable() == true && Render_->Preview().Scene().Identity == panel.PriorIdentity))
+    if (PreviewViewport::CanPresent() == false || (Render_->Preview().HasCurrentSceneFrame() == true &&
+                                                   Render_->Preview().Scene().Identity == panel.PriorIdentity))
     {
         finishTerrainPreview(true);
         return;

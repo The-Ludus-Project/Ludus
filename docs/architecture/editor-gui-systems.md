@@ -1576,16 +1576,34 @@ mark later stages complete because a file became shorter.
 
 ### Which completion may accept an import
 
-The [level workspace](../../apps/editor/src/level_workspace.cpp) uses
-`AwaitingViewport_` to wait for a first frame before calling `CommitImport`
-or `CommitCandidate`. The [built-in producer](../../apps/editor/src/render_preview.cpp)
-can poll a previously submitted frame before it restarts scene resources.
-The browser graph also has a completed image identity. A `FrameReady`
-signal by itself says only that a producer finished. The delegated graph
-already [checks the current extraction](../../apps/editor/src/renderer_workspace.cpp)
-before notifying the preview. Check every path through the receiving
-workspace in [#4260](https://github.com/The-Ludus-Project/Ludus/issues/4260). The following ordering is a proposed regression
-from source review.
+A `FrameReady` signal says only that a producer finished: the
+[built-in producer](../../apps/editor/src/render_preview.cpp) polls a submitted
+frame before it restarts scene resources, so a frame of scene A can complete
+after B was requested. The preview therefore advances its World revision
+(`RenderPreview::GetWorldRevision`) for every scene it installs or clears,
+including a scene that returns to an earlier identity, and
+`BeginValidationFrame` gives each waiting operation its own request token. Each
+producer records a `PreviewFrameIdentity` (validation request, World revision,
+device and scene identity) with the work it submits and reports it on completion
+(`GetCompletedFrameIdentity`):
+
+| Producer | Identity recorded | Reported |
+| --- | --- | --- |
+| Built-in raster view, native and browser | When the view is prepared, then with its submission | When that submission completes |
+| Project graph on the desktop | With the World extraction, in the [renderer workspace](../../apps/editor/src/renderer_workspace.cpp) | `NotifyProjectFrame`, when the presented revision is that extraction |
+| [Browser project graph](../../apps/editor/src/browser_render_graph.cpp) | With its submission | When its image is read back |
+
+The [level workspace](../../apps/editor/src/level_workspace.cpp) stores the
+candidate's request, revision and scene identity while `AwaitingViewport_` is set
+and calls `CommitImport` or `CommitCandidate` only for a frame that reports all of
+them. The terrain draft preview has no request of its own and checks the World
+revision and scene identity (`HasCurrentSceneFrame`). An extraction failure is
+recorded with its World revision, so one that arrives late cannot reject the next
+World.
+
+A completed frame of A stays pending so a viewport can still take it. If none does
+while the shown image is also leased, the preview returns that frame's image when B
+needs one to draw into. Otherwise B could wait for its first frame forever.
 
 | Event | Display and GPU lifetime | Document and catalog |
 | --- | --- | --- |
@@ -1598,9 +1616,22 @@ from source review.
 The workspace owns the pending operation. The producer owns submission
 identity, completion and resource retirement. Join them at acceptance
 using the identities captured at submission. Reading the current scene
-when a callback fires cannot establish which scene it drew. Keep explicit
-paths for identical live content, empty scenes and unavailable presentation.
-A skip on those paths supplies no rendered evidence.
+when a callback fires cannot establish which scene it drew.
+
+The browser viewport draws straight to its page canvas, so a submitted frame of B can
+replace A's image there before B is accepted. Only the document and catalog wait.
+
+Three paths commit without waiting for a new frame. Identical content reuses the
+completed frame when that frame drew the current scene; an older one makes the
+operation wait. An empty scene has nothing to draw. A viewport that cannot
+present says so in place of the image. A skip on those paths supplies no
+rendered evidence.
+
+A failure of the shared GPU device ends the pending operation whichever scene
+was in flight, because B then has no device to draw on. The rollback restores A
+and the author retries.
+[Import frame evidence](../development/editor-workspace.md#import-frame-evidence)
+records the tested producers and images.
 
 ### When the response fails after a write
 

@@ -1859,6 +1859,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
             if (mPreviewSourceOrNull != nullptr && mPreviewOrNull->GetPresentedRevision() == mPreviewRevision &&
                 mPreviewSourceOrNull->Scene().Identity == mPreviewSceneIdentity &&
                 mPreviewSourceOrNull->GetWorldRevision() == mPreviewWorldRevision &&
+                mExtractedWorldRevision == mPreviewWorldRevision &&
                 mPreviewSourceOrNull->GetDeviceSerial() == mPreviewDeviceSerial)
             {
                 const PreviewFrameIdentity frame
@@ -2926,7 +2927,12 @@ QString RendererWorkspace::GetRenderProblem() const
 }
 QString RendererWorkspace::GetScenePreparationProblem() const
 {
-    if (mExtractionProblem.isEmpty() == false)
+    // A problem of the scene before the current one says nothing about the scene now being prepared.
+    const bool hasCurrentExtractionProblem =
+        mExtractionProblem.isEmpty() == false &&
+        (mPreviewSourceOrNull == nullptr ||
+         mPreviewSourceOrNull->GetWorldRevision() == mExtractionProblemWorldRevision);
+    if (hasCurrentExtractionProblem == true)
     {
         return mExtractionProblem;
     }
@@ -2953,7 +2959,9 @@ QString RendererWorkspace::GetScenePreparationProblem() const
         }
     }
 #endif
-    return GetRenderProblem();
+    // An extraction problem still set here belongs to an earlier scene; report the build problem behind it.
+    const QString problem = GetRenderProblem();
+    return mExtractionProblem.isEmpty() == false && problem == mExtractionProblem ? mBuildProblem : problem;
 }
 void RendererWorkspace::prepareDefaultPreview()
 {
@@ -3162,6 +3170,19 @@ void RendererWorkspace::setProblem(QString& inoutProblem, const QString& text)
     {
         inoutProblem = text;
         renderStatus();
+        Q_EMIT RenderProblemChanged();
+    }
+}
+void RendererWorkspace::setExtractionProblem(const QString& text)
+{
+    const uint64 worldRevision = mPreviewSourceOrNull != nullptr ? mPreviewSourceOrNull->GetWorldRevision() : 0;
+    // The same text for another scene is a new failure: an operation waiting for that scene needs its signal.
+    const bool isRepeatedForNewScene =
+        text.isEmpty() == false && mExtractionProblem == text && mExtractionProblemWorldRevision != worldRevision;
+    mExtractionProblemWorldRevision = worldRevision;
+    setProblem(mExtractionProblem, text);
+    if (isRepeatedForNewScene == true)
+    {
         Q_EMIT RenderProblemChanged();
     }
 }
@@ -7115,8 +7136,10 @@ void RendererWorkspace::SetPreviewSource(RenderPreview* sourceOrNull)
     refreshDeviceProfile();
     mPreviewDeviceSerial = 0;
     mPreviewSceneIdentity.clear();
+    mExtractionProblemWorldRevision = 0;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     mPreviewWorldRevision = 0;
+    mExtractedWorldRevision = 0;
     mPreviewValidationRequest = 0;
 #endif
     mArePreviewInputsDirty = true;
@@ -7513,7 +7536,7 @@ void RendererWorkspace::ServicePreview()
             // problem: the World viewport draws the empty World with its built-in view meanwhile.
             if (scene.Identity != mPreviewSceneIdentity || worldRevision != mPreviewWorldRevision)
             {
-                setProblem(mExtractionProblem, {});
+                setExtractionProblem({});
                 mPreviewStatus->setText(
                     QStringLiteral("The World has no objects yet; the graph renders once it has some."));
                 mPreviewSceneIdentity = scene.Identity;
@@ -7527,10 +7550,11 @@ void RendererWorkspace::ServicePreview()
                                                                          static_cast<uint32>(target.height()),
                                                                          view,
                                                                          error);
-            if (hasView == false && scene.Identity != mPreviewSceneIdentity)
+            if (hasView == false && scene.Identity.isEmpty() == false &&
+                (scene.Identity != mPreviewSceneIdentity || worldRevision != mPreviewWorldRevision))
             {
                 mPreviewStatus->setText(error);
-                setProblem(mExtractionProblem, error);
+                setExtractionProblem(error);
             }
             view.RasterExposureStops = mPreviewSourceOrNull->GetRasterExposureStops();
             const ViewportExposure exposure = mPreviewSourceOrNull->ResolveExposure();
@@ -7576,7 +7600,7 @@ void RendererWorkspace::ServicePreview()
                                                   RenderGraphMaterialSource::Preview,
                                                   shouldOmitVoxelChunkMeshes) == true)
                     {
-                        setProblem(mExtractionProblem, {});
+                        setExtractionProblem({});
                         extraction.ContentRevision = mPreviewRevision;
                         extraction.SequenceRevision = sequenceRevision;
                         preview.SetExtraction(extraction);
@@ -7584,7 +7608,7 @@ void RendererWorkspace::ServicePreview()
                     }
                     else
                     {
-                        setProblem(mExtractionProblem, error);
+                        setExtractionProblem(error);
                         mPreviewStatus->setText(error);
                     }
                 }
@@ -7600,6 +7624,7 @@ void RendererWorkspace::ServicePreview()
                                                   hasMovedCamera);
                     mPreviewSceneIdentity = scene.Identity;
                     mPreviewWorldRevision = worldRevision;
+                    mExtractedWorldRevision = worldRevision;
                     mPreviewValidationRequest = validationRequest;
                     mPreviewSurfaceBake = surfaceBake;
                     mSequencePreviewRevision = sequenceRevision;

@@ -1,5 +1,6 @@
 #include "budget_planner.h"
 
+#include "front_end_support.h"
 #include "transform_utilities.h"
 
 #include <ludus/content/scene_format/luscn.h>
@@ -12,12 +13,6 @@ namespace
 {
 namespace format = content::scene_format;
 constexpr uint32 MAX_REPORTED_COUNT = ~uint32{0};
-
-[[nodiscard]] bool IsCancelled(const Cancellation* cancelOrNull) noexcept
-{
-    return cancelOrNull != nullptr && cancelOrNull->Requested != nullptr &&
-           cancelOrNull->Requested(cancelOrNull->ContextOrNull) == true;
-}
 
 [[nodiscard]] bool IsEmissive(const IrShape& shape) noexcept
 {
@@ -206,13 +201,97 @@ usize CountMaterialTrailingRecordBytes(const CookPlan& plan) noexcept
     return bytes;
 }
 
+namespace
+{
+/// Add placement to the object of (slot, sourceNode) among the objects from first on, creating it when needed.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): the material slot, then the placement index
+[[nodiscard]] bool
+AddObjectPlacement(const SceneIr& scene, uint32 slot, uint32 placementIndex, usize first, CookPlan& inoutPlan) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
+{
+    const Placement& placement = inoutPlan.Placements[placementIndex];
+    PlannedObject* objectOrNull = nullptr;
+    for (usize i = first; i < inoutPlan.Objects.GetSize() && objectOrNull == nullptr; ++i)
+    {
+        PlannedObject& existing = inoutPlan.Objects[i];
+        objectOrNull = existing.Slot == slot && existing.SourceNode == placement.SourceNode ? &existing : nullptr;
+    }
+    if (objectOrNull == nullptr)
+    {
+        objectOrNull = inoutPlan.Objects.TryAddInPlace();
+        if (objectOrNull == nullptr)
+        {
+            return false;
+        }
+        objectOrNull->Slot = slot;
+        objectOrNull->SourceNode = placement.SourceNode;
+    }
+    const IrMesh& mesh = scene.Meshes[scene.Shapes[placement.Shape].Mesh];
+    objectOrNull->VertexCount += static_cast<uint32>(mesh.GetVertexCount());
+    objectOrNull->IndexCount += static_cast<uint32>(mesh.Indices.GetSize());
+    return objectOrNull->Placements.TryAdd(placementIndex);
+}
+
+/// Fill inoutPlan.Objects from its slots and placements.
+[[nodiscard]] Status PlanObjects(const SceneIr& scene, CookPlan& inoutPlan) noexcept
+{
+    Array<uint32> slotOfPlacement;
+    if (slotOfPlacement.TryResize(inoutPlan.Placements.GetSize(), IR_NONE) == false)
+    {
+        return Status::OutOfMemory;
+    }
+    for (usize slot = 0; slot < inoutPlan.Materials.GetSize(); ++slot)
+    {
+        const usize first = inoutPlan.Objects.GetSize();
+        for (const uint32 placement : inoutPlan.Materials[slot].Placements)
+        {
+            slotOfPlacement[placement] = static_cast<uint32>(slot);
+            if (inoutPlan.Placements[placement].SourceNode == IR_NONE &&
+                AddObjectPlacement(scene, static_cast<uint32>(slot), placement, first, inoutPlan) == false)
+            {
+                return Status::OutOfMemory;
+            }
+        }
+    }
+    // A node's placements are contiguous in neither list when its mesh is instanced, so group them by node first.
+    Array<Array<uint32>> placementsOfNode;
+    if (placementsOfNode.TryResize(scene.SourceNodes.GetSize()) == false)
+    {
+        return Status::OutOfMemory;
+    }
+    for (usize i = 0; i < inoutPlan.Placements.GetSize(); ++i)
+    {
+        const uint32 node = inoutPlan.Placements[i].SourceNode;
+        if (node != IR_NONE && slotOfPlacement[i] != IR_NONE &&
+            placementsOfNode[node].TryAdd(static_cast<uint32>(i)) == false)
+        {
+            return Status::OutOfMemory;
+        }
+    }
+    for (const Array<uint32>& placements : placementsOfNode)
+    {
+        const usize first = inoutPlan.Objects.GetSize();
+        for (const uint32 placement : placements)
+        {
+            if (AddObjectPlacement(scene, slotOfPlacement[placement], placement, first, inoutPlan) == false)
+            {
+                return Status::OutOfMemory;
+            }
+        }
+    }
+    return Status::Ok;
+}
+} // namespace
+
 Status
 PlanBudget(const SceneIr& scene, DiagnosticLog& inoutLog, CookPlan& outPlan, const Cancellation* cancelOrNull) noexcept
 {
     CookPlan plan;
     // 1. Expand placements.
-    const auto addPlacement = [&](uint32 shape, const math::Matrix4d& transform, bool isInstanced) noexcept -> bool {
+    const auto addPlacement =
+        [&](uint32 shape, const math::Matrix4d& transform, bool isInstanced, uint32 sourceNode) noexcept -> bool {
         Placement placement;
+        placement.SourceNode = sourceNode;
         placement.Shape = shape;
         placement.Transform = transform;
         placement.IsInstanced = isInstanced;
@@ -220,7 +299,7 @@ PlanBudget(const SceneIr& scene, DiagnosticLog& inoutLog, CookPlan& outPlan, con
     };
     for (const uint32 shape : scene.WorldShapes)
     {
-        if (addPlacement(shape, scene.Shapes[shape].Transform, false) == false)
+        if (addPlacement(shape, scene.Shapes[shape].Transform, false, scene.Shapes[shape].SourceNode) == false)
         {
             return Status::OutOfMemory;
         }
@@ -229,7 +308,10 @@ PlanBudget(const SceneIr& scene, DiagnosticLog& inoutLog, CookPlan& outPlan, con
     {
         for (const uint32 shape : scene.Objects[instance.Object].Shapes)
         {
-            if (addPlacement(shape, MultiplyMatrices(instance.Transform, scene.Shapes[shape].Transform), true) == false)
+            if (addPlacement(shape,
+                             MultiplyMatrices(instance.Transform, scene.Shapes[shape].Transform),
+                             true,
+                             instance.SourceNode) == false)
             {
                 return Status::OutOfMemory;
             }
@@ -678,6 +760,26 @@ PlanBudget(const SceneIr& scene, DiagnosticLog& inoutLog, CookPlan& outPlan, con
         foundation::Sort(planned.Placements.GetData(),
                          planned.Placements.GetSize(),
                          [](uint32 left, uint32 right) noexcept { return left < right; });
+    }
+    // 5. Split the slots into objects: merged placements first, then every source node's own.
+    const Status planned = PlanObjects(scene, plan);
+    if (planned != Status::Ok)
+    {
+        return planned;
+    }
+    const usize objectLimit = math::Min(usize{format::IMPORT_LIMITS.Meshes}, usize{format::IMPORT_LIMITS.Objects});
+    const usize addedObjects = plan.Objects.GetSize() - math::Min(plan.Objects.GetSize(), plan.Materials.GetSize());
+    geometryBytes += uint64{addedObjects} * (sizeof(format::MeshRecord) + sizeof(format::ObjectRecordV3));
+    if (plan.Objects.GetSize() > objectLimit || geometryBytes > format::IMPORT_LIMITS.BundleBytes)
+    {
+        MessageBuilder message;
+        (void)message.Append("nodes with Ludus properties need ")
+            .AppendUnsigned(plan.Objects.GetSize())
+            .Append(" meshes of ")
+            .AppendUnsigned(objectLimit)
+            .Append("; remove the ludus_ properties from nodes that need no component, or join those meshes");
+        (void)inoutLog.Add(DiagnosticSeverity::Error, codes::LIMIT_EXCEEDED, {}, 0, message.GetView());
+        return Status::Invalid;
     }
     outPlan = static_cast<CookPlan&&>(plan);
     return Status::Ok;

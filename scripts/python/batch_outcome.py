@@ -13,13 +13,12 @@ import sys
 import urllib.request
 
 import batch_telemetry as telemetry
-from batch_ci import (BatchError, BatchEvidence, GitHub, SUITE_JOBS, STOP_JOB, classify_evidence,
+from batch_ci import (BatchError, BatchEvidence, GitHub, SUITE_JOBS, STOP_JOB, WATCH_JOB, classify_evidence,
                       copy_reasons, has_run_to_end, read_evidence, MAX_PRIOR_ATTEMPTS,
                       is_suite_job, list_run_jobs, parse_time)
 
 
 CAPTURE = "Capture develop candidate"
-WATCH = "Watch for failed suites"
 PROMOTE = "Promote validated candidate"
 PUBLISH = "Publish promoted documentation"
 NO_VALIDATION = "Mark run as not validated"
@@ -187,14 +186,15 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
     promotion = find_job(jobs, PROMOTE)
     publish = find_job(jobs, PUBLISH)
     stop = find_job(jobs, STOP_JOB)
-    watch = find_job(jobs, WATCH)
+    watch = find_job(jobs, WATCH_JOB)
     watch_log = logs.get(watch.get("id"), "")
     evidence = evidence or classify_evidence(jobs, conclusion=run.get("conclusion"))
     validation = validation or evidence.validation
     failures = evidence.failures
     first_failure = telemetry.first_failure(evidence)
     signal_at = parse_time(first_failure.get("completed_at"))
-    cancel_at = next((when for when, message in log_lines(logs.get(stop.get("id"), ""))
+    # The watcher submits the request; runs from before 2026-12-28 logged it in the stop job.
+    cancel_at = next((when for log in (watch_log, logs.get(stop.get("id"), "")) for when, message in log_lines(log)
                       if message.removeprefix("✓ ") == f"Request to cancel workflow {run_id} submitted."), None)
     first_id = first_failure.get("id")
     observed_at = next((parse_time(message.rsplit(" at ", 1)[-1]) for _, message in log_lines(watch_log)
@@ -401,7 +401,7 @@ def collect_report(client: GitHub, run_id: int, attempt: int, *, record_path: Pa
             if promotion_result == "success":
                 prior_promotion = dict(promotion, run_attempt=number)
 
-    for name in (WATCH, STOP_JOB):
+    for name in (WATCH_JOB, STOP_JOB):
         job = find_job(jobs, name)
         if ran(job) and find_job(entries, name)["origin_attempt"] == attempt:
             logs[job["id"]] = load_optional(read_job_log, client, job["id"], default="")

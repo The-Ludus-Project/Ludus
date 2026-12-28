@@ -152,7 +152,10 @@ public:
     [[nodiscard]] WorldProbeBakeStatus GetProbeBakeStatus() const;
     void RetryProbeBake();
     [[nodiscard]] const WorldSurfaceBakeState& GetSurfaceBakeState() const noexcept;
-    [[nodiscard]] foundation::uint64 GetWorldRevision() const noexcept;
+    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetWorldRevision() const noexcept
+    {
+        return mWorldRevision;
+    }
     [[nodiscard]] foundation::uint64 GetCameraRevision() const noexcept;
     /// Provenance of the image that the next successful TakeFrame will lease. GUI thread only.
     [[nodiscard]] WorldLightingFrame GetPendingWorldLightingFrame() const;
@@ -318,6 +321,13 @@ public:
     [[nodiscard]] LUDUS_INLINE const PreviewFrameIdentity& GetCompletedFrameIdentity() const noexcept
     {
         return mCompletedFrameIdentity;
+    }
+    /// Whether the last completed frame drew the current scene. FrameAvailable also accepts a frame of the
+    /// scene before it, which stays pending for TakeFrame until the current scene needs its image to draw into.
+    [[nodiscard]] LUDUS_INLINE bool HasCurrentSceneFrame() const noexcept
+    {
+        return mHasFrame == true && mCompletedFrameIdentity.WorldRevision == mWorldRevision &&
+               mCompletedFrameIdentity.SceneIdentity == Scene_.Identity;
     }
     /// Pair each active capture on this device with a matching end call.
     void BeginGpuCapture() noexcept;

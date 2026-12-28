@@ -42,7 +42,7 @@ target_sources(
 )
 
 if(LUDUS_BUILD_WEB_AUDIO)
-    target_sources(ludus_audio PRIVATE src/browser/device.cpp)
+    target_sources(ludus_audio PRIVATE src/browser/device.cpp src/browser/worker_mutex.cpp)
     target_compile_definitions(ludus_audio PRIVATE LUDUS_BROWSER_AUDIO)
     target_compile_options(ludus_audio PRIVATE -fstack-usage)
 endif()

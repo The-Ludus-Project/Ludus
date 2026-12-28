@@ -50,6 +50,8 @@ private:
     bool mHasOverflowed = false;
 };
 
+/// len(text) for a UTF-8 text: its code points.
+[[nodiscard]] usize CountCodePoints(std::string_view text) noexcept;
 /// Python float repr ('r' format with ".0" added to integral values).
 void AppendFloatRepr(ByteWriter& inoutWriter, float64 value) noexcept;
 /// Decimal text of a signed integer.

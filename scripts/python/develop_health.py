@@ -49,6 +49,7 @@ SUITE_WORKFLOWS = BATCH_WORKFLOWS | RETIRED_BATCH_WORKFLOWS
 DOCUMENTATION_SUITES = frozenset({"wiki", "wiki-macos", "wiki-macos-intel"})
 # Windows lanes that windows-direct3d12.yml's editor_only dispatch runs by themselves.
 WINDOWS_EDITOR_JOBS = frozenset({"MSVC host and D3D12 / Editor", "MSVC host and D3D12 / Editor ASan"})
+WINDOWS_NINJA_JOB = "MSVC host and D3D12 / Ninja"
 WINDOWS_RUNTIME_ASAN_JOB = "MSVC host and D3D12 / MSVC ASan"
 WINDOWS_RUNTIME_SDK_DEVELOPMENT_JOB = "MSVC host and D3D12 / Runtime SDK (Development)"
 # The browser job that webgpu-probe.yml's browser_tests_only dispatch runs after compile and package.
@@ -299,6 +300,8 @@ def dispatch_command(suite: str, branch: str, job: str = "", root: Path | None =
         options = " -f browser_tests_only=true"
     elif suite == "windows" and job in WINDOWS_EDITOR_JOBS:
         options = " -f editor_only=true"
+    elif suite == "windows" and job == WINDOWS_NINJA_JOB:
+        options = " -f ninja_only=true"
     elif suite == "windows" and job == WINDOWS_RUNTIME_ASAN_JOB:
         options = " -f runtime_asan_only=true"
     elif suite == "windows" and job == WINDOWS_RUNTIME_SDK_DEVELOPMENT_JOB:

@@ -14,9 +14,9 @@ from pinned_download import DOWNLOAD_TIMEOUT_SECONDS
 
 PACKAGE = "emdawnwebgpu_pkg"
 MARKER = ".emscripten_url"
-# Emscripten 4.0.23 loads the port as Python code and accepts the URL alone as
+# Emscripten 7.0.5 loads the port as Python code and accepts the URL alone as
 # evidence of a complete unpack. Keep its remote-port ABI, but check the bytes.
-# https://github.com/emscripten-core/emscripten/blob/4.0.23/tools/ports/__init__.py
+# https://github.com/emscripten-core/emscripten/blob/7.0.5/tools/ports/__init__.py
 URL_TEMPLATE = "https://github.com/google/dawn/releases/download/{_VERSION}/emdawnwebgpu_pkg-{_VERSION}.zip"
 
 
