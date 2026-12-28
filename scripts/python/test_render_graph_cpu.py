@@ -1239,8 +1239,10 @@ void rgEntry(uint lane : SV_GroupIndex) { Exchange(lane); }
                 self.assertEqual(warm['cache_misses'], 0)
                 self.assertEqual(warm['artifact_keys'], report['artifact_keys'])
 
-    @unittest.skipIf(os.name == 'nt', 'uses POSIX shell drivers')
     def _build_scene_fixture(self, name, configuration):
+        # The engine's scene recipes are LUSL.
+        if self.luslc is None:
+            self.skipTest('luslc not available locally')
         source = self.root / name
         shutil.copytree(SDK_FIXTURES / name, source)
         manifest = source / 'main.lushader.json'
@@ -1285,6 +1287,7 @@ void rgEntry(uint lane : SV_GroupIndex) { Exchange(lane); }
             self.assertNotIn('placeholders in this editor context', wrapper)
             self.assertIn('SceneQueryCaseRecord record; record.Diagnostics', wrapper)
 
+    @unittest.skipIf(os.name == 'nt', 'uses POSIX shell drivers')
     def test_real_downstream_compiler_change_misses_cache(self):
         identity, driver = cpu.resolve_downstream_compiler(self.slangc, self.host)
         self.assertNotIn(str(driver.parent), json.dumps(identity))
