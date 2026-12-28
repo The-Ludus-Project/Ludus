@@ -1,5 +1,3 @@
-#include "entropy_fixture.h"
-#include "internal/builtin_world.h"
 #include "internal/detector_measurement.h"
 #include "internal/render_graph_extraction.h"
 #include "internal/render_graph_preview.h"
@@ -9,6 +7,7 @@
 #include "internal/world_document.h"
 #include "internal/world_virtual_detector.h"
 #include "viewport_project_graph.h"
+#include "virtual_detector_world.h"
 
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -24,7 +23,6 @@
 #include <QScopedPointer>
 #include <QSize>
 #include <QTableView>
-#include <QTemporaryDir>
 #include <QTest>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -39,73 +37,19 @@ namespace renderer = graphics::renderer;
 using foundation::float32;
 using foundation::float64;
 using renderer::VirtualDetectorStatus;
+using tests::AddPreset;
+using tests::EditComponent;
+using tests::LoadScene;
+using tests::MakeDefaultWorld;
+using tests::Measure;
+using tests::Reopen;
+using tests::RequireEqualCells;
+using tests::ShowScene;
+using tests::TryAddPreset;
 
 const QRectF FRAME_PIXEL{0, 0, 800, 600};
 constexpr foundation::int32 WAIT_MILLISECONDS = 60000;
 
-WorldDocument MakeDefaultWorld()
-{
-    QByteArray schema;
-    QString error;
-    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
-    WorldDocument world;
-    REQUIRE(world.LoadSchema(schema, error) == true);
-    REQUIRE(world.New(error) == true);
-    return world;
-}
-WorldDocument Reopen(const WorldDocument& world)
-{
-    WorldDocument reopened = MakeDefaultWorld();
-    QString error;
-    const bool isLoaded = reopened.Load(world.Encode(), error);
-    INFO(error.toStdString());
-    REQUIRE(isLoaded == true);
-    return reopened;
-}
-bool TryAddPreset(WorldDocument& inoutWorld, const QString& preset, QString& outKey, QString& outError)
-{
-    tests::SequentialEntropy entropy;
-    const QJsonArray entities = inoutWorld.Draft().value(QStringLiteral("entities")).toArray();
-    entropy.NextByte = static_cast<foundation::uint8>(entities.size() + 1);
-    return CreateWorldObject(inoutWorld, tests::MakeSequentialEntropySource(entropy), preset, outKey, outError);
-}
-QString AddPreset(WorldDocument& inoutWorld, const QString& preset)
-{
-    QString key;
-    QString error;
-    const bool isCreated = TryAddPreset(inoutWorld, preset, key, error);
-    INFO(error.toStdString());
-    REQUIRE(isCreated == true);
-    return key;
-}
-bool EditComponent(WorldDocument& inoutWorld,
-                   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): entity key, then component id
-                   const QString& key,
-                   const QString& component,
-                   const QJsonObject& changes,
-                   QString& outError)
-{
-    const QJsonObject entity = inoutWorld.Entity(key);
-    QJsonObject components = entity.value(QStringLiteral("components")).toObject();
-    QJsonObject values = components.value(component).toObject();
-    for (QJsonObject::const_iterator change = changes.constBegin(); change != changes.constEnd(); ++change)
-    {
-        values.insert(change.key(), change.value());
-    }
-    components.insert(component, values);
-    return inoutWorld.Edit(key, components, entity.value(QStringLiteral("name")).toString(), outError);
-}
-RenderScene LoadScene(const WorldDocument& world)
-{
-    const QTemporaryDir root;
-    REQUIRE(root.isValid() == true);
-    RenderScene scene;
-    QString error;
-    const bool isLoaded = RenderScene::Load(root.path(), world, scene, error, false);
-    INFO(error.toStdString());
-    REQUIRE(isLoaded == true);
-    return scene;
-}
 /// The bench that three presets make: a half-plane at the origin, a light in front and a window behind.
 struct Bench final
 {
@@ -121,45 +65,6 @@ Bench MakeBench(const QString& light)
     bench.LightId = AddPreset(bench.World, light);
     bench.DetectorId = AddPreset(bench.World, QStringLiteral("Virtual Detector"));
     return bench;
-}
-DetectorMeasurement Measure(const RenderScene& scene)
-{
-    DetectorMeasurement measurement;
-    const QString problem = MeasureWorldDetector(scene, measurement);
-    INFO(problem.toStdString());
-    REQUIRE(problem.isEmpty() == true);
-    return measurement;
-}
-void RequireEqualCells(const DetectorMeasurement& first, const DetectorMeasurement& second)
-{
-    REQUIRE(first.Cells.size() == second.Cells.size());
-    qsizetype differentCells = 0;
-    for (qsizetype index = 0; index < first.Cells.size(); ++index)
-    {
-        const renderer::VirtualDetectorCell& left = first.Cells[index];
-        const renderer::VirtualDetectorCell& right = second.Cells[index];
-        const bool isEqual = left.Status == right.Status && left.PositionWorld == right.PositionWorld &&
-                             left.Field.Real == right.Field.Real && left.Field.Imaginary == right.Field.Imaginary &&
-                             left.DiffractedField.Real == right.DiffractedField.Real &&
-                             left.DiffractedField.Imaginary == right.DiffractedField.Imaginary &&
-                             left.RelativePower == right.RelativePower &&
-                             left.IsDirectVisible == right.IsDirectVisible &&
-                             left.HasBlockedPath == right.HasBlockedPath;
-        differentCells += isEqual == true ? 0 : 1;
-    }
-    CHECK(differentCells == 0);
-}
-void ShowScene(RenderPreview& inoutPreview, RenderScene scene, float32 cameraZ)
-{
-    scene.Cameras.clear();
-    PreviewCamera camera;
-    camera.Id = QStringLiteral("detector-camera");
-    camera.Sample.Pose.Position = {0, 0, static_cast<float64>(cameraZ)};
-    camera.Sample.Lens.Projection = gameplay::camera::CameraProjection::PerspectiveInfinite;
-    camera.Sample.Lens.NearPlane = 0.01F;
-    scene.Cameras.append(camera);
-    REQUIRE(inoutPreview.SetScene(scene) == true);
-    inoutPreview.Navigate(0, {0, 0}, 1, false);
 }
 /// Height of the double slit bench's light in front of the mask, which is at z = 0; its x is zero.
 constexpr float64 BENCH_LIGHT_Z = 0.5;

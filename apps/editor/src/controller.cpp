@@ -505,6 +505,11 @@ void EditorController::StartJob(ActionKind kind, ToolOperation operation, const 
         launch.ProjectPath = State_.DescriptorPath;
         launch.ExpectedSha256 = State_.SavedDigest;
     }
+    if (operation == ToolOperation::BuildRun)
+    {
+        PlayState_.StartupError.clear();
+        launch.ConfigurationValidator = mConfigurationValidator;
+    }
     launch.Operation = operation;
     launch.Job = State_.ActiveJob;
     launch.ShouldEnableHostedCaptureLayer =
@@ -918,6 +923,9 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
             {
                 Q_EMIT WorldPlayTraceOutput(event.Text);
             }
+            break;
+        case ProtocolEvent::Type::StartupRecooked:
+            Q_EMIT StartupRecooked();
             break;
         case ProtocolEvent::Type::RuntimeStarted: {
             LastPid_ = event.Pid;

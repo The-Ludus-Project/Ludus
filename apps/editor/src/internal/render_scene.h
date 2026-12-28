@@ -38,6 +38,7 @@ struct ViewDescription;
 namespace ludus::editor
 {
 class WorldDocument;
+struct PreviewGroom;
 
 /// Where a World's render extraction comes from; one World has at most one source.
 enum class RenderSceneSource : foundation::uint8
@@ -376,6 +377,8 @@ struct RenderScene final
     QSet<QString> StaticColliderEntityIds;
     QVector<PreviewSurface> Surfaces;
     QVector<PreviewCamera> Cameras;
+    /// Immutable, world-space geometry for reference capture only. Shared across frozen generations.
+    foundation::SharedPtr<const PreviewGroom> GroomOrNull;
     foundation::math::Vector3 Center{};
     foundation::float32 Radius = 1;
     QByteArray Identity;

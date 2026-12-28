@@ -18,6 +18,7 @@
 #include "internal/tool_process.h"
 #include "internal/workspace.h"
 
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
 #include <QJsonArray>
@@ -99,6 +100,7 @@ struct PlaySnapshot
     QString Session;
     QString Generation;
     QString Message;
+    QString StartupError;
     foundation::int64 HostPid = 0;
     QStringList HostArgv;
     QString HostCwd;
@@ -139,6 +141,10 @@ class EditorController : public QObject
 public:
     explicit EditorController(ToolingPaths tooling, QObject* parent = nullptr, const QString& recentProjectsPath = {});
 
+    LUDUS_INLINE void SetConfigurationValidator(const QString& path) noexcept
+    {
+        mConfigurationValidator = path;
+    }
     [[nodiscard]] const ToolingPaths& Tooling() const noexcept
     {
         return Tooling_;
@@ -284,6 +290,7 @@ Q_SIGNALS:
     // must not trigger new edit actions (reentrancy is deferred by the window).
     void NativeDebuggerAuthorization(const QString& request, bool isAuthorized, const QString& message);
     void StateChanged();
+    void StartupRecooked();
     void WorldPlayTraceStarted(const QString& world);
     void WorldPlayTraceOutput(const QString& chunk);
     void WorldPlayTraceEnded();
@@ -329,6 +336,7 @@ private:
     void SendTuningDocumentCommand(QJsonObject command, bool closeWhenClean = false);
 
     ToolingPaths Tooling_;
+    QString mConfigurationValidator;
     WorkspaceState State_;
     DocumentHistory<ProjectDescriptor> ProjectHistory_;
     bool Saving_ = false;

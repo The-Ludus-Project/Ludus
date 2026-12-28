@@ -262,6 +262,10 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12"
+      # A standalone wiki dispatch qualifies both host architectures when the browser Qt pin changes.
+      - name: Install and run the browser Editor Qt host tools
+        if: github.event_name == 'workflow_dispatch' && inputs.batch_sha == ''
+        run: python scripts/build-web-editor --bootstrap --test-qt-host
       # The macOS native job owns these commands and runs them on ARM in every batch.
       - name: Build and check the documentation with the macOS tools
         run: python scripts/python/ci_checks.py scripts/ci/macos_native.py --only documentation-tools

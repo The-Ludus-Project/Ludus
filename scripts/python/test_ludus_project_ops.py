@@ -7,15 +7,22 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from ludus_tools import create, descriptor, lockfile, resolve, templates
+from ludus_tools import create, descriptor, lockfile, operations, project_setup as setup, resolve, templates
+from ludus_tools.build_inputs import BuildInputs
+from ludus_tools.buildlock import BuildTreeLock
 from ludus_tools.errors import ToolingError
-from ludus_tools.identity import load_prefix_manifest
+from ludus_tools.identity import _detect_compiler, load_prefix_manifest
+from ludus_tools.toolchain import pinned_llvm_tool
 from ludus_tools.sdkstore import SdkStore
 
 from test_ludus_tools import _make_sdk_tar, _manifest_json, _write_sdk_prefix
@@ -418,6 +425,39 @@ class Resolution(unittest.TestCase):
         )
         self.assertEqual(res.source, resolve.SOURCE_LOCKED)
         self.assertFalse(res.is_override)
+        tree = Path(self.td.name) / "build"
+        resolve.write_stamp(tree, res)
+        again = resolve.resolve_sdk(target="x86_64-linux-gnu", flavor="Development", lock=lock,
+                                    local_settings=lockfile.LocalSettings(), store=self.store)
+        self.assertFalse(resolve.needs_reconfigure(tree, again))
+
+    def test_visual_studio_and_ninja_reject_old_stamp_and_wrong_package(self):
+        first = self._install()
+        sdk = shutil.copytree(first.prefix, Path(self.td.name) / "SDK B")
+        selected = resolve.Resolution(sdk, first.identity, resolve.SOURCE_OPTION, True, resolve.compute_stamp(sdk))
+        for profile in ("windows-msvc-development", "windows-msvc-visual-studio-development"):
+            with self.subTest(profile=profile):
+                tree = Path(self.td.name) / profile
+                tree.mkdir()
+                inputs = BuildInputs.select(tree.parent, tree, profile, selected)
+                options = inputs.configure_options()
+                self.assertIn(f"-DLudus_DIR={sdk.as_posix()}/lib/cmake/Ludus", options)
+                self.assertIn(f"-DCMAKE_PREFIX_PATH={sdk.as_posix()}", options)
+                cache = tree / "CMakeCache.txt"
+                cache.write_text("".join(f"{key}:STRING={value}\n" for key, value in inputs.cache.items()))
+                resolve.write_stamp(tree, selected)
+                self.assertFalse(inputs.stale())
+                stamp = resolve.stamp_path(tree)
+                stamp.write_text(json.dumps({"stamp": selected.stamp, "prefix": str(sdk)}))
+                self.assertTrue(inputs.stale())
+                inputs.configured(fresh=True)
+                self.assertIn("--clean-first", inputs.build_options())
+                inputs.built()
+                self.assertFalse(inputs.build_options())
+                cache.write_text(cache.read_text().replace(sdk.as_posix() + "/lib", first.prefix.as_posix() + "/lib"))
+                self.assertTrue(inputs.stale())
+                with self.assertRaisesRegex(ToolingError, "Ludus_DIR"):
+                    inputs.built()
 
     def test_stamp_detects_same_size_same_second_rebuild(self) -> None:
         # Regression: compute_stamp must hash library CONTENT, so an in-place
@@ -455,6 +495,122 @@ class Resolution(unittest.TestCase):
                 cli_prefix=installed.prefix,
             )
             self.assertTrue(resolve.needs_reconfigure(build_dir, res2))
+
+
+@unittest.skipUnless(sys.platform == "linux", "Linux Ninja installed consumer")
+class IncrementalBuild(unittest.TestCase):
+    profile = "linux-clang-development"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.store = SdkStore(self.root / "store")
+        self.game = self.root / "Game"
+        self.tree = self.game / "out/build" / self.profile
+        self.sdk = self.root / "SDK A"
+        self.dependencies = self.root / "out/conan" / self.profile
+        self.dependencies.mkdir(parents=True)
+        (self.dependencies / "ExampleConfig.cmake").write_text("# external dependency\n")
+        tools = self.root / "out/host-tools"
+        (tools / "venv/bin").mkdir(parents=True)
+        for name in ("cmake", "ctest", "ninja"):
+            (tools / "venv/bin" / name).symlink_to(shutil.which(name))
+        compiler = tools / "bin/clang++"
+        compiler.parent.mkdir()
+        compiler.symlink_to(shutil.which(pinned_llvm_tool("clang++")))
+        _write_sdk_prefix(self.sdk, _manifest_json(compiler_version=_detect_compiler(str(compiler))[1]))
+        package = self.sdk / "lib/cmake/Ludus"
+        package.mkdir(parents=True)
+        (package / "LudusConfig.cmake").write_text("""find_package(Example CONFIG REQUIRED)
+get_filename_component(sdk "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+add_library(Ludus::FoundationBase STATIC IMPORTED)
+set_target_properties(Ludus::FoundationBase PROPERTIES
+    IMPORTED_LOCATION "${sdk}/lib/base.a" INTERFACE_INCLUDE_DIRECTORIES "${sdk}/include")
+function(ludus_apply_app_policy target)
+endfunction()
+""")
+        subprocess.run([compiler, "-std=c++23", "-x", "c++", "-c", "-", "-o", "base.o"],
+                       cwd=self.root, input=b"int Base() { return 1; }", check=True)
+        subprocess.run(["ar", "rcs", self.sdk / "lib/base.a", "base.o"], cwd=self.root, check=True)
+        self.header = Path("include/ludus/placeholder.h")
+        (self.sdk / self.header).write_text("inline int Policy() { return 1; }\n")
+        create.create_project(self.game, name="Game", template_id="minimal", engine_version="",
+                              local_sdk_prefix=self.sdk, preset=self.profile, store=self.store)
+        (self.game / "src/main.cpp").write_text(
+            "#include <ludus/placeholder.h>\nint Base();\nint main() { return Policy() - Base(); }\n")
+        setup.repair_project(self.game, tooling_root=self.root, sdk=self.sdk, store=self.store)
+
+    def project(self):
+        return operations.resolve_project(self.game, store=self.store, cli_sdk_prefix=self.sdk)
+
+    def test_relocated_sdk_dependency_and_missing_cache(self):
+        first = self.sdk
+        self.sdk = shutil.copytree(first, self.root / "SDK B")
+        selected = self.project()
+        self.assertEqual(operations.op_build(selected), 0)
+        first.rename(self.root / "withdrawn")
+        cache = self.tree / "CMakeCache.txt"
+        self.assertEqual(setup.cache_value(cache, "Ludus_DIR"), str(self.sdk / "lib/cmake/Ludus"))
+        self.assertIn(str(self.sdk / "include"), (self.tree / "compile_commands.json").read_text())
+        self.assertIn(str(self.sdk / "lib/base.a"), (self.tree / "build.ninja").read_text())
+        with patch.object(operations, "_configure", side_effect=AssertionError("unnecessary configure")):
+            self.assertEqual(operations.op_run(self.project()), 0)
+        moved = self.dependencies.rename(self.root / "new dependencies")
+        presets = self.game / "CMakeUserPresets.json"
+        presets.write_text(presets.read_text().replace(str(self.dependencies), str(moved)))
+        self.assertEqual(operations.op_build(self.project()), 0)
+        self.assertEqual(setup.cache_value(cache, "Example_DIR"), str(moved))
+        cache.unlink()
+        self.assertEqual(operations.op_run(self.project()), 0)
+        self.assertEqual(setup.cache_value(cache, "Ludus_DIR"), str(self.sdk / "lib/cmake/Ludus"))
+
+    def test_header_rebuild_and_mid_build_change_refuses_launch(self):
+        header = self.sdk / self.header
+        original = header.stat()
+
+        header.write_text("inline int Policy() { return 2; }\n")
+        os.utime(header, ns=(original.st_atime_ns, original.st_mtime_ns))
+        self.assertEqual(original.st_size, header.stat().st_size)
+        self.assertEqual(original.st_mtime_ns, header.stat().st_mtime_ns)
+        self.assertEqual(operations.op_configure(self.project()), 0)
+        self.assertEqual(operations.op_build(self.project()), 0)
+        self.assertEqual(subprocess.run([self.tree / "Game"]).returncode, 1)
+        # Trigger a change inside the real build, after the linker succeeds.
+        replacement = self.root / "replacement.h"
+        replacement.write_text("inline int Policy() { return 3; }\n")
+        with (self.game / "CMakeLists.txt").open("a") as cmake:
+            cmake.write(f'\nadd_custom_command(TARGET Game POST_BUILD COMMAND "${{CMAKE_COMMAND}}" '
+                        f'-E copy_if_different "{replacement}" "{header}" VERBATIM)\n')
+        (self.game / "src/main.cpp").touch()
+        with patch.object(operations, "resolve_artifact") as artifact:
+            with self.assertRaisesRegex(ToolingError, "StampChanged"):
+                operations.op_run(self.project())
+            artifact.assert_not_called()
+        self.assertEqual(operations.op_build(self.project()), 0)
+        self.assertEqual(subprocess.run([self.tree / "Game"]).returncode, 2)
+
+    def test_run_keeps_ownership_and_rechecks_before_launch(self):
+        select = operations.resolve_artifact
+
+        def change_at_selection(project):
+            with self.assertRaisesRegex(ToolingError, "Busy"):
+                with BuildTreeLock(self.tree):
+                    self.fail("tree was unlocked before launch")
+            artifact = select(project)
+            (self.sdk / self.header).write_text("inline int Policy() { return 2; }\n")
+            return artifact
+
+        with patch.object(operations, "resolve_artifact", side_effect=change_at_selection):
+            with self.assertRaisesRegex(ToolingError, "StampChanged"):
+                operations.op_run(self.project())
+
+    def test_wrong_cache_after_configure_cannot_publish_stamp(self):
+        with (self.game / "CMakeLists.txt").open("a") as cmake:
+            cmake.write('\nset(Ludus_DIR "/wrong" CACHE PATH "" FORCE)\n')
+        with self.assertRaisesRegex(ToolingError, "Ludus_DIR"):
+            operations.op_configure(self.project())
+        self.assertFalse(resolve.stamp_path(self.tree).exists())
 
 
 if __name__ == "__main__":

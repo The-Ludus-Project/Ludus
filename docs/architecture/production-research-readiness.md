@@ -68,7 +68,7 @@ of the branch promotion checks.
 
 | Owner | Next change and acceptance |
 | --- | --- |
-| [Voxel persistence](voxel-worlds.md#proposed-recovery-contract) | [#4259](https://github.com/The-Ludus-Project/Ludus/issues/4259) Inject failure after World JSON publication. Reopen and retry without overwriting an external grid edit. |
+| [Voxel persistence](voxel-worlds.md#recovery-contract) | [#4259](https://github.com/The-Ludus-Project/Ludus/issues/4259) Inject failure after World JSON publication. Reopen and retry without overwriting an external grid edit. |
 | [Preview and import](editor-gui-systems.md#which-completion-may-accept-an-import) | [#4260](https://github.com/The-Ludus-Project/Ludus/issues/4260) Delay A while requesting B. Only a matching frame may authorize B. [#4261](https://github.com/The-Ludus-Project/Ludus/issues/4261) Lose a response after a durable write and reconcile it without publishing again. |
 | [GameHost](engine-loop.md#script-suspension-and-world-extraction) | [#4262](https://github.com/The-Ludus-Project/Ludus/issues/4262) Suspend a module after a partial mutation. Display the previous frame and retire its leases without extracting from the suspended instance. |
 | [Installation and repair](project-sdk-workflow.md#proposed-recovery-contracts) | [#4254](https://github.com/The-Ludus-Project/Ludus/issues/4254) Require explicit repair on every retry and preserve an interrupted installation. [#4255](https://github.com/The-Ludus-Project/Ludus/issues/4255) Make the command suggested by Check Setup work after a checkout disappears. |

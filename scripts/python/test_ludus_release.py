@@ -312,6 +312,29 @@ class ArchiveTests(unittest.TestCase):
             external = validate_native(payload, "bin/game")
             self.assertIn("ld-linux-x86-64.so.2", external)
 
+    def test_handler_transport_is_not_a_player_or_helper_dependency(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _, _, payload = self.make_package(root)
+            entry = payload / "bin/game"
+            handler = entry.with_name("ludus_crash_handler")
+            source = root / "transport.cpp"
+            source.write_text("int main(){return 0;}\n")
+            # Set the SONAME in a fixture so the check needs no distribution curl/Wayland headers.
+            for name in ("libcurl.so.4", "libz.so.1", "libwayland-client.so.0"):
+                library = root / name
+                subprocess.run([CLANG_CXX, "-shared", "-fPIC", str(source), f"-Wl,-soname,{name}",
+                                "-o", library], check=True)
+                allowed, rejected = (entry, handler) if name.startswith("libwayland") else (handler, entry)
+                original = entry.read_bytes()
+                subprocess.run([CLANG_CXX, str(source), "-Wl,--no-as-needed", library, "-o", allowed], check=True)
+                self.assertIn(name, validate_native(payload, "bin/game"))
+                shutil.copyfile(allowed, rejected)
+                with self.assertRaisesRegex(ToolingError, name):
+                    validate_native(payload, "bin/game")
+                handler.unlink()
+                entry.write_bytes(original)
+
     def test_unknown_dependency_and_absolute_loader_path(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

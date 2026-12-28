@@ -1,4 +1,5 @@
 #include "internal/world_document.h"
+#include "internal/world_static_groom.h"
 
 #include "internal/builtin_world.h"
 #include "internal/editor_identity.h"
@@ -1256,6 +1257,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QStringLiteral("ambience"),
                                                      QString(WORLD_AMBIENCE_ZONES),
                                                      QString(WORLD_SCATTER_GENERATION),
+                                                     QString(WORLD_STATIC_GROOM),
                                                      QString::fromLatin1(content::scene_format::WORLD_COOKED_LIGHTING)}
                                        : QStringList{QStringLiteral("version"),
                                                      QStringLiteral("schema"),
@@ -1271,6 +1273,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QStringLiteral("ambience"),
                                                      QString(WORLD_AMBIENCE_ZONES),
                                                      QString(WORLD_SCATTER_GENERATION),
+                                                     QString(WORLD_STATIC_GROOM),
                                                      QString::fromLatin1(content::scene_format::WORLD_COOKED_LIGHTING)};
     if (HasSchema() == false || (hasScopedIds == false && hasUuidRecords == false) ||
         Fields(candidate, rootFields) == false ||
@@ -1350,6 +1353,20 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         return Fail(error,
                     QStringLiteral("The World's Earth date, time and location must be numbers within the Earth "
                                    "preset ranges. Set them on an Earth Sun or Earth Moon light."));
+    }
+    if (candidate.contains(WORLD_STATIC_GROOM) == true)
+    {
+        if (mIsBuiltInSchema == false || candidate.contains(QStringLiteral("scene")) == true)
+        {
+            return Fail(error,
+                        QStringLiteral("Use staticGroom in a default World without an imported scene. "
+                                       "Move the groom to a separate World for reference capture."));
+        }
+        content::scene_cook::StaticGroomSettings settings;
+        if (ParseWorldGroom(candidate.value(WORLD_STATIC_GROOM).toObject(), settings, outError) == false)
+        {
+            return false;
+        }
     }
     const QJsonValue scatterGeneration = candidate.value(WORLD_SCATTER_GENERATION);
     if (scatterGeneration.isUndefined() == false)

@@ -955,6 +955,22 @@ World that defaults to Engine Raster ships no table. A graph with required
 Luau scripts also needs an SDK that lists `PlayableWorldRenderLogic`.
 Development scripts are removed.
 
+The Release SDK supplies the player, Luau tools, graph helpers and renderer
+recipes even when the project opens with Development. For a bound graph,
+prepare the host shader tools for `macos-clang-release` with
+`ludus project repair . --profile macos-clang-release --sdk /path/to/release-sdk --tools /path/to/Ludus --no-web`.
+Release reads the compiler and any required translator or validator from that
+profile's local preset. Packaging never needs to resolve the Development SDK.
+
+Compare the Release SDK identity in `build-info.json` with the SHA-256
+digests under `world.graph.tools`. These identify the SDK input stamp,
+original player executable, installed helper set,
+graph stage helper, renderer recipe manifest when installed, Slang compiler
+and complete toolchain. Optional entries identify SPIRV-Cross, the SPIR-V
+validator and LUSL compiler. No host paths are needed to compare two builds.
+If a selected input changes during packaging, wait for the edit or SDK
+installation to finish and package again. The previous archive remains available.
+
 **Run the player directly.** The player accepts a cooked generation from
 [`cook-bindings`](../development/render-graph-authoring.md#cook-bound-graph-choices):
 

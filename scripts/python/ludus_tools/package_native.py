@@ -21,7 +21,19 @@ SYSTEM_LIBRARIES = frozenset({
     "libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1",
     "ld-linux-x86-64.so.2", "libstdc++.so.6", "libgcc_s.so.1", "libc++.so.1", "libc++abi.so.1", "libunwind.so.1",
 })
+# The Wayland backend needs the host compositor client. Only the sibling
+# reporter may use the distribution's HTTP/TLS and compression libraries.
+WAYLAND_CLIENT = "libwayland-client.so.0"
+HANDLER_LIBRARIES = frozenset({"libcurl.so.4", "libz.so.1"})
 POLICY = "linux-x64-release-1"
+
+
+def permitted_dependency(path: Path, entry: Path, needed: str) -> bool:
+    if needed in SYSTEM_LIBRARIES:
+        return True
+    if path == entry:
+        return needed == WAYLAND_CLIENT
+    return path == entry.with_name("ludus_crash_handler") and needed in HANDLER_LIBRARIES
 
 
 def validate_native(root: Path, entry_point: str) -> list[str]:
@@ -80,7 +92,7 @@ def validate_native(root: Path, entry_point: str) -> list[str]:
                     if handle.read(4) != b"\x7fELF":
                         fail("bundled runtime dependency is not ELF", "InvalidPackage")
                 continue
-            if needed not in SYSTEM_LIBRARIES:
+            if not permitted_dependency(path, entry, needed):
                 fail(f"unresolved runtime dependency {needed!r}; install it with a relative loader path",
                      "InvalidPackage")
             external.add(needed)

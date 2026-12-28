@@ -42,6 +42,7 @@ public:
     [[nodiscard]] bool ConfirmDiscard();
     [[nodiscard]] bool ConfirmProjectSwitch(const QString& descriptor);
 #if !defined(Q_OS_WASM)
+    void RefreshAfterRecook();
     // Project binding is read-only. The caller confirms discard before switching projects.
     void SetProject(const QString& descriptor, const QString& python, const QString& toolingRoot);
     // Exercise the same saved-file transaction as the workspace Save action.
@@ -65,6 +66,7 @@ public:
 
 Q_SIGNALS:
     void OpenManifestRequested(const QString& path);
+    void ConfigurationValidatorChanged(const QString& path);
     void ProjectStatusChanged(const QString& message);
 
 private:
@@ -78,6 +80,7 @@ private:
     void startProjectTool(const QStringList& arguments);
     void loadCookedStartup();
     void readSelectionNames();
+    void updateChoices(const QByteArray& bytes);
     void loadSavedProjectPreferences();
     void cancelProjectTool();
     ProjectConfigurationPaths mProjectPaths;
@@ -87,9 +90,9 @@ private:
     QProcess* mProjectToolOrNull = nullptr;
     QWidget* mProjectControlsOrNull = nullptr;
     QLabel* mProjectStatusOrNull = nullptr;
-    QLineEdit* mProfileOrNull = nullptr;
-    QLineEdit* mDeviceOrNull = nullptr;
-    QLineEdit* mQualityOrNull = nullptr;
+    QComboBox* mProfileOrNull = nullptr;
+    QComboBox* mDeviceOrNull = nullptr;
+    QComboBox* mQualityOrNull = nullptr;
     QPushButton* mCookOrNull = nullptr;
     QPushButton* mRefreshOrNull = nullptr;
     QPushButton* mManifestOrNull = nullptr;
