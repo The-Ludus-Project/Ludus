@@ -1309,6 +1309,8 @@ private:
     QSize mPreviewTargetSize;
     QByteArray mPreviewSceneIdentity;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    foundation::uint64 mPreviewWorldRevision = 0;
+    foundation::uint64 mPreviewValidationRequest = 0;
     foundation::uint64 mSequencePreviewRevision = 0;
 #endif
     QSharedPointer<const WorldSurfaceBake> mPreviewSurfaceBake;

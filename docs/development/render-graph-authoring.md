@@ -7053,7 +7053,9 @@ fields and powers with references that share no code with the renderer:
 The GPU cases (`render_graph_virtual_detector_tests.cpp`) compare every cell of the
 installed template with the CPU reference, and repeat the measurement from another
 inspection camera, which must reproduce every record bit for bit. The
-[coverage ledger](gpu-coverage-ledger.md) records the adapters.
+[shipped knife-edge and slit Worlds](../architecture/scene-source-format.md#analytic-diffraction-controls)
+repeat the comparison from saved files, in the Editor and in an installed SDK program.
+The [coverage ledger](gpu-coverage-ledger.md) records the adapters.
 
 The model follows Kouyoumjian and Pathak,
 [A Uniform Geometrical Theory of Diffraction for an Edge in a Perfectly Conducting Surface](https://doi.org/10.1109/PROC.1974.9651)
@@ -19713,8 +19715,8 @@ kernel: cook it beside `renderer_reference` and pass it to the four-argument
 [GPU-compute reference](../architecture/renderer-systems.md#gpu-compute-reference).
 Changing the wavelength, operator or spectrum resets progressive accumulation.
 Before comparing [bidirectional](#bidirectional-optical-connections) or
-multiple-edge captures, check the [LUHDR01 settings and reader limitations](../architecture/renderer-systems.md#raw-capture-and-installed-sdk).
-A renderer can write settings the offline tools cannot yet decode.
+multiple-edge captures, check the [LUHDR01 settings](../architecture/renderer-systems.md#raw-capture-and-installed-sdk)
+that each file records and the polarimetric ones it omits.
 
 The existing scene benchmark accepts an optional final wavelength in nanometres:
 

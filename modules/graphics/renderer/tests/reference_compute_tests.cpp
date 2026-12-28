@@ -15,6 +15,7 @@
 #include "l6_scene.h"
 #include "material_program_fixtures.h"
 #include "microfacet_random_walk.h"
+#include "reference_hdr_check.h"
 #include "renderer_composite.h"
 #include "renderer_flat.h"
 #include "renderer_lit.h"
@@ -53,11 +54,13 @@
 #include <ludus/graphics/rhi/rhi.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/interfaces/catch_interfaces_capture.hpp>
 
 #include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 // CPU oracle / GPU-compute parity for the RT1 reference integral. Both paths read
 // the same addressed Philox dimensions, so matching samples follow matching paths;
@@ -651,6 +654,16 @@ void Capture(Session& inoutSession,
     REQUIRE(outPixels.TryResize(usize(description.Width) * description.Height) == true);
     REQUIRE(inoutSession.Renderer.CopyReferencePixels(capture, outPixels.GetData(), outPixels.GetSize()) == S::Ready);
     REQUIRE(inoutSession.Renderer.GetReferenceCaptureInfo(capture, outInfo) == S::Ready);
+    // check_reference_hdr.py pairs the two traversals of one request by name and selects cases by the test's name.
+    const std::string name =
+        rr::test::MakeRequestName(Catch::getResultCapture().getCurrentTestName(), description, outInfo);
+    const std::string traversal = std::string(".") + rr::test::GetSettingName(outInfo.Traversal);
+    rr::test::CheckReferenceHdr(inoutSession.Renderer, capture, description, name + traversal);
+    rr::test::CheckExtendedReferenceHdr(inoutSession.Renderer,
+                                        inoutSession.Snapshot,
+                                        capture,
+                                        description,
+                                        name + ".partial" + traversal);
     REQUIRE(inoutSession.Renderer.Release(capture) == S::Ready);
 }
 struct Comparison final

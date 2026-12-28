@@ -91,7 +91,7 @@ def grant(row, access):
 
 def stage_project(project, default_graph):
     """Two Worlds that share one graph, its three scripts, and files that a player must never contain."""
-    project.mkdir(parents=True)
+    project.mkdir(parents=True, exist_ok=True)
     for world in (BLUE, GREEN):
         shutil.copyfile(routes.ROOT / "tests/fixtures/first_play/first-play.world.json", project / world)
     package = (project / ROOT_FILE).parent
