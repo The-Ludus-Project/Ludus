@@ -14340,41 +14340,44 @@ Existing UTF-8 BOMs, Unicode text and CRLF line endings survive ordinary edits.
 
 #### Format shader source
 
-In a LUSL source, put the caret in a statement and press Alt+Shift+F, or choose
-**Format Selection or Statement** in the source context menu. With a selection,
-the command formats the complete statements or declarations in it. With several
-cursors, it formats each one's statement. **Format Document** formats the whole
-file. Both keymap profiles use these shortcuts, and you can change them.
+In a LUSL or Slang source, put the caret in a statement and press Alt+Shift+F, or
+choose **Format Selection or Statement** in the source context menu. With a
+selection, the command formats the complete statements or declarations in it.
+With several cursors, it formats each one's statement. **Format Document** formats
+the whole file. Both keymap profiles use these shortcuts, and you can change them.
+The commands work the same in the source view, in shader tabs and in shader files
+opened from the Project Explorer.
 
-Only whitespace changes. Each cursor and selection stays with its code, folds
-and scroll position are kept, and one Undo restores the previous layout.
+Only the space between tokens changes. Each cursor and selection stays with its
+code, folds and scroll position are kept, and one Undo restores the previous
+layout. Formatting never saves a file or runs on Save.
 
 When a selection starts or ends inside a statement, nothing changes and a menu
 opens at the selection. **Expand to Statement** and **Select Enclosing
 Declaration** highlight what they would format; choose one, or press Escape.
+
+![A selection of two arguments, the whole call highlighted, and a menu with Expand to Statement, Select Enclosing Declaration and Format Document](../assets/editor/format-repair-menu.png)
+
+![The same call after Expand to Statement: its arguments fill the line and the next statement is unchanged](../assets/editor/format-repair-result.png)
+
 Formatting a read-only generated source shows a button that opens the file it
 came from.
 
-LUSL formatting is built in. The rest of this section covers Slang.
+LUSL formatting is built in. Slang formatting needs the native desktop editor and
+the pinned `clang-format` version in `config/tool_versions.json` (currently
+23.1.3). Ludus tries the build toolchain, then `clang-format-23`/`clang-format` on
+PATH; **Choose Formatter...** selects an executable explicitly. The process
+verifies its version before formatting. The project's `.lusl-format` or
+`.clang-format` sets the style, and the Ludus preset applies without either. See
+[Format Slang](../modules/tooling/shader-language.md#format-slang) for the style
+order, protected regions and the same command in the SDK.
 
-On native desktop, use **Format Document** in the source context menu or its
-shortcut. It requires the pinned `clang-format` version in
-`config/tool_versions.json` (currently 23.1.3). Ludus tries the build toolchain,
-then `clang-format-23`/`clang-format` on PATH; **Choose Formatter...** selects an
-executable explicitly. The process verifies its version before formatting.
-The project's `.lusl-format` or `.clang-format` sets the style, and the Ludus
-preset applies without either. Formatting changes only the space between tokens.
-See [Format Slang](../modules/tooling/shader-language.md#format-slang) for the
-style order, protected regions and the same command in the SDK. This command is
-shader-only and unavailable in the browser host.
-
-Formatting runs asynchronously, preserves selection/scroll and is one undoable
-draft edit. Continuing to type makes the result stale; switching source/project
-cancels it. Repeating the command during a run formats the newest text once that
-run ends. Failure, timeout, incomplete parse or output beyond document limits
-preserves the source. Formatting never saves a file or runs automatically on
-Save. The shared document/controller and formatter boundary can be reused by
-scripting without a dependency on shader compilation or graph schemas.
+Slang formatting runs asynchronously. Continuing to type makes the result stale;
+switching source or project cancels it. If only the cursors moved, a layout is
+still applied to the statements you asked for, but a refused selection reports its
+reason without a menu. Repeating the command during a run formats the newest text
+once that run ends. Failure, timeout, incomplete parse or output beyond document
+limits preserves the source.
 
 Ordinary edits convert only inserted UTF-16 ranges to UTF-8; whole-source byte
 copies use implicit sharing until changed. Tree/interface/watch refreshes remain

@@ -47,6 +47,8 @@ const std::string_view USAGE =
     "                    [--output FILE] [--report FILE] SOURCE\n"
     "       luslc format [--root DIR] [--check | --write | --show-style] FILE...\n"
     "       luslc format [--root DIR] [--check | --write] --range OFFSET:LENGTH [--range ...] FILE\n"
+    "       luslc format [--root DIR] [--check | --write] --range OFFSET:LENGTH [--range ...] --layout-stdin "
+    "SLANG_FILE\n"
     "       luslc migrate [--root DIR] [--argument-bindings compatible|directional] [--all-callers]\n"
     "                    [--check | --write] GROUP [--group GROUP]...\n"
     "                    GROUP: [--define NAME=VALUE]... [--include-directory DIR]... SOURCE...\n"
@@ -56,6 +58,8 @@ const std::string_view USAGE =
     "format wraps shaders at ColumnLimit (default 120). Set ColumnLimit to 0 in .lusl-format to keep authored breaks.\n"
     "--range formats the complete statements in LENGTH bytes at byte OFFSET, or the statement at OFFSET when\n"
     "LENGTH is 0, and leaves the rest of FILE as it is; at most 64 ranges.\n"
+    "--layout-stdin takes the layout of a Slang file from clang-format's output for all of it on standard input;\n"
+    "ludus_tools/slang_format.py --range runs both.\n"
     "--show-style lists the Ludus preset and inherited shader properties with their origins, without edits.\n"
     "SOURCE, FILE and --include-directory are '/'-separated paths relative to --root (default: the\n"
     "current directory). Calls with an out or inout parameter name every argument: 'name = input',\n"
@@ -86,6 +90,7 @@ struct Options final
     bool ShouldCheck = false;
     bool ShouldWrite = false;
     bool ShouldShowStyle = false;
+    bool HasLayoutInput = false;
     StaticArray<language::ConfigurationValue, MAX_DEFINES> Defines{};
     usize DefineCount = 0;
     StaticArray<std::string_view, compiler::MAX_SOURCE_FILES> Paths{};
@@ -185,6 +190,11 @@ struct Options final
     }
     outRange = range;
     return true;
+}
+
+[[nodiscard]] bool IsSlangPath(std::string_view path) noexcept
+{
+    return path.ends_with(".slang") == true || path.ends_with(".slangh") == true;
 }
 
 [[nodiscard]] bool ParseArguments(int argumentCount, char** arguments, Options& outOptions) noexcept
@@ -322,6 +332,10 @@ struct Options final
         {
             outOptions.ShouldShowStyle = true;
         }
+        else if (argument == "--layout-stdin" && outOptions.Command == "format")
+        {
+            outOptions.HasLayoutInput = true;
+        }
         else if (argument == "--check")
         {
             outOptions.ShouldCheck = true;
@@ -352,6 +366,8 @@ struct Options final
     const bool hasPaths = outOptions.Command == "lsp" ? outOptions.PathCount == 0 : outOptions.PathCount > 0;
     return hasPaths == true &&
            (outOptions.RangeCount == 0 || (outOptions.PathCount == 1 && outOptions.ShouldShowStyle == false)) &&
+           (outOptions.HasLayoutInput == false ||
+            (outOptions.RangeCount != 0 && IsSlangPath(outOptions.Paths[0]) == true)) &&
            (outOptions.ShouldShowStyle == false ||
             (outOptions.ShouldCheck == false && outOptions.ShouldWrite == false)) &&
            (outOptions.ShouldCheck == false || outOptions.ShouldWrite == false);
@@ -621,10 +637,110 @@ void PrintRefusal(const Options& options, const language::FormatRefusal& refusal
     WriteError(repair.GetView());
 }
 
+/// Resolve the style of one source and print its diagnostics.
+[[nodiscard]] bool
+ResolveStyle(const filesystem::Directory& root, std::string_view path, language::FormatStyle& outStyle) noexcept
+{
+    const language::ShaderDialect dialect =
+        IsSlangPath(path) == true ? language::ShaderDialect::Slang : language::ShaderDialect::Lusl;
+    const language::Status resolved = language::ResolveFormatStyle(root, MakeView(path), dialect, outStyle);
+    for (const language::StyleProperty& diagnostic : outStyle.Diagnostics)
+    {
+        const language::StyleRowText row = language::DescribeStyleProperty(diagnostic);
+        WriteError(row.GetView());
+        WriteError("\n");
+    }
+    if (resolved != language::Status::Ready && outStyle.Diagnostics.IsEmpty() == true)
+    {
+        WriteError("Cannot resolve the style. Free memory and retry.\n");
+    }
+    return resolved == language::Status::Ready;
+}
+
+[[nodiscard]] bool PrintStyle(std::string_view path, const language::FormatStyle& style) noexcept
+{
+    Line header;
+    header.Append(path);
+    header.Append(" Ludus v");
+    header.AppendUnsigned(language::FORMAT_STYLE_VERSION);
+    header.Append("\n");
+    if (WriteAll(STANDARD_OUTPUT, header.GetView()) == false)
+    {
+        return false;
+    }
+    for (const language::StyleProperty& property : style.Properties)
+    {
+        const language::StyleRowText row = language::DescribeStyleProperty(property);
+        if (WriteAll(STANDARD_OUTPUT, row.GetView()) == false || WriteAll(STANDARD_OUTPUT, "\n") == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Print, check or write one formatted source, as the options ask.
+[[nodiscard]] bool PublishFormatted(const Options& options,
+                                    std::string_view path,
+                                    std::string_view text,
+                                    const language::FormatResult& result) noexcept
+{
+    const std::string_view formatted(result.Text.GetData(), result.Text.GetSize());
+    if (options.ShouldCheck == true)
+    {
+        if (formatted != text)
+        {
+            Line line;
+            line.Append(path);
+            line.Append(IsSlangPath(path) == true ? ": not formatted; run slang_format.py --write\n"
+                                                  : ": not formatted; run luslc format --write\n");
+            WriteError(line.GetView());
+        }
+        return formatted == text;
+    }
+    if (options.ShouldWrite == false)
+    {
+        return WriteAll(STANDARD_OUTPUT, formatted);
+    }
+    if (formatted == text)
+    {
+        return true;
+    }
+    PathText native;
+    if (native.TryAssign(options.Root) != StringStatus::Ok || native.TryAppend("/") != StringStatus::Ok ||
+        native.TryAppend(path) != StringStatus::Ok || WriteFile(native.GetView(), result.Text) == false)
+    {
+        WriteError("luslc: a formatted file cannot be written\n");
+        return false;
+    }
+    return true;
+}
+
+/// Read clang-format's output for the whole source from standard input.
+[[nodiscard]] bool ReadLayout(Array<char>& outLayout) noexcept
+{
+    isize count = 1;
+    while (count > 0 && outLayout.GetSize() <= compiler::MAX_SOURCE_BYTES)
+    {
+        count = ReadStandardInput(outLayout);
+    }
+    if (count != 0)
+    {
+        WriteError("luslc: the layout on standard input cannot be read or is larger than a source can be\n");
+    }
+    return count == 0;
+}
+
 int RunFormat(const Options& options, const filesystem::Directory& root) noexcept
 {
     int exitCode = EXIT_OK;
     language::FormatStyle style;
+    Array<char> layout;
+    if (options.HasLayoutInput == true && ReadLayout(layout) == false)
+    {
+        return EXIT_FAILED;
+    }
+    const BorrowedView<const language::FormatSpan> ranges(options.Ranges.GetData(), options.RangeCount);
     for (usize i = 0; i < options.PathCount; ++i)
     {
         Snapshot snapshot;
@@ -633,47 +749,21 @@ int RunFormat(const Options& options, const filesystem::Directory& root) noexcep
             return EXIT_FAILED;
         }
         const std::string_view path = options.Paths[i];
-        const bool isSlang = path.ends_with(".slang") == true || path.ends_with(".slangh") == true;
-        const language::ShaderDialect dialect =
-            isSlang == true ? language::ShaderDialect::Slang : language::ShaderDialect::Lusl;
-        const language::Status resolved = language::ResolveFormatStyle(root, MakeView(path), dialect, style);
-        for (const language::StyleProperty& diagnostic : style.Diagnostics)
+        // The caller of --layout-stdin has already applied the style.
+        if (options.HasLayoutInput == false && ResolveStyle(root, path, style) == false)
         {
-            const language::StyleRowText row = language::DescribeStyleProperty(diagnostic);
-            WriteError(row.GetView());
-            WriteError("\n");
-        }
-        if (resolved != language::Status::Ready)
-        {
-            if (style.Diagnostics.IsEmpty() == true)
-            {
-                WriteError("Cannot resolve the style. Free memory and retry.\n");
-            }
             exitCode = EXIT_FAILED;
             continue;
         }
         if (options.ShouldShowStyle == true)
         {
-            Line header;
-            header.Append(path);
-            header.Append(" Ludus v");
-            header.AppendUnsigned(language::FORMAT_STYLE_VERSION);
-            header.Append("\n");
-            if (WriteAll(STANDARD_OUTPUT, header.GetView()) == false)
+            if (PrintStyle(path, style) == false)
             {
                 return EXIT_FAILED;
             }
-            for (const language::StyleProperty& property : style.Properties)
-            {
-                const language::StyleRowText row = language::DescribeStyleProperty(property);
-                if (WriteAll(STANDARD_OUTPUT, row.GetView()) == false || WriteAll(STANDARD_OUTPUT, "\n") == false)
-                {
-                    return EXIT_FAILED;
-                }
-            }
             continue;
         }
-        if (isSlang == true)
+        if (IsSlangPath(path) == true && options.HasLayoutInput == false)
         {
             WriteError("luslc formats LUSL only. Format Slang with the SDK's ludus_tools/slang_format.py; "
                        "--show-style inspects its options.\n");
@@ -682,10 +772,23 @@ int RunFormat(const Options& options, const filesystem::Directory& root) noexcep
         const std::string_view text = ViewText(snapshot.GetFiles()[0].Text);
         language::FormatResult result;
         language::FormatRefusal refusal;
-        const BorrowedView<const language::FormatSpan> ranges(options.Ranges.GetData(), options.RangeCount);
-        const language::Status status =
-            options.RangeCount == 0 ? language::FormatSource(MakeView(text), style, result)
-                                    : language::FormatSelections(MakeView(text), style, ranges, refusal, result);
+        language::Status status = language::Status::InvalidRequest;
+        if (options.HasLayoutInput == true)
+        {
+            status = language::FormatSlangSelections(MakeView(text),
+                                                     {layout.GetData(), layout.GetSize()},
+                                                     ranges,
+                                                     refusal,
+                                                     result);
+        }
+        else if (options.RangeCount == 0)
+        {
+            status = language::FormatSource(MakeView(text), style, result);
+        }
+        else
+        {
+            status = language::FormatSelections(MakeView(text), style, ranges, refusal, result);
+        }
         if (status == language::Status::InvalidRequest && options.RangeCount != 0)
         {
             WriteError("luslc: a --range lies outside the file or splits a UTF-8 character\n");
@@ -703,38 +806,9 @@ int RunFormat(const Options& options, const filesystem::Directory& root) noexcep
             exitCode = EXIT_FAILED;
             continue;
         }
-        const std::string_view formatted(result.Text.GetData(), result.Text.GetSize());
-        if (options.ShouldCheck == true)
+        if (PublishFormatted(options, path, text, result) == false)
         {
-            if (formatted != text)
-            {
-                Line line;
-                line.Append(options.Paths[i]);
-                line.Append(": not formatted; run luslc format --write\n");
-                WriteError(line.GetView());
-                exitCode = EXIT_FAILED;
-            }
-            continue;
-        }
-        if (options.ShouldWrite == true)
-        {
-            if (formatted == text)
-            {
-                continue;
-            }
-            PathText native;
-            if (native.TryAssign(options.Root) != StringStatus::Ok || native.TryAppend("/") != StringStatus::Ok ||
-                native.TryAppend(options.Paths[i]) != StringStatus::Ok ||
-                WriteFile(native.GetView(), result.Text) == false)
-            {
-                WriteError("luslc: a formatted file cannot be written\n");
-                exitCode = EXIT_FAILED;
-            }
-            continue;
-        }
-        if (WriteAll(STANDARD_OUTPUT, formatted) == false)
-        {
-            return EXIT_FAILED;
+            exitCode = EXIT_FAILED;
         }
     }
     return exitCode;
@@ -791,6 +865,10 @@ int main(int argc, char** argv)
     }
     if (options.Command == "format")
     {
+#if defined(LUDUS_PLATFORM_WINDOWS)
+        // A layout keeps its own line endings.
+        (void)::_setmode(STANDARD_INPUT, _O_BINARY);
+#endif
         return RunFormat(options, root);
     }
     return RunLowering(options, root);

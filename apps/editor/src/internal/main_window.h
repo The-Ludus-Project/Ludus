@@ -90,6 +90,7 @@ class GraphBindingsSettings;
 struct GraphBindingScope;
 enum class WorldGraphBindingCommand : foundation::uint8;
 class SettingsColumn;
+class ShaderFileFormatting;
 class StatusChip;
 class TimingPanel;
 class ProfilingPanel;
@@ -487,6 +488,8 @@ private:
     CodeEditorArea* mCodeArea;
     /// Serves World JSON references to code tabs of `.world.json` files.
     WorldReferenceService* mWorldReferences;
+    /// Formatting of the shader files that open from the Project Explorer.
+    ShaderFileFormatting* mShaderFormatting;
     QScrollArea* mAudioDocument;
     QDockWidget* mProjectExplorerDock;
     ProjectExplorer* mProjectExplorer;

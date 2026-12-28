@@ -5,6 +5,7 @@
 #include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
 #include "internal/code_editor_area.h"
+#include "internal/code_formatter.h"
 #include "internal/code_keymap.h"
 #include "internal/code_multi_cursor.h"
 #include "internal/code_navigation.h"
@@ -524,11 +525,11 @@ TEST_CASE("Format Selection or Statement keeps cursors in the source view and sh
         workspace.show();
         filesOrNull->setCurrentText(KNIFE_FILE);
         CheckKnifeJourney(workspace, *sourceOrNull);
-        // Slang keeps Format Document only.
+        // Slang formats a selection too, wherever clang-format can run.
         filesOrNull->setCurrentText(QStringLiteral("main_shaders/color.slang"));
         const QAction* action = sourceOrNull->findChild<QAction*>(QStringLiteral("codeEditorFormatSelection"));
         REQUIRE(action != nullptr);
-        CHECK(action->isEnabled() == false);
+        CHECK(action->isEnabled() == CodeFormatter::IsAvailable());
     }
     QSettings().remove(QStringLiteral("codeEditor/keymapProfile"));
 }

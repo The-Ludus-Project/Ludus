@@ -3,10 +3,8 @@
 #include "internal/code_conflict_banner.h"
 #include "internal/code_document_tab.h"
 #include "internal/code_editor_area.h"
-#include "internal/code_formatter.h"
 #include "internal/code_reference_assistance.h"
 #include "internal/code_references_window.h"
-#include "internal/lusl_formatting.h"
 #include "internal/render_graph_history.h"
 #include "internal/render_graph_json_references.h"
 #include "internal/render_graph_live_build.h"
@@ -19,7 +17,6 @@
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDir>
-#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -27,7 +24,6 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
-#include <QSettings>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStringList>
@@ -324,49 +320,20 @@ void RendererWorkspace::refreshGraphCodeDiagnostics()
 
 void RendererWorkspace::setUpGraphCodeFormatting(CodeDocumentTab& inoutTab)
 {
-    CodeEditor& editor = inoutTab.GetEditor();
-    editor.SetFormatSelectionUnavailableReason(DescribeRangeFormatting(editor.GetLanguage()));
-    if (editor.GetLanguage() == CodeLanguage::Lusl)
-    {
-        editor.SetCanFormat(true);
-        connect(&editor, &CodeEditor::FormatSelectionRequested, &inoutTab, [this, &inoutTab]() {
-            mSourceStatus->setText(FormatLuslSelection(inoutTab.GetEditor(),
-                                                       inoutTab.GetController(),
-                                                       mProjectRoot,
-                                                       QDir(mDocument.GetPackageRoot()).filePath(inoutTab.GetPath()),
-                                                       mShaderFormatStyle));
-        });
-        connect(&editor, &CodeEditor::FormatRequested, &inoutTab, [this, &inoutTab]() {
-            mSourceStatus->setText(FormatLuslDocument(inoutTab.GetController(),
-                                                      mProjectRoot,
-                                                      QDir(mDocument.GetPackageRoot()).filePath(inoutTab.GetPath()),
-                                                      mShaderFormatStyle));
-        });
-        return;
-    }
-    if (editor.GetLanguage() != CodeLanguage::Slang)
+    const CodeLanguage language = inoutTab.GetEditor().GetLanguage();
+    if (language != CodeLanguage::Lusl && language != CodeLanguage::Slang)
     {
         return;
     }
-    CodeFormatter* formatter = new CodeFormatter(inoutTab.GetController(), &inoutTab);
-    editor.SetCanFormat(CodeFormatter::IsAvailable());
-    connect(&editor, &CodeEditor::FormatRequested, &inoutTab, [this, &inoutTab, formatter]() {
-        const QString path = QDir(mDocument.GetPackageRoot()).filePath(inoutTab.GetPath());
-        mSourceStatus->setText(requestSlangFormatting(*formatter, path));
-    });
-    connect(formatter, &CodeFormatter::Finished, &inoutTab, [this](bool, const QString& message) {
-        mSourceStatus->setText(message);
-    });
-    connect(&inoutTab, &CodeDocumentTab::SessionClosed, formatter, &CodeFormatter::Cancel);
-    connect(&editor, &CodeEditor::ChooseFormatterRequested, &inoutTab, [&inoutTab]() {
-        const QString program = QFileDialog::getOpenFileName(&inoutTab,
-                                                             QStringLiteral("Choose clang-format executable"),
-                                                             FindShaderFormatter());
-        if (program.isEmpty() == false)
-        {
-            QSettings().setValue(QStringLiteral("codeEditor/clangFormat"), program);
-        }
-    });
+    ShaderFormatting* formatting = new ShaderFormatting(
+        inoutTab.GetEditor(),
+        inoutTab.GetController(),
+        mShaderFormatStyle,
+        [this, &inoutTab]() { return getShaderFormatContext(inoutTab.GetPath()); },
+        &inoutTab);
+    connect(formatting, &ShaderFormatting::MessageChanged, mSourceStatus, &QLabel::setText);
+    connect(&inoutTab, &CodeDocumentTab::SessionClosed, formatting, &ShaderFormatting::Cancel);
+    formatting->UpdateAvailability();
 }
 
 void RendererWorkspace::revealShaderCodeTab(CodeDocumentTab& inoutTab)

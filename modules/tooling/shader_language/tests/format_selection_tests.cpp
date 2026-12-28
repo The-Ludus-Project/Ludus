@@ -445,3 +445,156 @@ TEST_CASE("Every selection stays in bounds or offers a repair that works", "[sha
         }
     }
 }
+
+namespace
+{
+/// Format Slang selections with `layout` standing in for clang-format's output.
+Outcome FormatSlang(const std::string& text, std::string_view layout, const Array<FormatSpan>& selections)
+{
+    Outcome outcome;
+    FormatResult result;
+    const Status status = FormatSlangSelections({text.data(), text.size()},
+                                                {layout.data(), layout.size()},
+                                                {selections.GetData(), selections.GetSize()},
+                                                outcome.Refusal,
+                                                result);
+    INFO("text:\n" << text);
+    REQUIRE((status == Status::Ready) == (outcome.Refusal.Reason == FormatRefusalReason::None));
+    outcome.Text = status == Status::Ready ? std::string(result.Text.GetData(), result.Text.GetSize()) : text;
+    outcome.Edits = Move(result.Edits);
+    return outcome;
+}
+
+void RequireSlangSelected(std::string_view marked, std::string_view layout, std::string_view expected)
+{
+    const MarkedSource source = ReadMarks(marked);
+    const Outcome outcome = FormatSlang(source.Text, layout, source.Selections);
+    CHECK(static_cast<int>(outcome.Refusal.Reason) == 0);
+    CHECK(outcome.Text == expected);
+}
+
+/// Require that the two texts are rejected without a refusal and with a reason.
+void RequireSlangRejected(std::string_view text, std::string_view layout)
+{
+    const FormatSpan caret{};
+    FormatRefusal refusal;
+    FormatResult result;
+    REQUIRE(FormatSlangSelections({text.data(), text.size()},
+                                  {layout.data(), layout.size()},
+                                  {&caret, 1},
+                                  refusal,
+                                  result) == Status::Failed);
+    CHECK(refusal.Reason == FormatRefusalReason::None);
+    CHECK(result.Text.IsEmpty() == true);
+    CHECK(result.Edits.IsEmpty() == true);
+    CHECK(result.Diagnostics.IsEmpty() == false);
+}
+} // namespace
+
+TEST_CASE("Slang selections take the layout of the chosen code only", "[shader-language][formatter][selection]")
+{
+    constexpr std::string_view LAYOUT = "[shader(\"compute\")]\n"
+                                        "void Main(uint id)\n"
+                                        "{\n"
+                                        "    float a = 1;\n"
+                                        "    float b = Load<Texture2D<float>>(a);\n"
+                                        "}\n"
+                                        "struct Tap\n"
+                                        "{\n"
+                                        "    property float X\n"
+                                        "    {\n"
+                                        "        get { return 1; }\n"
+                                        "    }\n"
+                                        "}\n";
+    RequireSlangSelected("[shader(\"compute\")] void Main(uint id){\n"
+                         "float a=1;$\n"
+                         "  float b=Load<Texture2D<float> >(a);\n"
+                         "}\n"
+                         "struct Tap{ property float X{get{return 1;}} }\n",
+                         LAYOUT,
+                         "[shader(\"compute\")] void Main(uint id){\n"
+                         "    float a = 1;\n"
+                         "  float b=Load<Texture2D<float> >(a);\n"
+                         "}\n"
+                         "struct Tap{ property float X{get{return 1;}} }\n");
+    // Closing up `> >` would join two tokens, so that gap stays while the rest of the statement changes.
+    RequireSlangSelected("[shader(\"compute\")] void Main(uint id){\n"
+                         "float a=1;\n"
+                         "@  float b=Load<Texture2D<float> >(a);\n"
+                         "@}\n"
+                         "struct Tap{ property float X{get{return 1;}} }\n",
+                         LAYOUT,
+                         "[shader(\"compute\")] void Main(uint id){\n"
+                         "float a=1;\n"
+                         "    float b = Load<Texture2D<float> >(a);\n"
+                         "}\n"
+                         "struct Tap{ property float X{get{return 1;}} }\n");
+    // A type without its optional semicolon is a complete declaration.
+    RequireSlangSelected("[shader(\"compute\")] void Main(uint id){\n"
+                         "float a=1;\n"
+                         "  float b=Load<Texture2D<float> >(a);\n"
+                         "}\n"
+                         "str$uct Tap{ property float X{get{return 1;}} }\n",
+                         LAYOUT,
+                         "[shader(\"compute\")] void Main(uint id){\n"
+                         "float a=1;\n"
+                         "  float b=Load<Texture2D<float> >(a);\n"
+                         "}\n"
+                         "struct Tap\n"
+                         "{\n"
+                         "    property float X\n"
+                         "    {\n"
+                         "        get { return 1; }\n"
+                         "    }\n"
+                         "}\n");
+}
+
+TEST_CASE("Slang selections keep Slang spellings, comments and line endings", "[shader-language][formatter][selection]")
+{
+    // The marks of ReadMarks are Slang spellings here, so this case names its caret by offset.
+    const std::string text = "float F(float x){\r\n"
+                             "//keep  é\r\n"
+                             "return spirv_asm{ result:$$float = OpFNegate $x; };\r\n"
+                             "}\r\n"
+                             "let s=R\"tag(a)\"b\r\n"
+                             "$)tag\"+'\"'+\"\\0\";\r\n";
+    const std::string layout = "float F(float x)\r\n"
+                               "{\r\n"
+                               "    // keep é\r\n"
+                               "    return spirv_asm{ result:$$float = OpFNegate $x; };\r\n"
+                               "}\r\n"
+                               "let s = R\"tag(a)\"b\r\n"
+                               "$)tag\" + '\"' + \"\\0\";\r\n";
+    const Outcome function = FormatSlang(text, layout, {{text.find("F("), 0}});
+    CHECK(function.Text == "float F(float x)\r\n"
+                           "{\r\n"
+                           "    //keep  é\r\n"
+                           "    return spirv_asm{ result:$$float = OpFNegate $x; };\r\n"
+                           "}\r\n" +
+                               text.substr(text.find("let")));
+    const Outcome string = FormatSlang(text, layout, {{text.find("let"), 0}});
+    CHECK(string.Text == text.substr(0, text.find("let")) + layout.substr(layout.find("let")));
+}
+
+TEST_CASE("Slang selections are refused like LUSL selections", "[shader-language][formatter][selection]")
+{
+    const MarkedSource source = ReadMarks("void F(){\n  a@=1; b=@2;\n}\n");
+    const Outcome outcome = FormatSlang(source.Text, "void F()\n{\n    a = 1;\n    b = 2;\n}\n", source.Selections);
+    CHECK(outcome.Refusal.Reason == FormatRefusalReason::CrossesUnit);
+    CHECK(Slice(source.Text, outcome.Refusal.Statement) == "a=1; b=2;");
+    CHECK(Slice(source.Text, outcome.Refusal.Declaration) == source.Text.substr(0, source.Text.size() - 1));
+}
+
+TEST_CASE("Slang selections reject a layout of other code", "[shader-language][formatter][selection]")
+{
+    RequireSlangRejected("a = 1;\n", "a = 2;\n");
+    RequireSlangRejected("a = 1;\n", "a = 1;\nb;\n");
+    RequireSlangRejected("a = 1;\nb;\n", "a = 1;\n");
+    RequireSlangRejected("a = 1; // one\n", "a = 1; // two\n");
+    RequireSlangRejected("a = \"\n", "a = 1;\n");
+    FormatRefusal refusal;
+    FormatResult result;
+    const FormatSpan outside{ .Offset = 9, .Size = 0 };
+    CHECK(FormatSlangSelections({"a;\n", 3}, {"a;\n", 3}, {&outside, 1}, refusal, result) == Status::InvalidRequest);
+    CHECK(FormatSlangSelections({"a;\n", 3}, {"a;\n", 3}, {}, refusal, result) == Status::InvalidRequest);
+}

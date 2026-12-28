@@ -21,6 +21,7 @@ struct CodeTextSelection final
 {
     foundation::usize AnchorBytes = 0;
     foundation::usize CaretBytes = 0;
+    [[nodiscard]] bool operator==(const CodeTextSelection& other) const = default;
 };
 
 /// A single contiguous replacement. The owner copies Inserted before returning.
