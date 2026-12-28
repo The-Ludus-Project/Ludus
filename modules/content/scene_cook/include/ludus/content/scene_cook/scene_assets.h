@@ -55,7 +55,7 @@ enum class AssetErrorCode : uint8
     UnsupportedScene,
     /// A filesystem operation failed.
     StorageFailure,
-    /// A failed import rollback left recovery files behind.
+    /// A failed paired rollback left recovery files, or an Editor replacement needs verification.
     RecoveryRequired,
     /// The release destination already exists.
     DestinationExists,
@@ -423,7 +423,8 @@ enum class EditorSceneOperation : uint8
 /// Stage callback for long Editor operations; called on the worker thread.
 struct EditorSceneProgress final
 {
-    /// Receives a short stage name; must be thread-safe for the caller.
+    /// Receives a short stage name. "published" follows successful replacement and directory
+    /// sync but precedes readback. Must be thread-safe and must not reenter the project writer.
     void (*Report)(void* context, std::string_view stage) noexcept = nullptr;
     /// Opaque pointer passed back to Report.
     void* ContextOrNull = nullptr;
@@ -473,16 +474,50 @@ struct EditorSceneResult final
     foundation::Array<uint8> Catalog;
 };
 
+/// File replacement is independent of delivery of the Editor JSON response.
+enum class EditorScenePublication : uint8
+{
+    /// No replacement by this call, including rejection or cancellation before rename.
+    None,
+    /// The rename succeeded but syncing its parent directory failed.
+    SyncPending,
+    /// The directory was synced but the published bytes have not been confirmed.
+    Unverified,
+    /// A locked read matched the published revision.
+    Verified,
+};
+
+/// Independent of the response buffers. Keep with the request's project, operation and level path.
+struct EditorSceneReceipt final
+{
+    /// Whether the Save or CommitImport crossed its atomic replacement point.
+    EditorScenePublication Publication = EditorScenePublication::None;
+    /// SHA-256 of the exact canonical level or catalog bytes written. Valid after replacement.
+    Digest Revision;
+};
+
+/// Recheck a Save or CommitImport receipt without publishing again or requiring the original source.
+/// @param request Original operation, project and (for Save) path. Other fields are ignored.
+/// @param inoutReceipt Receipt from that request. A failed directory sync is retried before verification.
+/// @param outError On failure, identifies an unreadable or changed destination or a failed sync.
+/// @return True only if the current bytes match. Never restores or overwrites a divergent revision.
+[[nodiscard]] bool VerifyEditorScenePublication(const EditorSceneRequest& request,
+                                                EditorSceneReceipt& inoutReceipt,
+                                                AssetError& outError) noexcept;
+
 /// Run one Editor scene operation in process, replacing the scene_editor.py
 /// subprocess. Thread-safe with respect to other projects; same-project
 /// writers are serialised by the project lock.
 /// @param request Operation and inputs.
 /// @param options Cancellation, UUID source and provenance override.
 /// @param outResult Replaced on success; left unchanged on failure.
-/// @param outError Set on failure.
-/// @return true on success.
+/// @param outError Set on failure. RecoveryRequired after replacement means the write must not be repeated.
+/// @param outReceiptOrNull Optional independent receipt, reset on every call and populated even on late failure.
+/// @return True on a complete response. After replacement, reconcile an incomplete response with
+/// VerifyEditorScenePublication and the retained draft instead of resubmitting it.
 [[nodiscard]] bool OperateEditorScene(const EditorSceneRequest& request,
                                       const AssetOptions& options,
                                       EditorSceneResult& outResult,
-                                      AssetError& outError) noexcept;
+                                      AssetError& outError,
+                                      EditorSceneReceipt* outReceiptOrNull = nullptr) noexcept;
 } // namespace ludus::content::scene_cook

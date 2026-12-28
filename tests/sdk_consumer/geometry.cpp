@@ -11,6 +11,7 @@
 #include <ludus/foundation/geometry/distance.hpp>
 #include <ludus/foundation/geometry/frame.hpp>
 #include <ludus/foundation/geometry/path.hpp>
+#include <ludus/foundation/geometry/planar_contour.hpp>
 #include <ludus/foundation/geometry/query.hpp>
 #include <ludus/foundation/geometry/surface.hpp>
 #include <ludus/foundation/geometry/sweep.hpp>
@@ -81,6 +82,41 @@ bool ExerciseCookedCubic(const ludus::foundation::geometry::ToleranceProfile& to
                            },
                            end) == GeometryStatus::Success &&
            start == EXPECTED_START && midpoint == EXPECTED_MIDPOINT && end == EXPECTED_END;
+}
+
+// A 100 x 60 mm hole in an infinite opaque screen, using only installed headers.
+bool ExerciseRectangularAperture() noexcept
+{
+    using namespace ludus::foundation::geometry;
+    using ludus::foundation::usize;
+    constexpr usize NODE_COUNT = 3;
+    constexpr usize SIDE_COUNT = 4;
+    constexpr usize BYTE_BUDGET = 1U << 16U;
+    const ludus::foundation::StaticArray<PlanarNode, NODE_COUNT> nodes{{
+        {1, PlanarOperation::Plane},
+        { .Id = 2, .Operation = PlanarOperation::Rectangle, .Width = 0.1, .Height = 0.06 },
+        {3, PlanarOperation::Difference, 0, 1},
+    }};
+    PlanarContours contours;
+    if (TryEvaluatePlanarContours({ .Nodes = nodes, .Root = 2, .MaxBytes = BYTE_BUDGET }, contours) !=
+            GeometryStatus::Success ||
+        contours.Loops.GetSize() != 1 || contours.Segments.GetSize() != SIDE_COUNT ||
+        contours.CornerCount != SIDE_COUNT || contours.Loops[0].IsOpening == false)
+    {
+        return false;
+    }
+    const PlanarSegmentWorld side = GetPlanarSegmentWorld(contours, 0);
+    PlanarCornerWorld corner;
+    return side.BeginWorld == ludus::foundation::math::Vector3d{-0.05, -0.03, 0} &&
+           side.EndWorld == ludus::foundation::math::Vector3d{0.05, -0.03, 0} &&
+           side.OccupiedDirectionWorld == ludus::foundation::math::Vector3d{0, -1, 0} &&
+           TryGetPlanarCornerWorld(contours, 0, corner) == true &&
+           corner.SecondDirectionWorld == ludus::foundation::math::Vector3d{0, 1, 0} &&
+           IsPlanarOccupied(contours, {}) == false && IsPlanarOccupied(contours, {0.05, 0}) == true &&
+           CheckPlanarConsumer(contours, { .HasFiniteSides = true }, PlanarCoverage::Complete) ==
+               GeometryStatus::UnsupportedRepresentation &&
+           CheckPlanarConsumer(contours, { .HasFiniteSides = true }, PlanarCoverage::SidesOnly) ==
+               GeometryStatus::Success;
 }
 } // namespace
 
@@ -249,5 +285,5 @@ bool ExerciseInstalledGeometry() noexcept
         mesh.GetView().Indices.GetSize() == 6;
     return isPathOk == true && isTrackOk == true && isFrameOk == true && isProjectionOk == true && isSweepOk == true &&
            isSurfaceOk == true && IsStrictGuarantee(GuaranteeClass::Certified) == true &&
-           ExerciseCookedCubic(tolerance, limits) == true;
+           ExerciseCookedCubic(tolerance, limits) == true && ExerciseRectangularAperture() == true;
 }

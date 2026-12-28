@@ -478,9 +478,11 @@ passed on CPU and compute after native traversal refused it.
 
 These timings cover headless capture. The Editor's
 [display refresh](../architecture/render-graph-frame-capture.md#rt1-display-refresh)
-has a separate check. The [skin slab measurements](../architecture/renderer-systems.md#metal-finite-slab-validation)
-cover a separate fixture with its own [physical matrix](https://github.com/The-Ludus-Project/Ludus/issues/3150).
-Physical Vulkan, D3D12 and WebGPU replay and timestamps remain untested.
+has a separate check. The skin slab measurements on
+[Metal](../architecture/renderer-systems.md#metal-finite-slab-validation) and
+[Vulkan](../architecture/renderer-systems.md#vulkan-finite-slab-validation)
+cover a separate fixture. Physical Vulkan, D3D12 and WebGPU replay of this scene
+and its timestamps remain untested.
 The [GPU ledger](../development/gpu-coverage-ledger.md#ledger) tracks those
 pairs under [#3855](https://github.com/The-Ludus-Project/Ludus/issues/3855).
 

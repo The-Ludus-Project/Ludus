@@ -82,6 +82,11 @@ struct JointDescription final
     float64 BreakForceNewtons = 0;
     /// Positive peak angular row torque at which the joint breaks, in newton meters; zero disables this threshold.
     float64 BreakTorqueNewtonMeters = 0;
+    /// Allow solid collisions between the two bodies by default. If any active joint between them sets this
+    /// to false, its activation tick retires existing contacts and skips solid contacts and static sweeps.
+    /// Replace the joint to change the setting. Once the last suppressing joint is removed, eligible contacts
+    /// start fresh on the removal tick (the next tick after a break). Sensors and world anchors are unaffected.
+    bool ShouldCollideConnected = true;
 };
 
 /// Joint geometry, residuals, and the break event from one completed fixed tick.

@@ -291,7 +291,7 @@ public:
             }
         });
         connect(&editor, &CodeEditor::FormatRequested, this, [this]() {
-            if (mFormatter.Start(MakeShaderFormatter(FindClangFormatter(), mTab.GetPath())) == false)
+            if (mFormatter.Start(MakeNativeCodeFormatter(FindClangFormatter(), mTab.GetPath())) == false)
             {
                 showMessage(mFormatter.GetMessage());
             }

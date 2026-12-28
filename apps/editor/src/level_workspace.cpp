@@ -26,6 +26,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <ludus/content/scene_cook/scene_assets.h>
@@ -264,6 +265,7 @@ void LevelWorkspace::SetProject(const QString& root, foundation::uint64 epoch)
     (void)Preview_.SetScene({});
     Viewport_->ClearFrame(QStringLiteral("Import a reference scene to render it here."));
     mWarnings->clear();
+    mPublicationNotice.clear();
     Scene_ = {};
     Candidate_ = {};
     PreviousScene_ = {};
@@ -322,6 +324,7 @@ bool LevelWorkspace::Create(const QString& path)
     (void)Preview_.SetScene({});
     Viewport_->ClearFrame(QStringLiteral("Import a reference scene to render it here."));
     mWarnings->clear();
+    mPublicationNotice.clear();
     Level_ = QJsonObject{{QStringLiteral("version"), 1},
                          {QStringLiteral("id"), levelId},
                          {QStringLiteral("name"), QFileInfo(path).completeBaseName()},
@@ -531,6 +534,16 @@ bool IsCancelRequested(void* context) noexcept
     return static_cast<const std::atomic<bool>*>(context)->load() == true;
 }
 
+QString DescribeSceneWarnings(const QJsonObject& result)
+{
+    QStringList warnings;
+    for (const QJsonValue warning : result.value(QStringLiteral("warnings")).toArray())
+    {
+        warnings.append(warning.toString());
+    }
+    return warnings.join(QLatin1Char('\n'));
+}
+
 QString DescribeStage(std::string_view stage)
 {
     if (stage == "import")
@@ -613,6 +626,18 @@ bool LevelWorkspace::Run(const SceneOperationRequest& request)
     Response_.clear();
     SceneBytes_.clear();
     OperationError_.clear();
+    mPublishedRevision.clear();
+    if (kind != EditorSceneOperation::Assemble)
+    {
+        mPublicationNotice.clear();
+    }
+    mIsPublicationUnconfirmed = false;
+    const bool shouldDropResponse = mShouldDropPublicationResponse == true &&
+                                    (kind == EditorSceneOperation::Save || kind == EditorSceneOperation::CommitImport);
+    if (shouldDropResponse == true)
+    {
+        mShouldDropPublicationResponse = false;
+    }
     if (kind != EditorSceneOperation::CommitImport)
     {
         CandidateCatalog_.clear();
@@ -622,6 +647,7 @@ bool LevelWorkspace::Run(const SceneOperationRequest& request)
                        kind,
                        hasExpected,
                        shouldDeferApertures,
+                       shouldDropResponse,
                        level,
                        root,
                        relative,
@@ -673,7 +699,37 @@ bool LevelWorkspace::Run(const SceneOperationRequest& request)
         request.ProgressOrNull = &progress;
         EditorSceneResult result;
         AssetError error;
-        if (OperateEditorScene(request, options, result, error))
+        EditorSceneReceipt receipt;
+        const bool isComplete = OperateEditorScene(request, options, result, error, &receipt);
+        if (receipt.Publication != EditorScenePublication::None)
+        {
+            // The save draft and the decoded import candidate already belong to this operation.
+            // Only the revision is needed to accept them. Never retry the write to recover JSON.
+            if (shouldDropResponse == true)
+            {
+                result.Response.Clear();
+            }
+            if (isComplete == false || result.Response.GetSize() == 0)
+            {
+                if (VerifyEditorScenePublication(request, receipt, error) == false)
+                {
+                    mIsPublicationUnconfirmed = true;
+                    const std::string_view message = error.Message.View();
+                    OperationError_ = QString::fromUtf8(message.data(), static_cast<qsizetype>(message.size()));
+                    return;
+                }
+            }
+            const QByteArray revision(reinterpret_cast<const char*>(receipt.Revision.Data),
+                                      sizeof(receipt.Revision.Data));
+            mPublishedRevision = QString::fromLatin1(revision.toHex());
+            if (result.Response.GetSize() != 0)
+            {
+                Response_ = QByteArray(reinterpret_cast<const char*>(result.Response.GetData()),
+                                       static_cast<qsizetype>(result.Response.GetSize()));
+            }
+            return;
+        }
+        if (isComplete == true)
         {
             Response_ = QByteArray(reinterpret_cast<const char*>(result.Response.GetData()),
                                    static_cast<qsizetype>(result.Response.GetSize()));
@@ -749,13 +805,21 @@ void LevelWorkspace::Completed()
         startPlacementValidation();
         return;
     }
-    if (PublishingCatalog_)
+    if (mPublishedRevision.isEmpty() == false || mIsPublicationUnconfirmed == true)
+    {
+        // A late cancel cannot undo a rename, even while a project switch is waiting.
+        Cancelling_ = false;
+    }
+    if (PublishingCatalog_ == true)
     {
         PublishingCatalog_ = false;
-        if (result.value(QStringLiteral("schema")).toInt() == 1 && result.value(QStringLiteral("ok")).toBool() &&
-            result.value(QStringLiteral("committed")).toBool() && succeeded)
+        if (mPublishedRevision.isEmpty() == false)
         {
-            Cancelling_ = false; // Publication already crossed its atomic commit point.
+            if (succeeded == false || result.value(QStringLiteral("committed")).toBool() == false)
+            {
+                mPublicationNotice =
+                    QStringLiteral("Import published. Verified the catalog after the response was lost.");
+            }
             Viewport_->ShowFrame();
             CommitCandidate();
         }
@@ -766,10 +830,37 @@ void LevelWorkspace::Completed()
         }
         return;
     }
-    if (Cancelling_ || succeeded == false || result.value(QStringLiteral("schema")).toInt() != 1)
+    if (Operation_ == QStringLiteral("save") && mPublishedRevision.isEmpty() == false)
     {
-        Error_ =
-            Cancelling_ ? QStringLiteral("Import cancelled; current scene and saved level retained.") : OperationError_;
+        // Save only refreshes metadata. It does not replace the active preview or edit history.
+        if (succeeded == true && result.value(QStringLiteral("disk")).toString() == mPublishedRevision)
+        {
+            ImportReports_ = result.value(QStringLiteral("import_reports")).toObject();
+            mImportSources = result.value(QStringLiteral("import_sources")).toObject();
+            mWarnings->setText(DescribeSceneWarnings(result));
+        }
+        else
+        {
+            mPublicationNotice = QStringLiteral(
+                "Scene saved. Verified the file after the response was lost. Reopen to refresh warnings.");
+        }
+        Disk_ = mPublishedRevision;
+        Dirty_ = false;
+        Busy_ = false;
+        mStatus->setText(mPublicationNotice.isEmpty() == true
+                             ? QStringLiteral("Scene saved with verified project-owned assets.")
+                             : mPublicationNotice);
+        Render();
+        Q_EMIT OperationFinished(true);
+        ApplyPendingProject();
+        startPlacementValidation();
+        return;
+    }
+    if (Cancelling_ == true || succeeded == false || result.value(QStringLiteral("schema")).toInt() != 1)
+    {
+        Error_ = Cancelling_ == true
+                     ? QStringLiteral("Scene operation cancelled before publication. Current scene retained.")
+                     : OperationError_;
         if (Error_.isEmpty())
         {
             Error_ = QStringLiteral("Scene operation failed; current scene retained.");
@@ -782,13 +873,8 @@ void LevelWorkspace::Completed()
     Candidate_ = result.value(QStringLiteral("level")).toObject();
     CandidateRevisions_ = result.value(QStringLiteral("artifacts")).toObject();
     CatalogExpected_ = result.value(QStringLiteral("catalog_expected"));
-    QStringList warnings;
-    for (const auto& warning : result.value(QStringLiteral("warnings")).toArray())
-    {
-        warnings.append(warning.toString());
-    }
-    PendingWarnings_ = warnings.join(QLatin1Char('\n'));
-    if (Operation_ == QStringLiteral("save") || Operation_ == QStringLiteral("open"))
+    PendingWarnings_ = DescribeSceneWarnings(result);
+    if (Operation_ == QStringLiteral("open"))
     {
         CandidateDisk_ = result.value(QStringLiteral("disk")).toString();
     }
@@ -928,10 +1014,7 @@ void LevelWorkspace::CommitCandidate()
     const bool hasNewStartView = Operation_ == QStringLiteral("import") &&
                                  Level_.value(QStringLiteral("camera")) != Candidate_.value(QStringLiteral("camera"));
     Level_ = Candidate_;
-    if (Operation_ != QStringLiteral("save"))
-    {
-        acceptCommittedScene();
-    }
+    acceptCommittedScene();
     ImportReports_ = PendingImportReports_;
     mImportSources = mPendingImportSources;
     if (Scene_.Identity.isEmpty())
@@ -939,19 +1022,16 @@ void LevelWorkspace::CommitCandidate()
         Viewport_->ClearFrame(QStringLiteral("No visible scene instances."));
     }
     mWarnings->setText(PendingWarnings_);
-    if (Operation_ == QStringLiteral("save") || Operation_ == QStringLiteral("open"))
-    {
-        Disk_ = CandidateDisk_;
-    }
     if (Operation_ == QStringLiteral("open"))
     {
+        Disk_ = CandidateDisk_;
         Path_ = CandidatePath_;
     }
-    Dirty_ = WorldOwned_ == false && Operation_ != QStringLiteral("save") && Operation_ != QStringLiteral("open");
+    Dirty_ = WorldOwned_ == false && Operation_ != QStringLiteral("open");
     Busy_ = false;
     PreviousScene_ = {};
-    mStatus->setText(Operation_ == QStringLiteral("save")
-                         ? QStringLiteral("Scene saved with verified project-owned assets.")
+    mStatus->setText(Operation_ == QStringLiteral("import") && mPublicationNotice.isEmpty() == false
+                         ? mPublicationNotice
                          : QStringLiteral("Scene ready."));
     if (hasNewStartView == true)
     {
@@ -1028,11 +1108,6 @@ void LevelWorkspace::Publish()
         Q_EMIT AssetsVerified(true);
         ApplyPendingProject();
         startPlacementValidation();
-        return;
-    }
-    if (Operation_ == QStringLiteral("save"))
-    {
-        CommitCandidate();
         return;
     }
     PreviousScene_ = Preview_.Scene();

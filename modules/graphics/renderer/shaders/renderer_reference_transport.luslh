@@ -1199,6 +1199,9 @@ float32x3 ApplySurfaceNormal(uint32 triangle, uint32 instance, float32x3 normalW
 // --- Transport (PrepareReferenceVertex) -----------------------------------------
 struct PathSample
 {
+#if LUDUS_REFERENCE_STRAND_CAPTURE != 0
+    bool IsContinuing;
+#endif
     float32x3 Emission;
     float32x3 Direct;
     float32x3 Indirect;
@@ -4563,54 +4566,78 @@ PathSample TraceStrandPath(Ray ray, uint32 pixel, uint32 sample, PathSample path
 {
     float32x3 throughput = float32x3(1);
     uint32 excluded = LUDUS_REFERENCE_STRAND_NO_PRIMITIVE;
-    for (uint32 depth = 0; depth <= Dimensions.z; ++depth)
+    uint32 firstStrand = 0;
+    bool hasDistinctStrands = false;
+    float32x4 backlight = SceneValue(Tile.z + 2);
+    uint32 depth = Band.z;
+    uint32 state = Dimensions.x * Dimensions.y * LUDUS_REFERENCE_PIXEL_WORDS + pixel * LUDUS_REFERENCE_STRAND_CONTINUATION_WORDS;
+    if (depth != 0)
     {
-        CountQuery(path <=> path, isVisibility = false);
-        BvhRay strandRay = void;
-        strandRay.OriginWorld = ray.OriginWorld;
-        strandRay.DirectionWorld = ray.DirectionWorld;
-        strandRay.MinimumDistanceWorld = ray.MinimumDistanceWorld;
-        strandRay.MaximumDistanceWorld = ray.MaximumDistanceWorld;
-        uint32 dimension = LUDUS_REFERENCE_STRAND_FIRST_RANDOM_DIMENSION + depth * LUDUS_REFERENCE_STRAND_RANDOM_DIMENSIONS;
-        float32x4 draws = float32x4(RandomValue(pixel, sample, dimension),
-                                    RandomValue(pixel, sample, dimension + 1),
-                                    RandomValue(pixel, sample, dimension + 2),
-                                    RandomValue(pixel, sample, dimension + LUDUS_REFERENCE_STRAND_RANDOM_DIMENSIONS - 1));
-        ReferenceStrandStep step = SampleReferenceStrandStep(strandRay, excluded, draws);
-        if (step.Status == LUDUS_REFERENCE_STRAND_MISS)
-        {
-            float32x3 radiance = throughput * EvaluateEnvironmentWorld(ray.DirectionWorld, false).xyz;
-            if (IsValidContribution(radiance) == false)
-            {
-                MarkInvalid(path <=> path, depth = depth, failure = LUDUS_REFERENCE_FAILURE_INVALID_RADIANCE);
-            }
-            else
-            {
-                AddTransport(path <=> path, spectralContribution = radiance, depth = depth, isEmission = true);
-            }
-            return path;
-        }
-        if (step.Status == LUDUS_REFERENCE_STRAND_UNRESOLVED)
-        {
-            MarkInvalid(path <=> path, depth = depth, failure = LUDUS_REFERENCE_FAILURE_TRAVERSAL_CAPACITY_EXCEEDED);
-            return path;
-        }
-        if (step.HasSample == false || depth == Dimensions.z)
-        {
-            return path;
-        }
-        throughput *= step.Weight;
-        if (IsValidContribution(throughput) == false)
-        {
-            MarkInvalid(path <=> path, depth = depth, failure = LUDUS_REFERENCE_FAILURE_INVALID_THROUGHPUT);
-            return path;
-        }
-        excluded = step.Primitive;
-        ray.OriginWorld = step.PositionWorld;
-        ray.DirectionWorld = step.DirectionWorld;
+        float32x4 origin = accumulation[state];
+        float32x4 direction = accumulation[state + 1];
+        float32x4 weight = accumulation[state + 2];
+        ray.OriginWorld = origin.xyz;
+        ray.DirectionWorld = direction.xyz;
         ray.MinimumDistanceWorld = 0;
         ray.MaximumDistanceWorld = Options.x;
+        throughput = weight.xyz;
+        excluded = asuint(origin.w);
+        firstStrand = asuint(direction.w);
+        hasDistinctStrands = weight.w != 0;
+        path.Status = asuint(accumulation[pixel * LUDUS_REFERENCE_SUM_WORDS + 1].w);
     }
+    CountQuery(path <=> path, isVisibility = false);
+    BvhRay strandRay = void;
+    strandRay.OriginWorld = ray.OriginWorld;
+    strandRay.DirectionWorld = ray.DirectionWorld;
+    strandRay.MinimumDistanceWorld = ray.MinimumDistanceWorld;
+    strandRay.MaximumDistanceWorld = ray.MaximumDistanceWorld;
+    uint32 dimension = LUDUS_REFERENCE_STRAND_FIRST_RANDOM_DIMENSION + depth * LUDUS_REFERENCE_STRAND_RANDOM_DIMENSIONS;
+    float32x4 draws = float32x4(RandomValue(pixel, sample, dimension),
+                                RandomValue(pixel, sample, dimension + 1),
+                                RandomValue(pixel, sample, dimension + 2),
+                                RandomValue(pixel, sample, dimension + LUDUS_REFERENCE_STRAND_RANDOM_DIMENSIONS - 1));
+    ReferenceStrandStep step = SampleReferenceStrandStep(strandRay, excluded, draws);
+    if (step.Status == LUDUS_REFERENCE_STRAND_MISS)
+    {
+        float32 cosine = dot(backlight.xyz, backlight.xyz) == 0 ? 1.0 : max(0.0, dot(backlight.xyz, ray.DirectionWorld));
+        float32x3 radiance = throughput * EvaluateEnvironmentWorld(ray.DirectionWorld, false).xyz * (cosine * cosine);
+        if (IsValidContribution(radiance) == false)
+        {
+            MarkInvalid(path <=> path, depth = depth, failure = LUDUS_REFERENCE_FAILURE_INVALID_RADIANCE);
+        }
+        else
+        {
+            bool isSingleStrand = backlight.w != 0 && hasDistinctStrands == false && depth > 0;
+            uint32 contributionDepth = isSingleStrand == true ? 1 : depth;
+            AddTransport(path <=> path, spectralContribution = radiance, depth = contributionDepth, isEmission = true);
+        }
+        return path;
+    }
+    if (step.Status == LUDUS_REFERENCE_STRAND_UNRESOLVED)
+    {
+        MarkInvalid(path <=> path, depth = depth, failure = LUDUS_REFERENCE_FAILURE_TRAVERSAL_CAPACITY_EXCEEDED);
+        return path;
+    }
+    if (step.HasSample == false || depth == Dimensions.z)
+    {
+        return path;
+    }
+    throughput *= step.Weight;
+    if (IsValidContribution(throughput) == false)
+    {
+        MarkInvalid(path <=> path, depth = depth, failure = LUDUS_REFERENCE_FAILURE_INVALID_THROUGHPUT);
+        return path;
+    }
+    if (depth == 0)
+    {
+        firstStrand = step.Strand;
+    }
+    hasDistinctStrands = hasDistinctStrands == true || step.Strand != firstStrand;
+    accumulation[state] = float32x4(step.PositionWorld, asfloat(step.Primitive));
+    accumulation[state + 1] = float32x4(step.DirectionWorld, asfloat(firstStrand));
+    accumulation[state + 2] = float32x4(throughput, hasDistinctStrands == true ? 1.0 : 0.0);
+    path.IsContinuing = true;
     return path;
 }
 #endif
@@ -4913,6 +4940,9 @@ uint32 GetMediumDimension(uint32 depth, uint32 slot)
 PathSample TracePath(uint32 pixel, uint32 sample)
 {
     PathSample path = void;
+#if LUDUS_REFERENCE_STRAND_CAPTURE != 0
+    path.IsContinuing = false;
+#endif
     path.Emission = 0;
     path.Direct = 0;
     path.Indirect = 0;
@@ -5803,12 +5833,21 @@ uint32 PermutePixel(uint32 index, uint32 count)
 [stage(compute), threads(LUDUS_REFERENCE_GROUP_WIDTH, 1, 1)]
 void TraceMain(in uint32x3 positionPixel : DispatchThreadId)
 {
+#if LUDUS_REFERENCE_STRAND_CAPTURE != 0
+    // Linear tiles may cross rows. Use the original pixel index for every random address.
+    if (positionPixel.x >= (Band.y - Band.x) * Dimensions.x - Band.w)
+    {
+        return;
+    }
+    uint32 pixel = Band.x * Dimensions.x + Band.w + positionPixel.x;
+#else
     uint32 row = Band.x + positionPixel.y;
     if (positionPixel.x >= Dimensions.x || row >= Band.y)
     {
         return;
     }
     uint32 pixel = row * Dimensions.x + positionPixel.x;
+#endif
     uint32 pixels = Dimensions.x * Dimensions.y;
 #if LUDUS_REFERENCE_PERMUTED_PIXELS != 0
     pixel = PermutePixel(pixel, pixels);
@@ -5821,9 +5860,24 @@ void TraceMain(in uint32x3 positionPixel : DispatchThreadId)
     uint32 samples = asuint(emission.w);
     uint32 word = 0;
     uint32 failure = LUDUS_REFERENCE_FAILURE_NONE;
+#if LUDUS_REFERENCE_STRAND_CAPTURE != 0
+    // Keep a terminal sample's word for the reduction, including its failure reason.
+    if (Band.z != 0 && (samples != status[0].x || (asuint(direct.w) & LUDUS_REFERENCE_INVALID_FLAG) != 0))
+    {
+        return;
+    }
+#endif
     if (samples == status[0].x)
     {
         PathSample path = TracePath(pixel, samples);
+#if LUDUS_REFERENCE_STRAND_CAPTURE != 0
+        if (path.IsContinuing == true)
+        {
+            direct.w = asfloat(path.Status);
+            accumulation[sumIndex + 1] = direct;
+            return;
+        }
+#endif
         word = path.Status;
         failure = path.Failure;
         if ((word & LUDUS_REFERENCE_INVALID_FLAG) == 0)

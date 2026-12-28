@@ -1367,8 +1367,26 @@ collide in Play.
    rebuilt chunk count; while a rebuild is pending or fails, the viewport keeps
    the previously published revision, and rejected edits report their cause and
    fix directly in the panel.
-6. Save and reopen the World. Saving writes the edited cells atomically back to
-   the cooked `.luvox` asset so reopening restores the exact edited grid.
+6. Save and reopen the World. Saving writes the World and the edited cells
+   together. If either write fails, both files keep their previous versions, your
+   edits stay open and the message names the file. Fix the cause and save again.
+
+The panel lists the other saved Worlds and entities that use the same asset.
+Saving changes the grid for all of them. Choose **Private Copy** to write the
+cells to a new asset, such as `blocks-copy.luvox`, and use it for this entity
+alone. Undo returns the entity and your open cells to the shared asset; the
+copied file stays.
+
+If another Editor or program changed the asset since you opened it, Save writes
+nothing and offers **Save Private Copy**, which keeps both versions. **Cancel**
+keeps your draft open.
+
+If the Editor stops during a save, opening the World offers **Finish Save**,
+which writes the saved World and grid, or **Restore Previous**, which discards
+that save. If either file changed in the meantime, **Keep Both Versions** writes
+the unfinished save to separate `-unfinished` files. See the
+[recovery contract](../architecture/voxel-worlds.md#recovery-contract) for each
+case and its limits.
 
 The **Mixed geometry** ray template traces the grid natively and displays base
 color plus emission. Surfaces that the World's first directional light does not
@@ -2327,7 +2345,9 @@ private Qt presentation model, not an installed engine API or serialization ABI.
 
 ### Save, recovery and scope
 
-Schema loading and opening are read-only. World files must be regular files in
+Schema loading and opening are read-only, except that opening a World whose
+[save with a voxel grid](#place-a-voxel-grid) was interrupted first asks how to
+settle its `.ludus-save` record. World files must be regular files in
 the source folder; symlinks and symlinked ancestors are refused. The schema is
 frozen while a world is open. Save refuses a missing/changed schema, a changed
 world source or a cooperative editor lock, keeping edits and history available.
@@ -5551,14 +5571,44 @@ No traversal falls back to another. Work runs on the editor's GUI thread
 in short slices, so large images at high sample counts take minutes with the CPU
 oracle. GPU compute splits large samples into [row bands](../architecture/renderer-systems.md#gpu-compute-reference).
 Progress advances after the last band. The displayed image updates at powers
-of two, every 16th sample and at completion. A capture needs a lit scene
-(an authored light or an emissive surface). Content outside the reference
+of two, every 16th sample and at completion. A capture needs an authored
+light, an emissive surface or a [static groom with a backlight](#capture-a-static-groom). Content outside the reference
 profile fails with an explanation and keeps any samples already taken. Examples
 are a non-finite or zero-length vertex normal, or a texture format the
 profile does not retain. The integrator's declared limits apply: RGB only, no
 transmission or volumes, a fixed texture mip and a truncated depth. See the
 [reference workflow and frozen profile](../architecture/renderer-systems.md#reference-workflow-and-frozen-profile).
 Stopping the viewport's device cancels a running capture.
+
+#### Capture a static groom
+
+Use a separate default World for a static strand reference. Copy
+[lock.world.json](https://github.com/The-Ludus-Project/Ludus/blob/develop/tests/sdk_consumer/static_groom/lock.world.json)
+into your project and put the [Hair Curls black lock](benchmark-scenes.md#check-the-hair-curls-strand-proxy-budget)
+at `black_hair.pbrt` under the project root. The optional top-level
+`staticGroom` object is edited in JSON. Keep the geometry include with
+the World when moving the project.
+
+- `source` names a regular project-relative PBRT file. Use only cylindrical
+  uniform cubic B-splines with `point3 P` in world metres and a single
+  positive `float width` diameter per shape, in the order used by Hair Curls.
+  The limits are 32 MiB of source, 10,000 strands, 4–128 controls per strand,
+  640,000 total spans and 1 GiB of combined geometry. Trim the include
+  before reloading if it exceeds a limit.
+- `absorption` is a nonnegative linear RGB triple per fiber radius.
+  `backlight` is nonnegative peak RGB radiance with at least one positive
+  component. The light peaks along −Z and falls off as the squared cosine.
+- `camera.eye` is a world position. The orthographic camera looks down −Z
+  with +Y up. Give its vertical `span` and positive `near` and `far`
+  distances in metres, with `near` less than `far`.
+
+Open the World and select **Static groom** as the viewport camera.
+Choose **Reference…**, **RT1 reference** and **CPU oracle** or **GPU compute**.
+Set **Custom** to 64 samples and depth to 8 for a study pass. The viewport
+grid and ordinary raster views do not display strands. Omit other geometry,
+lights, Atmosphere and media. See the [capture profile](../architecture/renderer-systems.md#static-strands-in-reference-captures)
+for output channels and [paired reproduction](benchmark-scenes.md#reproduce-the-saved-groom-comparison)
+for the exact dimensions and seeds.
 
 #### Capture the render graph
 
