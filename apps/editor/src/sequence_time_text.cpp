@@ -63,6 +63,7 @@ FrameLength GetFrameLength(uint32 ticksPerSecond, sequencer::SequenceFrameRate r
 }
 
 /// Index of the frame containing a tick, and whether the tick starts it.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool TryGetFrame(uint64 tick, const FrameLength& length, uint64& outFrame, uint64& outRemainder) noexcept
 {
     uint64 scaled = 0;
@@ -299,6 +300,7 @@ SequenceTimeParse TryParseSequenceTime(const QString& text,
     return scaled % denominator == 0 ? SequenceTimeParse::Exact : SequenceTimeParse::BetweenTicks;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 uint64 SnapSequenceFrame(uint64 tick, uint32 ticksPerSecond, const SequenceTimeUnit& unit)
 {
     const FrameLength length = GetFrameLength(ticksPerSecond, unit.Rate);
@@ -313,6 +315,7 @@ uint64 SnapSequenceFrame(uint64 tick, uint32 ticksPerSecond, const SequenceTimeU
     return math::Min(start, tick);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 uint64 StepSequenceFrame(uint64 tick, uint32 ticksPerSecond, const SequenceTimeUnit& unit, bool isForward)
 {
     const FrameLength length = GetFrameLength(ticksPerSecond, unit.Rate);

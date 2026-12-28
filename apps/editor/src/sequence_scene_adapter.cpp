@@ -28,7 +28,7 @@ math::Vector3 ReadVector(const QJsonArray& values, qsizetype first = 0)
 
 QJsonObject GetPlacementOf(const WorldDocument& world, const RenderScene& scene, const QJsonObject& entity)
 {
-    const QJsonObject placement = world.GetObjectPlacement(entity);
+    QJsonObject placement = world.GetObjectPlacement(entity);
     if (placement.isEmpty() == false)
     {
         return placement;
@@ -255,6 +255,7 @@ bool SequenceSceneAdapter::isInSubtree(usize targetIndex, usize rootIndex) const
 }
 
 void SequenceSceneAdapter::ApplyPose(usize targetIndex,
+                                     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
                                      const math::Affine3& currentToWorld,
                                      const math::Affine3& posedToWorld,
                                      SequencePreviewSample& inoutSample) const

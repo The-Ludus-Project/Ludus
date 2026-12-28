@@ -215,7 +215,7 @@ WorldSequenceTimeline::~WorldSequenceTimeline()
     mSession.GetHistory().disconnect(this);
 }
 
-QAction* WorldSequenceTimeline::addAction(const QString& objectName,
+QAction* WorldSequenceTimeline::addAction(const QString& objectName, // NOLINT(bugprone-easily-swappable-parameters)
                                           const QString& text,
                                           const QKeySequence& shortcut,
                                           void (WorldSequenceTimeline::*slot)())
@@ -233,7 +233,11 @@ QAction* WorldSequenceTimeline::addAction(const QString& objectName,
 void WorldSequenceTimeline::createActions()
 {
     const auto addCommand =
-        [this](const QString& name, const QString& text, const QKeySequence& shortcut, std::function<void()> apply) {
+        // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+        [this](const QString& name,
+               const QString& text,
+               const QKeySequence& shortcut,
+               const std::function<void()>& apply) {
             QAction* action = new QAction(text, this);
             action->setObjectName(name);
             action->setShortcutContext(Qt::WidgetShortcut);
@@ -342,6 +346,7 @@ void WorldSequenceTimeline::createLayout()
     FlowLayout* files = new FlowLayout(nullptr, design::SPACING_SMALL);
     files->SetKeepsNaturalWidths(true);
     files->SetCentresItemsVertically(true);
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     const auto addMenu = [this](const QString& name, const QString& text, void (WorldSequenceTimeline::*fill)(QMenu&)) {
         QToolButton* button = new QToolButton(this);
         button->setObjectName(name);

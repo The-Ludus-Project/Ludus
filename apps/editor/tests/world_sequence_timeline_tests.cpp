@@ -172,6 +172,7 @@ public:
         Timeline.StagePlacement(mSelected, placement);
     }
 
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     void PoseKey(const QString& time, const QString& member, const QJsonArray& values)
     {
         Seek(time);
@@ -179,6 +180,7 @@ public:
         Find<QPushButton>("worldSequenceKey").click();
     }
 
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     QTreeWidgetItem& Row(SequenceItemKind kind, const QString& text, const QString& parent = {})
     {
         QTreeWidget& outline = Find<QTreeWidget>("worldSequenceOutline");

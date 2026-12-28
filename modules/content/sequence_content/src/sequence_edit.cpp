@@ -218,6 +218,7 @@ bool IsKeyAt(const SequenceDocument& document, usize trackIndex, usize keyIndex,
 }
 
 /// Insert a key into a packed document at an index within its track and shift the following tracks.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool TryInsertKey(SequenceDocument& inoutDocument, usize trackIndex, usize keyIndex, const SequenceKey& key) noexcept
 {
     SequenceTrackRecord& track = inoutDocument.Tracks[trackIndex];
@@ -246,6 +247,7 @@ bool TryInsertKey(SequenceDocument& inoutDocument, usize trackIndex, usize keyIn
 }
 
 /// Remove a run of a track's keys from a packed document and shift the following tracks.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 void RemoveKeys(SequenceDocument& inoutDocument, usize trackIndex, usize firstKey, usize count) noexcept
 {
     SequenceTrackRecord& track = inoutDocument.Tracks[trackIndex];
@@ -269,6 +271,7 @@ void RemoveKeys(SequenceDocument& inoutDocument, usize trackIndex, usize firstKe
 }
 
 /// Store a new time on an existing key without changing its position in the track.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 void SetKeyTick(SequenceDocument& inoutDocument, usize trackIndex, usize keyIndex, uint64 tick) noexcept
 {
     const SequenceTrackRecord& track = inoutDocument.Tracks[trackIndex];
@@ -628,7 +631,7 @@ SequenceContentStatus TrySetSequenceTrackEnabled(uint64 trackId,
     return CommitCandidate(candidate, inoutDocument, outError);
 }
 
-SequenceContentStatus TryReorderSequenceTrack(uint64 trackId,
+SequenceContentStatus TryReorderSequenceTrack(uint64 trackId, // NOLINT(bugprone-easily-swappable-parameters)
                                               usize destinationIndex,
                                               SequenceDocument& inoutDocument,
                                               SequenceContentError& outError) noexcept
@@ -729,9 +732,9 @@ SequenceContentStatus TryMoveSequenceKey(SequenceKeyAddress address,
     return CommitCandidate(candidate, inoutDocument, outError);
 }
 
-SequenceContentStatus TryShiftSequenceKeys(uint64 trackId,
+SequenceContentStatus TryShiftSequenceKeys(uint64 trackId, // NOLINT(bugprone-easily-swappable-parameters)
                                            uint64 firstTick,
-                                           uint64 lastTick,
+                                           uint64 lastTick, // NOLINT(bugprone-easily-swappable-parameters)
                                            int64 offsetTicks,
                                            SequenceDocument& inoutDocument,
                                            SequenceContentError& outError) noexcept

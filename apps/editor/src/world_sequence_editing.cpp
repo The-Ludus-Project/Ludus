@@ -735,7 +735,7 @@ void WorldSequenceTimeline::deleteSelection()
     }
 }
 
-bool WorldSequenceTimeline::confirmChange(const QString& title,
+bool WorldSequenceTimeline::confirmChange(const QString& title, // NOLINT(bugprone-easily-swappable-parameters)
                                           const QString& question,
                                           const QString& details,
                                           const QString& action)

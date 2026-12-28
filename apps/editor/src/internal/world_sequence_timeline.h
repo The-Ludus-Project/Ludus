@@ -98,7 +98,7 @@ private:
         QString Name;
         std::function<void()> Apply;
         /// Asked before Apply when the repair discards authored data; false keeps the problem and its repairs.
-        std::function<bool()> Confirm = {};
+        std::function<bool()> Confirm = nullptr;
     };
     enum class ViewMode : foundation::uint8
     {

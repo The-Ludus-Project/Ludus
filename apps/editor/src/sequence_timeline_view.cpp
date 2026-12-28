@@ -356,6 +356,7 @@ void SequenceTimelineView::refreshTexts()
     mIsRefreshing = wasRefreshing;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 void SequenceTimelineView::SetPlayhead(uint64 requestedTick, uint64 presentedTick, bool hasPresented)
 {
     mRequestedTick = requestedTick;
@@ -495,22 +496,24 @@ void SequenceTimelineView::paintRuler(QPainter& inoutPainter)
         step *= GROWTH[index % std::size(GROWTH)];
     }
     inoutPainter.setPen(palette().color(QPalette::Text));
-    const float64 first = math::Max(0.0, math::Floor(mViewStart / (step * ticksPerUnit)));
-    for (float64 division = first; division * step * ticksPerUnit <= mViewEnd; division += 1)
+    const float64 ticksPerDivision = step * ticksPerUnit;
+    const uint64 first = static_cast<uint64>(math::Max(0.0, math::Floor(mViewStart / ticksPerDivision)));
+    for (uint64 division = first; static_cast<float64>(division) * ticksPerDivision <= mViewEnd; ++division)
     {
         // Decimal steps such as 0.2 are not binary fractions, so a product this near a tick names that tick.
         constexpr float64 TICK_TOLERANCE = 1e-3;
-        const float64 position = division * step * ticksPerUnit;
+        const float64 position = static_cast<float64>(division) * ticksPerDivision;
         const float64 nearest = math::Floor(position + 0.5);
         const uint64 tick =
             static_cast<uint64>(math::Abs(position - nearest) < TICK_TOLERANCE ? nearest : math::Ceil(position));
         const float64 x = getPosition(static_cast<float64>(tick));
         // The last label stands before its line when there is no room after it.
-        const bool isClipped = x + RULER_LABEL_PIXELS / 2 > mCanvas->width();
+        const bool isClipped = x + RULER_LABEL_PIXELS * 0.5 > mCanvas->width();
+        const Qt::Alignment alignment = Qt::AlignVCenter | (isClipped == true ? Qt::AlignRight : Qt::AlignLeft);
         inoutPainter.drawLine(QPointF(x, height - KEY_RADIUS_PIXELS), QPointF(x, height));
         inoutPainter.drawText(
             QRectF(isClipped == true ? x - RULER_LABEL_PIXELS - 2 : x + 2, 0, RULER_LABEL_PIXELS, height),
-            Qt::AlignVCenter | (isClipped == true ? Qt::AlignRight : Qt::AlignLeft),
+            static_cast<int>(alignment.toInt()),
             FormatSequenceTime(tick, mTicksPerSecond, mUnit));
     }
 }
@@ -684,7 +687,7 @@ void SequenceTimelineView::ZoomToRange()
     mCanvas->update();
 }
 
-void SequenceTimelineView::zoomCanvas(float64 factor, float64 position)
+void SequenceTimelineView::zoomCanvas(float64 factor, float64 position) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const float64 width = math::Max(1, mCanvas->width() - 2 * CANVAS_MARGIN_PIXELS);
     const float64 fraction = math::Clamp((position - CANVAS_MARGIN_PIXELS) / width, 0.0, 1.0);

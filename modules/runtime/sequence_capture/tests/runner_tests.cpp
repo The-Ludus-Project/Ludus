@@ -52,11 +52,11 @@ public:
     usize AbandonCount = 0;
     bool WasBegunWhileBusy = false;
 
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the SequenceFrameRenderer interface's width, height.
+    // The SequenceFrameRenderer interface fixes the order of width and height.
     SequenceCaptureStatus
     Begin(const SequenceCaptureFrame& frame,
           foundation::BorrowedView<const ludus::gameplay::sequencer::SequenceTargetOverride> overrides,
-          uint32 width,
+          uint32 width, // NOLINT(bugprone-easily-swappable-parameters)
           uint32 height) noexcept override
     {
         WasBegunWhileBusy = WasBegunWhileBusy == true || mIsBusy == true;

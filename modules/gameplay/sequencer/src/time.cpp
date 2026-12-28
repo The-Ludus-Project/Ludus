@@ -62,10 +62,10 @@ SequenceStatus TryGetSequenceFrameTime(const SequenceFrameSchedule& schedule,
     return SequenceStatus::Success;
 }
 
-SequenceStatus TryConvertSequenceTick(foundation::uint64 tick,
+SequenceStatus TryConvertSequenceTick(foundation::uint64 tick, // NOLINT(bugprone-easily-swappable-parameters)
                                       foundation::uint32 fromTicksPerSecond,
                                       foundation::uint32 toTicksPerSecond,
-                                      foundation::uint64& outTick,
+                                      foundation::uint64& outTick, // NOLINT(bugprone-easily-swappable-parameters)
                                       foundation::uint64& outNearestTick) noexcept
 {
     if (fromTicksPerSecond == 0 || toTicksPerSecond == 0)

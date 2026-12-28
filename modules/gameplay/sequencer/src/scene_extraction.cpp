@@ -172,7 +172,7 @@ void AssignTracks(const SequenceDefinition& definition, uint64 bindingId, Target
 /// The bound adds the magnitudes that composition adds, so it also catches a large parent offset
 /// that a child cancels: that sum has already lost the small motion.
 SequenceStatus CheckPosition(const TargetState& state,
-                             usize targetIndex,
+                             usize targetIndex, // NOLINT(bugprone-easily-swappable-parameters)
                              float64 resolutionWorld,
                              SequenceDiagnostic& outDiagnostic) noexcept
 {
