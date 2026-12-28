@@ -11336,10 +11336,14 @@ TEST_CASE("Graph display frames draw the selection outline on the GPU and move i
     rhi::NativeDeviceLease nativeLease;
     REQUIRE(rhi::AcquireNativeDevice(device.Device, nativeLease) == rhi::RasterStatus::Ready);
     ViewportFrameRead cleanRead;
+    ViewportFrameRead restoredRead;
     const QScopeGuard releaseNativeRead([&]() {
-        if (cleanRead.Token != 0)
+        for (ViewportFrameRead* read : {&cleanRead, &restoredRead})
         {
-            display.DrainFrameRead(cleanRead);
+            if (read->Token != 0)
+            {
+                display.DrainFrameRead(*read);
+            }
         }
         static_cast<void>(rhi::ReleaseNativeDevice(nativeLease));
     });
@@ -11380,9 +11384,15 @@ TEST_CASE("Graph display frames draw the selection outline on the GPU and move i
     const uint64 movedSerial = display.GetLatestSerial();
     display.ClearSelectionOutline();
     REQUIRE(TickUntil(preview, [&]() { return display.GetLatestSerial() > movedSerial; }) == true);
-    // Qt can still hold a read of the clean snapshot from before the outline was shown.
+    // Qt can still hold a read of the clean snapshot from before the outline was shown, and takes another to show it
+    // again. The compositions sampled that snapshot in between, so its last submission is no longer its copy.
+    REQUIRE(display.TakeFrameRead(nativeLease, native.Identity, restoredRead) == rhi::RasterStatus::Ready);
+    CHECK(restoredRead.Slot == cleanRead.Slot);
+    CHECK(restoredRead.Token == display.GetLatestSerial());
     display.DrainFrameRead(cleanRead);
     CHECK(cleanRead.Token == 0);
+    display.DrainFrameRead(restoredRead);
+    CHECK(restoredRead.Token == 0);
     QImage restored;
     readShown(restored);
     CHECK(restored == clean);
