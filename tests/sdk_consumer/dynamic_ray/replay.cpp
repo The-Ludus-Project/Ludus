@@ -194,7 +194,7 @@ namespace rhi = graphics::rhi;
 using Status = rhi::RasterStatus;
 [[maybe_unused]] constexpr logging::LogCategory LOG_REPLAY{"RT3"};
 constexpr int32 SKIPPED = 77;
-constexpr uint64 WAIT_LIMIT = 10 * time::NANOSECONDS_PER_SECOND;
+constexpr uint64 WAIT_LIMIT = LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS * time::NANOSECONDS_PER_SECOND;
 using namespace dynamic;
 void Trace(rhi::DeviceHandle device,
            rhi::RayQueryProgram program,
