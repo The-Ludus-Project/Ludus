@@ -1142,11 +1142,13 @@ the native jobs are skipped and **Ubuntu Clang** passes. A commit whose nights a
 failed or were cancelled runs again, and so does one whose run history cannot be read.
 Batches, pull requests and manual runs never skip this way.
 
-The batch that promoted a commit ran every nightly job except the advisory analysis.
+The batch that promoted a commit ran every nightly job except the advisory analysis and
+the [nightly sanitizer suites](#nightly-sanitizer-suites).
 **Promote validated candidate** records that as a **Batch validation** commit status
 linking to the batch. A scheduled run that finds this status, and confirms that the link
-is a batch run on `main`, runs only **macOS analyzer baseline** and the advisory analyzer
-step of **Clang static analysis** (`advisory_only`). **Ubuntu Clang** requires both jobs
+is a batch run on `main`, runs only **macOS analyzer baseline**, the advisory analyzer
+step of **Clang static analysis** and **Nightly ASan and UBSan** (`advisory_only`).
+**Ubuntu Clang** requires these jobs
 and rejects any other that ran. Nightly run 52135996751 spent about 19 runner hours on
 2026-12-27 repeating the batch that had promoted `8de1a98f6` the evening before, at the
 busiest time of that day; its macOS analysis took 1.6 of them. If the status is missing or cannot be read,
@@ -1157,7 +1159,7 @@ including the first, and four failed. This rule would have skipped the other 13.
 takes about 15 runner hours from the
 [pool that pull requests and batches share](#pull-request-runner-budget).
 Repeating a passing commit can also expose an intermittent failure
-or a changed runner image; batches run the same jobs except the advisory analysis, so
+or a changed runner image; batches run the same jobs except those three, so
 they remain that check. To repeat a night on purpose, dispatch it:
 
 ```bash
@@ -2029,6 +2031,40 @@ share a device or worker owner use `RESOURCE_LOCK`, as the Editor shards do, so 
 later parallel CTest run keeps their results stable. The scheduled batch runs the
 workflow definitions on `main`, so this takes effect after the first promotion
 that includes it.
+
+#### Nightly sanitizer suites
+
+Two software-GPU suites run under Linux ASan/UBSan in the nightly run instead of in every
+batch: the CPU/GPU reference transport cases (`ludus_renderer_reference`) and the wave-graph
+template cases (`ludus_wave_graph_pixels`). In batches 51655871011, 52022263836 and
+52087983308 they took 188-223 of the 323-366 minutes that the four shards spent on tests.
+Replaying those times, a batch shard keeps 21-46 minutes of tests instead of 71-114.
+
+Both suites still run without the sanitizers in every batch: **macOS GPU reference oracle**
+runs both on Metal, and **Vulkan pixels with validation layers** runs the reference cases on
+lavapipe. The wave-graph cases' lavapipe run is now nightly only. A memory error, undefined
+behavior or a Linux-Vulkan wave-graph failure that only these cases reach can therefore enter
+`main` with a promotion and be reported by the next night. The render-graph ray and template
+suites (`ludus_render_graph_ray`, `ludus_render_graph_template`) stay in the batch although
+they are slow, because the sanitizer shards are the only batch jobs that run them.
+
+`config/nightly_sanitizer_suites.txt` names the suites. `ctest_shard.py --suites exclude`
+leaves them out of the batch shards and `--suites only` selects them for **Nightly ASan and
+UBSan (1/2)** and **(2/2)**, so together the two jobs run every test once. A listed suite that
+has no test fails the nightly selection. `test_ci.py` rejects a listed suite that
+`scripts/ci/macos_reference.py` does not run or whose executable the nightly plan does not build.
+
+The nightly job's commands are in `scripts/ci/nightly_sanitizers.py`. It builds only the two
+suites' executables and the sanitizer controls. It also runs on nights whose commit a batch
+validated, since no batch runs these cases; a failure fails the night. After a fix, or to
+check a branch before review, run only this job:
+
+```bash
+gh workflow run ci.yml --ref <branch> -f evidence_job=nightly-sanitizers
+```
+
+Until `main` has this workflow, batches call the selection without `--suites` and run
+everything as before.
 
 #### Compare one shared sanitizer build with four independent builds
 

@@ -39,7 +39,7 @@ runs:
         # Thanks to Mesa's Gallivm authors, lp_bld_init.c, lp_bld_perf_flags/create_pass_manager:
         # https://chromium.googlesource.com/chromiumos/third_party/mesa/+/refs/heads/stabilize-13982.70.B-chromeos-amd/src/gallium/auxiliary/gallivm/lp_bld_init.c
         case "$RUNNER_OS:$GITHUB_JOB:$PRESET" in
-          Linux:development:linux-clang-development|Linux:vulkan-pixels:linux-clang-development|Linux:sanitizers:linux-clang-asan-ubsan|Linux:editor:linux-clang-development)
+          Linux:development:linux-clang-development|Linux:vulkan-pixels:linux-clang-development|Linux:sanitizers:linux-clang-asan-ubsan|Linux:nightly-sanitizers:linux-clang-asan-ubsan|Linux:editor:linux-clang-development)
             printf 'GALLIVM_PERF=nopt\n' >> "$GITHUB_ENV"
             echo 'Mesa correctness profile: nopt'
             ;;
@@ -63,7 +63,7 @@ runs:
       if: >-
         runner.os == 'Linux' &&
         (((github.job == 'development' || github.job == 'vulkan-pixels') && inputs.preset == 'linux-clang-development') ||
-         (github.job == 'sanitizers' && inputs.preset == 'linux-clang-asan-ubsan' && inputs.editor == 'true'))
+         ((github.job == 'sanitizers' || github.job == 'nightly-sanitizers') && inputs.preset == 'linux-clang-asan-ubsan' && inputs.editor == 'true'))
       shell: bash
       run: |
         # The hosted Vulkan tests exercise Mesa's software device. Default discovery also

@@ -16,8 +16,16 @@ step summary so the shards can be compared. New tests join the rotation without
 a list to maintain. Tests registered after the listing run only where the step
 that registered them runs them.
 
+``--suites-file`` names suites that another run owns, one per line: a suite is the
+part of a discovered test name before ``: ``. ``--suites exclude`` leaves those tests
+out before the split and ``--suites only`` splits nothing else, so the two selections
+together hold every test once. The Linux sanitizers use this to run
+config/nightly_sanitizer_suites.txt nightly instead of in every batch.
+
 Failures are errors: an empty listing, an empty shard, an invalid shard number or
-an unreadable listing exits non-zero, so a shard cannot pass by running nothing.
+an unreadable listing exits non-zero, so a shard cannot pass by running nothing. A
+suite that ``only`` finds no test of is an error too; ``exclude`` only warns, because
+its tests then still run.
 """
 
 from __future__ import annotations
@@ -31,6 +39,9 @@ import sys
 from pathlib import Path
 
 ANNOTATION_TITLE = "CTest shard"
+SUITE_SEPARATOR = ": "
+EXCLUDE_SUITES = "exclude"
+ONLY_SUITES = "only"
 
 
 class ShardError(Exception):
@@ -48,6 +59,39 @@ def read_names(listing: dict) -> list[str]:
     if len(set(names)) != len(names):
         raise ShardError("the listing names a test more than once")
     return names
+
+
+def read_suites(path: Path) -> list[str]:
+    """Return the suite names of a suites file, without comments and blank lines."""
+    try:
+        lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
+    except OSError as error:
+        raise ShardError(f"could not read {path}: {error}") from error
+    suites = [line for line in lines if line != "" and line.startswith("#") == False]
+    if suites == [] or len(set(suites)) != len(suites):
+        raise ShardError(f"{path} must name at least one suite, each once")
+    return suites
+
+
+def find_suite(test: dict, suites: list[str]) -> str | None:
+    """Return the listed suite a test belongs to, or None."""
+    name = test.get("name")
+    if isinstance(name, str) == False or SUITE_SEPARATOR not in name:
+        return None
+    suite = name.split(SUITE_SEPARATOR, 1)[0]
+    return suite if suite in suites else None
+
+
+def filter_suites(listing: dict, suites: list[str], mode: str) -> tuple[dict, list[str]]:
+    """Return the listing without the suites, or with only them, and the suites without a test.
+
+    A build of only the suites' executables lists a placeholder for every other one, some
+    of them twice, so the filter runs before read_names rejects duplicate names.
+    """
+    owners = [(test, find_suite(test, suites)) for test in listing.get("tests", [])]
+    absent = [suite for suite in suites if all(owner != suite for _, owner in owners)]
+    is_only = mode == ONLY_SUITES
+    return {**listing, "tests": [test for test, owner in owners if (owner is not None) == is_only]}, absent
 
 
 def select_shard(names: list[str], shard: int, shards: int) -> list[str]:
@@ -88,10 +132,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ctest", default="ctest", help="ctest executable that lists the tests")
     parser.add_argument("--tests-json", type=Path, help="saved ctest --show-only=json-v1 output instead of --ctest")
     parser.add_argument("--exclude-regex", help="tests to leave out of every shard (ctest --exclude-regex)")
+    parser.add_argument("--suites-file", type=Path, help="suites that another run owns, one name per line")
+    parser.add_argument("--suites", choices=(EXCLUDE_SUITES, ONLY_SUITES),
+                        help="leave the listed suites out, or select only them")
     parser.add_argument("--summary", type=Path, help="Markdown summary file (default: $GITHUB_STEP_SUMMARY)")
     arguments = parser.parse_args(argv)
 
+    suites_note = ""
     try:
+        if (arguments.suites_file is None) != (arguments.suites is None):
+            raise ShardError("--suites-file and --suites go together")
         if arguments.tests_json is not None:
             if arguments.exclude_regex is not None:
                 raise ShardError("--exclude-regex needs a live ctest listing, not --tests-json")
@@ -101,6 +151,15 @@ def main(argv: list[str] | None = None) -> int:
                 raise ShardError(f"could not read {arguments.tests_json}: {error}") from error
         else:
             listing = list_tests(arguments.ctest, arguments.build, arguments.exclude_regex)
+        if arguments.suites_file is not None:
+            suites = read_suites(arguments.suites_file)
+            listing, absent = filter_suites(listing, suites, arguments.suites)
+            if absent != []:
+                message = f"{arguments.suites_file} names suites without a test here: {', '.join(absent)}"
+                if arguments.suites == ONLY_SUITES:
+                    raise ShardError(message)
+                print(f"::warning title={ANNOTATION_TITLE}::{message}")
+            suites_note = f"; suites {arguments.suites}: {', '.join(suites)}"
         names = read_names(listing)
         if names == []:
             raise ShardError(f"{arguments.build} lists no tests")
@@ -121,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
 
     summary = (
         f"CTest shard {arguments.shard}/{arguments.shards}: {len(selected)} of {len(names)} tests; "
-        f"listing SHA-256 `{compute_digest(names)}`\n"
+        f"listing SHA-256 `{compute_digest(names)}`{suites_note}\n"
     )
     print(summary, end="")
     summary_path = arguments.summary
