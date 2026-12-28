@@ -2,6 +2,7 @@
 // per-pixel CPU ray cast of the decoded pages, and a two-material palette blend against its analytic ramp. The
 // scenes and oracles are shared with the installed-SDK browser consumer (terrain_static_scenes.h).
 
+#include "internal/lifecycle.h"
 #include "internal/readback.h"
 #include "renderer_flat.h"
 #include "renderer_terrain_static.h"
@@ -17,6 +18,7 @@
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/foundation/time/timers.hpp>
+#include <ludus/gameplay/terrain/terrain_stream.h>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
@@ -843,6 +845,118 @@ TEST_CASE("World terrain preserves seam ownership and openings across grazing vi
         if ((frame + 1) % STITCH_ANGLES == 0)
         {
             REQUIRE(world.Release(snapshot) == Status::Ready);
+        }
+    }
+}
+
+TEST_CASE("Streamed terrain retires submitted pages and restores a lost device from pinned coverage",
+          "[terrain][t5][gpu]")
+{
+    namespace streaming = ludus::gameplay::terrain;
+    using StreamStatus = streaming::TerrainStreamStatus;
+    TerrainScene scene;
+    REQUIRE(TryBuildLagazuoiScene(scene) == true);
+    const content_terrain::TerrainCookedRevision& revision = scene.Fixture.Revision;
+    const BorrowedView<const uint8> pack = revision.GetPagePackBytes();
+    streaming::TerrainStream stream;
+    REQUIRE(stream.TryInitialize(2, scene.Fixture.Manifest.GetLayout().CellsPerPage) == StreamStatus::Success);
+    streaming::TerrainCoverage pin;
+    const usize west = 0;
+    const usize east = 1;
+    uint64 generation = 0;
+    const auto prepare = [&](usize index) {
+        REQUIRE(stream.TryBegin(revision.GetManifestBytes(), {{&index, 1}, {&index, 1}}, generation) ==
+                StreamStatus::Success);
+        streaming::TerrainPageRequest request;
+        REQUIRE(stream.GetNext(request) == StreamStatus::Pending);
+        REQUIRE(stream.TrySupply(request, {pack.GetDataOrNull() + request.Offset, request.Bytes}) ==
+                StreamStatus::Success);
+    };
+
+    Array<uint8> expected;
+    for (usize session = 0; session < 2; ++session)
+    {
+        DeviceOwner owner;
+        REQUIRE_PORTABLE_RASTER(owner);
+        RendererOwner rendererOwner(owner.Device);
+        TerrainStaticRenderer& renderer = rendererOwner.Renderer;
+        CreateRenderer(owner.Device, renderer);
+        SolidTexture texture = CreateSolidTexture(owner.Device, LAGAZUOI_MATERIAL_COLORS[0]);
+        const TerrainMaterialTexture material{1, texture.View, scene.RepeatMetres};
+        TerrainRevisionInput input
+        {
+            .ManifestBytes = revision.GetManifestBytes(),
+            .PagePackBytes = {},
+            .Anchor = scene.Anchor,
+            .Mesh = scene.Mesh,
+            .Materials = {&material, 1},
+            .Palettes = {},
+            .SampleWeights = {},
+        };
+        if (session == 0)
+        {
+            prepare(west);
+            input.StreamedPages = stream.GetPreparedVisual();
+        }
+        else
+        {
+            input.StreamedPages = stream.GetActiveVisual();
+        }
+        REQUIRE(renderer.TryLoadRevision(owner.Device, input) == TerrainRenderStatus::Success);
+        REQUIRE(renderer.TrySetView(owner.Device, { .AnchorToClip = scene.AnchorToClip }) ==
+                TerrainRenderStatus::Success);
+        PollUntilReady(owner.Device, renderer);
+        REQUIRE(renderer.GetStatistics().Pages == 1);
+        if (session == 0)
+        {
+            REQUIRE(stream.TryCommit(generation) == StreamStatus::Success);
+            REQUIRE(stream.TryPin({&west, 1}, pin) == StreamStatus::Success);
+            rhi::TextureHandle attachment;
+            REQUIRE(rhi::CreateTexture(owner.Device,
+                                       {WIDTH, HEIGHT, rhi::RasterFormat::Rgba8Unorm, true},
+                                       {},
+                                       attachment) == rhi::RasterStatus::Ready);
+            REQUIRE(rhi::SetFrameTarget(owner.Device, owner.Surface, {WIDTH, HEIGHT, 0, 0, 0, 1}) ==
+                    rhi::DeviceStatus::Ready);
+            REQUIRE(rhi::BeginFrame(owner.Device, owner.Surface) == rhi::DeviceStatus::Ready);
+            rhi::RasterPassDescription pass;
+            pass.Color = attachment;
+            pass.ColorLoad = rhi::RasterLoad::Clear;
+            pass.ClearDepth = 0;
+            REQUIRE(rhi::BeginRasterPass(owner.Device, pass) == rhi::RasterStatus::Ready);
+            REQUIRE(renderer.Record(owner.Device) == TerrainRenderStatus::Success);
+            rhi::SubmissionToken completion;
+            REQUIRE(rhi::EndFrame(owner.Device, completion) == rhi::RasterStatus::Ready);
+
+            // Replace before waiting. The RHI holds the previous immutable buffers through completion.
+            prepare(east);
+            input.StreamedPages = stream.GetPreparedVisual();
+            REQUIRE(renderer.TryLoadRevision(owner.Device, input) == TerrainRenderStatus::Success);
+            PollUntilReady(owner.Device, renderer);
+            REQUIRE(stream.TryCommit(generation) == StreamStatus::Success);
+            WaitReady(owner.Device, completion, rhi::GetStatus(owner.Device, completion));
+            REQUIRE(rhi::Destroy(owner.Device, attachment) == rhi::RasterStatus::Ready);
+            expected = RenderAndRead(owner, renderer);
+            REQUIRE(pin.GetMeshOrNull(west) != nullptr);
+            REQUIRE(stream.TryBegin(revision.GetManifestBytes(), {{&west, 1}, {&west, 1}}, generation) ==
+                    StreamStatus::Success);
+            input.StreamedPages = stream.GetPreparedVisual();
+            REQUIRE(renderer.TryLoadRevision(owner.Device, input) == TerrainRenderStatus::Success);
+            rhi::internal::FaultRasterSession(rhi::StartupError::DeviceLost);
+            CHECK(renderer.Poll(owner.Device) == TerrainRenderStatus::DeviceLost);
+            stream.Cancel();
+            CHECK(stream.TryCommit(generation) == StreamStatus::Stale);
+            CHECK(stream.GetActiveVisual()[0]->GetRecord().Address.X ==
+                  scene.Fixture.Manifest.GetPageRecords()[east].Address.X);
+            CHECK(pin.GetMeshOrNull(west) != nullptr);
+        }
+        else
+        {
+            const Array<uint8> recovered = RenderAndRead(owner, renderer);
+            REQUIRE(recovered.GetSize() == expected.GetSize());
+            CHECK(std::memcmp(recovered.GetData(), expected.GetData(), expected.GetSize()) == 0);
+            renderer.Destroy(owner.Device);
+            DestroySolidTexture(owner.Device, texture);
         }
     }
 }

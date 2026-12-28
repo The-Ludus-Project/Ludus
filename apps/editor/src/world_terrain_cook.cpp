@@ -11,6 +11,7 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
+#include <QElapsedTimer>
 #include <QLocale>
 #include <QString>
 
@@ -263,6 +264,8 @@ bool RefreshTerrainCookedInspection(const QJsonObject& recipe,
     };
     TerrainCookedInspection inspection;
     terrain::TerrainManifest manifest;
+    QElapsedTimer cook;
+    cook.start();
     if (terrain::TryComputeTerrainFieldDigest(grid, elevationView, layout.SourceDigest) !=
         terrain::TerrainCookStatus::Success)
     {
@@ -279,6 +282,7 @@ bool RefreshTerrainCookedInspection(const QJsonObject& recipe,
             layout.SourceDigest == inoutInspection.Layout.SourceDigest)
         {
             inoutInspection.Summary = {0, pageCount};
+            inoutInspection.CookNanoseconds = 0;
             return true;
         }
         if (region.Minimum.X <= region.Maximum.X)
@@ -304,6 +308,7 @@ bool RefreshTerrainCookedInspection(const QJsonObject& recipe,
         cookStatus = terrain::TryCookTerrainRevision(layout, grid, elevationView, inspection.Revision);
         inspection.Summary = {pageCount, 0};
     }
+    inspection.CookNanoseconds = static_cast<uint64>(cook.nsecsElapsed());
     if (hasSampledSource == true && cookStatus == terrain::TerrainCookStatus::HeightOutOfRange)
     {
         outError =

@@ -51,7 +51,7 @@ if(LUDUS_BUILD_TESTS)
         add_executable(ludus_graphics_terrain_gpu_tests tests/terrain_static_renderer_tests.cpp
             tests/world_budget_baseline.cpp)
         target_link_libraries(ludus_graphics_terrain_gpu_tests
-            PRIVATE ludus_graphics_terrain_test_fixtures Ludus::GraphicsTerrain Ludus::FoundationThreading Ludus::FoundationTime
+            PRIVATE ludus_graphics_terrain_test_fixtures Ludus::GraphicsTerrain Ludus::GameplayTerrain Ludus::FoundationThreading Ludus::FoundationTime
                 Ludus::WorldBudget Ludus::FoliageCook Ludus::FoundationFilesystem Ludus::FoundationMemory
                 Ludus::FoundationStrings ludus_test_files Catch2::Catch2WithMain)
         ludus_apply_project_defaults(ludus_graphics_terrain_gpu_tests)

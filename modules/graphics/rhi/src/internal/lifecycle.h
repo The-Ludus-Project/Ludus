@@ -31,7 +31,7 @@ bool RequiresComputeProfile() noexcept;
 // Copied optional native-ray admission request, fixed before backend startup.
 bool RequestsRayProfile() noexcept;
 void SetRayProfileRequest(bool) noexcept;
-void FaultRasterSession() noexcept;
+void FaultRasterSession(StartupError error = StartupError::RenderingUnavailable) noexcept;
 StartStatus StartOwned(const ApplicationInfo&,
                        const WindowInfo&,
                        BackendSelection,
