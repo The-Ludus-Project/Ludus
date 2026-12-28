@@ -253,6 +253,52 @@ TEST_CASE("Exhausted device memory blocks with a repair and Retry publishes afte
     loop.RequireDrawable(2);
 }
 
+TEST_CASE("A failed preparation reports its cause except while a replacement waits for records")
+{
+    const ReferenceDevice device;
+    PublicationLoop loop(device);
+    loop.Sequence.SetCount(ROW_COUNT);
+    loop.Sequence.Publish();
+    loop.Publish();
+    loop.Sequence.Move({1});
+    REQUIRE(loop.Submit() == Progress::Pending);
+    rhi::reference::Next = RasterStatus::OutOfMemory;
+    REQUIRE(loop.Advance() == Progress::Blocked);
+    rhi::reference::Next = RasterStatus::Ready;
+    const uint64 failedRevision = loop.Revision;
+
+    // The extraction job for the next revision is still running, so the stream represents only the failed one.
+    const uint64 nextRevision = failedRevision + 1;
+    const WorldDataRecords late = loop.Sequence.GetRecords(failedRevision, failedRevision);
+    const auto requireWaiting = [&](Progress progress) {
+        REQUIRE(progress == Progress::Pending);
+        const WorldDataPublicationStatus status = loop.Publisher.GetStatus();
+        REQUIRE(status.State == Progress::Pending);
+        REQUIRE(status.Wait == WorldDataPublicationWait::Records);
+        REQUIRE(status.Cause == WorldDataPublicationCause::None);
+    };
+    requireWaiting(loop.Publisher.Submit({ .Revision = nextRevision, .Records = {&late, 1} }));
+    requireWaiting(loop.Advance());
+    requireWaiting(loop.Advance());
+    loop.RequireDrawable(1);
+
+    // The job found no change, so the replacement is the failed preparation again.
+    const WorldDataRecords unchanged = loop.Sequence.GetRecords(failedRevision, nextRevision);
+    const auto requireFailure = [&](Progress progress) {
+        REQUIRE(progress == Progress::Blocked);
+        const WorldDataPublicationStatus status = loop.Publisher.GetStatus();
+        REQUIRE(status.State == Progress::Blocked);
+        REQUIRE(status.Cause == WorldDataPublicationCause::DeviceMemory);
+        REQUIRE(status.RequiredBytes != 0);
+        REQUIRE(status.Message.empty() == false);
+    };
+    requireFailure(loop.Publisher.Submit({ .Revision = nextRevision, .Records = {&unchanged, 1} }));
+    requireFailure(loop.Advance());
+    REQUIRE(loop.Publisher.Retry() == Progress::Pending);
+    REQUIRE(loop.Advance() == Progress::Ready);
+    loop.RequireDrawable(2);
+}
+
 TEST_CASE("A lost device ends its snapshots, and a new device receives the newest records in full")
 {
     SnapshotOwner lost;

@@ -336,7 +336,8 @@ TEST_CASE("A frozen capture keeps its exact inputs through edits, another World 
         captured = loop.Sequence;
 
         // Another World uploads in full and never compares versions with the first one.
-        loop.Sequence = RecordSequence(ROW_CAPACITY, 2);
+        loop.Sequence = RecordSequence();
+        loop.Sequence.Activation = 2;
         loop.Sequence.SetCount(ROW_COUNT);
         loop.Sequence.Publish();
         loop.Sequence.Move({1});

@@ -89,7 +89,7 @@ struct SequenceRow final
 class RecordSequence final
 {
 public:
-    explicit RecordSequence(usize capacity = ROW_CAPACITY, uint64 activation = 1);
+    explicit RecordSequence(usize capacity = ROW_CAPACITY);
     /// Fill the current rows with a number of entities.
     void SetCount(usize count);
     /// Publish the current rows as the next version when they differ from the last one.

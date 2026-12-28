@@ -202,7 +202,7 @@ void BufferReader::Submit(const WorldDataBufferView& view)
     REQUIRE(rhi::Destroy(device, set) == RasterStatus::Ready);
 }
 
-RecordSequence::RecordSequence(usize capacity, uint64 activation) : Activation(activation), mCapacity(capacity) {}
+RecordSequence::RecordSequence(usize capacity) : mCapacity(capacity) {}
 
 void RecordSequence::SetCount(usize count)
 {

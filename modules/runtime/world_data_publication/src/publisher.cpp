@@ -19,10 +19,16 @@ namespace ludus::runtime::world_data
 /// @cond INTERNAL
 struct internal::SnapshotAccess final
 {
-    static void SetIdentity(WorldDataSnapshot& outSnapshot, uint64 id, uint64 revision, usize streamCount) noexcept
+    static void SetId(WorldDataSnapshot& outSnapshot, uint64 id) noexcept
     {
         outSnapshot.mId = id;
+    }
+    static void SetRevision(WorldDataSnapshot& outSnapshot, uint64 revision) noexcept
+    {
         outSnapshot.mRevision = revision;
+    }
+    static void SetStreamCount(WorldDataSnapshot& outSnapshot, usize streamCount) noexcept
+    {
         outSnapshot.mStreamCount = streamCount;
     }
     static void SetStream(WorldDataSnapshot& outSnapshot, usize stream, const LeaseOwner& lease) noexcept
@@ -65,7 +71,13 @@ struct Candidate final
     usize CapturedCount = 0;
     foundation::time::Timestamp Submitted{};
     uint64 Polls = 0;
-    bool HasFailed = false;
+    /// Blocked with the cause and repair once the preparation failed.
+    WorldDataPublicationStatus Failure;
+
+    [[nodiscard]] bool HasFailed() const noexcept
+    {
+        return Failure.State == Progress::Blocked;
+    }
 };
 
 [[nodiscard]] bool Represents(uint64 first, uint64 last, uint64 revision) noexcept
@@ -161,6 +173,28 @@ struct WorldDataPublisher::State final
         const Progress progress = Block(cause, stream, outcome);
         Rejection = Status;
         return progress;
+    }
+
+    /// Keep the failed preparation and its diagnostic until Retry or a newer submission replaces it.
+    [[nodiscard]] Progress
+    Fail(WorldDataPublicationCause cause, usize stream, const StreamOutcome& outcome = {}) noexcept
+    {
+        ++Context.Counters.Failures;
+        const Progress progress = Block(cause, stream, outcome);
+        Preparing.Failure = Status;
+        return progress;
+    }
+
+    /// Report the newest work after a failed preparation: a rejected submission, a replacement that still waits
+    /// for records, or the failure itself.
+    [[nodiscard]] Progress ReportFailure() noexcept
+    {
+        if (IsRejected() == false && Waiting.Id != 0)
+        {
+            return Wait(WorldDataPublicationWait::Records, FindMissingStream());
+        }
+        Status = IsRejected() == true ? Rejection : Preparing.Failure;
+        return Progress::Blocked;
     }
 
     [[nodiscard]] Progress Wait(WorldDataPublicationWait wait, usize stream = MAX_DECLARATIONS) noexcept
@@ -299,13 +333,14 @@ struct WorldDataPublisher::State final
             .LastRevision = revision,
             .Scene = scene,
             .Submitted = foundation::time::Now(),
+            .Failure = {},
         };
     }
 
     [[nodiscard]] bool TryFreeze() noexcept
     {
         if (Waiting.Id == 0 || Waiting.CapturedCount != GetStreamCount() ||
-            (Preparing.Id != 0 && Preparing.HasFailed == false))
+            (Preparing.Id != 0 && Preparing.HasFailed() == false))
         {
             return false;
         }
@@ -334,9 +369,7 @@ struct WorldDataPublisher::State final
             }
             if (outcome.Cause != WorldDataPublicationCause::None)
             {
-                Preparing.HasFailed = true;
-                ++Context.Counters.Failures;
-                return Block(outcome.Cause, i, outcome);
+                return Fail(outcome.Cause, i, outcome);
             }
             if (outcome.IsReady() == false && progress == Progress::Ready)
             {
@@ -356,11 +389,11 @@ struct WorldDataPublisher::State final
         if (foundation::TryMakeShared(foundation::GetSystemAllocationDomain(), snapshot) !=
             foundation::OwnershipStatus::Ok)
         {
-            Preparing.HasFailed = true;
-            ++Context.Counters.Failures;
-            return Block(WorldDataPublicationCause::HostMemory, MAX_DECLARATIONS, {});
+            return Fail(WorldDataPublicationCause::HostMemory, MAX_DECLARATIONS);
         }
-        SnapshotAccess::SetIdentity(*snapshot, Preparing.Id, Preparing.Revision, GetStreamCount());
+        SnapshotAccess::SetId(*snapshot, Preparing.Id);
+        SnapshotAccess::SetRevision(*snapshot, Preparing.Revision);
+        SnapshotAccess::SetStreamCount(*snapshot, GetStreamCount());
         for (usize i = 0; i < GetStreamCount(); ++i)
         {
             SnapshotAccess::SetStream(*snapshot, i, Streams[i].GetLease());
@@ -505,7 +538,7 @@ Progress WorldDataPublisher::State::Submit(const WorldDataSubmission& submission
     {
         isComplete = isComplete == true && Represents(records, submission.Revision) == true;
     }
-    const bool isIdle = Preparing.Id == 0 || Preparing.HasFailed == true;
+    const bool isIdle = Preparing.Id == 0 || Preparing.HasFailed() == true;
     if (isComplete == true && isIdle == true && IsDrawable(submission, scene) == true)
     {
         DropPreparing();
@@ -519,10 +552,10 @@ Progress WorldDataPublisher::State::Submit(const WorldDataSubmission& submission
         // Anything that waits is older than the state being prepared.
         Context.Counters.Coalesced += Waiting.Id != 0 ? 1 : 0;
         Waiting = {};
-        if (Preparing.HasFailed == true)
+        if (Preparing.HasFailed() == true)
         {
             // Unchanged inputs fail again. Wait for Retry or an edit.
-            return Progress::Blocked;
+            return ReportFailure();
         }
         Preparing.LastRevision = submission.Revision;
         return Status.State == Progress::Pending ? Progress::Pending : Wait(WorldDataPublicationWait::Transfers);
@@ -548,7 +581,7 @@ Progress WorldDataPublisher::State::Submit(const WorldDataSubmission& submission
         Waiting = {};
         return Reject(WorldDataPublicationCause::HostMemory, failed);
     }
-    if (Preparing.Id != 0 && Preparing.HasFailed == false)
+    if (Preparing.Id != 0 && Preparing.HasFailed() == false)
     {
         return Status.State == Progress::Pending ? Progress::Pending : Wait(WorldDataPublicationWait::Transfers);
     }
@@ -574,9 +607,9 @@ Progress WorldDataPublisher::State::Advance() noexcept
     // Publish what is complete, then start the submission that waited behind it.
     while (Preparing.Id != 0)
     {
-        if (Preparing.HasFailed == true)
+        if (Preparing.HasFailed() == true)
         {
-            return Progress::Blocked;
+            return ReportFailure();
         }
         Progress progress = Prepare();
         if (progress == Progress::Ready)
@@ -634,7 +667,7 @@ namespace
         return RasterStatus::OutOfMemory;
     }
     outContext.Device = device;
-    outContext.Pool = pool;
+    outContext.Pool = foundation::Move(pool);
     outContext.Description = description;
     outContext.TransferBytes = lifetime.TransferBytes;
     outContext.MaxStorageBytes = compute.MaxStorageRange;
@@ -707,7 +740,7 @@ Progress WorldDataPublisher::Advance() noexcept
 WorldDataPreparation WorldDataPublisher::GetPreparation() const noexcept
 {
     WorldDataPreparation preparation;
-    if (mState.Get() == nullptr || mState->Preparing.Id == 0 || mState->Preparing.HasFailed == true)
+    if (mState.Get() == nullptr || mState->Preparing.Id == 0 || mState->Preparing.HasFailed() == true)
     {
         return preparation;
     }
@@ -729,7 +762,7 @@ WorldDataPublisher::CompleteSceneInput(uint64 id, WorldSceneInput input, const W
     }
     const usize index = static_cast<usize>(input);
     Candidate& preparing = mState->Preparing;
-    if (id == 0 || preparing.Id != id || preparing.HasFailed == true)
+    if (id == 0 || preparing.Id != id || preparing.HasFailed() == true)
     {
         return Progress::Stale;
     }
@@ -750,7 +783,7 @@ Progress WorldDataPublisher::FailSceneInput(uint64 id, WorldSceneInput input) no
     }
     const usize index = static_cast<usize>(input);
     Candidate& preparing = mState->Preparing;
-    if (id == 0 || preparing.Id != id || preparing.HasFailed == true)
+    if (id == 0 || preparing.Id != id || preparing.HasFailed() == true)
     {
         return Progress::Stale;
     }
@@ -758,9 +791,7 @@ Progress WorldDataPublisher::FailSceneInput(uint64 id, WorldSceneInput input) no
     {
         return Progress::Denied;
     }
-    preparing.HasFailed = true;
-    ++mState->Context.Counters.Failures;
-    (void)mState->Block(WorldDataPublicationCause::SceneInput, MAX_DECLARATIONS, {});
+    (void)mState->Fail(WorldDataPublicationCause::SceneInput, MAX_DECLARATIONS);
     return Progress::Ready;
 }
 
@@ -789,11 +820,11 @@ Progress WorldDataPublisher::Retry() noexcept
     {
         return Progress::Blocked;
     }
-    if (state.Preparing.HasFailed == false)
+    if (state.Preparing.HasFailed() == false)
     {
         return state.Status.State;
     }
-    state.Preparing.HasFailed = false;
+    state.Preparing.Failure = {};
     return state.Wait(WorldDataPublicationWait::Transfers);
 }
 

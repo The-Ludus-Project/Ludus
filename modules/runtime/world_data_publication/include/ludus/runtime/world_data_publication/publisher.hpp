@@ -54,9 +54,13 @@ struct WorldDataSubmission final
     /// Committed World revision, normally WorldDataSession::GetRevision after Present.
     uint64 Revision = 0;
     /// WorldDataSession::GetRecords of each declaration, in declaration order.
+    // Designated initializers may leave this out, which -Wmissing-designated-field-initializers otherwise reports.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
     BorrowedView<const WorldDataRecords> Records{};
     /// One entry per WorldSceneInput, in enum order. Version zero reports the input later. Leave the view empty
     /// when no input is ready.
+    // Designated initializers may leave this out, which -Wmissing-designated-field-initializers otherwise reports.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
     BorrowedView<const WorldSceneInputVersion> SceneInputs{};
 };
 
