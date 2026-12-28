@@ -43,7 +43,7 @@ using RasterStatus = rhi::RasterStatus;
 using Error = renderer::RenderGraphExternalInputError;
 
 constexpr logging::LogCategory LOG_INPUTS{"ExternalInputs"};
-constexpr uint64 TIMEOUT = 120 * time::NANOSECONDS_PER_SECOND;
+using preparation::TIMEOUT;
 constexpr int SKIPPED = 77;
 // Values prepare.py authors.
 constexpr uint32 WIDTH = 8;

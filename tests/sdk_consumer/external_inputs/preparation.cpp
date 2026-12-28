@@ -38,7 +38,6 @@ constexpr usize FIELD_BYTES = sizeof(uint32) * MAX_VECTOR_LANES;
 constexpr usize POSE_BYTES = POSE_FIELDS * FIELD_BYTES;
 constexpr usize EDGE_BYTES = EDGE_FIELDS * FIELD_BYTES;
 constexpr usize EDGE_VALUES = EDGE_FIELDS * VECTOR_LANES;
-constexpr uint64 TIMEOUT = 30 * time::NANOSECONDS_PER_SECOND;
 constexpr usize SMALL = 32;
 constexpr usize LARGE = 4096;
 constexpr usize FRAMES = 32;
@@ -373,8 +372,30 @@ bool CheckLifecycle(rhi::DeviceHandle device,
         empty[i].ChangedRows = {};
         empty[i].IsRemapped = true;
     }
-    return Publish(publisher, SECOND + 1, empty) == true && Prepare(producer, surface, publisher) == true &&
-           producer.GetPublication().GetActiveCount() == 0 && producer.GetCounters().Dispatches == 2;
+    if (Publish(publisher, SECOND + 1, empty) == false || Prepare(producer, surface, publisher) == false ||
+        producer.GetPublication().GetActiveCount() != 0 || producer.GetCounters().Dispatches != 2)
+    {
+        return false;
+    }
+
+    // Equal counts alone cannot justify applying the last pose to a different knife.
+    constexpr uint64 REMAPPED = SECOND + 2;
+    collection.Dirty = {0, layout.Capacity};
+    Array<Member> other = collection.Members;
+    if (other[layout.Capacity - 1].Key.Set("other") == false)
+    {
+        return false;
+    }
+    StaticArray<data::WorldDataRecords, renderer::WORLD_PREPARATION_READS> mismatched{{
+        collection.DescribeRows(plan.Reads[0], collection.Geometry, REMAPPED, REMAPPED),
+        collection.DescribeRows(plan.Reads[1], collection.Transforms, REMAPPED, REMAPPED),
+    }};
+    mismatched[0].IsRemapped = true;
+    mismatched[1].IsRemapped = true;
+    mismatched[1].Members = {other.GetData(), other.GetSize()};
+    return Publish(publisher, REMAPPED, mismatched) == true &&
+           producer.Prepare(surface, publisher.GetSnapshot()) == RasterStatus::InvalidDescription &&
+           producer.GetPublication().GetRevision() == SECOND + 1 && producer.GetCounters().Dispatches == 2;
 }
 
 /// Advance the World while a preparation owns its frozen reads. Keep two older outputs past completion.

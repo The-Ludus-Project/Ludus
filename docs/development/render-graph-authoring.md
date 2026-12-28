@@ -2719,6 +2719,123 @@ adds the Buffer for you. **Edit buffer sizing** keeps its `external_input`.
 active edge's direction as a color, a second stores what every accessor returned,
 and both read one publication with 0, 2 and 4 of 4 records active.
 
+### Prepare World collections on the GPU
+
+Use the optional `Ludus::WorldPreparation` SDK target when several graphs
+need the same derived records. The native example in
+`tests/sdk_consumer/external_inputs` transforms local knife edges into
+`KnifeEdgeData` once. The Directions and Probe graphs keep their existing
+read-only ports. The Editor's World Data mapping continues to pack on the CPU.
+
+1. Declare two streams in one [World Data publisher](#publish-world-data-across-frames-in-flight).
+   Use identical capacity, activation and ordered entity keys. If both expand
+   entities, match the element keys and owners too. For a rigid knife, stream
+   zero holds the local origin, tangent and covered direction. Stream one holds
+   the three rotation columns and translation. Keep their versions independent
+   so moving a knife only stages the changed poses.
+2. Compile a one-dimensional compute shader with `ludus_compile_shader`.
+   In `orient.lusl` every field occupies one padded `uint32x4`. Element zero of
+   each buffer holds the four header words. Guard the final group by the active
+   count. Transform the origin as a point and the two directions as vectors.
+   Write all active rows and padding. Leave the output header intact. The
+   scheduler validates the slots and access modes. The kernel owns indexing,
+   complete writes and the interpretation of the packed lanes.
+3. Include `<ludus/graphics/renderer/world_preparation.hpp>`. Initialize once
+   per World activation, device and shader. Select the two input keys from the
+   source declarations and `layout` from the consuming graph's `WORLD_RECORDS`.
+   Use the slots generated with the shader.
+
+```cpp
+using namespace ludus::graphics;
+namespace slots = ludus::shaders::orient_edges::slots;
+renderer::WorldPreparation producer;
+renderer::WorldPreparationDescription plan;
+plan.Reads[0] = {0, slots::GEOMETRY, local.Key, local.Stride};
+plan.Reads[1] = {1, slots::POSES, poses.Key, poses.Stride};
+plan.Output = {2, slots::ORIENTED, layout.Key, layout.Stride};
+plan.Capacity = layout.Capacity;
+plan.IsPersistent = true;
+plan.Shader = ludus::shaders::orient_edges::Compute();
+const rhi::RasterStatus setup = producer.Initialize(device, plan);
+```
+
+After setup returns `Ready`, call `Prepare(surface, snapshot)` on the device
+thread during presentation, between frames, after the publisher has a
+coherent snapshot. Use an offscreen surface. The producer submits its own
+ordered graph. On `Pending` or `NotReady`, keep the previous view and poll
+again next presentation. A zero-sized target skips submission and preserves
+the graph for retry. An empty collection publishes a zero count without a
+dispatch. A failed replacement leaves the last publication intact.
+
+On `Ready`, get `producer.GetPublication()` and pass the same owner and its
+`GetRevision()` to each activation's `SetExternalInput` before `Update`.
+Check both binding results. Keep the snapshot with the publication for a
+frozen capture. Replay the saved pair directly. Feeding an older snapshot
+back into the live producer is rejected. `GetWorldRevision()` identifies
+the last admitted snapshot. When the publisher itself reuses that snapshot,
+`GetRepresentedRevision()` on the publisher tells how far it remains current.
+
+**Limits and recovery**
+
+- The admitted schedule is `Target` and `InputsChanged`. Use one persistent
+  output with an index outside the snapshot table. A read of that index,
+  another writable slot, an input with different owners or a transient
+  output fails admission. Correct the declaration or selection and retry.
+  Recreate the producer after re-entering a World or changing a shader.
+- Each array must fit both the graph's 256 MiB buffer limit and the device
+  storage range. The dispatch must fit the device's X group limit. At most
+  three output versions can have live owners, including the candidate.
+  Release unused captures or reduce capacity on `CapacityExceeded`. The RHI
+  retains submitted uses through completion.
+- A shader load requests no host copy. For diagnostics set `HasReadback`
+  before initialization. Call `RequestReadback` on a nonempty publication,
+  poll the returned ticket, copy the active rows and release the ticket.
+  The copy must fit the device's transfer ring. This path excludes the header.
+- The native sample builds SPIR-V on Linux and Metal on macOS. The producer
+  needs compute storage and a matching cooked target. WebGL2 and CPU graph
+  execution cannot run it. The browser would need event-loop polling and a
+  single external input per consuming pass. See the
+  [GPU coverage ledger](gpu-coverage-ledger.md) for physical device evidence.
+
+**Compare the paths**
+
+Run `ctest -R ludus_sdk_ray_storage_external_inputs -V` in the configured
+consumer build. Each run starts with a full collection, then moves and turns
+one more knife per presentation. The two CPU paths transform and pack either
+all rows or just the changed row with `WorldRecordPlan`. Both publish through
+the same staging service as the GPU inputs. The GPU recomputes every active
+row when a pose changes. The test compares the raw GPU result with both CPU
+results on every frame, including padding. Integer-valued positions and
+quarter turns make this comparison exact.
+
+On an Intel UHD Graphics 620 (WHL GT2) running Vulkan with Mesa 26.2.4,
+the [installed SDK run](https://github.com/The-Ludus-Project/Ludus/issues/4211#issuecomment-8166966630)
+gave these median totals over three runs of 32 presentations each, with
+validation off. Wall time includes packing or staging, submission and
+waiting for publication. Device time covers the preparation submissions
+when timestamps are available. Both exclude the separate verification
+readbacks of 49,152 and 6,291,456 bytes respectively.
+
+| Rows | Path | Wall ms | Device ms | Groups | Resident input bytes | Output bytes per version | Staged bytes | Output initialization bytes |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | Full CPU | 18.72 | — | 0 | 3,104 | 0 | 49,664 | 0 |
+| 32 | Incremental CPU | 40.74 | — | 0 | 3,104 | 0 | 6,464 | 0 |
+| 32 | GPU | 69.15 | 1.26 | 32 | 5,680 | 1,552 | 10,000 | 49,664 |
+| 4,096 | Full CPU | 152.23 | — | 0 | 393,248 | 0 | 6,291,968 | 0 |
+| 4,096 | Incremental CPU | 93.16 | — | 0 | 393,248 | 0 | 396,608 | 0 |
+| 4,096 | GPU | 133.33 | 4.79 | 2,048 | 720,944 | 196,624 | 725,264 | 6,291,968 |
+
+Resident bytes count publication buffers including headers. The CPU
+publishes the packed input directly. GPU replacement holds the previous
+output and a candidate, plus any retained capture within the version limit.
+These figures exclude host scratch and driver allocations. Each dispatch
+uses 64 lanes per group and initializes a full output buffer on the host.
+That initialization cost remains even when staging a single changed pose.
+
+For this sparse animation, full CPU packing won at 32 rows and incremental
+packing won at 4,096. Keep CPU packing as the default. Measure with the
+intended device, kernel and edit density before opting into GPU preparation.
+
 ### Map World fields in the Editor
 
 The **World Data** window fills a named graph input from entities of the open
