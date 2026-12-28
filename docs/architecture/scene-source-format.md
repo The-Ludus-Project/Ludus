@@ -60,7 +60,7 @@ which the import records. For third-party terms see the
 | `diffraction/knife-edge.luscene.json` | A thin half-plane with one central straight edge, under a point light. The receiver crosses the geometric shadow boundary at x = 0. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
 | `diffraction/right-angle-wedge.luscene.json` | Two perpendicular faces with a shared vertical edge, under a point light. The receiver crosses the geometric shadow boundary at x = 1 m. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
 | `diffraction/double-slit.luscene.json` | A thin screen with two fixed vertical openings, each 4 cm wide and 1 m tall, with their centres 20 cm apart, under a point light. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
-| `diffraction/virtual-detector/authoring/knife-edge.world.json`, `single-slit.world.json` | Editable Worlds, not scene sources: unbounded half-planes, one point light and a virtual detector. | [Analytic diffraction controls](#analytic-diffraction-controls), the `[diffraction-worlds]` tests of `ludus_editor_tests` and `ludus_sdk_diffraction_*` |
+| `diffraction/virtual-detector/authoring/knife-edge.world.json`, `single-slit.world.json`, `double-slit.world.json` | Editable Worlds, not scene sources: unbounded half-planes or a planar mask, one point light and a virtual detector. | [Analytic diffraction controls](#analytic-diffraction-controls), the `[diffraction-worlds]` tests of `ludus_editor_tests` and `ludus_sdk_diffraction_*` |
 | `materials/closure-program-block.luscene.json` | A weathered gold block on a grey floor under a square one-sided ceiling light. The block's [closure program](#closure-program) mixes a rust diffuse lobe, a gold conductor and a cosine-power sheen whose weights read the metallic and base colour inputs. | The closure-program cook check of `ludus_scene_import_tests` and the `[program]` World import test of `ludus_editor_tests` |
 | `materials/skin-diffusion-bench.luscene.json` | A head-sized bench for [skin](#skin): a skin block beside a glossy white non-skin block at the same depth, a dark bar floating in front that casts a sharp shadow band across both faces, and a small one-sided light in front of them. The bar's silhouette is a depth edge over the skin and the white block a material edge at equal depth. Its scattering distances are exaggerated so the spread covers several pixels of the test image. | The skin cook and decode check of `ludus_scene_import_tests` |
 | `materials/grain-mix-board.luscene.json` | A board leaning back on a grey floor under a square one-sided ceiling light. Its [closure program](#closure-program) reads a scalar grain mask from the base colour input: a white diffuse lobe takes the complement and a glossy gold conductor takes the mask. The authored base colour is an interior mask; a base texture supplies the grain. | The `[scene-source]` check of `ludus_render_graph_ray_tests`, which requires the file to compile to the [texture-weighted mixing](renderer-systems.md#texture-weighted-mixing-of-distinct-lobes) tests' program record, and the grain-mix cook check of `ludus_scene_import_tests` |
@@ -313,11 +313,11 @@ against the Kirchhoff area integral of the connection's Gaussian beam.
 
 #### Analytic diffraction controls
 
-The knife edge and the single slit ship as editable Worlds in
-`tests/scenes/diffraction/virtual-detector`. Follow
-[Measure the shipped knife edge and slit](../development/editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
-to open and change them. The double slit is **proposed** in
-[the UTD bench design](rendering-algorithms.md#reusable-utd-test-bench).
+A knife edge, a single slit and a double slit ship as editable Worlds in
+`tests/scenes/diffraction/virtual-detector`. They are the matched controls of
+[the UTD bench design](rendering-algorithms.md#reusable-utd-test-bench). Follow
+[Measure the shipped diffraction Worlds](../development/editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
+to open and change them.
 The finite `.luscene.json` inputs above remain for mesh import, endpoint and
 wall-radiance checks. A [virtual detector](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector)
 is a measurement in the World. It needs no diffuse material or receiver
@@ -326,7 +326,8 @@ triangles, and adds no keys to the scene source format.
 Each World holds the point light at (0, 0, 0.5) m, the screen at z = 0,
 the wavelength at 5 mm and the detector centre at (0, 0, −1) m. +X runs along
 columns, +Y along rows and +Z is the detector normal. The thin absorbing
-half-planes extend along Y without end. The light-to-detector segment crosses
+screens extend along Y without end. The double slit changes only the screen of the
+single slit: its source and detector are the same entities. The light-to-detector segment crosses
 the screen at one third of the detector x coordinate. These intervals predict
 **direct visibility only**: a blocked centre can still measure diffracted light.
 
@@ -334,35 +335,86 @@ the screen at one third of the detector x coordinate. These intervals predict
 | --- | --- | ---: | --- | --- |
 | Knife edge | x > 0 | 1 | x > 0 | `authoring/knife-edge.world.json` |
 | Single slit | (−0.025, 0.025) | 2 | (−0.075, 0.075) | `authoring/single-slit.world.json` |
-| Double slit | (−0.12, −0.08) and (0.08, 0.12) | 4 | (−0.36, −0.24) and (0.24, 0.36) | Proposed |
+| Double slit | (−0.12, −0.08) and (0.08, 0.12) | 4 | (−0.36, −0.24) and (0.24, 0.36) | `authoring/double-slit.world.json` |
 
-The window is 0.8 m square. Both files store 121 × 121 cells with one
+The first two Worlds build their screens from half-planes. The double slit is one
+[planar mask](../development/render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+whose list of openings supplies the opaque central strip. Its boundaries 0 to 3 lie at
+x = −0.12, −0.08, 0.08 and 0.12 m.
+
+The window is 0.8 m square. The files store 121 × 121 cells with one
 footprint sample, which is a point value at each cell's centre, so a column
 lies on x = 0. With 120 × 120 cells x = 0 falls between columns.
 
 | Check on the shipped files | Tolerance |
 | --- | --- |
-| Complex field at cell centres against the exact point-source solution, for 121 and 120 cells | 0.012/(kL) + 10⁻⁶ for each edge: 3.0 × 10⁻⁵ for the knife and 5.9 × 10⁻⁵ for the slit |
+| Complex field at cell centres against the exact point-source solution, for 121 and 120 cells | 0.012/(kL) + 10⁻⁶ for each edge: 3.0 × 10⁻⁵ for the knife, 5.9 × 10⁻⁵ for the slit and 1.2 × 10⁻⁴ for the double slit |
+| The same field with the light moved to (0.03, 0.05, 0.5) m | The same |
+| Edges that a graph reads: one, two and four, with their identities, places and opaque sides | 1 µm |
 | Relative power of the same cells, and mean power over 4 × 4 footprints for 61 and 60 cells | The power error that the field tolerance allows |
-| Direct field changes at x = 0 (knife) and ±0.075 m (slit) only, while the total field stays continuous | 10 µm on either side of the boundary |
-| Knife power falls steadily into the shadow, and slit power is symmetric | Each cell |
-| Saved, reopened, moved and undone Worlds | Equal cells |
+| Direct field changes at x = 0 (knife), ±0.075 m (slit), and ±0.24 and ±0.36 m (double slit) only, while the total field stays continuous | 10 µm on either side of the boundary |
+| Knife power falls steadily into the shadow, and both slit fields are symmetric | Each cell |
+| Double-slit power of a cell with 4 × 4 samples equals the mean of its four quarters with 2 × 2 | 10⁻⁶ |
+| Doubling the double slit's footprint samples reduces the error of a cell's mean power | At least 3 times, for 1 to 2 and 2 to 4 samples along x |
+| Saved, reopened, moved and undone Worlds, with the double slit's gap, width and Transform | Equal cells |
+| Refused double-slit edits: touching, overlapping and inverted openings | The World, its identity and its cells stay equal |
+| A graph redraws the same World, then an edited one | No cell accumulates; every record names the new World's revision |
 | An off-window cube marks only the cells whose paths it crosses | Each cell |
 | GPU graph against the CPU, in the Editor and in an installed SDK program | Field 1.5 × 10⁻³, power 4 × 10⁻³, position 1 µm |
 
 The exact solution is Macdonald's field of a point source behind one
-half-plane. Its slit adds the changes of the two edges. Light that diffracts at
-both edges in turn is in neither the reference nor the detector, so agreement
-does not measure that omission. The comparison also fails a slit whose
-interference terms are dropped. `world_diffraction_worlds_tests.cpp`
+half-plane. A slit adds the changes of its two edges, and the double slit adds the
+fields of its two openings, with their phases. The reference shares no code with the
+detector and takes no visibility from it. Light that diffracts at one edge and then
+at another is in neither the reference nor the detector, so agreement
+does not measure that omission.
+
+![Relative power of the three Worlds along y = 0, and the phase of the double slit's field. Points of the exact solution lie on every curve. The double slit's power without interference jumps at the shadow edges and misses the measurement](../assets/editor/virtual-detector-diffraction-worlds.png)
+
+**Negative control.** Adding the powers of the direct and edge terms, instead of
+their fields, misses the double slit's power by up to 0.83 and jumps at the shadow
+edges. The tests require a miss above 0.1 in each World, so a detector that dropped
+interference would fail.
+
+**Paraxial comparison, reported separately.** Fresnel–Kirchhoff openings keep only the
+quadratic phase of each path. At every tenth cell of the double slit's middle row that
+field differs from the measurement by up to 0.10. It is another approximation, so no
+tolerance above uses it.
+
+**Separate observable.** The detector measures relative power on a passive window. The
+brightness of the wall in the finite `.luscene.json` scenes includes the wall's
+material, the ends of the screen and the light's intensity. Do not compare the two
+numbers.
+
+`world_diffraction_worlds_tests.cpp`
 runs the Editor checks, and `tests/sdk_consumer/diffraction_worlds` reads the
 same saved files with an installed SDK. The
 [coverage ledger](../development/gpu-coverage-ledger.md) lists the adapters.
 [Unresolved cells](../development/render-graph-authoring.md#unresolved-cells)
 lists the failures and their repairs.
 
-A [planar mask](../development/render-graph-authoring.md#read-a-planar-mask-in-a-graph)
-supplies the opaque central strip for the [third World](https://github.com/The-Ludus-Project/Ludus/issues/4167).
+To repeat the raw CPU and GPU comparison, configure the consumer against an installed
+SDK and the pinned shader tools, then run its tests. On macOS add the compiler and
+sysroot options that `renderer-consumers` passes in `scripts/ci/macos_native.py`.
+
+```bash
+cmake -S tests/sdk_consumer/diffraction_worlds -B out/diffraction-sdk -G Ninja \
+  -DCMAKE_PREFIX_PATH="<installed SDK>;<its dependencies>" \
+  -DLUDUS_SLANG_COMPILER=<slangc> -DLUDUS_SPIRV_CROSS=<spirv-cross>
+cmake --build out/diffraction-sdk
+ctest --test-dir out/diffraction-sdk -R ludus_sdk_diffraction_ -V
+```
+
+Each test compares 14,641 cells of the saved grid, 3,721 cells with 4 × 4 samples, and
+the saved grid again with the light off the axis. On an Apple M5 with Metal the largest
+difference between CPU and GPU was 4.0 × 10⁻⁶ in the field and 4.5 × 10⁻⁶ in the
+power, over all three Worlds. The CPU's field was within 5.0 × 10⁻⁵ of the exact solution.
+Run the program with `--profile` after its World to write 801 cells along y = 0 as
+`profile` lines: x in metres, then the CPU's real part, imaginary part and power, the
+GPU's three, the exact real and imaginary parts, and the power without interference.
+`python tests/sdk_consumer/diffraction_worlds/plot.py knife.log slit.log double.log plot.png`
+draws the figure above from three such logs with Matplotlib.
+
 The [detector response test](https://github.com/The-Ludus-Project/Ludus/issues/4168)
 can start with the first pair.
 

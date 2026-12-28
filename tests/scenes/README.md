@@ -8,7 +8,7 @@ Import one into a project's World with **Import scene…**. See the [six subsurf
 [generated human with hair](../../docs/architecture/scene-source-format.md#generated-human-with-hair)
 and [eyeball comparison](../../docs/architecture/scene-source-format.md#eyeball-comparison)
 include ready-to-open Worlds, as do the
-[knife edge and single slit](../../docs/development/editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
+[knife edge, single slit and double slit](../../docs/development/editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
 for the virtual detector in `diffraction/virtual-detector/`. See
 [Ludus scene source format and test scenes](../../docs/architecture/scene-source-format.md).
 

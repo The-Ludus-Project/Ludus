@@ -2262,9 +2262,8 @@ To get several rows from one entity, [expand entities into elements](#expand-ent
 
 `modules/runtime/world_data/tests` drives the session from a fixed-tick host
 loop and compares each settled version with a full extraction. The installed
-fixture is `tests/sdk_consumer/world_data.cpp`. Editor declarations have a
-[separate delivery step](../architecture/render-graph-authoring.md#world-data-delivery),
-so the preview example below uses a host-supplied declaration.
+fixture is `tests/sdk_consumer/world_data.cpp`. The Editor packs its previews with
+the same session. See [Map World fields in the Editor](#map-world-fields-in-the-editor).
 
 ### Compute World Data in project C++
 
@@ -2474,8 +2473,9 @@ These cases are not supported:
 - Lengths that follow scale. Send two points instead.
 - World-space points from a provider. Write them in the entity's own space.
 - Two related element arrays in one version. Declare each one and compare revisions.
-- Editor authoring and extraction on a worker. `DeferredRows` moves only the
-  packing.
+- Extraction on a worker. `DeferredRows` moves only the packing.
+- An element plan together with a [project C++ producer](#compute-world-data-in-project-c)
+  in one declaration. Activation rejects it.
 
 The tests in `modules/runtime/world_data/tests` use a synthetic fence provider.
 They compare edits, motion, failures and repairs with a full extraction.
@@ -2712,12 +2712,103 @@ input in one pass and more than eight in one configuration.
 A pass can read two external inputs and two graph-owned Buffers. WebGPU
 guarantees eight storage buffers per stage, so a `wgsl` build admits one external
 input per pass and reports the limit for a second one. CPU graph execution
-rejects external inputs. The Editor has no control for `external_input`: add it
-to the graph file as shown. **Edit buffer sizing** keeps it.
+rejects external inputs. [Map World fields in the Editor](#map-world-fields-in-the-editor)
+adds the Buffer for you. **Edit buffer sizing** keeps its `external_input`.
 
 `tests/sdk_consumer/external_inputs` is a complete host. One graph paints each
 active edge's direction as a color, a second stores what every accessor returned,
 and both read one publication with 0, 2 and 4 of 4 records active.
+
+### Map World fields in the Editor
+
+The **World Data** window fills a named graph input from entities of the open
+World, without host code. It saves `ludus.world-data.json` beside
+`ludus.project.json`. The graph package keeps the shader struct and capacity,
+so it stays free of World IDs and project tags.
+
+Before you start, save the record struct in a
+[shared `.luslh` file](#create-a-shared-shader-file) of the package and open a
+project graph named `main.lurender.json`. Open a World too.
+
+1. Right-click the empty canvas and choose **World Data → New World Data…**, or
+   use **Tools → World Data**. For a Buffer that is already an external input,
+   right-click its node and choose **Map World Data…**.
+2. In **Selection**, choose a **Component** and optionally a **Required tag**,
+   **Kind or shape** and **State**. **Listed entities** with **Use World
+   Selection** binds exact entities of this World instead. **Locate** selects
+   one match in the World and **Highlight All** selects every match.
+3. In **Extraction**, keep **Read Component** for one record per entity. An
+   operation of a registered provider yields several elements per entity. Set
+   its target space, coverage, limit and conditions before mapping.
+4. In **Output Layout**, name the **Graph input**, choose the struct and set the
+   **Capacity**. The table lists each field's type and byte offset.
+5. In **Mapping**, drag a **World source** onto a **Shader field**. With the
+   keyboard, select both and press Return. The field's context menu has
+   **Map From**, **Constant…** and **Clear**. **Auto Map…** proposes
+   sources and gives the reason for each one. It maps only the rows you accept.
+6. Check the records at the bottom of the window. Select a row and choose
+   **Locate Source** to find the entity, and the element, that it came from.
+7. Choose **Apply** (Ctrl+Return, or Command+Return on a Mac). Connect a new
+   Buffer to a scene compute pass, then **Build & Preview**. **Save** writes the
+   declaration. Saving the project writes it as well.
+
+The Buffer's node then shows its active record count and capacity. Its context
+menu edits the declaration and finds the matched entities, so none of these
+steps needs the Properties panel.
+
+![The graph canvas with Properties hidden: the edges Buffer feeds a compute pass and is labelled World Data, 2 of 4 records](images/world-data-canvas.png)
+
+![The Mapping tab with World sources on the left and shader fields on the right: OriginWorld reads the World position, DirectionWorld the World X axis and Side a constant, with two packed records listed below](images/world-data-mapping.png)
+
+Three lines above the records tell the states apart:
+
+| Line | What it describes |
+| --- | --- |
+| **Draft** | Whether your edits are applied and saved |
+| **Packed preview** | The version, active count, bytes and reason for the last pack of the draft |
+| **Admitted render** | The version, active count and upload size that the drawn graph reads |
+
+The counts read **Matched sources → Extracted elements → Active records →
+Capacity**. Too many records are an error, never a truncated array. After a
+failure the window and the drawn graph keep the last valid version.
+
+![The Extraction tab with a test provider's operation, target space, coverage and one element condition, which keeps three of the six elements from two sources](images/world-data-extraction.png)
+
+#### Repair a mapping
+
+A schema or shader edit can leave a mapping that no longer fits. The field names
+the cause and offers a repair when one is known, such as **Move to PointWorld** for a
+renamed field. The confirmation lists what changes and
+**Cancel** is its default. The repair is one Undo step.
+
+![The Mapping tab after a shader edit renamed OriginWorld: the old mapping needs repair, and the button offers to move it to PointWorld](images/world-data-repair.png)
+
+| Message | Next step |
+| --- | --- |
+| The drawn graph was built with another capacity or record layout | **Build & Preview Graph** in **Output Layout**. The previous image stays until then. |
+| More records than the capacity | Raise **Capacity**, or narrow the selection. |
+| The file changed on disk or cannot be read | **Reload** to use the file, or **Replace File** to keep the declarations open here. |
+
+#### Know the limits
+
+- Every declaration has **World** scope and follows **Inputs Changed**. The
+  Editor packs after an edit has resolved parents and poses. Poses of a playing
+  Sequence are not included.
+- **Apply** can change the graph's Buffer and the declaration. Each document
+  keeps its own Undo step, and the window says when both changed.
+- The window selects by component or by listed entities. Named collections and
+  sources on a second entity need [host packing](#pack-world-data-from-typed-host-values).
+- A vector field needs a vector source. The window does not combine three number
+  properties into one vector.
+- The World axes are those of the Transform. A half-plane with **Flip Covered
+  Side** covers the opposite of its **World X axis**, so map `flipCoveredSide`
+  as well and negate the axis in the shader.
+- No production provider ships yet, so projects see only **Read Component**. The
+  first provider is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
+- An installed player does not read `ludus.world-data.json`. The host publishes
+  its own records until [#4209](https://github.com/The-Ludus-Project/Ludus/issues/4209).
+- The browser Editor cannot reflect a struct, so it neither packs nor draws
+  records.
 
 ### Access an ordered Buffer by port name
 
@@ -7528,6 +7619,8 @@ test `ludus_sdk_planar_mask` compares with plane geometry written out by hand. T
 (`planar_mask_tests.cpp`) compare membership, edges and sides with
 [planar constructive geometry](../modules/foundation/geometry.md), which shares no code with masks,
 and the field of a double slit with the sum of two Fresnel–Kirchhoff slits. The
+[shipped double-slit World](../architecture/scene-source-format.md#analytic-diffraction-controls)
+compares four edges with an exact solution of the same model. The
 [coverage ledger](gpu-coverage-ledger.md) records the adapters.
 
 ### Measure a field on a virtual detector
@@ -7722,7 +7815,7 @@ fields and powers with references that share no code with the renderer:
 The GPU cases (`render_graph_virtual_detector_tests.cpp`) compare every cell of the
 installed template with the CPU reference, and repeat the measurement from another
 inspection camera, which must reproduce every record bit for bit. The
-[shipped knife-edge and slit Worlds](../architecture/scene-source-format.md#analytic-diffraction-controls)
+[shipped knife-edge, slit and double-slit Worlds](../architecture/scene-source-format.md#analytic-diffraction-controls)
 repeat the comparison from saved files, in the Editor and in an installed SDK program.
 The [coverage ledger](gpu-coverage-ledger.md) records the adapters.
 

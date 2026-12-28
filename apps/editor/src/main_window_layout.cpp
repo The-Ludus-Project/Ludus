@@ -620,6 +620,7 @@ void MainWindow::BuildUi()
         openCodeFile(path, false);
     });
     Renderer_->SetGraphBindings(mGraphBindingsOrNull);
+    setupWorldData();
     connect(Renderer_, &RendererWorkspace::BindToTargetsRequested, this, &MainWindow::bindRenderGraph);
     connect(World_, &WorldWorkspace::GraphBindingsRequested, this, &MainWindow::editWorldGraphBindings);
     // The render-graph preview borrows the device and extraction of whichever viewport the

@@ -3,7 +3,7 @@
 // a WebGPU frame finished from onSubmittedWorkDone, so holding that promise holds the frame in flight.
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
-import {exposeEditor} from './editor_world_edit.mjs';
+import {exposeEditor, publishImport, traceWorldActions} from './editor_world_edit.mjs';
 
 const TIME_LIMIT = 30000;
 // The second scene moves the triangle up, so its image differs from the first.
@@ -53,6 +53,7 @@ export async function qualifyImportFrames({browser, canvas, frames, importScene,
   startPreviewedImport, report}) {
   const page = await browser.newPage({viewport: {width: 1440, height: 1000}});
   await exposeEditor(page);
+  await traceWorldActions(page);
   await page.addInitScript(() => {
     globalThis.qaHeldCompletions = [];
     const wait = GPUQueue.prototype.onSubmittedWorkDone;
@@ -63,7 +64,7 @@ export async function qualifyImportFrames({browser, canvas, frames, importScene,
     };
   });
   await open(page);
-  await importScene(page);
+  await publishImport(page, () => importScene(page));
   await rendered(page);
   const first = await waitForProject(page, 'The first import publishes a catalog', project => project.catalog !== '');
   await previewScene(page, SECOND_SCENE, {hasImportReport: true});

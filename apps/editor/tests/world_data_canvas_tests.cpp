@@ -1,0 +1,409 @@
+#include "internal/render_graph_canvas.h"
+#include "internal/render_graph_document.h"
+#include "internal/renderer_workspace.h"
+#include "internal/world_data_document.h"
+#include "internal/world_data_editor.h"
+#include "internal/world_data_graph_host.h"
+#include "internal/world_data_pages.h"
+#include "world_data_fixture.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QComboBox>
+#include <QDir>
+#include <QFile>
+#include <QLabel>
+#include <QMenu>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+#include <QTreeWidget>
+
+#include <catch2/catch_test_macros.hpp>
+
+#if defined(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_SOURCE)
+#    include "internal/render_graph_preview.h"
+
+#    include <ludus/graphics/rhi/rhi.h>
+#endif
+
+// World Data from the graph canvas with Properties hidden (issue 4207).
+
+namespace
+{
+using namespace ludus::editor;
+using namespace ludus::editor::tests;
+using ludus::foundation::int32;
+using ludus::foundation::uint64;
+
+constexpr int32 WORKSPACE_WIDTH = 1280;
+constexpr int32 WORKSPACE_HEIGHT = 800;
+const QString ROOT_GRAPH = QStringLiteral("main.lurender.json");
+const QString RECORD_SOURCE = QStringLiteral("records.luslh");
+
+/// What a context menu offered. The menu runs its own event loop, so assertions follow its close.
+struct MenuObservation final
+{
+    QStringList Actions;
+    QStringList Enabled;
+    bool WasTriggered = false;
+};
+
+/// Open the canvas context menu of a node, or of the background when node is empty, then trigger one action.
+MenuObservation UseCanvasMenu(RendererWorkspace& inoutWorkspace, const QString& node, const QString& trigger)
+{
+    MenuObservation observation;
+    QTimer::singleShot(0, qApp, [&observation, trigger]() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (menuOrNull == nullptr)
+        {
+            return;
+        }
+        QAction* selectedOrNull = nullptr;
+        for (QAction* action : menuOrNull->findChildren<QAction*>())
+        {
+            observation.Actions.append(action->objectName());
+            if (action->isEnabled() == true)
+            {
+                observation.Enabled.append(action->objectName());
+            }
+            selectedOrNull = action->objectName() == trigger ? action : selectedOrNull;
+        }
+        menuOrNull->close();
+        if (trigger.isEmpty() == false && selectedOrNull != nullptr)
+        {
+            observation.WasTriggered = true;
+            selectedOrNull->trigger();
+        }
+    });
+    RenderGraphCanvas& canvas = inoutWorkspace.GetCanvas();
+    Q_EMIT canvas.ContextMenuRequested(node, canvas.mapToGlobal(canvas.rect().center()));
+    return observation;
+}
+
+void HideProperties(RendererWorkspace& inoutWorkspace)
+{
+    QWidget* propertiesOrNull = inoutWorkspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    propertiesOrNull->hide();
+}
+} // namespace
+
+TEST_CASE("The graph canvas creates, maps and finds World Data with Properties hidden",
+          "[editor][render-graph][world-data]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString root = QDir(project.path()).canonicalPath();
+    const QString package = QDir(root).filePath(QStringLiteral("graphs/room"));
+    REQUIRE(QDir().mkpath(package) == true);
+    const QDir source(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/sdk_consumer/rg2/offscreen"));
+    for (const QString& file : {ROOT_GRAPH, QStringLiteral("rasterize.lurender.json")})
+    {
+        REQUIRE(QFile::copy(source.filePath(file), QDir(package).filePath(file)) == true);
+    }
+    REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/sdk_consumer/world_records/records.luslh"),
+                        QDir(package).filePath(RECORD_SOURCE)) == true);
+    WorldDataTestWorld world;
+    WorldDataDocument document;
+    document.SetProject(root);
+    RendererWorkspace workspace({});
+    workspace.resize(WORKSPACE_WIDTH, WORKSPACE_HEIGHT);
+    workspace.SetWorldData(document);
+    workspace.SetWorldDataWorld(&world.Data, QStringLiteral("room"), {});
+    // Without a project graph the menu says what to open instead of failing later.
+    CHECK(workspace.NewWorldData() == false);
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+    workspace.SetLivePreview(false);
+    workspace.show();
+    HideProperties(workspace);
+    QApplication::processEvents();
+    const MenuObservation background = UseCanvasMenu(workspace, {}, QStringLiteral("worldDataNewAction"));
+    CHECK(background.Enabled.contains(QStringLiteral("worldDataNewAction")) == true);
+    REQUIRE(background.WasTriggered == true);
+    WorldDataEditor* editorOrNull = workspace.GetWorldDataEditorOrNull();
+    REQUIRE(editorOrNull != nullptr);
+    CHECK(editorOrNull->isVisible() == true);
+    CHECK(editorOrNull->GetCandidate().Entry.Graph == QStringLiteral("graphs/room/main.lurender.json"));
+    CHECK(editorOrNull->GetCandidate().Input.Name == QStringLiteral("Main/World_Data"));
+    QComboBox* typesOrNull = editorOrNull->findChild<QComboBox*>(QStringLiteral("worldDataType"));
+    REQUIRE(typesOrNull != nullptr);
+    CHECK(typesOrNull->findText(QStringLiteral("KnifeEdgeData"), Qt::MatchContains) >= 0);
+    editorOrNull->Cancel();
+
+    // Applying an input adds one node to the graph in one graph Undo step.
+    WorldDataGraphHost& host = *workspace.GetWorldDataHostOrNull();
+    const QByteArray before = workspace.GetDocument().GetDraft(ROOT_GRAPH);
+    QString error;
+    constexpr int32 CAPACITY = 4;
+    const WorldDataInput edges
+    {
+        .Name = QStringLiteral("Main/edges"),
+        .Source = RECORD_SOURCE,
+        .Type = QStringLiteral("KnifeEdgeData"),
+        .Capacity = CAPACITY,
+    };
+    const bool isApplied = host.ApplyInput(edges, error);
+    INFO(error.toStdString());
+    REQUIRE(isApplied == true);
+    CHECK(host.ListInputs() == QList<WorldDataInput>{edges});
+    CHECK(host.MakeInputName(QStringLiteral("edges")) == QStringLiteral("Main/edges_2"));
+    const QByteArray after = workspace.GetDocument().GetDraft(ROOT_GRAPH);
+    REQUIRE(workspace.GetDocument().Undo() == true);
+    CHECK(workspace.GetDocument().GetDraft(ROOT_GRAPH) == before);
+    REQUIRE(workspace.GetDocument().Redo() == true);
+    CHECK(workspace.GetDocument().GetDraft(ROOT_GRAPH) == after);
+
+    // The node's own menu maps it, then edits the declaration and finds its sources.
+    REQUIRE(workspace.SelectNode(ROOT_GRAPH, QStringLiteral("Default"), QStringLiteral("edges")) == true);
+    const MenuObservation unmapped =
+        UseCanvasMenu(workspace, QStringLiteral("edges"), QStringLiteral("worldDataMap:Main/edges"));
+    REQUIRE(unmapped.WasTriggered == true);
+    CHECK(editorOrNull->GetCandidate().Input == edges);
+    editorOrNull->Cancel();
+    WorldDataProject declared;
+    declared.Entries = {MakeSurfaceEntry()};
+    REQUIRE(document.Edit(declared, "Add World Data", error) == true);
+    REQUIRE(workspace.SelectNode(ROOT_GRAPH, QStringLiteral("Default"), QStringLiteral("edges")) == true);
+    const MenuObservation mapped =
+        UseCanvasMenu(workspace, QStringLiteral("edges"), QStringLiteral("worldDataEdit:edges"));
+    CHECK(mapped.Actions.contains(QStringLiteral("worldDataMap:Main/edges")) == false);
+    CHECK(mapped.Actions.contains(QStringLiteral("worldDataLocate:Main/edges")) == true);
+    REQUIRE(mapped.WasTriggered == true);
+    CHECK(editorOrNull->GetEntry() == QStringLiteral("edges"));
+
+    // Another node kind offers no World Data action.
+    REQUIRE(workspace.SelectNode(ROOT_GRAPH, QStringLiteral("Default"), QStringLiteral("color")) == true);
+    const MenuObservation other = UseCanvasMenu(workspace, QStringLiteral("color"), {});
+    REQUIRE(other.Actions.isEmpty() == false);
+    for (const QString& action : other.Actions)
+    {
+        CHECK(action.startsWith(QStringLiteral("worldData")) == false);
+    }
+}
+
+#if defined(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_SOURCE)
+namespace
+{
+namespace rhi = ludus::graphics::rhi;
+
+constexpr int32 BUILD_WAIT_MILLISECONDS = 180000;
+constexpr int32 DRAW_WAIT_MILLISECONDS = 30000;
+constexpr int32 COLUMN_PIXELS = 2;
+
+/// Save a widget for the documentation when the screenshot directory is set.
+void Capture(QWidget& inoutWidget, const QString& name)
+{
+    const QString directory = qEnvironmentVariable("LUDUS_WORLD_DATA_SCREENSHOTS");
+    if (directory.isEmpty() == false)
+    {
+        QApplication::processEvents();
+        REQUIRE(inoutWidget.grab().save(QDir(directory).filePath(name)) == true);
+    }
+}
+
+struct CanvasDevice final
+{
+    rhi::DeviceHandle Device{};
+    rhi::SurfaceHandle Surface{};
+    bool IsAvailable = false;
+
+    CanvasDevice()
+    {
+        rhi::Shutdown();
+        rhi::DeviceDescription description;
+        description.Required.PortableRaster = true;
+        rhi::StartupInfo failure;
+        IsAvailable = rhi::CreateDevice({}, { .Width = 1, .Height = 1 }, description, Device, Surface, &failure) ==
+                      rhi::DeviceStatus::Ready;
+    }
+    ~CanvasDevice()
+    {
+        if (IsAvailable == true)
+        {
+            static_cast<void>(rhi::DestroyDevice(Device));
+        }
+        rhi::Shutdown();
+    }
+    CanvasDevice(const CanvasDevice&) = delete;
+    CanvasDevice& operator=(const CanvasDevice&) = delete;
+};
+
+/// One triangle, because the compute pass needs a scene that packs for its queries.
+RenderGraphExtraction MakeTriangleExtraction(uint64 revision)
+{
+    RenderScene scene;
+    scene.Identity = QByteArrayLiteral("world-data-canvas");
+    PreviewMesh mesh;
+    mesh.Id = QStringLiteral("triangle");
+    mesh.Positions = {{-.5F, -.5F, .5F}, {.5F, -.5F, .5F}, {0, .5F, .5F}};
+    mesh.Normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+    mesh.Indices = {0, 1, 2};
+    scene.Meshes.append(mesh);
+    PreviewObject object;
+    object.Id = QStringLiteral("object");
+    object.Mesh = 0;
+    object.Tint = {1, 0, 0, 1};
+    scene.Objects.append(object);
+    RenderGraphExtraction extraction;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(scene, {}, revision, extraction, error) == true);
+    extraction.View.OrthographicCamera = true;
+    return extraction;
+}
+
+void CopyFiles(const QString& from, const QString& to)
+{
+    REQUIRE(QDir().mkpath(to) == true);
+    const QDir source(from);
+    for (const QString& file : source.entryList(QDir::Files))
+    {
+        REQUIRE(QFile::copy(source.filePath(file), QDir(to).filePath(file)) == true);
+    }
+}
+} // namespace
+
+TEST_CASE("Mapped World records are drawn by the graph, follow the World and wait for an incompatible build",
+          "[editor][render-graph][preview][external-inputs][world-data]")
+{
+    CanvasDevice device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No raster device for the graph preview.");
+    }
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString root = QDir(project.path()).canonicalPath();
+    const QString package = QDir(root).filePath(QStringLiteral("graphs/room"));
+    const QString source = QStringLiteral(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_SOURCE);
+    CopyFiles(source, package);
+    CopyFiles(QDir(source).filePath(QStringLiteral("main_shaders")),
+              QDir(package).filePath(QStringLiteral("main_shaders")));
+    const QString helper = QDir(root).filePath(QStringLiteral("shader-helper"));
+    CopyFiles(QDir(QFileInfo(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)).absolutePath())
+                  .filePath(QStringLiteral("helper")),
+              helper);
+
+    WorldDataTestWorld world(QStringLiteral("Cube"));
+    WorldDataDocument document;
+    document.SetProject(root);
+    RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.resize(WORKSPACE_WIDTH, WORKSPACE_HEIGHT);
+    workspace.SetWorldData(document);
+    const auto followWorld = [&]() { workspace.SetWorldDataWorld(&world.Data, QStringLiteral("room"), {}); };
+    followWorld();
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+    workspace.SetLivePreview(false);
+    RenderGraphBuildSettings settings = workspace.GetBuildSettings();
+    settings.ShouldOverrideTools = true;
+    settings.WorkerSocket.clear();
+    settings.Tools.Helper = helper;
+    settings.Tools.Compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
+#    if defined(Q_OS_MACOS)
+    settings.Tools.SpirvCross = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_CROSS);
+#    else
+    settings.Tools.Validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
+#    endif
+    workspace.SetBuildSettings(settings);
+    workspace.show();
+    HideProperties(workspace);
+    QApplication::processEvents();
+
+    RenderGraphPreview& preview = *workspace.GetPreviewOrNull();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    uint64 revision = 1;
+    preview.SetExtraction(MakeTriangleExtraction(revision));
+    // The World viewport offers a new view for new records; this test has no World viewport.
+    QObject::connect(&preview, &RenderGraphPreview::WorldDataReady, &workspace, [&]() {
+        preview.SetExtraction(MakeTriangleExtraction(++revision));
+    });
+    const auto waitFor = [&](const auto& isReady, int32 timeout) {
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < timeout)
+        {
+            QTest::qWait(1);
+            preview.Tick();
+        }
+        INFO(preview.GetStatus().toStdString());
+        INFO(preview.GetDisplayStatus().toStdString());
+        INFO(preview.GetWorldDataState(QStringLiteral("Main/edges")).Problem.toStdString());
+        REQUIRE(isReady() == true);
+    };
+    const auto build = [&]() {
+        QSignalSpy finished(&workspace, &RendererWorkspace::JobFinished);
+        const uint64 generation = preview.GetPresentedGeneration();
+        REQUIRE(workspace.BuildAndPreview() == true);
+        REQUIRE((finished.isEmpty() == false || finished.wait(BUILD_WAIT_MILLISECONDS) == true));
+        INFO(workspace.GetLastResult().Message.toStdString());
+        REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+        waitFor([&]() { return preview.GetPresentedGeneration() > generation; }, DRAW_WAIT_MILLISECONDS);
+    };
+    const auto getColumn = [&](int32 column) { return preview.GetImage().pixelColor(column * COLUMN_PIXELS, 0); };
+    build();
+    CHECK(getColumn(0) == QColor(Qt::black));
+
+    // Map from the input's own node menu.
+    REQUIRE(workspace.SelectNode(ROOT_GRAPH, QStringLiteral("Directions"), QStringLiteral("edges")) == true);
+    REQUIRE(UseCanvasMenu(workspace, QStringLiteral("edges"), QStringLiteral("worldDataMap:Main/edges")).WasTriggered ==
+            true);
+    WorldDataEditor& editor = *workspace.GetWorldDataEditorOrNull();
+    QComboBox* componentOrNull = editor.findChild<QComboBox*>(QStringLiteral("worldDataComponent"));
+    REQUIRE(componentOrNull != nullptr);
+    componentOrNull->setCurrentIndex(componentOrNull->findText(QStringLiteral("Renderable")));
+    Q_EMIT componentOrNull->activated(componentOrNull->currentIndex());
+    WorldDataFieldTree* fieldsOrNull = editor.findChild<WorldDataFieldTree*>();
+    REQUIRE(fieldsOrNull != nullptr);
+    const bool isReflected =
+        QTest::qWaitFor([&]() { return fieldsOrNull->topLevelItemCount() == 3; }, BUILD_WAIT_MILLISECONDS);
+    INFO(editor.findChild<QLabel*>(QStringLiteral("worldDataProblem"))->text().toStdString());
+    REQUIRE(isReflected == true);
+    DropSource(*fieldsOrNull, QStringLiteral("OriginWorld"), QStringLiteral("pose.position"));
+    DropSource(*fieldsOrNull, QStringLiteral("DirectionWorld"), QStringLiteral("pose.axis-y"));
+    DropSource(*fieldsOrNull, QStringLiteral("CoveredDirectionWorld"), QStringLiteral("pose.axis-x"));
+    const bool isApplied = editor.Apply();
+    INFO(editor.findChild<QLabel*>(QStringLiteral("worldDataProblem"))->text().toStdString());
+    REQUIRE(isApplied == true);
+    const auto getState = [&]() { return preview.GetWorldDataState(QStringLiteral("Main/edges")); };
+    waitFor([&]() { return getState().IsAdmitted == true && getState().ActiveCount == 2; }, DRAW_WAIT_MILLISECONDS);
+    const QColor upright = getColumn(0);
+    CHECK(upright.green() > upright.red());
+    CHECK(getColumn(1) == upright);
+    CHECK(getColumn(2) == QColor(Qt::black));
+    CHECK(getState().UploadBytes > 0);
+    Capture(workspace, QStringLiteral("world-data-canvas.png"));
+
+    // A parent's rotation moves the record of its child only.
+    QString error;
+    REQUIRE(world.Document.SetTransformParent({world.Left}, world.Hinge, error) == true);
+    constexpr double QUARTER_TURN = 90;
+    world.RotateHinge(QUARTER_TURN);
+    followWorld();
+    waitFor([&]() { return getColumn(0) != upright; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(getColumn(1) == upright);
+
+    // A graph edit that changes the capacity keeps the drawn records until the graph is built again.
+    const QImage drawn = preview.GetImage();
+    WorldDataGraphHost& host = *workspace.GetWorldDataHostOrNull();
+    WorldDataInput larger = host.ListInputs().first();
+    larger.Capacity *= 2;
+    REQUIRE(host.ApplyInput(larger, error) == true);
+    waitFor([&]() { return getState().ShouldBuild == true; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(getState().Problem.contains(QStringLiteral("capacity")) == true);
+    CHECK(getState().IsAdmitted == true);
+    CHECK(preview.GetImage() == drawn);
+    build();
+    waitFor([&]() { return getState().ShouldBuild == false && getState().ActiveCount == 2; }, DRAW_WAIT_MILLISECONDS);
+
+    // Without its last member the input reads an empty set, and nothing is painted.
+    REQUIRE(world.Document.RemoveEntities({world.Left, world.Right}, error) == true);
+    followWorld();
+    waitFor([&]() { return getState().ActiveCount == 0; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(getColumn(0) == QColor(Qt::black));
+    preview.Detach();
+}
+#endif
