@@ -7000,8 +7000,8 @@ the sampling and evaluation helpers directly at eight cylinder azimuths, both
 handednesses and three brush angles. It recovers each frame from a ring of
 sixteen samples and sixteen densities.
 
-Largest errors on an Apple M5 with Metal, where the CPU and GPU columns agree to
-the digits shown:
+Largest errors on an Apple M5 with Metal. Each entry is the larger of the CPU
+and GPU errors, and the sampled errors of the two differ by at most 1%:
 
 | Surface | Evaluated response | Evaluated axis | Sampled energy | Moment width | Width² ratio | Sampled axis |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -7013,7 +7013,7 @@ The first two surfaces use 32,768 samples per probe and the third 131,072, so
 the last four columns are sampling noise. The tests allow 0.2% and 0.05° for
 evaluation. For sampling they allow 1% energy, 4% width, 8% ratio and 1.5° on
 the first two surfaces, and half to two thirds of that on the third. At the
-near-normal view, the 0.4 and 0.15 brush has moment widths 0.485 and 0.251,
+near-normal view, the 0.4 and 0.15 brush has moment widths 0.485 and 0.252,
 which is why the tests never compare a moment width with an authored alpha.
 
 The World and installed SDK receive the same surfaces through glTF. See

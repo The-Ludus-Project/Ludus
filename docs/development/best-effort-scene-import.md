@@ -287,8 +287,27 @@ brushed ones have strength 0.5. The Editor export, both views, both lights and
 the 3% pixel tolerance are those of the Khronos run. In addition, the SDK,
 World graph, CPU and GPU images must each match the analytic image within 3%,
 over the whole image and within each brush region. The brush angle that best
-explains a region's pixels must lie within 0.5° of the authored one.
-`comparison.json` lists each error. The
+explains a region's pixels must lie within 0.5° of the authored one. A pixel
+that touches another region counts only toward the whole image.
+`comparison.json` lists each error.
+
+![Six panels. The upper row shows a cylinder with a broad highlight above and a vertical streak below. The lower row shows six flat cells with different highlights. The left and middle columns look the same, and the right column shows faint noise with brighter borders.](images/controlled-brushed-surfaces.png)
+
+*Installed SDK capture, analytic image and their difference scaled by 20, from
+left to right, for the saved view and second light. Upper row: `cylinder`. Lower
+row: `patch`, with the normal-mapped cells above the flat ones.*
+
+Largest errors on an Apple M5 with Metal over both views and both lights. The
+`ComputeBvh` and `Default` configurations agree to the digits shown:
+
+| Surface | SDK from World graph | GPU, World and SDK from CPU | Whole image from analytic | One region from analytic | Brush angle |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `cylinder` | 0 | < 0.0001% | 1.25% | 0.49% | 0.04° |
+| `cylinder-turned-chart` | 0 | < 0.0001% | 1.25% | 0.49% | 0.04° |
+| `patch` | 0 | < 0.0001% | 0.97% | 0.46% | 0.06° |
+
+The two cylinders produce identical SDK images. The whole-image error is mostly
+partly covered pixels along borders. The
 [renderer contract](../architecture/renderer-systems.md#controlled-anisotropic-surfaces)
 describes the frames and the separate highlight-moment tests.
 
