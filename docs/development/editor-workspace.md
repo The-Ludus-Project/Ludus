@@ -4037,9 +4037,11 @@ imported scene has no such camera, and the tab says how to add one.
 ![Every group of the Camera tab in Physical mode: derived values, lens, sensor, shutter, exposure, white balance and effects](../assets/editor/world-camera-physical.png)
 
 Every edit is one World edit: Undo restores the previous settings and **Save World** keeps
-them. A new focal length or field of view also changes the viewport's, so you see it. The
-first edit adds the `physical` block to the level `camera`. **Set start view from this
-view** keeps the settings and changes the focal length only if you zoomed the viewport.
+them. A new focal length or field of view also changes the viewport's, so you see it, and so
+does its Undo. When a resize changes the part of the sensor that **Gate fit** images, the
+viewport keeps the focal length, including that of a view you zoomed. The first edit adds
+the `physical` block to the level `camera`. **Set start view from this view** keeps the
+settings and changes the focal length only if you zoomed the viewport.
 
 Reference captures trace the aperture and focus. The viewport does not draw depth of
 field, motion blur, camera exposure or white balance yet. See the

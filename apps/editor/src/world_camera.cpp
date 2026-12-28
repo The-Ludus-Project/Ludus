@@ -1,5 +1,7 @@
 #include "internal/world_camera.h"
 
+#include "internal/editor_camera_controller.h"
+
 #include <ludus/content/camera_source/physical_camera_source.h>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -228,6 +230,33 @@ MatchPhysicalCameraFov(const camera::PhysicalCameraSettings& settings, float32 v
         return settings;
     }
     return matched;
+}
+
+float32 FollowWorldCameraFov(const FittedStartView& previous, const FittedStartView& current, float32 visibleFov)
+{
+    if (previous.View.HasPhysicalSettings == false && current.View.HasPhysicalSettings == false)
+    {
+        return visibleFov;
+    }
+    // The viewport shows a lens outside its admitted range at the nearest limit, which is not a zoom.
+    const auto getShownFov = [](const FittedStartView& fitted) {
+        return math::Clamp(ComputeStartViewFov(fitted.View, fitted.ViewportAspect),
+                           math::DegreesToRadians(MINIMUM_EDITOR_VERTICAL_FOV_DEGREES),
+                           math::DegreesToRadians(MAXIMUM_EDITOR_VERTICAL_FOV_DEGREES));
+    };
+    const float32 currentFov = getShownFov(current);
+    if (AreFovsEqual(getShownFov(previous), visibleFov) == true || AreFovsEqual(currentFov, visibleFov) == true)
+    {
+        return currentFov;
+    }
+    if (current.View.HasPhysicalSettings == false || previous.ViewportAspect == current.ViewportAspect)
+    {
+        return visibleFov;
+    }
+    FittedStartView zoomed = current;
+    zoomed.View.Physical = MatchPhysicalCameraFov(current.View.Physical, visibleFov, previous.ViewportAspect);
+    return zoomed.View.Physical.Lens.Authority == camera::CameraFieldOfViewAuthority::FocalLength ? getShownFov(zoomed)
+                                                                                                  : visibleFov;
 }
 
 bool TryResolveWorldCamera(const PreviewStartView& world,

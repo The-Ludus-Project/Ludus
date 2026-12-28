@@ -538,9 +538,11 @@ struct PhysicalCameraResolution final
 [[nodiscard]] foundation::float64 ComputeBlurCircleMillimetres(const CameraOptics& optics,
                                                                foundation::float64 distance) noexcept;
 
-/// Interpolate resolved optics for a camera transition: aperture and shutter in stops when both ends are nonzero and
-/// linearly otherwise, focus in reciprocal distance (dioptres), EV100 and white chromaticity linearly. Blade shape,
-/// gate and exposure source come from `to`; the exposure value blends only when both ends expose with the camera.
+/// Interpolate resolved optics for a camera transition: aperture, focal length, gate and shutter in stops when both
+/// ends are nonzero, focus in reciprocal distance (dioptres), EV100 and white chromaticity linearly. An aperture or
+/// shutter that is zero at one end blends linearly, and a focal length and gate that only one end has come from that
+/// end. Blade shape and exposure source come from `to`; the exposure value blends only when both ends expose with the
+/// camera.
 /// @param from Valid optics at alpha zero.
 /// @param to Valid optics at alpha one.
 /// @param alpha Blend position, clamped to [0, 1].

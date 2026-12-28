@@ -203,6 +203,70 @@ TEST_CASE("The World camera resolves through the visible lens", "[editor][world-
     CHECK(resolved.Settings == before.Settings);
 }
 
+TEST_CASE("The viewport keeps the World camera's lens when it is resized or the camera changes",
+          "[editor][world-camera]")
+{
+    constexpr int32 HEIGHT = 200;
+    constexpr int32 NARROW_WIDTH = 300;
+    constexpr int32 WIDE_WIDTH = 600;
+    camera::PhysicalCameraSettings settings = MakeFiftyMillimetre();
+    settings.Sensor.GateFit = camera::CameraGateFit::Horizontal;
+    RenderScene scene;
+    scene.Meshes.append(PreviewMesh{});
+    scene.Identity = QByteArrayLiteral("resized");
+    scene.HasStartView = true;
+    scene.StartView = MakeView(settings);
+    RenderPreview preview;
+    preview.Resize(NARROW_WIDTH, HEIGHT, 1);
+    REQUIRE(preview.SetScene(scene) == true);
+    const auto getFov = [&preview]() { return preview.GetVisibleCameraSample().Lens.VerticalFov; };
+    const auto getFocalLength = [&preview]() {
+        ResolvedWorldCamera resolved;
+        REQUIRE(preview.TryResolveCamera(resolved) == true);
+        return resolved.Resolution.Optics.FocalLengthMillimetres;
+    };
+    // The 36 mm gate width is fitted, so twice the aspect images half the gate height.
+    CHECK(getFov() == Catch::Approx(2 * std::atan(24.0 / 100)));
+    preview.Resize(WIDE_WIDTH, HEIGHT, 1);
+    CHECK(getFov() == Catch::Approx(2 * std::atan(12.0 / 100)));
+    CHECK(getFocalLength() == 50.0F);
+
+    // A zoom stays a zoom: 100 mm remains 100 mm at the other aspect and back.
+    const float32 zoomedFov = 2 * std::atan(12.0F / 200);
+    preview.SetVerticalFovDegrees(math::RadiansToDegrees(zoomedFov));
+    REQUIRE(getFocalLength() == Catch::Approx(100));
+    preview.Resize(NARROW_WIDTH, HEIGHT, 1);
+    CHECK(getFov() == Catch::Approx(2 * std::atan(24.0 / 200)));
+    CHECK(getFocalLength() == Catch::Approx(100));
+    preview.Resize(WIDE_WIDTH, HEIGHT, 1);
+    CHECK(getFov() == Catch::Approx(zoomedFov));
+
+    // Settings that arrive with the World, as from Undo, move only a viewport that shows the camera's own lens.
+    settings.Lens.FocalLengthMillimetres = 25;
+    scene.StartView = MakeView(settings);
+    REQUIRE(preview.SetScene(scene) == true);
+    CHECK(getFov() == Catch::Approx(zoomedFov));
+    REQUIRE(preview.GoToStartView() == true);
+    preview.Fly({1, 0, 0}, 1, 1);
+    const math::Vector3d eyeWorld = preview.GetVisibleCameraSample().Pose.Position;
+    settings.Lens.FocalLengthMillimetres = 50;
+    scene.StartView = MakeView(settings);
+    REQUIRE(preview.SetScene(scene) == true);
+    CHECK(getFov() == Catch::Approx(2 * std::atan(12.0 / 100)));
+    CHECK(preview.GetVisibleCameraSample().Pose.Position == eyeWorld);
+
+    // A camera without physical settings has no gate, so neither change moves its field of view.
+    scene.StartView = {};
+    scene.StartView.EyeWorld = {0, 0, 3};
+    preview.SetScene({});
+    REQUIRE(preview.SetScene(scene) == true);
+    const float32 plainFov = getFov();
+    preview.Resize(NARROW_WIDTH, HEIGHT, 1);
+    scene.StartView.VerticalFov = 0.5F;
+    REQUIRE(preview.SetScene(scene) == true);
+    CHECK(getFov() == plainFov);
+}
+
 TEST_CASE("The Camera tab edits one authority and derives the other", "[editor][world-camera]")
 {
     WorldCameraPanel panel;
@@ -413,6 +477,23 @@ TEST_CASE("Camera edits are undoable World edits and the start view keeps them",
     WaitForWorld(workspace);
     CHECK(GetStoredView(workspace).Physical == stored.Physical);
     CHECK(panelOrNull->GetSettings() == stored.Physical);
+
+    // Undo and Redo of a lens edit show that lens and leave the camera where it is.
+    const math::Vector3d eyeWorld = preview.GetVisibleCameraSample().Pose.Position;
+    const auto showsFov = [&preview](float32 radians) {
+        return QTest::qWaitFor(
+            [&]() {
+                return std::abs(preview.GetVisibleCameraSample().Lens.VerticalFov - radians) <= 1.0e-3F * radians;
+            },
+            SETTLE_TIMEOUT_MILLISECONDS);
+    };
+    workspace.Undo();
+    WaitForWorld(workspace);
+    CHECK(showsFov(imported.VerticalFov) == true);
+    workspace.Redo();
+    WaitForWorld(workspace);
+    CHECK(showsFov(math::DegreesToRadians(FIFTY_MILLIMETRE_FOV_DEGREES)) == true);
+    CHECK(preview.GetVisibleCameraSample().Pose.Position == eyeWorld);
 
     // The document rejects a hand-edited block and says what to change.
     WorldDocument document = workspace.Document();

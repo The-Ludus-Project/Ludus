@@ -7523,7 +7523,6 @@ the [reusable cell sampler](#use-stochastic-pairwise-mis-for-large-spatial-kerne
 [primary hit records and shading points](#share-primary-hit-records-between-passes),
 [scene query interface v2](#query-scenes-through-interface-v2),
 FoundationMath's [ray-triangle intersection](../modules/foundation/math.md#ray-triangle-intersection),
-its [aperture sampler](../modules/foundation/math.md#aperture-sampling),
 the [emitter chords](#sample-lights-along-lines) of line sampling and the default
 `ScenePayload` (`scene_payload.slang`, see
 [Select the interface in the manifest](#select-the-interface-in-the-manifest)).
@@ -7537,6 +7536,10 @@ RGB contribution to a scalar sampling target. It returns the dot product with
 clamp or support floor in your estimator. For example, ReSTIR DI applies
 `max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA)`
 so a sample can retain support at a different receiver.
+
+To sample a camera aperture in a Slang shader, add `#include "aperture.slang"` and call
+[`SampleUnitAperture`](../modules/foundation/math.md#aperture-sampling). The scene
+interface does not include it, and the Shader API panel lists its declaration.
 
 A LUSL shader can include `spatial_antialiasing.luslh` for the FXAA 3.11 edge
 search that the [Antialias node](#antialias-raster-output) and the viewport share.

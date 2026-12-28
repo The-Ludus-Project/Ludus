@@ -782,9 +782,11 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
     return replacement == NO_JSON_NODE ? source : tree.GetText(replacement);
 }
 
-/// Validate the optional physical settings of a level camera whose resolved vertical field of view is `verticalFov`.
-[[nodiscard]] bool
-ValidatePhysicalCamera(const JsonTree& tree, JsonIndex physical, float32 verticalFov, Failure& inoutFailure) noexcept
+/// Validate the optional physical settings of a level camera that stores `verticalFov` beside them.
+[[nodiscard]] bool ValidatePhysicalCamera(const JsonTree& tree,
+                                          JsonIndex physical,
+                                          const camera_source::CameraVerticalFov& verticalFov,
+                                          Failure& inoutFailure) noexcept
 {
     Array<uint8> bytes;
     if (WriteCanonical(tree, physical, bytes, inoutFailure) == false)
@@ -794,7 +796,7 @@ ValidatePhysicalCamera(const JsonTree& tree, JsonIndex physical, float32 vertica
     gameplay::camera::PhysicalCameraSettings settings;
     camera_source::PhysicalCameraSourceError error;
     if (camera_source::ParsePhysicalCamera({reinterpret_cast<const char*>(bytes.GetData()), bytes.GetSize()},
-                                           { .Role = camera_source::VerticalFovRole::Derived, .Radians = verticalFov },
+                                           verticalFov,
                                            settings,
                                            error) == camera_source::PhysicalCameraSourceStatus::Success)
     {
@@ -1076,8 +1078,12 @@ ValidatePhysicalCamera(const JsonTree& tree, JsonIndex physical, float32 vertica
     {
         return inoutFailure.FailInvalid("Invalid camera");
     }
-    if (physical != NO_JSON_NODE &&
-        ValidatePhysicalCamera(tree, physical, static_cast<float32>(fov.ToFloat()), inoutFailure) == false)
+    const camera_source::CameraVerticalFov verticalFov
+    {
+        .Role = camera_source::VerticalFovRole::Derived,
+        .Radians = static_cast<float32>(fov.ToFloat()),
+    };
+    if (physical != NO_JSON_NODE && ValidatePhysicalCamera(tree, physical, verticalFov, inoutFailure) == false)
     {
         return false;
     }

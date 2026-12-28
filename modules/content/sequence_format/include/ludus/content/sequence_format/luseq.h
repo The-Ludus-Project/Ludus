@@ -263,8 +263,8 @@ inline constexpr usize INTERVAL_CAMERA_FIELD = INTERVAL_END_FIELD + sizeof(found
 inline constexpr usize INTERVAL_RECORD_BYTES = INTERVAL_CAMERA_FIELD + sizeof(foundation::core::uint64);
 
 // Physical camera records of version 2, in the order of their bindings, at most one per SequenceCamera binding.
-/// Four-byte words of a physical camera record after its binding identity, in file order.
-enum class PhysicalCameraWord : uint32
+/// Index of each four-byte word of a physical camera record after its binding identity, in file order.
+enum class PhysicalCameraWord : uint8
 {
     SensorWidth,            ///< Float32 sensor width in millimetres.
     SensorHeight,           ///< Float32 sensor height in millimetres.

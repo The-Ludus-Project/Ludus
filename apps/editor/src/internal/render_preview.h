@@ -49,6 +49,7 @@ namespace ludus::editor
 {
 class BrowserRenderGraph;
 class PreviewGpuGeneration;
+struct FittedStartView;
 struct ResolvedWorldCamera;
 /// How the World viewport chooses the base exposure of its clustered deferred graph output.
 enum class ViewportExposureMode : foundation::uint8
@@ -686,6 +687,10 @@ private:
                                           QString& outError) const;
     [[nodiscard]] bool beginNavigation();
     void navigationChanged();
+    /// Keep the free camera's lens on the World camera after its settings or the viewport's aspect changed.
+    /// The pose, a shown authored camera and an orthographic projection stay as they are.
+    /// @param previous The World camera and aspect before the change; Scene_ and the drawable hold the new ones.
+    void followWorldCamera(const FittedStartView& previous);
     void invalidateView();
     EditorCameraController mCameraController;
     gameplay::camera::CameraSample mCameraCompositionSample{};

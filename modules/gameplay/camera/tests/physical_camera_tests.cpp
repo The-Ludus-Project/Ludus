@@ -637,6 +637,11 @@ TEST_CASE("optics blend in stops and dioptres during a director transition", "[c
     CHECK(fade.FocusDistance == near.FocusDistance);
     CHECK(fade.IsFocusedAtInfinity == false);
     CHECK(fade.ApertureDiameter == Catch::Approx(near.ApertureDiameter / 2));
+    // An outgoing lens fades out against its own focal length and gate.
+    const CameraOptics fadeOut = BlendCameraOptics(near, {}, 0.5);
+    CHECK(fadeOut.FocalLengthMillimetres == near.FocalLengthMillimetres);
+    CHECK(fadeOut.GateHeightMillimetres == near.GateHeightMillimetres);
+    CHECK(fadeOut.ApertureDiameter == Catch::Approx(near.ApertureDiameter / 2));
 
     CameraRigRequest wide;
     wide.Definition.Lens = PERSPECTIVE;
@@ -654,6 +659,9 @@ TEST_CASE("optics blend in stops and dioptres during a director transition", "[c
     REQUIRE(director.SetBaseRig(wide) == CameraStatus::Success);
     REQUIRE(director.TryUpdate(input, sample) == CameraStatus::Success);
     CHECK(sample.Optics.FocusDistance == 5.0F);
+    const float32 wideAperture = sample.Optics.ApertureDiameter;
+    const float32 wideFocalLength = sample.Optics.FocalLengthMillimetres;
+    REQUIRE(wideAperture > 0.0F);
     REQUIRE(director.SetBaseRig(tele) == CameraStatus::Success);
     input.DeltaSeconds = 0.1;
     for (usize step = 0; step < 12; ++step)
@@ -662,6 +670,9 @@ TEST_CASE("optics blend in stops and dioptres during a director transition", "[c
         // Focal length stays consistent with the blended field of view at a fixed gate.
         const float64 fieldOfView = 2 * math::Atan2(12.0, static_cast<float64>(sample.Optics.FocalLengthMillimetres));
         CHECK(static_cast<float64>(sample.Lens.VerticalFov) == Catch::Approx(fieldOfView).epsilon(1e-5));
+        // Both lenses are set to one f-number, so the aperture never jumps or dips between them.
+        CHECK(sample.Optics.FocalLengthMillimetres / sample.Optics.ApertureDiameter ==
+              Catch::Approx(wideFocalLength / wideAperture).epsilon(1e-5));
     }
     CHECK(sample.Optics.FocusDistance == 20.0F);
     CHECK(sample.Optics.FocalLengthMillimetres == Catch::Approx(200));

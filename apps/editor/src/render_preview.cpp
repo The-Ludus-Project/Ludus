@@ -740,9 +740,16 @@ bool RenderPreview::SetScene(const RenderScene& scene)
     }
     if (Scene_.Identity == scene.Identity)
     {
-        // The start view is level metadata outside Identity; take a changed one without reloading.
+        // The start view is level metadata outside Identity; take a changed one without reloading. Undo and redo of a
+        // camera edit arrive here, so the visible lens follows the settings.
+        const FittedStartView previous{ .View = Scene_.StartView, .ViewportAspect = GetViewportAspect() };
+        const bool isReplacingStartView = Scene_.HasStartView;
         Scene_.StartView = scene.StartView;
         Scene_.HasStartView = scene.HasStartView;
+        if (isReplacingStartView == true)
+        {
+            followWorldCamera(previous);
+        }
         SetProbeGrid(scene.ProbeGrid);
         return true;
     }
@@ -783,7 +790,14 @@ bool RenderPreview::SetScene(const RenderScene& scene)
     Residency_.Swap(residency);
     EndFirstPerson();
     ++mWorldRevision;
+    const FittedStartView previous{ .View = Scene_.StartView, .ViewportAspect = GetViewportAspect() };
+    const bool isReplacingStartView = Scene_.HasStartView;
     Scene_ = scene;
+    if (isReplacingStartView == true)
+    {
+        // A history jump can change the camera together with the scene's content.
+        followWorldCamera(previous);
+    }
     mSurfaceBake.SetScene(Scene_);
     mSceneBoundsWorld = sceneBoundsWorld;
     mHasSceneBounds = hasSceneBounds;
@@ -1538,6 +1552,21 @@ void RenderPreview::navigationChanged()
     RestoredOrbit_ = true;
     invalidateView();
 }
+void RenderPreview::followWorldCamera(const FittedStartView& previous)
+{
+    if (Scene_.HasStartView == false)
+    {
+        return;
+    }
+    const float32 visibleFov = mCameraController.GetSample().Lens.VerticalFov;
+    const float32 fov =
+        FollowWorldCameraFov(previous, { .View = Scene_.StartView, .ViewportAspect = GetViewportAspect() }, visibleFov);
+    if (fov != visibleFov && mCameraController.TrySetVerticalFov(fov) == true)
+    {
+        ++mCameraRevision;
+        invalidateView();
+    }
+}
 void RenderPreview::invalidateView()
 {
     ViewDirty_ = true;
@@ -1768,12 +1797,17 @@ void RenderPreview::Resize(int32 width, int32 height, float32)
     const QSize size(width, height);
     const bool hasNewSize = mDrawableSize != size;
     const bool hasArea = width > 0 && height > 0;
+    const float32 previousAspect = GetViewportAspect();
     mDrawableSize = size;
     if (hasArea == true)
     {
         const float32 scale = math::Min(1.0F, 1024.0F / static_cast<float32>(math::Max(width, height)));
         RequestedWidth_ = math::Max(uint32{1}, static_cast<uint32>(static_cast<float32>(width) * scale));
         RequestedHeight_ = math::Max(uint32{1}, static_cast<uint32>(static_cast<float32>(height) * scale));
+        if (GetViewportAspect() != previousAspect)
+        {
+            followWorldCamera({ .View = Scene_.StartView, .ViewportAspect = previousAspect });
+        }
     }
     if (hasNewSize == true)
     {

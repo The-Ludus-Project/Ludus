@@ -85,6 +85,13 @@ constexpr StaticArray<SettingDescription, PHYSICAL_CAMERA_SETTING_COUNT> SETTING
     return static_cast<float32>(value);
 }
 
+/// Inclusive limits of one setting.
+struct SettingRange final
+{
+    float64 Minimum = 0.0;
+    float64 Maximum = 0.0;
+};
+
 /// Collects the first rejected setting of one validation.
 class SettingChecker final
 {
@@ -94,19 +101,19 @@ public:
         outDiagnostic = {};
     }
 
-    /// Require value in [minimum, maximum]; NaN fails.
-    void RequireRange(PhysicalCameraSetting setting, float32 value, float64 minimum, float64 maximum) noexcept
+    /// Require value within range; NaN fails.
+    void RequireRange(PhysicalCameraSetting setting, float32 value, const SettingRange& range) noexcept
     {
         const float64 wide = Widen(value);
-        if ((wide >= minimum && wide <= maximum) == false)
+        if ((wide >= range.Minimum && wide <= range.Maximum) == false)
         {
             Reject(
             {
                 .Status = CameraStatus::InvalidInput,
                 .Setting = setting,
                 .Value = wide,
-                .Minimum = minimum,
-                .Maximum = maximum,
+                .Minimum = range.Minimum,
+                .Maximum = range.Maximum,
             });
         }
     }
@@ -115,7 +122,7 @@ public:
     template <typename EnumType>
     void RequireEnumerator(PhysicalCameraSetting setting, EnumType value, EnumType last) noexcept
     {
-        RequireRange(setting, static_cast<float32>(static_cast<uint8>(value)), 0.0, static_cast<float64>(last));
+        RequireRange(setting, static_cast<float32>(static_cast<uint8>(value)), {0.0, static_cast<float64>(last)});
     }
 
     /// Require the unauthored half of a pair to be zero.
@@ -171,20 +178,18 @@ struct ExposureTriangle final
                : Widen(shutter.AngleDegrees) / Widen(MAX_SHUTTER_ANGLE_DEGREES) / Widen(shutter.FrameRate);
 }
 
-/// EV100 = log2(N_e^2 / t) - log2(S / 100) - E_c.
+/// EV100 = log2(N_e^2 / t) - log2(S / 100), before exposure compensation.
 ///
 /// Thanks to Sebastien Lagarde and Charles de Rousiers, "Moving Frostbite to Physically Based Rendering 3.0",
 /// SIGGRAPH 2014 course notes, section 5.1, for the EV100 convention the renderer's exposure multiplier already uses,
 /// and to Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering: From Theory to Implementation",
 /// 4th edition, section 5.4.2, "Modeling Sensor Response", https://pbr-book.org/4ed/Cameras_and_Film/Film_and_Imaging:
 /// exposure time and ISO fold into one imaging ratio at the sensor. Ludus applies the ratio as an EV100 value and
-/// adds the T-stop and compensation terms.
-[[nodiscard]] float64
-ComputeExposureValue100(const ExposureTriangle& triangle, float64 transmissionRatio, float64 compensation) noexcept
+/// adds the T-stop term here; callers subtract the compensation.
+[[nodiscard]] float64 ComputeExposureValue100(const ExposureTriangle& triangle, float64 transmissionRatio) noexcept
 {
     const float64 stop = triangle.FNumber * transmissionRatio;
-    return math::Log2(stop * stop / triangle.ExposureTimeSeconds) - math::Log2(triangle.Iso / REFERENCE_ISO) -
-           compensation;
+    return math::Log2(stop * stop / triangle.ExposureTimeSeconds) - math::Log2(triangle.Iso / REFERENCE_ISO);
 }
 
 /// A setting the meter may move, with its allowed range.
@@ -257,7 +262,7 @@ void SolveMeteredExposure(const PhysicalCameraSettings& settings,
     {
         inoutReadout.SecondSaturatedSetting = isIsoPriority == true ? apertureRange.Setting : isoRange.Setting;
         inoutReadout.MeterErrorStops =
-            Narrow(targetExposureValue100 - ComputeExposureValue100(inoutTriangle, transmissionRatio, 0.0));
+            Narrow(targetExposureValue100 - ComputeExposureValue100(inoutTriangle, transmissionRatio));
     }
 }
 
@@ -342,31 +347,29 @@ void CheckLens(const CameraLensSettings& lens, SettingChecker& inoutChecker) noe
     if (lens.Authority == CameraFieldOfViewAuthority::VerticalFov)
     {
         inoutChecker.RequireUnauthored(FocalLength, lens.FocalLengthMillimetres, VerticalFov);
-        inoutChecker.RequireRange(VerticalFov, lens.VerticalFov, MIN_VERTICAL_FOV, MAX_VERTICAL_FOV);
+        inoutChecker.RequireRange(VerticalFov, lens.VerticalFov, {MIN_VERTICAL_FOV, MAX_VERTICAL_FOV});
     }
     else
     {
         inoutChecker.RequireUnauthored(VerticalFov, lens.VerticalFov, FocalLength);
         inoutChecker.RequireRange(FocalLength,
                                   lens.FocalLengthMillimetres,
-                                  Widen(MIN_CAMERA_LENS_MILLIMETRES),
-                                  Widen(MAX_CAMERA_LENS_MILLIMETRES));
+                                  {Widen(MIN_CAMERA_LENS_MILLIMETRES), Widen(MAX_CAMERA_LENS_MILLIMETRES)});
     }
-    inoutChecker.RequireRange(FNumber, lens.FNumber, Widen(MIN_F_NUMBER), Widen(MAX_F_NUMBER));
+    inoutChecker.RequireRange(FNumber, lens.FNumber, {Widen(MIN_F_NUMBER), Widen(MAX_F_NUMBER)});
     if (lens.TStop != 0.0F)
     {
-        inoutChecker.RequireRange(TStop, lens.TStop, Widen(MIN_F_NUMBER), Widen(MAX_F_NUMBER));
+        inoutChecker.RequireRange(TStop, lens.TStop, {Widen(MIN_F_NUMBER), Widen(MAX_F_NUMBER)});
     }
     if (lens.IsFocusedAtInfinity == true)
     {
-        inoutChecker.RequireRange(FocusDistance, lens.FocusDistance, 0.0, 0.0);
+        inoutChecker.RequireRange(FocusDistance, lens.FocusDistance, {0.0, 0.0});
     }
     else
     {
         inoutChecker.RequireRange(FocusDistance,
                                   lens.FocusDistance,
-                                  Widen(MIN_FOCUS_DISTANCE),
-                                  Widen(MAX_FOCUS_DISTANCE));
+                                  {Widen(MIN_FOCUS_DISTANCE), Widen(MAX_FOCUS_DISTANCE)});
     }
     if (lens.BladeCount != 0 && (lens.BladeCount < MIN_APERTURE_BLADES || lens.BladeCount > MAX_APERTURE_BLADES))
     {
@@ -379,7 +382,7 @@ void CheckLens(const CameraLensSettings& lens, SettingChecker& inoutChecker) noe
             .Maximum = static_cast<float64>(MAX_APERTURE_BLADES),
         });
     }
-    inoutChecker.RequireRange(BladeRotation, lens.BladeRotation, -math::kTau, math::kTau);
+    inoutChecker.RequireRange(BladeRotation, lens.BladeRotation, {-math::kTau, math::kTau});
 }
 
 void CheckShutter(const CameraShutterSettings& shutter, SettingChecker& inoutChecker) noexcept
@@ -391,21 +394,18 @@ void CheckShutter(const CameraShutterSettings& shutter, SettingChecker& inoutChe
         inoutChecker.RequireUnauthored(ShutterAngle, shutter.AngleDegrees, ExposureTime);
         inoutChecker.RequireRange(ExposureTime,
                                   shutter.ExposureTimeSeconds,
-                                  Widen(MIN_EXPOSURE_TIME_SECONDS),
-                                  Widen(MAX_EXPOSURE_TIME_SECONDS));
+                                  {Widen(MIN_EXPOSURE_TIME_SECONDS), Widen(MAX_EXPOSURE_TIME_SECONDS)});
     }
     else
     {
         inoutChecker.RequireUnauthored(ExposureTime, shutter.ExposureTimeSeconds, ShutterAngle);
         inoutChecker.RequireRange(ShutterAngle,
                                   shutter.AngleDegrees,
-                                  Widen(MIN_SHUTTER_ANGLE_DEGREES),
-                                  Widen(MAX_SHUTTER_ANGLE_DEGREES));
+                                  {Widen(MIN_SHUTTER_ANGLE_DEGREES), Widen(MAX_SHUTTER_ANGLE_DEGREES)});
     }
     inoutChecker.RequireRange(FrameRate,
                               shutter.FrameRate,
-                              Widen(MIN_CAPTURE_FRAME_RATE),
-                              Widen(MAX_CAPTURE_FRAME_RATE));
+                              {Widen(MIN_CAPTURE_FRAME_RATE), Widen(MAX_CAPTURE_FRAME_RATE)});
     if (inoutChecker.GetStatus() == CameraStatus::Success && shutter.Authority == CameraShutterAuthority::Angle &&
         GetExposureTimeSeconds(shutter) < Widen(MIN_EXPOSURE_TIME_SECONDS))
     {
@@ -420,48 +420,42 @@ void CheckShutter(const CameraShutterSettings& shutter, SettingChecker& inoutChe
     }
     inoutChecker.RequireRange(ShutterOffset,
                               shutter.OffsetSeconds,
-                              -Widen(MAX_EXPOSURE_TIME_SECONDS),
-                              Widen(MAX_EXPOSURE_TIME_SECONDS));
+                              {-Widen(MAX_EXPOSURE_TIME_SECONDS), Widen(MAX_EXPOSURE_TIME_SECONDS)});
 }
 
 void CheckExposure(const PhysicalCameraSettings& settings, SettingChecker& inoutChecker) noexcept
 {
     using enum PhysicalCameraSetting;
     const CameraExposureSettings& exposure = settings.Exposure;
-    inoutChecker.RequireRange(Iso, settings.Sensitivity.Iso, Widen(MIN_ISO_SPEED), Widen(MAX_ISO_SPEED));
+    inoutChecker.RequireRange(Iso, settings.Sensitivity.Iso, {Widen(MIN_ISO_SPEED), Widen(MAX_ISO_SPEED)});
     inoutChecker.RequireRange(ExposureCompensation,
                               settings.Sensitivity.CompensationStops,
-                              -Widen(MAX_EXPOSURE_COMPENSATION_STOPS),
-                              Widen(MAX_EXPOSURE_COMPENSATION_STOPS));
+                              {-Widen(MAX_EXPOSURE_COMPENSATION_STOPS), Widen(MAX_EXPOSURE_COMPENSATION_STOPS)});
     inoutChecker.RequireEnumerator(ExposurePolicy, exposure.Policy, CameraExposurePolicy::Manual);
     inoutChecker.RequireEnumerator(ExposurePriority, exposure.Priority, CameraExposurePriority::Iso);
     if (exposure.Policy == CameraExposurePolicy::Manual)
     {
         inoutChecker.RequireRange(ManualExposureValue100,
                                   exposure.ManualExposureValue100,
-                                  Widen(MIN_CAMERA_EXPOSURE_VALUE_100),
-                                  Widen(MAX_CAMERA_EXPOSURE_VALUE_100));
+                                  {Widen(MIN_CAMERA_EXPOSURE_VALUE_100), Widen(MAX_CAMERA_EXPOSURE_VALUE_100)});
     }
     else
     {
         inoutChecker.RequireUnauthored(ManualExposureValue100, exposure.ManualExposureValue100, ExposurePolicy);
     }
     // Each minimum accepts the admitted range up to its maximum, so an inverted pair names the minimum.
-    inoutChecker.RequireRange(MaximumFNumber, exposure.MaximumFNumber, Widen(MIN_F_NUMBER), Widen(MAX_F_NUMBER));
+    inoutChecker.RequireRange(MaximumFNumber, exposure.MaximumFNumber, {Widen(MIN_F_NUMBER), Widen(MAX_F_NUMBER)});
     inoutChecker.RequireRange(MinimumFNumber,
                               exposure.MinimumFNumber,
-                              Widen(MIN_F_NUMBER),
-                              Widen(exposure.MaximumFNumber));
+                              {Widen(MIN_F_NUMBER), Widen(exposure.MaximumFNumber)});
     inoutChecker.RequireRange(MaximumExposureTime,
                               exposure.MaximumExposureTimeSeconds,
-                              Widen(MIN_EXPOSURE_TIME_SECONDS),
-                              Widen(MAX_EXPOSURE_TIME_SECONDS));
+                              {Widen(MIN_EXPOSURE_TIME_SECONDS), Widen(MAX_EXPOSURE_TIME_SECONDS)});
     inoutChecker.RequireRange(MinimumExposureTime,
                               exposure.MinimumExposureTimeSeconds,
-                              Widen(MIN_EXPOSURE_TIME_SECONDS),
-                              Widen(exposure.MaximumExposureTimeSeconds));
-    inoutChecker.RequireRange(MaximumIso, exposure.MaximumIso, Widen(MIN_ISO_SPEED), Widen(MAX_ISO_SPEED));
-    inoutChecker.RequireRange(MinimumIso, exposure.MinimumIso, Widen(MIN_ISO_SPEED), Widen(exposure.MaximumIso));
+                              {Widen(MIN_EXPOSURE_TIME_SECONDS), Widen(exposure.MaximumExposureTimeSeconds)});
+    inoutChecker.RequireRange(MaximumIso, exposure.MaximumIso, {Widen(MIN_ISO_SPEED), Widen(MAX_ISO_SPEED)});
+    inoutChecker.RequireRange(MinimumIso, exposure.MinimumIso, {Widen(MIN_ISO_SPEED), Widen(exposure.MaximumIso)});
 }
 
 void CheckColourAndEffects(const PhysicalCameraSettings& settings, SettingChecker& inoutChecker) noexcept
@@ -472,21 +466,20 @@ void CheckColourAndEffects(const PhysicalCameraSettings& settings, SettingChecke
     {
         inoutChecker.RequireRange(WhiteTemperature,
                                   white.TemperatureKelvin,
-                                  Widen(MIN_WHITE_TEMPERATURE_KELVIN),
-                                  Widen(MAX_WHITE_TEMPERATURE_KELVIN));
-        inoutChecker.RequireRange(WhiteTint, white.TintDuv, -Widen(MAX_WHITE_TINT_DUV), Widen(MAX_WHITE_TINT_DUV));
+                                  {Widen(MIN_WHITE_TEMPERATURE_KELVIN), Widen(MAX_WHITE_TEMPERATURE_KELVIN)});
+        inoutChecker.RequireRange(WhiteTint, white.TintDuv, {-Widen(MAX_WHITE_TINT_DUV), Widen(MAX_WHITE_TINT_DUV)});
     }
     else
     {
-        inoutChecker.RequireRange(WhiteTemperature, white.TemperatureKelvin, 0.0, 0.0);
-        inoutChecker.RequireRange(WhiteTint, white.TintDuv, 0.0, 0.0);
+        inoutChecker.RequireRange(WhiteTemperature, white.TemperatureKelvin, {0.0, 0.0});
+        inoutChecker.RequireRange(WhiteTint, white.TintDuv, {0.0, 0.0});
     }
     const CameraEffectSettings& effects = settings.Effects;
     inoutChecker.RequireEnumerator(DepthOfField, effects.DepthOfField, CameraEffectPolicy::Override);
     inoutChecker.RequireEnumerator(MotionBlur, effects.MotionBlur, CameraEffectPolicy::Override);
     if (effects.DepthOfField == CameraEffectPolicy::Override)
     {
-        inoutChecker.RequireRange(OverrideFNumber, effects.OverrideFNumber, Widen(MIN_F_NUMBER), Widen(MAX_F_NUMBER));
+        inoutChecker.RequireRange(OverrideFNumber, effects.OverrideFNumber, {Widen(MIN_F_NUMBER), Widen(MAX_F_NUMBER)});
     }
     else
     {
@@ -496,8 +489,7 @@ void CheckColourAndEffects(const PhysicalCameraSettings& settings, SettingChecke
     {
         inoutChecker.RequireRange(OverrideExposureTime,
                                   effects.OverrideExposureTimeSeconds,
-                                  Widen(MIN_EXPOSURE_TIME_SECONDS),
-                                  Widen(MAX_EXPOSURE_TIME_SECONDS));
+                                  {Widen(MIN_EXPOSURE_TIME_SECONDS), Widen(MAX_EXPOSURE_TIME_SECONDS)});
     }
     else
     {
@@ -520,8 +512,7 @@ void CheckColourAndEffects(const PhysicalCameraSettings& settings, SettingChecke
 /// f = h / (2 tan(fov / 2)).
 [[nodiscard]] float64 ComputeFocalLength(float64 gateHeight, float64 verticalFov) noexcept
 {
-    const float64 half = verticalFov * 0.5;
-    return gateHeight * 0.5 * math::Cos(half) / math::Sin(half);
+    return gateHeight * 0.5 * math::Cos(verticalFov * 0.5) / math::Sin(verticalFov * 0.5);
 }
 
 /// fov = 2 atan(h / (2 f)).
@@ -661,21 +652,19 @@ CameraStatus ValidatePhysicalCameraSettings(const PhysicalCameraSettings& settin
     SettingChecker checker(outDiagnostic);
     const float64 smallest = Widen(MIN_CAMERA_LENS_MILLIMETRES);
     const float64 largest = Widen(MAX_CAMERA_LENS_MILLIMETRES);
-    checker.RequireRange(SensorWidth, settings.Sensor.WidthMillimetres, smallest, largest);
-    checker.RequireRange(SensorHeight, settings.Sensor.HeightMillimetres, smallest, largest);
+    checker.RequireRange(SensorWidth, settings.Sensor.WidthMillimetres, {smallest, largest});
+    checker.RequireRange(SensorHeight, settings.Sensor.HeightMillimetres, {smallest, largest});
     checker.RequireEnumerator(GateFit, settings.Sensor.GateFit, CameraGateFit::Vertical);
     checker.RequireRange(AnamorphicSqueeze,
                          settings.Sensor.AnamorphicSqueeze,
-                         Widen(MIN_ANAMORPHIC_SQUEEZE),
-                         Widen(MAX_ANAMORPHIC_SQUEEZE));
+                         {Widen(MIN_ANAMORPHIC_SQUEEZE), Widen(MAX_ANAMORPHIC_SQUEEZE)});
     CheckLens(settings.Lens, checker);
     CheckShutter(settings.Shutter, checker);
     CheckExposure(settings, checker);
     CheckColourAndEffects(settings, checker);
     checker.RequireRange(MetresPerWorldUnit,
                          settings.MetresPerWorldUnit,
-                         Widen(MIN_METRES_PER_WORLD_UNIT),
-                         Widen(MAX_METRES_PER_WORLD_UNIT));
+                         {Widen(MIN_METRES_PER_WORLD_UNIT), Widen(MAX_METRES_PER_WORLD_UNIT)});
     if (checker.GetStatus() != CameraStatus::Success || settings.Exposure.Policy == CameraExposurePolicy::Metered)
     {
         return checker.GetStatus();
@@ -687,9 +676,10 @@ CameraStatus ValidatePhysicalCameraSettings(const PhysicalCameraSettings& settin
         .Iso = Widen(settings.Sensitivity.Iso),
     };
     const float64 compensation = Widen(settings.Sensitivity.CompensationStops);
-    const float64 value = settings.Exposure.Policy == CameraExposurePolicy::Manual
-                              ? Widen(settings.Exposure.ManualExposureValue100) - compensation
-                              : ComputeExposureValue100(triangle, GetTransmissionRatio(settings.Lens), compensation);
+    const float64 uncompensated = settings.Exposure.Policy == CameraExposurePolicy::Manual
+                                      ? Widen(settings.Exposure.ManualExposureValue100)
+                                      : ComputeExposureValue100(triangle, GetTransmissionRatio(settings.Lens));
+    const float64 value = uncompensated - compensation;
     if (IsExposureValueAdmitted(value) == false)
     {
         checker.Reject(MakeExposureDiagnostic(settings, triangle, value));
@@ -714,15 +704,13 @@ CameraStatus TryResolvePhysicalCamera(const PhysicalCameraSettings& settings,
                               CameraProjection::PerspectiveInfinite);
     checker.RequireRange(PhysicalCameraSetting::ViewportAspect,
                          view.ViewportAspect,
-                         1.0 / Widen(MAX_CAMERA_VIEWPORT_ASPECT),
-                         Widen(MAX_CAMERA_VIEWPORT_ASPECT));
+                         {1.0 / Widen(MAX_CAMERA_VIEWPORT_ASPECT), Widen(MAX_CAMERA_VIEWPORT_ASPECT)});
     const bool isMetered = settings.Exposure.Policy == CameraExposurePolicy::Metered && view.HasMeterReading == true;
     if (isMetered == true)
     {
         checker.RequireRange(PhysicalCameraSetting::MeterExposureValue100,
                              view.MeterExposureValue100,
-                             Widen(MIN_CAMERA_EXPOSURE_VALUE_100),
-                             Widen(MAX_CAMERA_EXPOSURE_VALUE_100));
+                             {Widen(MIN_CAMERA_EXPOSURE_VALUE_100), Widen(MAX_CAMERA_EXPOSURE_VALUE_100)});
     }
     if (checker.GetStatus() != CameraStatus::Success)
     {
@@ -787,7 +775,7 @@ CameraStatus TryResolvePhysicalCamera(const PhysicalCameraSettings& settings,
     }
     else
     {
-        optics.ExposureValue100 = Narrow(ComputeExposureValue100(triangle, transmissionRatio, compensation));
+        optics.ExposureValue100 = Narrow(ComputeExposureValue100(triangle, transmissionRatio) - compensation);
         optics.ExposureSource = settings.Exposure.Policy == CameraExposurePolicy::Physical
                                     ? CameraExposureSource::Camera
                                     : CameraExposureSource::View;
@@ -972,6 +960,21 @@ CameraOptics BlendCameraOptics(const CameraOptics& from, const CameraOptics& to,
         return optics.IsFocusedAtInfinity == true ? 0.0 : 1.0 / Widen(optics.FocusDistance);
     };
     CameraOptics result = to;
+    // Equal steps in log2 of the gate and the focal length are equal steps in log projection scale, which is how the
+    // director blends the lens, so the aperture, focal length and field of view agree on one f-number throughout.
+    if (from.FocalLengthMillimetres > 0.0F && to.FocalLengthMillimetres > 0.0F)
+    {
+        result.FocalLengthMillimetres = blendExtent(from.FocalLengthMillimetres, to.FocalLengthMillimetres);
+        result.GateWidthMillimetres = blendExtent(from.GateWidthMillimetres, to.GateWidthMillimetres);
+        result.GateHeightMillimetres = blendExtent(from.GateHeightMillimetres, to.GateHeightMillimetres);
+    }
+    else if (from.FocalLengthMillimetres > 0.0F)
+    {
+        // Only the outgoing aperture has a focal length to be measured against.
+        result.FocalLengthMillimetres = from.FocalLengthMillimetres;
+        result.GateWidthMillimetres = from.GateWidthMillimetres;
+        result.GateHeightMillimetres = from.GateHeightMillimetres;
+    }
     result.ApertureDiameter = blendExtent(from.ApertureDiameter, to.ApertureDiameter);
     // A pinhole's focus distance has no meaning, so defocus fades in or out at the other end's focus.
     if (from.ApertureDiameter > 0.0F && to.ApertureDiameter > 0.0F)

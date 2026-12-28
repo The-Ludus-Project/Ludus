@@ -115,7 +115,7 @@ public:
         return mError.Status != PhysicalCameraSourceStatus::Success;
     }
 
-    void Reject(PhysicalCameraSourceStatus status, std::string_view member, std::string_view message) noexcept
+    void Reject(std::string_view member, PhysicalCameraSourceStatus status, std::string_view message) noexcept
     {
         if (HasFailed() == true)
         {
@@ -137,7 +137,7 @@ public:
         }
         if (mSection.Object() == false)
         {
-            Reject(PhysicalCameraSourceStatus::Malformed, name, "must be an object");
+            Reject(name, PhysicalCameraSourceStatus::Malformed, "must be an object");
             return;
         }
         for (usize index = 0; index < mSection.MemberCount(); ++index)
@@ -146,7 +146,7 @@ public:
             JsonValue value;
             if (mSection.MemberAt(index, key, value) == true && IsNamed(key, settings) == false)
             {
-                rejectUnknown(name, key, settings);
+                rejectUnknown(name, settings, key);
                 return;
             }
         }
@@ -173,7 +173,7 @@ public:
         }
         if (value.Number(number) == false)
         {
-            Reject(PhysicalCameraSourceStatus::Malformed, GetPhysicalCameraSettingName(setting), "must be a number");
+            Reject(GetPhysicalCameraSettingName(setting), PhysicalCameraSourceStatus::Malformed, "must be a number");
             return;
         }
         // An overflow narrows to infinity, which validation rejects with the accepted range.
@@ -191,8 +191,8 @@ public:
         // Other JSON writers may spell a whole number 5.0.
         if (value.Number(number) == false || number < 0.0 || math::Floor(number) != number)
         {
-            Reject(PhysicalCameraSourceStatus::Malformed,
-                   GetPhysicalCameraSettingName(setting),
+            Reject(GetPhysicalCameraSettingName(setting),
+                   PhysicalCameraSourceStatus::Malformed,
                    "must be a whole number that is not negative");
             return;
         }
@@ -221,8 +221,8 @@ public:
         }
         if (text != FOCUS_AT_INFINITY)
         {
-            Reject(PhysicalCameraSourceStatus::InvalidValue,
-                   GetPhysicalCameraSettingName(PhysicalCameraSetting::FocusDistance),
+            Reject(GetPhysicalCameraSettingName(PhysicalCameraSetting::FocusDistance),
+                   PhysicalCameraSourceStatus::InvalidValue,
                    "must be a positive number of world units or \"infinity\"");
             return;
         }
@@ -256,14 +256,14 @@ private:
             Append(message, names[index]);
             Append(message, "\"");
         }
-        Reject(isText == true ? PhysicalCameraSourceStatus::InvalidValue : PhysicalCameraSourceStatus::Malformed,
-               GetPhysicalCameraSettingName(setting),
+        Reject(GetPhysicalCameraSettingName(setting),
+               isText == true ? PhysicalCameraSourceStatus::InvalidValue : PhysicalCameraSourceStatus::Malformed,
                message.GetView());
     }
 
     void rejectUnknown(std::string_view section,
-                       std::string_view key,
-                       std::initializer_list<PhysicalCameraSetting> settings) noexcept
+                       std::initializer_list<PhysicalCameraSetting> settings,
+                       std::string_view key) noexcept
     {
         StaticString<MAX_PHYSICAL_CAMERA_MEMBER_BYTES> member;
         static_cast<void>(member.TryAssign(section));
@@ -278,7 +278,7 @@ private:
             Append(message, GetLeafName(setting));
             ++index;
         }
-        Reject(PhysicalCameraSourceStatus::Malformed, member.GetView(), message.GetView());
+        Reject(member.GetView(), PhysicalCameraSourceStatus::Malformed, message.GetView());
     }
 
     JsonValue mBlock;
@@ -293,7 +293,7 @@ void CheckSections(JsonValue block, BlockReader& inoutReader) noexcept
         {"sensor", "lens", "shutter", "sensitivity", "exposure", "white_balance", "effects", "metres_per_world_unit"};
     if (block.Object() == false)
     {
-        inoutReader.Reject(PhysicalCameraSourceStatus::Malformed, {}, "must be an object");
+        inoutReader.Reject({}, PhysicalCameraSourceStatus::Malformed, "must be an object");
         return;
     }
     for (usize index = 0; index < block.MemberCount(); ++index)
@@ -309,8 +309,8 @@ void CheckSections(JsonValue block, BlockReader& inoutReader) noexcept
         if (isKnown == false)
         {
             inoutReader.Reject(
-                PhysicalCameraSourceStatus::Malformed,
                 key,
+                PhysicalCameraSourceStatus::Malformed,
                 "is unknown; use sensor, lens, shutter, sensitivity, exposure, white_balance, effects or "
                 "metres_per_world_unit");
             return;
@@ -327,8 +327,8 @@ void ReadFieldOfView(const CameraVerticalFov& verticalFov,
     {
         if (verticalFov.Role == VerticalFovRole::Absent)
         {
-            inoutReader.Reject(PhysicalCameraSourceStatus::Malformed,
-                               GetPhysicalCameraSettingName(FocalLength),
+            inoutReader.Reject(GetPhysicalCameraSettingName(FocalLength),
+                               PhysicalCameraSourceStatus::Malformed,
                                "is missing; add it, or give the camera a vertical_fov_degrees");
         }
         inoutLens.VerticalFov = verticalFov.Radians;
@@ -336,8 +336,8 @@ void ReadFieldOfView(const CameraVerticalFov& verticalFov,
     }
     if (verticalFov.Role == VerticalFovRole::Authored)
     {
-        inoutReader.Reject(PhysicalCameraSourceStatus::InvalidValue,
-                           GetPhysicalCameraSettingName(FocalLength),
+        inoutReader.Reject(GetPhysicalCameraSettingName(FocalLength),
+                           PhysicalCameraSourceStatus::InvalidValue,
                            "conflicts with the camera's vertical_fov_degrees; remove one of the two");
         return;
     }
@@ -354,8 +354,8 @@ void ReadShutter(BlockReader& inoutReader, CameraShutterSettings& inoutShutter) 
     {
         if (inoutReader.HasMember(ExposureTime) == true)
         {
-            inoutReader.Reject(PhysicalCameraSourceStatus::InvalidValue,
-                               GetPhysicalCameraSettingName(ShutterAngle),
+            inoutReader.Reject(GetPhysicalCameraSettingName(ShutterAngle),
+                               PhysicalCameraSourceStatus::InvalidValue,
                                "conflicts with shutter.exposure_time_seconds; remove one of the two");
             return;
         }
@@ -612,12 +612,15 @@ float64 GetShortestDecimal(float32 value) noexcept
     }
     // Decimal exponent of the leading digit; binary32 spans fewer than fifty decades either way.
     foundation::int32 exponent = 0;
-    for (float64 scaled = magnitude; scaled >= DECIMAL_BASE; scaled /= DECIMAL_BASE)
+    float64 leading = magnitude;
+    while (leading >= DECIMAL_BASE)
     {
+        leading /= DECIMAL_BASE;
         ++exponent;
     }
-    for (float64 scaled = magnitude; scaled < 1.0; scaled *= DECIMAL_BASE)
+    while (leading < 1.0)
     {
+        leading *= DECIMAL_BASE;
         --exponent;
     }
     for (uint32 digits = 1; digits <= MAX_FLOAT32_DIGITS; ++digits)
@@ -684,8 +687,8 @@ PhysicalCameraSourceStatus ReadPhysicalCamera(JsonValue block,
     {
         Message message;
         DescribePhysicalCameraDiagnostic(diagnostic, message);
-        reader.Reject(PhysicalCameraSourceStatus::InvalidValue,
-                      GetPhysicalCameraSettingName(diagnostic.Setting),
+        reader.Reject(GetPhysicalCameraSettingName(diagnostic.Setting),
+                      PhysicalCameraSourceStatus::InvalidValue,
                       message.GetView());
     }
     if (reader.HasFailed() == true)

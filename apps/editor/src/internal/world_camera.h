@@ -61,6 +61,21 @@ void SetPhysicalCamera(const gameplay::camera::PhysicalCameraSettings& settings,
 MatchPhysicalCameraFov(const gameplay::camera::PhysicalCameraSettings& settings,
                        foundation::float32 verticalFov,
                        foundation::float32 viewportAspect);
+/// A World camera and the viewport it is fitted to.
+struct FittedStartView final
+{
+    /// Start view; its settings need not be physical.
+    PreviewStartView View;
+    /// Viewport width over height.
+    foundation::float32 ViewportAspect = 1;
+};
+/// Vertical field of view a viewport shows after its World camera or its aspect changed. A viewport that showed the
+/// camera's own field of view shows the new one. A viewport the user zoomed keeps its field of view when the camera
+/// changes, and its effective focal length when the aspect changes. Cameras without physical settings change nothing.
+/// @param visibleFov Radians the viewport shows now, within the Editor's admitted range.
+/// @return Radians within the Editor's admitted range.
+[[nodiscard]] foundation::float32
+FollowWorldCameraFov(const FittedStartView& previous, const FittedStartView& current, foundation::float32 visibleFov);
 /// Resolve the World camera's settings for a view through lens.
 /// @param world Start view that holds the settings.
 /// @param lens Lens the view shows. An orthographic lens has no aperture, so nothing resolves.
