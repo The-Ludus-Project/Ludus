@@ -169,6 +169,12 @@ Status DeviceRenderer::updateScene(const DeviceCamera& camera) noexcept
     {
         return Status::InvalidDescription;
     }
+    // This player has no World Data producer. Its graph reads empty sets instead of failing the first frame.
+    const Status bound = mGraph.BindEmptyExternalInputs();
+    if (bound != Status::Ready)
+    {
+        return bound;
+    }
     // Only the camera moves, so every other domain keeps its first revision and its GPU buffers.
     const rr::RenderGraphSceneRevisions revisions
     {

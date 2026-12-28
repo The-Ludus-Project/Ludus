@@ -5,6 +5,7 @@
 
 #include "../shaders/renderer_gpu_preview_layout.h"
 #include "internal/dynamic_diffuse.h"
+#include "internal/external_input.h"
 #include "internal/gpu_denoiser.h"
 #include "internal/gpu_preview_data.h"
 #include "internal/gpu_preview_graph.h"
@@ -68,9 +69,9 @@ constexpr usize MAX_RETAINED_SCENES = 3;
 constexpr usize FORWARD_MATERIAL_PROGRAM_COUNT = 3;
 /// Frozen ray compute ABI, visibility textures, structured storage, the diagnostic capture slot and the
 /// renderer-owned tables.
-constexpr usize RAY_COMPUTE_BINDING_CAPACITY = LUDUS_GRAPH_VISIBILITY_BINDING_COUNT + format::MAX_STORAGE_BUFFERS + 1 +
-                                               LUDUS_GRAPH_LTC_TABLE_BINDING_COUNT + LUDUS_GRAPH_FAILURE_BINDING_COUNT +
-                                               LUDUS_GRAPH_WORLD_TABLE_BINDING_COUNT + 1;
+constexpr usize RAY_COMPUTE_BINDING_CAPACITY =
+    LUDUS_GRAPH_VISIBILITY_BINDING_COUNT + format::MAX_STORAGE_BUFFERS + 1 + LUDUS_GRAPH_LTC_TABLE_BINDING_COUNT +
+    LUDUS_GRAPH_FAILURE_BINDING_COUNT + LUDUS_GRAPH_WORLD_TABLE_BINDING_COUNT + format::MAX_PASS_EXTERNAL_INPUTS + 1;
 constexpr usize MAX_COMPONENTS = 4;
 /// Largest packed uniform bytes of one technique: every slot at its largest block.
 constexpr usize MAX_TECHNIQUE_UNIFORM_BYTES = format::UNIFORM_SLOT_COUNT * format::MAX_UNIFORM_BLOCK_BYTES;
@@ -588,6 +589,46 @@ Status ValidateTargetUniforms(const RenderGraphPlan& plan, format::ShaderTarget 
     }
     return Status::Ready;
 }
+bool AreNamesEqual(BorrowedView<const char> a, BorrowedView<const char> b) noexcept
+{
+    return a.GetSize() == b.GetSize() &&
+           (a.IsEmpty() == true || std::memcmp(a.GetDataOrNull(), b.GetDataOrNull(), a.GetSize()) == 0);
+}
+/// Whether the external input table is within the contract, names each row uniquely and covers every pass's slots.
+bool AreExternalInputTablesValid(const RenderGraphPlan& plan) noexcept
+{
+    if (plan.ExternalInputs.IsValid() == false || plan.ExternalInputNames.IsValid() == false ||
+        plan.ExternalInputs.GetSize() > format::MAX_EXTERNAL_INPUTS ||
+        plan.ExternalInputNames.GetSize() != plan.ExternalInputs.GetSize())
+    {
+        return false;
+    }
+    for (usize input = 0; input < plan.ExternalInputs.GetSize(); ++input)
+    {
+        const BorrowedView<const char> name = plan.ExternalInputNames[input];
+        rhi::GpuDebugName validated;
+        if (format::IsExternalInputAdmitted(plan.ExternalInputs[input]) == false || name.IsValid() == false ||
+            name.IsEmpty() == true || rhi::MakeGpuDebugName(name, validated) == false)
+        {
+            return false;
+        }
+        for (usize earlier = 0; earlier < input; ++earlier)
+        {
+            if (AreNamesEqual(plan.ExternalInputNames[earlier], name) == true)
+            {
+                return false;
+            }
+        }
+    }
+    for (const format::Pass& pass : plan.Passes)
+    {
+        if (format::AreExternalInputsAdmitted(pass, plan.ExternalInputs.GetSize()) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 Status ValidatePlan(const RenderGraphPlan& plan) noexcept
 {
     if (plan.Description.Version != format::VERSION || plan.Resources.IsValid() == false ||
@@ -598,6 +639,10 @@ Status ValidatePlan(const RenderGraphPlan& plan) noexcept
         plan.Passes.IsEmpty() == true || plan.Resources.GetSize() > format::MAX_RESOURCES ||
         plan.Passes.GetSize() > format::MAX_PASSES || plan.Description.CameraCount != plan.Cameras.GetSize() ||
         plan.Description.CameraCount == 0 || plan.Description.CameraCount > format::MAX_CAMERAS)
+    {
+        return Status::InvalidDescription;
+    }
+    if (AreExternalInputTablesValid(plan) == false)
     {
         return Status::InvalidDescription;
     }
@@ -1335,6 +1380,50 @@ struct RenderGraph::State final
     /// Replacements the next Update prepares its views with (SetPassInputs). A scene and a camera update keep the
     /// values they were prepared with, so the drawable frame never mixes two sets.
     PassInputs RequestedInputs{};
+    using ExternalInputSet = StaticArray<SharedPtr<internal::ExternalInputPublication>, format::MAX_EXTERNAL_INPUTS>;
+    StaticArray<format::ExternalInput, format::MAX_EXTERNAL_INPUTS> ExternalInputs{};
+    StaticArray<rhi::GpuDebugName, format::MAX_EXTERNAL_INPUTS> ExternalInputNames{};
+    uint32 ExternalInputCount = 0;
+    /// Slots that the shared ray kernel binds: the most external inputs of any pass.
+    uint32 KernelExternalInputCount = 0;
+    /// Publications the next Update binds (SetExternalInput). Like RequestedInputs, a scene and a camera update share
+    /// ownership of the set they were prepared with, so records and count never mix two publications.
+    ExternalInputSet RequestedExternalInputs{};
+    RenderGraphExternalInputRejection ExternalInputRejection{};
+    [[nodiscard]] Status RejectExternalInput(RenderGraphExternalInputError error, uint32 input, Status status) noexcept
+    {
+        ExternalInputRejection = { .Error = error, .Input = input };
+        return status;
+    }
+    /// Storage of a pass's external input slots. The kernel is shared, so a slot the pass does not read borrows the
+    /// table's first input; both are read-only.
+    [[nodiscard]] internal::GpuPreviewExternalInputs
+    GetExternalInputStorage(const format::Pass& pass, const ExternalInputSet& inputs) const noexcept
+    {
+        internal::GpuPreviewExternalInputs storage{};
+        for (uint32 slot = 0; slot < KernelExternalInputCount; ++slot)
+        {
+            const uint32 input = pass.ExternalInputs[slot] == format::ABSENT ? 0 : pass.ExternalInputs[slot];
+            storage[slot] = {inputs[input]->Buffer, inputs[input]->Bytes};
+        }
+        return storage;
+    }
+    /// Whether the kernel of a pass binds other external input storage after a replacement. Unread slots count, because
+    /// they borrow the table's first input.
+    [[nodiscard]] bool HasReplacedExternalInputs(const format::Pass& pass,
+                                                 const ExternalInputSet& bound,
+                                                 const ExternalInputSet& replacement) const noexcept
+    {
+        for (uint32 slot = 0; slot < KernelExternalInputCount; ++slot)
+        {
+            const uint32 input = pass.ExternalInputs[slot] == format::ABSENT ? 0 : pass.ExternalInputs[slot];
+            if (bound[input].Get() != replacement[input].Get())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
     /// The pass with its live replacements: the capture's sample limit first, then the requested one. A pass that
     /// does not accumulate or tone map keeps its zero, which disables either.
     [[nodiscard]] format::Pass ResolvePass(usize pass, const PassInputs& inputs) const noexcept
@@ -1421,6 +1510,8 @@ struct RenderGraph::State final
         bool IsRasterGraphPrepared = false;
         StaticArray<ViewDescription, format::MAX_CAMERAS> Cameras{};
         PassInputs Inputs{};
+        /// Publications the committed ray bindings read; retained until this scene or its next camera replaces them.
+        ExternalInputSet ExternalInputs{};
         StaticArray<StaticArray<SceneItem, format::MAX_ITEMS>, format::MAX_PASSES> Items{};
         StaticArray<usize, format::MAX_PASSES> Counts{};
         StaticArray<bool, format::MAX_PASSES> HasSnapshots{};
@@ -1448,6 +1539,7 @@ struct RenderGraph::State final
         usize QueuedCameraCount = 0;
         uint64 QueuedRevision = 0;
         internal::DirectionalNearFootprint QueuedFootprint{};
+        ExternalInputSet QueuedExternalInputs{};
         /// Samples whose every band was submitted; one per frame when untiled.
         uint32 SubmittedRaySamples = 0;
         /// First grid cell of the band the next ray frame dispatches; zero at a sample boundary.
@@ -1491,6 +1583,7 @@ struct RenderGraph::State final
         StaticArray<bool, format::MAX_PASSES> HasRayCamera{};
         StaticArray<ViewDescription, format::MAX_CAMERAS> Cameras{};
         PassInputs Inputs{};
+        ExternalInputSet ExternalInputs{};
         SharedPtr<internal::PreparedShadowResources> Shadows;
         uint64 Revision = 0;
         ~CameraUpdate() noexcept
@@ -1565,9 +1658,12 @@ struct RenderGraph::State final
     {
         return IsUsed[static_cast<usize>(format::Technique::RayTracing)] == false && HasVisibilityInputs == false;
     }
+    /// Prepare replacements for what a camera update changes in the current scene: the view values of passes with a
+    /// camera, and the bindings of every pass whose external input storage changed.
     Status PrepareCameras(BorrowedView<const ViewDescription> cameras,
                           uint64 revision,
-                          const internal::DirectionalNearFootprint& footprint) noexcept
+                          const internal::DirectionalNearFootprint& footprint,
+                          const ExternalInputSet& externalInputs) noexcept
     {
         LUDUS_PROFILE_SCOPE(RenderGraphPrepareCameras);
         CameraUpdate* allocationOrNull = new (std::nothrow) CameraUpdate;
@@ -1588,6 +1684,10 @@ struct RenderGraph::State final
         }
         candidate->Revision = revision;
         candidate->Inputs = RequestedInputs;
+        candidate->ExternalInputs = externalInputs;
+        // Buffer-only launches were created with this projection (RenderGraphRayPass::Initialize).
+        ViewDescription neutralView;
+        neutralView.OrthographicCamera = true;
         for (usize i = 0; i < cameras.GetSize(); ++i)
         {
             candidate->Cameras[i] = cameras[i];
@@ -1596,7 +1696,11 @@ struct RenderGraph::State final
         for (usize i = 0; i < Header.PassCount; ++i)
         {
             const format::Pass& pass = Passes[i];
-            if (format::IsImageTechnique(pass.Program) == true || pass.WorkItemCount != 0)
+            const bool isBufferDispatch = pass.WorkItemCount != 0;
+            // A pass without a camera keeps its bindings unless they name storage that this update releases.
+            if (format::IsImageTechnique(pass.Program) == true ||
+                (isBufferDispatch == true &&
+                 HasReplacedExternalInputs(pass, Current->ExternalInputs, candidate->ExternalInputs) == false))
             {
                 continue;
             }
@@ -1604,10 +1708,12 @@ struct RenderGraph::State final
             if (pass.Program == format::Technique::RayTracing)
             {
                 const format::Pass operation = ResolvePass(i, candidate->Inputs);
-                status = Current->RayPasses[i].PrepareCamera(cameras[pass.Camera],
-                                                             revision,
-                                                             operation.ToneMappingExposure,
-                                                             operation.AccumulationSamples);
+                status =
+                    Current->RayPasses[i].PrepareCamera(isBufferDispatch == true ? neutralView : cameras[pass.Camera],
+                                                        revision,
+                                                        operation.ToneMappingExposure,
+                                                        operation.AccumulationSamples,
+                                                        GetExternalInputStorage(operation, candidate->ExternalInputs));
                 candidate->HasRayCamera[i] = IsAccepted(status);
             }
             else
@@ -1639,7 +1745,8 @@ struct RenderGraph::State final
         CameraUpdate& update = *PendingCamera;
         for (usize i = 0; i < Header.PassCount; ++i)
         {
-            if (format::IsImageTechnique(Passes[i].Program) == true || Passes[i].WorkItemCount != 0)
+            if (format::IsImageTechnique(Passes[i].Program) == true ||
+                (Passes[i].WorkItemCount != 0 && update.HasRayCamera[i] == false))
             {
                 continue;
             }
@@ -1687,7 +1794,8 @@ struct RenderGraph::State final
         // Publication cannot allocate or fail, and no producer is open.
         for (usize i = 0; i < Header.PassCount; ++i)
         {
-            if (format::IsImageTechnique(Passes[i].Program) == true || Passes[i].WorkItemCount != 0)
+            if (format::IsImageTechnique(Passes[i].Program) == true ||
+                (Passes[i].WorkItemCount != 0 && update.HasRayCamera[i] == false))
             {
                 continue;
             }
@@ -1710,6 +1818,7 @@ struct RenderGraph::State final
         }
         Current->Cameras = update.Cameras;
         Current->Inputs = update.Inputs;
+        Current->ExternalInputs = update.ExternalInputs;
         Current->Revision = update.Revision;
         Current->SubmittedRaySamples = 0;
         Current->NextRayTileCell = 0;
@@ -2069,6 +2178,7 @@ struct RenderGraph::State final
                                                          Passes[i].Traversal == format::RayTraversal::HardwarePipeline};
                     invocation.ToneMappingCurve = GetToneCurve(pass);
                     invocation.WorkItemCount = pass.WorkItemCount;
+                    invocation.ExternalInputs = GetExternalInputStorage(pass, inoutScene.ExternalInputs);
                     const StaticArray<rhi::TextureHandle, format::MAX_RESOURCES>& textures =
                         Resizing.Get() != nullptr ? Resizing->Textures : Textures;
                     if (format::UsesStorageTexture(pass) == true)
@@ -2623,6 +2733,155 @@ Status RenderGraph::SetPassInputs(uint32 pass, const RenderGraphPassInputs& inpu
     }
     state.RequestedInputs[pass] = inputs;
     return Status::Ready;
+}
+Status RenderGraph::SetExternalInput(uint32 input,
+                                     const RenderGraphExternalInput& publication,
+                                     uint64 expectedRevision) noexcept
+{
+    if (mState.Get() == nullptr || mState->IsReady == false || mState->Recording.IsOpen() == true ||
+        mState->HasExternalRecording == true)
+    {
+        return Status::InvalidState;
+    }
+    State& state = *mState;
+    using Error = RenderGraphExternalInputError;
+    if (input >= state.ExternalInputCount)
+    {
+        return state.RejectExternalInput(Error::UnknownInput, format::ABSENT, Status::InvalidDescription);
+    }
+    const internal::ExternalInputPublication* recordsOrNull = publication.mPublication.Get();
+    if (recordsOrNull == nullptr)
+    {
+        return state.RejectExternalInput(Error::Uninitialized, input, Status::InvalidDescription);
+    }
+    const Status ready = rhi::GetStatus(state.Device, recordsOrNull->Buffer);
+    if (ready == Status::Pending || ready == Status::NotReady)
+    {
+        return state.RejectExternalInput(Error::NotReady, input, Status::NotReady);
+    }
+    if (ready != Status::Ready)
+    {
+        return state.RejectExternalInput(Error::DeviceMismatch, input, ready);
+    }
+    const format::ExternalInput& declared = state.ExternalInputs[input];
+    if (recordsOrNull->Target != state.Target)
+    {
+        return state.RejectExternalInput(Error::TargetMismatch, input, Status::Unsupported);
+    }
+    if (recordsOrNull->Stride != declared.Stride ||
+        std::memcmp(recordsOrNull->LayoutDigest.GetData(),
+                    declared.LayoutDigests[static_cast<usize>(state.Target)],
+                    format::IDENTITY_BYTES) != 0)
+    {
+        return state.RejectExternalInput(Error::LayoutMismatch, input, Status::InvalidDescription);
+    }
+    if (recordsOrNull->Capacity != declared.Count)
+    {
+        return state.RejectExternalInput(Error::CapacityMismatch, input, Status::InvalidDescription);
+    }
+    if (expectedRevision == 0 || recordsOrNull->Revision != expectedRevision)
+    {
+        return state.RejectExternalInput(Error::StaleRevision, input, Status::InvalidDescription);
+    }
+    state.RequestedExternalInputs[input] = publication.mPublication;
+    state.ExternalInputRejection = {};
+    return Status::Ready;
+}
+Status RenderGraph::BindEmptyExternalInputs() noexcept
+{
+    if (mState.Get() == nullptr || mState->IsReady == false || mState->Recording.IsOpen() == true ||
+        mState->HasExternalRecording == true)
+    {
+        return Status::InvalidState;
+    }
+    State& state = *mState;
+    Status result = Status::Ready;
+    for (uint32 input = 0; input < state.ExternalInputCount; ++input)
+    {
+        SharedPtr<internal::ExternalInputPublication>& requested = state.RequestedExternalInputs[input];
+        if (requested.Get() == nullptr)
+        {
+            const format::ExternalInput& declared = state.ExternalInputs[input];
+            RenderGraphExternalInput empty;
+            const Status published = empty.Publish(
+                state.Device,
+                {
+                    .Target = state.Target,
+                    .LayoutDigest = {declared.LayoutDigests[static_cast<usize>(state.Target)], format::IDENTITY_BYTES},
+                    .Stride = declared.Stride,
+                    .Capacity = declared.Count,
+                    .Revision = internal::EMPTY_EXTERNAL_INPUT_REVISION,
+                    .Records = {},
+                });
+            if (IsAccepted(published) == false)
+            {
+                return published;
+            }
+            empty.mPublication->IsPlaceholder = true;
+            requested = empty.mPublication;
+        }
+        const Status ready = rhi::GetStatus(state.Device, requested->Buffer);
+        if (ready != Status::Ready)
+        {
+            result = ready == Status::Pending ? Status::NotReady : ready;
+        }
+    }
+    return result;
+}
+void RenderGraph::ClearExternalInputs() noexcept
+{
+    if (mState.Get() != nullptr)
+    {
+        mState->RequestedExternalInputs = {};
+        mState->ExternalInputRejection = {};
+    }
+}
+uint32 RenderGraph::GetExternalInputCount() const noexcept
+{
+    return mState.Get() == nullptr ? 0 : mState->ExternalInputCount;
+}
+bool RenderGraph::FindExternalInput(BorrowedView<const char> name, uint32& outInput) const noexcept
+{
+    if (mState.Get() == nullptr || name.IsValid() == false)
+    {
+        return false;
+    }
+    const BorrowedView<const char> trimmed = internal::TrimTerminator(name);
+    for (uint32 input = 0; input < mState->ExternalInputCount; ++input)
+    {
+        if (AreNamesEqual(internal::GetTextView(mState->ExternalInputNames[input]), trimmed) == true)
+        {
+            outInput = input;
+            return true;
+        }
+    }
+    return false;
+}
+bool RenderGraph::GetExternalInputState(uint32 input, RenderGraphExternalInputState& outState) const noexcept
+{
+    if (mState.Get() == nullptr || input >= mState->ExternalInputCount)
+    {
+        return false;
+    }
+    const State& state = *mState;
+    RenderGraphExternalInputState result;
+    result.Name = internal::GetTextView(state.ExternalInputNames[input]);
+    result.Stride = state.ExternalInputs[input].Stride;
+    result.Capacity = state.ExternalInputs[input].Count;
+    const internal::ExternalInputPublication* boundOrNull = state.RequestedExternalInputs[input].Get();
+    if (boundOrNull != nullptr)
+    {
+        result.IsBound = true;
+        result.IsPlaceholder = boundOrNull->IsPlaceholder;
+        result.ActiveCount = boundOrNull->ActiveCount;
+        result.Revision = boundOrNull->IsPlaceholder == true ? 0 : boundOrNull->Revision;
+    }
+    outState = result;
+    return true;
+}
+RenderGraphExternalInputRejection RenderGraph::GetLastExternalInputRejection() const noexcept
+{
+    return mState.Get() == nullptr ? RenderGraphExternalInputRejection{} : mState->ExternalInputRejection;
 }
 Status RenderGraph::SetRayTileCount(uint32 tileCount) noexcept
 {
@@ -3277,13 +3536,23 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
             return Status::Unsupported;
         }
     }
+    for (const format::ExternalInput& input : plan.ExternalInputs)
+    {
+        if (format::HasExternalInputTarget(input, target) == false)
+        {
+            return Status::Unsupported;
+        }
+    }
     bool hasVisibility = false;
+    uint32 externalInputCount = 0;
     uint32 sampledTextureCount = 0;
     bool hasStorageTexture = false;
     uint32 shaderTextureCount = 0;
     for (usize index = 0; index < plan.Passes.GetSize(); ++index)
     {
         const format::Pass& pass = plan.Passes[index];
+        const uint32 passExternalInputCount = format::GetExternalInputCount(pass);
+        externalInputCount = passExternalInputCount > externalInputCount ? passExternalInputCount : externalInputCount;
         const uint32 passSampledTextureCount = format::GetSampledTextureCount(pass);
         if (passSampledTextureCount > sampledTextureCount)
         {
@@ -3317,7 +3586,8 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
         }
     }
     if (hasVisibility != programs.HasVisibilityBuffer ||
-        (sampledTextureCount != 0 && (hasVisibility == true || programs.HasPersistentRayBuffers == false)) ||
+        ((sampledTextureCount != 0 || externalInputCount != 0) &&
+         (hasVisibility == true || programs.HasPersistentRayBuffers == false)) ||
         ((hasStorageTexture == true || shaderTextureCount != 0) && hasVisibility == true) ||
         (hasStorageTexture == true && shaderTextureCount != 0) ||
         (hasVisibility == true && programs.HasSceneShaderInterface == false))
@@ -3325,8 +3595,8 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
         return Status::InvalidDescription;
     }
     // A graph ray kernel's renderer-owned bindings close its binding list in slot order: the aerial perspective table,
-    // the LTC table, the failure summary, then the Atmosphere sky. Each table appears exactly when the programs
-    // declare it, so peel them from the back.
+    // the LTC table, the failure summary, the Atmosphere sky, then sampled textures and external inputs. Each table
+    // appears exactly when the programs declare it, so peel them from the back.
     std::span<const rhi::RasterBinding> rayBindings = {programs.RayCompute.Bindings.GetDataOrNull(),
                                                        programs.RayCompute.Bindings.GetSize()};
     const auto peelBinding = [&rayBindings](uint32 slot, rhi::RasterBindingKind kind, usize size, bool& outHasBinding) {
@@ -3339,6 +3609,18 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
         rayBindings = rayBindings.first(rayBindings.size() - 1);
         return isValid;
     };
+    for (uint32 slot = format::MAX_PASS_EXTERNAL_INPUTS; slot != 0; --slot)
+    {
+        bool hasBinding = false;
+        if (peelBinding(format::FIRST_EXTERNAL_INPUT_BINDING + slot - 1,
+                        rhi::RasterBindingKind::StorageRead,
+                        LUDUS_GPU_PREVIEW_VECTOR_BYTES,
+                        hasBinding) == false ||
+            hasBinding != (slot <= externalInputCount))
+        {
+            return Status::InvalidDescription;
+        }
+    }
     for (uint32 slot = format::MAX_SAMPLED_TEXTURES - 1; slot != 0; --slot)
     {
         bool hasBinding = false;
@@ -3413,6 +3695,14 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
     candidate->Recording = rhi::FrameRecording{device};
     candidate->Header = plan.Description;
     candidate->Target = target;
+    candidate->ExternalInputCount = static_cast<uint32>(plan.ExternalInputs.GetSize());
+    candidate->KernelExternalInputCount = externalInputCount;
+    for (usize input = 0; input < plan.ExternalInputs.GetSize(); ++input)
+    {
+        candidate->ExternalInputs[input] = plan.ExternalInputs[input];
+        // ValidatePlan accepted the name with the same function.
+        static_cast<void>(rhi::MakeGpuDebugName(plan.ExternalInputNames[input], candidate->ExternalInputNames[input]));
+    }
     if (programs.HasLightTransformer != (modelOrNull != nullptr))
     {
         return Status::InvalidDescription;
@@ -4121,9 +4411,12 @@ Status RenderGraph::pollPreparation() noexcept
             if (current.HasQueuedCameras == true)
             {
                 current.HasQueuedCameras = false;
+                const State::ExternalInputSet queuedInputs = current.QueuedExternalInputs;
+                current.QueuedExternalInputs = {}; // The camera update owns them from here.
                 return state.PrepareCameras({current.QueuedCameras.GetData(), current.QueuedCameraCount},
                                             current.QueuedRevision,
-                                            current.QueuedFootprint);
+                                            current.QueuedFootprint,
+                                            queuedInputs);
             }
         }
         else if (ready != Status::Pending)
@@ -4215,6 +4508,23 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     {
         return Status::InvalidState;
     }
+    state.Step = RenderGraphFailureStage::ExternalInputs;
+    for (uint32 input = 0; input < state.ExternalInputCount; ++input)
+    {
+        if (state.RequestedExternalInputs[input].Get() == nullptr)
+        {
+            return state.RejectExternalInput(RenderGraphExternalInputError::Missing, input, Status::InvalidDescription);
+        }
+        // SetExternalInput admits only Ready storage; a placeholder may still be in validation.
+        const Status ready = rhi::GetStatus(state.Device, state.RequestedExternalInputs[input]->Buffer);
+        if (ready != Status::Ready)
+        {
+            return state.RejectExternalInput(RenderGraphExternalInputError::NotReady,
+                                             input,
+                                             ready == Status::Pending ? Status::NotReady : ready);
+        }
+    }
+    state.ExternalInputRejection = {};
     state.Step = RenderGraphFailureStage::ExtractionInputs;
     if (meshes.IsValid() == false || items.IsValid() == false || cameras.IsValid() == false ||
         meshes.GetSize() > format::MAX_MESHES || items.GetSize() > format::MAX_ITEMS ||
@@ -4423,7 +4733,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         state.LatestMembers = state.Current->Members;
         state.LatestRevision = sceneRevision;
         state.Step = RenderGraphFailureStage::ScenePreparation;
-        const Status prepared = state.PrepareCameras(cameras, sceneRevision, footprint);
+        const Status prepared = state.PrepareCameras(cameras, sceneRevision, footprint, state.RequestedExternalInputs);
         if (prepared != Status::IdentityExhausted || meshes.IsEmpty() == true)
         {
             if (IsAccepted(prepared) == true)
@@ -4476,6 +4786,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             pending.QueuedCameraCount = cameras.GetSize();
             pending.QueuedRevision = sceneRevision;
             pending.QueuedFootprint = footprint;
+            pending.QueuedExternalInputs = state.RequestedExternalInputs;
             state.Step = RenderGraphFailureStage::ScenePreparation;
             state.Report.SceneRevision = sceneRevision;
             state.Report.IsAccepted = true;
@@ -4790,6 +5101,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     candidate->CoveragePolicy = policy;
     candidate->LaunchSizes = launchSizes;
     candidate->Inputs = state.RequestedInputs;
+    candidate->ExternalInputs = state.RequestedExternalInputs;
     for (usize camera = 0; camera < cameras.GetSize(); ++camera)
     {
         candidate->Cameras[camera] = cameras[camera];
@@ -5212,6 +5524,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             hasSceneSource == true ? &sceneSource : nullptr};
         invocation.ToneMappingCurve = GetToneCurve(operation);
         invocation.WorkItemCount = operation.WorkItemCount;
+        invocation.ExternalInputs = state.GetExternalInputStorage(operation, candidate->ExternalInputs);
         invocation.IsRecordReadCompute = invocation.HasNativeRayInvocation == false &&
                                          (state.Programs.RecordReaderMask & (uint32{1} << operation.RayProgram)) != 0;
         const StaticArray<rhi::TextureHandle, format::MAX_RESOURCES>& textures =

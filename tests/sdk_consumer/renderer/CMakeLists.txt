@@ -576,6 +576,7 @@ endif()
 
 if(NOT EMSCRIPTEN AND NOT WIN32)
     add_subdirectory(../world_records world-records)
+    add_subdirectory(../external_inputs external-inputs)
     # The shipped knife-edge and single-slit Worlds through the installed Virtual detector graph (issue 4165).
     add_subdirectory(../diffraction_worlds diffraction-worlds)
     add_executable(ludus_sdk_ray_storage_consumer ../ray_storage.cpp)

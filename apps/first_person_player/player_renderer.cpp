@@ -118,6 +118,20 @@ bool PlayerRenderer::Resize(uint32 width, uint32 height) noexcept
         {
             return false;
         }
+        // This player has no World Data producer. Its graph reads empty sets instead of failing the first frame.
+        if (mGraph.BindEmptyExternalInputs() != Status::Ready)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
+                            "The World's render graph could not bind its World Data inputs. Close other GPU apps and "
+                            "open the World again.");
+            return false;
+        }
+        if (mGraph.GetExternalInputCount() != 0)
+        {
+            LUDUS_LOG_WARN(LOG_PLAYER_RENDERER,
+                           "The World's render graph reads World Data that this player does not publish, so it draws "
+                           "with 0 active records.");
+        }
         bool hasColorExport = false;
         // Present the first color export that follows the view size, else the first. A fixed export beside it holds
         // a result for a render script. render_graph_strip.presented_export keeps the same image when it cooks.

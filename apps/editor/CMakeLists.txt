@@ -2371,6 +2371,22 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_SOFTWARE_RAY_GRAPH_FIXTURE=\"${editor_software_ray_RUNTIME_PACKAGE}\""
             "LUDUS_EDITOR_SOFTWARE_RAY_CAPTURE_FIXTURE=\"${editor_software_ray_capture_RAY_PATH_CAPTURE_PACKAGE}\"")
+        # A graph that reads host-published World Data, which the preview has no producer for.
+        set(editor_external_inputs "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/external_inputs")
+        set(editor_external_inputs_staged "${CMAKE_CURRENT_BINARY_DIR}/external-input-fixture")
+        set(editor_external_inputs_profile spirv)
+        if(APPLE)
+            set(editor_external_inputs_profile metal)
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${editor_external_inputs}/prepare.py"
+            "${editor_external_inputs}/directions.lusl"
+            "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_records/records.luslh")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${editor_external_inputs}/prepare.py"
+            "${editor_external_inputs_staged}" ${editor_external_inputs_profile} COMMAND_ERROR_IS_FATAL ANY)
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_external_inputs
+            MANIFEST "${editor_external_inputs_staged}/main.lushader.json" CONFIGURATION Directions RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_FIXTURE=\"${editor_external_inputs_RUNTIME_PACKAGE}\"")
         # The saved World label baseline's package: an exact visibility label export and the matching
         # flat colour export. The Linux CI raster baseline copies it beside the relocated SDK app, so the
         # Editor and the app capture the same bytes.

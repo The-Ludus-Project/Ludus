@@ -764,6 +764,11 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                 if stage in technique and technique[stage] in programs:
                     pass_programs.append(technique[stage])
 
+        for use in operation.get('external_inputs', ()):
+            violations.append(_make_violation(
+                configuration, node_id, source, 'external_input', use['resource'], 'unsupported on CPU',
+                f"replace the external Buffer on port '{use['port']}' with graph-owned storage, or select a GPU"))
+
         # Check pass binding count against host budget.
         pass_bindings = (len(operation.get('persistent_buffers', ())) +
                          len(operation.get('storage_textures', ())) +
