@@ -234,8 +234,9 @@ out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/macos_nati
 ```
 
 `scripts/ci/macos_native.py` (with `scripts/ci/macos_reference.py` for the macOS GPU
-reference oracle job and `scripts/ci/linux_vulkan.py` for the
-[Vulkan pixel job](#vulkan-pixel-job)) lists the job's checks in order, as `Check` records
+reference oracle job, `scripts/ci/linux_vulkan.py` for the
+[Vulkan pixel job](#vulkan-pixel-job) and `scripts/ci/linux_development.py` for the
+**Development and SDK** job) lists the job's checks in order, as `Check` records
 with an id, a title, the bash commands, the checks each one needs, environment
 and an optional timeout. `scripts/python/ci_checks.py` runs them from the
 candidate:
@@ -253,7 +254,12 @@ use no build product and need nothing, so a failed build does not hide them. The
 last also run outside batches with `--only`: from `threading-platforms.yml` for pull requests
 that change the threading module, and from `wiki.yml` on Intel.
 
-Add or change a macOS native command in the plan, not in `ci.yml`; the change
+In `linux_development.py` a failed test or scripting stage no longer hides the installed-SDK
+checks. The Luau stages share one tool bootstrap, `script-tools`; S2 needs S1's cooked
+contract and S3 needs S2. The Behavior SDK checks need `script-provider`, which turns that
+component on.
+
+Add or change a command of these jobs in the plan, not in `ci.yml`; the change
 takes effect in the next batch. Give it the narrowest `needs`: most checks need
 `build`, installed-SDK checks need `sdk-install`, and consumer checks need the
 check that builds their consumer. Plans see only environment variables, never
@@ -1142,11 +1148,13 @@ the native jobs are skipped and **Ubuntu Clang** passes. A commit whose nights a
 failed or were cancelled runs again, and so does one whose run history cannot be read.
 Batches, pull requests and manual runs never skip this way.
 
-The batch that promoted a commit ran every nightly job except the advisory analysis.
+The batch that promoted a commit ran every nightly job except the advisory analysis and
+the [nightly sanitizer suites](#nightly-sanitizer-suites).
 **Promote validated candidate** records that as a **Batch validation** commit status
 linking to the batch. A scheduled run that finds this status, and confirms that the link
-is a batch run on `main`, runs only **macOS analyzer baseline** and the advisory analyzer
-step of **Clang static analysis** (`advisory_only`). **Ubuntu Clang** requires both jobs
+is a batch run on `main`, runs only **macOS analyzer baseline**, the advisory analyzer
+step of **Clang static analysis** and **Nightly ASan and UBSan** (`advisory_only`).
+**Ubuntu Clang** requires these jobs
 and rejects any other that ran. Nightly run 52135996751 spent about 19 runner hours on
 2026-12-27 repeating the batch that had promoted `8de1a98f6` the evening before, at the
 busiest time of that day; its macOS analysis took 1.6 of them. If the status is missing or cannot be read,
@@ -1157,7 +1165,7 @@ including the first, and four failed. This rule would have skipped the other 13.
 takes about 15 runner hours from the
 [pool that pull requests and batches share](#pull-request-runner-budget).
 Repeating a passing commit can also expose an intermittent failure
-or a changed runner image; batches run the same jobs except the advisory analysis, so
+or a changed runner image; batches run the same jobs except those three, so
 they remain that check. To repeat a night on purpose, dispatch it:
 
 ```bash
@@ -1238,18 +1246,19 @@ of 120 s for entries that declare none. The batch's full unit and Editor run pas
 CTest skips a listed name that no longer exists, so the step first runs
 `scripts/python/pull_request_tests.py` on the built tree. It fails for a name with
 no CTest entry, an entry without the `unit` or `editor` label, an entry labelled
-`gpu`, `build-contract` or `generated-source`, one that uses CTest fixtures or a
-resource lock, or one that declares a `TIMEOUT` above 120 s. It also requires a
-sorted list of exact names, each defined on both Linux and macOS, so it can be run
-on a local build:
+`gpu` or `generated-source`, one that uses CTest fixtures or a resource lock, or
+one that declares a `TIMEOUT` above 120 s. It also requires a sorted list of exact
+names, each defined on both Linux and macOS, so it can be run on a local build:
 
 ```bash
 out/host-tools/venv/bin/python scripts/python/pull_request_tests.py out/build/macos-clang-debug --ctest out/host-tools/venv/bin/ctest
 ```
 
-Add a test to the list when it runs in well under a second without a GPU, a
-display or fixtures. The long Editor test shards and the GPU suites stay in the
-batch. `test_ci_scope.py` rejects an Editor job whose quick-test step is gated by
+Add a test to the list when it runs in about a second or less without a GPU, a
+display or fixtures. A `build-contract` check qualifies when it also has the `editor`
+or `unit` label: `ludus_editor_browser_dependencies` takes about a second, and in batch
+52199290698 it failed eight jobs after a change that no pull request check had
+tested. The long Editor test shards and the GPU suites stay in the batch. `test_ci_scope.py` rejects an Editor job whose quick-test step is gated by
 tier, runs the list unchecked, or whose batch run does not exclude the list.
 
 Required checks use job conditions instead of workflow-level path filtering, so
@@ -1675,7 +1684,8 @@ over the Debug prefix.
 
 CI uses `init.sh --locked` to consume the committed `conan.lock` without
 regenerating it or permitting dependencies outside the lock. Update dependencies
-through normal initialization and review the resulting lockfile separately.
+by [changing their pins](building.md#pinned-recipe-revisions) and review the
+resulting lockfile separately.
 A missing or incompatible lock fails CI rather than silently resolving new
 versions.
 
@@ -1735,6 +1745,36 @@ the native setup's initial Editor build) saves nothing for that commit. The
 on `develop`, with the same rules and `actions: write` scope as the batch's
 pruning job, so `develop` holds about one Editor compiler cache (about 830 MB) and
 one Conan cache. The workflow validates nothing and reports no required check.
+
+### Shared shader stages
+
+Each render graph build keeps its compiled shader stages in its own output directory. An
+entry's identity covers the program, its generated wrapper, every captured source, the target
+and the hash of each tool and helper, and a hit checks the hash of every file. CI discarded
+those directories, so each job compiled every stage again: on 2026-12-27 generated shaders and
+render graphs took 15 to 26 minutes of a pull request's Editor build, also when nearly every
+C++ object came from ccache.
+
+The CMake cache variable `LUDUS_SHADER_STAGE_CACHE` (initialized from the environment variable of the same
+name, empty by default) names one directory that all render graphs of a build tree read and
+publish to (`scripts/python/ludus_tools/render_graph_stage_cache.py`). Graphs that link the same stage then
+compile it once: a clean macOS Debug build had 3,276 stages in 284 graphs, 1,517 of them distinct. A shared
+entry leaves out only the hash of the `luslc` binary, which embeds the commit; the text it
+lowered is one of the captured sources. A missing, damaged or unwritable entry compiles normally, and the
+package is byte-identical with and without the store.
+
+`native-setup` and `macos-setup` restore the directory for every preset and keep its most recently used
+400 MB. A build adds stages without evicting any, so each job that saves the directory prunes it to
+that size again after its last build. On Linux the Editor job of a batch (on `main`) and the develop compiler cache (on
+`develop`) save it; on macOS the native job does. Pull requests only restore it. Jobs with
+`compiler-cache: 'false'` measure compile time and do not use it. `build-report.json` records
+`shared_cache_hits` beside `cache_misses`. A build of your own can use a store too:
+
+```bash
+cmake --preset macos-clang-debug -DLUDUS_SHADER_STAGE_CACHE="$HOME/.cache/ludus-shader-stages"
+```
+
+Remove the directory to compile everything again.
 
 ## Analysis and timing
 
@@ -1885,14 +1925,14 @@ Capability skips use the uniform form that the
 [GPU coverage ledger](gpu-coverage-ledger.md#skip-a-test-on-a-missing-capability)
 defines, so a run's log can be turned into ledger rows.
 Reference-compute and graph lifecycle/capture cases default to a 300-second deadline
-(600 seconds with ASan/UBSan); each template case has a
-600-second deadline for its convergence captures. Each raw-AOV camera, lighting
+(900 seconds with ASan/UBSan); each template case has a
+600-second deadline (900 with ASan/UBSan) for its convergence captures. Each raw-AOV camera, lighting
 and optical fixture is also an independent case, preserving its samples, seed,
 CPU oracle and numerical assertions. The monochromatic UTD raw-AOV case has
-900 seconds on Linux with ASan/UBSan, where the two cold optical captures for
+1,200 seconds on Linux with ASan/UBSan, where the two cold optical captures for
 the LUSL and Slang comparison reached the 600-second deadline. Polygon sampling, Metropolis
 and physical-optics parity also have separate named tests. Metropolis parity has
-a 300-second case deadline (600 seconds with ASan/UBSan), allowing its
+a 300-second case deadline (900 seconds with ASan/UBSan), allowing its
 material/estimator variants to share the cold shader setup. The Metropolis and scalar wave parity tests allow
 180 seconds for cold shader/pipeline preparation and the first submission
 (300 seconds with ASan/UBSan); buffer readiness and readback retain their
@@ -1936,15 +1976,17 @@ consuming the raster test's deadline. `--durations yes` identifies completed
 cases when a deadline fails. GPU math/transport oracle cases use the
 `[reference-compute]` tag to receive independent discovery, including wave kernel
 parity. Wave template cases are discovered separately with the existing
-600-second template deadline; the supplied-scene manual fixture stays hidden.
+template deadline; the supplied-scene manual fixture stays hidden.
 Their single-sample captures yield while polling and give initialization and
 first capture separate cold windows. Each authored scene wave scenario has its
-own case; its four-pass graph allows 300 seconds for cold preparation, including
+own case; its four-pass graph allows 300 seconds (600 with ASan/UBSan) for cold preparation, including
 lavapipe LLVM compilation observed beyond 120 seconds. This does not change
 sample counts, geometry or pixel assertions. Render-graph capture tests allow 120 seconds for the
 first submitted ray sample after initialization or a scene/camera reset, including
-first-use software shader work. ASan/UBSan cases allow 300 seconds for that cold
-work, including driver allocation interception; subsequent samples retain the
+first-use software shader work. ASan/UBSan cases allow 600 seconds for that cold
+work, including driver allocation interception: hosted runners differ by up to
+three times on the same case, and batch 52253218714 spent the former 300 seconds
+on one first sample. Subsequent samples retain the
 10-second completion bound. A private frame capture allows 180 seconds including
 graph preparation and readback. The interactive graph preview allows 120 seconds
 for the first sample while keeping its last presented frame.
@@ -1999,6 +2041,40 @@ share a device or worker owner use `RESOURCE_LOCK`, as the Editor shards do, so 
 later parallel CTest run keeps their results stable. The scheduled batch runs the
 workflow definitions on `main`, so this takes effect after the first promotion
 that includes it.
+
+#### Nightly sanitizer suites
+
+Two software-GPU suites run under Linux ASan/UBSan in the nightly run instead of in every
+batch: the CPU/GPU reference transport cases (`ludus_renderer_reference`) and the wave-graph
+template cases (`ludus_wave_graph_pixels`). In batches 51655871011, 52022263836 and
+52087983308 they took 188-223 of the 323-366 minutes that the four shards spent on tests.
+Replaying those times, a batch shard keeps 21-46 minutes of tests instead of 71-114.
+
+Both suites still run without the sanitizers in every batch: **macOS GPU reference oracle**
+runs both on Metal, and **Vulkan pixels with validation layers** runs the reference cases on
+lavapipe. The wave-graph cases' lavapipe run is now nightly only. A memory error, undefined
+behavior or a Linux-Vulkan wave-graph failure that only these cases reach can therefore enter
+`main` with a promotion and be reported by the next night. The render-graph ray and template
+suites (`ludus_render_graph_ray`, `ludus_render_graph_template`) stay in the batch although
+they are slow, because the sanitizer shards are the only batch jobs that run them.
+
+`config/nightly_sanitizer_suites.txt` names the suites. `ctest_shard.py --suites exclude`
+leaves them out of the batch shards and `--suites only` selects them for **Nightly ASan and
+UBSan (1/2)** and **(2/2)**, so together the two jobs run every test once. A listed suite that
+has no test fails the nightly selection. `test_ci.py` rejects a listed suite that
+`scripts/ci/macos_reference.py` does not run or whose executable the nightly plan does not build.
+
+The nightly job's commands are in `scripts/ci/nightly_sanitizers.py`. It builds only the two
+suites' executables and the sanitizer controls. It also runs on nights whose commit a batch
+validated, since no batch runs these cases; a failure fails the night. After a fix, or to
+check a branch before review, run only this job:
+
+```bash
+gh workflow run ci.yml --ref <branch> -f evidence_job=nightly-sanitizers
+```
+
+Until `main` has this workflow, batches call the selection without `--suites` and run
+everything as before.
 
 #### Compare one shared sanitizer build with four independent builds
 

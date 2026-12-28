@@ -77,6 +77,28 @@ public:
     /// presented image. Rejection preserves the prior view, pending candidate and
     /// report. No PT/BVH setup.
     [[nodiscard]] rhi::RasterStatus Update(Snapshot snapshot, const ViewDescription& view, ViewReport& report) noexcept;
+    /// Replace the snapshot/camera and the overlay drawn over it as one candidate.
+    ///
+    /// Sprites and other overlay geometry placed by this view's camera must not appear over another view.
+    /// The pair becomes drawable only when both parts are Ready; until then, and after a failed part, Render
+    /// keeps the previous view with its previous overlay. Otherwise as Update.
+    /// @param snapshot Extracted scene, as for Update.
+    /// @param view Camera and render state, as for Update.
+    /// @param overlaysOrNull Overlay renderer on this viewport's device, which must outlive this viewport's
+    /// use of it: until the overlay is replaced or Reset. Null pairs the view with no overlay, and
+    /// inoutOverlay is then ignored.
+    /// @param inoutOverlay Version of overlaysOrNull, Ready or Pending. An accepted candidate transfers it to
+    /// this viewport, which releases it when it is replaced, superseded, discarded or Reset, and clears this
+    /// handle. Rejection leaves it with the caller.
+    /// @param inoutReport Report of the accepted candidate; preserved on rejection.
+    /// @return Ready when the pair is drawable, Pending while a part prepares, NotReady before setup finishes,
+    /// Unsupported when the scene target is not linear RGBA8, or the rejecting part's failure, which
+    /// preserves the prior view, overlay, candidate and report.
+    [[nodiscard]] rhi::RasterStatus UpdateWithOverlay(Snapshot snapshot,
+                                                      const ViewDescription& view,
+                                                      OverlayRenderer* overlaysOrNull,
+                                                      PreparedOverlay& inoutOverlay,
+                                                      ViewReport& inoutReport) noexcept;
     /// Whether the last accepted Update's candidate is still preparing behind the drawable view.
     /// While true, Render draws the previous view; an offline capture must keep polling until it is
     /// false before rendering the requested candidate. False before Initialize and after Reset.

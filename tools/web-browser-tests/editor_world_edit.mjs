@@ -98,6 +98,27 @@ async function observeEditor(page) {
     for (const method of ['draw', 'drawIndexed']) {
       observe(globalThis.GPURenderPassEncoder?.prototype, method, () => ++trace.gpu.draws);
     }
+    // Hold GPU completion: the viewport keeps waiting for its submitted frame, so a resize stays
+    // between two images until the test releases it, independent of host speed.
+    trace.releaseCompletion = () => {
+      trace.isCompletionHeld = false;
+      for (const release of trace.heldCompletions.splice(0)) release();
+    };
+    trace.heldCompletions = [];
+    const waitForSync = gl?.clientWaitSync;
+    if (waitForSync) {
+      gl.clientWaitSync = function (...parameters) {
+        return trace.isCompletionHeld && isViewport(this) ? this.TIMEOUT_EXPIRED : waitForSync.apply(this, parameters);
+      };
+    }
+    const queue = globalThis.GPUQueue?.prototype;
+    const waitForSubmission = queue?.onSubmittedWorkDone;
+    if (waitForSubmission) {
+      queue.onSubmittedWorkDone = async function () {
+        await waitForSubmission.call(this);
+        if (trace.isCompletionHeld) await new Promise(done => trace.heldCompletions.push(done));
+      };
+    }
     FileSystemFileHandle.prototype.createWritable = function (...parameters) {
       // Hold one recovery checkpoint write open: the editor stays suspended in
       // its folder call until the test releases it.
@@ -226,30 +247,38 @@ async function waitForCheckpoint(page, id, x, after) {
   {id, x, after});
 }
 
+// The marker's horizontal offset from the center of the viewport at box, or null when it is not drawn.
+function findMarker(pixels, box) {
+  // At the fixture camera's horizon the origin marker is the only mesh.
+  // Read neutral Solid pixels, excluding axes, backdrop and selection tint.
+  const row = Math.floor(box.y + box.height / 2) + 25;
+  const left = Math.ceil(box.x);
+  const right = Math.floor(box.x + box.width);
+  let count = 0;
+  let sum = 0;
+  for (let x = left; x < right; ++x) {
+    const offset = (row * pixels.width + x) * 4;
+    const [red, green, blue] = pixels.data.subarray(offset, offset + 3);
+    if (red > 100 && Math.abs(red - green) <= 2 && Math.abs(red - blue) <= 2) {
+      ++count;
+      sum += x - left;
+    }
+  }
+  return count > 25 ? sum / count - box.width / 2 : null;
+}
+
 async function readMarker(page, surface, predicate) {
   const box = await surface.boundingBox();
   assert.ok(box?.width > 0 && box.height > 0, 'the World viewport is visible');
   const deadline = Date.now() + timeLimit;
   do {
     const pixels = PNG.sync.read(await page.screenshot({clip: box}));
-    // At the fixture camera's horizon the origin marker is the only mesh.
-    // Read neutral Solid pixels, excluding axes, backdrop and selection tint.
-    const row = Math.floor(pixels.height / 2) + 25;
-    let count = 0;
-    let sum = 0;
-    for (let x = 0; x < pixels.width; ++x) {
-      const offset = (row * pixels.width + x) * 4;
-      const [red, green, blue] = pixels.data.subarray(offset, offset + 3);
-      if (red > 100 && Math.abs(red - green) <= 2 && Math.abs(red - blue) <= 2) {
-        ++count;
-        sum += x;
-      }
-    }
-    if (count > 25 && predicate(sum / count - pixels.width / 2)) {
+    const offsetPixels = findMarker(pixels, {x: 0, y: 0, width: pixels.width, height: pixels.height});
+    if (offsetPixels !== null && predicate(offsetPixels)) {
       return page.evaluate(offsetPixels => {
         const frame = window.qaWorld.frames.at(-1);
         return {offsetPixels, observedAtMilliseconds: performance.now(), frame};
-      }, sum / count - pixels.width / 2);
+      }, offsetPixels);
     }
   } while (Date.now() < deadline);
   const diagnostic = await page.locator('#screen').getAttribute('data-viewport-error');
@@ -446,11 +475,21 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
         }
         if (shouldResize) {
           const narrow = {width: 1200, height: viewport.height};
-          await page.setViewportSize(narrow);
-          await readControlPoint(page, 'worldApplyPoint');
-          await page.screenshot({path: resolve(output, `draft-narrow-${api}-${placementCount}.png`)});
-          await page.setViewportSize(viewport);
-          await page.screenshot({path: resolve(output, `draft-restored-${api}-${placementCount}.png`)});
+          // The viewport keeps its last image while the frame for the new size is pending.
+          await page.evaluate(() => { window.qaWorld.isCompletionHeld = true; });
+          for (const [name, size] of [['narrow', narrow], ['restored', viewport]]) {
+            const previous = await surface.boundingBox();
+            await page.setViewportSize(size);
+            await readControlPoint(page, 'worldApplyPoint');
+            await page.waitForFunction(({id, width}) =>
+              document.getElementById(id).getBoundingClientRect().width !== width,
+            {id: await surface.getAttribute('id'), width: previous.width}, {timeout: timeLimit});
+            const file = `draft-${name}-${api}-${placementCount}.png`;
+            const pixels = PNG.sync.read(await page.screenshot({path: resolve(output, file)}));
+            assert.notEqual(findMarker(pixels, await surface.boundingBox()), null,
+              `${file}: a resized viewport must keep its last image until the next one is drawn`);
+          }
+          await page.evaluate(() => window.qaWorld.releaseCompletion());
           sample.draftWidths = [viewport.width, narrow.width, viewport.width];
         }
         const input = await applyField(page);

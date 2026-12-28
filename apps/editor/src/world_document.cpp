@@ -758,6 +758,7 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& outError, const
             AddBuiltInDisplayHints(components);
             AddBuiltInBehaviorDoor(components);
             const QJsonArray celestialProperties = MakeWorldCelestialProperties();
+            constexpr int DETECTOR_WAVELENGTH_LIMIT = 1000;
             for (qsizetype i = 0; i < components.size(); ++i)
             {
                 QJsonObject component = components[i].toObject();
@@ -766,6 +767,17 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& outError, const
                     continue;
                 }
                 QJsonArray properties = component.value(QStringLiteral("properties")).toArray();
+                properties.append(QJsonObject{
+                    {QStringLiteral("id"), QStringLiteral("wavelength")},
+                    {QStringLiteral("label"), QStringLiteral("Source wavelength")},
+                    {QStringLiteral("type"), QStringLiteral("number")},
+                    {QStringLiteral("default"), 0},
+                    {QStringLiteral("min"), 0},
+                    {QStringLiteral("max"), DETECTOR_WAVELENGTH_LIMIT},
+                    {QStringLiteral("unit"), QStringLiteral("m")},
+                    {QStringLiteral("help"),
+                     QStringLiteral(
+                         "Zero uses the Virtual Detector wavelength. Otherwise match both values before measuring.")}});
                 for (const QJsonValue property : celestialProperties)
                 {
                     properties.append(property);
@@ -1784,7 +1796,11 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                     // Coverage is optional; an absent value is opaque without per-draw values.
                     const bool isOptionalCoverage =
                         p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType();
-                    if (isOptionalDetectorResponse == true || isOptionalCoverage == true ||
+                    const bool isOptionalOptics =
+                        (isBuiltInLight == true && property == QStringLiteral("wavelength")) ||
+                        (HasBuiltInSchema() == true && c.key() == GetAnalyticSurfaceComponentId() &&
+                         property == QStringLiteral("flipCoveredSide"));
+                    if (isOptionalOptics == true || isOptionalDetectorResponse == true || isOptionalCoverage == true ||
                         isNewAtmosphereField == true || isNewTerrainField == true || isNewProbeVolumeField == true ||
                         isOptionalProceduralWater == true || isOptionalDoor == true ||
                         (isBuiltInLight == true &&
@@ -2298,6 +2314,7 @@ void WorldDocument::Clear()
     Loaded_ = false;
     mHistory.Reset();
     mPropertySession.clear();
+    mDirectory.clear();
 }
 bool WorldDocument::commit(const QJsonObject& candidate, QString& outError, const char* name)
 {

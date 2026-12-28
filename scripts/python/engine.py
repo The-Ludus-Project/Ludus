@@ -19,7 +19,7 @@ import tempfile
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, Sequence
+from typing import Callable, Iterable, Iterator, Mapping, Sequence
 
 from formatting import FormattingError, format_source
 import init_cache
@@ -1385,11 +1385,13 @@ def locked_recipe_revisions(root: Path) -> dict[str, set[str]]:
     return result
 
 
-def export_local_recipes(root: Path, *, locked: bool = False) -> None:
+def export_local_recipes(root: Path, *, locked: bool = False) -> dict[str, str]:
+    """Export this checkout's recipes and return each exported reference with its revision."""
     # A locked install must use the recipes in this checkout. A cache that
     # already holds the pinned revision (a shared home, or one used by another
     # branch) would otherwise hide a recipe edit that conan.lock lacks.
     pinned = locked_recipe_revisions(root) if locked else {}
+    exported: dict[str, str] = {}
     for recipe in LOCAL_CONAN_RECIPES:
         recipe_dir = root / recipe
         if not (recipe_dir / "conanfile.py").is_file():
@@ -1412,6 +1414,8 @@ def export_local_recipes(root: Path, *, locked: bool = False) -> None:
             raise EngineError(
                 f"conan.lock pins {reference}#{', #'.join(sorted(expected))}, but {recipe} exports "
                 f"#{revision}. Run ./init.sh without --locked to update conan.lock.")
+        exported[reference] = revision
+    return exported
 
 
 def conan_stamp_inputs(root: Path, presets: Sequence[str], profile_path: Path, *, locked: bool) -> dict[str, object]:
@@ -1487,9 +1491,9 @@ def prepare_conan_artifacts(
             cwd=root,
             env=tool_env(root),
         )
-        export_local_recipes(root, locked=locked)
+        exported = export_local_recipes(root, locked=locked)
         if not locked:
-            create_conan_lock(root, profile_path)
+            create_conan_lock(root, profile_path, exported)
         for index, preset in enumerate(presets):
             init_progress.detail(index, len(presets), "conan install " + preset)
             conan_install_for_preset(root, profile_path, preset, locked=locked)
@@ -1558,14 +1562,44 @@ def repair_existing_cmake_caches(root: Path, presets: Sequence[str]) -> None:
         cmake_configure(root, preset)
 
 
-def create_conan_lock(root: Path, profile_path: Path) -> None:
-    print("Network access: resolving the Conan dependency graph and updating conan.lock.")
+def write_committed_pins(lockfile: Path, destination: Path, exported: Mapping[str, str]) -> None:
+    """Copy ``lockfile`` without pins that this checkout's ``exported`` local recipes supersede."""
+    try:
+        data = json.loads(lockfile.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise EngineError(f"failed to read {lockfile}: {exc}") from exc
+
+    def is_current(entry: str) -> bool:
+        reference, _, revision = entry.partition("%")[0].partition("#")
+        return exported.get(reference, revision) == revision
+
+    for section in ("requires", "build_requires", "python_requires", "config_requires"):
+        if section in data:
+            data[section] = [entry for entry in data[section] if is_current(entry)]
+    destination.write_text(json.dumps(data, indent=4), encoding="utf-8")
+
+
+def create_conan_lock(root: Path, profile_path: Path, exported: Mapping[str, str]) -> None:
+    """Add pins that conan.lock lacks; keep every committed recipe revision.
+
+    ``exported`` maps each local recipe reference to the revision this checkout
+    exports. Only those pins follow the checkout: without them, upstream could
+    change a build by publishing a recipe revision under an unchanged version.
+    """
+    print("Network access: resolving the Conan dependency graph with the revisions pinned in conan.lock.")
     env = tool_env(root)
     lock_work_dir = root / "out" / "conan" / "lock-work"
     lock_work_dir.mkdir(parents=True, exist_ok=True)
     lockfile = root / "conan.lock"
+    committed = lock_work_dir / "conan.lock.committed"
     generated = lock_work_dir / "conan.lock.generated"
     merged = lock_work_dir / "conan.lock.merged"
+    has_committed_pins = lockfile.exists()
+    if has_committed_pins:
+        write_committed_pins(lockfile, committed, exported)
+        pin_arguments = ["--lockfile", str(committed), "--lockfile-partial"]
+    else:
+        pin_arguments = ["--lockfile="]
     run(
         [
             conan(root),
@@ -1580,18 +1614,18 @@ def create_conan_lock(root: Path, profile_path: Path) -> None:
             "build_type=Release",
             "--settings:build",
             "build_type=Release",
-            "--lockfile=",
+            *pin_arguments,
             "--lockfile-out",
             str(generated),
         ],
         cwd=lock_work_dir,
         env=env,
     )
-    if lockfile.exists():
+    if has_committed_pins:
         # Conditional requirements differ by host (Linux Vulkan vs. macOS).
         # Keep pins for other supported hosts, and publish only after both
         # graph resolution and merging succeed. Failures preserve the old lock.
-        run([conan(root), "lock", "merge", "--lockfile", str(lockfile),
+        run([conan(root), "lock", "merge", "--lockfile", str(committed),
              "--lockfile", str(generated), "--lockfile-out", str(merged)],
             cwd=lock_work_dir, env=env)
         merged.replace(lockfile)
@@ -3042,6 +3076,8 @@ def command_install_sdk(args: argparse.Namespace) -> int:
     run([consumer_build / "gameplay_agents" / "waypoints" / "ludus_gameplay_waypoint_replay"],
         cwd=root, env=tool_env(root))
     cell_fixture = consumer_build / "gameplay_agents"
+    for phase in ("cook", "play"):
+        run([cell_fixture / "ludus_building_replay", phase, cell_fixture], cwd=root, env=tool_env(root))
     run([cell_fixture / "ludus_world_cell_replay", cell_fixture], cwd=root, env=tool_env(root))
     run([consumer_build / "gameplay_agents" / "ludus_world_checkpoint_replay",
          root / "apps/world_demo/tests/checkpoints"], cwd=root, env=tool_env(root))
@@ -3707,6 +3743,7 @@ def main(argv: Sequence[str]) -> int:
     parser = make_parser()
     args = parser.parse_args(argv)
     from init_options import OptionsError
+    from ludus_tools.errors import ToolingError
     try:
         if args.command == "init":
             from init_ui import prepare_init
@@ -3721,7 +3758,7 @@ def main(argv: Sequence[str]) -> int:
             from web_build import command
             return command(args, sys.modules[__name__])
         return int(args.func(args))
-    except (EngineError, OptionsError) as exc:
+    except (EngineError, OptionsError, ToolingError) as exc:
         sys.stdout.flush()
         print(init_terminal.error_line(str(exc), init_terminal.painter_for()))
         if args.command == "init" and not init_progress.is_machine_readable():

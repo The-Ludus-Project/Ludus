@@ -24,6 +24,7 @@
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
+#include <ludus/graphics/renderer/optical_slice.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
 #include <ludus/graphics/renderer/virtual_detector.hpp>
@@ -69,12 +70,24 @@ constexpr uint32 CALIBRATION_CELLS = 5;
 constexpr float32 DETECTOR_SHIFT_WORLD = 0.1F;
 constexpr float64 POSITION_TOLERANCE_WORLD = 1e-6;
 
+// A quad on the illuminated side of the saved knife-edge World blocks only some source connections.
+constexpr usize QUAD_VERTICES = 4;
+constexpr usize QUAD_INDICES = 6;
+constexpr StaticArray<math::Vector3, QUAD_VERTICES> BLOCKER_WORLD{
+    {{0.025F, -0.025F, 0.25F}, {0.045F, -0.025F, 0.25F}, {0.045F, 0.025F, 0.25F}, {0.025F, 0.025F, 0.25F}}};
+constexpr StaticArray<uint32, QUAD_INDICES> INDICES{{0, 1, 2, 0, 2, 3}};
+constexpr uint64 BLOCKER_ID = 100;
+using Powers = StaticArray<renderer::OpticalPower, LUDUS_SLICE_METHOD_COUNT>;
+
 struct Experiment final
 {
     StaticArray<renderer::AnalyticSurface, wave_test::MAX_SCREENS> Surfaces;
     renderer::DirectLight Light;
     renderer::VirtualDetector Detector;
     wave_test::ScreenBench Reference;
+    renderer::RenderGraphMesh Blocker;
+    renderer::RenderGraphItem Item;
+    usize MeshCount = 0;
     bool HasLight = false;
     bool HasDetector = false;
 };
@@ -412,9 +425,8 @@ bool DrawCells(GraphRun& inoutRun,
 {
     const renderer::SceneShaderInputs inputs = MakeInputs(experiment);
     renderer::RenderGraphReport report;
-    const BorrowedView<const renderer::RenderGraphItem> noItems{};
-    const Status updated = inoutRun.Activation.Update({},
-                                                      noItems,
+    const Status updated = inoutRun.Activation.Update({&experiment.Blocker, experiment.MeshCount},
+                                                      {&experiment.Item, experiment.MeshCount},
                                                       {&camera, 1},
                                                       ++inoutRun.Revision,
                                                       renderer::RenderGraphCoveragePolicy::RejectIncomplete,
@@ -430,13 +442,14 @@ bool DrawCells(GraphRun& inoutRun,
     renderer::RenderGraph* graphOrNull = inoutRun.Activation.GetActiveOrNull();
     rhi::SubmissionToken completion;
     rhi::BufferHandle buffer;
+    const usize records = experiment.MeshCount == 0 ? usize{experiment.Detector.Columns} * experiment.Detector.Rows
+                                                    : LUDUS_SLICE_METHOD_COUNT;
     return graphOrNull != nullptr &&
            graphOrNull->Render(inoutRun.Surface, EXTENT, EXTENT, completion) == Status::Ready &&
            WaitUntilReady("drawing", Status::Pending, [&] { return rhi::GetStatus(inoutRun.Device, completion); }) ==
                true &&
            FindCellBuffer(*graphOrNull, inoutRun.ResourceCount, buffer) == true &&
-           outBytes.TryResize(usize{experiment.Detector.Columns} * experiment.Detector.Rows *
-                              LUDUS_DETECTOR_CELL_BYTES) == true &&
+           outBytes.TryResize(records * LUDUS_DETECTOR_CELL_BYTES) == true &&
            ReadBuffer(inoutRun.Device, buffer, outBytes) == true;
 }
 bool DecodeCell(const Array<uint8>& bytes, usize index, VirtualDetectorRecord& outRecord) noexcept
@@ -527,7 +540,92 @@ struct InputFile final
     std::string_view Directory;
     std::string_view Name;
 };
-int Run(const InputFile& package, const InputFile& world) noexcept
+bool MeasureSlice(Experiment& inoutExperiment, Powers& outPowers) noexcept
+{
+    inoutExperiment.Blocker.Geometry = {BLOCKER_WORLD.GetData(), QUAD_VERTICES, INDICES.GetData(), QUAD_INDICES};
+    inoutExperiment.Item.SourceId = BLOCKER_ID;
+    inoutExperiment.Item.MeshIndex = 0;
+    inoutExperiment.MeshCount = 1;
+    inoutExperiment.Detector.Columns = 1;
+    inoutExperiment.Detector.Rows = 1;
+    inoutExperiment.Detector.Geometry = renderer::VirtualDetectorGeometry::BlockOnly;
+    renderer::RenderGraphSceneDescription scene;
+    scene.Inputs = MakeInputs(inoutExperiment);
+    scene.HasMaterialInterface = true;
+    scene.Meshes = {&inoutExperiment.Blocker, 1};
+    scene.Items = {&inoutExperiment.Item, 1};
+    using Method = renderer::OpticalIntegration;
+    constexpr StaticArray<Method, LUDUS_SLICE_METHOD_COUNT> METHODS{{Method::Slice, Method::Uniform, Method::Midpoint}};
+    for (usize index = 0; index < METHODS.GetSize(); ++index)
+    {
+        if (renderer::MeasureOpticalPower(scene, SCENE_BYTES, METHODS[index], outPowers[index]) != Status::Ready)
+        {
+            return Refuse("Cannot measure the extended source on this bench.");
+        }
+        const renderer::OpticalPower& power = outPowers[index];
+        LUDUS_LOG_INFO(LOG_DIFFRACTION,
+                       "Method {} CPU {} second moment {} nulls {} without interference {}",
+                       index,
+                       power.Mean,
+                       power.SecondMoment,
+                       power.Nulls,
+                       power.WithoutInterference);
+    }
+    // Apply the same absolute quadrature allowance and five-standard-error test as the source bench.
+    constexpr float64 BOUNDARY_ERROR = 0.005;
+    constexpr float64 STANDARD_ERRORS = 5;
+    const float64 reference = outPowers[2].Mean;
+    for (usize index = 0; index < 2; ++index)
+    {
+        const renderer::OpticalPower& power = outPowers[index];
+        const float64 variance = power.SecondMoment - power.Mean * power.Mean;
+        if (variance <= 0)
+        {
+            return Refuse("Expected nonconstant power on the mixed bench.");
+        }
+        const float64 tolerance = BOUNDARY_ERROR + STANDARD_ERRORS * math::Sqrt(variance / (LUDUS_SLICE_DRAWS - 1));
+        if (math::Abs(power.Mean - reference) > tolerance ||
+            math::Abs(power.WithoutInterference - reference) <= tolerance)
+        {
+            return Refuse("The estimate or its interference control disagrees with the knife-edge qualification.");
+        }
+    }
+    const renderer::OpticalConnection selected{inoutExperiment.Light.SourceId,
+                                               inoutExperiment.Detector.SourceId,
+                                               true,
+                                               true};
+    return renderer::CheckOpticalOwnership(scene.Inputs, selected, {false, false, true}) ==
+           renderer::OpticalOwnership::IncompatibleUnits;
+}
+
+bool CheckSlice(GraphRun& inoutRun, const Experiment& experiment, const Powers& powers) noexcept
+{
+    Array<uint8> records;
+    renderer::ViewDescription camera;
+    camera.OrthographicCamera = true;
+    if (DrawCells(inoutRun, experiment, camera, records) == false)
+    {
+        return false;
+    }
+    for (usize index = 0; index < powers.GetSize(); ++index)
+    {
+        VirtualDetectorRecord record;
+        if (DecodeCell(records, index, record) == false || record.SourceGeneration != inoutRun.Revision ||
+            record.Cell.Status != VirtualDetectorStatus::Measured)
+        {
+            return Refuse("Unresolved or stale optical power record.");
+        }
+        LUDUS_LOG_INFO(LOG_DIFFRACTION, "Method {} GPU relative power {}", index, record.Cell.RelativePower);
+        if (math::IsFinite(record.Cell.RelativePower) == false ||
+            math::Abs(record.Cell.RelativePower - powers[index].Mean) > POWER_TOLERANCE)
+        {
+            return Refuse("GPU optical power differs from the CPU mean.");
+        }
+    }
+    return true;
+}
+
+int Run(const InputFile& package, const InputFile& world, bool isSlice) noexcept
 {
     Experiment saved;
     if (LoadExperiment(world.Directory, world.Name, saved) == false)
@@ -547,11 +645,20 @@ int Run(const InputFile& package, const InputFile& world) noexcept
     Experiment moved = linear;
     moved.Detector.CenterWorld.X += DETECTOR_SHIFT_WORLD;
     constexpr usize EXPERIMENT_COUNT = 5;
-    const StaticArray<Experiment, EXPERIMENT_COUNT> experiments{{saved, finite, uniform, linear, moved}};
+    StaticArray<Experiment, EXPERIMENT_COUNT> experiments{{saved, finite, uniform, linear, moved}};
     StaticArray<Cells, EXPERIMENT_COUNT> references{};
+    Powers powers{};
     for (usize index = 0; index < experiments.GetSize(); ++index)
     {
-        const Experiment& experiment = experiments[index];
+        Experiment& experiment = experiments[index];
+        if (isSlice == true)
+        {
+            if (MeasureSlice(experiment, powers) == false)
+            {
+                return 1;
+            }
+            break;
+        }
         if (MeasureReference(experiment, references[index]) == false ||
             CheckExact(experiment, references[index]) == false)
         {
@@ -576,6 +683,10 @@ int Run(const InputFile& package, const InputFile& world) noexcept
         return 1;
     }
     LUDUS_LOG_INFO(LOG_DIFFRACTION, "{} on adapter {}", world.Name, info.Adapter.Name.GetData());
+    if (isSlice == true)
+    {
+        return CheckSlice(run, experiments[0], powers) == true ? 0 : 1;
+    }
     for (usize index = 0; index < experiments.GetSize(); ++index)
     {
         if (CheckGraph(run, experiments[index], references[index]) == false)
@@ -590,14 +701,16 @@ int Run(const InputFile& package, const InputFile& world) noexcept
 int main(int argumentCount, char** arguments)
 {
     constexpr int ARGUMENT_COUNT = 5;
-    if (argumentCount != ARGUMENT_COUNT)
+    const bool isSlice =
+        argumentCount == ARGUMENT_COUNT + 1 && std::string_view{arguments[ARGUMENT_COUNT]} == "--slice";
+    if (argumentCount != ARGUMENT_COUNT && isSlice == false)
     {
         return 1;
     }
     static_cast<void>(logging::LogSystem::Initialize({ .EnableFile = false, .Directory = {} }));
     const InputFile package{ .Directory = arguments[1], .Name = arguments[2] };
     const InputFile world{ .Directory = arguments[ARGUMENT_COUNT - 2], .Name = arguments[ARGUMENT_COUNT - 1] };
-    const int result = Run(package, world);
+    const int result = Run(package, world, isSlice);
     rhi::Shutdown();
     static_cast<void>(logging::LogSystem::Shutdown());
     return result;

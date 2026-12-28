@@ -31,7 +31,8 @@ struct DetectorMeasurement final
     graphics::renderer::VirtualDetector Detector; ///< Frame, window, grid, footprint and wavelength.
     /// The coherent source; its LightId names the coherence group that every measured cell shares.
     graphics::renderer::VirtualDetectorSource Source;
-    QString SourceName;                      ///< Entity name of the light, or empty.
+    QString SliceReplay; ///< Separate proposal evidence from the frozen World, never part of its coherent field.
+    QString SourceName;  ///< Entity name of the light, or empty.
     foundation::uint64 SourceGeneration = 0; ///< Scene generation of a graph measurement; zero for the CPU reference.
     QVector<graphics::renderer::VirtualDetectorCell> Cells; ///< Row by row, Detector.Columns per row.
 };

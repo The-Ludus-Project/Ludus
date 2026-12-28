@@ -2041,6 +2041,49 @@ Wire the Buffer into the
 producer and the producer's updated output into the consumer, with the same
 paired **Load**/**Store** resource as for a fixed-byte Buffer.
 
+### Resolve World optical geometry
+
+Use `<ludus/graphics/renderer/world_optics.hpp>` and
+`<ludus/graphics/renderer/render_graph.hpp>` from `Ludus::GraphicsRenderer`.
+Resolve each role from the **same** immutable World and scene extraction.
+`WorldQueryMember::SourceId` is the renderer key for that entity. Keep the
+original key for diagnostics. Assign a nonzero `SourceGeneration` to the
+description and renew it when the scene changes. Capture it with the match.
+A hinge edit changes the child's field revision even when membership stays fixed.
+
+```cpp
+// member and generation were captured together when publishing the World query.
+renderer::WorldKnifeEdge edge;
+if (renderer::TryGetWorldKnifeEdge(scene, {member.SourceId, generation}, edge) == false)
+{
+    return false;
+}
+```
+
+A unique half-plane supplies the same `ShapeToWorld` used for visibility and
+the GPU detector. Pack `OriginWorld` (metres), `DirectionWorld` (unit local +Y)
+and `CoveredDirectionWorld` (unit occupied X) into the project row. The line
+extends both ways. Keep `Owner` and `Index` on the host. `NormalWorld` follows
+local +Z even after covered-side reversal. The query admits rigid frames with
+either handedness, including the X reflection used for reversal. It rejects
+scale, shear, singular or nonfinite transforms and ambiguous or stale matches.
+General analytic visibility still accepts invertible affine transforms.
+
+`TryTestWorldEdgeLeg` takes the checked edge, a signed distance along it in
+metres and the other endpoint. A noncoplanar segment can touch its own plane
+only at the constructed start. All other analytic surfaces participate over the
+closed segment, including at that start. Check the return value before reading
+the blocked flag. Test mesh visibility separately.
+
+Resolve the point light with `TryGetWorldPointSource` and the passive plane
+with `TryGetWorldSensorPlane` using each entity's own identity. The plane's
+centre and orthonormal axes define the frame. Width and height bound sampling,
+independent of the camera. The detector never enters the blocker list.
+Call `ValidateDetectorMeasurement(scene.Inputs, graphWavelengthWorld)` when
+a graph sets its own wavelength. Zero on the light or graph inherits the
+detector control. Nonzero values must agree in metres before CPU measurement
+or GPU preparation. See the [detector workflow](#measure-a-field-on-a-virtual-detector).
+
 ### Pack World Data from typed host values
 
 Use this SDK path when a project already has typed rows and needs the bytes
@@ -7333,6 +7376,76 @@ inspection camera's view.
   Emissive surfaces and the environment are not measured.
 - Do not add relative power to camera radiance. They have different units.
 - A detector is an editing and research tool. It is not cooked into games.
+
+#### Qualify an incoherent source at a knife edge
+
+The optical slice experiment selects the detector centre R. Its emitter A is a
+uniform 0.125 m × 0.0625 m rectangle in XY centred on the bench point light.
+The light marks the centre only. For source point S, let V be straight visibility
+and D the complex single-edge field, both relative to the unobstructed field
+from S to R. Measure the dimensionless mean
+
+    P(R) = ∫_A |V(S,R) + D(S,R)|² dA(S) / area(A).
+
+Each point is its own coherence group. Sum amplitudes within that group,
+then average powers across points. This normalization gives each point equal
+weight even when distances differ. There is no receiver cosine, camera
+response or conversion to radiance.
+
+Use one absorbing half-plane at z = 0 with edge along Y at x = 0. Source and
+receiver centres have x = 0, on the positive and negative Z sides respectively.
+The straight ray's absolute X crossing on the screen, divided by the crossing
+for the source rim, is r = |S.x| / a with a the half width. With b the source
+height, use the auxiliary coordinate r to fold the two sides into the seed map
+
+    u = r − r²/4,   v = (S.y − centre.y)/b + 1/2.
+
+For uniform u,v in [0,1), u ≥ 3/4 is a null of mass 1/4. Keep it in the mean
+with value zero. Otherwise invert on [0,1], choose either signed root with
+probability 1/2 and use J = (1 − r/2)/(a b) per square metre. The seam has
+zero area and uses the limiting density. The output density q = J/2 integrates
+to 3/4 and is positive throughout the source interior. Score a draw as
+|V + D|² / (area(A) q). A failed solve or unsupported scene invalidates the
+experiment. Never turn it into a null.
+
+Use `ValidateOpticalSlice` before replaying `DrawOpticalSlice` and
+`EvaluateOpticalSliceDensity`. Use `MeasureOpticalPower` for a full CPU
+estimate. The detector must have footprint 1. A mesh remains in every
+visibility query. **Block Only** omits its own diffraction. Multiple screens,
+a tilted or displaced edge, a directional light or a different detector
+domain have no qualified map. The normal coherent graph is unchanged.
+
+The `[optical-slice]` renderer tests use a mixed bench with a partial mesh
+blocker. The installed `tests/sdk_consumer/diffraction_worlds` project adds
+the mirrored blocker to the saved knife-edge World and runs
+`ctest -R ludus_sdk_diffraction_optical_slice -V`. Its two qualification kernels replace
+the installed template's measure and resolve passes for this test only.
+They generate and trace one connection per non-null draw on the GPU, then
+reduce three raw powers at the same receiver. Read records 0, 1 and 2 as
+slice, uniform and midpoint power respectively. The field lanes are unused.
+There is no complex field for the whole source.
+
+Each estimator uses 16,384 draws. Addressed key 3690, scope zero, event
+equal to the draw index and dimensions 0–2 reproduce the slice draws.
+Uniform area uses dimensions 3–4. Require agreement with 128 × 128 midpoint
+quadrature within five sample standard errors plus 0.005 absolute for the
+discretized blocker boundary. The negative control |V|² + |D|² must fall
+outside that interval. Require GPU means within 0.004 absolute of their
+matched CPU estimates before display conversion. There is no claim that
+the folded map reduces variance. It spends a quarter of its seeds on nulls
+and samples both the illuminated and shadowed sides equally.
+
+The installed SDK run on Apple M5 Metal at `15b209492` produced these
+dimensionless powers for the saved World with the partial blocker.
+
+| Method | CPU | Metal |
+| --- | ---: | ---: |
+| Folded slice, 4,114 nulls retained | 0.25589874 | 0.25589901 |
+| Uniform area | 0.25333119 | 0.25333136 |
+| Midpoint quadrature | 0.25868566 | 0.25868613 |
+
+Dropping the interference term raised CPU midpoint power to 0.40502495.
+See the [GPU coverage ledger](gpu-coverage-ledger.md) for physical backend gaps.
 
 #### Evidence for the virtual detector
 

@@ -433,7 +433,7 @@ class Resolution(unittest.TestCase):
 
     def test_visual_studio_and_ninja_reject_old_stamp_and_wrong_package(self):
         first = self._install()
-        sdk = shutil.copytree(first.prefix, Path(self.td.name) / "SDK B")
+        sdk = shutil.copytree(first.prefix, Path(self.td.name).resolve() / "SDK B")
         selected = resolve.Resolution(sdk, first.identity, resolve.SOURCE_OPTION, True, resolve.compute_stamp(sdk))
         for profile in ("windows-msvc-development", "windows-msvc-visual-studio-development"):
             with self.subTest(profile=profile):

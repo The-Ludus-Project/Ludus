@@ -28,6 +28,7 @@
 //                              --species ID --at X Z
 //   ludus-cook pack check --library DIR [--library DIR]...
 //   ludus-cook pack {resolve|install} PROJECT --library DIR [--library DIR]...
+//   ludus-cook sprites ROOT RECIPE OUTPUT [--check] [--untrimmed]
 //
 // `cook` writes OUTPUT/scene.luscn, OUTPUT/manifest.json and OUTPUT/LICENSE.txt
 // and prints the manifest. `pbrt`, `gltf`, `obj` and `import` write
@@ -58,7 +59,10 @@
 // #biome-classification-eg2-implemented). `pack check` resolves every pack of the libraries in each profile it
 // declares; `pack resolve` resolves PROJECT's ludus.environment.json and reports what an installation would change,
 // without writing; `pack install` publishes it (docs/architecture/open-world.md#environment-packs-la4-implemented).
-// Exit status: 0 success, 1 failure, 2 usage, 3 missing host facilities, 130 cancelled.
+// `sprites` cooks the sheet beside RECIPE into the LUSPR atlas OUTPUT and prints its occupancy; --check only compares
+// OUTPUT, and --untrimmed keeps whole cells for comparison
+// (docs/architecture/renderer-systems.md#atlas-backed-sprites). Exit status: 0 success, 1 failure, 2 usage, 3 missing
+// host facilities, 130 cancelled.
 //
 // `habitat check` validates a habitat recipe, which `biome format` also rewrites; `habitat plan` derives its scores,
 // sites, population limits and corridors over a cooked terrain and prints why ground, sites and corridors are absent;
@@ -68,6 +72,7 @@
 #include "biome_command.h"
 #include "habitat_command.h"
 #include "pack_command.h"
+#include "sprite_command.h"
 #include "tool_output.h"
 
 #include <ludus/content/identity_records/migration_manifest.h>
@@ -192,7 +197,8 @@ int PrintUsage() noexcept
              "       ludus-cook habitat inspect ROOT HABITAT --terrain DIR [--climate FILE]"
              " [--biome-recipe RECIPE DEFINITION...] --species ID --at X Z\n"
              "       ludus-cook pack check --library DIR [--library DIR]...\n"
-             "       ludus-cook pack {resolve|install} PROJECT --library DIR [--library DIR]...\n");
+             "       ludus-cook pack {resolve|install} PROJECT --library DIR [--library DIR]...\n"
+             "       ludus-cook sprites ROOT RECIPE OUTPUT [--check] [--untrimmed]\n");
     return EXIT_USAGE;
 }
 
@@ -736,6 +742,11 @@ int RunCommand(int argc, char** argv) noexcept
     if (argc >= 2 && std::string_view(argv[1]) == "pack")
     {
         const int status = ludus::tools::cook::RunPack(argc, argv);
+        return status == EXIT_USAGE ? PrintUsage() : status;
+    }
+    if (argc >= 2 && std::string_view(argv[1]) == "sprites")
+    {
+        const int status = ludus::tools::cook::RunSprites(argc, argv);
         return status == EXIT_USAGE ? PrintUsage() : status;
     }
     return PrintUsage();

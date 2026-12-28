@@ -1,0 +1,9 @@
+// Generated from skinning_layout.h by generate_lusl_layouts.py. Edit the owner.
+#pragma once
+
+#define LUDUS_SKIN_INFLUENCE_BINDING 11
+#define LUDUS_SKIN_PALETTE_BINDING 12
+#define LUDUS_SKIN_PREVIOUS_PALETTE_BINDING 13
+#define LUDUS_SKIN_INFLUENCE_WORDS 2
+#define LUDUS_SKIN_INFLUENCE_WEIGHT_WORD 1
+#define LUDUS_SKIN_PALETTE_ROWS 3

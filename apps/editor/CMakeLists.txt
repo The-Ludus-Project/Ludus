@@ -944,6 +944,7 @@ target_link_libraries(ludus_editor_render_graph_authoring
         Ludus::FoundationProfiling Ludus::RenderCallbacks
     PRIVATE
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayCamera>"
+        "$<COMPILE_ONLY:Ludus::GraphicsSprites>"
         "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>")
 
 # The content browser, its catalog and imports.
@@ -1013,6 +1014,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/render_preview.cpp
     src/preview_gpu_generation.cpp
     src/internal/preview_gpu_generation.h
+    src/preview_sprites.cpp
+    src/internal/preview_sprites.h
     src/viewport_reference_capture.cpp
     src/internal/viewport_reference_capture.h
     src/reference_display_pass.cpp
@@ -1309,6 +1312,9 @@ target_link_libraries(ludus_editor_application
         Ludus::GameplayWorld
         Ludus::ContentVoxel
         Ludus::GraphicsRenderer
+        # Sprites of a World whose game draws them, over the raster viewport.
+        Ludus::GraphicsSprites
+        Ludus::SpriteAtlas
         # Explore as Player uses the same walking controller as the built-in player.
         Ludus::GameplayTraversal
         Ludus::Resources
@@ -1331,6 +1337,7 @@ target_link_libraries(ludus_editor_application
         # previews it with the weather runtime.
         Ludus::ContentWeather
         Ludus::GameplayWeather
+        Ludus::GameplayPlayableWorld
         Ludus::ProceduralClimate
         # Ambience zones: generated from biomes and water, and walked by the same mixer as the player's.
         Ludus::ContentAmbience
@@ -1745,14 +1752,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_test_environment "QT_QPA_PLATFORM=offscreen")
     # The suite's wall time is mostly waiting (fixture servers, restart backoff),
     # and hosted macOS runs it about 1.6 times slower than a local M-series Mac.
-    # Hosted macOS took 26 s, 40 s after the crash tests' fixed restart backoff,
-    # 56 s, then exceeded 60 s on 2026-11-24 (local: 34.7 s wall, 8.1 s CPU, 233
-    # cases). Individual performance assertions still enforce their own limits.
-    set(code_editor_timeout 120)
+    # Hosted macOS exceeded 60 s on 2026-11-24 and took 90 to 100 s of the next
+    # limit, 120 s, on 2026-12-28 (108 s with ASan). Hosted Windows took 84 s.
+    # Individual performance assertions still enforce their own limits.
+    set(code_editor_timeout 180)
     if(WIN32)
         set(editor_test_environment "QT_QPA_PLATFORM=windows;QSG_RHI_PREFER_SOFTWARE_RENDERER=1;LUDUS_EDITOR_VIEWPORT=disabled")
-        # Hosted Windows took 50.5 s on 2026-11-24.
-        set(code_editor_timeout 120)
     endif()
     # Render-graph builds lower the forward profile's LUSL recipes. The substitute SDKs of these tests copy the
     # shader helpers without bin/luslc, so name this tree's luslc (render_graph_language.find_luslc).
@@ -1766,11 +1771,6 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     if(LUDUS_BUILD_RENDER_SCRIPTS)
         list(APPEND editor_test_environment
             "LUDUS_RENDER_SCRIPT_WORKER=$<TARGET_FILE:ludus_render_script_worker>")
-    endif()
-    if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
-        # Hosted Windows MSVC ASan took 67.7 s on 2026-11-24, 75% of the former
-        # 90 s limit; instrumented macOS runs grow with the same suite.
-        set(code_editor_timeout 180)
     endif()
     if(LUDUS_ENABLE_ASAN AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # LeakSanitizer cannot follow fontconfig's offset-encoded pattern elements (see the file).
@@ -2054,6 +2054,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_diffraction_worlds_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/world_analytic_surface_tests.cpp
+        tests/world_bindings_tests.cpp
         tests/material_inspection_tests.cpp
         tests/material_isolated_preview_tests.cpp
         tests/inspector_fields_tests.cpp
@@ -2260,9 +2261,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # The World Demo sample's editor journeys; with the option OFF the tests compile nothing from apps/world_demo.
         target_sources(ludus_editor_tests PRIVATE
             tests/world_demo_support_listener.cpp
+            tests/world_demo_sprite_tests.cpp
             tests/world_demo_workspace_tests.cpp
             tests/world_scatter_panel_tests.cpp)
-        target_compile_definitions(ludus_editor_tests PRIVATE LUDUS_EDITOR_WORLD_DEMO=1)
+        target_compile_definitions(ludus_editor_tests PRIVATE LUDUS_EDITOR_WORLD_DEMO=1
+            LUDUS_WORLD_SPRITE_FIXTURES="${PROJECT_SOURCE_DIR}/apps/world_demo/tests/sprites")
     endif()
     if(WIN32)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::FoundationFilesystem)
@@ -2699,7 +2702,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
-    string(APPEND editor_shard_filter "~[ambience]~[world-switch]~[world-cells]~[world-query]~[sequence-rebind]~[sequence-timeline]")
+    string(APPEND editor_shard_filter "~[ambience]~[world-bindings]~[world-switch]~[world-cells]~[world-query]~[sequence-rebind]~[sequence-timeline]")
     add_test(NAME ludus_editor_world_sequence_rebind COMMAND ludus_editor_tests "[sequence-rebind]")
     set_tests_properties(ludus_editor_world_sequence_rebind PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
@@ -2711,6 +2714,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_ambience COMMAND ludus_editor_tests "[ambience]")
     set_tests_properties(ludus_editor_world_ambience PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    add_test(NAME ludus_editor_world_bindings COMMAND ludus_editor_tests "[world-bindings]")
+    set_tests_properties(ludus_editor_world_bindings PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_cells COMMAND ludus_editor_tests "[world-cells]")
     set_tests_properties(ludus_editor_world_cells PROPERTIES LABELS "unit;editor"
@@ -2953,8 +2959,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         Qt6::Widgets Qt6::Test Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationProfiling
         Catch2::Catch2
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayCamera>"
+        "$<COMPILE_ONLY:Ludus::GraphicsSprites>"
         "$<COMPILE_ONLY:Ludus::ContentTerrain>" "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>"
-        "$<COMPILE_ONLY:Ludus::GameplayWeather>")
+        "$<COMPILE_ONLY:Ludus::GameplayWeather>" "$<COMPILE_ONLY:Ludus::GameplayPlayableWorld>")
     ludus_apply_project_defaults(ludus_render_graph_configuration_tests)
     ludus_enable_test_exceptions(ludus_render_graph_configuration_tests)
     if(TARGET luslc)

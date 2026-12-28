@@ -15,6 +15,8 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/virtual_detector.hpp>
 
+#include <ludus/graphics/renderer/world_optics.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <bit>
@@ -726,4 +728,90 @@ TEST_CASE("Every detector status and error explains itself", "[renderer][virtual
         CHECK(renderer::DescribeVirtualDetectorStatus(static_cast<VirtualDetectorStatus>(status))[0] != '\0');
     }
     CHECK(renderer::DescribeVirtualDetectorError(renderer::VirtualDetectorError::Wavelength)[0] != '\0');
+}
+
+TEST_CASE("A World knife uses the visibility transform and owns only its endpoint",
+          "[renderer][virtual-detector][world]")
+{
+    DetectorBench bench;
+    MakeKnifeEdge(bench);
+    math::Affine3& frame = bench.Surfaces[0].ShapeToWorld;
+    frame = {{{0, -1, 0}, {-1, 0, 0}, {0, 0, 1}}, {2, 1, 0}};
+    renderer::RenderGraphSceneDescription scene = bench.Describe();
+    scene.SourceGeneration = 7;
+    const renderer::OpticalIdentity owner{testing::BENCH_FIRST_SURFACE_ID, scene.SourceGeneration};
+    renderer::WorldKnifeEdge edge;
+    REQUIRE(renderer::TryGetWorldKnifeEdge(scene, owner, edge) == true);
+    CHECK(edge.OriginWorld == frame.Translation);
+    CHECK(edge.DirectionWorld == frame.Columns[1]);
+    CHECK(edge.CoveredDirectionWorld == frame.Columns[0]);
+    CHECK(edge.NormalWorld == frame.Columns[2]);
+    renderer::AnalyticSurfaceHit hit;
+    CHECK(renderer::TryTraceAnalyticSurfaces(scene.Inputs.AnalyticSurfaces, {2, 0, 1}, {0, 0, -1}, 0, 2, hit) == true);
+    CHECK(hit.SourceId == edge.Owner.SourceId);
+    CHECK(renderer::TryTraceAnalyticSurfaces(scene.Inputs.AnalyticSurfaces, {2, 2, 1}, {0, 0, -1}, 0, 2, hit) == false);
+    bool isBlocked = true;
+    REQUIRE(renderer::TryTestWorldEdgeLeg(scene, edge, 10, {-8, 1, 1}, isBlocked) == true);
+    CHECK(isBlocked == false);
+    CHECK(renderer::TryTestWorldEdgeLeg(scene, edge, 10, {-8, 0, 0}, isBlocked) == false);
+    bench.AddSurface(AnalyticSurfaceKind::Plane, {});
+    scene.Inputs = bench.MakeInputs();
+    REQUIRE(renderer::TryTestWorldEdgeLeg(scene, edge, 10, {-8, 1, 1}, isBlocked) == true);
+    CHECK(isBlocked == true);
+    ++scene.SourceGeneration;
+    CHECK(renderer::TryTestWorldEdgeLeg(scene, edge, 10, {-8, 1, 1}, isBlocked) == false);
+    CHECK(renderer::TryGetWorldKnifeEdge(scene, owner, edge) == false);
+    --scene.SourceGeneration;
+    frame.Columns[0] = {0, 2, 0};
+    CHECK(renderer::TryGetWorldKnifeEdge(scene, owner, edge) == false);
+    frame.Columns[0] = {0.2F, 1, 0};
+    CHECK(renderer::TryGetWorldKnifeEdge(scene, owner, edge) == false);
+    frame.Columns[0] = {};
+    CHECK(renderer::TryGetWorldKnifeEdge(scene, owner, edge) == false);
+    frame.Columns[0] = {0, 1, 0};
+    CHECK(renderer::TryTestWorldEdgeLeg(scene, edge, 10, {-8, 1, 1}, isBlocked) == false);
+    bench.Surfaces[1].SourceId = owner.SourceId;
+    CHECK(renderer::TryGetWorldKnifeEdge(scene, owner, edge) == false);
+    CHECK(edge.CoveredDirectionWorld.Y == -1);
+}
+
+TEST_CASE("A World source and passive plane resolve separately and agree before measuring",
+          "[renderer][virtual-detector][world]")
+{
+    using renderer::VirtualDetectorError;
+    DetectorBench bench;
+    bench.Light.Kind = renderer::LightKind::Point;
+    bench.Light.Position = {0, 0, 1};
+    renderer::RenderGraphSceneDescription scene = bench.Describe();
+    scene.SourceGeneration = 1;
+    renderer::DirectLight source;
+    renderer::VirtualDetector plane;
+    scene.Inputs.DetectorOrNull = nullptr;
+    REQUIRE(renderer::TryGetWorldPointSource(scene, {bench.Light.SourceId, 1}, source) == true);
+    CHECK(source.Position == bench.Light.Position);
+    scene.Inputs = bench.MakeInputs();
+    scene.Inputs.Lights = {};
+    REQUIRE(renderer::TryGetWorldSensorPlane(scene, {bench.Detector.SourceId, 1}, plane) == true);
+    CHECK(plane.CenterWorld == bench.Detector.CenterWorld);
+    CHECK(scene.Inputs.AnalyticSurfaces.IsEmpty() == true);
+    scene.Inputs = bench.MakeInputs();
+    CHECK(renderer::ValidateDetectorMeasurement(scene.Inputs) == VirtualDetectorError::None);
+    const float32 other = plane.WavelengthWorld * 2;
+    CHECK(renderer::ValidateDetectorMeasurement(scene.Inputs, other) == VirtualDetectorError::WavelengthConflict);
+    bench.Light.WavelengthWorld = other;
+    CHECK(renderer::ValidateDetectorMeasurement(scene.Inputs) == VirtualDetectorError::WavelengthConflict);
+    renderer::SceneShaderDiagnostics diagnostics;
+    scene.DiagnosticsOrNull = &diagnostics;
+    renderer::ReferenceCaptureDescription camera;
+    camera.OrthographicCamera = true;
+    core::UniquePtr<renderer::internal::ReferenceJob> job;
+    CHECK(renderer::internal::BuildMaterialGraphRayScene(scene, camera, testing::BENCH_SCENE_BYTES, job) ==
+          rhi::RasterStatus::InvalidDescription);
+    CHECK(diagnostics.DetectorError == VirtualDetectorError::WavelengthConflict);
+    VirtualDetectorCell cell;
+    cell.RelativePower = 2;
+    CHECK(renderer::MeasureVirtualDetector(scene, testing::BENCH_SCENE_BYTES, {&cell, 1}) != rhi::RasterStatus::Ready);
+    CHECK(cell.RelativePower == 2);
+    bench.Light.WavelengthWorld = plane.WavelengthWorld;
+    CHECK(renderer::ValidateDetectorMeasurement(scene.Inputs, plane.WavelengthWorld) == VirtualDetectorError::None);
 }

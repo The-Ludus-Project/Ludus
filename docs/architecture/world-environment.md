@@ -540,13 +540,11 @@ World profile keeps its full march.
 ### Weather-driven cloud layer
 
 A World climate's cloud channels drive the controlled layer above
-([#1706](https://github.com/The-Ludus-Project/Ludus/issues/1706), first
-slice). Climate authoring is in
+([#1706](https://github.com/The-Ludus-Project/Ludus/issues/1706)). Climate authoring is in
 [Author a World climate](../modules/gameplay/weather.md#author-a-world-climate).
 
-- **From weather to a deck.** Every consumer samples the climate at one point:
-  the World origin, or the domain's centre when the domain does not contain
-  the origin (`GetCloudDeckSamplePosition`). `ResolveCloudDeck`
+- **From weather to a deck.** The viewport and Play resolve the shared geometry at
+  the World origin, or the domain centre when the origin lies outside it (`GetCloudDeckSamplePosition`). `ResolveCloudDeck`
   (`ludus/gameplay/weather/cloud_deck.h`) turns the sample into a deck. The
   climate's temperature and humidity describe the air at the World origin.
   The base lies at the lifting condensation level, 125 m per kelvin of
@@ -593,6 +591,16 @@ slice). Climate authoring is in
   view and Sun-shadow paths otherwise use the first piece. The viewport shows the
   authored weather at Play's first tick. Play advances the mounted climate on
   its fixed ticks and resolves the deck again every tick.
+- **Regional controls.** `TrySamplePlayableClouds` also reads the mounted
+  simulation at the centres of nine equal tiles of the climate domain. The
+  same schedules, overrides and feathering apply as at the reference point.
+  When the readings differ from the reference, the GPU bilinearly blends
+  coverage, type and density across those centres in World XZ, clamping at
+  the outer samples. The grid stays fixed while the noise moves. The peak
+  sampled density scales extinction and each point uses its fraction of that
+  peak. A zero peak or entirely empty map omits the layer. A uniform climate
+  still uses the scalar controls. The packaged player rebuilds the grid from
+  the mounted climate, so an older scalar snapshot needs no format change.
 - **Coverage map.** `CloudLayerWeather` multiplies the layer's extinction at
   a point by a deterministic factor. Its lattice coordinates are the point's
   layer-frame X and Z divided by the feature size (default 6 km), minus the
@@ -612,6 +620,14 @@ slice). Climate authoring is in
   for the height fraction `h`. Stratiform cloud fills the slab wherever it
   has coverage. Cumuliform cloud keeps thin columns low and lets dense ones
   reach the top. Full coverage is exactly the homogeneous layer for any type.
+- **Fine detail.** Climate-driven layers multiply the vertical profile
+  `b` by `1 − 0.125 · noise · (1 − b)`. The noise uses trilinear filtering
+  of eight lowbias32 values in a periodic 16³ lattice, eight cells per
+  feature in all three dimensions. Height is altitude above the curved base.
+  This removes at most 1/32 of unit density before regional scaling.
+  It leaves clear and fully dense points unchanged, so only those samples
+  can skip the detail calculation. No interval becomes eligible for a
+  longer step. Manual weather defaults to zero erosion.
 - **Wind.** The weather simulation sums the cloud wind over its fixed ticks
   in integer codes ([World wind](../modules/gameplay/weather.md#world-wind)),
   and Play projects that displacement onto the layer's X and Z axes. Each
@@ -658,13 +674,57 @@ slice). Climate authoring is in
   bits, so a frame is deterministic. Where steps are still long, they would
   otherwise cut the map into contour bands; the hash turns them into fine
   grain.
-- **Limits.** One sample of the weather drives the whole layer, so regional
-  weather does not yet vary across the sky. There are no Perlin–Worley shapes
-  or erosion detail. The Editor
-  viewport's clouds do not follow the Environment tab's preview time. The
-  weather's save includes the displacement, but Play does not save its
-  weather yet. The remaining #1706 acceptance owns the WebGPU profile, fallbacks and cost
-  qualification.
+- **Limits.** All columns share the reference base, thickness, water content
+  and wind. A small region between grid samples can be absent from the sky.
+  Sky lighting uses mean cover. The grid approximates regional variation
+  on a bounded budget and does not reproduce every local reading.
+
+#### Cloud detail comparison
+
+Use the non-temporal linear export with a fixed camera and exposure. Require
+byte equality between full detail and the pointwise shortcut on each device,
+including after wind reversal. An empty map must reproduce the disabled
+layer. Compare the half-density footprint and the mean profile at each
+height with detail off and on. Limit changed half-density classifications
+to 2% of the sampled columns. Allow at most 1/32 absolute density loss
+at unit scale, no gain and no change in the positive support. Compare
+adjacent equal-cover samples across the stratiform to cumuliform transition.
+For the grazing control in [#1706](https://github.com/The-Ludus-Project/Ludus/issues/1706),
+require the 65,536 and 131,072 midpoint transmissions to agree within 0.00001.
+Allow 0.025 absolute error in each of transmission and linear radiance against
+the same hashed probes, separately from the march error against the converged
+integral. Reject any reduction that misses the feature. For matched Vulkan and
+WebGPU frames allow mean absolute RGB error of two 8-bit codes. The hash of
+the view direction bits can differ between shader compilers, so also inspect
+the spatial error and report the maximum.
+
+The binary64 section spans eight feature widths at Z = 0.75 features.
+Coverage is 0.5. Type rises from zero to one over 2,048 columns. The 33
+height samples include the base and top of an 800 m layer. At 0, 25 and
+50 seconds (10 m/s east, then west), erosion changed the half-density
+classification of 13, 10 and 13 columns. The largest point loss was
+0.03047 and the largest mean loss at any height was 0.00224 or less.
+Positive support was unchanged. The returning profile matched exactly.
+
+The grazing calculation starts at (−6000, base + 100, 16000) m, runs
+32 km along local +X and uses 0.1 stratiform cover, 6 km features and
+0.004 m⁻¹ extinction. The first two columns of transmission estimates
+use offset 0.9375754. The reference uses 131,072 midpoints. Halving that
+reference count changed transmission by less than 0.000000003. The last
+two columns separate the 32-probe quadrature error in transmission from
+the radiance error for constant incident radiance 0.5 and unit albedo.
+
+| Travel (m) | Erosion | T, 16 | T, 32 | T, reference | ΔT, 32 | ΔL, 32 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 | 1.00000 | 0.41503 | 0.38959 | +0.02544 | −0.01272 |
+| 250 | 0 | 0.43872 | 0.43401 | 0.37255 | +0.06146 | −0.03073 |
+| 0 | 0.125 | 1.00000 | 0.42461 | 0.40287 | +0.02174 | −0.01087 |
+| 250 | 0.125 | 0.45706 | 0.44642 | 0.38622 | +0.06021 | −0.03010 |
+
+The 16-probe candidate misses every occupied sample at the initial
+position, with or without erosion. Keep the existing view march. The
+32-probe control also has measurable quadrature error and cannot stand
+in for the midpoint reference.
 
 The weather tests are `[cloud-layer]` renderer tests and the `[clouds]`
 weather and player tests. A layer with no coverage must match the clear frame
@@ -678,6 +738,200 @@ map carried by the wind must match a still map seen from a camera moved the
 opposite way. A whole period of travel must draw the same frame. The player
 tests check the schedule, a wind reversal returning the map to zero and
 whole-tick accumulation.
+
+#### Weather replay measurements
+
+Build `tests/sdk_consumer/cloud_weather` with CMake against the installed
+native or browser SDK, using the shader tools from that SDK build. Run
+`cloud_weather` in a writable directory. The optional
+`-DLUDUS_CLOUD_FULL_HD=ON` selects 1920 × 1080 on the native build.
+For WebGPU, install the pinned runner with `npm ci` in
+`tools/web-browser-tests`, set `CHROME` to the physical browser executable
+and run
+`node tests/sdk_consumer/cloud_weather/measure.mjs <web-build> <output> <native-320-directory>`.
+The runner serves the build on loopback, rejects a fallback adapter and
+compares the linear readbacks. WebGPU frame timings come from the RHI.
+The browser probe adds render-pass timestamp queries and resolves them
+after the frame submission.
+
+The installed consumer decodes the cooked Default graph with ToneMap and
+Antialias disabled. It mounts the golden climate with the first-person
+player and freezes the initial tick's weather while the simulation integrates
+two wind overrides. Travel is 100 seconds at (−8, −4) m/s in World XZ and
+200 seconds at (4, 2) m/s. The regional control holds coverage at 0.5 on
+both sides of a stratiform to cumuliform boundary. The probe also reads
+a layer from inside, looks toward the horizon at sunset, rejects an invalid
+type, supersedes a pending resize and restores the original dimensions.
+The explicit clear-sky mode disables clouds on a view copy, reports how to
+restore them and reproduces the clear image. The cooked Forward graph has
+no Atmosphere sky. It reports the missing layer and reproduces its ordinary
+cloud-disabled background. Both keep the original climate available.
+
+The grazing probe uses a 256 × 128 viewport and a projection with exact
+binary scales. A tiny residual transverse direction changes the hash of
+every step, even if the eye and target look aligned. A green emissive plane
+clips the ray. Green divided by clear green gives T. Constant red incident
+radiance of 0.5 with no Sun isolates scattered L. On Vulkan the 16-probe
+readback gave (T, L) = (1, 0). At 32 probes the corresponding values were
+(0.41566, 0.29412) without erosion, (0.42169, 0.28627) with erosion and
+(0.44578, 0.27843) after 250 m of travel. The full and gated images agreed
+byte for byte. The reversal reproduced the starting image.
+At 16 probes with erosion, the axial pixel still missed at rest and read
+(0.45783, 0.27059) after travel.
+
+![Cloud replay from the installed native and WebGPU packages](../assets/renderer/cloud-weather.png)
+
+Vulkan is on the left and WebGPU on the right. The first row shows the
+clear sky and initial weather from below. The middle row shows equal
+coverage with differing types before and after wind travel. The final
+row looks down on the regional layer and toward the horizon at sunset.
+Only the standard sRGB display encoding was applied to these 320 × 180
+linear exports. The broad flat bases and visible grain are limits of this
+single-layer model.
+
+**Selected World viewport.** The Editor test
+`The selected World viewport renders its authored Atmosphere entity`
+uses the same golden climate. It waits for the sampled map and presented
+revision, previews noon with the authored Earth Sun and holds the camera
+fixed. Emptying the map or shifting the field by (−800, −400) m in
+World XZ changed the image. Returning the displacement to zero recovered
+the original pixels. The test also navigates inside and above the layer.
+Set `LUDUS_EDITOR_CLOUD_CAPTURE` to an existing directory to save the
+three presented views. These Vulkan captures use the offscreen Qt test
+window and the live project graph.
+
+| Looking up from below | Looking down from above |
+| --- | --- |
+| ![World viewport below the layer](../assets/renderer/cloud-world-below.png) | ![World viewport above the layer](../assets/renderer/cloud-world-above.png) |
+
+**Native Vulkan.** Intel UHD Graphics 620 (WHL GT2), Mesa 26.2.4, Ubuntu
+26.04.1, Clang 23 development build. A fixed tick including extraction
+cost 0.0077 ms p95 over 1,000 ticks. Each row uses one published warm-up
+and the nearest-rank p95 of 20 GPU timestamp samples. The lighting pass
+includes the view march. The frame includes the cloud-shadow pass.
+Readback and presentation are outside this interval. Runs shared this
+laptop with compilation, so the numbers describe this device and load.
+
+| View | Lighting p95 (ms) | Frame p95 (ms) | Peak resident bytes |
+| --- | ---: | ---: | ---: |
+| 1080p clear | 5.76 | 13.40 | 335,769,600 |
+| 1080p weather without erosion | 243.35 | 262.85 | 333,668,352 |
+| 1080p weather with every detail evaluation | 331.31 | 357.14 | 333,668,352 |
+| 1080p weather with pointwise gating | 256.29 | 274.45 | 335,769,600 |
+| 320 × 180 clear | 0.58 | 0.72 | 122,540,032 |
+| 320 × 180 weather without erosion | 9.61 | 47.06 | 122,540,032 |
+| 320 × 180 weather with every detail evaluation | 13.27 | 50.77 | 122,540,032 |
+| 320 × 180 weather with pointwise gating | 10.02 | 32.09 | 122,540,032 |
+| Grazing, 16 probes without erosion | 24.43 | 36.28 | 127,860,736 |
+| Grazing, 16 probes with erosion | 21.64 | 39.17 | 127,860,736 |
+| Grazing, 32 probes without erosion | 27.08 | 42.76 | 127,860,736 |
+| Grazing, 32 probes with every detail evaluation | 25.19 | 45.21 | 127,860,736 |
+| Grazing, 32 probes with pointwise gating | 23.44 | 38.86 | 127,860,736 |
+
+The driver totals sample Linux i915 `drm-resident-*` in the replay's
+`/proc/<pid>/fdinfo` about every 10 ms, counting each DRM client once
+between successive exports. They include other allocations on the same
+clients. RHI logical bytes were constant across the four 1080p cases
+(100,067,244) and the four 320 × 180 cases (11,363,244). The peak Vulkan
+allocator blocks were 301,989,888 and 100,663,296 bytes respectively.
+
+**Reduced WebGPU.** Chrome 159.0.8154.112 on the same laptop reported
+Intel gen-9, no fallback adapter, and timestamp queries on the selected
+device. Weather plus extraction measured 0.10 ms p95 at browser clock
+precision. All 33 linear RGB exports matched Vulkan byte for byte, including
+the horizon, resized, failed and restored views. The last render pass of
+the linear graph is the lighting resolve. Each row includes 20 frame and
+render-pass timestamp pairs. The separate WebGPU timestamps are an
+instrumentation probe, not evidence for the RHI per-pass API.
+
+| View | Lighting p95 (ms) | Frame p95 (ms) | Peak resident bytes |
+| --- | ---: | ---: | ---: |
+| 320 × 180 clear | 0.37 | 0.44 | 75,714,560 |
+| 320 × 180 weather without erosion | 9.42 | 26.80 | 113,762,304 |
+| 320 × 180 weather with every detail evaluation | 12.55 | 34.58 | 105,357,312 |
+| 320 × 180 weather with pointwise gating | 10.14 | 26.32 | 96,985,088 |
+| Grazing, 16 probes without erosion | 14.65 | 29.96 | 203,390,976 |
+| Grazing, 16 probes with erosion | 14.65 | 32.53 | 290,639,872 |
+| Grazing, 32 probes without erosion | 22.17 | 39.27 | 220,733,440 |
+| Grazing, 32 probes with every detail evaluation | 23.51 | 42.79 | 237,936,640 |
+| Grazing, 32 probes with pointwise gating | 20.01 | 36.68 | 255,422,464 |
+| Grazing, 128 × 64, gated | 9.25 | 23.14 | 343,076,864 |
+
+The browser totals count the launcher's Chrome process tree by DRM
+client between the first and last timed submissions of each view. The
+browser retained resources across views. The entire run peaked at
+351,936,512 bytes. These totals include browser and measurement resources.
+The RHI reported the same logical bytes as Vulkan at 320 × 180. They do
+not measure an allocation difference attributable to detail.
+
+The 1080p lighting p95 difference for detail was 12.94 ms with gating
+and 87.96 ms with every evaluation. Even removing all detail left the
+base march far above the proposed 2.5 ms incremental target, including
+at 320 × 180. Changing how detail is stored cannot make that base fit.
+This profile keeps the full march, uses no texture for erosion and
+allocates no temporal history. The measurements do not qualify 60 Hz
+on this adapter. A consumer can use the reported clear-sky mode or
+the Forward background when it cannot afford this profile. The sunset
+comparison tests consistency across renderers. It supplies no independent
+low-Sun multiple-scattering error measurement. The separate transport
+study is tracked in [#1847](https://github.com/The-Ludus-Project/Ludus/issues/1847).
+
+#### Fast reveal and foreground depth
+
+Set `CLOUD_HISTORY=1` for the browser replay to write the optional
+`history.json` alongside `report.json`. The standalone compute experiment
+uses the exported green ratios before tone mapping. It admits only the
+30,688 rays that hit the emissive backdrop. A 128 × 64 march reproduces
+every even pixel of the 256 × 128 full-step reference. The four pixels in
+a tile share that one ray. The control uses the current sample alone.
+The history trial mixes in half the previous estimate only at the same
+depth class and within 1/16 transmission of the current estimate. It
+discards history at startup and on a cut. Neither version traces extra rays.
+
+With lighting fixed, move the field 1,750 m across the ray to expose a
+clear gap, hold, reverse, hold and cut to a 180° roll. This is a
+discontinuity stress test. The movement is much faster than ordinary wind.
+The following errors are absolute differences in transmission. Missing
+cloud is the positive part of estimated minus reference T. False haze is
+the negative part in magnitude. Both are averaged over all admitted pixels.
+
+| Frame | Mean error without history | Mean error with history | Missing cloud with history | False haze with history | Rejected pixels |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cold start | 0.02531 | 0.02531 | 0.01207 | 0.01324 | 30,688 |
+| Reveal | 0.04597 | 0.05306 | 0.02288 | 0.03018 | 17,828 |
+| Hold | 0.04597 | 0.04948 | 0.02280 | 0.02668 | 48 |
+| Reversal | 0.02531 | 0.02821 | 0.01609 | 0.01212 | 17,828 |
+| Cut | 0.02531 | 0.02531 | 0.01207 | 0.01324 | 30,688 |
+
+Of 5,713 pixels going from T below 0.9 to exactly clear, mean residual
+haze was 0.01955 without history and 0.01958 with it. On reversal both
+trials restored density immediately at 5,699 pixels. The other 14 still
+missed on the next frame. The fixed sampling pattern keeps missing them.
+
+For the depth control, keep the cloud stationary and pan a one-pixel
+opaque strip across columns 128 through 131 and back. The strip clips
+before cloud entry (T = 1), imposed on the exported rays. Each move
+uncovers 128 pixels. Twice on the return, all 128 lack a compatible
+current sample in their tile. They stay clear until a compatible ray
+returns one frame later. On the final return the gap persists if held.
+Across the pan, both methods gave 0.01199–0.01364 missing cloud and
+0.01311–0.01316 false haze. The depth check rejected 304–432 pixels
+per moving frame.
+
+After a warm-up, the browser ran each seven-frame sequence 20 times.
+With and without history, pair each reconstruction timestamp with the
+corresponding reduced lighting sample by repeat number. The p95 of these
+sums estimates GPU work including reconstruction. The two passes ran
+separately, so this excludes synchronization and transfer latency.
+
+| Sequence | Reconstruction p95 alone, off / on (ms) | Lighting plus reconstruction p95, off / on (ms) |
+| --- | ---: | ---: |
+| Wind and cut | 0.061 / 0.132 | 9.285 / 9.360 |
+| Depth | 0.064 / 0.132 | 9.315 / 9.376 |
+
+Reject this reconstruction. It adds error at the reveal, cannot restore
+a missing depth class and already exceeds the proposed target in a small
+view. The Editor and Play keep no cloud history.
 
 ### Cloud shadows on the direct Sun
 
