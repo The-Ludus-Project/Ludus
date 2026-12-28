@@ -2333,6 +2333,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         if(TARGET ludus_dynamic_ray_replay)
             target_sources(ludus_editor_tests PRIVATE tests/dynamic_ray_world_tests.cpp)
             target_link_libraries(ludus_editor_tests PRIVATE ludus_dynamic_ray_replay)
+            add_test(NAME ludus_editor_dynamic_ray_world COMMAND ludus_editor_tests "[rt3-world]")
+            set_tests_properties(ludus_editor_dynamic_ray_world PROPERTIES LABELS "editor;renderer;gpu;ray"
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120
+                SKIP_REGULAR_EXPRESSION [=[\[capability-unavailable:inline-ray-queries\]]=])
         endif()
         set(editor_ray_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/raytracing")
         set(editor_ray_staged "${CMAKE_CURRENT_BINARY_DIR}/render-graph-host/raytracing")
