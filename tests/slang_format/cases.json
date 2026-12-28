@@ -386,5 +386,66 @@
    "int  x;"
   ],
   "error": "has no .clang-format"
+ },
+ {
+  "name": "a caret formats its statement and leaves comments and neighbors",
+  "files": {
+   ".lusl-format": [
+    "IndentWidth: 4",
+    "ReflowComments: Always"
+   ]
+  },
+  "caret": "first",
+  "source": [
+   "void Main( uint id ){",
+   "uint first=Load( id ); //  é keep",
+   "uint second=1;",
+   "}"
+  ],
+  "expected": [
+   "void Main( uint id ){",
+   "    uint first  = Load(id);  //  é keep",
+   "uint second=1;",
+   "}"
+  ]
+ },
+ {
+  "name": "a selection formats the statements it covers",
+  "files": {
+   ".clang-format": [
+    "BasedOnStyle: LLVM",
+    "IndentWidth: 2",
+    "ReflowComments: IndentOnly"
+   ]
+  },
+  "range": "uint second=1;\nuint third=2;\n",
+  "source": [
+   "void Main(){",
+   "uint first=0;",
+   "uint second=1;",
+   "uint third=2;",
+   "}",
+   "struct Tap{uint Value;}"
+  ],
+  "expected": [
+   "void Main(){",
+   "uint first=0;",
+   "  uint second = 1;",
+   "  uint third = 2;",
+   "}",
+   "struct Tap{uint Value;}"
+  ]
+ },
+ {
+  "name": "a selection through a statement names the repair",
+  "files": {},
+  "range": "=1;\nuint",
+  "source": [
+   "void Main(){",
+   "uint first=1;",
+   "uint second=2;",
+   "}"
+  ],
+  "error": "cuts through a statement"
  }
 ]

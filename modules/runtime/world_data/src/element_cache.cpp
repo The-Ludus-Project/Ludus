@@ -591,10 +591,10 @@ void ElementCache::Publish() noexcept
     }
 }
 
-const HostValue* ElementCache::GetLanes(const ElementDefinition& definition, usize member, usize element) const noexcept
+const HostValue* ElementCache::GetLanes(const ElementDefinition& definition, usize member) const noexcept
 {
     const SourceElements& item = mSources[member];
     const Array<HostValue>& values = definition.HasPose == true ? item.World : item.Local;
-    return values.GetData() + element * definition.LaneCount;
+    return values.GetData();
 }
 } // namespace ludus::runtime::world_data::internal

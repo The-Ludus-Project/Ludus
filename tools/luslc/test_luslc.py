@@ -579,6 +579,22 @@ float32 Evaluate(in float32 x, in float32 y)
         self.assertEqual(format_range(0, len(source), "--write").returncode, 0)
         self.assertEqual(run("format", "--check", "range.lusl", root=self.root).returncode, 0)
 
+    def test_format_range_from_another_layout(self):
+        self.write("range.slang", "int  a;\nint  $b;\n")
+
+        def format_range(layout, *options):
+            return subprocess.run([str(LUSLC), "format", "--root", str(self.root), *options], input=layout.encode("utf-8"),
+                                  capture_output=True, check=False)
+
+        layout = "int a;\nint $b;\n"
+        self.assertEqual(format_range(layout, "--range", "9:0", "--layout-stdin", "range.slang").stdout,
+                         b"int  a;\nint $b;\n")
+        other = format_range("int c;\n", "--range", "9:0", "--layout-stdin", "range.slang")
+        self.assertEqual((other.returncode, other.stdout), (1, b""))
+        self.assertIn(b"formatting changed a token", other.stderr)
+        for options in (("--layout-stdin", "range.slang"), ("--range", "0:0", "--layout-stdin", "range.lusl")):
+            self.assertEqual(format_range(layout, *options).returncode, 2)
+
     def test_control_flow_blocks_required_under_every_style(self):
         self.write("valid.lusl", """static const uint32 LIMIT = 2;
 uint32 Compute(in bool isFirst, in bool isSecond)

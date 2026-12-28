@@ -177,13 +177,20 @@ The triangle provider and its v1 adapter ship as `scene_query.slang`
 | Exact ties | World distance, then source identity, instance, mesh-local primitive and packed index (`SceneStableTieOrder`). v1 keeps its packed-order rule. |
 | Mixed input | A v1 query on a view with another representation fails with `InterfaceVersion`; a v2 query on a view no provider serves fails with `InvalidArgument`. |
 
-The analytic provider for spheres, unbounded planes and half-planes ships as
+The analytic provider for spheres, unbounded planes, half-planes and planar masks ships as
 `scene_analytic.slang` ([issue 3684](https://github.com/The-Ludus-Project/Ludus/issues/3684));
 [Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes)
 owns its conventions, materials and limits. A package names its providers in
 `scene_query_providers`. `TriangleScan` is the full-scan control of the BVH. The
-sphere codec stores three payload words and the plane and half-plane codecs two, so codec
-revision 1 and the triangle form are unchanged.
+sphere codec stores three payload words and the plane, half-plane and mask codecs two, so
+codec revision 1 and the triangle form are unchanged.
+
+A [planar mask](../development/render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+(kind and codec 7) keeps its boundaries in unused lanes of the analytic record, so the
+record's size is unchanged. Closest and visibility queries, the edge list and both leg
+tests read that one list. A cooked graph that serves masks declares
+`SCENE_RESOURCE_PLANAR_MASK_QUERIES`; one without the bit refuses a scene with a mask
+before drawing.
 
 The [voxel provider](../development/render-graph-authoring.md#trace-voxel-grids)
 uses all four payload words for the cell and entered face. The V1 CPU cell
@@ -461,7 +468,7 @@ TestVisibilityToEdge(scene, inout queries, SurfaceHit receiver, EdgeHit edge) ->
    Analytic boundaries, mixed providers and edge-to-edge chains are
    outside this first overload. The
    [virtual detector](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector)
-   tests the legs of an analytic half-plane's unbounded edge itself.
+   tests the legs of a half-plane's or planar mask's unbounded edges itself.
 3. Check finite coordinates, nondegenerate geometry and the projected
    along-edge interval and perpendicular residual using bounds from the
    triangle positions and reconstruction arithmetic. Require agreement

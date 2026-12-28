@@ -63,6 +63,8 @@ struct WorldElementOperation final
     /// One to MAX_ELEMENT_FIELDS fields. Their lanes are written in this order.
     BorrowedView<const WorldElementField> Fields;
     /// Components whose edits, on the source or on a dependency, can change the elements.
+    // Designated initializers may leave this out, which -Wmissing-designated-field-initializers otherwise reports.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
     BorrowedView<const std::string_view> Components{};
     /// Positive bound on the elements of one source.
     usize MaxElements = 0;
@@ -171,8 +173,12 @@ struct WorldElementPredicate final
 struct WorldElementFilter final
 {
     /// Up to MAX_ELEMENT_PREDICATES predicates. An element must pass all of them.
+    // Designated initializers may leave this out, which -Wmissing-designated-field-initializers otherwise reports.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
     BorrowedView<const WorldElementPredicate> Predicates{};
     /// Saved elements to keep when HasSubset is true. Extraction fails with Unresolved while one is missing.
+    // Designated initializers may leave this out, which -Wmissing-designated-field-initializers otherwise reports.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
     BorrowedView<const WorldElementId> Subset{};
     /// Whether to keep only Subset. An empty subset keeps nothing.
     bool HasSubset = false;

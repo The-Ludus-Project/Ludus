@@ -60,6 +60,18 @@ struct AnalyticSurfacePick final
                                                 const foundation::math::Affine3& shapeToWorld,
                                                 const foundation::math::Matrix4& worldToClip,
                                                 foundation::Array<SilhouetteSegment>& inoutSegments);
+/// Append a planar mask's selection outline: each edge, three units to each side because it has no end, the two sides
+/// of each opaque strip, one unit long where the screen has no end, and the front normal.
+/// @param mask Valid openings; an invalid mask appends only the normal.
+/// @return False when storage runs out.
+[[nodiscard]] bool AppendPlanarMaskOutline(const graphics::renderer::PlanarMask& mask,
+                                           const foundation::math::Affine3& shapeToWorld,
+                                           const foundation::math::Matrix4& worldToClip,
+                                           foundation::Array<SilhouetteSegment>& inoutSegments);
+/// Bounds of a planar mask's edges and one unit around them, which framing a selected mask uses.
+[[nodiscard]] foundation::math::Aabb3
+ComputePlanarMaskOutlineBounds(const graphics::renderer::PlanarMask& mask,
+                               const foundation::math::Affine3& shapeToWorld) noexcept;
 /// Append the edges of a distance field's local bounds.
 /// @return False when storage runs out.
 [[nodiscard]] bool AppendFieldOutline(const graphics::renderer::BoundedField& field,

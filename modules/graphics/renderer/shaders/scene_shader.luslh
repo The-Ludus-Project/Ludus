@@ -1381,6 +1381,7 @@ extern slang
         Voxel = 4,
         Plane = 3,
         HalfPlane = 5,
+        PlanarMask = 7,
         Field = 6,
     };
     enum class SceneHitCodec : uint32
@@ -1391,6 +1392,7 @@ extern slang
         Voxel = 4,
         Plane = 3,
         HalfPlane = 5,
+        PlanarMask = 7,
         Field = 6,
     };
     struct ScenePrimitive
@@ -1541,7 +1543,8 @@ extern slang
                                     in uint32 slot,
                                     in Ray incomingRay,
                                     out SceneInteraction outInteraction);
-    /// Analytic spheres, unbounded planes and half-planes (scene_analytic.slang), served by the "Analytic" scene query provider.
+    /// Analytic spheres, unbounded planes, half-planes and planar masks (scene_analytic.slang), served by the "Analytic"
+    /// scene query provider.
     static const uint32 SCENE_REPRESENTATION_ANALYTIC;
     static const uint32 SCENE_REPRESENTATION_VOXEL;
     enum class SceneAnalyticKind : uint32
@@ -1549,6 +1552,15 @@ extern slang
         Sphere = 2,
         Plane = 3,
         HalfPlane = 5,
+        PlanarMask = 7,
+    };
+    /// The boundaries of a screen, a half-plane or planar mask, along local x. Crossing one switches between open and
+    /// opaque; a boundary itself is opaque. "Read a planar mask in a graph" in render-graph-authoring.md owns the contract.
+    struct ScenePlanarMask
+    {
+        float32x4 BoundariesLocal;
+        uint32 BoundaryCount;
+        bool IsOpenBelow;
     };
     struct SceneAnalyticSurface
     {
@@ -1561,10 +1573,33 @@ extern slang
         uint32 MaterialIndex;
         uint32 SourceMaterialIndex;
         SceneMaterialKind MaterialKind;
+        ScenePlanarMask Mask;
         bool IsValid;
     };
     uint32 GetAnalyticSurfaceCount(in SceneContext scene);
     SceneAnalyticSurface GetAnalyticSurface(in SceneContext scene, in uint32 index);
+    /// Version of the screen operations below, now 1.
+    static const uint32 SCENE_PLANAR_MASK_API_VERSION;
+    /// Whether local coordinate x lies in an opening of a screen.
+    bool IsScenePlanarMaskOpen(in ScenePlanarMask mask, in float32 x);
+    /// One straight diffraction edge of a screen, without ends. BoundaryId is 2 * opening + end.
+    struct SceneScreenEdge
+    {
+        uint32 SurfaceIndex;
+        uint32 BoundaryId;
+        uint32x2 SourceId;
+        float32 BoundaryLocal;
+        float32x3 PointWorld;
+        float32x3 TangentWorld;
+        float32x3 OpaqueSideWorld;
+        bool IsValid;
+    };
+    /// Number of diffraction edges of one analytic surface: zero for a sphere, a plane or an index out of range.
+    uint32 GetSceneScreenEdgeCount(in SceneContext scene, in uint32 surfaceIndex);
+    SceneScreenEdge GetSceneScreenEdge(in SceneContext scene, in uint32 surfaceIndex, in uint32 edgeIndex);
+    /// Whether an opaque part of any screen crosses a segment that leaves the margin MinDistanceWorld out at both ends.
+    /// The screen of owned is skipped only when an end of the segment lies on that edge's line. Charges no query.
+    bool IsSceneScreenSegmentBlocked(in SceneContext scene, in Ray segment, in SceneScreenEdge owned);
     /// Bounded distance fields (scene_field.slang), served by the "Field" scene query provider.
     static const uint32 SCENE_REPRESENTATION_FIELD;
     struct SceneField
@@ -1684,7 +1719,7 @@ extern slang
     uint32 GetSceneDetectorCellSampleCount(in SceneDetector detector);
     /// World position of one sample of a cell. Sample 0 is the cell's centre.
     float32x3 GetSceneDetectorSamplePosition(in SceneDetector detector, in uint32 cellIndex, in uint32 cellSample);
-    /// The field at a point: the straight path plus one diffraction at each half-plane's unbounded edge.
+    /// The field at a point: the straight path plus one diffraction at each unbounded edge of a half-plane or planar mask.
     SceneDetectorSample MeasureSceneDetectorPoint(in SceneContext scene,
                                                   inout RayQueryContext queries,
                                                   in SceneDetector detector,
@@ -1701,6 +1736,24 @@ extern slang
                                               in SceneDetectorCellSum sum);
     /// Status of a sample or cell header. Zeroed memory reads as Unwritten.
     SceneDetectorStatus GetSceneDetectorStatus(in uint32 header);
+    /// One cell's parallelogram: its centre, the half axes to the edges of increasing columns and rows, and its area.
+    struct SceneDetectorFootprint
+    {
+        float32x3 CenterWorld;
+        float32x3 HalfAxisXWorld;
+        float32x3 HalfAxisYWorld;
+        float32 AreaWorld;
+    };
+    SceneDetectorFootprint GetSceneDetectorCellFootprint(in SceneDetector detector, in uint32 cellIndex);
+    /// Coordinates of a position's projection on the detector's plane; the window holds those in [0, 1).
+    float32x2 GetSceneDetectorWindowPosition(in SceneDetector detector, in float32x3 positionWorld);
+    /// The cell that holds a window position; false outside the window.
+    bool TryFindSceneDetectorCell(in SceneDetector detector, in float32x2 window, out uint32 outCellIndex);
+    /// Where a ray meets the detector's unbounded plane, from either side; false for a miss or a parallel ray.
+    bool TryIntersectSceneDetectorPlane(in SceneDetector detector,
+                                        in Ray ray,
+                                        out float32 outDistanceWorld,
+                                        out float32x2 outWindow);
     /// Where a ray meets the detector's window. The window is passive: only a graph that draws it tests it.
     bool TryIntersectSceneDetector(in SceneDetector detector,
                                    in Ray ray,

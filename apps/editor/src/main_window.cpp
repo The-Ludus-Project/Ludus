@@ -50,6 +50,7 @@
 #include "internal/search_tool_window.h"
 #include "internal/settings_page.h"
 #include "internal/setup_guidance.h"
+#include "internal/shader_formatting.h"
 #include "internal/state_view.h"
 #include "internal/status_readiness.h"
 #include "internal/target_platforms.h"
@@ -1670,6 +1671,7 @@ void MainWindow::OnStateChanged()
         SetProjectWorkspace(root, false);
         World_->SetProject(root, state.ProjectEpoch);
         Renderer_->SetProject(QFileInfo(state.DescriptorPath).absolutePath(), state.ProjectEpoch);
+        mShaderFormatting->SetProjectRoot(QFileInfo(state.DescriptorPath).absolutePath());
         // A new epoch drops the previous project's code hosts; a reload reopens
         // them fresh, so no view keeps editing a stale document identity. Binding
         // recovery here reads the project's crash journal before tabs restore.
@@ -1709,6 +1711,7 @@ void MainWindow::OnStateChanged()
         World_->SetProject({}, state.ProjectEpoch);
         Scripts_->SetProject({}, {}, {});
         Renderer_->SetProject({}, state.ProjectEpoch);
+        mShaderFormatting->SetProjectRoot({});
         // Closing the project flushes a final recovery checkpoint, then retires
         // its code hosts and tabs and unbinds the journal (empty project root).
         mCodeArea->FlushRecovery();

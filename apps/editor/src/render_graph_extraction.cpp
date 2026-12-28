@@ -337,6 +337,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         renderer::AnalyticSurface surface;
         surface.SourceId = source.SourceId;
         surface.Kind = source.Kind;
+        surface.Mask = source.Mask;
         surface.ShapeToWorld = source.ShapeToWorld;
         surface.MaterialIndex = static_cast<uint32>(extraction.Materials.size());
         extraction.Materials.append(material);

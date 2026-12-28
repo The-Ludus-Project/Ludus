@@ -28,6 +28,9 @@ struct LexInput final
     foundation::uint32 LocationBase = 0;
     /// True to emit TokenKind::Comment tokens instead of dropping comments; the formatter needs them.
     bool ShouldKeepComments = false;
+    /// True to also accept what Slang can spell and LUSL cannot: `$` in names, raw strings, character
+    /// literals and any string escape. Each becomes one Identifier or String token.
+    bool HasSlangSpellings = false;
 };
 
 /// Result of LexText.
