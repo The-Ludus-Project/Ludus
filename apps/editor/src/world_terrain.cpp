@@ -906,12 +906,14 @@ bool BuildTerrainParts(const QJsonObject& recipe,
             {
                 const uint32 corner = z * columns + x;
                 const uint32 nextRow = corner + columns;
+                // The (0,0)-(1,1) diagonal of docs/architecture/terrain.md, so contact queries, foliage roots and
+                // the drawn ground agree between samples as well as on them.
                 mesh.Indices.append(corner);
                 mesh.Indices.append(nextRow);
-                mesh.Indices.append(corner + 1);
-                mesh.Indices.append(corner + 1);
-                mesh.Indices.append(nextRow);
                 mesh.Indices.append(nextRow + 1);
+                mesh.Indices.append(corner);
+                mesh.Indices.append(nextRow + 1);
+                mesh.Indices.append(corner + 1);
             }
         }
     }

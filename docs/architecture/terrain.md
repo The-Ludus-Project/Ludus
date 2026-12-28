@@ -179,7 +179,11 @@ from `(0,0)` to `(1,1)` in every cell and upward triangle winding. Contact heigh
 is piecewise planar barycentric interpolation on those triangles. Bilinear
 height is a differently shaped surface inside a nonplanar cell; expose it only
 as an explicitly named field sample for tools/shading. Importers, queries and
-physics adapters must agree on the diagonal and hole convention.
+physics adapters must agree on the diagonal and hole convention. World terrain
+meshes, water sheets, landform guides and lake shores use the same diagonal, so
+foliage roots rest on the drawn ground between samples too. Worlds saved before
+this correction keep their sample heights; only the fold inside a nonplanar cell
+changes sides when they are opened.
 
 Use one height origin and quantum per terrain revision, with an explicit
 unsigned 16-bit or signed 32-bit encoding. Decode as origin plus quantum times
