@@ -8,13 +8,14 @@
 #include "internal/code_document_controller.h"
 #include "internal/code_editor.h"
 #include "internal/code_format_repair.h"
+#include "internal/code_formatter.h"
+#include "internal/shader_format_result.h"
 
 #include <QByteArray>
 #include <QDir>
 #include <QList>
 
 #include <new>
-#include <string_view>
 
 namespace ludus::editor
 {
@@ -23,57 +24,6 @@ namespace
 using namespace foundation;
 namespace language = tooling::shader_language;
 
-QString DescribeFailure(const language::FormatResult& result)
-{
-    const QString reason = result.Diagnostics.IsEmpty() == true
-                               ? QStringLiteral("it does not lex")
-                               : QString::fromUtf8(result.Diagnostics[0].Message.GetData(),
-                                                   static_cast<isize>(result.Diagnostics[0].Message.GetSize()));
-    return QStringLiteral("LUSL could not format this source (%1); the source was retained. Fix the error and "
-                          "format again.")
-        .arg(reason);
-}
-
-/// Publish the formatter's edits as one undo step and describe the outcome.
-QString Publish(CodeDocumentController& inoutDocument,
-                const CodeTextCapture& capture,
-                const language::FormatResult& result,
-                const QString& subject)
-{
-    if (result.Edits.IsEmpty() == true)
-    {
-        return QStringLiteral("%1 is already formatted.").arg(subject);
-    }
-    QList<CodeTextEdit> edits;
-    edits.reserve(static_cast<isize>(result.Edits.GetSize()));
-    for (const language::FormatEdit& edit : result.Edits)
-    {
-        edits.append(CodeTextEdit
-        {
-            .StartBytes = edit.Original.Offset,
-            .RemovedBytes = edit.Original.Size,
-            .Inserted = {result.Text.GetData() + edit.ReplacementOffset, edit.ReplacementSize},
-        });
-    }
-    switch (inoutDocument.ApplyWhitespaceEdits(capture.Identity,
-                                               {edits.constData(), static_cast<usize>(edits.size())},
-                                               true))
-    {
-        case CodeEditStatus::Ok:
-            return QStringLiteral("%1 formatted; Save publishes the draft.").arg(subject);
-        case CodeEditStatus::Capacity:
-            return QStringLiteral("The formatted source would exceed the file limit; the source was retained.");
-        case CodeEditStatus::Conflict:
-            return QStringLiteral("Formatting was rejected because the source changed; the source was retained.");
-        case CodeEditStatus::InvalidText:
-            return QStringLiteral("Formatting was rejected because the verified layout could not be mapped; the source "
-                                  "was retained. Report this source as a formatter defect.");
-        case CodeEditStatus::Unavailable:
-            return QStringLiteral("This source is read-only. Open the editable source to format it.");
-    }
-    LUDUS_UNREACHABLE();
-}
-
 QString FormatWhole(CodeDocumentController& inoutDocument, const language::FormatStyle& style)
 {
     const CodeTextCapture capture = inoutDocument.Capture();
@@ -81,9 +31,10 @@ QString FormatWhole(CodeDocumentController& inoutDocument, const language::Forma
     if (language::FormatSource({capture.Text.constData(), static_cast<usize>(capture.Text.size())}, style, result) !=
         language::Status::Ready)
     {
-        return DescribeFailure(result);
+        return DescribeFormatFailure(QStringLiteral("LUSL"), result);
     }
-    return Publish(inoutDocument, capture, result, QStringLiteral("Source"));
+    bool isAccepted = false;
+    return PublishFormatResult(inoutDocument, capture, result, QStringLiteral("Source"), isAccepted);
 }
 
 QString
@@ -91,16 +42,7 @@ FormatSelected(CodeEditor& inoutEditor, CodeDocumentController& inoutDocument, c
 {
     const CodeTextCapture capture = inoutDocument.Capture();
     const QList<CodeTextSelection> selections = inoutDocument.CaptureSelectionSet();
-    QList<language::FormatSpan> spans;
-    spans.reserve(selections.size());
-    bool hasSelection = false;
-    for (const CodeTextSelection& selection : selections)
-    {
-        const usize low = qMin(selection.AnchorBytes, selection.CaretBytes);
-        const usize high = qMax(selection.AnchorBytes, selection.CaretBytes);
-        spans.append(language::FormatSpan{ .Offset = low, .Size = high - low });
-        hasSelection = hasSelection == true || low != high;
-    }
+    const QList<language::FormatSpan> spans = MakeFormatSpans(selections);
     language::FormatRefusal refusal;
     language::FormatResult result;
     const language::Status status =
@@ -111,37 +53,30 @@ FormatSelected(CodeEditor& inoutEditor, CodeDocumentController& inoutDocument, c
                                    result);
     if (refusal.Reason != language::FormatRefusalReason::None)
     {
-        const std::string_view reason = language::DescribeFormatRefusal(refusal.Reason);
-        const auto select = [](const language::FormatSpan& span) {
-            return CodeTextSelection{ .AnchorBytes = span.Offset, .CaretBytes = span.Offset + span.Size };
-        };
-        const CodeFormatRepair repair
-        {
-            .Capture = capture,
-            .Reason = QString::fromUtf8(reason.data(), static_cast<isize>(reason.size())),
-            .SelectionIndex = refusal.SelectionIndex,
-            .Statement = select(refusal.Statement),
-            .Declaration = select(refusal.Declaration),
-        };
+        const CodeFormatRepair repair = MakeFormatRepair(capture, refusal);
         ShowCodeFormatRepair(inoutEditor, inoutDocument, repair);
         return repair.Reason;
     }
     if (status != language::Status::Ready)
     {
-        return DescribeFailure(result);
+        return DescribeFormatFailure(QStringLiteral("LUSL"), result);
     }
-    return Publish(inoutDocument,
-                   capture,
-                   result,
-                   hasSelection == true ? QStringLiteral("Selection") : QStringLiteral("Statement"));
+    bool isAccepted = false;
+    return PublishFormatResult(inoutDocument, capture, result, DescribeFormatSubject(selections), isAccepted);
 }
 } // namespace
 
 QString DescribeRangeFormatting(CodeLanguage language)
 {
-    return language == CodeLanguage::Lusl
+    if (language == CodeLanguage::Slang && CodeFormatter::IsAvailable() == false)
+    {
+        return QStringLiteral(
+            "Slang is formatted by clang-format, which a browser cannot run. Format this source in the "
+            "desktop editor.");
+    }
+    return language == CodeLanguage::Lusl || language == CodeLanguage::Slang
                ? QString()
-               : QStringLiteral("It formats LUSL shaders. Use Format Document for this source.");
+               : QStringLiteral("It formats LUSL and Slang shaders. Use Format Document for this source.");
 }
 
 LuslFormatCache::LuslFormatCache() noexcept = default;

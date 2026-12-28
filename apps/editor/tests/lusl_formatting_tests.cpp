@@ -273,7 +273,7 @@ TEST_CASE("Whitespace maps keep a position with its token", "[editor][text][lusl
     CodeWhitespaceMap map;
     CHECK(CodeWhitespaceMap::Make(u"a = b;", u"a = c;", map) == false);
     CHECK(CodeWhitespaceMap::Make(u"a b", u"a b c", map) == false);
-    CHECK(CodeWhitespaceMap::Make(u"", u"a", map) == false);
+    CHECK(CodeWhitespaceMap::Make(QStringView{}, u"a", map) == false);
     REQUIRE(CodeWhitespaceMap::Make(u"a b", u"a b", map) == true);
     CHECK(map.IsIdentity() == true);
     CHECK(map.MapCaret(2) == 2);
@@ -793,7 +793,7 @@ TEST_CASE("Both keymap profiles run and rebind the formatting commands", "[edito
 
         // Pressing the shortcut where it cannot run says why.
         QSignalSpy unavailable(&view.Editor, &CodeEditor::UnavailableCommandRequested);
-        view.Editor.SetFormatSelectionUnavailableReason(DescribeRangeFormatting(CodeLanguage::Slang));
+        view.Editor.SetFormatSelectionUnavailableReason(DescribeRangeFormatting(CodeLanguage::Cpp));
         QTest::keyClick(&view.Editor, Qt::Key_F, Qt::AltModifier | Qt::ShiftModifier);
         REQUIRE(unavailable.size() == 1);
         CHECK(unavailable.first().first().toString().contains(QStringLiteral("Use Format Document")) == true);

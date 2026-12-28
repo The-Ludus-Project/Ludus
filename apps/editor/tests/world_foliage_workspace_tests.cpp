@@ -4,6 +4,7 @@
 #include "viewport_fixture.h"
 
 #include "entropy_fixture.h"
+#include "foliage_fixture.h"
 #include "internal/builtin_world.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_graph_preview.h"
@@ -34,6 +35,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QHash>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -46,6 +48,7 @@
 #include <QQuickWindow>
 #include <QScreen>
 #include <QSet>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -435,6 +438,108 @@ TEST_CASE("The Paint Foliage dock paints, erases and reopens with Properties hid
     CHECK(workspace.Document().Draft() == painted);
     CHECK(CookClean(workspace.Document(), dock.Key).Pages == pages);
     REQUIRE(QTest::qWaitFor([&]() { return dock.GetShownBuild().Pages == pages; }, WAIT_MILLISECONDS) == true);
+}
+
+TEST_CASE("Paint Foliage edits only the layer it names", "[editor][world][foliage]")
+{
+#if defined(Q_OS_WIN)
+    const tests::ScopedViewportMode viewportMode(QByteArrayLiteral("native"));
+#endif
+    Dock dock(1);
+    WorldWorkspace& workspace = dock.Workspace;
+    dock.Open();
+    // Each viewport has its own label; the scene viewport's stays empty.
+    const QLabel* target = dock.RenderOrNull->GetViewport().findChild<QLabel*>(QStringLiteral("viewportTerrainLabel"));
+    REQUIRE(target != nullptr);
+    const QLabel* status = dock.Find<QLabel>("worldTerrainStatus");
+    QListWidget* layers = dock.Find<QListWidget>("worldFoliageLayers");
+    const QPointF centrePixel = dock.FramePixel.center();
+    const QStringList names{QStringLiteral("Conifer (layer 1)"), QStringLiteral("Grass (layer 2)")};
+    dock.AddLayer(foliage_species::CONIFER);
+    dock.ChooseTool(WorldFoliageTool::Paint);
+    dock.Find<QDoubleSpinBox>("worldFoliageRadius")->setValue(6);
+    dock.Drag(centrePixel - QPointF(40, 0), QPointF(80, 0));
+    dock.AddLayer(foliage_species::GRASS);
+    dock.Drag(centrePixel - QPointF(40, 0), QPointF(80, 0));
+    CHECK(target->isVisible() == true);
+    CHECK(target->text().contains(QStringLiteral("Paint: ") + names[1]) == true);
+
+    // Erase in the overlap with each layer in turn. The brush and the live stroke name their layer, and the other
+    // layer keeps its strokes and every plant.
+    dock.Find<QDoubleSpinBox>("worldFoliageRadius")->setValue(4);
+    dock.ChooseTool(WorldFoliageTool::Erase);
+    for (int32 row = 1; row >= 0; --row)
+    {
+        INFO("erased row " << row);
+        const uint16 erased = row == 0 ? TREES : GRASS;
+        const uint16 kept = row == 0 ? GRASS : TREES;
+        const QJsonObject beforeDraft = workspace.Document().Draft();
+        const WorldFoliageBuild before = dock.GetShownBuild();
+        const QByteArray view = dock.GetScene().Identity;
+
+        // Choosing another layer during a drag drops the stroke instead of moving it to that layer.
+        layers->setCurrentRow(row);
+        CHECK(target->text().contains(QStringLiteral("Erase: ") + names[row]) == true);
+        dock.PressAndMove(centrePixel, QPointF(20, 0));
+        CHECK(status->text().contains(QStringLiteral("Erasing ") + names[row]) == true);
+        layers->setCurrentRow(1 - row);
+        CHECK(dock.GetInteraction().Release() == false);
+        CHECK(target->text().contains(QStringLiteral("Erase: ") + names[1 - row]) == true);
+        CHECK(workspace.Document().Draft() == beforeDraft);
+        CHECK(dock.GetScene().Identity == view);
+
+        layers->setCurrentRow(row);
+        dock.Drag(centrePixel, QPointF(20, 0));
+        const WorldFoliageBuild after = dock.GetShownBuild();
+        CHECK(tests::DescribeFoliagePlants(after, kept) == tests::DescribeFoliagePlants(before, kept));
+        CHECK(after.LayerPlacements.value(erased) < before.LayerPlacements.value(erased));
+        const WorldFoliageSettings settings = ReadSettings(workspace.Document(), dock.Key);
+        CHECK(settings.Layers[row].Strokes.size() == 2);
+        CHECK(settings.Layers[1 - row].Strokes.size() == (row == 1 ? 1 : 2));
+        CHECK(after.Pages == CookClean(workspace.Document(), dock.Key).Pages);
+    }
+
+    // Each layer keeps its own drafted density while the other is selected. Apply writes only the drafted layer.
+    const QJsonObject accepted = workspace.Document().Draft();
+    const WorldFoliageBuild sparse = dock.GetShownBuild();
+    const WorldFoliageSettings saved = ReadSettings(workspace.Document(), dock.Key);
+    QDoubleSpinBox* density = dock.Find<QDoubleSpinBox>("worldFoliageDensity");
+    layers->setCurrentRow(0);
+    const float64 treeDensity = density->value();
+    layers->setCurrentRow(1);
+    const float64 grassDensity = density->value();
+    density->setValue(grassDensity * 1.5);
+    dock.WaitForReady();
+    layers->setCurrentRow(0);
+    CHECK(density->value() == treeDensity);
+    layers->setCurrentRow(1);
+    CHECK(density->value() == grassDensity * 1.5);
+    layers->setCurrentRow(0);
+    CHECK(workspace.Document().Draft() == accepted);
+    dock.Find<QPushButton>("worldTerrainCommit")->click();
+    const WorldFoliageBuild dense = dock.GetShownBuild();
+    const WorldFoliageSettings applied = ReadSettings(workspace.Document(), dock.Key);
+    CHECK(applied.Layers[0].Density == saved.Layers[0].Density);
+    CHECK(applied.Layers[1].Density > saved.Layers[1].Density);
+    CHECK(applied.Layers[1].Strokes.size() == saved.Layers[1].Strokes.size());
+    CHECK(tests::DescribeFoliagePlants(dense, TREES) == tests::DescribeFoliagePlants(sparse, TREES));
+    CHECK(dense.LayerPlacements.value(GRASS) > sparse.LayerPlacements.value(GRASS));
+    CHECK(tests::AreSharedPlantsEqual(tests::DescribeFoliagePlants(sparse, GRASS),
+                                      tests::DescribeFoliagePlants(dense, GRASS)) == true);
+
+    // The whole density change is one undo step, and the saved World grows the same plants.
+    const QJsonObject changed = workspace.Document().Draft();
+    workspace.Undo();
+    CHECK(workspace.Document().Draft() == accepted);
+    CHECK(CookClean(workspace.Document(), dock.Key).Pages == sparse.Pages);
+    workspace.Redo();
+    CHECK(workspace.Document().Draft() == changed);
+    dock.Find<QPushButton>("worldTerrainCancel")->click();
+    CHECK(target->isVisible() == false);
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(workspace.Open(dock.Path) == true);
+    CHECK(workspace.Document().Draft() == changed);
+    CHECK(CookClean(workspace.Document(), dock.Key).Pages == dense.Pages);
 }
 
 TEST_CASE("Foliage layer settings stay a draft until they are applied", "[editor][world][foliage]")

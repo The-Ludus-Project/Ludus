@@ -10,6 +10,7 @@
 #include <QTest>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 // World Data declarations, their project file, field mapping and packed preview (issue 4207), without widgets.
 
@@ -289,6 +290,28 @@ TEST_CASE("The packed preview follows a rotating parent, membership and its last
     CHECK(snapshot.ActiveCount == 0);
     CHECK(snapshot.Bytes.isEmpty() == true);
     CHECK(snapshot.Version > rotated);
+}
+
+TEST_CASE("An optical object follows its hinge", "[editor][world-data]")
+{
+    const bool isLight = GENERATE(false, true);
+    CAPTURE(isLight);
+    PreviewFixture fixture(isLight == true ? QStringLiteral("Point Light") : QStringLiteral("Analytic Half-Plane"));
+    fixture.Entry.Selection.Component = isLight == true ? QStringLiteral("light") : QStringLiteral("analyticSurface");
+    QString error;
+    REQUIRE(fixture.World.Document.SetTransformParent({fixture.World.Left}, fixture.World.Hinge, error) == true);
+    constexpr double QUARTER_TURN = 90;
+    fixture.World.RotateHinge(QUARTER_TURN);
+    const bool isRefreshed = fixture.Refresh();
+    INFO(fixture.Preview.GetSnapshot().Problem.toStdString());
+    REQUIRE(isRefreshed == true);
+    REQUIRE(fixture.Preview.GetSnapshot().ActiveCount == 2);
+    // The child at X = 1 m now sits at Y = 1 m.
+    REQUIRE(fixture.Preview.GetRow(0).Entity == fixture.World.Left);
+    const QStringList origin =
+        fixture.Preview.GetRow(0).Values.first().remove(QLatin1Char(' ')).split(QLatin1Char(','));
+    REQUIRE(origin.size() == 3);
+    CHECK(qAbs(origin[1].toDouble() - 1) < 1e-6);
 }
 
 TEST_CASE("Entities without a mesh give their authored pose", "[editor][world-data]")

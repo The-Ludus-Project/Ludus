@@ -143,8 +143,9 @@ OracleResult MeasureWithOracle(const HumanRig& rig, const HumanClip& clip)
         result.LeftGripDrift = Max(result.LeftGripDrift, Distance(gripAnchor, ComputeAnchor(full, grip)));
         result.LeftElbowMinimum =
             Min(result.LeftElbowMinimum, MeasurePerimeter(elbow, full) / MeasurePerimeter(elbow, bind));
-        // The first authored contact of the walk holds the left sole.
-        if (clip.Contacts[0].SocketId == sole.SocketId && time <= clip.Contacts[0].EndSeconds)
+        // The first authored contact of the walk holds the left sole; upper-body motions have no contact.
+        if (clip.Contacts.IsEmpty() == false && clip.Contacts[0].SocketId == sole.SocketId &&
+            time <= clip.Contacts[0].EndSeconds)
         {
             const Vector3d travel = Widen(clip.Clip.GetRootEnd().Translation) * (time / clip.Clip.GetDurationSeconds());
             const Vector3d world = MovePoint(pose[sole.Joint], Widen(sole.Local.Translation)) + travel;
@@ -283,6 +284,25 @@ TEST_CASE_METHOD(MotionFixture, "A walk and a held-out reach match an independen
                 CHECK(m.Loops[LEFT_ELBOW_LOOP].MinimumRatio < 0.85);
                 CHECK(Clip.Clip.GetRootMode() == ludus::animation::RootMotionMode::None);
             }
+        }
+    }
+}
+
+TEST_CASE_METHOD(MotionFixture, "The character demo's motions hold every declared limit on both builds")
+{
+    for (const std::string_view name :
+         {std::string_view{"idle"}, std::string_view{"run"}, std::string_view{"carry"}, std::string_view{"aim"}})
+    {
+        const Bytes motion = ReadMotion(name);
+        for (const RigCook* cook : {&Neutral, &HeldOut})
+        {
+            INFO(name << " on " << (cook == &Neutral ? "neutral" : "held-out"));
+            REQUIRE(Cook(View(motion), cook->Rig) == GenerationStatus::Success);
+            HumanMotionMeasurements measurements;
+            CHECK(TryEvaluateHumanMotion(cook->Rig, Clip, MATCHED_TIMES, measurements, Report) ==
+                  GenerationStatus::Success);
+            CHECK(Report.Issue == HumanMotionIssue::None);
+            CHECK(MeasureWithOracle(cook->Rig, Clip).SkinningError <= SKINNING_METRES);
         }
     }
 }

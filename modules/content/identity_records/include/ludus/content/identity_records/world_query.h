@@ -62,6 +62,8 @@ struct WorldQueryMember final
     ResourceId Key;
     /// Content revision of the selected component and pose, including scene ancestors.
     Digest FieldRevision;
+    /// Renderer identity derived from the stable key. Resolve in the same scene generation and reject collisions.
+    uint64 SourceId = 0;
 };
 
 /// One accepted publication, scoped to the caller's active World and query.

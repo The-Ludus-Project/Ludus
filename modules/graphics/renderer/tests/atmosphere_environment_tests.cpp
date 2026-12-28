@@ -718,3 +718,56 @@ TEST_CASE("Cloud layer weather packs its coverage threshold and reduces the wind
     invalid.Weather.IsEnabled = false;
     reject(invalid);
 }
+
+TEST_CASE("Weather packing respects the whole map and rejects a malformed cell before publication",
+          "[atmosphere][cloud-layer]")
+{
+    renderer::AtmosphereDescription atmosphere;
+    atmosphere.IsEnabled = true;
+    atmosphere.SurfaceAnchorWorld = {100, 0, -250};
+    atmosphere.Clouds.IsEnabled = true;
+    renderer::CloudLayerWeather& weather = atmosphere.Clouds.Weather;
+    weather.IsEnabled = true;
+    weather.Erosion = 0.125F;
+    renderer::CloudWeatherMap& map = weather.Map;
+    map.IsEnabled = true;
+    map.CenterWorld = {160, -210};
+    map.SpacingMetres = {1000, 500};
+    renderer::ViewDescription camera;
+    camera.CameraPosition = {100, 2, -250};
+    renderer::internal::CloudLayerUniform uniform;
+    const auto pack = [&]() { return renderer::internal::TryPackCloudLayer(atmosphere, camera, uniform); };
+
+    // Scalar coverage cannot fill a cleared grid, and a clear reference column cannot hide another cell.
+    weather.Coverage = 1;
+    REQUIRE(pack() == true);
+    CHECK(uniform.AxisXWorld.W == 0);
+    weather.Coverage = 0;
+    constexpr usize LAST = renderer::CloudWeatherMap::CELL_COUNT - 1;
+    map.Cells[LAST] = { .Coverage = 1, .Type = 0.5F, .Density = 2 };
+    REQUIRE(pack() == true);
+    REQUIRE(uniform.AxisXWorld.W == 1);
+    CHECK(uniform.Detail.X == weather.Erosion);
+    CHECK(uniform.MapTransform == math::Vector4{60, 40, 0.001F, 0.002F});
+    CHECK(uniform.MapCells[LAST].X < 0);
+    CHECK(uniform.MapCells[LAST].Y == 0.5F);
+    CHECK(uniform.MapCells[LAST].Z == 1);
+    CHECK(uniform.MapCells[0].Z == 0.5F);
+    CHECK(uniform.Medium.Z == 2 * atmosphere.Clouds.ExtinctionPerMetre);
+
+    const renderer::internal::CloudLayerUniform accepted = uniform;
+    map.Cells[LAST].Type = 2;
+    CHECK(pack() == false);
+    map.Cells[LAST].Type = 1;
+    map.SpacingMetres.Y = 0;
+    CHECK(pack() == false);
+    camera.OrthographicCamera = true;
+    CHECK(pack() == false);
+    camera.OrthographicCamera = false;
+    map.SpacingMetres.Y = 1;
+    weather.Erosion = -1;
+    CHECK(pack() == false);
+    CHECK(uniform.MapCells == accepted.MapCells);
+    CHECK(uniform.MapTransform == accepted.MapTransform);
+    CHECK(uniform.Detail == accepted.Detail);
+}

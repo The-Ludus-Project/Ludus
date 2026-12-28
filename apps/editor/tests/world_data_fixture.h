@@ -23,7 +23,7 @@ class WorldDataFieldTree;
 
 namespace ludus::editor::tests
 {
-/// Two objects of one preset at X = 1 m and 2 m, and a hinge. A hinge can carry a Cube but not a half-plane.
+/// Two objects of one preset at X = 1 m and 2 m, and a hinge that can carry them.
 class WorldDataTestWorld final
 {
 public:

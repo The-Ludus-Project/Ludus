@@ -4,6 +4,7 @@
 #include "foundation_math.luslh"
 static const uint32 ATMOSPHERE_CLIP_ROWS = 4;
 static const uint32 SURFACE_CLOUD_LAYER_UNIFORM_ROWS = LUDUS_CLOUD_LAYER_UNIFORM_ROWS;
+static const uint32 SURFACE_CLOUD_MAP_CELLS = LUDUS_CLOUD_MAP_CELLS;
 static const uint32 SURFACE_AURORA_LAYER_UNIFORM_ROWS = LUDUS_AURORA_LAYER_UNIFORM_ROWS;
 static const uint32 SURFACE_VOXEL_CLOUD_UNIFORM_ROWS = LUDUS_VOXEL_CLOUD_UNIFORM_ROWS;
 extern slang
@@ -85,6 +86,9 @@ extern slang
         float32x4 ShadowWorld;
         float32x4 MoonWorld;
         float32x4 LunarIlluminance;
+        float32x4 Detail;
+        float32x4 MapTransform;
+        float32x4 MapCells[SURFACE_CLOUD_MAP_CELLS];
     };
     struct CloudLayerSegment
     {

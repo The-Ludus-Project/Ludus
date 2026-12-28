@@ -2,6 +2,7 @@
 // cooked pages, so a test that passes describes what an exported World carries.
 
 #include "entropy_fixture.h"
+#include "foliage_fixture.h"
 #include "internal/builtin_world.h"
 #include "internal/playable_world.h"
 #include "internal/preview_lighting.h"
@@ -18,6 +19,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -129,25 +131,6 @@ void AppendStroke(uint16 layerId,
     REQUIRE(isAppended == true);
 }
 
-/// Exact identity and transform of every plant of a layer.
-[[nodiscard]] QSet<QString> DescribePlants(const WorldFoliageBuild& build, uint16 layerId)
-{
-    QSet<QString> descriptions;
-    for (const WorldFoliagePlant& plant : CollectWorldFoliagePlants(build, layerId))
-    {
-        descriptions.insert(QStringLiteral("%1/%2/%3/%4 %5 %6 %7 %8")
-                                .arg(plant.Key.Layer)
-                                .arg(plant.Key.CellX)
-                                .arg(plant.Key.CellZ)
-                                .arg(plant.Key.Slot)
-                                .arg(static_cast<float64>(plant.PositionMesh.X), 0, 'g', 9)
-                                .arg(static_cast<float64>(plant.PositionMesh.Y), 0, 'g', 9)
-                                .arg(static_cast<float64>(plant.PositionMesh.Z), 0, 'g', 9)
-                                .arg(static_cast<float64>(plant.Scale), 0, 'g', 9));
-    }
-    return descriptions;
-}
-
 /// Rise over run of the terrain triangle below a position, from the drawn mesh rather than the cook's sampler.
 struct GroundProbe final
 {
@@ -250,7 +233,7 @@ TEST_CASE("Painting one foliage layer recooks only its reach and leaves the othe
     AddLayer(foliage_species::GRASS, 0, recipe);
     WorldFoliageBuild build;
     Cook(recipe, build);
-    const QSet<QString> trees = DescribePlants(build, TREES);
+    const QHash<QString, QString> trees = tests::DescribeFoliagePlants(build, TREES);
     REQUIRE(trees.isEmpty() == false);
     REQUIRE(build.LayerPlacements.value(GRASS) == 0);
     const uint32 pageCount = build.RecookedPages;
@@ -262,7 +245,7 @@ TEST_CASE("Painting one foliage layer recooks only its reach and leaves the othe
     CHECK(build.RecookedPages > 0);
     CHECK(build.RecookedPages < pageCount);
     CHECK(build.RecookedPages + build.ReusedPages == pageCount);
-    CHECK(DescribePlants(build, TREES) == trees);
+    CHECK(tests::DescribeFoliagePlants(build, TREES) == trees);
     bool isLeftPlanted = false;
     bool isRightPlanted = false;
     for (const WorldFoliagePlant& plant : CollectWorldFoliagePlants(build, GRASS))
@@ -372,6 +355,215 @@ TEST_CASE("Foliage painted over a slope boundary grows only on admitted ground",
     WorldFoliageBuild unrestricted;
     Cook(recipe, unrestricted);
     CHECK(unrestricted.PlacementCount > build.PlacementCount);
+}
+
+TEST_CASE("Erasing one overlapping foliage layer keeps the other layer's mask and plants", "[editor][world][foliage]")
+{
+    // Conifers and grass keep distance only from their own kind, so no rule connects the two layers. Both strokes
+    // cross x = 0, a page seam.
+    const QList<math::Vector2> bandMesh{{-8, 0}, {8, 0}};
+    constexpr float32 BAND_RADIUS_METRES = 5;
+    constexpr float32 ERASER_RADIUS_METRES = 4;
+    QJsonObject recipe = MakeRecipe(1);
+    AddLayer(foliage_species::CONIFER, 0, recipe);
+    AddLayer(foliage_species::GRASS, 0, recipe);
+    AppendStroke(TREES, WorldFoliageStrokeKind::Density, 1, bandMesh, BAND_RADIUS_METRES, recipe);
+    AppendStroke(GRASS, WorldFoliageStrokeKind::Density, 1, bandMesh, BAND_RADIUS_METRES, recipe);
+    WorldFoliageBuild painted;
+    Cook(recipe, painted);
+    const WorldFoliageSettings before = ReadSettings(recipe);
+    for (const uint16 erased : {TREES, GRASS})
+    {
+        const uint16 kept = erased == TREES ? GRASS : TREES;
+        INFO("erased layer " << erased);
+        QJsonObject edited = recipe;
+        AppendStroke(erased, WorldFoliageStrokeKind::Clear, 1, {{-2, 0}, {2, 0}}, ERASER_RADIUS_METRES, edited);
+        WorldFoliageBuild build = painted;
+        Cook(edited, build);
+        CHECK(tests::DescribeFoliagePlants(build, kept) == tests::DescribeFoliagePlants(painted, kept));
+        CHECK(build.LayerPlacements.value(erased) < painted.LayerPlacements.value(erased));
+        CHECK(tests::AreSharedPlantsEqual(tests::DescribeFoliagePlants(painted, erased),
+                                          tests::DescribeFoliagePlants(build, erased)) == true);
+        const WorldFoliageSettings after = ReadSettings(edited);
+        REQUIRE(after.Layers.size() == before.Layers.size());
+        bool isKeptMaskEqual = true;
+        bool isErasedMaskEqual = true;
+        for (const math::Vector3& positionMesh : BuildGround(edited).Mesh.Positions)
+        {
+            const math::Vector2 sampleMesh{positionMesh.X, positionMesh.Z};
+            for (qsizetype i = 0; i < after.Layers.size(); ++i)
+            {
+                const WorldFoliageMask old = ComputeWorldFoliageMask(before.Layers[i], sampleMesh);
+                const WorldFoliageMask current = ComputeWorldFoliageMask(after.Layers[i], sampleMesh);
+                bool& inoutIsEqual = after.Layers[i].Id == kept ? isKeptMaskEqual : isErasedMaskEqual;
+                inoutIsEqual =
+                    inoutIsEqual == true && old.Coverage == current.Coverage && old.Clearing == current.Clearing;
+            }
+        }
+        CHECK(isKeptMaskEqual == true);
+        CHECK(isErasedMaskEqual == false);
+        WorldFoliageBuild clean;
+        Cook(edited, clean);
+        CHECK(clean.Pages == build.Pages);
+        // Undo restores the earlier recipe, which cooks the earlier bytes.
+        Cook(recipe, build);
+        CHECK(build.Pages == painted.Pages);
+    }
+}
+
+TEST_CASE("A painted band follows its mask over a page seam and leaves a distant patch alone",
+          "[editor][world][foliage]")
+{
+    constexpr math::Vector2 PATCH_MESH{13, 13};
+    constexpr float32 PATCH_RADIUS_METRES = 2;
+    constexpr float32 PATCH_LIMIT_METRES = 9;
+    constexpr float32 CLEAR_RADIUS_METRES = 0.5F;
+    QJsonObject recipe = MakeRecipe(0.01);
+    AddLayer(foliage_species::GRASS, 0, recipe);
+    AppendStroke(1, WorldFoliageStrokeKind::Density, 1, {PATCH_MESH}, PATCH_RADIUS_METRES, recipe);
+    // The clearing comes first, so the band has to respect ground that was already excluded.
+    AppendStroke(1, WorldFoliageStrokeKind::Clear, 1, {{4, -4}}, 2, recipe);
+    WorldFoliageBuild build;
+    Cook(recipe, build);
+    const QHash<QString, QString> patch = tests::DescribeFoliagePlants(build, 1);
+    REQUIRE(patch.isEmpty() == false);
+    const QByteArray original = build.Pages;
+
+    QJsonObject painted = recipe;
+    AppendStroke(1, WorldFoliageStrokeKind::Density, 1, {{-10, -4}, {10, -4}}, 2, painted);
+    Cook(painted, build);
+    CHECK(build.ReusedPages > 0);
+    const WorldFoliageLayer layer = ReadSettings(painted).Layers.first();
+    constexpr float64 SPACING_METRES = EXTENT_METRES / (SAMPLES - 1);
+    constexpr float32 SAMPLE_METRES = static_cast<float32>(SPACING_METRES);
+    const auto snapToSample = [](float32 positionMesh) -> float32 {
+        return static_cast<float32>(math::Floor(static_cast<float64>(positionMesh) / SPACING_METRES) * SPACING_METRES);
+    };
+    bool isLeftPlanted = false;
+    bool isRightPlanted = false;
+    uint32 unmaskedPlants = 0;
+    uint32 clearedPlants = 0;
+    QHash<QString, QString> distant = tests::DescribeFoliagePlants(build, 1);
+    for (const WorldFoliagePlant& plant : CollectWorldFoliagePlants(build, 1))
+    {
+        if (plant.PositionMesh.X > PATCH_LIMIT_METRES && plant.PositionMesh.Z > PATCH_LIMIT_METRES)
+        {
+            continue;
+        }
+        isLeftPlanted = isLeftPlanted == true || plant.PositionMesh.X < 0;
+        isRightPlanted = isRightPlanted == true || plant.PositionMesh.X > 0;
+        // The cook interpolates the mask between the corners of the root's terrain cell.
+        const float32 cellX = snapToSample(plant.PositionMesh.X);
+        const float32 cellZ = snapToSample(plant.PositionMesh.Z);
+        float32 highest = 0;
+        for (const math::Vector2 cornerMesh : {math::Vector2{cellX, cellZ},
+                                               math::Vector2{cellX + SAMPLE_METRES, cellZ},
+                                               math::Vector2{cellX, cellZ + SAMPLE_METRES},
+                                               math::Vector2{cellX + SAMPLE_METRES, cellZ + SAMPLE_METRES}})
+        {
+            const WorldFoliageMask mask = ComputeWorldFoliageMask(layer, cornerMesh);
+            highest = math::Max(highest, mask.Coverage * (1 - mask.Clearing));
+        }
+        unmaskedPlants += highest == 0 ? 1U : 0U;
+        const math::Vector2 offsetMesh{plant.PositionMesh.X - 4, plant.PositionMesh.Z + 4};
+        clearedPlants += math::LengthSquared(offsetMesh) < CLEAR_RADIUS_METRES * CLEAR_RADIUS_METRES ? 1U : 0U;
+        distant.remove(tests::DescribeFoliageKey(plant.Key));
+    }
+    CHECK(isLeftPlanted == true);
+    CHECK(isRightPlanted == true);
+    CHECK(unmaskedPlants == 0);
+    CHECK(clearedPlants == 0);
+    CHECK(distant == patch);
+
+    WorldFoliageBuild clean;
+    Cook(painted, clean);
+    CHECK(clean.Pages == build.Pages);
+    Cook(recipe, build);
+    CHECK(build.Pages == original);
+    const QJsonObject reopened =
+        QJsonDocument::fromJson(QJsonDocument(painted).toJson(QJsonDocument::Compact)).object();
+    Cook(reopened, build);
+    CHECK(build.Pages == clean.Pages);
+}
+
+TEST_CASE("A slope limit splits a stroke exactly where independent probes do", "[editor][world][foliage]")
+{
+    constexpr float32 RISE_TOLERANCE = 0.01F;
+    constexpr float32 CLEARING_RADIUS_METRES = 2;
+    constexpr float32 CLEAR_RADIUS_METRES = 0.5F;
+    constexpr math::Vector2 CLEARING_MESH{-4, 0};
+    QJsonObject recipe = MakeRecipe(14);
+    AddLayer(foliage_species::GRASS, 0, recipe);
+    const TerrainBuild terrain = BuildGround(recipe);
+    AppendStroke(1, WorldFoliageStrokeKind::Clear, 1, {CLEARING_MESH}, CLEARING_RADIUS_METRES, recipe);
+    WorldFoliageBuild prior;
+    Cook(recipe, prior);
+    REQUIRE(prior.PlacementCount == 0);
+    // Strokes on both sides of the seam at x = 0 with one strength.
+    AppendStroke(1, WorldFoliageStrokeKind::Density, 1, {{-12, 0}, {12, 0}}, 5, recipe);
+    WorldFoliageBuild build = prior;
+    Cook(recipe, build);
+    WorldFoliageSettings settings = ReadSettings(recipe);
+    const float32 limit = settings.Layers.first().MaximumRise;
+
+    settings.Layers.first().MaximumRise = static_cast<float32>(MAX_WORLD_FOLIAGE_RISE);
+    QJsonObject open = recipe;
+    WriteWorldFoliage(settings, open);
+    WorldFoliageBuild unrestricted;
+    Cook(open, unrestricted);
+
+    // Excluding steep neighbours never takes room from a plant, so the limit removes the steep plants and no other.
+    const QHash<QString, QString> limited = tests::DescribeFoliagePlants(build, 1);
+    uint32 wrongPlants = 0;
+    uint32 steepLeft = 0;
+    uint32 steepRight = 0;
+    for (const WorldFoliagePlant& plant : CollectWorldFoliagePlants(unrestricted, 1))
+    {
+        const float32 rise = ProbeGround(terrain, plant.PositionMesh).Rise;
+        const bool isStanding = limited.contains(tests::DescribeFoliageKey(plant.Key));
+        wrongPlants += (rise < limit - RISE_TOLERANCE && isStanding == false) ||
+                               (rise > limit + RISE_TOLERANCE && isStanding == true)
+                           ? 1U
+                           : 0U;
+        steepLeft += rise > limit + RISE_TOLERANCE && plant.PositionMesh.X < 0 ? 1U : 0U;
+        steepRight += rise > limit + RISE_TOLERANCE && plant.PositionMesh.X > 0 ? 1U : 0U;
+    }
+    CHECK(wrongPlants == 0);
+    CHECK(steepLeft + steepRight > 0);
+    CHECK(tests::AreSharedPlantsEqual(limited, tests::DescribeFoliagePlants(unrestricted, 1)) == true);
+
+    // One plant removed by hand and the clearing survive another stroke; plants out of its reach keep their records.
+    settings = ReadSettings(recipe);
+    FoliageCandidateKey removed;
+    for (const WorldFoliagePlant& plant : CollectWorldFoliagePlants(build, 1))
+    {
+        removed = plant.PositionMesh.X > 2 ? plant.Key : removed;
+    }
+    REQUIRE(removed.Layer == 1);
+    QString error;
+    REQUIRE(SetWorldFoliageRemoval(removed, true, settings, error) == true);
+    WriteWorldFoliage(settings, recipe);
+    Cook(recipe, build);
+    CHECK(build.ActiveRemovals == 1);
+    const QHash<QString, QString> accepted = tests::DescribeFoliagePlants(build, 1);
+    const QByteArray acceptedPages = build.Pages;
+    QJsonObject widened = recipe;
+    AppendStroke(1, WorldFoliageStrokeKind::Density, 1, {{-12, 0}, {12, 0}}, 7, widened);
+    Cook(widened, build);
+    CHECK(build.ActiveRemovals == 1);
+    const QHash<QString, QString> wider = tests::DescribeFoliagePlants(build, 1);
+    CHECK(wider.size() > accepted.size());
+    CHECK(tests::AreSharedPlantsEqual(accepted, wider) == true);
+    for (const WorldFoliagePlant& plant : CollectWorldFoliagePlants(build, 1))
+    {
+        const math::Vector2 offsetMesh = math::Vector2{plant.PositionMesh.X, plant.PositionMesh.Z} - CLEARING_MESH;
+        CHECK(math::LengthSquared(offsetMesh) >= CLEAR_RADIUS_METRES * CLEAR_RADIUS_METRES);
+    }
+    WorldFoliageBuild clean;
+    Cook(widened, clean);
+    CHECK(clean.Pages == build.Pages);
+    Cook(recipe, build);
+    CHECK(build.Pages == acceptedPages);
 }
 
 TEST_CASE("Removing one plant keeps every other plant and survives a density edit", "[editor][world][foliage]")

@@ -5821,8 +5821,27 @@ Edit the detector in **Properties**, then **Apply Changes**:
 | **Wavelength** | Wavelength in metres; 5 mm by default |
 | **Other geometry** | **Reject** leaves a cell unresolved when a mesh, sphere or plane meets one of its paths. **Block Only** blocks that path and marks the cell |
 
-A World has one enabled detector. A selected detector shows its outline and a line
-along increasing columns. The settings are saved with the World.
+A World has one enabled detector. Its frame is passive and never blocks a ray.
+The rectangle bounds the sample grid on the plane. Its centre line follows rows,
+the short in-plane stroke points along increasing columns and the other stroke
+shows the front normal. The settings are saved with the World.
+
+Select **Analytic Half-Plane** in the World tree. The long line marks the unbounded
+edge. The arrow and hatch marks show which side blocks light. Enable **Flip
+Covered Side** in **Properties** to swap sides while preserving the front and
+edge direction. In a view showing analytic surfaces you can pick the line even
+edge-on. You can also pick the detector border or centre line. Use **Move** and
+**Rotate** in the viewport or enter the Transform values in **Properties**.
+Parent the knife, window and a point light without a fixture mesh to a **Hinge**
+to move them together. Keep the hinge and knife at unit scale for World optical
+queries.
+
+![Viewport selections of a tilted knife before and after Flip Covered Side, then a passive detector window](../assets/editor/world-optics.png)
+
+The three views show the Editor's selection overlays in isolation. Set the light's
+**Source wavelength** to the detector's **Wavelength** in metres, or leave it at
+zero to inherit the detector setting. If they differ, correct the values and
+measure again. A rejected measurement keeps the previous result.
 
 The report names the light, the sampling and every reason for unresolved cells with
 its repair. **Save…** writes a `.ludetector` file: JSON with the quantity, units,
@@ -5832,6 +5851,21 @@ measurement of the same detector. An edited World makes the shown measurement st
 
 [What a cell holds](render-graph-authoring.md#what-a-cell-holds) defines the values,
 and [Virtual detector limits](render-graph-authoring.md#virtual-detector-limits) lists what is not measured.
+
+**Replay an extended-source proposal.** Open the knife-edge World below and
+choose **Measure**. The report adds a separate **Optical slice** experiment
+at the detector centre. It treats the light as the centre of a uniform
+rectangle. The table still shows the coherent point-light measurement.
+Copy the source and detector IDs, shared World revision, random key and draw
+index from the report. Repeating **Measure** with this World repeats the
+roots, branch probabilities, selected offset, Jacobian and density per square
+metre. **Save…** includes that report in the optional `sliceReplay` field.
+
+Compare the first successful draw with the first null and the deliberately
+short one-step solve. A null counts as zero. An exhausted solve invalidates
+the estimate. Opening the slit instead reports a missing geometry mapping.
+See [the integral and limits](render-graph-authoring.md#qualify-an-incoherent-source-at-a-knife-edge)
+before interpreting the draw.
 
 #### Measure the shipped knife edge and slit
 

@@ -26,7 +26,7 @@ LIST = ROOT / "config/pull_request_tests.txt"
 # for entries that declare none.
 MAX_TIMEOUT_SECONDS = 120
 REQUIRED_LABELS = {"unit", "editor"}
-REJECTED_LABELS = {"gpu", "build-contract", "generated-source"}
+REJECTED_LABELS = {"gpu", "generated-source"}
 REJECTED_PROPERTIES = ("FIXTURES_REQUIRED", "FIXTURES_SETUP", "FIXTURES_CLEANUP", "RESOURCE_LOCK")
 
 

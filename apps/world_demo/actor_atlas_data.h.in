@@ -1,0 +1,7 @@
+#pragma once
+#include <ludus/foundation/base/types.h>
+namespace ludus::world_demo
+{
+/// Complete bytes of sprites/actor.luspr.
+inline constexpr ::ludus::foundation::uint8 ACTOR_ATLAS_BYTES[]{@LUDUS_ACTOR_ATLAS@};
+} // namespace ludus::world_demo

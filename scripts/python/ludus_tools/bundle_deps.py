@@ -57,6 +57,9 @@ _EXCLUDED_GENERATOR_SUBSTRINGS = (
     "catch2",
 )
 
+# Packages that CMake's own Find modules resolve from the consumer's toolchain.
+_TOOLCHAIN_PACKAGES = ("Threads",)
+
 # Bundled layout, relative to the dependency search root
 # <prefix>/lib/cmake/Ludus/dependencies:
 #   cmake/      <- the Conan generator CMake files (find_package entry points)
@@ -264,6 +267,16 @@ def bundle_from_conan(
     #    exist on disk (then we cannot bundle it and must not ship a broken path).
     _bundle_and_rewrite_residual_roots(cmake_dst, packages_dst)
 
+    unshipped = find_unshipped_dependencies(prefix)
+    if unshipped:
+        raise ToolingError(
+            ARCHIVE_INVALID,
+            f"the SDK does not ship every package its bundled CMake files require: {'; '.join(unshipped)}. "
+            "find_package(Ludus) would fail for every consumer. If conan.lock has local changes, restore it with "
+            "'git checkout -- conan.lock' and rerun ./init.sh. If the new requirement is intended, bundle that "
+            "package in scripts/python/ludus_tools/bundle_deps.py or disable the option that adds it in conanfile.py.",
+        )
+
     return bundled
 
 
@@ -314,6 +327,31 @@ def _bundle_and_rewrite_residual_roots(cmake_dir: Path, packages_dst: Path) -> N
         new = relocate_apple_framework_links(rewrite_producer_paths(text, replacements))
         if new != text:
             cmake_file.write_text(new, encoding="utf-8")
+
+
+def find_unshipped_dependencies(prefix: Path) -> list[str]:
+    """Return "<file> requires <package>" for each package that a bundled config
+    looks up with ``find_dependency`` but the bundle does not contain.
+
+    A producer can resolve such a package from its Conan generators folder, so
+    only a consumer without that folder would notice. Both CMakeDeps' generated
+    ``<package>_FIND_DEPENDENCY_NAMES`` lists and literal calls are read. Empty
+    means every lookup resolves inside the bundle or from the toolchain.
+    """
+    cmake_dir = Path(prefix) / "lib" / "cmake" / "Ludus" / "dependencies" / "cmake"
+    generated_names = re.compile(r"_FIND_DEPENDENCY_NAMES((?:\s+[\w.+-]+)+)\s*\)")
+    literal_call = re.compile(r"^\s*find_dependency\(\s*([\w.+-]+)", re.MULTILINE)
+    unshipped: list[str] = []
+    for cmake_file in sorted(cmake_dir.glob("*.cmake")):
+        text = cmake_file.read_text(encoding="utf-8")
+        required = [name for names in generated_names.findall(text) for name in names.split()]
+        required.extend(literal_call.findall(text))
+        for name in dict.fromkeys(required):
+            # The two config file names that CMake's find_package searches for.
+            configs = (cmake_dir / f"{name}Config.cmake", cmake_dir / f"{name.lower()}-config.cmake")
+            if name not in _TOOLCHAIN_PACKAGES and not any(config.is_file() for config in configs):
+                unshipped.append(f"{cmake_file.name} requires {name}")
+    return unshipped
 
 
 def audit_no_producer_paths(prefix: Path, producer_roots: Iterable[str]) -> list[str]:

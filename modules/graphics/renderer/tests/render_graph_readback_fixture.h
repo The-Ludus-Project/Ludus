@@ -21,10 +21,14 @@ inline rhi::RasterStatus PollAtmosphereGraph(GraphGpuFixture& inoutFixture, rhi:
     return status;
 }
 
-inline void ReadGraphColorFrame(GraphGpuFixture& inoutFixture, foundation::uint32 colorResource)
+/// Read the fixture's fixed rectangle, optionally from a wider surface with an exactly representable optical axis.
+inline void ReadGraphColorFrame(GraphGpuFixture& inoutFixture,
+                                foundation::uint32 colorResource,
+                                foundation::uint32 surfaceWidth = WIDTH)
 {
     rhi::SubmissionToken submission;
-    REQUIRE(inoutFixture.Graph.Render(inoutFixture.Surface, WIDTH, HEIGHT, submission) == rhi::RasterStatus::Ready);
+    REQUIRE(inoutFixture.Graph.Render(inoutFixture.Surface, surfaceWidth, HEIGHT, submission) ==
+            rhi::RasterStatus::Ready);
     rhi::TextureHandle texture;
     rhi::TextureAspect aspect;
     REQUIRE(inoutFixture.Graph.GetExportAllocation(colorResource, texture, aspect) == rhi::RasterStatus::Ready);

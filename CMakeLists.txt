@@ -568,6 +568,9 @@ add_subdirectory(modules/content/scene_source)
 # LUSTR cooked string dictionary contract, validating reader and deterministic writer.
 add_subdirectory(modules/content/string_dictionary_format)
 add_subdirectory(modules/content/string_dictionary)
+# LUSPR cooked sprite atlas contract, validating reader and deterministic writer.
+add_subdirectory(modules/content/sprite_format)
+add_subdirectory(modules/content/sprite_atlas)
 # LUFOL cooked foliage placement page contract, encoder and validating reader (foliage F0).
 add_subdirectory(modules/content/foliage_format)
 add_subdirectory(modules/content/foliage_pages)
@@ -669,6 +672,7 @@ if(EMSCRIPTEN)
     add_subdirectory(modules/runtime/shader_development)
     add_subdirectory(modules/graphics/text)
     add_subdirectory(modules/graphics/ui_render)
+    add_subdirectory(modules/graphics/sprites)
     add_subdirectory(modules/graphics/ui_text)
     if(LUDUS_BUILD_WEB_PROBES)
         add_subdirectory(tools/web-rhi-probe)
@@ -702,6 +706,7 @@ else()
     add_subdirectory(modules/runtime/shader_development)
     add_subdirectory(modules/graphics/text)
     add_subdirectory(modules/graphics/ui_render)
+    add_subdirectory(modules/graphics/sprites)
     add_subdirectory(modules/graphics/ui_text)
 
     # Built-in Qt-free World provider that GameHost loads for prepared-World Play (ADR 0028).
@@ -761,6 +766,27 @@ endif()
 add_subdirectory(apps/cooked_scene)
 add_subdirectory(apps/first_person_player)
 add_subdirectory(apps/device_player)
+
+# Skeletal animation A5 (#1181): the playable character, also installed as a standalone SDK sample.
+if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST AND LUDUS_SLANG_COMPILER AND (LUDUS_BUILD_SMOKE_APP OR LUDUS_BUILD_TESTS))
+    add_subdirectory(examples/character-demo)
+endif()
+if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST)
+    set(character_demo_install "${CMAKE_INSTALL_DATADIR}/Ludus/examples/character-demo")
+    install(FILES examples/character-demo/CMakeLists.txt examples/character-demo/CMakePresets.json
+        DESTINATION "${character_demo_install}")
+    install(DIRECTORY examples/character-demo/src examples/character-demo/shaders
+        DESTINATION "${character_demo_install}")
+    # Only the documents the demo cooks; the character's hair, face and surface sources stay in the engine.
+    foreach(character_document IN ITEMS LICENSE.txt family.json mesh.json body.json targets.json rig.json rig-skin.json
+            builds/neutral.json builds/short.json builds/tall.json motions/idle.json motions/walk.json motions/run.json
+            motions/carry.json motions/aim.json)
+        cmake_path(GET character_document PARENT_PATH character_document_directory)
+        install(FILES "tests/scenes/characters/neutral-human/${character_document}"
+            DESTINATION "${character_demo_install}/assets/neutral-human/${character_document_directory}")
+    endforeach()
+    unset(character_demo_install)
+endif()
 
 if(LUDUS_BUILD_EDITOR OR LUDUS_BUILD_TESTS OR (EMSCRIPTEN AND LUDUS_BUILD_WEB_PROBES))
     add_subdirectory(apps/editor/document_core)
@@ -853,7 +879,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience GameplayWildlife VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging WorldData PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter SpriteFormat SpriteAtlas SpriteAtlasWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience GameplayWildlife VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging WorldData PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
@@ -875,7 +901,7 @@ if(LUDUS_BUILD_UNICODE)
     ludus_sdk_register_dependency(ICU4C "78.3" "Unicode-3.0" bundled)
 endif()
 if(NOT EMSCRIPTEN)
-    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText UiRender UiText)
+    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
         ludus_sdk_register_component(${_component})
         ludus_sdk_register_feature(${_component})
     endforeach()
@@ -886,7 +912,7 @@ if(NOT EMSCRIPTEN)
         ludus_sdk_register_feature(ShaderDevelopment)
     endif()
 else()
-    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText UiRender UiText)
+    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
         ludus_sdk_register_component(${_component})
         ludus_sdk_register_feature(${_component})
     endforeach()

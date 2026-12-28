@@ -1,0 +1,37 @@
+#include "graph_resources.luslh"
+#include "scene_shader.luslh"
+#include "virtual_detector_layout.luslh"
+
+// Three scalar results at the same receiver, ordered slice, uniform, midpoint. No aggregate complex field exists.
+float32x3 ResolveDetectorCell(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                              in ResolveDetectorCellResources resources)
+{
+    DetectorCellRecord record = 0;
+    SceneDetector detector;
+    if (launch.WorkItemIndex < LUDUS_SLICE_METHOD_COUNT && TryGetSceneDetector(scene = scene, outDetector => detector) == true)
+    {
+        SceneDetectorCellSum sum = 0;
+        sum.Status = SceneDetectorStatus::Measured;
+        sum.PowerSamples = LUDUS_SLICE_DRAWS;
+        for (uint32 index = 0; index < LUDUS_SLICE_DRAWS; ++index)
+        {
+            DetectorSampleRecord draw = resources.Samples.Load(launch.WorkItemIndex * LUDUS_SLICE_DRAWS + index);
+            if (draw.Header.y == 0)
+            {
+                SceneDetectorStatus status = GetSceneDetectorStatus(draw.Header.x);
+                if (status != SceneDetectorStatus::Measured)
+                {
+                    sum.Status = status;
+                    break;
+                }
+                sum.Power += asfloat(draw.Fields.x);
+            }
+        }
+        SceneDetectorCell cell = FinishSceneDetectorCell(scene, detector, 0, sum);
+        record.Field = cell.Field;
+        record.PositionWorld = cell.PositionWorld;
+        record.Diffracted = cell.Diffracted;
+    }
+    resources.Cells.Store(launch.WorkItemIndex, record);
+    return float32x3(0.0);
+}

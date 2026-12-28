@@ -1,0 +1,299 @@
+#include "character_runs.h"
+#include "character_script.h"
+
+#include <ludus/foundation/filesystem/persistence.hpp>
+#include <ludus/foundation/logging/log_format.hpp>
+#include <ludus/foundation/threading/thread.hpp>
+#include <ludus/foundation/time/time.hpp>
+
+#include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/lifetime.h>
+#include <ludus/graphics/rhi/measurement.h>
+
+#include <cstring>
+
+namespace ludus::character_demo
+{
+namespace
+{
+using foundation::Array;
+using foundation::StaticArray;
+using foundation::uint8;
+using rhi::RasterStatus;
+constexpr foundation::logging::LogCategory CAPTURE_LOG{"CharacterCapture"};
+constexpr uint32 CAPTURE_WIDTH = 960;
+constexpr uint32 CAPTURE_HEIGHT = 720;
+constexpr usize RGBA_CHANNELS = 4;
+constexpr usize RGB_CHANNELS = 3;
+/// Rows per readback; a band stays below the device's default transfer slice of 256 KiB.
+constexpr uint32 BAND_ROWS = 48;
+static_assert(CAPTURE_HEIGHT % BAND_ROWS == 0);
+constexpr uint64 TIMEOUT_NANOSECONDS = 60 * foundation::time::NANOSECONDS_PER_SECOND;
+/// CTest's skip code.
+constexpr int UNAVAILABLE_EXIT_CODE = 77;
+/// Binary portable pixmap header for the fixed capture extent.
+constexpr std::string_view IMAGE_HEADER = "P6\n960 720\n255\n";
+
+/// One moment of CHARACTER_SCRIPT worth looking at.
+struct CaptureMoment final
+{
+    uint64 Tick = 0;
+    std::string_view LitName;
+    std::string_view MotionName;
+    SceneCamera Camera;
+};
+constexpr SceneCamera SIDE_CAMERA{ .Distance = 3.2F, .YawRadians = 1.35F };
+constexpr SceneCamera FRONT_CAMERA{ .Distance = 2.8F, .YawRadians = 0.55F };
+constexpr SceneCamera FAR_CAMERA{ .Distance = 45 };
+constexpr SceneCamera LEVEL_CAMERA{ .Distance = 2.8F, .YawRadians = 3.4F };
+constexpr SceneCamera FORCED_CAMERA{ .Distance = 2.8F, .YawRadians = 3.4F, .ShouldForceDistantLevel = true };
+constexpr usize MOMENT_COUNT = 8;
+constexpr StaticArray<CaptureMoment, MOMENT_COUNT> MOMENTS{{
+    {40, "01-idle.ppm", "01-idle-motion.ppm", FRONT_CAMERA},
+    {150, "02-walk.ppm", "02-walk-motion.ppm", SIDE_CAMERA},
+    {300, "03-run.ppm", "03-run-motion.ppm", { .Distance = 3.4F, .YawRadians = 2.3F }},
+    {610, "04-walk-aim.ppm", "04-walk-aim-motion.ppm", { .Distance = 3.2F, .YawRadians = 2.1F }},
+    {700, "05-aim-recoil.ppm", "05-aim-recoil-motion.ppm", { .Distance = 2.8F, .YawRadians = 2.4F }},
+    // Adjacent ticks across a forced switch: the motion image must keep its history when the level changes.
+    {880, "06-full-level.ppm", "06-full-level-motion.ppm", LEVEL_CAMERA},
+    {881, "07-distant-level.ppm", "07-distant-level-motion.ppm", FORCED_CAMERA},
+    {890, "08-far-away.ppm", "08-far-away-motion.ppm", FAR_CAMERA},
+}};
+
+/// Device, scene and readback target of a capture.
+class CaptureSession final
+{
+public:
+    CaptureSession() noexcept = default;
+    ~CaptureSession() noexcept
+    {
+        mScene.Reset();
+        if (mHasDevice == true)
+        {
+            (void)rhi::Destroy(mDevice, mTarget);
+            (void)rhi::DestroyDevice(mDevice);
+        }
+    }
+    CaptureSession(const CaptureSession&) = delete;
+    CaptureSession& operator=(const CaptureSession&) = delete;
+
+    /// @return Zero, or the process exit code of the failure.
+    [[nodiscard]] int Open(const content::procedural::HumanRig& rig) noexcept;
+    /// Submit frames until the scene presents the motion's current tick.
+    [[nodiscard]] bool TryPresent(const CharacterMotion& motion, const SceneCamera& camera) noexcept;
+    /// Draw the presented view again and publish it as an image.
+    [[nodiscard]] bool TryWrite(const foundation::filesystem::WriteDirectory& directory,
+                                std::string_view name,
+                                SceneOutput output) noexcept;
+    [[nodiscard]] const CharacterScene& GetScene() const noexcept
+    {
+        return mScene;
+    }
+
+private:
+    template <typename Poll>
+    [[nodiscard]] bool waitFor(RasterStatus status, const Poll& poll) noexcept;
+    [[nodiscard]] bool submit(SceneOutput output) noexcept;
+    [[nodiscard]] bool readTarget(Array<uint8>& outPixels) noexcept;
+
+    rhi::DeviceHandle mDevice;
+    rhi::SurfaceHandle mSurface;
+    rhi::TextureHandle mTarget;
+    CharacterScene mScene;
+    bool mHasDevice = false;
+};
+
+template <typename Poll>
+bool CaptureSession::waitFor(RasterStatus status, const Poll& poll) noexcept
+{
+    const uint64 start = foundation::time::NowTicks();
+    while (status == RasterStatus::Pending && foundation::time::NowTicks() - start < TIMEOUT_NANOSECONDS)
+    {
+        foundation::threading::YieldThread();
+        if (rhi::PollLifetime(mDevice) != RasterStatus::Ready)
+        {
+            return false;
+        }
+        status = poll();
+    }
+    return status == RasterStatus::Ready;
+}
+
+int CaptureSession::Open(const content::procedural::HumanRig& rig) noexcept
+{
+    rhi::DeviceDescription description;
+    description.Required.PortableRaster = true;
+    const rhi::DeviceStatus started = rhi::CreateDevice({ .Name = "Character capture", .Version = 1 },
+                                                        { .Width = CAPTURE_WIDTH, .Height = CAPTURE_HEIGHT },
+                                                        description,
+                                                        mDevice,
+                                                        mSurface);
+    if (started != rhi::DeviceStatus::Ready)
+    {
+        const bool isUnavailable = rhi::GetStartup().Error == rhi::StartupError::AdapterUnavailable;
+        LUDUS_LOG_ERROR(CAPTURE_LOG, "[capability-unavailable:portable-raster] No adapter can draw the capture.");
+        return isUnavailable == true ? UNAVAILABLE_EXIT_CODE : 1;
+    }
+    mHasDevice = true;
+    rhi::MeasurementAdapter adapter;
+    if (rhi::GetMeasurementAdapter(mDevice, adapter) == RasterStatus::Ready)
+    {
+        LUDUS_LOG_INFO(CAPTURE_LOG,
+                       "Capturing on {} adapter '{}'.",
+                       adapter.SoftwareKnown == true && adapter.Software == true ? "software" : "native",
+                       adapter.Name);
+    }
+    const rhi::TextureDescription target
+    {
+        .Width = CAPTURE_WIDTH,
+        .Height = CAPTURE_HEIGHT,
+        .Attachment = true,
+    };
+    const bool isReady =
+        waitFor(rhi::CreateTexture(mDevice, target, {}, mTarget), [&] { return rhi::GetStatus(mDevice, mTarget); });
+    return isReady == true && mScene.TryInitialize(mDevice, rig, CAPTURE_WIDTH, CAPTURE_HEIGHT) == true ? 0 : 1;
+}
+
+bool CaptureSession::submit(SceneOutput output) noexcept
+{
+    if (rhi::BeginFrame(mDevice, mSurface) != rhi::DeviceStatus::Ready)
+    {
+        return false;
+    }
+    const bool isDrawn = mScene.TryDraw(mTarget, output);
+    rhi::SubmissionToken token;
+    const RasterStatus ended = rhi::EndFrame(mDevice, token);
+    return isDrawn == true && waitFor(ended, [&] { return rhi::GetStatus(mDevice, token); }) == true &&
+           waitFor(rhi::GetStatus(mDevice, token), [&] { return rhi::GetStatus(mDevice, token); }) == true &&
+           mScene.TryFinishFrame() == true;
+}
+
+bool CaptureSession::TryPresent(const CharacterMotion& motion, const SceneCamera& camera) noexcept
+{
+    const uint64 start = foundation::time::NowTicks();
+    while (mScene.GetPresentedTick() != motion.GetReport().Tick)
+    {
+        if (foundation::time::NowTicks() - start > TIMEOUT_NANOSECONDS ||
+            rhi::PollLifetime(mDevice) != RasterStatus::Ready || mScene.TryPrepare(motion, camera) == false)
+        {
+            return false;
+        }
+        if (mScene.GetPresentedTick() != motion.GetReport().Tick && submit(SceneOutput::Lit) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool CaptureSession::readTarget(Array<uint8>& outPixels) noexcept
+{
+    constexpr usize ROW_BYTES = usize{CAPTURE_WIDTH} * RGBA_CHANNELS;
+    constexpr usize BAND_BYTES = ROW_BYTES * BAND_ROWS;
+    for (uint32 row = 0; row < CAPTURE_HEIGHT; row += BAND_ROWS)
+    {
+        rhi::ReadbackTicket ticket;
+        const RasterStatus requested =
+            rhi::RequestTextureReadback(mDevice, mTarget, {0, 0, row, CAPTURE_WIDTH, BAND_ROWS}, ROW_BYTES, ticket);
+        const bool isRead = waitFor(requested, [&] { return rhi::GetStatus(mDevice, ticket); }) == true &&
+                            rhi::CopyReadback(mDevice, ticket, outPixels.GetData() + row * ROW_BYTES, BAND_BYTES) ==
+                                RasterStatus::Ready;
+        (void)rhi::Release(mDevice, ticket);
+        if (isRead == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool CaptureSession::TryWrite(const foundation::filesystem::WriteDirectory& directory,
+                              std::string_view name,
+                              SceneOutput output) noexcept
+{
+    constexpr usize PIXELS = usize{CAPTURE_WIDTH} * CAPTURE_HEIGHT;
+    Array<uint8> pixels;
+    Array<uint8> image;
+    if (pixels.TryResize(PIXELS * RGBA_CHANNELS) == false ||
+        image.TryResize(IMAGE_HEADER.size() + PIXELS * RGB_CHANNELS) == false || submit(output) == false)
+    {
+        return false;
+    }
+    if (readTarget(pixels) == false)
+    {
+        LUDUS_LOG_ERROR(CAPTURE_LOG, "Reading {} back from the adapter failed.", name);
+        return false;
+    }
+    std::memcpy(image.GetData(), IMAGE_HEADER.data(), IMAGE_HEADER.size());
+    uint8* output8 = image.GetData() + IMAGE_HEADER.size();
+    for (usize pixel = 0; pixel < PIXELS; ++pixel)
+    {
+        std::memcpy(output8 + pixel * RGB_CHANNELS, pixels.GetData() + pixel * RGBA_CHANNELS, RGB_CHANNELS);
+    }
+    const foundation::filesystem::PublicationResult published =
+        directory.Publish(name, {image.GetData(), image.GetSize()});
+    if (published.Published == false)
+    {
+        LUDUS_LOG_ERROR(CAPTURE_LOG, "Cannot write {}. Pass --capture an existing writable directory.", name);
+    }
+    return published.Published;
+}
+} // namespace
+
+int RunCapture(CharacterMotion& inoutMotion, const RunOptions& options) noexcept
+{
+    foundation::filesystem::WriteDirectory directory;
+    if (directory.Open(options.CaptureDirectory).Succeeded() == false)
+    {
+        LUDUS_LOG_ERROR(CAPTURE_LOG,
+                        "Cannot open {}. Pass --capture an existing writable directory.",
+                        options.CaptureDirectory);
+        return 1;
+    }
+    CaptureSession session;
+    const int opened = session.Open(inoutMotion.GetRig());
+    if (opened != 0)
+    {
+        return opened;
+    }
+    for (const CaptureMoment& moment : MOMENTS)
+    {
+        while (inoutMotion.GetReport().Tick < moment.Tick)
+        {
+            if (inoutMotion.TryTick(GetScriptedInput(inoutMotion.GetReport().Tick)) == false)
+            {
+                return 1;
+            }
+            // Present the last ticks so the captured view has the motion history a player would see.
+            if (inoutMotion.GetReport().Tick + 2 > moment.Tick &&
+                session.TryPresent(inoutMotion, moment.Camera) == false)
+            {
+                return 1;
+            }
+        }
+        if (session.TryWrite(directory, moment.LitName, SceneOutput::Lit) == false ||
+            session.TryWrite(directory, moment.MotionName, SceneOutput::Motion) == false)
+        {
+            return 1;
+        }
+        const CharacterReport& report = inoutMotion.GetReport();
+        const bool isShadowed = session.GetScene().GetShadowFallbacks() == 0;
+        LUDUS_LOG_INFO(CAPTURE_LOG,
+                       "{}: tick {}, state {} at {}, {} m/s, recoil {}, support hand {} m, level {}, shadows {}.",
+                       moment.LitName,
+                       report.Tick,
+                       static_cast<uint32>(report.State),
+                       report.StateWeight,
+                       report.Speed,
+                       report.Recoil,
+                       report.SupportHandError,
+                       session.GetScene().GetPresentedLevel(),
+                       isShadowed == true ? "applied" : "missing");
+        if (isShadowed == false)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+} // namespace ludus::character_demo
