@@ -6937,7 +6937,8 @@ Limits:
 
 The `planar_mask` fixture (`tests/sdk_consumer/rg2/planar_mask`) is a complete graph
 that uses these functions without the detector's field estimator. It writes raw records
-that `render_graph_planar_mask_tests.cpp` compares with the CPU. The CPU cases
+that `render_graph_planar_mask_tests.cpp` compares with the CPU, and that the installed SDK
+test `ludus_sdk_planar_mask` compares with plane geometry written out by hand. The CPU cases
 (`planar_mask_tests.cpp`) compare membership, edges and sides with
 [planar constructive geometry](../modules/foundation/geometry.md), which shares no code with masks,
 and the field of a double slit with the sum of two Fresnel–Kirchhoff slits. The
