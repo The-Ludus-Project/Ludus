@@ -185,6 +185,17 @@ EM_JS(void, TraceWorldApplyAvailability, (foundation::int32 isEnabled), {
     if (screen?.dataset.measureWorldEdits !== 'true') return;
     screen.dataset.worldApplyEnabled = isEnabled !== 0 ? 'true' : 'false';
 });
+EM_JS(void, TraceImportedWorldScene, (), {
+    const screen = document.getElementById('screen');
+    if (screen?.dataset.measureWorldEdits !== 'true') return;
+    screen.dataset.worldImports = Number(screen.dataset.worldImports ?? 0) + 1;
+});
+EM_JS(void, TraceWorldSceneActions, (foundation::int32 canSave, foundation::int32 canImport), {
+    const screen = document.getElementById('screen');
+    if (screen?.dataset.measureWorldEdits !== 'true') return;
+    screen.dataset.worldSaveEnabled = canSave !== 0 ? 'true' : 'false';
+    screen.dataset.worldImportEnabled = canImport !== 0 ? 'true' : 'false';
+});
 EM_JS(foundation::int32, IsWorldEditMeasurementEnabled, (), {
     return document.getElementById('screen')?.dataset.measureWorldEdits === 'true' ? 1 : 0;
 });
@@ -3024,6 +3035,9 @@ void WorldWorkspace::SceneCompleted(bool accepted)
             Changed(error);
             return;
         }
+#if defined(Q_OS_WASM)
+        TraceImportedWorldScene();
+#endif
         Render();
         Snapshot();
     }
@@ -6646,6 +6660,7 @@ void WorldWorkspace::Changed(const QString& message)
     Apply_->setEnabled(Pending_ && (isBusy == false || DraftPreview_ == true));
 #if defined(Q_OS_WASM)
     TraceWorldApplyAvailability(Apply_->isEnabled() == true ? 1 : 0);
+    TraceWorldSceneActions(CanSave() == true ? 1 : 0, Import_->isEnabled() == true ? 1 : 0);
 #endif
     Reset_->setEnabled(Pending_ && isBusy == false);
     updateCommitFooter();
