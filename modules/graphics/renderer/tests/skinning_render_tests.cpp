@@ -443,8 +443,9 @@ Array<OracleTexel> ComputeExpectedMotion(const SkinnedBar& current,
         }
         for (usize pixel = 0; pixel < PIXELS; ++pixel)
         {
-            const math::Vector2 center{static_cast<float32>(pixel % SIZE) + 0.5F,
-                                       static_cast<float32>(pixel / SIZE) + 0.5F};
+            const usize column = pixel % SIZE;
+            const usize row = pixel / SIZE;
+            const math::Vector2 center{static_cast<float32>(column) + 0.5F, static_cast<float32>(row) + 0.5F};
             const StaticArray<float32, 3> weights{edge(screen[1], screen[2], center) / area,
                                                   edge(screen[2], screen[0], center) / area,
                                                   edge(screen[0], screen[1], center) / area};
@@ -482,7 +483,9 @@ TEST_CASE("Skinned lighting matches the CPU-posed mesh", "[renderer][gpu][skinni
     const rr::MaterialVersion skinnedMaterial = stage.CreateMaterial(stage.Skinned);
     Image bindImage;
     // Identity first: the bind pose must reconstruct the undeformed mesh.
-    const StaticArray<BarPalette, 3> palettes{BarPalette{}, MakeBarPalette(1.2F), MakeBarPalette(-0.9F, 0.4F)};
+    const StaticArray<BarPalette, 3> palettes{BarPalette{},
+                                              MakeBarPalette({ .BendRadians = 1.2F }),
+                                              MakeBarPalette({ .BendRadians = -0.9F, .Squash = 0.4F })};
     for (usize i = 0; i < palettes.GetSize(); ++i)
     {
         CAPTURE(i, isReverse);
@@ -523,7 +526,7 @@ TEST_CASE("Skinned casters shadow like the CPU-posed mesh", "[renderer][gpu][ski
     Stage stage;
     const rr::MaterialAlpha alpha = GENERATE(rr::MaterialAlpha::Opaque, rr::MaterialAlpha::Masked);
     const SkinnedBar bar = MakeSkinnedBar();
-    const BarPalette palette = MakeBarPalette(1.2F);
+    const BarPalette palette = MakeBarPalette({ .BendRadians = 1.2F });
     const rr::Mesh skinnedMesh = stage.CreateBar(bar, true);
     const StaticArray<math::Vector3, 4> floorPositions{{{-2, 0, -2}, {-2, 0, 2}, {2, 0, 2}, {2, 0, -2}}};
     const StaticArray<math::Vector3, 4> floorNormals{{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}};
@@ -586,8 +589,8 @@ TEST_CASE("Motion vectors follow the previous palette, transform and camera", "[
     const bool isSkinned = GENERATE(false, true);
     CAPTURE(isReverse, isSkinned);
     const SkinnedBar bar = MakeSkinnedBar();
-    const BarPalette palette = MakeBarPalette(1.0F, 0.6F);
-    const BarPalette previousPalette = MakeBarPalette(0.8F, 0.7F);
+    const BarPalette palette = MakeBarPalette({ .BendRadians = 1.0F, .Squash = 0.6F });
+    const BarPalette previousPalette = MakeBarPalette({ .BendRadians = 0.8F, .Squash = 0.7F });
     const SkinnedBar posed = PoseBar(bar, palette);
     // A rigid mesh keeps its shape, so only its transform and the camera move it.
     const SkinnedBar previous = isSkinned == true ? PoseBar(bar, previousPalette) : posed;
@@ -654,8 +657,8 @@ TEST_CASE("Motion history ends when the camera, transform or palette has none", 
 {
     Stage stage;
     const SkinnedBar bar = MakeSkinnedBar();
-    const BarPalette palette = MakeBarPalette(1.0F);
-    const BarPalette previousPalette = MakeBarPalette(0.7F);
+    const BarPalette palette = MakeBarPalette({ .BendRadians = 1.0F });
+    const BarPalette previousPalette = MakeBarPalette({ .BendRadians = 0.7F });
     const rr::Mesh mesh = stage.CreateBar(bar, true);
     const rr::MaterialVersion material = stage.CreateMaterial(stage.Skinned);
     for (const usize missing : {usize{0}, usize{1}, usize{2}})
@@ -772,8 +775,8 @@ TEST_CASE("A skinned level switch keeps the pose, the motion and the bounds", "[
         }
     }
     const auto reverse = [](const BarPalette& palette) { return BarPalette{palette[2], palette[1], palette[0]}; };
-    const BarPalette palette = MakeBarPalette(1.1F, 0.7F);
-    const BarPalette previousPalette = MakeBarPalette(0.9F, 0.7F);
+    const BarPalette palette = MakeBarPalette({ .BendRadians = 1.1F, .Squash = 0.7F });
+    const BarPalette previousPalette = MakeBarPalette({ .BendRadians = 0.9F, .Squash = 0.7F });
     const BarPalette coarsePalette = reverse(palette);
     const BarPalette coarsePrevious = reverse(previousPalette);
     rr::SceneItem item;

@@ -34,7 +34,7 @@ constexpr float32 ZOOM_METRES_PER_FRAME = 0.12F;
 constexpr float32 MINIMUM_DISTANCE_METRES = 1.6F;
 constexpr float32 MAXIMUM_DISTANCE_METRES = 60;
 
-enum class Action : input::ActionId
+enum class Action : uint8
 {
     Turn,
     Move,

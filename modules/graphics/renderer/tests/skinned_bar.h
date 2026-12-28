@@ -74,13 +74,18 @@ inline SkinnedBar MakeSkinnedBar()
     }
     return bar;
 }
+struct BarPose final
+{
+    float32 BendRadians = 0;
+    float32 Squash = 1; ///< Scale of the upper joint across the bar.
+};
 /// Bend the upper joint about the elbow, squash it across the bar, and stretch the tip.
-inline BarPalette MakeBarPalette(float32 bendRadians, float32 squash = 1)
+inline BarPalette MakeBarPalette(const BarPose& pose)
 {
     math::Quaternion rotation;
-    REQUIRE(math::TryFromAxisAngle({0, 0, 1}, bendRadians, rotation) == math::MathStatus::Success);
+    REQUIRE(math::TryFromAxisAngle({0, 0, 1}, pose.BendRadians, rotation) == math::MathStatus::Success);
     math::Affine3 bend = math::ToAffine3({ .Translation = {0, BAR_ELBOW_Y, 0}, .Rotation = rotation });
-    bend.Columns[2] = bend.Columns[2] * squash;
+    bend.Columns[2] = bend.Columns[2] * pose.Squash;
     math::Affine3 fromElbow;
     fromElbow.Translation = {0, -BAR_ELBOW_Y, 0};
     math::Affine3 stretch;

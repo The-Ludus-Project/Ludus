@@ -114,7 +114,7 @@ TEST_CASE("Palette bounds contain every skinned vertex", "[renderer][skinning]")
                                            entryBounds) == Status::Ready);
     for (const float32 bend : {0.0F, 0.8F, STRONG_BEND_RADIANS, -STRONG_BEND_RADIANS})
     {
-        const BarPalette palette = MakeBarPalette(bend, 0.4F);
+        const BarPalette palette = MakeBarPalette({ .BendRadians = bend, .Squash = 0.4F });
         const SkinnedBar posed = PoseBar(bar, palette);
         math::Aabb3 bounds;
         REQUIRE(internal::TryComputeSkinnedBounds({palette.GetData(), palette.GetSize()},

@@ -175,7 +175,7 @@ Status SkinPoseTable::GetMotionLayout(rhi::DeviceHandle device, rhi::BindingLayo
 {
     if (mHasMotionLayout == false)
     {
-        StaticArray<rhi::RasterBinding, MOTION_BINDING_COUNT> bindings{};
+        StaticArray<rhi::RasterBinding, MOTION_BINDING_COUNT> bindings;
         const StaticArray<uint32, MOTION_BINDING_COUNT> slots{LUDUS_SKIN_INFLUENCE_BINDING,
                                                               LUDUS_SKIN_PALETTE_BINDING,
                                                               LUDUS_SKIN_PREVIOUS_PALETTE_BINDING};

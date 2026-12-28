@@ -17,10 +17,11 @@ using foundation::float32;
 using foundation::float64;
 using foundation::uint32;
 using foundation::uint64;
+using foundation::uint8;
 using foundation::usize;
 
 /// Clip slots in pose-plan player order.
-enum class Motion : uint32
+enum class Motion : uint8
 {
     Idle,
     Walk,

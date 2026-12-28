@@ -305,8 +305,8 @@ struct Varying
 [stage(vertex)]
 Varying VertexMain(in Input input, in uint32 vertexIndex : VertexIndex)
 #    else
-[stage(vertex)]
-Varying VertexMain(in Input input)
+    [stage(vertex)]
+    Varying VertexMain(in Input input)
 #    endif
 {
     Varying output = void;

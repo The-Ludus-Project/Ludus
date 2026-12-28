@@ -3419,7 +3419,7 @@ Status Renderer::prewarmProgram(const rhi::RasterShaderDescription& vertex,
                 expected[index] = expected[index + 1];
             }
         }
-        StaticArray<rhi::RasterBinding, rhi::RASTER_BINDING_COUNT> layout{};
+        StaticArray<rhi::RasterBinding, rhi::RASTER_BINDING_COUNT> layout;
         usize layoutCount = 0;
         for (; layoutCount < actualBindingCount; ++layoutCount)
         {

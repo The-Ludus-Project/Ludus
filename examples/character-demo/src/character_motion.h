@@ -26,7 +26,7 @@ struct CharacterInput final
     bool ShouldFire = false; ///< One recoiling pulse per cooldown, once the aim blend is complete.
 };
 /// Authored pose-plan leaves.
-enum class CharacterState : uint32
+enum class CharacterState : uint8
 {
     IdleCarry,
     WalkCarry,

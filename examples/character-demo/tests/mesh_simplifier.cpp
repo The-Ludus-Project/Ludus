@@ -21,15 +21,23 @@ constexpr usize MANIFOLD_NEIGHBOURS = 2;
 /// Least cosine between a face normal before and after a collapse.
 constexpr float32 MINIMUM_NORMAL_COSINE = 0.2F;
 
+/// Points with Dot(Normal, point) + Offset == 0.
+struct Plane final
+{
+    math::Vector3 Normal; ///< Unit length.
+    float64 Offset = 0;
+};
 /// Symmetric quadratic form of squared plane distances, area weighted.
 struct Quadric final
 {
     StaticArray<float64, QUADRIC_TERMS> Terms{};
 
-    void AddPlane(math::Vector3 normal, float64 offset, float64 weight) noexcept
+    void AddPlane(const Plane& face, float64 weight) noexcept
     {
-        const StaticArray<float64, CORNERS + 1> plane{
-            {static_cast<float64>(normal.X), static_cast<float64>(normal.Y), static_cast<float64>(normal.Z), offset}};
+        const StaticArray<float64, CORNERS + 1> plane{{static_cast<float64>(face.Normal.X),
+                                                       static_cast<float64>(face.Normal.Y),
+                                                       static_cast<float64>(face.Normal.Z),
+                                                       face.Offset}};
         usize term = 0;
         for (usize row = 0; row < plane.GetSize(); ++row)
         {
@@ -176,8 +184,7 @@ bool TrySimplify(BorrowedView<const PosedPositions> poses,
             const float64 offset = -static_cast<float64>(math::Dot(normal, poses[pose][faces[i].Vertices[0]]));
             for (const uint32 vertex : faces[i].Vertices)
             {
-                quadrics[vertex * poses.GetSize() + pose].AddPlane(normal,
-                                                                   offset,
+                quadrics[vertex * poses.GetSize() + pose].AddPlane({normal, offset},
                                                                    static_cast<float64>(math::Length(areaNormal)));
             }
         }
