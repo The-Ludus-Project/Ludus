@@ -1431,6 +1431,37 @@ TEST_CASE("Switch rules cook addressed light bindings and preserve an accepted s
     CHECK(snapshot.Switches[1].LightSourceId == ComputeEntitySourceId(replacement));
 }
 
+TEST_CASE("Switch inspector explains a missed press without attributing it to a held sample or another switch",
+          "[world][playable-world][world-switch]")
+{
+    const WorldDocument world;
+    const QString entrance = QStringLiteral("entrance");
+    const QString exitSwitch = QStringLiteral("exit");
+    WorldSwitchInspector inspector;
+    inspector.Begin(QStringLiteral("room.world.json"));
+    inspector.AppendOutput(QStringLiteral("WorldSwitchInput 1 pressed\n"
+                                          "WorldSwitchAttempt 1 %1 0 out-of-reach 2.8653097447296685 2\n")
+                               .arg(ComputeEntitySourceId(entrance)));
+    CHECK(inspector.DescribeInput() == QStringLiteral("Input tick 1 · Fresh E press"));
+    inspector.AppendOutput(QStringLiteral("WorldSwitchInput 2 held\n"));
+    CHECK(inspector.DescribeInput() == QStringLiteral("Input tick 2 · E held. No new attempt."));
+    CHECK(
+        inspector.DescribeAttempt(world, entrance) ==
+        QStringLiteral("E press · tick 1 · Out of reach (2.87 m away, 2 m allowed). Move closer, then press E again."));
+    CHECK(inspector.DescribeAttempt(world, exitSwitch).contains(QStringLiteral("No attempt")));
+
+    inspector.AppendOutput(QStringLiteral("WorldSwitchAttempt 3 %1 0 out-of-reach 2.1 2.0999999046325684\n")
+                               .arg(ComputeEntitySourceId(entrance)));
+    inspector.AppendOutput(
+        QStringLiteral("WorldSwitchAttempt 4 %1 0 blocked 1 2\n").arg(ComputeEntitySourceId(exitSwitch)));
+    CHECK(inspector.DescribeAttempt(world, entrance) ==
+          QStringLiteral("E press · tick 3 · Out of reach (about 2.1 m away, just beyond the 2.1 m limit). "
+                         "Move closer, then press E again."));
+    CHECK(inspector.DescribeAttempt(world, exitSwitch) ==
+          QStringLiteral("E press · tick 4 · A Static Collider blocks the line of sight. "
+                         "Move to a clear position and press E again."));
+}
+
 TEST_CASE("Interact Sequence validates moving Static Collider parent scale and preserves prior snapshot",
           "[world][playable-world][sequence]")
 {
