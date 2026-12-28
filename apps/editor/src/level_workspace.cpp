@@ -29,6 +29,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <ludus/content/scene_cook/limits.h>
 #include <ludus/content/scene_cook/scene_assets.h>
 #include <ludus/content/scene_format/limits.h>
 #include <ludus/content/scene_source/scene_source.h>
@@ -606,8 +607,22 @@ bool LevelWorkspace::Run(const SceneOperationRequest& request)
     }
     // The worker owns copies of every input; the widget only reads the results
     // after the thread has finished.
-    QByteArray level = QJsonDocument(Candidate_).toJson(QJsonDocument::Compact);
-    if (level.size() > foundation::int64{1024} * 1024)
+    const bool isPreview = kind == EditorSceneOperation::PreviewImport;
+    const bool hasWorld = WorldSnapshot_.Loaded();
+    // A preview plans against the document the import would change; Candidate_ belongs to the last operation.
+    const QJsonObject current = isPreview == false ? Candidate_
+                                : hasWorld == true ? WorldSnapshot_.SceneLevel()
+                                                   : Level_;
+    QByteArray level = current.isEmpty() == true && isPreview == true
+                           ? QByteArray()
+                           : QJsonDocument(current).toJson(QJsonDocument::Compact);
+    const QJsonArray hiddenObjects = hasWorld == true && (isPreview == true || kind == EditorSceneOperation::Import)
+                                         ? WorldSnapshot_.GetHiddenSceneObjects()
+                                         : QJsonArray();
+    QByteArray hidden =
+        hiddenObjects.isEmpty() == true ? QByteArray() : QJsonDocument(hiddenObjects).toJson(QJsonDocument::Compact);
+    constexpr qsizetype MAX_LEVEL_BYTES = static_cast<qsizetype>(MAX_METADATA_BYTES);
+    if (level.size() > MAX_LEVEL_BYTES || hidden.size() > MAX_LEVEL_BYTES)
     {
         return false;
     }
@@ -652,6 +667,7 @@ bool LevelWorkspace::Run(const SceneOperationRequest& request)
                        shouldDeferApertures,
                        shouldDropResponse,
                        level,
+                       hidden,
                        root,
                        relative,
                        from,
@@ -696,6 +712,8 @@ bool LevelWorkspace::Run(const SceneOperationRequest& request)
         request.Path = ToView(relative);
         request.Source = ToView(from);
         request.Level = kind == EditorSceneOperation::Open ? std::span<const foundation::uint8>() : ToSpan(level);
+        request.HiddenObjects = {reinterpret_cast<const foundation::uint8*>(hidden.constData()),
+                                 static_cast<foundation::usize>(hidden.size())};
         request.Catalog = ToSpan(catalog);
         request.HasExpected = hasExpected;
         request.Expected = ToView(digest);
@@ -874,6 +892,7 @@ void LevelWorkspace::Completed()
     PendingImportReports_ = result.value(QStringLiteral("import_reports")).toObject();
     mPendingImportSources = result.value(QStringLiteral("import_sources")).toObject();
     Candidate_ = result.value(QStringLiteral("level")).toObject();
+    mImportPlan = result.value(QStringLiteral("import_plan")).toObject();
     CandidateRevisions_ = result.value(QStringLiteral("artifacts")).toObject();
     CatalogExpected_ = result.value(QStringLiteral("catalog_expected"));
     PendingWarnings_ = DescribeSceneWarnings(result);
@@ -926,7 +945,7 @@ void LevelWorkspace::decodeCandidate()
         {
             // Validate the complete entity/component transaction before any
             // candidate viewport or catalog can be published.
-            Success_ = authoredWorld.ImportScene(Candidate_, Error_, mImportedEntities);
+            Success_ = authoredWorld.ImportScene(Candidate_, Error_, mImportedEntities, mImportPlan);
         }
         if (Success_ == true && VerificationOnly_ == false && authoredWorld.Loaded() == true &&
             RenderScene::GetSource(Root_, authoredWorld) == RenderSceneSource::ProjectBindings)
@@ -1129,9 +1148,11 @@ void LevelWorkspace::Publish()
         return;
     }
     PreviousScene_ = Preview_.Scene();
-    const bool existingFrame = Preview_.FrameAvailable() && PreviousScene_.PacketIdentity == Scene_.PacketIdentity &&
-                               PreviousScene_.AssetsIdentity == Scene_.AssetsIdentity;
-    if (existingFrame == false)
+    // A frame that predates PreviousScene_ does not validate it, so it cannot validate an identical candidate.
+    const bool hasExistingFrame = Preview_.HasCurrentSceneFrame() &&
+                                  PreviousScene_.PacketIdentity == Scene_.PacketIdentity &&
+                                  PreviousScene_.AssetsIdentity == Scene_.AssetsIdentity;
+    if (hasExistingFrame == false)
     {
         Viewport_->HoldFrame();
     }
@@ -1141,7 +1162,7 @@ void LevelWorkspace::Publish()
         Rollback(Preview_.Status());
         return;
     }
-    if (Scene_.Identity.isEmpty() || existingFrame)
+    if (Scene_.Identity.isEmpty() || hasExistingFrame)
     {
         if (Operation_ == QStringLiteral("import"))
         {

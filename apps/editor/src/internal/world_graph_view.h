@@ -149,5 +149,7 @@ private:
     foundation::uint64 mPresentedFrames = 0;
     bool mCanPresent = true;
     QString mDebugViewProblem;
+    /// Preview display status at the last refresh, so a presented frame refreshes it only on a change.
+    QString mShownDisplayStatus;
 };
 } // namespace ludus::editor

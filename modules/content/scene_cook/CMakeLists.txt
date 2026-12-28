@@ -7,7 +7,8 @@ add_library(ludus_scene_cook STATIC
     src/importers/budget_planner.cpp src/importers/best_effort_import.cpp src/importers/authored_lighting.cpp
     src/importers/image/image_reader.cpp src/importers/image/image_filter.cpp src/importers/image/exr_reader.cpp src/importers/source_resolver.cpp
     src/importers/front_end_support.cpp src/importers/obj/obj_reader.cpp src/importers/ludus/ludus_scene_reader.cpp src/importers/voxel/voxel_reader.cpp src/importers/tangent_generation.cpp
-    src/importers/name_index.cpp src/importers/mesh_compaction.cpp src/importers/gltf/gltf_reader.cpp src/importers/texture_decode_queue.cpp
+    src/importers/name_index.cpp src/importers/mesh_compaction.cpp src/importers/gltf/gltf_reader.cpp src/importers/gltf/node_metadata.cpp src/importers/imported_objects.cpp
+    src/source_reconciliation.cpp src/importers/texture_decode_queue.cpp
     src/importers/parallel_tasks.cpp src/file_digests.cpp)
 add_library(Ludus::SceneCook ALIAS ludus_scene_cook)
 set_target_properties(ludus_scene_cook PROPERTIES EXPORT_NAME SceneCook)
@@ -120,6 +121,7 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(ludus_scene_cook_tests PROPERTIES LABELS "unit;content;goldens")
 
     add_executable(ludus_scene_assets_tests tests/scene_assets_tests.cpp tests/asset_publication_tests.cpp
+        tests/source_reimport_tests.cpp
         tests/reference_emitter_tests.cpp)
     target_include_directories(ludus_scene_assets_tests PRIVATE src)
     target_compile_definitions(ludus_scene_assets_tests PRIVATE

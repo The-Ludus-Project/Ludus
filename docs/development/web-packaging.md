@@ -49,7 +49,7 @@ is introduced.
 
 The browser presets, [WebGPU probe](tools/webgpu-probe.md) and
 [browser editor](browser-editor.md) use the unmodified
-[Dawn release ZIP](https://github.com/google/dawn/releases/download/v20251002.162335/emdawnwebgpu_pkg-v20251002.162335.zip)
+[Dawn release ZIP](https://github.com/google/dawn/releases/download/v20261105.214757/emdawnwebgpu_pkg-v20261105.214757.zip)
 in `third_party/emdawnwebgpu/`. The ZIP contains the port sources and their
 license notices. A full checkout can restore this port without a network
 connection or a previous build. Other prerequisites, including Emscripten
@@ -74,7 +74,7 @@ include `third_party/emdawnwebgpu` in any sparse checkout, then restore the
 tracked copy and retry the original build.
 
 ```sh
-git restore --source=HEAD -- third_party/emdawnwebgpu/emdawnwebgpu_pkg-v20251002.162335.zip
+git restore --source=HEAD -- third_party/emdawnwebgpu/emdawnwebgpu_pkg-v20261105.214757.zip
 ```
 
 When updating the port, replace the ZIP with the exact release asset,

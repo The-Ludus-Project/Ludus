@@ -1,4 +1,5 @@
 #include "internal/world_workspace.h"
+#include "internal/world_import_plan.h"
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/viewport_graph_binding.h"
@@ -2623,8 +2624,16 @@ void WorldWorkspace::ShowImportPreview(bool isAccepted)
         Changed(Scene_->StatusText());
     }
     const QString notice = isShown == true ? describeReimportNotice() : QString();
-    const QString plan = isShown == true ? DescribeImportPreview(Scene_->ImportPreview()) : QString();
-    ImportPreview_->setPlainText(notice.isEmpty() == true ? plan : notice + QStringLiteral("\n") + plan);
+    QStringList sections;
+    if (isShown == true)
+    {
+        const QJsonObject preview = Scene_->ImportPreview();
+        sections = {notice,
+                    DescribeImportPlan(Document_, preview.value(QStringLiteral("import_plan")).toObject()),
+                    DescribeImportPreview(preview)};
+        sections.removeAll(QString());
+    }
+    ImportPreview_->setPlainText(sections.join(QLatin1Char('\n')));
     ImportPreview_->setVisible(isShown);
     ConfirmImport_->setVisible(isShown);
     mChooseImportEnvironmentOrNull->setVisible(isShown);
@@ -2982,7 +2991,7 @@ void WorldWorkspace::SceneCompleted(bool accepted)
     if (isImporting == true && isConverting == false)
     {
         QString error;
-        if (Document_.ImportScene(Scene_->Document(), error, Scene_->ImportedEntities()) == false)
+        if (Document_.ImportScene(Scene_->Document(), error, Scene_->ImportedEntities(), Scene_->ImportPlan()) == false)
         {
             invalidateScene();
             RefreshScene();
