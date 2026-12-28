@@ -40,3 +40,21 @@ foreach(diffraction_world IN ITEMS knife-edge single-slit)
     # No adapter skips with 77 after the CPU reference has passed.
     set_tests_properties(ludus_sdk_diffraction_${diffraction_name} PROPERTIES TIMEOUT 210 SKIP_RETURN_CODE 77)
 endforeach()
+
+# Reuse the installed detector's buffer and query contracts. Only the qualification kernels differ.
+set(slice_staged "${CMAKE_CURRENT_BINARY_DIR}/optical_slice")
+file(COPY "${diffraction_template}/" DESTINATION "${slice_staged}" PATTERN "*.in" EXCLUDE
+    PATTERN "measure.lusl" EXCLUDE PATTERN "resolve.lusl" EXCLUDE)
+configure_file("${diffraction_template}/main.lushader.json.in" "${slice_staged}/main.lushader.json" @ONLY)
+foreach(kernel IN ITEMS measure resolve)
+    configure_file("optical_slice/${kernel}.lusl" "${slice_staged}/main_shaders/${kernel}.lusl" COPYONLY)
+endforeach()
+configure_file("${Ludus_DIR}/shaders/virtual_detector_layout.luslh"
+    "${slice_staged}/main_shaders/virtual_detector_layout.luslh" COPYONLY)
+ludus_compile_render_graph(TARGET ludus_sdk_diffraction_worlds NAME optical_slice
+    MANIFEST "${slice_staged}/main.lushader.json" RUNTIME_PACKAGE)
+cmake_path(GET optical_slice_RUNTIME_PACKAGE PARENT_PATH slice_package_directory)
+cmake_path(GET optical_slice_RUNTIME_PACKAGE FILENAME slice_package_file)
+add_test(NAME ludus_sdk_optical_slice COMMAND ludus_sdk_diffraction_worlds
+    "${slice_package_directory}" "${slice_package_file}" "${diffraction_authoring}" knife-edge.world.json --slice)
+set_tests_properties(ludus_sdk_optical_slice PROPERTIES TIMEOUT 210 SKIP_RETURN_CODE 77)

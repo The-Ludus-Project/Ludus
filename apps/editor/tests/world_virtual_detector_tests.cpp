@@ -318,6 +318,29 @@ TEST_CASE("A detector measurement file keeps its values, units, frame and cohere
     RequireEqualCells(measurement, reopened);
 }
 
+TEST_CASE("The optical bench replays the source proposal and keeps its revision",
+          "[editor][virtual-detector][optical-slice]")
+{
+    Bench bench = MakeBench(QStringLiteral("Point Light"));
+    const RenderScene scene = LoadScene(Reopen(bench.World));
+    const DetectorMeasurement measurement = Measure(scene);
+    const QString text = DescribeDetectorMeasurement(measurement);
+    INFO(text.toStdString());
+    REQUIRE(text.contains(QString::fromLatin1(scene.Identity.toHex())) == true);
+    CHECK(text.contains(QStringLiteral("X roots")) == true);
+    CHECK(text.contains(QStringLiteral("Jacobian")) == true);
+    CHECK(text.contains(QStringLiteral("replay")) == true);
+    CHECK(text.contains(QStringLiteral("solver failure")) == true);
+    CHECK(text.contains(QStringLiteral("null")) == true);
+    DetectorMeasurement saved;
+    REQUIRE(DecodeDetectorMeasurement(EncodeDetectorMeasurement(measurement), saved).isEmpty() == true);
+    CHECK(saved.SliceReplay == measurement.SliceReplay);
+    CHECK(Measure(scene).SliceReplay == measurement.SliceReplay);
+    QString error;
+    REQUIRE(bench.World.RemoveEntity(bench.EdgeId, error) == true);
+    CHECK(Measure(LoadScene(bench.World)).SliceReplay.contains(QStringLiteral("missing geometry mapping")) == true);
+}
+
 TEST_CASE("The Detector tab measures the World and marks an edited one stale", "[editor][world][virtual-detector]")
 {
     Bench bench = MakeBench(QStringLiteral("Directional Light"));

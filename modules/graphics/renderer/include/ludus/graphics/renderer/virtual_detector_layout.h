@@ -83,3 +83,14 @@
 #define LUDUS_DETECTOR_CELL_BYTES 48U
 #define LUDUS_DETECTOR_EXTENT_ROWS_SHIFT 16U
 #define LUDUS_DETECTOR_EXTENT_MASK 0xffffU
+
+// Fixed knife-edge slice experiment. XY emitter dimensions in metres and one reproducible sequence of draws.
+#define LUDUS_SLICE_HALF_WIDTH_WORLD 0.0625
+#define LUDUS_SLICE_HEIGHT_WORLD 0.0625
+#define LUDUS_SLICE_SEED_LIMIT 0.75
+#define LUDUS_SLICE_KEY 3690U
+#define LUDUS_SLICE_DRAWS 16384U
+#define LUDUS_SLICE_GRID_SIDE 128U
+#define LUDUS_SLICE_UNIFORM_X 3U
+#define LUDUS_SLICE_UNIFORM_Y 4U
+#define LUDUS_SLICE_METHOD_COUNT 3U

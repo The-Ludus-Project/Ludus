@@ -102,7 +102,7 @@ endif()
 target_sources(ludus_graphics_renderer PRIVATE src/wave_tracing.cpp src/wave_scene_queries.cpp src/wave_connection.cpp
     src/wave_edge_diffraction.cpp src/wave_sampling.cpp src/wave_polarization.cpp
     src/wave_fraunhofer_diffraction.cpp src/spectral_sensor.cpp src/scene_edge_hit.cpp
-    src/scene_edge_visibility.cpp src/virtual_detector.cpp)
+    src/scene_edge_visibility.cpp src/virtual_detector.cpp src/optical_slice.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/reference_sky.cpp)
 add_library(Ludus::GraphicsRenderer ALIAS ludus_graphics_renderer)
 install(FILES "${PROJECT_SOURCE_DIR}/third_party/pbrt/LICENSE.txt" DESTINATION "${CMAKE_INSTALL_DATADIR}/${LUDUS_ENGINE_PACKAGE_NAME}/licenses" RENAME pbrt-LICENSE)
@@ -140,6 +140,7 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/bounded_field.hpp
     include/ludus/graphics/renderer/virtual_detector_layout.h
     include/ludus/graphics/renderer/virtual_detector.hpp
+    include/ludus/graphics/renderer/optical_slice.hpp
     include/ludus/graphics/renderer/voxel_query.hpp
     include/ludus/graphics/renderer/scene_shader.hpp
     include/ludus/graphics/renderer/external_input.hpp
@@ -205,6 +206,7 @@ install(FILES
     shaders/renderer_gpu_preview_layout.luslh
     shaders/renderer_reference_layout.luslh
     include/ludus/graphics/renderer/scene_shader_layout.luslh
+    include/ludus/graphics/renderer/virtual_detector_layout.luslh
     include/ludus/graphics/renderer/deferred_layout.luslh
     include/ludus/graphics/renderer/detail/deferred_binding_slots.luslh
     shaders/renderer_deferred_fullscreen.luslh
@@ -502,6 +504,7 @@ if(LUDUS_BUILD_TESTS)
         tests/scene_edge_hit_tests.cpp
         tests/scene_edge_visibility_tests.cpp
         tests/virtual_detector_tests.cpp
+        tests/optical_slice_tests.cpp
         tests/single_slit_visibility_tests.cpp
         tests/reference_emitter_selection_tests.cpp
         tests/reference_path_trace_tests.cpp
