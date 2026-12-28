@@ -28,17 +28,17 @@ constexpr CpuRasterState COUNT_STATE{ .DepthCompare = CpuDepthCompare::Always, .
     return count;
 }
 
-/// Add the two triangles of every cell of a vertex grid.
-void AddGrid(Array<RasterVertex>& inoutVertices, const Array<RasterVertex>& grid, uint32 columnCount, uint32 rowCount)
+/// Add the two triangles of every cell of a square vertex grid.
+void AddGrid(Array<RasterVertex>& inoutVertices, const Array<RasterVertex>& grid, uint32 sideCount)
 {
-    for (uint32 row = 0; row + 1 < rowCount; ++row)
+    for (uint32 row = 0; row + 1 < sideCount; ++row)
     {
-        for (uint32 column = 0; column + 1 < columnCount; ++column)
+        for (uint32 column = 0; column + 1 < sideCount; ++column)
         {
-            const RasterVertex& a = grid[usize{row} * columnCount + column];
-            const RasterVertex& b = grid[usize{row} * columnCount + column + 1];
-            const RasterVertex& c = grid[(usize{row} + 1) * columnCount + column];
-            const RasterVertex& d = grid[(usize{row} + 1) * columnCount + column + 1];
+            const RasterVertex& a = grid[usize{row} * sideCount + column];
+            const RasterVertex& b = grid[usize{row} * sideCount + column + 1];
+            const RasterVertex& c = grid[(usize{row} + 1) * sideCount + column];
+            const RasterVertex& d = grid[(usize{row} + 1) * sideCount + column + 1];
             // Alternate the diagonal and the first vertex, so shared edges run both ways.
             if ((row + column) % 2 == 0)
             {
@@ -107,7 +107,7 @@ TEST_CASE("Triangles that share edges cover every pixel once", "[render-graph-cp
         }
     }
     Array<RasterVertex> vertices;
-    AddGrid(vertices, grid, GRID, GRID);
+    AddGrid(vertices, grid, GRID);
     fixture.SetVertices(vertices);
     CpuRasterDraw draw = fixture.MakeDraw(fixture.CountFragments, static_cast<uint32>(vertices.GetSize()));
     draw.State = COUNT_STATE;
@@ -161,7 +161,7 @@ TEST_CASE("Clipped triangles keep shared edges closed", "[render-graph-cpu][rast
             }
         }
         Array<RasterVertex> vertices;
-        AddGrid(vertices, grid, GRID, GRID);
+        AddGrid(vertices, grid, GRID);
         fixture.SetVertices(vertices);
         CpuRasterDraw draws[] = {fixture.MakeDraw(fixture.CountFragments, static_cast<uint32>(vertices.GetSize()))};
         draws[0].State = COUNT_STATE;

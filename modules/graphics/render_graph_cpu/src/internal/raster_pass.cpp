@@ -460,6 +460,7 @@ void BinPrimitive(const DrawContext& context, const PixelBounds& bounds, uint32 
 }
 
 /// Evaluate the vertices of one chunk, then clip, set up and bin its triangles.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) - fixed ParallelWork callback signature
 [[nodiscard]] CpuGraphStatus RunVertexChunk(void* contextOrNull, uint64 item, uint32 worker) noexcept
 {
     DrawContext& context = *static_cast<DrawContext*>(contextOrNull);
@@ -687,6 +688,7 @@ void WriteColor(const DrawContext& context, const CoveredSample& sample, const u
 }
 
 /// Shade every triangle of one tile in draw order.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) - fixed ParallelWork callback signature
 [[nodiscard]] CpuGraphStatus RunTile(void* contextOrNull, uint64 item, uint32 worker) noexcept
 {
     DrawContext& context = *static_cast<DrawContext*>(contextOrNull);
@@ -788,33 +790,39 @@ struct PassRunner final
     return status;
 }
 
+/// Versions that a color or depth attachment loads and produces.
+struct AttachmentVersions final
+{
+    CpuResource Resource = {};
+    uint32 Read = CPU_NO_VERSION;
+    uint32 Write = CPU_NO_VERSION;
+};
+
 /// Give an attachment its storage. A cleared attachment holds the encoded clear value in every texel.
 [[nodiscard]] CpuGraphStatus BeginTarget(CpuResourceStore& inoutStore,
-                                         CpuResource resource,
-                                         uint32 readVersion,
-                                         uint32 writeVersion,
+                                         const AttachmentVersions& versions,
                                          const TexelWords& clear,
                                          TargetSurface& outSurface) noexcept
 {
     ResourceView view;
-    LUDUS_REQUIRE(CpuResourceStoreAccess::FindResource(inoutStore, resource, view) == true);
+    LUDUS_REQUIRE(CpuResourceStoreAccess::FindResource(inoutStore, versions.Resource, view) == true);
     outSurface.Texture = view.Texture;
     outSurface.TexelBytes = GetCpuTexelBytes(view.Texture.Format);
-    if (writeVersion == CPU_NO_VERSION)
+    if (versions.Write == CPU_NO_VERSION)
     {
         // A read-only attachment. PlanRasterPass rejected every draw that would write it.
         outSurface.DataOrNull =
-            CpuResourceStoreAccess::GetData(inoutStore, { .Resource = resource, .Version = readVersion });
+            CpuResourceStoreAccess::GetData(inoutStore, { .Resource = versions.Resource, .Version = versions.Read });
         return CpuGraphStatus::Success;
     }
-    const CpuResourceVersion version{ .Resource = resource, .Version = writeVersion };
-    const CpuGraphStatus status = CpuResourceStoreAccess::BeginWrite(inoutStore, version, readVersion);
+    const CpuResourceVersion version{ .Resource = versions.Resource, .Version = versions.Write };
+    const CpuGraphStatus status = CpuResourceStoreAccess::BeginWrite(inoutStore, version, versions.Read);
     if (status != CpuGraphStatus::Success)
     {
         return status;
     }
     outSurface.DataOrNull = CpuResourceStoreAccess::GetData(inoutStore, version);
-    if (readVersion == CPU_NO_VERSION)
+    if (versions.Read == CPU_NO_VERSION)
     {
         const usize rowBytes = usize{view.Texture.Width} * outSurface.TexelBytes;
         for (uint32 x = 0; x < view.Texture.Width; ++x)
@@ -931,7 +939,7 @@ CpuGraphStatus RunRasterPass(CpuResourceStore& inoutStore,
             clear[component] = GetBits(color.ClearColor[component]);
         }
         const CpuGraphStatus status =
-            BeginTarget(inoutStore, color.Resource, color.ReadVersion, color.WriteVersion, clear, storage.Color);
+            BeginTarget(inoutStore, {color.Resource, color.ReadVersion, color.WriteVersion}, clear, storage.Color);
         if (status != CpuGraphStatus::Success)
         {
             return status;
@@ -939,9 +947,7 @@ CpuGraphStatus RunRasterPass(CpuResourceStore& inoutStore,
     }
     const TexelWords clearDepth{{GetBits(pass.Depth.ClearDepth)}};
     CpuGraphStatus status = BeginTarget(inoutStore,
-                                        pass.Depth.Resource,
-                                        pass.Depth.ReadVersion,
-                                        pass.Depth.WriteVersion,
+                                        {pass.Depth.Resource, pass.Depth.ReadVersion, pass.Depth.WriteVersion},
                                         clearDepth,
                                         storage.Depth);
     if (status != CpuGraphStatus::Success)

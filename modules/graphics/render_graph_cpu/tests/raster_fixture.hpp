@@ -232,6 +232,7 @@ struct RasterFixture final
     }
 
     /// Clip position of a pixel-space point with the given depth and W.
+    // NOLINTBEGIN(bugprone-easily-swappable-parameters) - conventional X, Y, depth, W order
     [[nodiscard]] RasterVertex
     MakeVertex(float32 x, float32 y, float32 depth = 0.5F, float32 w = 1, float32 identity = 1) const
     {
@@ -247,6 +248,7 @@ struct RasterFixture final
         vertex.Identity = identity;
         return vertex;
     }
+    // NOLINTEND(bugprone-easily-swappable-parameters)
 };
 
 inline void AddTriangle(Array<RasterVertex>& inoutVertices, const RasterVertex (&vertices)[3])

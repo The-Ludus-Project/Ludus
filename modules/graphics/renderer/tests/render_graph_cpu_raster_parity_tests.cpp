@@ -48,6 +48,12 @@ constexpr uint32 CORNER_COUNT = 3;
 constexpr float32 NEAR_PLANE = 1;
 constexpr float32 FAR_PLANE = 12;
 
+struct GridExtent final
+{
+    uint32 Columns = 0;
+    uint32 Rows = 0;
+};
+
 /// Indexed triangles in mesh space.
 struct TestMesh final
 {
@@ -66,15 +72,15 @@ struct TestMesh final
         }
     }
     /// Add the cells of a vertex grid that was added row by row from firstVertex.
-    void AddGrid(uint32 firstVertex, uint32 columnCount, uint32 rowCount)
+    void AddGrid(uint32 firstVertex, const GridExtent& extent)
     {
-        for (uint32 row = 0; row + 1 < rowCount; ++row)
+        for (uint32 row = 0; row + 1 < extent.Rows; ++row)
         {
-            for (uint32 column = 0; column + 1 < columnCount; ++column)
+            for (uint32 column = 0; column + 1 < extent.Columns; ++column)
             {
-                const uint32 corner = firstVertex + row * columnCount + column;
-                AddTriangle(corner, corner + columnCount, corner + 1);
-                AddTriangle(corner + 1, corner + columnCount, corner + columnCount + 1);
+                const uint32 corner = firstVertex + row * extent.Columns + column;
+                AddTriangle(corner, corner + extent.Columns, corner + 1);
+                AddTriangle(corner + 1, corner + extent.Columns, corner + extent.Columns + 1);
             }
         }
     }
@@ -166,7 +172,7 @@ private:
         {
             ground.AddVertex({corner.X * GROUND_EXTENT, 0, corner.Y * GROUND_EXTENT});
         }
-        ground.AddGrid(0, 2, 2);
+        ground.AddGrid(0, {2, 2});
 
         constexpr uint32 TERRAIN_COLUMNS = 14;
         constexpr uint32 TERRAIN_ROWS = 12;
@@ -179,7 +185,7 @@ private:
                 Meshes[Terrain].AddVertex({x, 0.16F * math::Sin(x * 2.3F) * math::Cos(z * 1.7F), z});
             }
         }
-        Meshes[Terrain].AddGrid(0, TERRAIN_COLUMNS, TERRAIN_ROWS);
+        Meshes[Terrain].AddGrid(0, {TERRAIN_COLUMNS, TERRAIN_ROWS});
 
         constexpr uint32 MERIDIANS = 10;
         constexpr uint32 PARALLELS = 7;
@@ -196,15 +202,15 @@ private:
                     {radius * math::Cos(longitude), math::Cos(latitude), radius * math::Sin(longitude)});
             }
         }
-        Meshes[Sphere].AddGrid(0, MERIDIANS + 1, PARALLELS);
+        Meshes[Sphere].AddGrid(0, {MERIDIANS + 1, PARALLELS});
 
         TestMesh& card = Meshes[Card];
         for (const math::Vector3& corner : {math::Vector3{-1, 1, 0.3F}, {1, 1, 0.1F}, {-1, -1, -0.2F}, {1, -1, -0.4F}})
         {
             card.AddVertex(corner);
         }
-        card.AddGrid(0, 2, 2);
-        card.AddGrid(0, 2, 2);
+        card.AddGrid(0, {2, 2});
+        card.AddGrid(0, {2, 2});
 
         TestMesh& blade = Meshes[Blade];
         for (const math::Vector3& corner :
@@ -212,7 +218,7 @@ private:
         {
             blade.AddVertex(corner);
         }
-        blade.AddGrid(0, 2, 2);
+        blade.AddGrid(0, {2, 2});
     }
 };
 
@@ -632,10 +638,13 @@ struct ProjectedTriangle final
     return positiveCount == 0 || negativeCount == 0;
 }
 
-/// Return whether a masked pixel may show an identity that the CPU image does not show there.
-[[nodiscard]] bool
-IsExplained(const Array<ProjectedTriangle>& triangles, const RasterImage& cpuImage, uint32 pixel, uint32 identity)
+/// Return whether a masked pixel may show the GPU identity that the CPU image does not show there.
+[[nodiscard]] bool IsExplained(const Array<ProjectedTriangle>& triangles,
+                               const RasterImage& cpuImage,
+                               const RasterImage& gpuImage,
+                               uint32 pixel)
 {
+    const uint32 identity = gpuImage.GetIdentity(pixel);
     for (const ProjectedTriangle& triangle : triangles)
     {
         if (triangle.Identity == identity)
@@ -683,10 +692,9 @@ CompareImages(const Array<ProjectedTriangle>& triangles, const RasterImage& cpuI
             depthGradient = triangle.Identity == identity ? triangle.DepthGradient : depthGradient;
         }
         result.MaskedCount += isMasked == true ? 1U : 0U;
-        const uint32 gpuIdentity = gpuImage.GetIdentity(pixel);
-        if (gpuIdentity != identity)
+        if (gpuImage.GetIdentity(pixel) != identity)
         {
-            const bool isExplained = isMasked == true && IsExplained(triangles, cpuImage, pixel, gpuIdentity) == true;
+            const bool isExplained = isMasked == true && IsExplained(triangles, cpuImage, gpuImage, pixel) == true;
             result.IdentityMismatches += isMasked == true ? 0U : 1U;
             result.MaskedIdentityMismatches += isMasked == true ? 1U : 0U;
             result.UnexplainedMasked += isMasked == true && isExplained == false ? 1U : 0U;
