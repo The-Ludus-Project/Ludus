@@ -7053,7 +7053,9 @@ fields and powers with references that share no code with the renderer:
 The GPU cases (`render_graph_virtual_detector_tests.cpp`) compare every cell of the
 installed template with the CPU reference, and repeat the measurement from another
 inspection camera, which must reproduce every record bit for bit. The
-[coverage ledger](gpu-coverage-ledger.md) records the adapters.
+[shipped knife-edge and slit Worlds](../architecture/scene-source-format.md#analytic-diffraction-controls)
+repeat the comparison from saved files, in the Editor and in an installed SDK program.
+The [coverage ledger](gpu-coverage-ledger.md) records the adapters.
 
 The model follows Kouyoumjian and Pathak,
 [A Uniform Geometrical Theory of Diffraction for an Edge in a Perfectly Conducting Surface](https://doi.org/10.1109/PROC.1974.9651)

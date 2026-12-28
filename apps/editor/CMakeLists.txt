@@ -2026,6 +2026,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/graph_bindings_tests.cpp
         tests/wave_power_tests.cpp
         tests/world_virtual_detector_tests.cpp
+        tests/world_diffraction_worlds_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/world_analytic_surface_tests.cpp
         tests/material_inspection_tests.cpp
