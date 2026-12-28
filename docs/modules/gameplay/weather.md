@@ -246,7 +246,7 @@ saved, so replays and deduplication see the same addresses. The tick at mount
 (zero) emits no events. If `outEvents` is too small, nothing changes;
 `MAX_WEATHER_EVENTS_PER_TICK` entries per advanced tick always suffice.
 
-`TrySaveState` writes the tick, seed, event ordinal, cloud displacement, wetness, active
+`TrySaveState` writes the tick, seed, event ordinal, cloud displacement, wetness, snow, active
 overrides and pending commands with the climate identity. That identity is its ID, revision,
 tick rate and the 128-bit fingerprint of the exact cooked blob, which covers
 every preset revision. `TryLoadState` restores the same next tick and ordinal.
@@ -255,17 +255,18 @@ revision, and leaves the state unchanged. Repair it by calling
 `ResetToAuthoredBaseline` or by loading a save that matches the mounted
 climate. Malformed saves fail with `InvalidState`. Version 3 stores four bytes of wetness
 after cloud displacement. Versions 1 and 2 restore dry ground. Version 1
-also starts clouds at the authored position.
+also starts clouds at the authored position. Version 4 adds four bytes of
+retained snow after wetness. Earlier saves start without snow.
 
 ## Rain and wet surfaces
 
 Set **Precipitation** in a climate preset, apply the climate and choose
-**Environment → Rain and wet surfaces…**. Set **Ground Y** to the outdoor
+**Environment → Rain, snow and surfaces…**. Set **Ground Y** to the outdoor
 impact plane in World metres. With a roof, enter the top height and the
 footprint of the overhang. Match these values to the authored geometry.
 The position inspector shows the local rate after interception.
-The bounds affect rain only. They do not add a mesh, hide the sky or stop
-the wind. **Apply rain settings** makes one undoable edit. Save before Play.
+The bounds intercept both rain and snow. They do not add a mesh, hide
+the sky or stop the wind. **Apply precipitation settings** makes one undoable edit. Save before Play.
 
 The optional `rain` member of the World below describes the trial roof.
 Omitting the member selects open ground at Y = 0, full porosity, exact
@@ -284,6 +285,128 @@ for an open area. A World without a climate stays dry.
 }
 ```
 
+### Winter precipitation and snow cover
+
+In **Environment**, set a preset's temperature and precipitation in mm/h
+of liquid water equivalent. A schedule can move from rain to sleet to snow
+without changing the total rate. Select **Compare**, hold that preset or
+follow the schedule and step the clock. **Rain** and **Snowfall** give
+the two outdoor rates. **Snow cover** gives the retained fraction at the
+World reference point. Set **Particles per view** to zero to isolate the
+surface response. Use one roof rectangle to model an overhang or a
+continuous canopy at a tree line. Match it to the top and footprint of
+the shelter. Individual leaves and gaps are not inferred from meshes.
+
+`ResolvePrecipitation` reads temperature and total precipitation **after**
+regional blending and overrides. At or below −1 °C all precipitation is
+snow. At or above +1 °C it is rain. Between them the snow fraction falls
+linearly. Snow rounds to the nearest µm/h with ties up and rain receives
+the remainder. At 0 °C and 12 mm/h each rate is 6 mm/h. Only the liquid
+portion feeds the rain film. Above +1 °C the thaw rate is 10 mm/h per
+degree above that threshold, capped by available snow. These are gameplay
+defaults for a thin surface layer. They omit solar heating
+([#2512](https://github.com/The-Ludus-Project/Ludus/issues/2512)), compaction
+and water redistribution. The game decides whether exposure affects survival.
+
+`GetState().Snow` stores one exposed history alongside wetness. Each
+tick adds the frozen rate code, preserving light snow without rounding
+each increment away. Divide by `3600 × ticksPerSecond` to get µm of
+water, or by `GetSnowCapacity(ticksPerSecond)` in floating point to get
+coverage. Full cover holds 1 mm of water. This measures water per unit
+horizontal area. It does not predict the depth of loose snow.
+
+For a local or moving receiver keep a separate `uint32` and save it with
+the object. After a successful `TrySampleRain`, update it each fixed tick.
+
+```cpp
+const SnowBalance balance = AdvanceSnow(storedSnow, sample.Exposed, { .TicksPerSecond = ticksPerSecond });
+storedSnow = balance.Retained;
+```
+
+In the same units, previous storage plus `sample.Exposed.Snow` equals
+`Retained + Melted + Overflow` for one tick. In a held interval multiply
+the input by the tick count. Shelter intercepts new snow immediately.
+Existing snow can still thaw in shelter. `OutdoorSnowRate` reports the
+rate above the shelter. Wind affects the visual trajectories only.
+
+### Replay winter
+
+Build the same three executables and install the linear graph as for the
+[overhang trial](#replay-the-overhang-and-window). Run the winter replay
+in a new directory from the repository root.
+
+```bash
+build=out/build/linux-clang-development
+QT_QPA_PLATFORM=offscreen python3 tests/sdk_consumer/rain_world/winter.py \
+  "$build/apps/editor/ludus_editor_tests" \
+  "$build/apps/first_person_player/ludus_terrain_player_trial" \
+  out/rain-player out/winter-route
+```
+
+The 60 Hz schedule uses accelerated rates to exercise the cap and both
+loss paths in a short trial. At tick 0 it rains at 40 mm/h. Tick 30
+starts 120 mm/h at 0 °C, split equally. Tick 90 starts 500 mm/h at −5 °C.
+At tick 540 precipitation stops and +21 °C removes 200 mm/h. The open
+slope should be fully covered at tick 530, half covered at tick 1080 and
+clear at tick 1620. Compare it to the floor on the left, first under a
+roof and then under a continuous tree canopy. Both use the same shelter
+footprint. A moving probe crosses its east edge twice.
+
+The replay compares RGB hashes and water balances across the Editor,
+Play and the installed player. At tick 530 it also changes the view,
+stops the wind and compares 1,024 exact candidates with 64 using sampled
+heights and a surface-only view. See `results.json` for state, memory
+and frame p95. The file `pass-p95-ms.json` summarizes each capture's
+`timings.json`. The players time the same linear graph in draw order,
+with an extra composite after the raster passes.
+
+### Winter trial results
+
+All 17 cases matched in linear RGB bytes and reported weather across
+the Editor, Play and installed SDK player. These captures come from
+the installed player. At tick 530 the wind carries flakes to the left.
+The slope on the right has a full coat while the floor under the roof
+stays bare.
+
+![Snowflakes in a crosswind above the pale slope beside the roof](images/winter-roof.png)
+
+With the canopy in place and particles off, the floor sample under
+the trees also matched its starting pixels. The slope changed during
+thaw in both scenes. At tick 1620 both entire images matched their
+respective starting frames with particles off.
+
+![Bare ground under a row of trees beside the covered slope](images/winter-canopy.png)
+
+![The same roof and slope after the snow has melted](images/winter-thaw.png)
+
+By tick 540 the open surface received 228,600,000 rate codes summed
+over ticks. Of those, 216,000,000 remained and 12,600,000 overflowed.
+The moving probe missed 89 ticks under shelter, retained 184,100,000
+and lost all of it to thaw. Switching cameras, particle counts or
+clipping methods left those histories unchanged.
+
+On Linux x86-64, the weather state occupied 2,944 bytes and the
+per-view `RainDescription` occupied 96 bytes. Snow adds four bytes to
+a version 3 save. The 53,248 bytes of particle line storage are part
+of the existing shared scratch. Snow reuses the same instance buffer
+and a spare component of the deferred film parameter.
+
+The table gives GPU p95 in milliseconds at 640 × 360 on a physical
+Intel UHD Graphics 620 with Vulkan, Mesa 26.2.4 and Ubuntu 26.04.1.
+Each cell gives **frame / deferred lighting / particle overlay**.
+The Editor measured 20 frames per case. Each player measured 100
+after ten warm-up frames. The lighting pass includes the sky and
+other materials. The frame times overlap across profiles on this
+shared machine.
+
+| Roof scene | Editor | Play | Installed SDK |
+| --- | ---: | ---: | ---: |
+| Bare, tick 0 | 20.24 / 17.321 / — | 23.17 / 16.875 / — | 22.74 / 17.428 / — |
+| Full, surfaces only | 22.17 / 16.150 / — | 23.14 / 18.087 / — | 22.65 / 18.235 / — |
+| Full, 1,024 exact | 20.96 / 18.532 / 0.037 | 22.62 / 17.000 / 0.046 | 22.53 / 17.180 / 0.038 |
+| Full, 64 sampled | 21.94 / 15.763 / 0.011 | 22.85 / 17.642 / 0.013 | 22.09 / 17.784 / 0.018 |
+| Half, tick 1080 | 20.66 / 17.446 / — | 22.16 / 18.056 / — | 22.95 / 17.229 / — |
+
 ### Gameplay and persistence
 
 Call `TrySampleRain` with a mounted simulation, a `RainShelter` and the
@@ -300,7 +423,7 @@ multiplies the same single-tick change by the number of ticks. Pausing or
 hiding Play freezes the film along with the climate.
 
 The exposed regional film uses billionths of full coverage. Positive
-precipitation at *r* mm/h adds *r* / 25 of full coverage per second.
+rainfall at *r* mm/h adds *r* / 25 of full coverage per second.
 At zero exposure the film loses 1/8 of full coverage per second. Each
 single-tick magnitude rounds up to the next integer unit, with saturation
 at dry and full coverage. `GetState().Wetness` is saved with the weather.
@@ -328,6 +451,16 @@ seeded trajectories, scaled linearly below that rate and capped by
 at 12 m/s per axis. The camera selects nearby copies of the same trajectories.
 At zero budget the shader still receives the film and rate. Rain stops
 immediately at cessation. Ripples and streaks on surfaces stop too.
+
+The same budget includes snowflakes. The frozen fraction selects short
+white ribbons falling at 2 m/s with the same drift cap. Flakes disappear
+at impact without splashes. In the deferred lighting pass an exposed
+surface blends toward a rough, pale dielectric in proportion to retained
+cover and the upward component of its geometric normal. An open slope
+receives a lighter coating than level ground. Vertical faces, the
+sheltered floor and the moving film receiver get no stationary layer.
+No extra texture or draw pass is required. The existing rain feature
+reports the omission on graphs without clustered deferred support.
 
 The ground and moving receiver use the same material stages. Porosity
 controls how much linear albedo approaches its square over the first 35%
@@ -714,9 +847,9 @@ a number:
 
 | Label | Meaning | Channels |
 | --- | --- | --- |
-| **Shown** | The viewport draws it | Sun, Moon and sky, clouds, cloud movement, rain and wet surfaces |
-| **Simulated, not drawn** | The value is exact for the tick, but the picture ignores it | Ground wind, fog, temperature, humidity, rain with zero particles |
-| **Not simulated** | No system produces it yet | Snow and seasonal foliage |
+| **Shown** | The viewport draws it | Sun, Moon and sky, clouds, cloud movement, rain, snowfall, wet surfaces and snow cover |
+| **Simulated, not drawn** | The value is exact for the tick, but the picture ignores it | Ground wind, fog, temperature, humidity, rain and snowfall with zero particles |
+| **Not simulated** | No system produces it yet | Seasonal foliage |
 | **Unavailable** | It exists, but not for this state; the row names the repair | For example, clouds in a World without a climate |
 
 The project's render graph draws the shown channels. While a built-in view is

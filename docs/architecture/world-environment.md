@@ -72,8 +72,8 @@ authoritative draws.
 | Ground and cloud-layer wind | Vectors in m/s toward the direction air moves. Altitude interpolation is defined by the wind provider. Component-space interpolation handles calm and opposing winds without a direction singularity. |
 | Cloud coverage and density | Dimensionless coverage and type/shape weights per layer, plus a density multiplier. The renderer's cloud profile sets extinction and vertical support. |
 | Fog | Excess extinction in inverse metres at the height reference plus scale height in metres. Optional bounded fog regions contribute local medium data. |
-| Precipitation | Nonnegative liquid-water equivalent rate in mm/h. Begin with rain. Extend to mixed types using separately blended rates and declared temperature rules. |
-| Surface state | A bounded accumulated wetness fraction, independently advanced from instantaneous precipitation. Terrain cook wetness retains its long-term terrain meaning. |
+| Precipitation | Nonnegative liquid-water equivalent rate in mm/h. Split the blended rate into rain and snow using the resolved temperature. |
+| Surface state | Bounded rain film and snow water equivalent, advanced on fixed ticks. Terrain cook wetness retains its long-term terrain meaning. |
 
 Validate finite values, ranges, sorted times, capacity and dependency closure
 before publication. Interpolate bounded scalars and vectors. Interpolate numeric
@@ -1495,8 +1495,11 @@ Define the gain per unit rain rate, drying in inverse seconds and the
 interior/shelter policy before admitting the preset. Preserve a distinct
 nonzero drying interval after rain ends. If gameplay needs persistent local
 wetness, integrate exposure per addressed cell or actor in a separately
-budgeted store. Particles, splashes and decals are presentation. Surface
-friction, water accumulation, lightning damage, snow and audio behavior
+budgeted store. Particles, splashes and decals are presentation. The
+[winter response](../modules/gameplay/weather.md#winter-precipitation-and-snow-cover)
+partitions the resolved rate into rain and snow and retains exposed snow
+alongside the film. A stationary roof or tree canopy masks both phases.
+Surface friction, water redistribution, lightning damage and audio behavior
 can consume dedicated gameplay events or queries when a named application
 requires them.
 
