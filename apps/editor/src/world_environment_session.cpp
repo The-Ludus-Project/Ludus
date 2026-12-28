@@ -49,6 +49,8 @@ struct ReadingPosition final
 {
     float64 XWorld = 0;
     float64 ZWorld = 0;
+    /// Clouds use the regional map, but visual rain still uses the shared reference point.
+    bool HasRainSample = true;
 };
 
 ReadingPosition LocateReading(const weather::Climate& climate, uint32 regionId)
@@ -65,6 +67,8 @@ ReadingPosition LocateReading(const weather::Climate& climate, uint32 regionId)
         const float64 minimumZ = static_cast<float64>(region.BoundsWorld.MinimumZ) / MILLIMETRES_PER_METRE;
         const float64 maximumX = static_cast<float64>(region.BoundsWorld.MaximumX) / MILLIMETRES_PER_METRE;
         const float64 maximumZ = static_cast<float64>(region.BoundsWorld.MaximumZ) / MILLIMETRES_PER_METRE;
+        position.HasRainSample = position.XWorld >= minimumX && position.XWorld <= maximumX &&
+                                 position.ZWorld >= minimumZ && position.ZWorld <= maximumZ;
         position.XWorld = (minimumX + maximumX) / 2;
         position.ZWorld = (minimumZ + maximumZ) / 2;
     }
@@ -325,9 +329,9 @@ void WorldEnvironmentSession::appendWeatherChannels(const RenderScene& scene,
     {
         .Name = QStringLiteral("Rain"),
         .Value = FormatNumber(conditions.PrecipitationMillimetresPerHour, "mm/h"),
-        .Support = mRain.ParticleBudget > 0 && reading.HasClouds == true ? Support::Shown : Support::SimulatedOnly,
-        .Detail = QStringLiteral("The default raster graph draws up to %1 drops at the cloud sample rate. The roof "
-                                 "blocks rain below it.")
+        .Support = mRain.ParticleBudget > 0 && reading.HasRainSample == true ? Support::Shown : Support::SimulatedOnly,
+        .Detail = QStringLiteral("The default raster graph draws up to %1 drops using rainfall at the World reference "
+                                 "point. The roof blocks rain below it.")
                       .arg(mRain.ParticleBudget),
     });
     inoutChannels.append(

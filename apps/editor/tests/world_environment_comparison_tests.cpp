@@ -336,6 +336,15 @@ TEST_CASE("A changed climate makes accumulated weather unavailable and names the
     CHECK(FindChannel(channels, u"Rain"_s).Value == u"40.00 mm/h"_s);
     CHECK(FindChannel(channels, u"Wet surfaces"_s).Support == EnvironmentChannelSupport::Shown);
 
+    // The ridge participates in the cloud map but excludes the point driving visual rain.
+    constexpr uint32 RIDGE = 3;
+    WorldEnvironmentState ridge = state;
+    ridge.Weather.RegionId = RIDGE;
+    REQUIRE(session.TryOpen(world.Draft(), ridge, error) == true);
+    channels = session.DescribeChannels(scene);
+    CHECK(FindChannel(channels, u"Clouds"_s).Support == EnvironmentChannelSupport::Shown);
+    CHECK(FindChannel(channels, u"Rain"_s).Support == EnvironmentChannelSupport::SimulatedOnly);
+
     QJsonObject climate = world.Draft().value(WORLD_CLIMATE).toObject();
     QJsonArray presets = climate.value("presets"_L1).toArray();
     QJsonObject storm = presets[3].toObject();
