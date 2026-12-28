@@ -1757,6 +1757,9 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                 {
                     // Older Worlds may omit fields added by the built-in schema extensions. A World
                     // saved before the aurora or cloud layers keeps those layers off by default.
+                    const bool isOptionalDetectorResponse = HasBuiltInSchema() == true &&
+                                                            c.key() == GetVirtualDetectorComponentId() &&
+                                                            property == QStringLiteral("response");
                     const bool isNewAtmosphereField =
                         HasBuiltInSchema() == true && c.key() == GetWorldAtmosphereComponentId() &&
                         (property == QStringLiteral("moon") || property == QStringLiteral("stars") ||
@@ -1781,8 +1784,9 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                     // Coverage is optional; an absent value is opaque without per-draw values.
                     const bool isOptionalCoverage =
                         p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType();
-                    if (isOptionalCoverage == true || isNewAtmosphereField == true || isNewTerrainField == true ||
-                        isNewProbeVolumeField == true || isOptionalProceduralWater == true || isOptionalDoor == true ||
+                    if (isOptionalDetectorResponse == true || isOptionalCoverage == true ||
+                        isNewAtmosphereField == true || isNewTerrainField == true || isNewProbeVolumeField == true ||
+                        isOptionalProceduralWater == true || isOptionalDoor == true ||
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||
                           property == QStringLiteral("bakeAlwaysOn") || property == WORLD_RASTER_SHADOWS ||

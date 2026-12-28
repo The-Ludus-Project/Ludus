@@ -1652,6 +1652,7 @@ extern slang
         uint32x2 LightId;
         float32x3 LightWorld;
         bool IsPlaneWave;
+        bool HasLinearXV1;
         bool IsBlockOnly;
         SceneDetectorStatus Status;
     };
@@ -1674,6 +1675,7 @@ extern slang
         float32x4 CenterFields;
         float32 Power;
         uint32 PowerSamples;
+        float32 Sensitivity;
         uint32 Samples;
         uint32 Flags;
         SceneDetectorStatus Status;
@@ -1682,6 +1684,8 @@ extern slang
     bool TryGetSceneDetector(in SceneContext scene, out SceneDetector outDetector);
     uint32 GetSceneDetectorCellCount(in SceneDetector detector);
     uint32 GetSceneDetectorCellSampleCount(in SceneDetector detector);
+    /// Dimensionless sensitivity at a midpoint. Sample zero gives the cell mean.
+    float32 GetSceneDetectorSensitivity(in SceneDetector detector, in uint32 cellIndex, in uint32 cellSample);
     /// World position of one sample of a cell. Sample 0 is the cell's centre.
     float32x3 GetSceneDetectorSamplePosition(in SceneDetector detector, in uint32 cellIndex, in uint32 cellSample);
     /// The field at a point: the straight path plus one diffraction at each half-plane's unbounded edge.

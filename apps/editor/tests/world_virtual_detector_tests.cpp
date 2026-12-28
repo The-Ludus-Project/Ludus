@@ -305,9 +305,22 @@ TEST_CASE("A detector measurement file keeps its values, units, frame and cohere
               .toObject()
               .value(QStringLiteral("footprintAreaSquareMetres"))
               .toDouble() == Catch::Approx(1.2 / 128 * 0.3 / 32));
+    QJsonObject legacy = root;
+    legacy.insert(QStringLiteral("version"), 1);
+    legacy.insert(QStringLiteral("powerQuantity"), QStringLiteral("mean |field|^2 over the cell footprint"));
+    QJsonObject window = root.value(QStringLiteral("detector")).toObject();
+    window.remove(QStringLiteral("response"));
+    legacy.insert(QStringLiteral("detector"), window);
+    REQUIRE(DecodeDetectorMeasurement(QJsonDocument(legacy).toJson(), reopened).isEmpty() == true);
+    CHECK(reopened.Detector.Response == renderer::VirtualDetectorResponse::UniformV1);
     // Damaged files and other quantities leave the output as it was.
     CHECK(DecodeDetectorMeasurement(bytes.left(bytes.size() / 2), reopened).isEmpty() == false);
     QJsonObject other = root;
+    window.insert(QStringLiteral("response"), QStringLiteral("unknownV2"));
+    other.insert(QStringLiteral("detector"), window);
+    CHECK(DecodeDetectorMeasurement(QJsonDocument(other).toJson(), reopened).contains(QStringLiteral("response")) ==
+          true);
+    other = root;
     other.insert(QStringLiteral("unit"), QStringLiteral("W/m2"));
     CHECK(DecodeDetectorMeasurement(QJsonDocument(other).toJson(), reopened).contains(QStringLiteral("unit")) == true);
     other = root;

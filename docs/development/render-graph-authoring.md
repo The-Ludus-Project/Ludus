@@ -7189,7 +7189,7 @@ Detector tab compares its cells with the CPU reference.
 
 **In C++.** Point `SceneShaderInputs::DetectorOrNull` at a `VirtualDetector`
 (`ludus/graphics/renderer/virtual_detector.hpp`). It sets the window's centre, two
-unit axes, size in metres, columns and rows, footprint samples and wavelength.
+unit axes, size in metres, columns and rows, footprint samples, response and wavelength.
 `MeasureVirtualDetector` is the binary64 CPU reference.
 
 **In a shader.** `scene_shader.luslh` declares the same measurement for any ray graph
@@ -7199,6 +7199,7 @@ whose providers include `Analytic`:
 | --- | --- |
 | `TryGetSceneDetector(scene, out detector)` | The scene's detector; false without one |
 | `GetSceneDetectorCellCount`, `GetSceneDetectorCellSampleCount`, `GetSceneDetectorSamplePosition` | The sampling: cells, samples per cell and a sample's world position |
+| `GetSceneDetectorSensitivity(detector, cellIndex, cellSample)` | Dimensionless weight at that position, before normalization |
 | `MeasureSceneDetectorSample(scene, inout queries, sampleIndex)` | Measure one sample. Launch a buffer-only pass of `LUDUS_DETECTOR_MAX_SAMPLES` work items |
 | `AddSceneDetectorSample(inout sum, sample)`, `FinishSceneDetectorCell(scene, detector, cellIndex, sum)` | Resolve a cell's samples into its record |
 | `GetSceneDetectorStatus(header)` | Whether a record holds a measurement, or why not |
@@ -7210,14 +7211,13 @@ whose providers include `Analytic`:
 | --- | --- | --- |
 | Field | Total field at the cell's centre, divided by the field that the unobstructed light would give there. Phase follows exp(−ikr), with k = 2π/λ | 1 |
 | Diffracted field | The edges' part of that field. The rest is the direct field, one or zero | 1 |
-| Relative power | Mean \|field\|² over the cell's footprint | 1 |
+| Relative power | Sensitivity-weighted mean \|field\|² over the cell's footprint | 1 |
 | Position | World position of the cell's centre | m |
 | Status | **Measured**, or the reason that the cell is unresolved | |
 
-One footprint sample measures the power at the centre: a point sample. N footprint
-samples average N × N midpoints of the cell's area, which approaches the integrated
-relative power divided by that area as N grows. The complex field always belongs to
-the centre, because averaging a field over a cell would cancel its phase.
+One footprint sample measures the power at the centre. With N > 1, only the
+N × N midpoints contribute to power. The separate centre sample supplies the
+complex field. Averaging fields across the footprint would cancel phase.
 
 The field at a sample is
 
@@ -7235,6 +7235,50 @@ The half-planes are **absorbing**: `u_h` is the mean of the soft and hard perfec
 conductors' fields, in which the reflected terms cancel. On the shadow boundary of
 one half-plane a plane wave leaves one half of the field, so the relative power is
 one quarter.
+
+#### Calibrate a planar detector
+
+Keep the [saved slit](editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
+and switch only `VirtualDetector::Response`. Write `u` for distance along local X
+from the left edge divided by window width. Both responses have support on
+the window alone and unit mean sensitivity. `UniformV1` uses `s = 1`.
+`LinearXV1` uses `s = 2u`, a synthetic calibration fixed to the detector,
+independent of row, frame, wavelength and field. The dark edge has zero area.
+Moving or rotating the window carries the ramp with it. Curved sensors need
+a different position map, normals, area measure and inverse mapping.
+
+For cell area `A = width × height / (columns × rows)` in m², midpoint k
+represents `A/N²` m². At the point setting use N = 1. Obtain each position
+and sensitivity with `GetVirtualDetectorSamplePosition` and
+`GetVirtualDetectorSensitivity` before applying the response.
+
+```text
+P_cell = sum(s_k × |field_k|²) / sum(s_k)
+A_effective = A × sum(s_k) / N²
+integrated relative power = sum over included cells of A_effective × P_cell
+weighted mean = integrated relative power / sum of included A_effective
+```
+
+The cell centre gives the exact average sensitivity for both linear laws.
+`IntegrateVirtualDetectorPower` therefore works on raw CPU or decoded GPU
+cells without resampling. The integral has units of m² because the input is
+relative power. The mean has unit 1. Neither gives watts or intercepted flux.
+A constant input of one gives 0.64 m² and 1 respectively on the full control.
+For input power `u`, the uniform mean is 1/2. The ramp gives 2/3 with midpoint
+error `1/(6 M²)` for M equally spaced samples across the window.
+
+One unresolved sample invalidates the cell, including an unresolved centre.
+Nonzero mask bytes exclude whole cells from the SDK integral. Only measured,
+unmasked cells contribute to either sum. Report their count and effective
+area, and leave the mean undefined with zero coverage. Never extrapolate
+partial coverage to the full window. A blocked path under **Block Only**
+still contributes its modelled power.
+
+Preserve the entire sample header between passes. Bit 18 identifies the
+ramp and the second header lane carries its binary32 sensitivity. The cell
+header retains the response bit even on failure. Rebuild an older graph if
+its records identify a different response. The shipped graph uses the same
+field solver and record sizes for both settings.
 
 #### Unresolved cells
 

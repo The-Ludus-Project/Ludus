@@ -116,18 +116,24 @@ inline math::Vector3d ComputeReceiverCenter(const ReceiverWindow& window, const 
 inline float64 AverageScreensPower(const ScreenBench& bench,
                                    const ReceiverWindow& window,
                                    const ReceiverCell& cell,
-                                   const CellSamples& samples)
+                                   const CellSamples& samples,
+                                   bool hasLinearResponse = false)
 {
     float64 sum = 0;
+    float64 normalization = 0;
     for (usize row = 0; row < samples.AcrossY; ++row)
     {
         for (usize column = 0; column < samples.AcrossX; ++column)
         {
-            sum += ComputePower(
-                EvaluateScreensField(bench,
-                                     ComputeReceiverPosition(window, cell, samples, { .Column = column, .Row = row })));
+            const math::Vector3d pointWorld =
+                ComputeReceiverPosition(window, cell, samples, { .Column = column, .Row = row });
+            // Independent calibration from physical coordinates on this axis-aligned window.
+            const float64 weight =
+                hasLinearResponse == true ? 1 + 2 * (pointWorld.X - window.CenterWorld.X) / window.WidthWorld : 1;
+            sum += weight * ComputePower(EvaluateScreensField(bench, pointWorld));
+            normalization += weight;
         }
     }
-    return sum / static_cast<float64>(samples.AcrossX * samples.AcrossY);
+    return sum / normalization;
 }
 } // namespace wave_test

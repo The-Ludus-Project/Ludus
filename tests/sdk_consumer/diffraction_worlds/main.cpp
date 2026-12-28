@@ -65,6 +65,9 @@ constexpr float64 POWER_TOLERANCE = 4e-3;
 constexpr usize REFERENCE_COLUMN_STRIDE = 6;
 /// The World's grid with more samples per cell needs fewer cells.
 constexpr uint32 FOOTPRINT_CELLS = 61;
+constexpr uint32 CALIBRATION_CELLS = 5;
+constexpr float32 DETECTOR_SHIFT_WORLD = 0.1F;
+constexpr float64 POSITION_TOLERANCE_WORLD = 1e-6;
 
 struct Experiment final
 {
@@ -202,6 +205,16 @@ bool ReadDetector(JsonValue values, const Placement& placement, uint64 sourceId,
     {
         return Refuse("Use one unturned virtual detector with numeric settings.");
     }
+    if (values.Get("response").Valid() == true)
+    {
+        std::string_view response;
+        if (values.Get("response").String(response) == false || (response != "uniformV1" && response != "linearXV1"))
+        {
+            return Refuse("Use the uniformV1 or linearXV1 detector response.");
+        }
+        detector.Response = response == "linearXV1" ? renderer::VirtualDetectorResponse::LinearXV1
+                                                    : renderer::VirtualDetectorResponse::UniformV1;
+    }
     detector.SourceId = sourceId;
     detector.CenterWorld = ToFloat(placement.PositionWorld);
     detector.WidthWorld = static_cast<float32>(width);
@@ -301,13 +314,18 @@ bool CheckExact(const Experiment& experiment, const Cells& cells) noexcept
     const wave_test::CellSamples samples{ .AcrossX = detector.FootprintSamples, .AcrossY = detector.FootprintSamples };
     float64 largestField = 0;
     float64 largestPower = 0;
-    for (usize column = 0; column < window.Columns; column += REFERENCE_COLUMN_STRIDE)
+    const usize stride = window.Columns <= CALIBRATION_CELLS ? 1 : REFERENCE_COLUMN_STRIDE;
+    for (usize column = 0; column < window.Columns; column += stride)
     {
         const wave_test::ReceiverCell position{ .Column = column, .Row = window.Rows / 2 };
         const VirtualDetectorCell& cell = cells[position.Row * window.Columns + column];
         const wave_test::WaveField expected =
             EvaluateScreensField(experiment.Reference, ComputeReceiverCenter(window, position));
-        const float64 power = AverageScreensPower(experiment.Reference, window, position, samples);
+        const float64 power = AverageScreensPower(experiment.Reference,
+                                                  window,
+                                                  position,
+                                                  samples,
+                                                  detector.Response == renderer::VirtualDetectorResponse::LinearXV1);
         const float64 powerError = math::Abs(cell.RelativePower - power);
         largestField = math::Max(largestField, wave_test::ComputeDistance(cell.Field, expected));
         largestPower = math::Max(largestPower, powerError);
@@ -451,9 +469,15 @@ bool CheckGraph(GraphRun& inoutRun, const Experiment& experiment, const Cells& r
         VirtualDetectorRecord second;
         if (DecodeCell(frontBytes, index, first) == false || DecodeCell(sideBytes, index, second) == false ||
             first.Cell.Status != reference[index].Status || first.Columns != experiment.Detector.Columns ||
-            first.Rows != experiment.Detector.Rows)
+            first.Rows != experiment.Detector.Rows || first.Response != experiment.Detector.Response ||
+            second.Response != first.Response || reference[index].Status != VirtualDetectorStatus::Measured)
         {
-            return Refuse("A graph cell has another status or grid than the CPU reference.");
+            return Refuse("Check the graph version, detector response, grid and unresolved cell statuses.");
+        }
+        const math::Vector3d offsetWorld = first.Cell.PositionWorld - reference[index].PositionWorld;
+        if (math::Dot(offsetWorld, offsetWorld) >= POSITION_TOLERANCE_WORLD * POSITION_TOLERANCE_WORLD)
+        {
+            return Refuse("The graph sampled another position. Check the detector frame.");
         }
         if (second.Cell.Status != first.Cell.Status || second.Cell.RelativePower != first.Cell.RelativePower ||
             second.Cell.PositionWorld != first.Cell.PositionWorld ||
@@ -465,7 +489,10 @@ bool CheckGraph(GraphRun& inoutRun, const Experiment& experiment, const Cells& r
         largestPower = math::Max(largestPower, math::Abs(first.Cell.RelativePower - reference[index].RelativePower));
     }
     LUDUS_LOG_INFO(LOG_DIFFRACTION,
-                   "Graph against CPU, footprint {}: {} cells, largest field difference {}, power difference {}",
+                   "Graph against CPU, linear X {}, offset {} m, footprint {}: {} cells, largest field difference {}, "
+                   "power difference {}",
+                   experiment.Detector.Response == renderer::VirtualDetectorResponse::LinearXV1,
+                   experiment.Detector.CenterWorld.X,
                    experiment.Detector.FootprintSamples,
                    reference.GetSize(),
                    largestField,
@@ -502,22 +529,29 @@ struct InputFile final
 };
 int Run(const InputFile& package, const InputFile& world) noexcept
 {
-    // The saved grid, then a coarser one whose cells average a finite footprint.
-    StaticArray<Experiment, 2> experiments;
-    StaticArray<Cells, 2> references{};
+    Experiment saved;
+    if (LoadExperiment(world.Directory, world.Name, saved) == false)
+    {
+        return 1;
+    }
+    Experiment finite = saved;
+    finite.Detector.Columns = FOOTPRINT_CELLS;
+    finite.Detector.Rows = FOOTPRINT_CELLS;
+    finite.Detector.FootprintSamples = renderer::MAX_VIRTUAL_DETECTOR_FOOTPRINT_SAMPLES;
+    Experiment uniform = finite;
+    uniform.Detector.Columns = CALIBRATION_CELLS;
+    uniform.Detector.Rows = CALIBRATION_CELLS;
+    uniform.Detector.Response = renderer::VirtualDetectorResponse::UniformV1;
+    Experiment linear = uniform;
+    linear.Detector.Response = renderer::VirtualDetectorResponse::LinearXV1;
+    Experiment moved = linear;
+    moved.Detector.CenterWorld.X += DETECTOR_SHIFT_WORLD;
+    constexpr usize EXPERIMENT_COUNT = 5;
+    const StaticArray<Experiment, EXPERIMENT_COUNT> experiments{{saved, finite, uniform, linear, moved}};
+    StaticArray<Cells, EXPERIMENT_COUNT> references{};
     for (usize index = 0; index < experiments.GetSize(); ++index)
     {
-        Experiment& experiment = experiments[index];
-        if (LoadExperiment(world.Directory, world.Name, experiment) == false)
-        {
-            return 1;
-        }
-        if (index == 1)
-        {
-            experiment.Detector.Columns = FOOTPRINT_CELLS;
-            experiment.Detector.Rows = FOOTPRINT_CELLS;
-            experiment.Detector.FootprintSamples = renderer::MAX_VIRTUAL_DETECTOR_FOOTPRINT_SAMPLES;
-        }
+        const Experiment& experiment = experiments[index];
         if (MeasureReference(experiment, references[index]) == false ||
             CheckExact(experiment, references[index]) == false)
         {

@@ -522,6 +522,7 @@
         "TryGetSceneDetector",
         "GetSceneDetectorCellCount",
         "GetSceneDetectorCellSampleCount",
+        "GetSceneDetectorSensitivity",
         "GetSceneDetectorSamplePosition",
         "MeasureSceneDetectorPoint",
         "MeasureSceneDetectorSample",

@@ -46,7 +46,10 @@ struct DetectorDifference final
     foundation::float64 LargestDistance = 0; ///< Largest distance between two cells' positions, in metres.
 };
 
-/// Whether both detectors have the same frame, window, grid, footprint, wavelength and policy.
+/// Same detector, frame, grid, footprint, wavelength and geometry policy. Response may differ.
+[[nodiscard]] bool HasMatchingDetectorSampling(const graphics::renderer::VirtualDetector& first,
+                                               const graphics::renderer::VirtualDetector& second) noexcept;
+/// Whether sampling and response are both equal.
 [[nodiscard]] bool AreDetectorsEqual(const graphics::renderer::VirtualDetector& first,
                                      const graphics::renderer::VirtualDetector& second) noexcept;
 /// Measure a scene's virtual detector with the CPU reference. Blocks; call it from a worker with its own scene copy.
@@ -61,7 +64,7 @@ struct DetectorDifference final
 /// @return Cause and repair of a failure, or empty.
 [[nodiscard]] QString
 DecodeGraphDetector(const QByteArray& bytes, const DetectorMeasurement& reference, DetectorMeasurement& outMeasurement);
-/// Compare two measurements with equal detectors cell by cell.
+/// Compare two measurements with matching detector sampling cell by cell.
 [[nodiscard]] DetectorDifference CompareDetectors(const DetectorMeasurement& reference,
                                                   const DetectorMeasurement& other);
 /// Encode a measurement as JSON with its quantity, units, phase convention, boundary condition, coherence group, frame

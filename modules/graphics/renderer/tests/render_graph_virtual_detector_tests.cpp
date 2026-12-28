@@ -88,6 +88,7 @@ ParitySummary CheckParity(testing::RecordRun& inoutRun, DetectorBench& inoutBenc
         const VirtualDetectorCell& cell = expected[index];
         CAPTURE(revision, index, actual.Cell.Status, cell.Status);
         CAPTURE(actual.Cell.Field.Real, actual.Cell.Field.Imaginary, cell.Field.Real, cell.Field.Imaginary);
+        CHECK(actual.Response == inoutBench.Detector.Response);
         CHECK(actual.Columns == inoutBench.Detector.Columns);
         CHECK(actual.Rows == inoutBench.Detector.Rows);
         CHECK(actual.SourceGeneration == revision);
@@ -139,9 +140,19 @@ TEST_CASE("GPU virtual detector records match the CPU reference",
         MakeKnifeEdge(bench);
         bench.Light.Direction = {0.1F, 0.3F, -0.95F};
         bench.Detector.FootprintSamples = 3;
+        bench.Detector.Response = renderer::VirtualDetectorResponse::LinearXV1;
         testing::MoveBench(bench, testing::MakeSkewedBenchFrame());
         const ParitySummary summary = CheckParity(run, bench, revision++);
         CHECK(summary.Measured == usize{bench.Detector.Columns} * bench.Detector.Rows);
+    }
+    {
+        DetectorBench bench;
+        bench.Detector.FootprintSamples = 2;
+        bench.Detector.Response = renderer::VirtualDetectorResponse::LinearXV1;
+        bench.AddQuad({-0.25F, 0, 0}, {0.1F, 0, 0}, {0, 1, 0});
+        CHECK(CheckParity(run, bench, revision++).Unresolved == 1);
+        bench.Detector.Geometry = renderer::VirtualDetectorGeometry::BlockOnly;
+        CHECK(CheckParity(run, bench, revision++).Measured == 1);
     }
     {
         // A point source behind a slit.

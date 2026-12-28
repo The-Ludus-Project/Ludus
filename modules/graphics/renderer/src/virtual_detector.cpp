@@ -263,6 +263,7 @@ VirtualDetectorCell MeasureCell(const DetectorScene& scene, uint32 cellIndex) no
     const uint32 samples = GetVirtualDetectorCellSamples(scene.Detector);
     DetectorSample center;
     float64 power = 0;
+    float64 sensitivity = 0;
     bool hasBlockedPath = false;
     for (uint32 index = 0; index < samples; ++index)
     {
@@ -280,12 +281,14 @@ VirtualDetectorCell MeasureCell(const DetectorScene& scene, uint32 cellIndex) no
         }
         else
         {
-            power += MeasurePower(sample.Field);
+            const float64 weight = GetVirtualDetectorSensitivity(scene.Detector, cellIndex, index);
+            power += weight * MeasurePower(sample.Field);
+            sensitivity += weight;
         }
     }
     cell.Field = center.Field;
     cell.DiffractedField = center.DiffractedField;
-    cell.RelativePower = samples > 1 ? power / static_cast<float64>(samples - 1) : MeasurePower(center.Field);
+    cell.RelativePower = samples > 1 ? power / sensitivity : MeasurePower(center.Field);
     cell.IsDirectVisible = center.IsDirectVisible;
     cell.HasBlockedPath = hasBlockedPath;
     return cell;
@@ -341,25 +344,84 @@ VirtualDetectorError ValidateVirtualDetector(const VirtualDetector& detector) no
     {
         return VirtualDetectorError::Wavelength;
     }
+    if (detector.Response != VirtualDetectorResponse::UniformV1 &&
+        detector.Response != VirtualDetectorResponse::LinearXV1)
+    {
+        return VirtualDetectorError::Response;
+    }
     return VirtualDetectorError::None;
 }
 uint32 GetVirtualDetectorCellSamples(const VirtualDetector& detector) noexcept
 {
     return detector.FootprintSamples > 1 ? 1 + detector.FootprintSamples * detector.FootprintSamples : 1;
 }
+namespace
+{
+float64 GetSampleColumn(const VirtualDetector& detector, uint32 cellSample) noexcept
+{
+    return cellSample == 0 ? 0.5
+                           : (static_cast<float64>((cellSample - 1) % detector.FootprintSamples) + 0.5) /
+                                 static_cast<float64>(detector.FootprintSamples);
+}
+} // namespace
+float64 GetVirtualDetectorSensitivity(const VirtualDetector& detector,
+                                      // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): cell, sample.
+                                      uint32 cellIndex,
+                                      uint32 cellSample) noexcept
+{
+    if (detector.Response == VirtualDetectorResponse::UniformV1)
+    {
+        return 1;
+    }
+    const float64 column = static_cast<float64>(cellIndex % detector.Columns);
+    return 2 * (column + GetSampleColumn(detector, cellSample)) / static_cast<float64>(detector.Columns);
+}
+float64 GetVirtualDetectorCellArea(const VirtualDetector& detector) noexcept
+{
+    return static_cast<float64>(detector.WidthWorld) / detector.Columns * static_cast<float64>(detector.HeightWorld) /
+           detector.Rows;
+}
+VirtualDetectorPower IntegrateVirtualDetectorPower(const VirtualDetector& detector,
+                                                   BorrowedView<const VirtualDetectorCell> cells,
+                                                   BorrowedView<const uint8> mask) noexcept
+{
+    if (ValidateVirtualDetector(detector) != VirtualDetectorError::None || cells.IsValid() == false ||
+        cells.GetSize() != usize{detector.Columns} * detector.Rows || mask.IsValid() == false ||
+        (mask.GetSize() != 0 && mask.GetSize() != cells.GetSize()))
+    {
+        return {};
+    }
+    VirtualDetectorPower result;
+    const float64 area = GetVirtualDetectorCellArea(detector);
+    for (uint32 index = 0; index < cells.GetSize(); ++index)
+    {
+        if (cells[index].Status != VirtualDetectorStatus::Measured || (mask.GetSize() != 0 && mask[index] != 0))
+        {
+            continue;
+        }
+        const float64 weight = area * GetVirtualDetectorSensitivity(detector, index, 0);
+        result.EffectiveArea += weight;
+        result.IntegratedRelativePower += weight * cells[index].RelativePower;
+        ++result.MeasuredCells;
+    }
+    if (result.MeasuredCells > 0)
+    {
+        result.MeanRelativePower = result.IntegratedRelativePower / result.EffectiveArea;
+    }
+    return result;
+}
 math::Vector3d GetVirtualDetectorSamplePosition(const VirtualDetector& detector,
                                                 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): cell, sample.
                                                 uint32 cellIndex,
                                                 uint32 cellSample) noexcept
 {
-    float64 withinX = 0.5;
+    const float64 withinX = GetSampleColumn(detector, cellSample);
     float64 withinY = 0.5;
     if (cellSample > 0)
     {
         const uint32 index = cellSample - 1;
         const float64 samples = static_cast<float64>(detector.FootprintSamples);
         const uint32 sampleRow = index / detector.FootprintSamples;
-        withinX = (static_cast<float64>(index % detector.FootprintSamples) + 0.5) / samples;
         withinY = (static_cast<float64>(sampleRow) + 0.5) / samples;
     }
     const float64 column = static_cast<float64>(cellIndex % detector.Columns);
@@ -497,6 +559,8 @@ bool TryDecodeVirtualDetectorRecord(BorrowedView<const uint8> bytes, VirtualDete
         return false;
     }
     VirtualDetectorRecord record;
+    record.Response = (header & LUDUS_DETECTOR_HEADER_LINEAR_X_V1) != 0 ? VirtualDetectorResponse::LinearXV1
+                                                                        : VirtualDetectorResponse::UniformV1;
     record.Cell.Status = static_cast<VirtualDetectorStatus>(status);
     record.Cell.Field = {ReadFloat(bytes, 0), ReadFloat(bytes, 1)};
     record.Cell.RelativePower = ReadFloat(bytes, POWER_LANE);
@@ -573,6 +637,8 @@ const char* DescribeVirtualDetectorError(VirtualDetectorError error) noexcept
             return "The detector's footprint takes one to four samples per axis.";
         case VirtualDetectorError::Samples:
             return "The detector needs more than 65,536 samples. Lower its columns, rows or footprint samples.";
+        case VirtualDetectorError::Response:
+            return "Choose the uniform v1 or linear X v1 detector response.";
         case VirtualDetectorError::Wavelength:
             return "The detector's wavelength must be positive.";
     }
@@ -589,6 +655,7 @@ VirtualDetectorWords PackVirtualDetector(const VirtualDetector& detector, const 
     const math::Vector3 light = source.PositionOrDirectionWorld;
     uint32 options = 0;
     options |= detector.Geometry == VirtualDetectorGeometry::BlockOnly ? LUDUS_DETECTOR_OPTION_BLOCK_ONLY : 0U;
+    options |= detector.Response == VirtualDetectorResponse::LinearXV1 ? LUDUS_DETECTOR_OPTION_LINEAR_X_V1 : 0U;
     options |= source.IsPlaneWave == true ? LUDUS_DETECTOR_OPTION_PLANE_WAVE : 0U;
     if (source.Status != VirtualDetectorStatus::Measured)
     {
