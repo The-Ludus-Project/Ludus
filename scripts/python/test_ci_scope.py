@@ -475,6 +475,29 @@ class RequiredGateTests(unittest.TestCase):
         for writer in ("conan-cache-writer", "compiler-cache-writer"):
             self.assertIn(f"          {writer}: ${{{{ matrix.shard == 1 && 'true' || 'false' }}}}\n", sanitizers)
 
+    def test_nightly_and_batch_sanitizers_split_the_suite_with_one_list(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/ci.yml").read_text()
+        batch = workflow.split("\n  sanitizers:\n", 1)[1].split("\n  scripting-qualification:\n", 1)[0]
+        nightly = workflow.split("\n  nightly-sanitizers:\n", 1)[1].split("\n  filesystem-fuzz:\n", 1)[0]
+        plan = (root / "scripts/ci/nightly_sanitizers.py").read_text()
+        # The batch leaves out exactly what the nightly job selects, from the same tree.
+        self.assertEqual(batch.count("--suites-file config/nightly_sanitizer_suites.txt --suites exclude\n"), 1)
+        self.assertEqual(plan.count("--suites-file config/nightly_sanitizer_suites.txt --suites only "), 1)
+        self.assertIn("          preset: linux-clang-asan-ubsan\n          editor: 'true'\n", nightly)
+        # A failure is a red night, not an advisory report.
+        self.assertNotIn("continue-on-error", nightly)
+        self.assertIn("nightly-sanitizers", ci_scope.ADVISORY_JOBS)
+        shards = re.search(r"(?m)^        shard: \[([^\]]+)\]$", nightly).group(1).split(", ")
+        self.assertEqual(shards, [str(index) for index in range(1, len(shards) + 1)])
+        self.assertIn("      SANITIZER_SHARD: ${{ matrix.shard }}\n"
+                      "      SANITIZER_SHARDS: ${{ strategy.job-total }}\n", nightly)
+        # native-setup picks the software Vulkan driver and its correctness profile by job ID.
+        action = (root / ".github/actions/native-setup/action.yml").read_text()
+        self.assertIn("|Linux:nightly-sanitizers:linux-clang-asan-ubsan|", action)
+        self.assertIn("(github.job == 'sanitizers' || github.job == 'nightly-sanitizers') && "
+                      "inputs.preset == 'linux-clang-asan-ubsan'", action)
+
     def test_shared_sanitizer_build_is_manual_and_reuses_the_required_shard_steps(self):
         root = Path(__file__).resolve().parents[2]
         workflow = (root / ".github/workflows/ci.yml").read_text()
@@ -976,7 +999,7 @@ class RepeatedNightlyTests(unittest.TestCase):
         with mock.patch.object(self, "read", read, create=True):
             return self.classify(None, GITHUB_SHA=self.SHA, **overrides)
 
-    def test_a_commit_a_batch_validated_runs_only_the_advisory_analysis(self):
+    def test_a_commit_a_batch_validated_runs_only_the_jobs_batches_leave_out(self):
         outputs, text, _ = self.classify_validated()
         self.assertEqual((outputs["native_required"], outputs["advisory_only"]), ("false", "true"))
         self.assertEqual(outputs["validation_tier"], ci_scope.NIGHTLY_TIER)
@@ -988,7 +1011,8 @@ class RepeatedNightlyTests(unittest.TestCase):
         for name in ci_scope.ADVISORY_JOBS:
             results[name]["result"] = "success"
         self.assertEqual(ci_scope.gate_failures(results), [])
-        for name, result in (("analysis", "failure"), ("macos-analysis", "cancelled"), ("editor", "success")):
+        for name, result in (("analysis", "failure"), ("macos-analysis", "cancelled"),
+                             ("nightly-sanitizers", "skipped"), ("nightly-sanitizers", "failure"), ("editor", "success")):
             with self.subTest(job=name):
                 changed = {**results, name: {"result": result}}
                 self.assertTrue(ci_scope.gate_failures(changed))
@@ -1016,7 +1040,7 @@ class RepeatedNightlyTests(unittest.TestCase):
                     results[name]["result"] = "success"
                 self.assertTrue(ci_scope.gate_failures(results))
 
-    def test_advisory_nights_reach_exactly_the_jobs_with_analysis_batches_leave_out(self):
+    def test_advisory_nights_reach_exactly_the_jobs_with_work_batches_leave_out(self):
         workflow = self.ROOT.joinpath(".github/workflows/ci.yml").read_text()
         selected = "needs.changes.outputs.advisory_only == 'true'"
         for name in ci_scope.NATIVE_JOBS:
@@ -1182,18 +1206,20 @@ class PendingPromotionJobTests(unittest.TestCase):
 
     ROOT = Path(__file__).resolve().parents[2]
 
-    def results(self):
-        return RequiredGateTests().results(True, ci_scope.FULL_TIER)
+    def results(self, name=""):
+        # Batches skip a nightly job, so its own tier shows whether its result is checked.
+        tier = ci_scope.NIGHTLY_TIER if name in ci_scope.NIGHTLY_JOBS else ci_scope.FULL_TIER
+        return RequiredGateTests().results(True, tier)
 
     def test_main_without_a_pending_job_passes_and_a_present_job_is_still_checked(self):
         for name in {"vulkan-pixels", *ci_scope.PENDING_PROMOTION_JOBS}:
             with self.subTest(job=name), mock.patch.object(ci_scope, "PENDING_PROMOTION_JOBS", (name,)):
-                results = self.results()
+                results = self.results(name)
                 self.assertEqual(ci_scope.gate_failures(results), [])
                 del results[name]
                 self.assertEqual(ci_scope.gate_failures(results), [])
                 for status in ("failure", "cancelled", "skipped"):
-                    results = self.results()
+                    results = self.results(name)
                     results[name]["result"] = status
                     self.assertIn(f"{name}: expected success", " ".join(ci_scope.gate_failures(results)))
 
