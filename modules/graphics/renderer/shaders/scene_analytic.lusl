@@ -31,22 +31,27 @@ extern slang
 };
 
 #pragma once
-// Analytic surfaces of the scene: spheres, unbounded planes and half-planes under an affine transform, and the
-// "Analytic" provider of scene query interface v2 (scene_query.slang includes this file). The provider scans every
-// packed surface, so a plane needs no bounds: it stays outside the triangle BVH and the finite scene bounds.
+// Analytic surfaces of the scene: spheres, unbounded planes, half-planes and planar masks under an affine transform,
+// the diffraction edges of the last two (SCENE_PLANAR_MASK_API_VERSION), and the "Analytic" provider of scene query
+// interface v2 (scene_query.slang includes this file). The provider scans every packed surface, so a plane needs no
+// bounds: it stays outside the triangle BVH and the finite scene bounds.
 //
 // Conventions. A sphere is the unit sphere |p| = 1, a plane is z = 0 and a half-plane is z = 0 with x >= 0 of the
-// surface's local space, so a half-plane's only edge is the local Y axis, a line without ends; the transform may scale
-// unevenly or mirror. The outward side of a sphere and the local +Z side of a plane are the front, also under a
-// mirroring transform. A ray parallel to a plane misses it, including a ray inside the plane. A ray through the edge
-// hits the half-plane. A ray may hit a sphere from inside, at its far side. Distances are along the unit world
-// direction.
+// surface's local space, so a half-plane's only edge is the local Y axis, a line without ends. A planar mask is z = 0
+// outside one or two openings, open intervals of local x, so its edges are the finite ends of the openings, lines along
+// local Y without ends. A half-plane or a mask is a screen: one ordered list of boundaries decides both where it is
+// opaque and where it diffracts. The transform may scale unevenly or mirror. The outward side of a sphere and the local
+// +Z side of a plane are the front, also under a mirroring transform. A ray parallel to a plane misses it, including a
+// ray inside the plane. A ray through an edge hits the screen. A ray may hit a sphere from inside, at its far side.
+// Distances are along the unit world direction.
 //
 // Thanks to Eric Haines, Johannes Guenther and Tomas Akenine-Moeller, "Precision Improvements for Ray/Sphere
 // Intersection", Ray Tracing Gems (2019), chapter 7, https://doi.org/10.1007/978-1-4842-4427-2_7, for measuring the
 // discriminant from the ray's closest point and for taking the second root as a quotient. Ludus applies both in the
 // local space of an affine transform and factors the constant term as (|o| - 1)(|o| + 1).
 
+/// Version of the screen operations: membership, edges and segment tests.
+static const uint32 SCENE_PLANAR_MASK_API_VERSION = LUDUS_SCENE_PLANAR_MASK_API_VERSION;
 /// Relative rounding bound of a reconstructed analytic position, the triangle profile's POSITION_ROUNDING.
 static const float32 SCENE_ANALYTIC_POSITION_ROUNDING = 0.000002;
 /// Smallest position error of an analytic hit, in metres. A position on an axis-aligned plane reconstructs exactly; a
@@ -64,6 +69,15 @@ enum class SceneAnalyticKind : uint32
     Sphere = LUDUS_SCENE_PRIMITIVE_KIND_SPHERE, ///< The local unit sphere.
     Plane = LUDUS_SCENE_PRIMITIVE_KIND_PLANE, ///< The unbounded local plane z = 0.
     HalfPlane = LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE, ///< The half x >= 0 of that plane, with one unbounded edge.
+    PlanarMask = LUDUS_SCENE_PRIMITIVE_KIND_PLANAR_MASK, ///< That plane outside the openings of SceneAnalyticSurface.Mask.
+};
+/// The boundaries of a screen along local x (graphics::renderer::PlanarMask). Crossing one switches between open and
+/// opaque; a boundary itself is opaque.
+struct ScenePlanarMask
+{
+    float32x4 BoundariesLocal; ///< Strictly ascending in the first BoundaryCount components; the others are zero.
+    uint32 BoundaryCount; ///< One for a half-plane, one to four for a planar mask, zero for a surface that is no screen.
+    bool IsOpenBelow; ///< The screen is open below its first boundary.
 };
 /// One analytic surface (graphics::renderer::AnalyticSurface). The rows map a world offset from OriginWorld to local
 /// space and a local position to a world offset from OriginWorld.
@@ -78,6 +92,7 @@ struct SceneAnalyticSurface
     uint32 MaterialIndex; ///< GetMaterial index.
     uint32 SourceMaterialIndex; ///< Material in the submitted scene material table.
     SceneMaterialKind MaterialKind;
+    ScenePlanarMask Mask; ///< Boundaries of a half-plane or planar mask.
     bool IsValid; ///< False when the index is not below GetAnalyticSurfaceCount; every other field is then zero.
 };
 /// A hit of the analytic provider before its interaction is reconstructed.
@@ -85,7 +100,19 @@ struct SceneAnalyticHit
 {
     uint32 Index; ///< GetAnalyticSurface index, or SCENE_INVALID_INDEX for a miss.
     float32 DistanceWorld;
-    float32x3 PointLocal; ///< Unit position on a sphere; x and y on a plane or half-plane, with z zero.
+    float32x3 PointLocal; ///< Unit position on a sphere; x and y on a plane or screen, with z zero.
+};
+/// One straight diffraction edge of a screen, without ends (graphics::renderer::AnalyticEdge).
+struct SceneScreenEdge
+{
+    uint32 SurfaceIndex; ///< GetAnalyticSurface index of the screen.
+    uint32 BoundaryId; ///< Identity within the screen: 2 * opening + end, with end 0 the opening's lower and 1 its upper.
+    uint32x2 SourceId; ///< Identity of the screen, low then high.
+    float32 BoundaryLocal; ///< Local x of the edge.
+    float32x3 PointWorld; ///< The edge at local y = 0, in metres.
+    float32x3 TangentWorld; ///< Unit direction of the edge, along local +Y.
+    float32x3 OpaqueSideWorld; ///< Unit direction in the screen from the edge into its opaque side.
+    bool IsValid; ///< False for an index out of range; every other field is then zero.
 };
 
 uint32x4 LoadSceneAnalyticHeader(SceneContext scene)
@@ -112,21 +139,54 @@ SceneAnalyticSurface GetAnalyticSurface(SceneContext scene, uint32 index)
     uint32 base = header.w + index * LUDUS_GPU_PREVIEW_ANALYTIC_WORDS;
     uint32x4 identity = asuint(SceneValue(base + LUDUS_GPU_PREVIEW_ANALYTIC_IDENTITY_WORD));
     uint32x4 material = asuint(SceneValue(base + LUDUS_GPU_PREVIEW_ANALYTIC_MATERIAL_WORD));
+    float32x4 inverseX = SceneValue(base);
+    float32x4 inverseY = SceneValue(base + 1);
+    float32x4 inverseZ = SceneValue(base + 2);
     uint32 shapeToWorld = base + LUDUS_GPU_PREVIEW_ANALYTIC_SHAPE_TO_WORLD_WORD;
     float32x4 rowX = SceneValue(shapeToWorld);
     float32x4 rowY = SceneValue(shapeToWorld + 1);
     float32x4 rowZ = SceneValue(shapeToWorld + 2);
-    result.Kind = SceneAnalyticKind(identity.x);
+    result.Kind = SceneAnalyticKind(identity.x & LUDUS_GPU_PREVIEW_ANALYTIC_KIND_MASK);
     result.InstanceIndex = identity.y;
     result.SourceId = identity.zw;
     result.OriginWorld = float32x3(rowX.w, rowY.w, rowZ.w);
-    result.WorldToLocal = float32x3x3(SceneValue(base).xyz, SceneValue(base + 1).xyz, SceneValue(base + 2).xyz);
+    result.WorldToLocal = float32x3x3(inverseX.xyz, inverseY.xyz, inverseZ.xyz);
     result.LocalToWorld = float32x3x3(rowX.xyz, rowY.xyz, rowZ.xyz);
     result.MaterialIndex = material.x;
     result.SourceMaterialIndex = material.y;
     result.MaterialKind = SceneMaterialKind(material.z);
+    if (result.Kind == SceneAnalyticKind::HalfPlane)
+    {
+        result.Mask.BoundaryCount = 1;
+        result.Mask.IsOpenBelow = true;
+    }
+    else if (result.Kind == SceneAnalyticKind::PlanarMask)
+    {
+        result.Mask.BoundariesLocal = float32x4(inverseX.w, inverseY.w, inverseZ.w, asfloat(material.w));
+        result.Mask.BoundaryCount =
+            (identity.x >> LUDUS_GPU_PREVIEW_ANALYTIC_BOUNDARY_SHIFT) & LUDUS_GPU_PREVIEW_ANALYTIC_BOUNDARY_MASK;
+        result.Mask.IsOpenBelow = (identity.x & LUDUS_GPU_PREVIEW_ANALYTIC_OPEN_BELOW) != 0;
+    }
     result.IsValid = true;
     return result;
+}
+/// Whether local coordinate x lies in an opening of a screen. A boundary itself is opaque.
+bool IsScenePlanarMaskOpen(ScenePlanarMask mask, float32 x)
+{
+    bool isOpen = mask.IsOpenBelow;
+    for (uint32 index = 0; index < mask.BoundaryCount; ++index)
+    {
+        float32 boundary = mask.BoundariesLocal[index];
+        if (x == boundary)
+        {
+            return false;
+        }
+        if (x > boundary)
+        {
+            isOpen = isOpen == false;
+        }
+    }
+    return isOpen;
 }
 /// The nearest intersection of a ray with one analytic surface over the closed interval [ray.MinDistanceWorld,
 /// maximumDistanceWorld]. Returns false, leaving both outputs zero, when the interval holds none.
@@ -152,7 +212,7 @@ bool IntersectAnalyticSurface(SceneAnalyticSurface surface,
             return false;
         }
         float32x3 planeLocal = float32x3(originLocal.xy + directionLocal.xy * planeWorld, 0);
-        if (surface.Kind == SceneAnalyticKind::HalfPlane && (planeLocal.x >= 0) == false)
+        if (surface.Mask.BoundaryCount > 0 && IsScenePlanarMaskOpen(surface.Mask, planeLocal.x) == true)
         {
             return false;
         }
@@ -256,4 +316,73 @@ SceneAnalyticHit
         }
     }
     return result;
+}
+/// Edge edgeIndex, below surface.Mask.BoundaryCount, of a screen that the caller has loaded from surfaceIndex.
+SceneScreenEdge MakeSceneScreenEdge(SceneAnalyticSurface surface, uint32 surfaceIndex, uint32 edgeIndex)
+{
+    SceneScreenEdge edge = 0;
+    if (surface.IsValid == false || edgeIndex >= surface.Mask.BoundaryCount)
+    {
+        return edge;
+    }
+    edge.SurfaceIndex = surfaceIndex;
+    edge.BoundaryId = edgeIndex + (surface.Mask.IsOpenBelow == true ? 1 : 0);
+    edge.SourceId = surface.SourceId;
+    edge.BoundaryLocal = surface.Mask.BoundariesLocal[edgeIndex];
+    edge.PointWorld = surface.OriginWorld + surface.LocalToWorld * float32x3(edge.BoundaryLocal, 0, 0);
+    edge.TangentWorld = normalize(surface.LocalToWorld * float32x3(0, 1, 0));
+    float32x3 acrossWorld = surface.LocalToWorld * float32x3(1, 0, 0);
+    acrossWorld = normalize(acrossWorld - edge.TangentWorld * dot(acrossWorld, edge.TangentWorld));
+    // The screen is opaque above an opening's upper end and below its lower end.
+    edge.OpaqueSideWorld = (edge.BoundaryId & 1) != 0 ? acrossWorld : -acrossWorld;
+    edge.IsValid = true;
+    return edge;
+}
+/// Number of diffraction edges of one analytic surface: its boundaries, or zero for a sphere, a plane or an index out of
+/// range.
+uint32 GetSceneScreenEdgeCount(SceneContext scene, uint32 surfaceIndex)
+{
+    return GetAnalyticSurface(scene, surfaceIndex).Mask.BoundaryCount;
+}
+/// Edge edgeIndex of an analytic surface, in ascending local x.
+SceneScreenEdge GetSceneScreenEdge(SceneContext scene, uint32 surfaceIndex, uint32 edgeIndex)
+{
+    return MakeSceneScreenEdge(GetAnalyticSurface(scene, surfaceIndex), surfaceIndex, edgeIndex);
+}
+/// Whether an end of a segment lies on an edge's line, within the margin that the segment leaves out at both ends.
+bool IsSceneSegmentEndOnEdge(Ray segment, SceneScreenEdge edge)
+{
+    float32 marginWorld = segment.MinDistanceWorld;
+    float32x3 endWorld = segment.OriginWorld + segment.DirectionWorld * (segment.MaxDistanceWorld + marginWorld);
+    return edge.IsValid == true &&
+        (length(cross(segment.OriginWorld - edge.PointWorld, edge.TangentWorld)) <= marginWorld ||
+         length(cross(endWorld - edge.PointWorld, edge.TangentWorld)) <= marginWorld);
+}
+/// Whether an opaque part of a screen crosses a segment over [segment.MinDistanceWorld, segment.MaxDistanceWorld], where
+/// the caller has left the margin MinDistanceWorld out at both ends. Spheres, planes and meshes do not count; test them
+/// with TestRayVisibility. Charges no query.
+///
+/// A leg to a diffraction edge starts or ends on the screen that owns the edge. Pass that edge as owned: its screen is
+/// ignored, but only when an end of the segment lies on the edge's line, because a line through a point of a plane meets
+/// the plane nowhere else. Any other segment is tested against the whole screen. A zero edge owns no endpoint.
+bool IsSceneScreenSegmentBlocked(SceneContext scene, Ray segment, SceneScreenEdge owned)
+{
+    bool isOwnerExcluded = IsSceneSegmentEndOnEdge(segment, owned);
+    uint32 count = GetAnalyticSurfaceCount(scene);
+    for (uint32 index = 0; index < count; ++index)
+    {
+        if (isOwnerExcluded == true && index == owned.SurfaceIndex)
+        {
+            continue;
+        }
+        SceneAnalyticSurface surface = GetAnalyticSurface(scene, index);
+        float32 distanceWorld;
+        float32x3 positionLocal;
+        if (surface.Mask.BoundaryCount > 0 &&
+            IntersectAnalyticSurface(surface = surface, ray = segment, maximumDistanceWorld = segment.MaxDistanceWorld, distanceWorld => distanceWorld, positionLocal => positionLocal) == true)
+        {
+            return true;
+        }
+    }
+    return false;
 }

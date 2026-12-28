@@ -28,7 +28,7 @@ struct WorldGridDescription final
     /// Positive drawable height in pixels when visible; controls ribbon thickness.
     foundation::uint32 Height = 0;
 };
-/// One opaque world-space line ribbon. Its four corners are start/end plus/minus HalfWidthWorld.
+/// One world-space line ribbon for grids and precipitation. Its four corners are start/end plus/minus HalfWidthWorld.
 struct WorldGridLine final
 {
     /// Center of the ribbon's first edge, in world units.
@@ -37,7 +37,7 @@ struct WorldGridLine final
     foundation::math::Vector3 EndWorld{};
     /// Half-width vector perpendicular to the line, in world units.
     foundation::math::Vector3 HalfWidthWorld{};
-    /// Straight linear RGBA guide color; alpha is one.
+    /// Premultiplied linear RGBA. Grid guides have unit alpha.
     foundation::math::Vector4 Color{};
 };
 /// Camera-relative plane of an adaptive world grid, drawn analytically by renderer_grid.lusl.

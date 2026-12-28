@@ -23,6 +23,7 @@
 #include <ludus/graphics/renderer/foliage.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
+#include <ludus/graphics/renderer/rain.hpp>
 #include <ludus/graphics/renderer/virtual_detector.hpp>
 #include <ludus/graphics/renderer/voxel_query.hpp>
 #include <ludus/graphics/sprites/sprites.hpp>
@@ -205,6 +206,7 @@ struct PreviewEnvironment final
     /// Whether CloudDeck and CloudDisplacementWorld replace the climate's clouds.
     bool HasWeather = false;
     first_person::PlayableClouds CloudDeck;
+    graphics::renderer::RainDescription Rain{};
     /// Distance the cloud wind has carried the clouds, in World metres.
     foundation::math::Vector3d CloudDisplacementWorld{};
 
@@ -222,7 +224,7 @@ struct PreviewViewOptions final
     const gameplay::camera::CameraSample* EditorCameraOrNull = nullptr;
     /// Replace an infinite perspective lens by a finite one whose far plane encloses the World's
     /// geometry from the camera, keeping the viewport's reverse-Z depth. A loaded sky-only World
-    /// (no objects, an Atmosphere request) or one of only analytic planes and half-planes uses the minimum far
+    /// (no objects, an Atmosphere request) or one of only unbounded analytic surfaces uses the minimum far
     /// distance; any other scene without geometry bounds, including an unloaded one, fails.
     bool ShouldUseFiniteFar = false;
     /// Produce DepthConvention::Conventional (near 0, far 1, Less) instead of the viewport's
@@ -299,13 +301,15 @@ struct PreviewVirtualDetector final
         return Id.isEmpty() == false;
     }
 };
-/// One enabled analytic sphere, unbounded plane or half-plane of the World, drawn by the Analytic provider.
+/// One enabled analytic sphere, unbounded plane, half-plane or planar mask of the World, drawn by the Analytic
+/// provider.
 struct PreviewAnalyticSurface final
 {
     QString Id;                      ///< Entity key.
     QString Name;                    ///< Entity name, for messages.
     foundation::uint64 SourceId = 0; ///< ComputeRenderSceneSourceId of Id; kept across save and reopen.
     graphics::renderer::AnalyticSurfaceKind Kind = graphics::renderer::AnalyticSurfaceKind::Sphere;
+    graphics::renderer::PlanarMask Mask{};    ///< Valid openings of a PlanarMask.
     foundation::math::Affine3 ShapeToWorld{}; ///< A sphere's radius is its scale.
     bool IsCoveredSideFlipped =
         false; ///< Already applied to ShapeToWorld. Gizmo candidates still use the authored pose.
@@ -351,6 +355,7 @@ struct RenderScene final
     /// Enabled authored analytic sources that opted into the shared always-on bake.
     QVector<foundation::uint64> AlwaysOnLightIds;
     graphics::renderer::AtmosphereDescription Atmosphere{};
+    graphics::renderer::RainDescription Rain{};
     bool IsAtmosphereSunSwitchedOff = false;
     bool IsAtmosphereMoonSwitchedOff = false;
     QString AtmosphereStatus;

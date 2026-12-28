@@ -1,0 +1,33 @@
+# A room lit by the Sun through one closed window, in world metres.
+# The floor patch is Sun light that crossed the thin pane; the bar behind the
+# glass casts an ordinary opaque shadow across it. Original Ludus scene.
+LookAt -1.7 1.75 0.35  0.9 0.65 2.9  0 1 0
+Camera "perspective" "float fov" [68]
+Film "rgb" "integer xresolution" [96] "integer yresolution" [96]
+WorldBegin
+LightSource "infinite" "rgb L" [0.35 0.45 0.6]
+LightSource "distant" "point3 from" [3 2.2 -0.6] "point3 to" [0 0 0] "rgb L" [9 8.4 7.5]
+
+Material "diffuse" "rgb reflectance" [0.62 0.48 0.34]
+Shape "trianglemesh" "point3 P" [-2 0 0  -2 0 5  2 0 5  2 0 0] "integer indices" [0 1 2 0 2 3]
+Material "diffuse" "rgb reflectance" [0.8 0.8 0.78]
+Shape "trianglemesh" "point3 P" [-2 3 0  2 3 0  2 3 5  -2 3 5] "integer indices" [0 1 2 0 2 3]
+Shape "trianglemesh" "point3 P" [-2 0 5  -2 3 5  2 3 5  2 0 5] "integer indices" [0 1 2 0 2 3]
+Shape "trianglemesh" "point3 P" [-2 0 0  2 0 0  2 3 0  -2 3 0] "integer indices" [0 1 2 0 2 3]
+Shape "trianglemesh" "point3 P" [-2 0 0  -2 3 0  -2 3 5  -2 0 5] "integer indices" [0 1 2 0 2 3]
+
+# The window wall: below, above and on each side of the opening.
+Material "diffuse" "rgb reflectance" [0.72 0.76 0.8]
+Shape "trianglemesh" "point3 P" [2 0 0  2 0 5  2 0.9 5  2 0.9 0] "integer indices" [0 1 2 0 2 3]
+Shape "trianglemesh" "point3 P" [2 2.4 0  2 2.4 5  2 3 5  2 3 0] "integer indices" [0 1 2 0 2 3]
+Shape "trianglemesh" "point3 P" [2 0.9 0  2 0.9 1.4  2 2.4 1.4  2 2.4 0] "integer indices" [0 1 2 0 2 3]
+Shape "trianglemesh" "point3 P" [2 0.9 3.6  2 0.9 5  2 2.4 5  2 2.4 3.6] "integer indices" [0 1 2 0 2 3]
+
+# The bar stands outside the glass, on the Sun's side.
+Material "diffuse" "rgb reflectance" [0.2 0.2 0.22]
+Shape "trianglemesh" "point3 P" [2.04 0.9 2.42  2.04 0.9 2.58  2.04 2.4 2.58  2.04 2.4 2.42] "integer indices" [0 1 2 0 2 3]
+
+# Pane begin
+Material "thindielectric" "float eta" [1.5]
+Shape "trianglemesh" "point3 P" [2 0.9 1.4  2 0.9 3.6  2 2.4 3.6  2 2.4 1.4] "integer indices" [0 1 2 0 2 3]
+# Pane end

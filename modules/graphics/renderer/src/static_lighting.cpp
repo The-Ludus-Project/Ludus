@@ -16,6 +16,7 @@
 
 #include "internal/probe_volume.h"
 #include "internal/reference_data.h"
+#include "internal/reference_pane_shadow.h"
 #include "internal/static_lighting_corners.h"
 
 namespace ludus::graphics::renderer
@@ -569,6 +570,7 @@ Status StaticLightingBake::State::Prepare(const resources::SceneDefinition& scen
             return Status::CapacityExceeded;
         }
     }
+    job.Scene.HasDielectric = internal::HasReferenceDielectric(job.Scene);
     const Status bvhStatus = internal::BuildReferenceBvh(job.Scene);
     if (bvhStatus != Status::Ready)
     {

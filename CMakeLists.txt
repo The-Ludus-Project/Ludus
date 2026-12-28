@@ -60,6 +60,7 @@ include(EngineTargets)
 include(EnginePch)
 include(LudusShaders)
 include(LudusRenderGraph)
+include(LudusRenderCallbacks)
 include(LudusReflection)
 include(EngineSdkIdentity)
 
@@ -593,6 +594,7 @@ add_subdirectory(modules/content/world_cells)
 add_subdirectory(modules/content/world_cell_cook)
 # Headless terrain fields, drainage, wetness and material rules (T1); Foundation-only, native and web.
 add_subdirectory(modules/content/terrain)
+add_subdirectory(modules/gameplay/terrain)
 if(NOT CMAKE_CROSSCOMPILING AND NOT EMSCRIPTEN)
     add_subdirectory(tools/terrain-import EXCLUDE_FROM_ALL)
 endif()
@@ -768,7 +770,8 @@ add_subdirectory(apps/first_person_player)
 add_subdirectory(apps/device_player)
 
 # Skeletal animation A5 (#1181): the playable character, also installed as a standalone SDK sample.
-if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST AND LUDUS_SLANG_COMPILER AND (LUDUS_BUILD_SMOKE_APP OR LUDUS_BUILD_TESTS))
+if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST AND
+        (LUDUS_BUILD_EDITOR OR (LUDUS_SLANG_COMPILER AND (LUDUS_BUILD_SMOKE_APP OR LUDUS_BUILD_TESTS))))
     add_subdirectory(examples/character-demo)
 endif()
 if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST)
@@ -780,7 +783,7 @@ if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST)
     # Only the documents the demo cooks; the character's hair, face and surface sources stay in the engine.
     foreach(character_document IN ITEMS LICENSE.txt family.json mesh.json body.json targets.json rig.json rig-skin.json
             builds/neutral.json builds/short.json builds/tall.json motions/idle.json motions/walk.json motions/run.json
-            motions/carry.json motions/aim.json)
+            motions/carry.json motions/aim.json motions/reach.json)
         cmake_path(GET character_document PARENT_PATH character_document_directory)
         install(FILES "tests/scenes/characters/neutral-human/${character_document}"
             DESTINATION "${character_demo_install}/assets/neutral-human/${character_document_directory}")
@@ -879,7 +882,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter SpriteFormat SpriteAtlas SpriteAtlasWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience GameplayWildlife VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging WorldData PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter SpriteFormat SpriteAtlas SpriteAtlasWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain GameplayTerrain WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience GameplayWildlife VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging WorldData PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
@@ -1048,6 +1051,7 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_variables.py
     scripts/python/ludus_tools/render_variable_header.py
     scripts/python/ludus_tools/render_callbacks.py
+    scripts/python/ludus_tools/world_data_producer.py
     scripts/python/ludus_tools/render_graph_strip.py
     scripts/python/ludus_tools/render_graph_language.py
     scripts/python/ludus_tools/render_graph_layout.py

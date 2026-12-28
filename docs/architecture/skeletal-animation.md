@@ -1584,6 +1584,43 @@ by at least twice as much.
 | Motion vectors | Pixel motion is compared with CPU-projected positions of both frames, and history ends after each discontinuity. |
 | GPU presentation | The demo presents to a Wayland window. The [GPU ledger](../development/gpu-coverage-ledger.md#ledger) records the adapter and the pairs without evidence. |
 
+#### Editing the A5 take
+
+[Character Animation](../development/editor-workspace.md#edit-a-character-animation)
+uses one A5 evaluator in the native editor and the installed character demo.
+The project document identifies version 1 of the neutral fixture. It records
+the active clip, mask weight and timing options, one reach window, a world
+displacement, a local bend and the contact policy. It never writes source keys.
+The editor stages skin positions, joint overlays and the bounded trail together.
+Only the latest successful revision can replace the displayed frame. A drag
+commits one before/after pair to the shared document history on release.
+
+The reach source owns the right sole contact over 0–2 s. Its root and lower
+chain are stationary. The pin captures the sole at time zero, excludes its
+ancestors from the arm write set and checks drift at each evaluated time.
+The ordered A4 two-bone solve uses the source elbow as its pole and rejects
+shoulder or elbow corrections beyond 1.2 rad. The independent local X control
+admits ±0.35 rad. Both position limits are 1 mm. No orientation is requested.
+A cubic smoothstep weights the solved local rotation deltas on either side
+of the peak. Samples outside the window use the original pose directly.
+
+On the 1 s fixture, move the wrist by (0, 25, −40) mm. The contact-aware and
+single-pose edits produce identical wrists and stationary soles at 201 times
+10 ms apart. Tests also check the joins at 0.6 and 1.4 s, samples 7 ms outside
+each join, and a correction smaller than 0.01 mm at 1 ms inside each join.
+The pin acts as a constraint check on this rig. Moving supports or a shared
+pelvis solve would require a different test.
+
+The carry trial uses the authored walk strikes to map the source walk with
+carry onto a faster quarter turn. At 121 samples spaced 1/60 s apart, the
+straight walk stayed in phase in both modes. The 1.25× turn reached half
+a cycle of phase error with independent clocks and zero with alignment.
+The maximum consecutive local shoulder angle was 0.00095 rad on the straight
+walk and unaligned turn, and 0.00119 rad on the aligned turn. The rigid prop
+follows the main grip. The support grip stayed within 0.001 mm at full weight.
+Use alignment to synchronize the action, with no further attachment correction
+for this take. Run `character_demo_tests '[.animation-measure]'` to repeat.
+
 #### Distant level deformation
 
 `character_demo_tests '[lod]'` measures the character's distant level against

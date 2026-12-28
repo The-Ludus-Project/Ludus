@@ -118,6 +118,44 @@ Applying to a session does not save a file; copying a live value to a tuning dra
 requires a separate save. See [configuration](../wiki/guides/configuration.md)
 and [native live editing](project-live-reload.md).
 
+## Edit a character animation
+
+Open a project in the native editor and choose **Tools > Character Animation**.
+The dialog owns one derived take on the [A5 neutral character](../examples/character-demo.md).
+**Save** writes `character-animation.json` beside the selected project descriptor.
+The rig and source clips stay in the engine checkout or SDK. This tool previews
+the character independently of the World camera and does not add a World entity.
+
+![The blue wrist handle and sampled path on the neutral rig, with an orange elbow axis and a green planted sole](images/animation-reach.png)
+
+*At 1 s the blue dot marks the evaluated left wrist. The path covers 0.6–1.4 s.
+The orange line follows the elbow’s local X axis. The green square marks the
+right sole through the two-second reach.*
+
+1. Choose **Reach**, pause and use **Go to pose**. Drag the wrist in the plane
+   parallel to the view. Use **Orbit** to change the viewing angle or type
+   world displacements in metres. For a small test, set ΔZ to −0.04 m.
+   The target is relative to the source wrist at **Pose time**.
+2. Set the half-window in seconds. The correction falls smoothly to zero
+   at both ends. The whole window must fit inside 0–2 s. Toggle **Show wrist
+   path while paused** to compare the same seek with and without the trail.
+   **Frame elbow** changes only the preview framing.
+3. Keep **Pin right sole** on to check the planted interval. An unreachable
+   wrist or a conflicting bend leaves the accepted take intact. Move the wrist
+   closer or **Clear correction** before trying a separate **Elbow X** bend in
+   radians. Escape during a drag restores the accepted take.
+4. For locomotion, choose **Walk**, then raise **Carry weight** from zero to
+   one. Only the chest subtree blends towards the action. Enable **Turn** and
+   toggle **Align to foot strikes** to compare the two timing modes.
+5. Use **Undo** or **Redo**, then **Save**. Reopen the tool to read the saved
+   take or [replay it in the native demo](../examples/character-demo.md#replay-an-editor-take).
+   If another writer changes the file, the editor preserves both the disk
+   version and your open draft. Reconcile the changes before replacing either.
+
+The timeline runs on elapsed time. It samples absolute clip times, so scrubbing
+does not need to rebuild the previous simulation ticks. See the
+[editing limits and checks](../architecture/skeletal-animation.md#editing-the-a5-take).
+
 ## Selection and keyboard shortcuts
 
 Selectable lists, tables and trees support the host platform's usual gestures:
@@ -818,7 +856,7 @@ navigation controls, including after resize.
 
 In a default World (a project without `authoring/world.schema.json`), use
 **Add World Preset** in the right-click menu or below the entity list to
-create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
+create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Analytic Planar Mask**](#place-a-planar-mask), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
 **Luminaire** or [**Aperture Slit**](#apertures). Each command
 selects the new entity and creates one undo step. Geometry is one metre across,
 centred at the origin; the plane lies in XZ with its front face toward +Y.
@@ -1313,8 +1351,8 @@ imported geometry. Like the other presets, apertures need a default World.
 
 ### Place analytic surfaces
 
-An analytic surface is an exact sphere, an unbounded plane or a half-plane
-without a mesh. It is drawn only by a render graph that declares the
+An analytic surface is an exact sphere, an unbounded plane, a half-plane or a
+[planar mask](#place-a-planar-mask) without a mesh. It is drawn only by a render graph that declares the
 [`Analytic` query provider](render-graph-authoring.md#trace-analytic-spheres-and-planes).
 The built-in Raster view and raster graphs omit it.
 
@@ -1346,6 +1384,43 @@ does not draw analytic surfaces, clicks pass through them to the mesh behind.
 An Analytic Surface needs its own entity, without Renderable, Terrain, Aperture,
 Absorbing Medium or imported geometry. A World holds at most 256 of them. They do not
 collide in Play.
+
+### Place a planar mask
+
+A planar mask is a thin opaque screen with one or two openings, such as a knife edge,
+a slit or a double slit.
+
+1. Choose **Add World Preset → Analytic Planar Mask**. It stands upright at the origin
+   with a vertical 50 mm slit.
+2. In **Analytic Surface**, set the ends of the opening along the mask's X, in metres at
+   scale 1. For a double slit set **Mask openings** to 2 and enter both openings from
+   −X to +X. The screen between them stays opaque.
+
+   | Mask | Mask openings | Opening 1 begin, end | Opening 2 begin, end |
+   | --- | --- | --- | --- |
+   | Single slit, 50 mm | 1 | −0.025, 0.025 | not used |
+   | Double slit, 40 mm openings 200 mm apart | 2 | −0.12, −0.08 | 0.08, 0.12 |
+
+3. For a knife edge set **Mask openings** to 1 and turn on **Open toward −X** or **Open
+   toward +X**. The opening then has no end on that side, and its field there is not used.
+4. Move or turn the mask with Transform. X scale multiplies the positions and widths.
+
+The outline of a selected mask shows a long line for each boundary and the edges of the
+opaque strips. Openings must be in order with an opaque strip between them. Properties
+refuses other values and names the opening, its numbers and the field to change. Turn
+**Enabled** off to pass through such a state while editing.
+
+[Virtual detectors](#measure-a-field-on-a-virtual-detector) measure the light behind a
+mask. This plot shows the CPU reference of the double slit in the table, one metre
+behind the mask, with a point light half a metre in front:
+
+![Relative power behind a double slit: two fringed peaks where the light is directly visible, weak fringes in the shaded centre](../assets/editor/planar-mask-double-slit.png)
+
+[Read a planar mask in a graph](render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+lists the conventions, shader functions and where masks are available. Existing Worlds
+open unchanged. Changing an Analytic Surface's **Shape** to **Planar Mask** starts from
+the 50 mm slit. A project with its own `render.preview.json` reads masks after you add
+the mask fields of the default file; until then a World with a mask names that file.
 
 ### Place a voxel grid
 
@@ -5521,6 +5596,14 @@ shortens tracing time but does not reduce the memory needed to prepare the scene
 If RT1 fails, the editor cancels any unfinished comparison and re-enables capture
 settings. Any reference samples already taken remain available.
 
+A thin pane, such as flat window glass, lets the Sun, point, spot and analytic
+area lights pass straight through, dimmed by the pane. Solid glass and water still
+block those lights. When that happens the status says **Light is missing behind
+solid glass** and gives the share of samples it affected, and the comparison JSON
+records the count as `glassBlockedLightSamples`. For a flat pane, use a thin
+dielectric material (pbrt `thindielectric`) instead of a closed glass box. See
+[Delta lights through clear panes](../architecture/renderer-systems.md#delta-lights-through-clear-panes).
+
 The scene's authored analytic lights and its environment (map or constant) are
 supplied to the integrator. Emissive surfaces light the scene as true area
 emitters. The raster viewport's area-light proxies are not built or passed, which would
@@ -5798,7 +5881,8 @@ viewport camera.
 1. In a default World, choose **Add World Preset → Analytic Half-Plane**, then
    **Directional Light** or **Point Light**, then **Virtual Detector**. The half-plane
    stands at the origin, the light is in front of it and the detector is one metre
-   behind. Remove other lights.
+   behind. Remove other lights. For a slit or double slit, use **Analytic Planar Mask**
+   [with its openings](#place-a-planar-mask) instead of the half-plane.
 2. Open **Reference… → Detector** and choose **Measure**. Each table row is a cell,
    with its position, complex field, phase, relative power and status. The power
    ripples on the lit side, passes one quarter at X = 0 and falls off in the shadow.

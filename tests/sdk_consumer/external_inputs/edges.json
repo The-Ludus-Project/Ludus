@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "name": "EdgeProjection",
+  "mode": "Record",
+  "input_capacity": 4,
+  "output_capacity": 4,
+  "reads": [
+    {"name":"OriginWorld","kind":"Property","component":"edge","property":"origin","type":"Float32","lanes":3},
+    {"name":"DirectionWorld","kind":"Property","component":"edge","property":"direction","type":"Float32","lanes":3},
+    {"name":"CoveredDirectionWorld","kind":"Property","component":"edge","property":"covered","type":"Float32","lanes":3}
+  ],
+  "outputs": [
+    {"name":"OriginWorld","type":"Float32","lanes":3},
+    {"name":"DirectionWorld","type":"Float32","lanes":3},
+    {"name":"CoveredDirectionWorld","type":"Float32","lanes":3}
+  ]
+}
