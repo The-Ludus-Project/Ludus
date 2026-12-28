@@ -85,5 +85,6 @@ private:
     bool mIsSrgbExport = true;
     bool mShouldPreparePresentation = false;
     bool mHasPresentation = false;
+    bool mHasReportedMissingCloud = false;
 };
 } // namespace ludus::first_person

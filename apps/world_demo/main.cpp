@@ -2,9 +2,11 @@
 #if defined(LUDUS_WORLD_CRASH_CAPTURE)
 #    include "world_crash_reporting.h"
 #endif
+#include <ludus/content/sprite_atlas/sprite_atlas.h>
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/base/parse_number.hpp>
 #include <ludus/foundation/base/pointer.hpp>
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/filesystem/pack.hpp>
 #include <ludus/foundation/logging/log.hpp>
@@ -99,6 +101,64 @@ bool ReadLevelSource(const LevelSourcePaths& paths,
     }
     outStorage = ludus::foundation::Move(storage);
     outSize = byteCount;
+    return true;
+}
+
+// Complete bytes of a World's own sprite atlas; the application's atlas view borrows them through Shutdown.
+using AtlasBytes = ludus::foundation::Array<uint8>;
+
+// Reads and checks the sprites a World asks for, from the directory or pack that held the World. Every rejection is
+// reported here with its repair and stops the launch before a window opens. An empty outBytes selects the built-in
+// atlas. Its own frame keeps the decoded Level off main's stack, like IsLevelValid.
+LUDUS_NOINLINE bool TryLoadLevelSprites(std::string_view text,
+                                        const LevelSourcePaths& paths,
+                                        const filesystem::Provider& storage,
+                                        AtlasBytes& outBytes,
+                                        ludus::content::sprite_atlas::SpriteAtlasView& outAtlas) noexcept
+{
+    using namespace ludus::world_demo;
+    Level level;
+    if (ReadLevel(text, level).Error != LevelError::None)
+    {
+        return false;
+    }
+    LevelSpriteMessage message;
+    ludus::foundation::BorrowedView<const uint8> bytes = GetBuiltinSpriteAtlas();
+    if (level.SpriteAtlas.View().empty() == false)
+    {
+        // Relative to the World: a pack entry's directory, or the World file's, which is the provider's root.
+        const usize separator = paths.PackedPath.find_last_of('/');
+        const std::string_view directory =
+            separator == std::string_view::npos ? std::string_view{} : paths.PackedPath.substr(0, separator + 1);
+        ludus::foundation::Array<char> path;
+        filesystem::ProviderFile* fileOrNull = nullptr;
+        const std::string_view name = level.SpriteAtlas.View();
+        const bool isOpen = path.TryAddRange({directory.data(), directory.size()}) == true &&
+                            path.TryAddRange({name.data(), name.size()}) == true &&
+                            storage.OpenRead({path.GetData(), path.GetSize()}, fileOrNull).Succeeded() == true;
+        ludus::foundation::core::UniquePtr<filesystem::ProviderFile> file(fileOrNull);
+        const ludus::foundation::uint64 size = isOpen == true ? file->Size() : 0;
+        if (size == 0 || size > ludus::content::sprite_format::MAX_ATLAS_BYTES ||
+            outBytes.TryResize(static_cast<usize>(size)) == false)
+        {
+            DescribeUnreadableSpriteAtlas(level.SpriteAtlas, message);
+            LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE, "{}", message.GetView());
+            return false;
+        }
+        const filesystem::ReadResult read = file->ReadAt(0, {outBytes.GetData(), outBytes.GetSize()});
+        if (read.Outcome.Succeeded() == false || read.BytesRead != outBytes.GetSize())
+        {
+            DescribeUnreadableSpriteAtlas(level.SpriteAtlas, message);
+            LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE, "{}", message.GetView());
+            return false;
+        }
+        bytes = {outBytes.GetData(), outBytes.GetSize()};
+    }
+    if (TryReadLevelSprites(level, bytes, outAtlas, message) == false)
+    {
+        LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE, "{}", message.GetView());
+        return false;
+    }
     return true;
 }
 
@@ -457,6 +517,8 @@ int main(int argc, char** argv)
     usize levelSize = 0;
     LevelReadTiming levelReadTiming;
     filesystem::ProviderHandle levelStorage;
+    AtlasBytes atlasBytes;
+    ludus::content::sprite_atlas::SpriteAtlasView spriteAtlas;
 #if defined(LUDUS_WORLD_NATIVE_AUDIO)
     CueOptions cueOptions;
     std::string_view gameplayAudioRoot;
@@ -687,6 +749,14 @@ int main(int argc, char** argv)
                 LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
                                 "Invalid level data in '{}'. Validate the authored World and rebuild its pack.",
                                 path);
+                return 1;
+            }
+            if (TryLoadLevelSprites({levelBytes.GetData(), levelSize},
+                                    { .NativePath = path, .PackedPath = packedPath },
+                                    *levelStorage.Get(),
+                                    atlasBytes,
+                                    spriteAtlas) == false)
+            {
                 return 1;
             }
             levelReadTiming.ValidationEnd = timing::Now();
@@ -949,6 +1019,7 @@ int main(int argc, char** argv)
     }
 #    endif
     levelStorage = {};
+    application.SetSpriteAtlas(spriteAtlas);
     application.SetCameraMode(cameraMode);
     application.SetSpawnDustFixture(spawnDustFixture);
     if (application.SetFrameRateLimit(static_cast<uint32>(frameRateLimit)) == false)

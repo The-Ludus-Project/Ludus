@@ -17,8 +17,8 @@
 // 1941, pp. 70-83, for the phase function. https://doi.org/10.1086/144246
 // Thanks to Andrew Schneider and Nathan Vos, The Real-time Volumetric Cloudscapes of Horizon: Zero Dawn, SIGGRAPH
 // 2015 Advances in Real-Time Rendering, modeling and weather slides: a 2D coverage map thresholded by coverage, a
-// cloud-type height profile and wind advection of the map. Ludus keeps only that weather-map structure, with value
-// noise in place of their Perlin-Worley shapes and no erosion detail.
+// cloud-type height profile, wind advection and separate fine erosion. Ludus uses periodic value noise for both
+// scales and gates erosion at a sample without inferring that the surrounding interval is empty.
 // https://advances.realtimerendering.com/s2015/The%20Real-time%20Volumetric%20Cloudscapes%20of%20Horizon%20-%20Zero%20Dawn%20-%20ARTR.pdf
 // Thanks to Chris Wellons, Prospecting for Hash Functions (2018), for the lowbias32 integer hash of the lattice.
 // https://nullprogram.com/blog/2018/07/31/
@@ -52,6 +52,9 @@
 // The map's coverage density in [0, 1] at a layer point before the vertical profile. Octave k samples at 2^k times
 // the first octave's frequency with weight 2^-k; a logistic remap makes the sum close to uniformly distributed, so
 // thresholding it at 1 - coverage covers about that fraction of the area.
+// Interpolate the two cells on either side of the middle sample. Both halves meet at the same centre value.
+// Trilinear filtering of a periodic lattice. Use the wrapped height as the hash's third input and the same
+// horizontal coordinates as the base field. Eight samples per feature make the tile repeat every two features.
 // Weather multiplier of the layer's extinction at a point: one without weather. A column of coverage density w
 // reaches the fraction lerp(1, w, type) of the slab's thickness and thins out over CLOUD_WEATHER_TOP_ROUNDING above
 // it. Full coverage gives exactly one at every point, so the homogeneous layer is reproduced.
@@ -221,7 +224,8 @@ static const float CLOUD_LAYER_PARALLEL_EPSILON = 0.000001f;
 #line 74 "renderer_cloud_layer.lusl"
 static const float CLOUD_LAYER_SUPPORT_ROUNDING_MARGIN = 0.000002f;
 #line 76 "renderer_cloud_layer.lusl"
-static const uint CLOUD_LAYER_UNIFORM_ROWS = 15u;
+static const uint CLOUD_LAYER_UNIFORM_ROWS = 26u;
+static const uint CLOUD_MAP_CELLS = 9u;
 static const uint CLOUD_LAYER_SUN_STEPS = 3u;
 static const uint CLOUD_LAYER_SHADOW_STEPS = 16u;
 static const uint CLOUD_SHADOW_MAP_SIZE = 512u;
@@ -229,25 +233,25 @@ static const int CLOUD_SHADOW_MAP_ROW = 64;
 static const float CLOUD_SHADOW_MAP_TEXEL_METRES = 100.0f;
 static const float CLOUD_SHADOW_MAP_BASE_TOLERANCE_METRES = 1.0f;
 static const float CLOUD_SHADOW_MAP_BELOW_BASE_METRES = 0.5f;
-#line 85 "renderer_cloud_layer.lusl"
+#line 86 "renderer_cloud_layer.lusl"
 static const uint CLOUD_WEATHER_NOISE_PERIOD = 64u;
 static const uint CLOUD_WEATHER_OCTAVES = 3u;
 static const float CLOUD_WEATHER_LOGISTIC_SCALE = 0.092f;
 static const float CLOUD_WEATHER_COVERAGE_EDGE = 0.15f;
 static const float CLOUD_WEATHER_TOP_ROUNDING = 0.1f;
-#line 91 "renderer_cloud_layer.lusl"
+#line 92 "renderer_cloud_layer.lusl"
 static const uint CLOUD_WEATHER_HASH_X = 2376512323u;
 static const uint CLOUD_WEATHER_HASH_Z = 3625334849u;
 static const uint CLOUD_WEATHER_HASH_OCTAVE = 3407524639u;
-#line 95 "renderer_cloud_layer.lusl"
+#line 96 "renderer_cloud_layer.lusl"
 static const uint CLOUD_WEATHER_MIX_SHIFT_FIRST = 16u;
 static const uint CLOUD_WEATHER_MIX_SHIFT_SECOND = 15u;
 static const uint CLOUD_WEATHER_MIX_MULTIPLIER_FIRST = 2146121005u;
 static const uint CLOUD_WEATHER_MIX_MULTIPLIER_SECOND = 2221713035u;
-#line 100 "renderer_cloud_layer.lusl"
+#line 101 "renderer_cloud_layer.lusl"
 static const uint CLOUD_WEATHER_VALUE_SHIFT = 8u;
 static const float CLOUD_WEATHER_VALUE_SCALE = 1.0f / 16777216.0f;
-#line 107 "renderer_cloud_layer.lusl"
+#line 108 "renderer_cloud_layer.lusl"
 struct CloudLayerParameters
 {
     float4 AxisXWorld;
@@ -256,7 +260,7 @@ struct CloudLayerParameters
     float4 CameraLocal;
     float4 Medium;
     float4 Phase;
-#line 116 "renderer_cloud_layer.lusl"
+#line 117 "renderer_cloud_layer.lusl"
     float4 TestSplit;
     float4 TestRegion0;
     float4 TestRegion1;
@@ -266,14 +270,17 @@ struct CloudLayerParameters
     float4 ShadowWorld;
     float4 MoonWorld;
     float4 LunarIlluminance;
+    float4 Detail;
+    float4 MapTransform;
+    float4 MapCells[9];
 };
-#line 129 "renderer_cloud_layer.lusl"
+#line 133 "renderer_cloud_layer.lusl"
 struct CloudLayerMedium
 {
     float Extinction;
     float3 Source;
 };
-#line 137 "renderer_cloud_layer.lusl"
+#line 141 "renderer_cloud_layer.lusl"
 struct CloudLayerSegment
 {
     float3 Radiance;
@@ -281,8 +288,8 @@ struct CloudLayerSegment
     float EntryMetres;
     float ExitMetres;
 };
-#line 145 "renderer_cloud_layer.lusl"
-CloudLayerParameters UnpackCloudLayer(float4 rows[15])
+#line 149 "renderer_cloud_layer.lusl"
+CloudLayerParameters UnpackCloudLayer(float4 rows[26])
 {
     CloudLayerParameters cloud;
     cloud.AxisXWorld = rows[0u];
@@ -305,40 +312,49 @@ CloudLayerParameters UnpackCloudLayer(float4 rows[15])
     cloud.ShadowWorld = rows[SHADOW_ROW];
     cloud.MoonWorld = rows[MOON_ROW];
     cloud.LunarIlluminance = rows[LUNAR_ILLUMINANCE_ROW];
+    uint DETAIL_ROW = 15u;
+    uint MAP_TRANSFORM_ROW = 16u;
+    uint FIRST_CELL_ROW = 17u;
+    cloud.Detail = rows[DETAIL_ROW];
+    cloud.MapTransform = rows[MAP_TRANSFORM_ROW];
+    for (uint i = 0u; i < CLOUD_MAP_CELLS; i++)
+    {
+        cloud.MapCells[i] = rows[FIRST_CELL_ROW + i];
+    }
     return cloud;
 }
-#line 173 "renderer_cloud_layer.lusl"
+#line 186 "renderer_cloud_layer.lusl"
 bool HasCloudLayerMoon(CloudLayerParameters cloud)
 {
     return cloud.MoonWorld.w > 0.0f;
 }
-#line 178 "renderer_cloud_layer.lusl"
+#line 191 "renderer_cloud_layer.lusl"
 bool HasCloudLayerTestField(CloudLayerParameters cloud)
 {
     return cloud.Phase.y > 0.0f;
 }
-#line 184 "renderer_cloud_layer.lusl"
+#line 197 "renderer_cloud_layer.lusl"
 float GetCloudLayerSplitSide(CloudLayerParameters cloud, float3 positionLocal)
 {
     return dot(positionLocal, cloud.TestSplit.xyz) - cloud.TestSplit.w;
 }
-#line 189 "renderer_cloud_layer.lusl"
+#line 202 "renderer_cloud_layer.lusl"
 bool HasCloudLayerWeather(CloudLayerParameters cloud)
 {
     return cloud.Phase.w > 0.0f;
 }
-#line 197 "renderer_cloud_layer.lusl"
+#line 210 "renderer_cloud_layer.lusl"
 float GetCloudLayerCurvature(CloudLayerParameters cloud)
 {
     float DIAMETER_PER_RADIUS = 2.0f;
     return (HasCloudLayerWeather(cloud) == true) ? (1.0f / ((DIAMETER_PER_RADIUS * GROUND_RADIUS) * CLOUD_LAYER_METRES_PER_KILOMETRE)) : 0.0f;
 }
-#line 206 "renderer_cloud_layer.lusl"
+#line 219 "renderer_cloud_layer.lusl"
 float GetCloudLayerAltitude(CloudLayerParameters cloud, float3 positionLocal)
 {
     return positionLocal.y + (GetCloudLayerCurvature(cloud) * dot(positionLocal.xz, positionLocal.xz));
 }
-#line 212 "renderer_cloud_layer.lusl"
+#line 225 "renderer_cloud_layer.lusl"
 float MixCloudWeatherHash(uint x)
 {
     x ^= x >> CLOUD_WEATHER_MIX_SHIFT_FIRST;
@@ -348,19 +364,19 @@ float MixCloudWeatherHash(uint x)
     x ^= x >> CLOUD_WEATHER_MIX_SHIFT_FIRST;
     return float(x >> CLOUD_WEATHER_VALUE_SHIFT) * CLOUD_WEATHER_VALUE_SCALE;
 }
-#line 223 "renderer_cloud_layer.lusl"
+#line 236 "renderer_cloud_layer.lusl"
 float HashCloudWeatherCell(int2 cell, uint octave, uint period)
 {
     uint2 wrapped = uint2(cell) & (period - 1u);
     return MixCloudWeatherHash(((wrapped.x * CLOUD_WEATHER_HASH_X) ^ (wrapped.y * CLOUD_WEATHER_HASH_Z)) ^ (octave * CLOUD_WEATHER_HASH_OCTAVE));
 }
-#line 233 "renderer_cloud_layer.lusl"
+#line 246 "renderer_cloud_layer.lusl"
 float HashCloudWeatherStepOffset(float3 directionLocal)
 {
     uint3 bits = asuint(directionLocal);
     return MixCloudWeatherHash(((bits.x * CLOUD_WEATHER_HASH_X) ^ (bits.y * CLOUD_WEATHER_HASH_OCTAVE)) ^ (bits.z * CLOUD_WEATHER_HASH_Z));
 }
-#line 241 "renderer_cloud_layer.lusl"
+#line 254 "renderer_cloud_layer.lusl"
 float2 FadeCloudWeatherWeights(float2 t)
 {
     float FIFTH = 6.0f;
@@ -368,7 +384,7 @@ float2 FadeCloudWeatherWeights(float2 t)
     float THIRD = 10.0f;
     return ((t * t) * t) * ((t * ((t * FIFTH) - FOURTH)) + THIRD);
 }
-#line 250 "renderer_cloud_layer.lusl"
+#line 263 "renderer_cloud_layer.lusl"
 float SampleCloudWeatherOctave(float2 positionCells, uint octave)
 {
     uint period = CLOUD_WEATHER_NOISE_PERIOD << (octave & 31u);
@@ -383,10 +399,9 @@ float SampleCloudWeatherOctave(float2 positionCells, uint octave)
     float upper = lerp(corner01, corner11, weight.x);
     return lerp(lower, upper, weight.y);
 }
-#line 268 "renderer_cloud_layer.lusl"
-float SampleCloudWeatherCoverage(CloudLayerParameters cloud, float3 positionLocal)
+#line 281 "renderer_cloud_layer.lusl"
+float SampleCloudWeatherCoverage(float2 positionCells, float threshold)
 {
-    float2 positionCells = (positionLocal.xz * cloud.Phase.w) - cloud.Weather.zw;
     float sum = 0.0f;
     float weightSum = 0.0f;
     float frequency = 1.0f;
@@ -400,25 +415,78 @@ float SampleCloudWeatherCoverage(CloudLayerParameters cloud, float3 positionLoca
     }
     float noise = sum / weightSum;
     float uniformNoise = 1.0f / (1.0f + exp((0.5f - noise) / CLOUD_WEATHER_LOGISTIC_SCALE));
-    return saturate((uniformNoise - cloud.Weather.x) / CLOUD_WEATHER_COVERAGE_EDGE);
+    return saturate((uniformNoise - threshold) / CLOUD_WEATHER_COVERAGE_EDGE);
 }
-#line 290 "renderer_cloud_layer.lusl"
+#line 300 "renderer_cloud_layer.lusl"
+float3 InterpolateCloudRow(float3 first, float3 middle, float3 last, float coordinate)
+{
+    return lerp(middle, (coordinate < 0.0f) ? first : last, saturate(abs(coordinate)));
+}
+#line 305 "renderer_cloud_layer.lusl"
+float3 SampleCloudMap(CloudLayerParameters cloud, float3 positionLocal)
+{
+    if (cloud.MapTransform.z == 0.0f)
+    {
+        return float3(cloud.Weather.xy, 1.0f);
+    }
+    float2 offsetWorld = ((positionLocal.x * cloud.AxisXWorld.xz) + (positionLocal.y * cloud.UpWorld.xz)) + (positionLocal.z * cloud.AxisZWorld.xz);
+    float2 grid = (offsetWorld - cloud.MapTransform.xy) * cloud.MapTransform.zw;
+    uint MIDDLE = 3u;
+    uint LAST = 6u;
+    float3 north = InterpolateCloudRow(cloud.MapCells[0u].xyz, cloud.MapCells[1u].xyz, cloud.MapCells[2u].xyz, grid.x);
+    float3 center = InterpolateCloudRow(cloud.MapCells[MIDDLE].xyz, cloud.MapCells[4u].xyz, cloud.MapCells[5u].xyz, grid.x);
+#line 318 "renderer_cloud_layer.lusl"
+    float3 south = InterpolateCloudRow(cloud.MapCells[LAST].xyz, cloud.MapCells[7u].xyz, cloud.MapCells[8u].xyz, grid.x);
+#line 320 "renderer_cloud_layer.lusl"
+    return InterpolateCloudRow(north, center, south, grid.y);
+}
+#line 325 "renderer_cloud_layer.lusl"
+float SampleCloudDetailPlane(int2 cell, uint slice, float2 weight)
+{
+    uint PERIOD = 16u;
+    uint wrapped = slice & 15u;
+    float north = lerp(HashCloudWeatherCell(cell, wrapped, PERIOD), HashCloudWeatherCell(LudusRendererCloudLayerWrap0(cell, int2(1, 0)), wrapped, PERIOD), weight.x);
+#line 331 "renderer_cloud_layer.lusl"
+    float south = lerp(HashCloudWeatherCell(LudusRendererCloudLayerWrap0(cell, int2(0, 1)), wrapped, PERIOD), HashCloudWeatherCell(LudusRendererCloudLayerWrap0(cell, int2(1, 1)), wrapped, PERIOD), weight.x);
+#line 333 "renderer_cloud_layer.lusl"
+    return lerp(north, south, weight.y);
+}
+#line 336 "renderer_cloud_layer.lusl"
+float SampleCloudDetail(float2 positionCells, float altitudeCells)
+{
+    float FREQUENCY = 8.0f;
+    float3 positionDetail = float3(positionCells, altitudeCells) * FREQUENCY;
+    float3 lower = floor(positionDetail);
+    float3 weight = positionDetail - lower;
+    int2 cell = int2(lower.xy);
+    uint slice = uint(int(lower.z));
+    return lerp(SampleCloudDetailPlane(cell, slice, weight.xy), SampleCloudDetailPlane(cell, slice + 1u, weight.xy), weight.z);
+}
+#line 351 "renderer_cloud_layer.lusl"
 float ComputeCloudWeatherFactor(CloudLayerParameters cloud, float3 positionLocal)
 {
     if (HasCloudLayerWeather(cloud) == false)
     {
         return 1.0f;
     }
-    float coverage = SampleCloudWeatherCoverage(cloud, positionLocal);
-    float columnTop = lerp(1.0f, coverage, cloud.Weather.y);
-    float height = saturate((GetCloudLayerAltitude(cloud, positionLocal) - cloud.UpWorld.w) / (cloud.AxisZWorld.w - cloud.UpWorld.w));
-#line 300 "renderer_cloud_layer.lusl"
-    return coverage * saturate(((columnTop - height) / CLOUD_WEATHER_TOP_ROUNDING) + 1.0f);
+    float3 weather = SampleCloudMap(cloud, positionLocal);
+    float2 positionCells = (positionLocal.xz * cloud.Phase.w) - cloud.Weather.zw;
+    float coverage = SampleCloudWeatherCoverage(positionCells, weather.x);
+    float columnTop = lerp(1.0f, coverage, weather.y);
+    float altitude = GetCloudLayerAltitude(cloud, positionLocal) - cloud.UpWorld.w;
+    float height = saturate(altitude / (cloud.AxisZWorld.w - cloud.UpWorld.w));
+    float base = coverage * saturate(((columnTop - height) / CLOUD_WEATHER_TOP_ROUNDING) + 1.0f);
+    if ((cloud.Detail.x == 0.0f) || ((cloud.Detail.y == 0.0f) && ((base == 0.0f) || (base == 1.0f))))
+    {
+        return weather.z * base;
+    }
+    float erosion = cloud.Detail.x * SampleCloudDetail(positionCells, altitude * cloud.Phase.w);
+    return (weather.z * base) * (1.0f - (erosion * (1.0f - base)));
 }
-#line 304 "renderer_cloud_layer.lusl"
+#line 373 "renderer_cloud_layer.lusl"
 float ComputeCloudWeatherPathMean(CloudLayerParameters cloud, float3 positionLocal, float3 directionLocal, float lengthMetres, uint steps)
 {
-#line 310 "renderer_cloud_layer.lusl"
+#line 379 "renderer_cloud_layer.lusl"
     float sum = 0.0f;
     for (uint step = 0u; step < steps; step++)
     {
@@ -427,7 +495,7 @@ float ComputeCloudWeatherPathMean(CloudLayerParameters cloud, float3 positionLoc
     }
     return sum / float(steps);
 }
-#line 319 "renderer_cloud_layer.lusl"
+#line 388 "renderer_cloud_layer.lusl"
 CloudLayerMedium SampleCloudLayerMedium(CloudLayerParameters cloud, float3 positionLocal)
 {
     CloudLayerMedium medium;
@@ -441,10 +509,10 @@ CloudLayerMedium SampleCloudLayerMedium(CloudLayerParameters cloud, float3 posit
     }
     return medium;
 }
-#line 335 "renderer_cloud_layer.lusl"
+#line 404 "renderer_cloud_layer.lusl"
 float GetCloudLayerSplitDistance(CloudLayerParameters cloud, float3 originLocal, float3 directionLocal, float fallbackMetres)
 {
-#line 340 "renderer_cloud_layer.lusl"
+#line 409 "renderer_cloud_layer.lusl"
     float rate = dot(directionLocal, cloud.TestSplit.xyz);
     if ((HasCloudLayerTestField(cloud) == false) || (abs(rate) < CLOUD_LAYER_PARALLEL_EPSILON))
     {
@@ -453,10 +521,10 @@ float GetCloudLayerSplitDistance(CloudLayerParameters cloud, float3 originLocal,
     float distanceMetres = (-GetCloudLayerSplitSide(cloud, originLocal)) / rate;
     return (distanceMetres > 0.0f) ? distanceMetres : fallbackMetres;
 }
-#line 351 "renderer_cloud_layer.lusl"
+#line 420 "renderer_cloud_layer.lusl"
 float ComputeCloudLayerPathDepth(CloudLayerParameters cloud, float3 positionLocal, float3 directionLocal, float extinction, float lengthMetres)
 {
-#line 357 "renderer_cloud_layer.lusl"
+#line 426 "renderer_cloud_layer.lusl"
     float splitMetres = GetCloudLayerSplitDistance(cloud, positionLocal, directionLocal, lengthMetres);
     if (splitMetres >= lengthMetres)
     {
@@ -465,15 +533,15 @@ float ComputeCloudLayerPathDepth(CloudLayerParameters cloud, float3 positionLoca
     float beyond = (GetCloudLayerSplitSide(cloud, positionLocal) < 0.0f) ? cloud.TestRegion1.w : cloud.TestRegion0.w;
     return (extinction * splitMetres) + (beyond * (lengthMetres - splitMetres));
 }
-#line 366 "renderer_cloud_layer.lusl"
+#line 435 "renderer_cloud_layer.lusl"
 float3 ToCloudLayerLocal(CloudLayerParameters cloud, float3 directionWorld)
 {
     return float3(dot(directionWorld, cloud.AxisXWorld.xyz), dot(directionWorld, cloud.UpWorld.xyz), dot(directionWorld, cloud.AxisZWorld.xyz));
 }
-#line 374 "renderer_cloud_layer.lusl"
+#line 443 "renderer_cloud_layer.lusl"
 void ClipCloudLayerAxis(float origin, float direction, float minimum, float maximum, inout float inoutNear, inout float inoutFar)
 {
-#line 381 "renderer_cloud_layer.lusl"
+#line 450 "renderer_cloud_layer.lusl"
     if (abs(direction) < CLOUD_LAYER_PARALLEL_EPSILON)
     {
         if ((origin < minimum) || (origin > maximum))
@@ -488,11 +556,11 @@ void ClipCloudLayerAxis(float origin, float direction, float minimum, float maxi
     inoutNear = max(inoutNear, min(first, second));
     inoutFar = min(inoutFar, max(first, second));
 }
-#line 399 "renderer_cloud_layer.lusl"
+#line 468 "renderer_cloud_layer.lusl"
 bool SolveCloudLayerBelow(float a, float b, float c, out float outFirst, out float outSecond)
 {
     float UNBOUNDED = CLOUD_LAYER_MAXIMUM_PATH_METRES;
-#line 403 "renderer_cloud_layer.lusl"
+#line 472 "renderer_cloud_layer.lusl"
     float NEGLIGIBLE_QUADRATIC = 1e-15f;
     outFirst = -UNBOUNDED;
     outSecond = UNBOUNDED;
@@ -520,18 +588,18 @@ bool SolveCloudLayerBelow(float a, float b, float c, out float outFirst, out flo
     outSecond = max(firstRoot, secondRoot);
     return true;
 }
-#line 435 "renderer_cloud_layer.lusl"
+#line 504 "renderer_cloud_layer.lusl"
 enum class CloudLayerPiece : uint
 {
     Near = 0u,
     Far = 1u,
 };
-#line 442 "renderer_cloud_layer.lusl"
+#line 511 "renderer_cloud_layer.lusl"
 static const uint CLOUD_LAYER_PIECES = 2u;
-#line 448 "renderer_cloud_layer.lusl"
+#line 517 "renderer_cloud_layer.lusl"
 void ClipCloudLayerCurvedAltitude(CloudLayerParameters cloud, float3 originLocal, float3 directionLocal, CloudLayerPiece piece, inout float inoutNear, inout float inoutFar)
 {
-#line 455 "renderer_cloud_layer.lusl"
+#line 524 "renderer_cloud_layer.lusl"
     float TWICE = 2.0f;
     float curvature = GetCloudLayerCurvature(cloud);
     float a = curvature * dot(directionLocal.xz, directionLocal.xz);
@@ -568,17 +636,17 @@ void ClipCloudLayerCurvedAltitude(CloudLayerParameters cloud, float3 originLocal
     }
     else
     {
-#line 489 "renderer_cloud_layer.lusl"
+#line 558 "renderer_cloud_layer.lusl"
         if (isBelowBase == true)
         {
             inoutNear = max(inoutNear, second);
         }
     }
 }
-#line 497 "renderer_cloud_layer.lusl"
+#line 566 "renderer_cloud_layer.lusl"
 bool IntersectCloudLayerPiece(CloudLayerParameters cloud, float3 originLocal, float3 directionLocal, float maximumMetres, CloudLayerPiece piece, out float outNear, out float outFar)
 {
-#line 505 "renderer_cloud_layer.lusl"
+#line 574 "renderer_cloud_layer.lusl"
     float clippedNear = 0.0f;
     float clippedFar = maximumMetres;
     ClipCloudLayerAxis(originLocal.x, directionLocal.x, -cloud.Medium.x, cloud.Medium.x, clippedNear, clippedFar);
@@ -588,7 +656,7 @@ bool IntersectCloudLayerPiece(CloudLayerParameters cloud, float3 originLocal, fl
     }
     else
     {
-#line 512 "renderer_cloud_layer.lusl"
+#line 581 "renderer_cloud_layer.lusl"
         if (piece == CloudLayerPiece::Near)
         {
             ClipCloudLayerAxis(originLocal.y, directionLocal.y, cloud.UpWorld.w, cloud.AxisZWorld.w, clippedNear, clippedFar);
@@ -599,36 +667,36 @@ bool IntersectCloudLayerPiece(CloudLayerParameters cloud, float3 originLocal, fl
             clippedFar = 0.0f;
         }
     }
-#line 521 "renderer_cloud_layer.lusl"
+#line 590 "renderer_cloud_layer.lusl"
     ClipCloudLayerAxis(originLocal.z, directionLocal.z, -cloud.Medium.y, cloud.Medium.y, clippedNear, clippedFar);
     outNear = clippedNear;
     outFar = clippedFar;
     return clippedNear < clippedFar;
 }
-#line 529 "renderer_cloud_layer.lusl"
+#line 598 "renderer_cloud_layer.lusl"
 bool IntersectCloudLayer(CloudLayerParameters cloud, float3 originLocal, float3 directionLocal, float maximumMetres, out float outNear, out float outFar)
 {
-#line 536 "renderer_cloud_layer.lusl"
+#line 605 "renderer_cloud_layer.lusl"
     return IntersectCloudLayerPiece(cloud, originLocal, directionLocal, maximumMetres, CloudLayerPiece::Near, outNear, outFar);
 }
-#line 546 "renderer_cloud_layer.lusl"
+#line 615 "renderer_cloud_layer.lusl"
 float ComputeCloudLayerFade(CloudLayerParameters cloud, float3 positionLocal)
 {
     float inset = min(cloud.Medium.x - abs(positionLocal.x), cloud.Medium.y - abs(positionLocal.z));
     return (cloud.CameraLocal.w > 0.0f) ? smoothstep(0.0f, cloud.CameraLocal.w, inset) : 1.0f;
 }
-#line 556 "renderer_cloud_layer.lusl"
+#line 625 "renderer_cloud_layer.lusl"
 float3 GetCloudDensityHalfExtent(CloudLayerParameters cloud)
 {
     float SUPPORT_FRACTION = 0.75f;
     return SUPPORT_FRACTION * float3(cloud.Medium.x, (cloud.AxisZWorld.w - cloud.UpWorld.w) * 0.5f, cloud.Medium.y);
 }
-#line 562 "renderer_cloud_layer.lusl"
+#line 631 "renderer_cloud_layer.lusl"
 float3 GetCloudDensityCenter(CloudLayerParameters cloud)
 {
     return float3(0.0f, (cloud.UpWorld.w + cloud.AxisZWorld.w) * 0.5f, 0.0f);
 }
-#line 567 "renderer_cloud_layer.lusl"
+#line 636 "renderer_cloud_layer.lusl"
 float EvaluateCloudDensityProfile(CloudLayerParameters cloud, float3 positionLocal)
 {
     float3 normalizedLocal = (positionLocal - GetCloudDensityCenter(cloud)) / GetCloudDensityHalfExtent(cloud);
@@ -641,10 +709,10 @@ float EvaluateCloudDensityProfile(CloudLayerParameters cloud, float3 positionLoc
     float shape = (envelope.x * envelope.y) * envelope.z;
     return (shape * shape) * modulation;
 }
-#line 580 "renderer_cloud_layer.lusl"
+#line 649 "renderer_cloud_layer.lusl"
 float IntegrateCloudDensityPath(CloudLayerParameters cloud, float3 positionLocal, float3 directionLocal, float lengthMetres, uint stepCount)
 {
-#line 586 "renderer_cloud_layer.lusl"
+#line 655 "renderer_cloud_layer.lusl"
     float sum = 0.0f;
     for (uint step = 0u; step < stepCount; step++)
     {
@@ -653,15 +721,15 @@ float IntegrateCloudDensityPath(CloudLayerParameters cloud, float3 positionLocal
     }
     return (sum * lengthMetres) / float(stepCount);
 }
-#line 599 "renderer_cloud_layer.lusl"
+#line 668 "renderer_cloud_layer.lusl"
 void GetCloudDensityStepRange(CloudLayerParameters cloud, float3 directionLocal, float entryMetres, float exitMetres, float stepLength, uint stepCount, out uint outBegin, out uint outEnd)
 {
-#line 608 "renderer_cloud_layer.lusl"
+#line 677 "renderer_cloud_layer.lusl"
     float near = 0.0f;
     float far = exitMetres - entryMetres;
     float3 originLocal = cloud.CameraLocal.xyz - GetCloudDensityCenter(cloud);
     float3 halfExtentLocal = GetCloudDensityHalfExtent(cloud);
-#line 613 "renderer_cloud_layer.lusl"
+#line 682 "renderer_cloud_layer.lusl"
     float3 atEntryLocal = originLocal + (directionLocal * entryMetres);
     float3 atExitLocal = originLocal + (directionLocal * exitMetres);
     float3 absoluteExtentLocal = max(abs(atEntryLocal), abs(atExitLocal));
@@ -679,10 +747,10 @@ void GetCloudDensityStepRange(CloudLayerParameters cloud, float3 directionLocal,
     outBegin = uint(max(floor(near / stepLength) - 1.0f, 0.0f));
     outEnd = uint(min(ceil(far / stepLength) + 1.0f, float(stepCount)));
 }
-#line 633 "renderer_cloud_layer.lusl"
+#line 702 "renderer_cloud_layer.lusl"
 void GetCloudRegionStepRange(CloudLayerParameters cloud, float3 directionLocal, float entryMetres, float exitMetres, float splitMetres, float stepLength, uint stepCount, inout uint inoutBegin, inout uint inoutEnd)
 {
-#line 643 "renderer_cloud_layer.lusl"
+#line 712 "renderer_cloud_layer.lusl"
     if ((splitMetres <= entryMetres) || (splitMetres >= exitMetres))
     {
         return;
@@ -695,9 +763,9 @@ void GetCloudRegionStepRange(CloudLayerParameters cloud, float3 directionLocal, 
     {
         return;
     }
-#line 656 "renderer_cloud_layer.lusl"
+#line 725 "renderer_cloud_layer.lusl"
     float scale = abs(cloud.TestSplit.w) + dot(abs(cloud.TestSplit.xyz), abs(cloud.CameraLocal.xyz) + (abs(directionLocal) * exitMetres));
-#line 658 "renderer_cloud_layer.lusl"
+#line 727 "renderer_cloud_layer.lusl"
     float marginSteps = max(1.0f, ceil((CLOUD_LAYER_SUPPORT_ROUNDING_MARGIN * scale) / (abs(rate) * stepLength)));
     if ((IsFiniteBits(marginSteps) == false) || (marginSteps >= float(stepCount)))
     {
@@ -713,7 +781,7 @@ void GetCloudRegionStepRange(CloudLayerParameters cloud, float3 directionLocal, 
         inoutEnd = uint(min(ceil(splitStep) + marginSteps, float(stepCount)));
     }
 }
-#line 676 "renderer_cloud_layer.lusl"
+#line 745 "renderer_cloud_layer.lusl"
 float EvaluateCloudLayerPhase(float asymmetry, float cosine)
 {
     float SPHERE_SOLID_ANGLE_PER_PI = 4.0f;
@@ -721,10 +789,10 @@ float EvaluateCloudLayerPhase(float asymmetry, float cosine)
     float base = (1.0f + asymmetrySquared) - ((2.0f * asymmetry) * cosine);
     return (1.0f - asymmetrySquared) / (((SPHERE_SOLID_ANGLE_PER_PI * PI) * base) * sqrt(base));
 }
-#line 689 "renderer_cloud_layer.lusl"
+#line 758 "renderer_cloud_layer.lusl"
 float3 EvaluateCloudIncidentSky(Texture2D<float4> skyTable, CloudLayerParameters cloud, float3 directionWorld, float3 upWorld, float3 sunWorld, float3 solarIlluminance, float height)
 {
-#line 697 "renderer_cloud_layer.lusl"
+#line 766 "renderer_cloud_layer.lusl"
     if ((cloud.IncidentSky.w <= 0.0f) || (all(solarIlluminance == float3(0.0f)) == true))
     {
         return cloud.IncidentSky.xyz;
@@ -745,7 +813,7 @@ float3 EvaluateCloudIncidentSky(Texture2D<float4> skyTable, CloudLayerParameters
         {
             float azimuth = ((2.0f * PI) * (float(column) + 0.5f)) / float(AZIMUTH_COUNT);
             float3 incomingWorld = (cosine * upWorld) + (radial * ((cos(azimuth) * tangentWorld) + (sin(azimuth) * bitangentWorld)));
-#line 718 "renderer_cloud_layer.lusl"
+#line 787 "renderer_cloud_layer.lusl"
             float phase = EvaluateCloudLayerPhase(cloud.Phase.x, clamp(dot(directionWorld, incomingWorld), (-1.0f), 1.0f));
             phaseSum += phase;
             if (cosine >= horizon)
@@ -754,13 +822,13 @@ float3 EvaluateCloudIncidentSky(Texture2D<float4> skyTable, CloudLayerParameters
             }
         }
     }
-#line 727 "renderer_cloud_layer.lusl"
+#line 796 "renderer_cloud_layer.lusl"
     return cloud.IncidentSky.xyz + ((cloud.IncidentSky.w * (incident / phaseSum)) * solarIlluminance);
 }
-#line 736 "renderer_cloud_layer.lusl"
+#line 805 "renderer_cloud_layer.lusl"
 float ComputeCloudLayerDiffuseRadiance(CloudLayerParameters cloud, float3 positionLocal, float extinction, float sunCosine, float sunTransmittance)
 {
-#line 742 "renderer_cloud_layer.lusl"
+#line 811 "renderer_cloud_layer.lusl"
     if ((sunCosine <= 0.0f) || (extinction <= 0.0f))
     {
         return 0.0f;
@@ -769,33 +837,33 @@ float ComputeCloudLayerDiffuseRadiance(CloudLayerParameters cloud, float3 positi
     float SPHERE_SOLID_ANGLE_PER_PI = 4.0f;
     float k = 1.0f - cloud.Phase.x;
     float thickness = cloud.AxisZWorld.w - cloud.UpWorld.w;
-#line 751 "renderer_cloud_layer.lusl"
+#line 820 "renderer_cloud_layer.lusl"
     float depthToBottom = extinction * clamp(GetCloudLayerAltitude(cloud, positionLocal) - cloud.UpWorld.w, 0.0f, thickness);
-#line 753 "renderer_cloud_layer.lusl"
+#line 822 "renderer_cloud_layer.lusl"
     float netFlux = sunCosine / (1.0f + ((k * extinction) * thickness));
     float meanIntensity = (netFlux * (1.0f + ((2.0f * k) * depthToBottom))) / (STREAM_SOLID_ANGLE_PER_PI * PI);
     return max(meanIntensity - (sunTransmittance / (SPHERE_SOLID_ANGLE_PER_PI * PI)), 0.0f);
 }
-#line 761 "renderer_cloud_layer.lusl"
+#line 830 "renderer_cloud_layer.lusl"
 float ComputeCloudLayerLightDepth(CloudLayerParameters cloud, float3 startLocal, float3 directionLocal, float lengthMetres, float fade, uint stepCount)
 {
-#line 768 "renderer_cloud_layer.lusl"
+#line 837 "renderer_cloud_layer.lusl"
     if (cloud.Validation.y > 0.0f)
     {
         return (fade * cloud.Medium.z) * IntegrateCloudDensityPath(cloud, startLocal, directionLocal, lengthMetres, stepCount);
     }
-#line 773 "renderer_cloud_layer.lusl"
+#line 842 "renderer_cloud_layer.lusl"
     CloudLayerMedium medium = SampleCloudLayerMedium(cloud, startLocal);
     return (HasCloudLayerWeather(cloud) == true) ? (fade * ((medium.Extinction * ComputeCloudWeatherPathMean(cloud, startLocal, directionLocal, lengthMetres, stepCount)) * lengthMetres)) : (fade * ComputeCloudLayerPathDepth(cloud, startLocal, directionLocal, medium.Extinction, lengthMetres));
 }
-#line 785 "renderer_cloud_layer.lusl"
+#line 854 "renderer_cloud_layer.lusl"
 float ComputeCloudLayerSunTransmittance(CloudLayerParameters cloud, float3 positionLocal, float3 sunLocal)
 {
     float near;
     float far;
     if ((cloud.AxisXWorld.w <= 0.0f) || (IntersectCloudLayer(cloud, positionLocal, sunLocal, CLOUD_LAYER_MAXIMUM_PATH_METRES, near, far) == false))
     {
-#line 792 "renderer_cloud_layer.lusl"
+#line 861 "renderer_cloud_layer.lusl"
         return 1.0f;
     }
     float HALF = 0.5f;
@@ -803,7 +871,7 @@ float ComputeCloudLayerSunTransmittance(CloudLayerParameters cloud, float3 posit
     float fade = ComputeCloudLayerFade(cloud, positionLocal + ((HALF * (near + far)) * sunLocal));
     return exp(-ComputeCloudLayerLightDepth(cloud, startLocal, sunLocal, far - near, fade, CLOUD_LAYER_SHADOW_STEPS));
 }
-#line 809 "renderer_cloud_layer.lusl"
+#line 878 "renderer_cloud_layer.lusl"
 struct CloudLayerEnvironment
 {
     float Cover;
@@ -813,7 +881,7 @@ struct CloudLayerEnvironment
     float BaseRadiance;
     float TopRadiance;
 };
-#line 819 "renderer_cloud_layer.lusl"
+#line 888 "renderer_cloud_layer.lusl"
 CloudLayerEnvironment PrepareCloudLayerEnvironment(CloudLayerParameters cloud, float sunCosine)
 {
     CloudLayerEnvironment environment;
@@ -831,7 +899,7 @@ CloudLayerEnvironment PrepareCloudLayerEnvironment(CloudLayerParameters cloud, f
     float top = cloud.AxisZWorld.w;
     float altitude = GetCloudLayerAltitude(cloud, cloud.CameraLocal.xyz);
     environment.Cover = (HasCloudLayerWeather(cloud) == true) ? saturate((1.0f - cloud.Weather.x) / (1.0f + CLOUD_WEATHER_COVERAGE_EDGE)) : 1.0f;
-#line 837 "renderer_cloud_layer.lusl"
+#line 906 "renderer_cloud_layer.lusl"
     environment.Extinction = cloud.Medium.z;
     environment.SpanAbove = max(top - max(altitude, base), 0.0f);
     environment.SpanBelow = max(min(altitude, top) - base, 0.0f);
@@ -845,7 +913,7 @@ CloudLayerEnvironment PrepareCloudLayerEnvironment(CloudLayerParameters cloud, f
     }
     return environment;
 }
-#line 853 "renderer_cloud_layer.lusl"
+#line 922 "renderer_cloud_layer.lusl"
 float EvaluateCloudLayerEnvironment(CloudLayerEnvironment environment, float upCosine, out float outRadiance)
 {
     float SMALLEST_COSINE = 0.0001f;
@@ -855,10 +923,10 @@ float EvaluateCloudLayerEnvironment(CloudLayerEnvironment environment, float upC
     outRadiance = opacity * ((upCosine >= 0.0f) ? environment.BaseRadiance : environment.TopRadiance);
     return 1.0f - opacity;
 }
-#line 868 "renderer_cloud_layer.lusl"
+#line 937 "renderer_cloud_layer.lusl"
 AtmosphereCloudShade PrepareAtmosphereCloudShade(CloudLayerParameters cloud, Texture2D<float4> transmittanceTable, float3 sunWorld)
 {
-#line 871 "renderer_cloud_layer.lusl"
+#line 940 "renderer_cloud_layer.lusl"
     AtmosphereCloudShade shade = GetClearAtmosphereShade();
     if ((cloud.AxisXWorld.w <= 0.0f) || (HasCloudLayerWeather(cloud) == false))
     {
@@ -876,33 +944,33 @@ AtmosphereCloudShade PrepareAtmosphereCloudShade(CloudLayerParameters cloud, Tex
     {
         shade.BaseRadiance = SampleTransmittance(transmittanceTable, middleHeight, sunCosine) * environment.BaseRadiance;
     }
-#line 889 "renderer_cloud_layer.lusl"
+#line 958 "renderer_cloud_layer.lusl"
     return shade;
 }
-#line 894 "renderer_cloud_layer.lusl"
+#line 963 "renderer_cloud_layer.lusl"
 float2 GetCloudShadowMapCorner(CloudLayerParameters cloud)
 {
     float HALF = 0.5f;
     return (floor(cloud.CameraLocal.xz / CLOUD_SHADOW_MAP_TEXEL_METRES) - (HALF * float(CLOUD_SHADOW_MAP_SIZE))) * CLOUD_SHADOW_MAP_TEXEL_METRES;
 }
-#line 904 "renderer_cloud_layer.lusl"
+#line 973 "renderer_cloud_layer.lusl"
 float ComputeCloudShadowMapTexel(CloudLayerParameters cloud, uint2 texel)
 {
     float HALF = 0.5f;
     float2 positionXz = GetCloudShadowMapCorner(cloud) + ((float2(texel) + HALF) * CLOUD_SHADOW_MAP_TEXEL_METRES);
     float positionY = (cloud.UpWorld.w - (GetCloudLayerCurvature(cloud) * dot(positionXz, positionXz))) - CLOUD_SHADOW_MAP_BELOW_BASE_METRES;
-#line 910 "renderer_cloud_layer.lusl"
+#line 979 "renderer_cloud_layer.lusl"
     return ComputeCloudLayerSunTransmittance(cloud, float3(positionXz.x, positionY, positionXz.y), ToCloudLayerLocal(cloud, cloud.ShadowWorld.xyz));
 }
-#line 921 "renderer_cloud_layer.lusl"
+#line 990 "renderer_cloud_layer.lusl"
 float SampleCloudShadowMap(Texture2D<float4> tableTexture, CloudLayerParameters cloud, float3 positionLocal, float3 lightLocal, bool hasMap)
 {
-#line 927 "renderer_cloud_layer.lusl"
+#line 996 "renderer_cloud_layer.lusl"
     float near;
     float far;
     if ((cloud.AxisXWorld.w <= 0.0f) || (IntersectCloudLayer(cloud, positionLocal, lightLocal, CLOUD_LAYER_MAXIMUM_PATH_METRES, near, far) == false))
     {
-#line 932 "renderer_cloud_layer.lusl"
+#line 1001 "renderer_cloud_layer.lusl"
         return 1.0f;
     }
     float HALF = 0.5f;
@@ -910,24 +978,24 @@ float SampleCloudShadowMap(Texture2D<float4> tableTexture, CloudLayerParameters 
     float3 entryLocal = positionLocal + (near * lightLocal);
     if (((hasMap == true) && (near > 0.0f)) && (GetCloudLayerAltitude(cloud, entryLocal) <= (base + CLOUD_SHADOW_MAP_BASE_TOLERANCE_METRES)))
     {
-#line 940 "renderer_cloud_layer.lusl"
+#line 1009 "renderer_cloud_layer.lusl"
         float2 texel = ((entryLocal.xz - GetCloudShadowMapCorner(cloud)) / CLOUD_SHADOW_MAP_TEXEL_METRES) - HALF;
         float last = float(511u);
         if ((all(texel >= float2(0.0f)) == true) && (all(texel <= float2(last)) == true))
         {
-#line 945 "renderer_cloud_layer.lusl"
+#line 1014 "renderer_cloud_layer.lusl"
             return SampleAtmosphereRegion(tableTexture, texel / last, int2(512), CLOUD_SHADOW_MAP_ROW).r;
         }
     }
-#line 952 "renderer_cloud_layer.lusl"
+#line 1021 "renderer_cloud_layer.lusl"
     float SMALLEST_COSINE = 0.0001f;
     float cover = (HasCloudLayerWeather(cloud) == true) ? saturate((1.0f - cloud.Weather.x) / (1.0f + CLOUD_WEATHER_COVERAGE_EDGE)) : 1.0f;
-#line 955 "renderer_cloud_layer.lusl"
+#line 1024 "renderer_cloud_layer.lusl"
     float thickness = cloud.AxisZWorld.w - base;
     float span = clamp(cloud.AxisZWorld.w - max(GetCloudLayerAltitude(cloud, positionLocal), base), 0.0f, thickness);
     return 1.0f - (cover * (1.0f - exp(((-cloud.Medium.z) * span) / max(lightLocal.y, SMALLEST_COSINE))));
 }
-#line 961 "renderer_cloud_layer.lusl"
+#line 1030 "renderer_cloud_layer.lusl"
 struct CloudLayerRay
 {
     float3 RayLocal;
@@ -940,39 +1008,39 @@ struct CloudLayerRay
     float ZenithCosine;
     float SolarZenithCosine;
     float SampleOffset;
-#line 974 "renderer_cloud_layer.lusl"
+#line 1043 "renderer_cloud_layer.lusl"
     float3 MoonLocal;
     float3 LunarIlluminance;
     float LunarPhase;
     float LunarScatteringCosine;
     float LunarZenithCosine;
 };
-#line 988 "renderer_cloud_layer.lusl"
+#line 1057 "renderer_cloud_layer.lusl"
 float4 EvaluateCloudLayerLight(Texture2D<float4> transmittanceTable, CloudLayerParameters cloud, CloudLayerRay ray, float3 positionLocal, float extinction, float fade, float altitude, float distance, float3 lightLocal, float3 illuminance, float phase, float scatteringCosine, float zenithCosine)
 {
-#line 1002 "renderer_cloud_layer.lusl"
+#line 1071 "renderer_cloud_layer.lusl"
     float radius = GROUND_RADIUS + ray.Height;
     float sampleCosine = clamp(((radius * zenithCosine) + (distance * scatteringCosine)) / (GROUND_RADIUS + altitude), (-1.0f), 1.0f);
-#line 1005 "renderer_cloud_layer.lusl"
+#line 1074 "renderer_cloud_layer.lusl"
     float lightNear;
     float lightFar;
     if (((any(illuminance > float3(0.0f)) == false) || (sampleCosine < ComputeHorizonCosine(altitude))) || (IntersectCloudLayer(cloud, positionLocal, lightLocal, CLOUD_LAYER_MAXIMUM_PATH_METRES, lightNear, lightFar) == false))
     {
-#line 1011 "renderer_cloud_layer.lusl"
+#line 1080 "renderer_cloud_layer.lusl"
         return float4(0.0f);
     }
     float lightDepth = ComputeCloudLayerLightDepth(cloud, positionLocal, lightLocal, lightFar, fade, CLOUD_LAYER_SUN_STEPS);
-#line 1015 "renderer_cloud_layer.lusl"
+#line 1084 "renderer_cloud_layer.lusl"
     float3 air = illuminance * SampleTransmittance(transmittanceTable, altitude, sampleCosine);
     float lightTransmittance = exp(-lightDepth);
     float diffuse = (cloud.Validation.w > 0.0f) ? 0.0f : ComputeCloudLayerDiffuseRadiance(cloud, positionLocal, extinction, lightLocal.y, lightTransmittance);
-#line 1021 "renderer_cloud_layer.lusl"
+#line 1090 "renderer_cloud_layer.lusl"
     return float4(air, (phase * lightTransmittance) + diffuse);
 }
-#line 1029 "renderer_cloud_layer.lusl"
+#line 1098 "renderer_cloud_layer.lusl"
 void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable, CloudLayerParameters cloud, CloudLayerRay ray, float startMetres, float endMetres, inout CloudLayerSegment inoutSegment)
 {
-#line 1036 "renderer_cloud_layer.lusl"
+#line 1105 "renderer_cloud_layer.lusl"
     float partLength = endMetres - startMetres;
     if (partLength <= 0.0f)
     {
@@ -994,27 +1062,27 @@ void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable, CloudLayerPa
     float opticalDepth = extinction * partLength;
     float partTransmittance = exp(-opticalDepth);
     float integrated = (opticalDepth < OPTICAL_DEPTH_LINEAR_THRESHOLD) ? (1.0f - (opticalDepth * 0.5f)) : ((1.0f - partTransmittance) / opticalDepth);
-#line 1059 "renderer_cloud_layer.lusl"
+#line 1128 "renderer_cloud_layer.lusl"
     float viewWeight = (inoutSegment.Transmittance * integrated) * partLength;
     inoutSegment.Radiance += (((inoutSegment.Transmittance * integrated) * opticalDepth) * medium.Source) + ((viewWeight * scattering) * ray.IncidentSkyRadiance);
-#line 1062 "renderer_cloud_layer.lusl"
+#line 1131 "renderer_cloud_layer.lusl"
     float distance = distanceMetres / CLOUD_LAYER_METRES_PER_KILOMETRE;
     float altitude = ComputeAltitude(ray.Height, ray.ZenithCosine, distance);
     if (scattering > 0.0f)
     {
         float4 sun = EvaluateCloudLayerLight(transmittanceTable, cloud, ray, positionLocal, extinction, fade, altitude, distance, ray.SunLocal, ray.SolarIlluminance, ray.Phase, ray.ScatteringCosine, ray.SolarZenithCosine);
-#line 1079 "renderer_cloud_layer.lusl"
+#line 1148 "renderer_cloud_layer.lusl"
         inoutSegment.Radiance += ((viewWeight * scattering) * sun.w) * sun.xyz;
         if (HasCloudLayerMoon(cloud) == true)
         {
             float4 moon = EvaluateCloudLayerLight(transmittanceTable, cloud, ray, positionLocal, extinction, fade, altitude, distance, ray.MoonLocal, ray.LunarIlluminance, ray.LunarPhase, ray.LunarScatteringCosine, ray.LunarZenithCosine);
-#line 1095 "renderer_cloud_layer.lusl"
+#line 1164 "renderer_cloud_layer.lusl"
             inoutSegment.Radiance += ((viewWeight * scattering) * moon.w) * moon.xyz;
         }
     }
     inoutSegment.Transmittance *= partTransmittance;
 }
-#line 1105 "renderer_cloud_layer.lusl"
+#line 1174 "renderer_cloud_layer.lusl"
 uint GetCloudLayerViewStepCount(CloudLayerParameters cloud, float pathMetres)
 {
     if (cloud.Validation.x > 0.0f)
@@ -1028,27 +1096,27 @@ uint GetCloudLayerViewStepCount(CloudLayerParameters cloud, float pathMetres)
     float steps = ceil((pathMetres * cloud.Phase.w) * CLOUD_WEATHER_STEPS_PER_FEATURE);
     return (IsFiniteBits(steps) == true) ? uint(clamp(steps, float(CLOUD_LAYER_STEPS), float(CLOUD_WEATHER_MAXIMUM_STEPS))) : CLOUD_LAYER_STEPS;
 }
-#line 1122 "renderer_cloud_layer.lusl"
+#line 1191 "renderer_cloud_layer.lusl"
 float SampleCloudLayerStepDensity(CloudLayerParameters cloud, CloudLayerRay ray, float startMetres, float stepLength)
 {
-#line 1127 "renderer_cloud_layer.lusl"
+#line 1196 "renderer_cloud_layer.lusl"
     float3 positionLocal = cloud.CameraLocal.xyz + ((startMetres + (ray.SampleOffset * stepLength)) * ray.RayLocal);
     float profile = (cloud.Validation.y > 0.0f) ? EvaluateCloudDensityProfile(cloud, positionLocal) : 1.0f;
     return (ComputeCloudLayerFade(cloud, positionLocal) * ComputeCloudWeatherFactor(cloud, positionLocal)) * profile;
 }
-#line 1137 "renderer_cloud_layer.lusl"
+#line 1206 "renderer_cloud_layer.lusl"
 float GetCloudWeatherStepLength(CloudLayerParameters cloud, float distanceMetres, float exitMetres, float pathMetres, bool isLast)
 {
-#line 1143 "renderer_cloud_layer.lusl"
+#line 1212 "renderer_cloud_layer.lusl"
     float remainingMetres = exitMetres - distanceMetres;
     float length = min(max(1.0f / (cloud.Phase.w * CLOUD_WEATHER_FINE_STEPS_PER_FEATURE), distanceMetres / CLOUD_WEATHER_STEPS_PER_DISTANCE), pathMetres / float(CLOUD_LAYER_STEPS));
-#line 1147 "renderer_cloud_layer.lusl"
+#line 1216 "renderer_cloud_layer.lusl"
     return (((isLast == true) || (IsFiniteBits(length) == false)) || (length <= 0.0f)) ? remainingMetres : min(length, remainingMetres);
 }
-#line 1160 "renderer_cloud_layer.lusl"
+#line 1229 "renderer_cloud_layer.lusl"
 void MarchCloudWeatherPiece(Texture2D<float4> transmittanceTable, CloudLayerParameters cloud, CloudLayerRay ray, float entryMetres, float exitMetres, inout CloudLayerSegment inoutSegment)
 {
-#line 1167 "renderer_cloud_layer.lusl"
+#line 1236 "renderer_cloud_layer.lusl"
     uint partBudget = CLOUD_WEATHER_PART_BUDGET;
     float startMetres = entryMetres;
     float pathMetres = exitMetres - entryMetres;
@@ -1063,7 +1131,7 @@ void MarchCloudWeatherPiece(Texture2D<float4> transmittanceTable, CloudLayerPara
         if (endMetres < exitMetres)
         {
             nextLength = GetCloudWeatherStepLength(cloud, endMetres, exitMetres, pathMetres, (step + 2u) == CLOUD_WEATHER_MAXIMUM_MARCH_STEPS);
-#line 1185 "renderer_cloud_layer.lusl"
+#line 1254 "renderer_cloud_layer.lusl"
             nextDensity = SampleCloudLayerStepDensity(cloud, ray, endMetres, nextLength);
         }
         float densityBound = max(previousDensity, max(density, nextDensity));
@@ -1072,9 +1140,9 @@ void MarchCloudWeatherPiece(Texture2D<float4> transmittanceTable, CloudLayerPara
         while ((densityBound > 0.0f) && (partStartMetres < endMetres))
         {
             float partLength = CLOUD_WEATHER_PART_OPTICAL_DEPTH / (cloud.Medium.z * max(densityEstimate, CLOUD_WEATHER_PART_DENSITY_FLOOR));
-#line 1194 "renderer_cloud_layer.lusl"
+#line 1263 "renderer_cloud_layer.lusl"
             float partEndMetres = ((partBudget <= 1u) || (IsFiniteBits(partLength) == false)) ? endMetres : min(partStartMetres + partLength, endMetres);
-#line 1197 "renderer_cloud_layer.lusl"
+#line 1266 "renderer_cloud_layer.lusl"
             float transmittanceBefore = inoutSegment.Transmittance;
             AccumulateCloudLayerPart(transmittanceTable, cloud, ray, partStartMetres, partEndMetres, inoutSegment);
             if (inoutSegment.Transmittance < CLOUD_WEATHER_MINIMUM_TRANSMITTANCE)
@@ -1083,7 +1151,7 @@ void MarchCloudWeatherPiece(Texture2D<float4> transmittanceTable, CloudLayerPara
                 return;
             }
             float partDensity = (-log(inoutSegment.Transmittance / transmittanceBefore)) / (cloud.Medium.z * (partEndMetres - partStartMetres));
-#line 1206 "renderer_cloud_layer.lusl"
+#line 1275 "renderer_cloud_layer.lusl"
             densityEstimate = (IsFiniteBits(partDensity) == true) ? max(densityBound, partDensity) : densityBound;
             partBudget -= (partBudget > 0u) ? 1u : 0u;
             partStartMetres = partEndMetres;
@@ -1094,10 +1162,10 @@ void MarchCloudWeatherPiece(Texture2D<float4> transmittanceTable, CloudLayerPara
         stepLength = nextLength;
     }
 }
-#line 1227 "renderer_cloud_layer.lusl"
+#line 1296 "renderer_cloud_layer.lusl"
 CloudLayerSegment IntegrateCloudLayerPiece(Texture2D<float4> transmittanceTable, Texture2D<float4> skyTable, CloudLayerParameters cloud, float3 directionWorld, float3 upWorld, float3 sunWorld, float3 solarIlluminance, float height, float zenithCosine, float solarZenithCosine, float maximumMetres, uint pieceIndex)
 {
-#line 1240 "renderer_cloud_layer.lusl"
+#line 1309 "renderer_cloud_layer.lusl"
     CloudLayerPiece piece = CloudLayerPiece(pieceIndex);
     CloudLayerSegment segment;
     segment.Radiance = float3(0.0f);
@@ -1110,7 +1178,7 @@ CloudLayerSegment IntegrateCloudLayerPiece(Texture2D<float4> transmittanceTable,
     float exitMetres;
     if ((cloud.AxisXWorld.w <= 0.0f) || (IntersectCloudLayerPiece(cloud, cloud.CameraLocal.xyz, ray.RayLocal, maximumMetres, piece, entryMetres, exitMetres) == false))
     {
-#line 1258 "renderer_cloud_layer.lusl"
+#line 1327 "renderer_cloud_layer.lusl"
         return segment;
     }
     segment.EntryMetres = entryMetres;
@@ -1118,7 +1186,7 @@ CloudLayerSegment IntegrateCloudLayerPiece(Texture2D<float4> transmittanceTable,
     ray.SunLocal = ToCloudLayerLocal(cloud, sunWorld);
     ray.SolarIlluminance = solarIlluminance;
     ray.IncidentSkyRadiance = EvaluateCloudIncidentSky(skyTable, cloud, directionWorld, upWorld, sunWorld, solarIlluminance, height);
-#line 1266 "renderer_cloud_layer.lusl"
+#line 1335 "renderer_cloud_layer.lusl"
     ray.ScatteringCosine = clamp(dot(directionWorld, sunWorld), (-1.0f), 1.0f);
     ray.Phase = EvaluateCloudLayerPhase(cloud.Phase.x, ray.ScatteringCosine);
     ray.Height = height;
@@ -1149,12 +1217,12 @@ CloudLayerSegment IntegrateCloudLayerPiece(Texture2D<float4> transmittanceTable,
     {
         GetCloudDensityStepRange(cloud, ray.RayLocal, entryMetres, exitMetres, stepLength, stepCount, beginStep, endStep);
     }
-#line 1303 "renderer_cloud_layer.lusl"
+#line 1372 "renderer_cloud_layer.lusl"
     if (((HasCloudLayerTestField(cloud) == true) && (cloud.Validation.z > 0.0f)) && (stepLength > 0.0f))
     {
         GetCloudRegionStepRange(cloud, ray.RayLocal, entryMetres, exitMetres, splitMetres, stepLength, stepCount, beginStep, endStep);
     }
-#line 1315 "renderer_cloud_layer.lusl"
+#line 1384 "renderer_cloud_layer.lusl"
     if (((HasCloudLayerWeather(cloud) == true) && (HasCloudLayerTestField(cloud) == false)) && (cloud.Validation.x <= 0.0f))
     {
         MarchCloudWeatherPiece(transmittanceTable, cloud, ray, entryMetres, exitMetres, segment);
@@ -1176,16 +1244,16 @@ CloudLayerSegment IntegrateCloudLayerPiece(Texture2D<float4> transmittanceTable,
     }
     return segment;
 }
-#line 1339 "renderer_cloud_layer.lusl"
+#line 1408 "renderer_cloud_layer.lusl"
 CloudLayerSegment IntegrateCloudLayer(Texture2D<float4> transmittanceTable, Texture2D<float4> skyTable, CloudLayerParameters cloud, float3 directionWorld, float3 upWorld, float3 sunWorld, float3 solarIlluminance, float height, float zenithCosine, float solarZenithCosine, float maximumMetres)
 {
-#line 1351 "renderer_cloud_layer.lusl"
+#line 1420 "renderer_cloud_layer.lusl"
     return IntegrateCloudLayerPiece(transmittanceTable, skyTable, cloud, directionWorld, upWorld, sunWorld, solarIlluminance, height, zenithCosine, solarZenithCosine, maximumMetres, 0u);
 }
-#line 1369 "renderer_cloud_layer.lusl"
+#line 1438 "renderer_cloud_layer.lusl"
 float3 ComposeCloudLayer(CloudLayerSegment cloud, float3 airRadiance, float3 airTransmittance, float3 clearRadiance)
 {
-#line 1374 "renderer_cloud_layer.lusl"
+#line 1443 "renderer_cloud_layer.lusl"
     return (airRadiance + (airTransmittance * cloud.Radiance)) + (cloud.Transmittance * max(clearRadiance - airRadiance, float3(0.0f)));
 }
 // clang-format on
