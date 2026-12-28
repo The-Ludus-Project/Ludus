@@ -162,18 +162,24 @@ private:
 
 using EdgeValues = StaticArray<HostValue, CAPACITY * EDGE_VALUES>;
 
-void SetEdges(EdgeValues& inoutValues, usize count, uint32 seed) noexcept
+struct EdgePattern final
+{
+    usize Count;
+    uint32 Seed;
+};
+
+void SetEdges(EdgeValues& inoutValues, EdgePattern pattern) noexcept
 {
     constexpr float64 ORIGIN = 1000.25;
     constexpr float64 COVERED = -70000.5;
-    for (usize record = 0; record < count; ++record)
+    for (usize record = 0; record < pattern.Count; ++record)
     {
-        const math::Vector3 direction = GetDirection(record, seed);
+        const math::Vector3 direction = GetDirection(record, pattern.Seed);
         const StaticArray<float32, VECTOR_WIDTH> lanes{{direction.X, direction.Y, direction.Z}};
         for (usize lane = 0; lane < VECTOR_WIDTH; ++lane)
         {
             const float64 identity =
-                static_cast<float64>(seed * CAPACITY * VECTOR_WIDTH + record * VECTOR_WIDTH + lane);
+                static_cast<float64>(pattern.Seed * CAPACITY * VECTOR_WIDTH + record * VECTOR_WIDTH + lane);
             const usize first = record * EDGE_VALUES + lane;
             inoutValues[first] = {HostType::Float32, ORIGIN + identity};
             inoutValues[first + VECTOR_WIDTH] = {HostType::Float32, static_cast<float64>(lanes[lane])};
@@ -191,7 +197,7 @@ bool PackEdges(const WorldRecordLayout& layout, uint32 seed, EdgeBytes& outBytes
         {"CoveredDirectionWorld", HostType::Float32, VECTOR_WIDTH},
     }};
     EdgeValues values{};
-    SetEdges(values, CAPACITY, seed);
+    SetEdges(values, { .Count = CAPACITY, .Seed = seed });
     WorldRecordPlan plan;
     EdgeBytes direct{};
     EdgeSource source(values);
@@ -419,18 +425,12 @@ private:
     }
 };
 
-struct ExpectedEdges final
-{
-    usize ActiveCount;
-    uint32 Seed;
-};
-
-math::Vector3 GetDirectionColor(usize column, ExpectedEdges expected) noexcept
+math::Vector3 GetDirectionColor(usize column, EdgePattern expected) noexcept
 {
     constexpr float32 HALF = 0.5F;
     const usize record = column * CAPACITY / WIDTH;
     const math::Vector3 direction = GetDirection(record, expected.Seed);
-    return record < expected.ActiveCount
+    return record < expected.Count
                ? math::Vector3{direction.X * HALF + HALF, direction.Y * HALF + HALF, direction.Z * HALF + HALF}
                : math::Vector3{};
 }
@@ -595,7 +595,7 @@ bool CheckReplacement(rhi::DeviceHandle device,
         inoutConsumer.CheckPixels([](usize column) {
             return GetDirectionColor(column,
                                      {
-                                         .ActiveCount = PARTIAL_COUNT,
+                                         .Count = PARTIAL_COUNT,
                                          .Seed = 1,
                                      });
         }) == false)
@@ -673,14 +673,14 @@ bool DrawSnapshot(Consumer& inoutDirections,
     }
     return CheckProbe(inoutProbe, records.Bytes, count) == true && inoutDirections.CheckPixels([&](usize column) {
         // Only the first edge moves.
-        return GetDirectionColor(column, { .ActiveCount = count, .Seed = column * CAPACITY / WIDTH == 0 ? seed : 0 });
+        return GetDirectionColor(column, { .Count = count, .Seed = column * CAPACITY / WIDTH == 0 ? seed : 0 });
     });
 }
 
 bool RunSnapshots(Consumer& inoutDirections, Consumer& inoutProbe, const WorldRecordLayout& layout) noexcept
 {
     EdgeValues values{};
-    SetEdges(values, CAPACITY, 0);
+    SetEdges(values, { .Count = CAPACITY, .Seed = 0 });
     EdgeSource source(values);
     ludus::runtime::render_callbacks::StaticExecutor executor(projection::GetRegistry());
     data::WorldDataDeclaration declaration;
@@ -704,7 +704,7 @@ bool RunSnapshots(Consumer& inoutDirections, Consumer& inoutProbe, const WorldRe
         // Restart at version one with a different activation and data. Limit the first two allocations to exactly
         // the active bytes, then run with one held capture, one drawable backing and one writable backing.
         const uint32 seed = frame % CAPACITY;
-        SetEdges(values, 1, seed);
+        SetEdges(values, { .Count = 1, .Seed = seed });
         if (frame <= CAPTURE_FRAME)
         {
             source.Count = frame == 0 ? 0 : frame == 1 ? PARTIAL_COUNT : CAPACITY;
@@ -858,7 +858,7 @@ bool RunSharedPublications(rhi::DeviceHandle device,
         // The scene never changes, so later steps replace only the view values and the records. The probe's copy has
         // work items and no camera, so only the new publication reaches that pass.
         if (directions.Draw(1) == false || probe.Draw(1) == false || directions.CheckPixels([&](usize column) {
-                return GetDirectionColor(column, { .ActiveCount = activeCount, .Seed = step });
+                return GetDirectionColor(column, { .Count = activeCount, .Seed = step });
             }) == false ||
             CheckProbe(probe, records, activeCount) == false || probe.CheckPixels([&](usize) {
                 return math::Vector3{static_cast<float32>(activeCount), static_cast<float32>(activeCount), 0};

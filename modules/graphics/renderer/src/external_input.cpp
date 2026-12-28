@@ -31,17 +31,21 @@ void WriteHeader(const format::ExternalInputHeader& header, BorrowedView<uint8> 
         LUDUS_REQUIRE(isWritten == true);
     }
 }
-[[nodiscard]] Status
-ValidateLayout(format::ShaderTarget target, usize stride, usize capacity, usize activeCount, uint64 revision) noexcept
+
+/// The host description and an imported stream share these bounds regardless of where the bytes live.
+template <typename Input>
+[[nodiscard]] Status ValidateLayout(const Input& input) noexcept
 {
-    if (static_cast<usize>(target) >= format::SHADER_TARGET_COUNT || revision == 0 || stride == 0 ||
-        stride % sizeof(uint32) != 0 || stride > format::MAX_EXTERNAL_INPUT_STRIDE || capacity == 0)
+    const usize stride = input.Stride;
+    if (static_cast<usize>(input.Target) >= format::SHADER_TARGET_COUNT || input.Revision == 0 || stride == 0 ||
+        stride % sizeof(uint32) != 0 || stride > format::MAX_EXTERNAL_INPUT_STRIDE || input.Capacity == 0)
     {
         return Status::InvalidDescription;
     }
     // Dividing first keeps every later product within MAX_RAY_BUFFER_BYTES, so none can overflow.
     constexpr usize MAX_RECORD_BYTES = format::MAX_RAY_BUFFER_BYTES - sizeof(format::ExternalInputHeader);
-    return capacity > MAX_RECORD_BYTES / stride || activeCount > capacity ? Status::CapacityExceeded : Status::Ready;
+    return input.Capacity > MAX_RECORD_BYTES / stride || input.ActiveCount > input.Capacity ? Status::CapacityExceeded
+                                                                                            : Status::Ready;
 }
 } // namespace
 
@@ -54,8 +58,7 @@ Status RenderGraphExternalInput::Publish(rhi::DeviceHandle device,
     {
         return Status::InvalidDescription;
     }
-    const Status layout =
-        ValidateLayout(description.Target, stride, description.Capacity, description.ActiveCount, description.Revision);
+    const Status layout = ValidateLayout(description);
     if (layout != Status::Ready)
     {
         return layout;
@@ -135,7 +138,7 @@ Status RenderGraphExternalInput::Import(const SharedPtr<const RenderGraphExterna
         return Status::InvalidDescription;
     }
     const RenderGraphExternalInputView view = snapshot->GetExternalInput(stream);
-    const Status layout = ValidateLayout(view.Target, view.Stride, view.Capacity, view.ActiveCount, view.Revision);
+    const Status layout = ValidateLayout(view);
     if (layout != Status::Ready)
     {
         return layout;

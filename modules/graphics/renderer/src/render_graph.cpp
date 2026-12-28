@@ -1413,7 +1413,6 @@ struct RenderGraph::State final
     /// Whether the kernel of a pass binds other external input storage after a replacement. Unread slots count, because
     /// they borrow the table's first input.
     [[nodiscard]] bool HasReplacedExternalInputs(const format::Pass& pass,
-                                                 const ExternalInputSet& bound,
                                                  const ExternalInputSet& replacement) const noexcept
     {
         for (uint32 slot = 0; slot < KernelExternalInputCount; ++slot)
@@ -1421,7 +1420,7 @@ struct RenderGraph::State final
             const uint32 input = pass.ExternalInputs[slot] == format::ABSENT ? 0 : pass.ExternalInputs[slot];
             // A new scene snapshot can retain the very same stream. Adopt its owner on commit without recreating
             // the work-item binding. A different publisher or device may have its own version sequence.
-            const internal::ExternalInputPublication& previous = *bound[input];
+            const internal::ExternalInputPublication& previous = *Current->ExternalInputs[input];
             const internal::ExternalInputPublication& next = *replacement[input];
             if (previous.Buffer != next.Buffer || previous.Revision != next.Revision ||
                 previous.Activation != next.Activation)
@@ -1706,8 +1705,7 @@ struct RenderGraph::State final
             const bool isBufferDispatch = pass.WorkItemCount != 0;
             // A pass without a camera keeps its bindings unless they name storage that this update releases.
             if (format::IsImageTechnique(pass.Program) == true ||
-                (isBufferDispatch == true &&
-                 HasReplacedExternalInputs(pass, Current->ExternalInputs, candidate->ExternalInputs) == false))
+                (isBufferDispatch == true && HasReplacedExternalInputs(pass, candidate->ExternalInputs) == false))
             {
                 continue;
             }
