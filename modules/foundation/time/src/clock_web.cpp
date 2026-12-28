@@ -4,8 +4,9 @@
 
 // Thanks to the Emscripten authors, "emscripten.h", emscripten_get_now,
 // https://emscripten.org/docs/api_reference/emscripten.h.html#c.emscripten_get_now.
-// Preserve the existing pinned 4.0.23 clock/epoch; ns conversion cannot restore
-// precision lost to browser clock policy. See the high-resolution-time review.
+// Preserve the existing clock/epoch, checked in the pinned 7.0.5 runtime; ns
+// conversion cannot restore precision lost to browser clock policy. See the
+// high-resolution-time review.
 
 namespace ludus::foundation::time
 {

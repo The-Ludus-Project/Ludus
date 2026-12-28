@@ -1,8 +1,7 @@
-// Imports for the pinned 4.0.23 runtime. Host work stays on the owner.
+// Imports for the pinned 7.0.5 runtime. Host work stays on the owner.
 addToLibrary({
   IsBrowserAudioSupported: () => LudusBrowserAudio.isSupported(),
   OpenBrowserAudioContext: (session, rate) => LudusBrowserAudio.open(session, rate),
-  StartBrowserAudioGuests__deps: ['$_wasmWorkersID'],
   StartBrowserAudioGuests: (session, render, renderer, workletStack, workletBytes, workerStack, workerBytes,
     maxFrames, workletThreadLocalBytes, commandProbe, refill) =>
     LudusBrowserAudio.start(session, render, renderer, workletStack, workletBytes, workerStack,

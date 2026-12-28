@@ -25,9 +25,9 @@ Editor and shader worker and warnings as errors, checks the
 [checked-in generated sources](#generated-sources) that build produces tools for,
 runs the [quick unit and Editor tests](#quick-pull-request-tests) and
 analyzes the Editor document sources. The remaining tests and journeys run in
-the batch. Both **Clang static analysis**
-shards analyze every translation unit, and shard 0 checks changed lines with the
-naming and magic-number rules. A change to an Objective-C++ (`.mm`) source also
+the batch. **Clang static analysis**
+[builds the generated sources](#analysis-and-timing), analyzes every translation unit
+and checks changed lines with the naming and magic-number rules. A change to an Objective-C++ (`.mm`) source also
 runs **macOS Objective-C++ analysis**, because the Linux compile database has no
 Cocoa or Metal sources ([platform-only sources](#platform-only-sources)). These jobs restore Conan and compiler caches
 without saving their own, so they cannot evict a shared baseline. The Editor job
@@ -503,7 +503,7 @@ capture can span multiple attempts, and rerun submission time is unknown.
 
 For an early stop, the first failure's completion time records when the signal
 was available in Actions metadata. The watcher records when its poll first saw
-that job's failure. The stop log records when GitHub CLI confirmed that it
+that job's failure. Its log also records when GitHub CLI confirmed that it
 submitted the cancellation request. The report reconstructs results and running
 jobs at that point from job timestamps, and labels queue state from the last
 watcher poll. Artifacts are linked at run scope. Missing timestamps and expired
@@ -558,8 +558,8 @@ suites and polls the run's jobs every minute. When a suite job (`native / ...`,
 running get 30 minutes from that first failure to report (`STOP_GRACE_SECONDS` in
 `scripts/python/batch_ci.py`). The native **Ubuntu Clang** aggregate gate does not
 start that period by itself: every real failure it reports is a failed job of its
-own, and a job that only found no runner is [retried](#retry-jobs-that-found-no-runner). After that, **Cancel failed batch**
-cancels the run as soon as another batch run waits for its place, `develop` has
+own, and a job that only found no runner is [retried](#retry-jobs-that-found-no-runner). After that, its
+**Cancel failed batch** step cancels the run as soon as another batch run waits for its place, `develop` has
 changes that no batch attempted, and every failed job
 [has a declared fix](#start-the-next-batch). A candidate containing the fixes then does
 not wait for the longest sanitizer and macOS jobs. Until all three hold, the batch keeps
@@ -578,6 +578,10 @@ race in the third sanitizer shard, which the stop had cut off. The cost is that 
 batch without fixes holds the slot until it ends. If a fix was merged without a
 declaration, add the `Batch-Fix:` line to that merged PR's description, or cancel the
 batch by hand.
+
+The watcher cancels the run itself because it already has a runner. The separate job that
+used to do this waited 36 minutes for one in batch 52170809548, while the rejected batch
+kept its runners.
 
 A batch whose first failure comes 75 minutes or more after its suites started
 (`LATE_FAILURE_SECONDS`) is not stopped, even for a waiting batch. By then only the longest jobs are still
@@ -821,6 +825,7 @@ To submit a fix while develop is red:
    still needs the full dispatch, as do names the gate cannot map to one native
    job. Dispatch once per declared native job; scoped dispatches of different jobs
    queue in separate groups. The Windows Editor lanes use `-f editor_only=true`.
+   The MSVC Ninja source-runtime lane uses `-f ninja_only=true`.
    The MSVC source-runtime AddressSanitizer lane uses `-f runtime_asan_only=true`.
    The Windows Development runtime SDK lane uses `-f runtime_sdk_development_only=true`.
 
@@ -1338,7 +1343,7 @@ Linux image and developer machines keep their APT configuration.
 
 ### Linux pull-request image
 
-The Editor job and both Clang analysis shards on integration PRs look up the
+The Editor and Clang analysis jobs on integration PRs look up the
 Ubuntu 24.04 image for the checked-out merge revision. Its key covers the
 Dockerfile, native package installer, LLVM source helper and signing key, tool
 versions, shader lock and shader bootstrap. An ordinary source edit keeps the
@@ -1733,6 +1738,17 @@ one Conan cache. The workflow validates nothing and reports no required check.
 
 ## Analysis and timing
 
+**Clang static analysis** starts with `./scripts/build --generated-sources <preset>`.
+That lists the build graph's custom commands with Ninja and builds each C or C++ file they
+write, with the tools that write them. Clang-tidy parses sources itself, so it needs no
+other object, library or executable. A generated file the command misses fails the
+analysis with a missing include. The Editor job compiles every default target of the same
+preset with warnings as errors, and the batch also builds it without the Editor.
+
+Until 2026-12-28 two shards each built the whole preset first. Over 24 hours of pull
+requests that build took a median 7.5 minutes per shard and the analysis 3 minutes, so
+each pull request compiled the engine two more times. One job now does both halves.
+
 `LUDUS_TIDY_JOBS` sets the maximum number of concurrent native clang-tidy
 processes. The local default is one; CI uses four on Linux and three on macOS. Diagnostics are saved per
 compile command and printed in source/variant order.
@@ -1764,7 +1780,7 @@ single-entry compile databases, original combined stdout/stderr byte prefixes
 and `results.json`. Each process has a 300-second deadline and a 1 MiB diagnostic
 limit; the invocation has a shared 100 MiB raw-log budget. A timeout, truncation,
 missing log, launch failure or omitted result fails even if the process returns
-zero. Independent commands still report findings. CI always uploads each shard's
+zero. Independent commands still report findings. CI always uploads the
 available evidence with 14-day retention; a missing artifact fails the upload.
 These are Q0 inventory/control records, not the proposed Q2 full run schema.
 

@@ -1811,6 +1811,50 @@ def cmake_build(root: Path, preset: str, extra_args: Sequence[str] = ()) -> None
             cwd=root, env=tool_env(root))
 
 
+# Files another compilation can include or compile. Moc and rcc output is generated too.
+GENERATED_CXX_SUFFIXES = (".h", ".hh", ".hpp", ".hxx", ".inc", ".ipp", ".c", ".cc", ".cpp", ".cxx", ".mm", ".moc")
+CUSTOM_COMMAND_RULE = ": CUSTOM_COMMAND"
+# Keeps each build command below the operating system's argument limits.
+MAX_GENERATED_TARGETS_PER_BUILD = 500
+
+
+def generated_cxx_files(target_listing: str, build_dir: Path) -> list[str]:
+    """Return the C and C++ files that custom commands write, from `ninja -t targets all`.
+
+    CMake lists an output in the build tree both by its relative and its absolute path; the
+    relative one is returned once.
+
+    The build graph is the only complete list: CMake's file API names generated sources a target
+    compiles but not headers that only a custom target produces.
+    Thanks to the Ninja project, "The Ninja build system", "Extra tools" (the targets tool):
+    https://ninja-build.org/manual.html#_extra_tools
+    """
+    names = {line.removesuffix(CUSTOM_COMMAND_RULE) for line in target_listing.splitlines()
+             if line.endswith(CUSTOM_COMMAND_RULE)}
+    prefix = f"{build_dir}/"
+    return sorted({name.removeprefix(prefix) for name in names if name.endswith(GENERATED_CXX_SUFFIXES)})
+
+
+def build_generated_sources(root: Path, preset: str) -> None:
+    """Build what static analysis reads: generated C++ files and the tools that write them.
+
+    Clang-tidy parses each source itself, so objects, libraries and executables that no generator
+    needs add nothing to the analysis. A generated file this misses fails the analysis with a
+    missing include; it cannot pass unnoticed.
+    """
+    build_dir = build_dir_for_preset(root, preset)
+    listing = subprocess.run([str(ninja(root)), "-C", str(build_dir), "-t", "targets", "all"], cwd=root,
+                             env=tool_env(root), capture_output=True, text=True, encoding="utf-8", check=False)
+    if listing.returncode != 0:
+        raise EngineError(f"Cannot list the generated files of {preset}: {listing.stderr.strip()}")
+    files = generated_cxx_files(listing.stdout, build_dir)
+    if not files:
+        raise EngineError(f"The {preset} build tree generates no C++ file; configure it again.")
+    print(f"Building {len(files)} generated C++ files for analysis.", flush=True)
+    for start in range(0, len(files), MAX_GENERATED_TARGETS_PER_BUILD):
+        cmake_build(root, preset, ["--target", *files[start:start + MAX_GENERATED_TARGETS_PER_BUILD]])
+
+
 def ctest(root: Path, preset: str, label: str | None = None) -> None:
     with build_machine_share(root, preset) as policy:
         prefix = build_slots.priority_prefix(policy.priority)
@@ -2137,6 +2181,11 @@ def command_build(args: argparse.Namespace) -> int:
     # A build tree whose last configure used the same inputs goes straight to
     # the build, which reruns CMake itself when a CMake file changes.
     cmake_configure(root, args.preset, reuse_current_cache=True)
+    if getattr(args, "generated_sources", False):
+        if args.extra:
+            raise EngineError("--generated-sources selects its own targets; remove the other build arguments")
+        build_generated_sources(root, args.preset)
+        return 0
     cmake_build(root, args.preset, args.extra)
     return 0
 
@@ -3544,6 +3593,9 @@ def make_parser() -> argparse.ArgumentParser:
     build_parser = subparsers.add_parser("build", help="configure and build a preset")
     build_parser.add_argument("preset", nargs="?", default=DEFAULT_PRESET)
     build_parser.add_argument("extra", nargs=argparse.REMAINDER)
+    build_parser.add_argument("--generated-sources", action="store_true",
+                              help="build only generated C++ files and their tools, which static analysis reads;"
+                                   " pass it before the preset")
     build_parser.set_defaults(func=command_build)
 
     test_parser = subparsers.add_parser("test", help="build tests and run CTest")

@@ -7,6 +7,7 @@
 
 #include <ludus/foundation/identity/uuid.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/vector.hpp>
 
 #include <QJsonArray>
 
@@ -18,12 +19,26 @@ namespace sequencer = gameplay::sequencer;
 namespace
 {
 constexpr qsizetype AXIS_COUNT = 3;
+/// Metres, or relative axis length, by which a recomposed pose may differ from the authored one and still match it.
+constexpr float32 POSE_TOLERANCE = 1.0e-4F;
 
 math::Vector3 ReadVector(const QJsonArray& values, qsizetype first = 0)
 {
     return {static_cast<float32>(values.at(first).toDouble()),
             static_cast<float32>(values.at(first + 1).toDouble()),
             static_cast<float32>(values.at(first + 2).toDouble())};
+}
+
+[[nodiscard]] bool IsSamePose(const math::Affine3& pose, const math::Affine3& authored)
+{
+    const float32 reach = math::Max(math::Length(authored.Translation), 1.0F);
+    bool isSame = math::Length(pose.Translation - authored.Translation) <= reach * POSE_TOLERANCE;
+    for (qsizetype column = 0; column < AXIS_COUNT; ++column)
+    {
+        const math::Vector3 axis = authored.Columns[column];
+        isSame = isSame == true && math::Length(pose.Columns[column] - axis) <= math::Length(axis) * POSE_TOLERANCE;
+    }
+    return isSame;
 }
 
 QJsonObject GetPlacementOf(const WorldDocument& world, const RenderScene& scene, const QJsonObject& entity)
@@ -144,6 +159,22 @@ void SequenceSceneAdapter::Capture(const WorldDocument& world,
         }
         mGeometry.append(geometry);
     }
+    for (const PreviewFoliagePart& part : scene.FoliageParts)
+    {
+        for (const PreviewObject& object : scene.Objects)
+        {
+            if (object.Id == part.TerrainId)
+            {
+                mFoliage.append(
+                {
+                    .Id = part.Draw.Id,
+                    .TerrainId = part.TerrainId,
+                    .TerrainToWorld = object.Transform,
+                });
+                break;
+            }
+        }
+    }
 }
 
 sequencer::SequenceSceneCatalog SequenceSceneAdapter::GetCatalog() const noexcept
@@ -239,6 +270,30 @@ void SequenceSceneAdapter::MakePreview(BorrowedView<const sequencer::SequenceTar
                                           ? math::Compose(overrideOrNull->LocalToWorld, geometry.MeshToLocal)
                                           : overrideOrNull->LocalToWorld);
     }
+    outLimits.MovedFoliage = updateFoliage(inoutSample);
+}
+
+QString SequenceSceneAdapter::updateFoliage(SequencePreviewSample& inoutSample) const
+{
+    QString moved;
+    for (const PreviewFoliage& foliage : mFoliage)
+    {
+        const math::Affine3 terrainToWorld = inoutSample.Transforms.value(foliage.TerrainId, foliage.TerrainToWorld);
+        const bool isMoved = IsSamePose(terrainToWorld, foliage.TerrainToWorld) == false;
+        if (isMoved == true || inoutSample.HiddenObjects.contains(foliage.TerrainId) == true)
+        {
+            inoutSample.HiddenObjects.insert(foliage.Id);
+        }
+        else
+        {
+            inoutSample.HiddenObjects.remove(foliage.Id);
+        }
+        if (isMoved == true && moved.isEmpty() == true)
+        {
+            moved = foliage.TerrainId;
+        }
+    }
+    return moved;
 }
 
 bool SequenceSceneAdapter::isInSubtree(usize targetIndex, usize rootIndex) const noexcept
@@ -274,5 +329,6 @@ void SequenceSceneAdapter::ApplyPose(usize targetIndex,
             inoutSample.Transforms.insert(geometry.Id, math::Compose(currentWorldToPosedWorld, meshToWorld));
         }
     }
+    static_cast<void>(updateFoliage(inoutSample));
 }
 } // namespace ludus::editor

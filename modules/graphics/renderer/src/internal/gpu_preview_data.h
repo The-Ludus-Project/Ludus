@@ -34,11 +34,15 @@ inline constexpr foundation::usize GRAPH_FAILURE_BYTES = LUDUS_GRAPH_FAILURE_WOR
 static_assert(sizeof(foundation::uint32) == LUDUS_GRAPH_FAILURE_WORD_BYTES);
 /// Every compute binding of one job: the frozen ABI, visibility textures, structured storage, the
 /// ray path capture buffer of a diagnostic capture-variant kernel, the aerial perspective table, the LTC table, the
-/// failure summary and, last, the Atmosphere sky.
+/// failure summary, the Atmosphere sky and, last, the read-only external inputs.
 inline constexpr usize GPU_PREVIEW_COMPUTE_BINDING_CAPACITY =
     LUDUS_GRAPH_VISIBILITY_BINDING_COUNT + content::render_graph_format::MAX_STORAGE_BUFFERS +
     content::render_graph_format::MAX_SHADER_TEXTURES + content::render_graph_format::MAX_SAMPLED_TEXTURES +
-    LUDUS_GRAPH_LTC_TABLE_BINDING_COUNT + LUDUS_GRAPH_FAILURE_BINDING_COUNT + LUDUS_GRAPH_WORLD_TABLE_BINDING_COUNT + 2;
+    LUDUS_GRAPH_LTC_TABLE_BINDING_COUNT + LUDUS_GRAPH_FAILURE_BINDING_COUNT + LUDUS_GRAPH_WORLD_TABLE_BINDING_COUNT +
+    content::render_graph_format::MAX_PASS_EXTERNAL_INPUTS + 2;
+/// Storage bound to each external input slot of one job.
+using GpuPreviewExternalInputs =
+    StaticArray<GpuPreviewGraphBuffer, content::render_graph_format::MAX_PASS_EXTERNAL_INPUTS>;
 /// The presentation quad's four float2 corners and six uint16 indices.
 inline constexpr usize GPU_PREVIEW_QUAD_BYTES = 44;
 /// Component of GpuPreviewUniform::Sampling holding an Accumulate sample limit; zero outputs individual samples.
@@ -436,6 +440,10 @@ struct GpuPreviewRecord final
     foundation::StaticArray<GpuPreviewGraphBuffer, GPU_GRAPH_BUFFER_COUNT> GraphBuffers{};
     foundation::StaticArray<bool, GPU_GRAPH_BUFFER_COUNT> HasOwnedGraphBuffers{};
     GpuPreviewGraphBuffer RayPathCapture{}; // Caller-owned; bound only by capture-variant kernels.
+    /// Caller-owned read-only storage of the kernel's external input slots; null in the slots it does not bind.
+    GpuPreviewExternalInputs ExternalInputs{};
+    /// Storage that a staged camera update binds, adopted when it commits.
+    GpuPreviewExternalInputs PendingExternalInputs{};
     GpuFrameRecord Frames[2];
     GpuPreviewInfo Info;
     GpuPreviewUniform Uniform{};
@@ -489,6 +497,8 @@ struct GpuPreviewState final
     bool HasDefaultStorageTextureView = false;
     StaticArray<GpuPreviewShaderTexture, content::render_graph_format::MAX_SHADER_TEXTURES> DefaultShaderTextures{};
     uint32 ShaderTextureCount = 0;
+    /// External input slots that every kernel of this state binds.
+    uint32 ExternalInputCount = 0;
     bool HasPersistentBuffers = false;
     usize NativeRecordBytes = 0;
     uint32 Phase = 0;

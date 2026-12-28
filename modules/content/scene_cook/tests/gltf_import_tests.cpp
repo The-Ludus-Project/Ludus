@@ -241,6 +241,73 @@ TEST_CASE("The glTF anisotropy scalar profile survives cooking and reports textu
     CHECK(decoded.Materials[2].Scattering.Model == format::MaterialModel::MetallicRoughness);
 }
 
+TEST_CASE("A normal-mapped glTF brush cooks as directional metal with its map and authored tangents",
+          "[scene_cook][gltf][anisotropy]")
+{
+    namespace format = ludus::content::scene_format;
+    // The triangle, +Z normals and mirrored +X tangents of the scalar profile test, with a strided view of the
+    // positions as texture coordinates.
+    const std::string_view source = R"({
+        "asset":{"version":"2.0"},
+        "extensionsUsed":["KHR_materials_anisotropy"],
+        "scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[
+            {"attributes":{"POSITION":0,"NORMAL":1,"TANGENT":2,"TEXCOORD_0":3},"material":0},
+            {"attributes":{"POSITION":0,"NORMAL":1,"TANGENT":2,"TEXCOORD_0":3},"material":1}
+        ]}],
+        "buffers":[{"byteLength":120,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAACAvwAAgD8AAAAAAAAAAAAAgL8AAIA/AAAAAAAAAAAAAIC/"}],
+        "bufferViews":[
+            {"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},
+            {"buffer":0,"byteOffset":72,"byteLength":48},{"buffer":0,"byteLength":36,"byteStride":12}
+        ],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+            {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
+            {"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"},
+            {"bufferView":3,"componentType":5126,"count":3,"type":"VEC2"}
+        ],
+        "images":[{"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR42mNYFXqnoeE/AAybA9sBlZoHAAAAAElFTkSuQmCC"}],
+        "textures":[{"source":0}],
+        "materials":[
+            {"name":"Mapped brush","normalTexture":{"index":0},"pbrMetallicRoughness":{"roughnessFactor":0.5},
+             "extensions":{"KHR_materials_anisotropy":{"anisotropyStrength":0.5}}},
+            {"name":"Flat brush","pbrMetallicRoughness":{"roughnessFactor":0.5},
+             "extensions":{"KHR_materials_anisotropy":{"anisotropyStrength":0.5}}}
+        ]
+    })";
+    ScratchDirectory scratch;
+    WriteFile(scratch.GetPath("mapped.gltf"), source);
+    BestEffortResult result;
+    CookError error;
+    REQUIRE(ImportGltfBestEffort(scratch.GetPath("mapped.gltf"), {}, result, error) == true);
+    ludus::resources::SceneDefinition decoded;
+    REQUIRE(ludus::resources::SceneDefinition::Decode(result.Bundle.GetData(), result.Bundle.GetSize(), decoded) ==
+            ludus::resources::Status::Ok);
+    REQUIRE(decoded.Materials.GetSize() == 2);
+    for (const ludus::resources::SceneMaterial& material : decoded.Materials)
+    {
+        CHECK(material.Scattering.Model == format::MaterialModel::AnisotropicMetal);
+        CHECK(material.Scattering.AlphaU == 0.4375F);
+        CHECK(material.Scattering.AlphaV == 0.25F);
+    }
+    const ludus::resources::SceneMaterial& mapped = decoded.Materials[0];
+    REQUIRE(mapped.SurfaceTexture != format::NO_TEXTURE);
+    CHECK(mapped.NormalScale == 1);
+    const ludus::resources::SceneTexture& surface = decoded.Textures[mapped.SurfaceTexture];
+    CHECK(surface.IsLinear == true);
+    CHECK(surface.Pixels[0] == 170);
+    CHECK(surface.Pixels[1] == 85);
+    CHECK(decoded.Materials[1].SurfaceTexture == format::NO_TEXTURE);
+    for (const ludus::resources::SceneMesh& mesh : decoded.Meshes)
+    {
+        REQUIRE(mesh.Tangents.GetSize() == mesh.Positions.GetSize());
+        for (const math::Vector4& tangent : mesh.Tangents)
+        {
+            CHECK(tangent == math::Vector4{1, 0, 0, -1});
+        }
+    }
+}
+
 TEST_CASE("glTF lights of zero intensity are kept disabled and reported", "[scene_cook][gltf][lights]")
 {
     // Like the Intel Sponza glTF: a sun whose exporter wrote intensity 0, pointing down its -Z.

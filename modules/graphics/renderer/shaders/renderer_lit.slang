@@ -180,7 +180,8 @@ struct Varying
 #endif
 };
 
-[shader("vertex")] Varying VertexMain(Input input) {
+[shader("vertex")] Varying VertexMain(Input input)
+{
     Varying output;
     float4 p = float4(input.PositionMesh, 1);
     output.PositionClip = float4(dot(input.MeshToClipRow0, p),
@@ -238,10 +239,20 @@ struct Varying
     output.DebugDepthRange = input.Color.zw;
 #endif
     return output;
-} float ComputeFifth(float x)
+}
+float ComputeFifth(float x)
 {
     float square = x * x;
     return square * square * x;
+}
+// A(n.v), the share of a uniform environment's irradiance that the Fresnel-weighted Lambert lobe reflects before F0 and
+// base colour. renderer_environment_layout.h owns the fit and its source.
+float ComputeLitDiffuseTransmission(float viewCosine)
+{
+    float cosine = saturate(viewCosine);
+    return LUDUS_LIT_DIFFUSE_TRANSMISSION_CONSTANT +
+           cosine * (LUDUS_LIT_DIFFUSE_TRANSMISSION_LINEAR + cosine * (LUDUS_LIT_DIFFUSE_TRANSMISSION_QUADRATIC +
+                                                                       cosine * LUDUS_LIT_DIFFUSE_TRANSMISSION_CUBIC));
 }
 float3 EvaluateBrdf(float3 baseColor,
                     float3 normalWorld,
@@ -1336,6 +1347,7 @@ float4 ShadeMaterialTerms(in SurfaceSample surface,
     float nv = max(dot(normalWorld, viewDirectionWorld), 0);
     float3 f0 = lerp(float3(0.04), baseColor.rgb, metallic);
     float3 f = f0 + (1 - f0) * ComputeFifth(1 - nv);
+    float3 diffuseTransmission = (1 - f0) * ComputeLitDiffuseTransmission(nv);
 #ifdef LUDUS_DEFERRED_MESH_LIGHTS
 #    ifdef LUDUS_DEFERRED_SKY_VISIBILITY_INPUT
     // The Sky visibility lighting view shows the cosine-weighted visibility itself, which the reduced-resolution target
@@ -1444,7 +1456,7 @@ float4 ShadeMaterialTerms(in SurfaceSample surface,
     float3 result = surface.Emission;
     if (nv > 0)
     {
-        outTerms.SkyDiffuse = irradiance * baseColor.rgb * (1 - metallic) * (1 - f) / PI;
+        outTerms.SkyDiffuse = irradiance * baseColor.rgb * (1 - metallic) * diffuseTransmission / PI;
         outTerms.SkySpecular = specularEnvironment;
         if (shouldSeparateDiffuse == true)
         {

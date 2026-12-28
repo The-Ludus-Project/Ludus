@@ -1071,6 +1071,7 @@ struct PreviewViewport::State final
     QAction* StartViewSaveActionOrNull = nullptr;
     QAction* AddTerrainActionOrNull = nullptr;
     QAction* EditTerrainActionOrNull = nullptr;
+    QAction* PaintFoliageActionOrNull = nullptr;
     QLabel* TerrainPreviewLabelOrNull = nullptr;
     EmptyWorldView* MessageOrNull = nullptr;
     uint64 Presented = 0;
@@ -3911,6 +3912,14 @@ void PreviewViewport::SetTerrainActions()
                   mState->FrameAllActionOrNull,
                   *mState->EditTerrainActionOrNull,
                   QStringLiteral("viewportEditTerrainButton"));
+    mState->PaintFoliageActionOrNull = new QAction(QStringLiteral("Paint Foliage…"), this);
+    mState->PaintFoliageActionOrNull->setObjectName(QStringLiteral("viewportPaintFoliage"));
+    mState->PaintFoliageActionOrNull->setToolTip(
+        QStringLiteral("Paint, erase and inspect plants on the selected terrain."));
+    InsertCommand(*mState->ControlsOrNull,
+                  mState->FrameAllActionOrNull,
+                  *mState->PaintFoliageActionOrNull,
+                  QStringLiteral("viewportPaintFoliageButton"));
     mState->TerrainPreviewLabelOrNull = new QLabel(QStringLiteral("Terrain preview"), this);
     mState->TerrainPreviewLabelOrNull->setObjectName(QStringLiteral("viewportTerrainPreviewLabel"));
     mState->Layout->insertWidget(1, mState->TerrainPreviewLabelOrNull);
@@ -3925,6 +3934,11 @@ QAction& PreviewViewport::GetEditTerrainAction() noexcept
 {
     LUDUS_REQUIRE(mState->EditTerrainActionOrNull != nullptr);
     return *mState->EditTerrainActionOrNull;
+}
+QAction& PreviewViewport::GetPaintFoliageAction() noexcept
+{
+    LUDUS_REQUIRE(mState->PaintFoliageActionOrNull != nullptr);
+    return *mState->PaintFoliageActionOrNull;
 }
 void PreviewViewport::SetTerrainPreviewLabel(bool isVisible)
 {

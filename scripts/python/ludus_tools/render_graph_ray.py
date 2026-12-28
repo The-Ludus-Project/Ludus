@@ -110,7 +110,8 @@ def requires_native_queries(plan):
 
 def supports_webgpu_records(profile):
     """WebGPU can run an ordered structured record with software traversal."""
-    return (bool(profile['record_readers']) and not profile['native_ray_queries'] and
+    return ((bool(profile['record_readers']) or bool(profile.get('external_input_count', 0))) and
+            not profile['native_ray_queries'] and
             not (profile['storage_texture'] or profile['named_texture_count']))
 
 
@@ -335,7 +336,9 @@ def lower_ports(node, where, graph, noun, profile, *, is_buffer_dispatch=False, 
                        repair=f'Add or retain exactly one {kind} input in the pipeline editor.')
         mappings[aspect] = choices[0]
     storage = {name for name, kind in types.items() if kind == 'Buffer'}
-    graph._require(len(storage) <= buffers.MAX_BUFFERS, 'Capacity', where, 'at most two Buffer inputs supported')
+    # The planner knows which connections are external inputs and checks each kind against its own limit.
+    graph._require(len(storage) <= buffers.MAX_BUFFERS + len(buffers.EXTERNAL_INPUT_SLOTS), 'Capacity', where,
+                   'at most two Buffer inputs and two external inputs supported')
     mappings.update({'buffer:' + name: name for name in storage})
     textures = [port for port in node['outputs'] if port.get('access') == 'ShaderReadWrite']
     graph._require(len(textures) <= buffers.MAX_TEXTURES, 'Capacity', where,
@@ -571,6 +574,9 @@ def group_profiles(plans, technique, build):
         sampled_texture_count = max(len(buffers.get_sampled_textures(operation)) for operation in operations)
         has_storage_texture = any(operation.get('storage_texture', False) for operation in operations)
         named_texture_count = max(len(operation.get('storage_textures', ())) for operation in operations)
+        external_input_count = buffers.get_external_input_count(operations)
+        build.require(not external_input_count or technique.get('scene_interface'), 'Capability', plan['configuration'],
+                      'external inputs require scene_interface version 1 in the ray technique')
         build.require(not named_texture_count or not has_storage_texture, 'Capability', plan['configuration'],
                       'named shader textures and the legacy storage output need separate configurations')
         build.require(not sampled_texture_count or not has_visibility, 'Capability', plan['configuration'],
@@ -623,7 +629,7 @@ def group_profiles(plans, technique, build):
                      if uses_native_records else
                      (tuple(sorted(variants)), tuple(sorted(native_operations))) if isolate_lighting or per_program
                      else ())
-        group = groups.setdefault((has_visibility, has_native_queries, sampled_texture_count, has_storage_texture, named_texture_count, callbacks),
+        group = groups.setdefault((has_visibility, has_native_queries, sampled_texture_count, has_storage_texture, named_texture_count, external_input_count, callbacks),
                                   {'variants': set(), 'native_operations': {}, 'configurations': [],
                                    'persistent': False, 'structured_buffers': False})
         group['variants'].update(variants)
@@ -648,12 +654,12 @@ def group_profiles(plans, technique, build):
                       'a ray technique without default callbacks requires a RayTracingPipeline or scene compute pass')
         # No visibility pass dispatches the default callbacks, so the kernel reads no visibility
         # inputs and reflection drops them, even when scene_interface.visibility_buffer permits them.
-        groups[(False, True, 0, False, 0, ())] = {
+        groups[(False, True, 0, False, 0, 0, ())] = {
             'variants': {tuple(technique[stage] for stage in STAGES)}, 'native_operations': {}, 'configurations': [],
             'persistent': False, 'structured_buffers': False}
     result = []
     has_native_record_profile = any(group.get('native_graph_records', False) for group in groups.values())
-    for (has_visibility, has_native_queries, sampled_texture_count, has_storage_texture, named_texture_count, callbacks), group in sorted(groups.items()):
+    for (has_visibility, has_native_queries, sampled_texture_count, has_storage_texture, named_texture_count, external_input_count, callbacks), group in sorted(groups.items()):
         build.require(not (group['persistent'] or len(group['variants']) > 1) or not group['structured_buffers'],
                       'Capability', 'ray storage',
                       'ordered ray passes use shared Buffer nodes; StructuredBuffer nodes remain private to one ray job')
@@ -669,6 +675,8 @@ def group_profiles(plans, technique, build):
             compute_identity += 'WithStorageTexture'
         if named_texture_count:
             compute_identity += f'WithNamedTextures{named_texture_count}'
+        if external_input_count:
+            compute_identity += f'WithExternalInputs{external_input_count}'
         if callbacks:
             compute_identity += 'Configuration' + str(len(result))
         variants = sorted(group['variants'])
@@ -682,6 +690,7 @@ def group_profiles(plans, technique, build):
                        'variants': variants, 'color_input': sampled_texture_count > 0,
                        'sampled_texture_count': sampled_texture_count,
                        'storage_texture': has_storage_texture, 'named_texture_count': named_texture_count,
+                       'external_input_count': external_input_count,
                        'persistent': group['persistent'] or len(group['variants']) > 1,
                        'per_program': per_program and len(group['variants']) > 1,
                        'compute': compute_identity})
@@ -863,6 +872,8 @@ static const float RAY_DIRECTION_SQUARED_TOLERANCE = 0.00001;
         result[compute_identity]['storage_texture'] = True
     if technique.get('scene_interface', {}).get('named_texture_count', 0):
         result[compute_identity]['named_texture_count'] = technique['scene_interface']['named_texture_count']
+    if technique.get('scene_interface', {}).get('external_input_count', 0):
+        result[compute_identity]['external_input_count'] = technique['scene_interface']['external_input_count']
     if compatibility['sources']:
         result[compute_identity]['source_overrides'] = compatibility['sources']
     if native_ray_pipeline:
@@ -938,6 +949,12 @@ def check_interface(program, result, build, raw=None):
     """Validate the frozen renderer ABI from independently reflected artifacts."""
     interface = result['interface']
     entries = sorted(interface['entries'], key=lambda value: value['binding'])
+    if program.get('external_input_count', 0) and result.get('target') == 'wgsl':
+        storage_count = sum(entry['kind'] in ('StorageRead', 'StorageReadWrite') for entry in entries)
+        build.require(storage_count <= buffers.WEBGPU_STORAGE_BUFFERS, 'Capability', program['id'],
+                      f'this shader binds {storage_count} storage buffers, and WebGPU guarantees '
+                      f'{buffers.WEBGPU_STORAGE_BUFFERS} per stage. Read one external input without the atmosphere and '
+                      'polygonal-light tables, or remove wgsl from the shader manifest profiles.')
     if program.get('native_ray_profile') and program['stage'] == 'compute':
         expected = [(0, 'UniformBuffer', PARAMETERS_BYTES), (1, 'StorageRead', 16), (2, 'StorageReadWrite', 16),
                     (3, 'StorageReadWrite', 16), (4, 'StorageRead', 16), (5, 'RayScene', 0)]
@@ -980,7 +997,9 @@ def check_interface(program, result, build, raw=None):
                       [(FAILURE_SLOT, 'StorageReadWrite', FAILURE_STRIDE)] +
                       ([(ATMOSPHERE_SKY_SLOT, 'StorageRead', WORLD_TABLE_STRIDE)] if not program.get('native_ray_pipeline') and
                        any(entry['binding'] == ATMOSPHERE_SKY_SLOT for entry in entries) else []) +
-                      [(slot, 'Texture2D', 0) for slot in sampled_slots[1:]],
+                      [(slot, 'Texture2D', 0) for slot in sampled_slots[1:]] +
+                      [(slot, 'StorageRead', BUFFER_WORD_BYTES)
+                       for slot in buffers.EXTERNAL_INPUT_SLOTS[:program.get('external_input_count', 0)]],
                       'ShaderInterface', program['id'], 'ray compute reflection differs from the selected renderer ABI')
         declared = program.get('storage_bindings', [])
         extra = [entry for entry in entries if buffers.FIRST_SLOT <= entry['binding'] < VISIBILITY_SLOT and not program.get('persistent_ray_profile')]
@@ -1312,6 +1331,10 @@ def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, c
                 binding = buffers.FIRST_SLOT + slot
                 prefix += (f'[[vk::binding({binding}, 0)]] RWStructuredBuffer<uint4> LudusPrivateGraphBuffer{slot} '
                            f'LUDUS_SHADER_DXIL_STORAGE_REGISTER({binding});\n')
+    external_input_count = interface.get('external_input_count', 0)
+    for index, slot in enumerate(buffers.EXTERNAL_INPUT_SLOTS[:external_input_count]):
+        prefix += (f'[[vk::binding({slot}, 0)]] StructuredBuffer<uint4> {buffers.external_input_name(index)} '
+                   f'LUDUS_SHADER_DXIL_TEXTURE_REGISTER({slot});\n')
     prefix += 'uint GetGraphPassIndex() { return (Sampling.z >> LUDUS_GRAPH_PASS_INDEX_SHIFT) & LUDUS_GRAPH_PASS_INDEX_MASK; }\n'
     sampled_texture_count = interface.get('sampled_texture_count', 0)
     for index, slot in enumerate(buffers.SAMPLED_TEXTURE_SLOTS[:sampled_texture_count]):
@@ -1456,6 +1479,8 @@ def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, c
                         '    if (Dimensions.z == 0) {\n'
                         f'        Hit interfaceHit = {interface_trace}(float3(0), float3(0, 0, 1), 0, 1, false);\n'
                         + buffer_liveness + sampled_liveness +
+                        ''.join(f'        colors[0] += asfloat({buffers.external_input_name(index)}[0]);\n'
+                                for index in range(external_input_count)) +
                         ('        GraphStorageTexture[uint2(0)] = GraphStorageTexture[uint2(0)] + colors[0];\n'
                          if interface.get('storage_texture', False) else '') +
                         ''.join(f'        GraphWritableTexture{index}[uint2(0)] = '

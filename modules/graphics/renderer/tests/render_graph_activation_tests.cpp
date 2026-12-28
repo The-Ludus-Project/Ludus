@@ -334,6 +334,49 @@ void WritePlan(PackageWriter& inoutWriter, const PackageOptions& options, uint32
         }
     }
 }
+/// Words of the one pass and both resources that versions after format::NAMED_PACKAGE_VERSION append.
+void WritePassExtensions(PackageWriter& inoutWriter, const PackageOptions& options)
+{
+    // The one pass reads no shader or additional sampled textures and clears none.
+    if (options.Version >= format::SAMPLED_TEXTURES_PACKAGE_VERSION)
+    {
+        for (uint32 slot = 0; slot < format::MAX_SHADER_TEXTURES; ++slot)
+        {
+            inoutWriter.WriteWord(format::ABSENT);
+        }
+        for (uint32 slot = 1; slot < format::MAX_SAMPLED_TEXTURES; ++slot)
+        {
+            inoutWriter.WriteWord(format::ABSENT);
+        }
+    }
+    if (options.Version >= format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION)
+    {
+        inoutWriter.WriteWord(0);
+    }
+    if (options.Version >= format::PROGRAM_COMPUTE_PACKAGE_VERSION)
+    {
+        inoutWriter.WriteWord(0);
+    }
+    if (options.Version >= format::COLOR_ENCODING_PACKAGE_VERSION)
+    {
+        // Both resources keep their default encoding.
+        inoutWriter.WriteWord(0);
+        inoutWriter.WriteWord(0);
+    }
+    if (options.Version >= format::DRAW_SELECTION_PACKAGE_VERSION)
+    {
+        inoutWriter.WriteWord(0);
+    }
+    if (options.Version >= format::SPATIAL_ANTIALIASING_PACKAGE_VERSION)
+    {
+        inoutWriter.WriteWord(options.Antialiasing);
+    }
+    if (options.Version >= format::SCENE_DOMAIN_PACKAGE_VERSION)
+    {
+        inoutWriter.WriteWord(options.SceneIntent);
+        inoutWriter.WriteWord(options.SceneService);
+    }
+}
 Array<uint8> MakePackageBytes(const PackageOptions& options)
 {
     PackageWriter writer;
@@ -357,45 +400,7 @@ Array<uint8> MakePackageBytes(const PackageOptions& options)
         writer.WriteWord(static_cast<uint32>(options.PassName.size()));
         writer.WritePadded(options.PassName);
     }
-    // The one pass reads no shader or additional sampled textures and clears none.
-    if (options.Version >= format::SAMPLED_TEXTURES_PACKAGE_VERSION)
-    {
-        for (uint32 slot = 0; slot < format::MAX_SHADER_TEXTURES; ++slot)
-        {
-            writer.WriteWord(format::ABSENT);
-        }
-        for (uint32 slot = 1; slot < format::MAX_SAMPLED_TEXTURES; ++slot)
-        {
-            writer.WriteWord(format::ABSENT);
-        }
-    }
-    if (options.Version >= format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION)
-    {
-        writer.WriteWord(0);
-    }
-    if (options.Version >= format::PROGRAM_COMPUTE_PACKAGE_VERSION)
-    {
-        writer.WriteWord(0);
-    }
-    if (options.Version >= format::COLOR_ENCODING_PACKAGE_VERSION)
-    {
-        // Both resources keep their default encoding.
-        writer.WriteWord(0);
-        writer.WriteWord(0);
-    }
-    if (options.Version >= format::DRAW_SELECTION_PACKAGE_VERSION)
-    {
-        writer.WriteWord(0);
-    }
-    if (options.Version >= format::SPATIAL_ANTIALIASING_PACKAGE_VERSION)
-    {
-        writer.WriteWord(options.Antialiasing);
-    }
-    if (options.Version >= format::SCENE_DOMAIN_PACKAGE_VERSION)
-    {
-        writer.WriteWord(options.SceneIntent);
-        writer.WriteWord(options.SceneService);
-    }
+    WritePassExtensions(writer, options);
     return Move(writer.Bytes);
 }
 /// Encode SPIRV_WORDS little-endian, independently of the decoder under test.
@@ -2281,6 +2286,11 @@ Array<uint8> MakeRayPackageBytes(format::StageRole compute, uint32 sceneResource
         writer.WriteWord(static_cast<uint32>(ENTRY.size()));
         writer.WriteWord(static_cast<uint32>(FRAGMENT_TEXT.size()));
         writer.WriteWord(0);
+        if (writer.HasProgramNames == true)
+        {
+            writer.WriteWord(static_cast<uint32>(PROGRAM_NAME.size()));
+            writer.WritePadded(PROGRAM_NAME);
+        }
         if (role == compute)
         {
             writer.WriteWord(WORKGROUP_WIDTH);
@@ -2298,9 +2308,163 @@ Array<uint8> MakeRayPackageBytes(format::StageRole compute, uint32 sceneResource
     writer.WriteSceneResources(options.Version, sceneResources);
     writer.WriteWord(static_cast<uint32>(options.PassName.size()));
     writer.WritePadded(options.PassName);
+    WritePassExtensions(writer, options);
     return Move(writer.Bytes);
 }
 } // namespace
+
+namespace
+{
+struct ExternalInputOptions final
+{
+    uint32 Version = format::EXTERNAL_INPUT_VERSION;
+    uint32 Stride = 48;
+    uint32 Capacity = 4;
+    uint32 TargetMask = uint32{1} << static_cast<uint32>(format::ShaderTarget::Wgsl);
+    uint8 Digest = 0x5A;
+    std::string_view Name = "Main/edges";
+};
+using PassExternalInputs = StaticArray<uint32, format::MAX_PASS_EXTERNAL_INPUTS>;
+/// A version 58 scene compute generation whose one pass reads slots of the given external inputs.
+Array<uint8> MakeExternalInputPackageBytes(BorrowedView<const ExternalInputOptions> inputs,
+                                           const PassExternalInputs& slots,
+                                           format::StageRole compute = format::StageRole::PersistentRayCompute,
+                                           const PackageOptions& base = {})
+{
+    PackageOptions options = base;
+    options.Version = format::EXTERNAL_INPUT_PACKAGE_VERSION;
+    PackageWriter writer;
+    writer.Bytes = MakeRayPackageBytes(compute, 0, options);
+    writer.WriteWord(static_cast<uint32>(inputs.GetSize()));
+    for (const ExternalInputOptions& input : inputs)
+    {
+        writer.WriteWord(input.Version);
+        writer.WriteWord(input.Stride);
+        writer.WriteWord(input.Capacity);
+        writer.WriteWord(input.TargetMask);
+        for (usize target = 0; target < format::SHADER_TARGET_COUNT; ++target)
+        {
+            if ((input.TargetMask & (uint32{1} << target)) != 0)
+            {
+                writer.WriteIdentity(input.Digest);
+            }
+        }
+        writer.WriteWord(static_cast<uint32>(input.Name.size()));
+        writer.WritePadded(input.Name);
+    }
+    for (const uint32 slot : slots)
+    {
+        writer.WriteWord(slot);
+    }
+    return Move(writer.Bytes);
+}
+} // namespace
+
+TEST_CASE("runtime packages carry named external inputs and bind them after every other scene compute slot",
+          "[render-graph][activation][external-inputs]")
+{
+    const StaticArray<ExternalInputOptions, 2> inputs{{{}, { .Stride = 16, .Digest = 0x3C, .Name = "Main/samples" }}};
+    const Array<uint8> bytes = MakeExternalInputPackageBytes(inputs, {{1, 0}});
+    renderer::RenderGraphPackage package;
+    REQUIRE(package.Decode({bytes.GetData(), bytes.GetSize()}) == renderer::RenderGraphPackageStatus::Ready);
+    const renderer::RenderGraphPlan plan = package.GetPlan();
+    REQUIRE(plan.ExternalInputs.GetSize() == 2);
+    REQUIRE(plan.ExternalInputNames.GetSize() == 2);
+    CHECK(plan.ExternalInputs[0].Stride == 48);
+    CHECK(plan.ExternalInputs[1].Count == 4);
+    constexpr usize WGSL_TARGET = static_cast<usize>(format::ShaderTarget::Wgsl);
+    CHECK(plan.ExternalInputs[1].LayoutDigests[WGSL_TARGET][format::IDENTITY_BYTES - 1] == 0x3C);
+    CHECK(std::string_view{plan.ExternalInputNames[1].GetDataOrNull(), plan.ExternalInputNames[1].GetSize()} ==
+          "Main/samples");
+    // A pass names its inputs in the order of its shader's slots, not of the table.
+    CHECK(plan.Passes[0].ExternalInputs[0] == 1);
+    CHECK(plan.Passes[0].ExternalInputs[1] == 0);
+    const BorrowedView<const rhi::RasterBinding> bindings = package.GetPrograms({}, {}).RayCompute.Bindings;
+    for (usize slot = 0; slot < format::MAX_PASS_EXTERNAL_INPUTS; ++slot)
+    {
+        const rhi::RasterBinding& binding = bindings[bindings.GetSize() - format::MAX_PASS_EXTERNAL_INPUTS + slot];
+        CHECK(binding.Binding == format::FIRST_EXTERNAL_INPUT_BINDING + slot);
+        CHECK(binding.Kind == rhi::RasterBindingKind::StorageRead);
+        CHECK(binding.Visibility == rhi::RasterVisibility::Compute);
+        CHECK(binding.MinSize == LUDUS_GPU_PREVIEW_VECTOR_BYTES);
+    }
+    // A package without the table keeps its version, its bindings and an empty plan table.
+    PackageOptions earlier;
+    earlier.Version = format::TERRAIN_LAYER_PACKAGE_VERSION;
+    const Array<uint8> without = MakeRayPackageBytes(format::StageRole::PersistentRayCompute, 0, earlier);
+    renderer::RenderGraphPackage previous;
+    REQUIRE(previous.Decode({without.GetData(), without.GetSize()}) == renderer::RenderGraphPackageStatus::Ready);
+    CHECK(previous.GetPlan().ExternalInputs.IsEmpty() == true);
+    CHECK(previous.GetPlan().Passes[0].ExternalInputs[0] == format::ABSENT);
+    CHECK(previous.GetPrograms({}, {}).RayCompute.Bindings.GetSize() ==
+          bindings.GetSize() - format::MAX_PASS_EXTERNAL_INPUTS);
+}
+
+TEST_CASE("runtime packages reject external input records that a pass could not read safely",
+          "[render-graph][activation][external-inputs]")
+{
+    using PackageStatus = renderer::RenderGraphPackageStatus;
+    constexpr uint32 ABSENT = format::ABSENT;
+    const ExternalInputOptions valid;
+    REQUIRE(DecodeBytes(MakeExternalInputPackageBytes({&valid, 1}, {{0, ABSENT}})) == PackageStatus::Ready);
+    // Every truncation of the table fails, and so does a trailing word.
+    Array<uint8> bytes = MakeExternalInputPackageBytes({&valid, 1}, {{0, ABSENT}});
+    PackageOptions earlier;
+    earlier.Version = format::TERRAIN_LAYER_PACKAGE_VERSION;
+    const usize tableOffset = MakeRayPackageBytes(format::StageRole::PersistentRayCompute, 0, earlier).GetSize();
+    for (usize size = tableOffset; size < bytes.GetSize(); size += sizeof(uint32))
+    {
+        renderer::RenderGraphPackage truncated;
+        CHECK(truncated.Decode({bytes.GetData(), size}) == PackageStatus::Malformed);
+    }
+    for (usize i = 0; i < sizeof(uint32); ++i)
+    {
+        bytes.Add(0);
+    }
+    CHECK(DecodeBytes(bytes) == PackageStatus::Malformed);
+    const auto decodeRow = [](const ExternalInputOptions& row) {
+        return DecodeBytes(MakeExternalInputPackageBytes({&row, 1}, {{0, format::ABSENT}}));
+    };
+    ExternalInputOptions row = valid;
+    row.Version = format::EXTERNAL_INPUT_VERSION + 1;
+    CHECK(decodeRow(row) == PackageStatus::UnsupportedVersion);
+    // No stride or capacity, a partial word, more bytes than one buffer admits, and an unknown or missing target.
+    for (const StaticArray<uint32, 3>& fields : {StaticArray<uint32, 3>{{0, 4, valid.TargetMask}},
+                                                 StaticArray<uint32, 3>{{48, 0, valid.TargetMask}},
+                                                 StaticArray<uint32, 3>{{46, 4, valid.TargetMask}},
+                                                 StaticArray<uint32, 3>{{48, 0x7FFFFFFF, valid.TargetMask}},
+                                                 StaticArray<uint32, 3>{{48, 4, 0}},
+                                                 StaticArray<uint32, 3>{{48, 4, 0x80000000}}})
+    {
+        row = valid;
+        row.Stride = fields[0];
+        row.Capacity = fields[1];
+        row.TargetMask = fields[2];
+        CHECK(decodeRow(row) == PackageStatus::Malformed);
+    }
+    for (const std::string_view name : {std::string_view{}, std::string_view{"a\0b", 3}, std::string_view{"\xFF"}})
+    {
+        row = valid;
+        row.Name = name;
+        CHECK(decodeRow(row) == PackageStatus::Malformed);
+    }
+    const StaticArray<ExternalInputOptions, 2> duplicate{};
+    CHECK(DecodeBytes(MakeExternalInputPackageBytes(duplicate, {{0, 1}})) == PackageStatus::Malformed);
+    CHECK(DecodeBytes(MakeExternalInputPackageBytes({}, {{ABSENT, ABSENT}})) == PackageStatus::Malformed);
+    const StaticArray<ExternalInputOptions, format::MAX_EXTERNAL_INPUTS + 1> tooMany{};
+    CHECK(DecodeBytes(MakeExternalInputPackageBytes(tooMany, {{0, ABSENT}})) == PackageStatus::CapacityExceeded);
+    // A slot outside the table, a gap, and a table that no pass reads.
+    CHECK(DecodeBytes(MakeExternalInputPackageBytes({&valid, 1}, {{1, ABSENT}})) == PackageStatus::Malformed);
+    CHECK(DecodeBytes(MakeExternalInputPackageBytes({&valid, 1}, {{ABSENT, 0}})) == PackageStatus::Malformed);
+    CHECK(DecodeBytes(MakeExternalInputPackageBytes({&valid, 1}, {{ABSENT, ABSENT}})) == PackageStatus::Malformed);
+    // A kernel for a target without a layout digest.
+    row = valid;
+    row.TargetMask = uint32{1} << static_cast<uint32>(format::ShaderTarget::Metal);
+    CHECK(decodeRow(row) == PackageStatus::Malformed);
+    // Only the scene compute kernel with persistent buffers has the slots.
+    CHECK(DecodeBytes(MakeExternalInputPackageBytes({&valid, 1}, {{0, ABSENT}}, format::StageRole::SceneRayCompute)) ==
+          PackageStatus::Malformed);
+}
 
 TEST_CASE("RG3 version 25 packages append the LTC table binding to each scene compute role",
           "[render-graph][activation][ltc]")

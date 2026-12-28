@@ -51,6 +51,12 @@ inline constexpr foundation::usize MAX_RAY_PASSES = 12;
 inline constexpr foundation::usize MAX_RAY_PROGRAMS = 16;
 /// Read/write uint4 storage slots per ray invocation; shared across passes and frames.
 inline constexpr foundation::usize MAX_RAY_BUFFERS = 2;
+/// Read-only external input slots per ray invocation (external_input.h), separate from the persistent storage slots.
+inline constexpr foundation::usize MAX_PASS_EXTERNAL_INPUTS = 2;
+/// Most distinct external inputs in one configuration.
+inline constexpr foundation::usize MAX_EXTERNAL_INPUTS = 8;
+/// Compute binding of external input slot 0; the other slots follow it.
+inline constexpr foundation::uint32 FIRST_EXTERNAL_INPUT_BINDING = 18;
 /// Byte width of one persistent buffer word, matching RWStructuredBuffer<uint4>.
 inline constexpr foundation::uint32 RAY_BUFFER_WORD_BYTES = 16;
 /// Maximum logical bytes per RenderSize pixel in shared uint4 storage.
@@ -354,7 +360,20 @@ struct Pass final
     foundation::uint32 SceneIntent = 0;
     /// Classes the pass serves per role with their quality (scene_domains.h). Zero when the cooker recorded none.
     foundation::uint32 SceneService = 0;
+    /// Rows of the plan's external input table (external_input.h) in shader slot order. Unused trailing slots are
+    /// ABSENT. The pass can only read them.
+    foundation::uint32 ExternalInputs[MAX_PASS_EXTERNAL_INPUTS]{ABSENT, ABSENT};
 };
+/// Number of occupied external input slots. An admitted Pass has no gaps between bound slots.
+[[nodiscard]] LUDUS_INLINE constexpr foundation::uint32 GetExternalInputCount(const Pass& pass) noexcept
+{
+    foundation::uint32 count = 0;
+    while (count < MAX_PASS_EXTERNAL_INPUTS && pass.ExternalInputs[count] != ABSENT)
+    {
+        ++count;
+    }
+    return count;
+}
 /// Whether a pass's scene words are both zero, or both known on a scene pass.
 [[nodiscard]] LUDUS_INLINE constexpr bool AreSceneDomainsAdmitted(const Pass& pass) noexcept
 {

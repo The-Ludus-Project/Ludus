@@ -260,6 +260,12 @@ public:
     {
         return mImportedEntities;
     }
+    /// SceneCook's import_plan of the last import, empty unless its source was glTF. Pass it to
+    /// WorldDocument::ImportScene with Document().
+    [[nodiscard]] LUDUS_INLINE QJsonObject ImportPlan() const
+    {
+        return mImportPlan;
+    }
     /// Embedded viewport; borrowed for project render-graph binding.
     [[nodiscard]] LUDUS_INLINE PreviewViewport& GetViewport() noexcept
     {
@@ -351,6 +357,8 @@ private:
     [[nodiscard]] bool makeImportedEntities(const WorldDocument& world);
     /// Entities the import adds beside its cooked objects; see ImportedEntities().
     QJsonArray mImportedEntities;
+    /// Plan of the last accepted or pending operation; see ImportPlan().
+    QJsonObject mImportPlan;
     /// Start the cook of the presented derived scene when it is Pending and the operation thread is free.
     void startPlacementValidation();
     /// Settle a drained placement cook (GUI thread) and report it.
@@ -381,6 +389,7 @@ private:
     QThread Decode_;
     WorldDocument WorldSnapshot_;
     TerrainMaterialCache mPreviousMaterials;
+    WorldFoliageCache mPreviousFoliage;
     RenderScene Scene_;
     RenderScene PreviousScene_;
     /// Whether the most recently completed preview frame authorizes the pending viewport wait.

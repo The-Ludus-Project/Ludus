@@ -29,5 +29,6 @@ struct StyleLayer final
 [[nodiscard]] Status RejectStyle(FormatStyle& inoutStyle, StyleProperty property, std::string_view repair) noexcept;
 [[nodiscard]] Status ReadStyleMapping(std::string_view text, StyleLayer& inoutLayer, FormatStyle& inoutStyle) noexcept;
 [[nodiscard]] Status ApplyStyleLayers(const Array<StyleLayer>& layers, FormatStyle& inoutStyle) noexcept;
+[[nodiscard]] std::string_view ReadStyleValue(const FormatStyle* styleOrNull, std::string_view key) noexcept;
 [[nodiscard]] usize ReadStyleWidth(const FormatStyle* styleOrNull, std::string_view key) noexcept;
 } // namespace ludus::tooling::shader_language::internal

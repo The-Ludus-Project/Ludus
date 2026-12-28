@@ -87,6 +87,7 @@ await mkdir(join(folder, 'out/build'), {recursive: true});
 await writeFile(join(folder, 'ludus.project.json'), '{"version": 2}\n');
 await writeFile(join(folder, 'assets/large.bin'), Buffer.alloc(3000, 7));
 await writeFile(join(folder, 'assets/other.bin'), Buffer.alloc(3000, 9));
+await writeFile(join(folder, 'assets/unread.bin'), Buffer.alloc(3000, 5));
 await writeFile(join(folder, 'out/build/ignored.o'), 'generated');
 
 globalThis.showDirectoryPicker = async () => new MockDirectoryHandle(folder, 'Project');
@@ -133,7 +134,7 @@ try {
   const selection = await pick();
   assert.equal(selection.writable, true);
   assert.deepEqual(selection.entries.map(entry => entry.path).sort(),
-    ['assets/large.bin', 'assets/other.bin', 'ludus.project.json']);
+    ['assets/large.bin', 'assets/other.bin', 'assets/unread.bin', 'ludus.project.json']);
   assert.equal(reads.length, 0, 'enumeration must not read file bytes');
   // A 4000-byte budget holds one 3000-byte asset at a time.
   assert.equal(await call('HarnessMount', 'number', ['number', 'string', 'number'], [selection.selection, '/browser-folders/1', 4000]), 0);
@@ -163,6 +164,13 @@ try {
   assert.equal(await save('HarnessWrite', root + '/worlds/new.world.json', '{}'), 0);
   await settle();
   assert.equal(await readFile(join(folder, 'worlds/new.world.json'), 'utf8'), '{}');
+
+  // Truncating a file that was never read needs no disk read and empties it on disk.
+  assert.equal(await save('HarnessWrite', root + '/assets/unread.bin', ''), 0);
+  await settle();
+  assert.equal((await readFile(join(folder, 'assets/unread.bin'))).length, 0);
+  assert.equal(reads.some(path => path.endsWith('unread.bin')), false, 'truncation must not read file bytes');
+  assert.equal((await readText(root + '/assets/unread.bin')).length, 0);
 
   // Renaming a file that was never read copies it from its old place on disk.
   const before = reads.length;

@@ -7,6 +7,7 @@
 #include "native_files.h"
 #include "python_compat.h"
 #include "python_json.h"
+#include "source_reconciliation.h"
 #include "uuid.h"
 
 #include <ludus/content/scene_format/luscn.h>
@@ -116,16 +117,6 @@ bool FailSourceInputHash(Status status, std::string_view path, Failure& inoutFai
 [[nodiscard]] bool IsResourceId(const JsonTree& tree, JsonIndex node, std::string_view kind) noexcept
 {
     return node != NO_JSON_NODE && tree.GetKind(node) == JsonKind::String && IsResourceIdText(tree.GetText(node), kind);
-}
-
-[[nodiscard]] usize CountCodePoints(std::string_view text) noexcept
-{
-    usize count = 0;
-    for (const char item : text)
-    {
-        count += (static_cast<uint8>(item) & 0xc0u) != 0x80u ? 1 : 0;
-    }
-    return count;
 }
 
 [[nodiscard]] PythonNumber MakeNumber(float64 value) noexcept
@@ -916,11 +907,17 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
         {
             return inoutFailure.FailInvalid("Invalid slot emission mode. Choose Physical, Display-only, or Inherited.");
         }
+        const JsonIndex sourceNode = tree.GetMember(item, SOURCE_NODE_KEY);
+        if (IsSourceNodeValid(tree, sourceNode) == false)
+        {
+            return inoutFailure.FailInvalid("Invalid source node record. Reimport the source scene, or remove the "
+                                            "source_node member to keep the object without it.");
+        }
         const usize optionalObjectFields =
-            (cliff == NO_JSON_NODE ? usize{0} : usize{1}) + (coating == NO_JSON_NODE ? usize{0} : usize{1}) +
-            (binding == NO_JSON_NODE ? usize{0} : usize{1}) + (hairCard == NO_JSON_NODE ? usize{0} : usize{1}) +
-            (skinNode == NO_JSON_NODE ? usize{0} : usize{1}) + (eyeNode == NO_JSON_NODE ? usize{0} : usize{1}) +
-            (emissionMode == NO_JSON_NODE ? usize{0} : usize{1});
+            (sourceNode == NO_JSON_NODE ? usize{0} : usize{1}) + (cliff == NO_JSON_NODE ? usize{0} : usize{1}) +
+            (coating == NO_JSON_NODE ? usize{0} : usize{1}) + (binding == NO_JSON_NODE ? usize{0} : usize{1}) +
+            (hairCard == NO_JSON_NODE ? usize{0} : usize{1}) + (skinNode == NO_JSON_NODE ? usize{0} : usize{1}) +
+            (eyeNode == NO_JSON_NODE ? usize{0} : usize{1}) + (emissionMode == NO_JSON_NODE ? usize{0} : usize{1});
         if (tree.GetKind(item) != JsonKind::Object ||
             tree.GetCount(item) != REQUIRED_OBJECT_FIELDS + optionalObjectFields)
         {
@@ -4121,6 +4118,8 @@ struct PreparedImport final
 {
     Document Level;
     Document Catalog;
+    /// What the import does with each entity (WriteSourcePlan); no root unless the source is glTF.
+    Document Plan;
     bool HasPublishedCatalog = false;
     Digest PublishedCatalog;
 };
@@ -4193,6 +4192,8 @@ struct PreparedImport final
 constexpr std::string_view IMPORT_OPTIONS_KEY = "import_options";
 /// Import-options member holding AssetOptions::EnvironmentFile; absent for source lighting.
 constexpr std::string_view ENVIRONMENT_OPTION_KEY = "environment_file";
+/// Response member describing what a glTF import does with each entity.
+constexpr std::string_view IMPORT_PLAN_KEY = "import_plan";
 
 /// The canonical import options of `options`: {"environment_file": name} with a chosen
 /// environment, {} for source lighting. Check inoutTree.IsOk() for allocation failure.
@@ -4344,49 +4345,15 @@ struct StoredParts final
     String Lighting;
 };
 
-[[nodiscard]] bool StoreParts(std::string_view root,
-                              const BundleParts& parts,
-                              const CookResult& cooked,
-                              Document& inoutManifest,
-                              std::string_view origin,
-                              const Uuid& space,
-                              const BuildRecord& build,
-                              Document& inoutCatalog,
-                              StoredParts& outStored,
-                              Failure& inoutFailure) noexcept
+/// Resource IDs of the bundle's materials: by source name for typed records, by index otherwise.
+[[nodiscard]] bool MakeMaterialIds(const BundleParts& parts,
+                                   const Uuid& space,
+                                   Array<String>& outIdentities,
+                                   Failure& inoutFailure) noexcept
 {
-    for (usize i = 0; i < parts.Textures.GetSize(); ++i)
-    {
-        String identity;
-        if (MakeLogicalId(space, "texture", i, identity) == false)
-        {
-            return inoutFailure.FailOutOfMemory();
-        }
-        if (StoreArtifact(root,
-                          inoutCatalog,
-                          "texture",
-                          parts.Textures[i],
-                          {},
-                          build,
-                          identity.GetView(),
-                          inoutFailure) == false)
-        {
-            return false;
-        }
-        if (outStored.Textures.TryAdd(std::move(identity)) == false)
-        {
-            return inoutFailure.FailOutOfMemory();
-        }
-    }
     for (usize i = 0; i < parts.Materials.GetSize(); ++i)
     {
-        const uint32 texture = parts.Materials[i].Texture;
-        Array<uint8> bytes;
         String identity;
-        if (WriteMaterialDescription(parts.Materials[i], outStored.Textures, bytes, inoutFailure) == false)
-        {
-            return false;
-        }
         bool hasSourceIdentity = false;
         if (IsTypedMaterialRecord(parts.Materials[i].Bytes) == true)
         {
@@ -4398,29 +4365,11 @@ struct StoredParts final
             {
                 return false;
             }
-            Array<uint8> name;
-            ByteWriter writer(name);
-            writer.Append(source.Name.empty() == false ? "material/named/" : "material/inline/");
-            if (source.Name.empty() == false)
-            {
-                writer.Append(source.Name);
-            }
-            else
-            {
-                AppendInteger(writer, source.Identity);
-            }
             const uint8* emitterBytes =
                 parts.Materials[i].Bytes.data() + offsetof(format::MaterialRecordV6, AreaSourceId);
             const uint64 emitterIdentity =
                 uint64{DecodeUint32(emitterBytes)} | (uint64{DecodeUint32(emitterBytes + sizeof(uint32))} << 32);
-            if (emitterIdentity != 0)
-            {
-                writer.Append("/emitter/");
-                AppendInteger(writer, static_cast<int64>(emitterIdentity));
-            }
-            Uuid value;
-            if (writer.IsOk() == false || MakeNameUuid(space, GetView(name), value) == false ||
-                FormatUuid(value, "material/", identity) == false)
+            if (MakeSourceMaterialId(space, source.Name, source.Identity, emitterIdentity, identity) == false)
             {
                 return inoutFailure.FailOutOfMemory();
             }
@@ -4429,6 +4378,189 @@ struct StoredParts final
         if (hasSourceIdentity == false && MakeLogicalId(space, "material", i, identity) == false)
         {
             return inoutFailure.FailOutOfMemory();
+        }
+        if (outIdentities.TryAdd(std::move(identity)) == false)
+        {
+            return inoutFailure.FailOutOfMemory();
+        }
+    }
+    return true;
+}
+
+/// Keep a material that this import no longer contains usable by the entities that still refer to it.
+///
+/// Texture IDs count from zero in every import, so storing the new textures would leave the older material bound
+/// to other images, which the closure check rejects. Its textures therefore move to IDs of their content first.
+[[nodiscard]] bool RetainMaterial(std::string_view root,
+                                  std::string_view material,
+                                  const Uuid& space,
+                                  Document& inoutCatalog,
+                                  Failure& inoutFailure) noexcept
+{
+    JsonTree& tree = inoutCatalog.Tree;
+    const JsonIndex resources = tree.GetMember(inoutCatalog.Root, "resources");
+    const JsonIndex record = tree.GetMember(resources, material);
+    BuildRecord build;
+    build.Root = build.Tree.CopyFrom(tree, tree.GetMember(record, "build"));
+    String path;
+    Document description;
+    if (ResolveInside(root, tree.GetText(tree.GetMember(record, "path")), path, inoutFailure) == false ||
+        LoadDocument(path.GetView(), MAX_METADATA_BYTES, description, inoutFailure) == false)
+    {
+        return false;
+    }
+    Array<String> retained;
+    static constexpr std::string_view TEXTURE_MEMBERS[] = {"texture", "surface_texture", "emission_texture"};
+    for (const std::string_view member : TEXTURE_MEMBERS)
+    {
+        const JsonIndex value = description.Tree.GetMember(description.Root, member);
+        if (value == NO_JSON_NODE || description.Tree.GetText(value).empty() == true)
+        {
+            continue;
+        }
+        const JsonIndex texture = tree.GetMember(resources, description.Tree.GetText(value));
+        if (texture == NO_JSON_NODE)
+        {
+            return true; // Already unusable; the closure check names the missing texture where it is used.
+        }
+        String name;
+        Uuid uuid;
+        String identity;
+        if (Concatenate(name, {"texture/retained/", tree.GetText(tree.GetMember(texture, "key"))}) == false ||
+            MakeNameUuid(space, name.GetView(), uuid) == false || FormatUuid(uuid, "texture/", identity) == false)
+        {
+            return inoutFailure.FailOutOfMemory();
+        }
+        // An artifact key does not cover the resource ID, so the same record is valid under the new one.
+        tree.SetMember(resources, identity.GetView(), tree.CopyFrom(tree, texture));
+        description.Tree.SetMember(description.Root, member, description.Tree.AddString(identity.GetView()));
+        if (retained.TryAdd(std::move(identity)) == false)
+        {
+            return inoutFailure.FailOutOfMemory();
+        }
+    }
+    Array<std::string_view> dependencies;
+    for (const String& identity : retained)
+    {
+        if (AddMaterialDependency(dependencies, identity.GetView()) == false)
+        {
+            return inoutFailure.FailOutOfMemory();
+        }
+    }
+    Array<uint8> bytes;
+    return WriteCanonical(description.Tree, description.Root, bytes, inoutFailure) == true &&
+           StoreArtifact(root,
+                         inoutCatalog,
+                         "material",
+                         GetSpan(bytes),
+                         {dependencies.GetData(), dependencies.GetSize()},
+                         build,
+                         material,
+                         inoutFailure) == true;
+}
+
+/// Retain every stored material that depends on one of textures and is not in materials.
+[[nodiscard]] bool RetainDroppedMaterials(std::string_view root,
+                                          const Array<String>& textures,
+                                          const Array<String>& materials,
+                                          const Uuid& space,
+                                          Document& inoutCatalog,
+                                          Failure& inoutFailure) noexcept
+{
+    const auto contains = [](const Array<String>& identities, std::string_view identity) noexcept -> bool {
+        for (const String& candidate : identities)
+        {
+            if (candidate.GetView() == identity)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    Array<String> dropped;
+    const JsonTree& tree = inoutCatalog.Tree;
+    const JsonIndex resources = tree.GetMember(inoutCatalog.Root, "resources");
+    for (usize i = 0; i < tree.GetCount(resources); ++i)
+    {
+        const std::string_view identity = tree.GetKey(resources, i);
+        const JsonIndex record = tree.GetValue(resources, i);
+        const JsonIndex dependencies = tree.GetMember(record, "dependencies");
+        if (tree.IsString(tree.GetMember(record, "kind"), "material") == false || dependencies == NO_JSON_NODE ||
+            contains(materials, identity) == true)
+        {
+            continue;
+        }
+        bool isAffected = false;
+        for (usize j = 0; j < tree.GetCount(dependencies); ++j)
+        {
+            isAffected = isAffected == true || contains(textures, tree.GetText(tree.GetItem(dependencies, j))) == true;
+        }
+        String copy;
+        if (isAffected == true &&
+            (copy.TryAssign(identity) != foundation::StringStatus::Ok || dropped.TryAdd(std::move(copy)) == false))
+        {
+            return inoutFailure.FailOutOfMemory();
+        }
+    }
+    for (const String& identity : dropped)
+    {
+        if (RetainMaterial(root, identity.GetView(), space, inoutCatalog, inoutFailure) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] bool StoreParts(std::string_view root,
+                              const BundleParts& parts,
+                              const CookResult& cooked,
+                              Document& inoutManifest,
+                              std::string_view origin,
+                              const Uuid& space,
+                              const Array<ImportedObject>& objects,
+                              const BuildRecord& build,
+                              Document& inoutCatalog,
+                              StoredParts& outStored,
+                              Failure& inoutFailure) noexcept
+{
+    for (usize i = 0; i < parts.Textures.GetSize(); ++i)
+    {
+        String identity;
+        if (MakeLogicalId(space, "texture", i, identity) == false ||
+            outStored.Textures.TryAdd(std::move(identity)) == false)
+        {
+            return inoutFailure.FailOutOfMemory();
+        }
+    }
+    if (MakeMaterialIds(parts, space, outStored.Materials, inoutFailure) == false ||
+        RetainDroppedMaterials(root, outStored.Textures, outStored.Materials, space, inoutCatalog, inoutFailure) ==
+            false)
+    {
+        return false;
+    }
+    for (usize i = 0; i < parts.Textures.GetSize(); ++i)
+    {
+        if (StoreArtifact(root,
+                          inoutCatalog,
+                          "texture",
+                          parts.Textures[i],
+                          {},
+                          build,
+                          outStored.Textures[i].GetView(),
+                          inoutFailure) == false)
+        {
+            return false;
+        }
+    }
+    for (usize i = 0; i < parts.Materials.GetSize(); ++i)
+    {
+        const uint32 texture = parts.Materials[i].Texture;
+        Array<uint8> bytes;
+        const std::string_view identity = outStored.Materials[i].GetView();
+        if (WriteMaterialDescription(parts.Materials[i], outStored.Textures, bytes, inoutFailure) == false)
+        {
+            return false;
         }
         const auto getTexture = [&outStored](uint32 index) {
             return index != format::NO_TEXTURE ? outStored.Textures[index].GetView() : std::string_view();
@@ -4446,14 +4578,10 @@ struct StoredParts final
                           GetSpan(bytes),
                           {dependencies.GetData(), dependencies.GetSize()},
                           build,
-                          identity.GetView(),
+                          identity,
                           inoutFailure) == false)
         {
             return false;
-        }
-        if (outStored.Materials.TryAdd(std::move(identity)) == false)
-        {
-            return inoutFailure.FailOutOfMemory();
         }
     }
     for (usize i = 0; i < parts.Meshes.GetSize(); ++i)
@@ -4511,6 +4639,15 @@ struct StoredParts final
             Uuid value;
             if (writer.IsOk() == false || MakeNameUuid(space, GetView(name), value) == false ||
                 FormatUuid(value, "mesh/", identity) == false)
+            {
+                return inoutFailure.FailOutOfMemory();
+            }
+        }
+        else if (objects.IsEmpty() == false)
+        {
+            // A glTF bundle holds one mesh per object. Its ID follows the source node, so nodes that are added,
+            // removed or reordered leave the meshes of the other entities in place.
+            if (MakeSourceMeshId(space, objects[i].Key.GetView(), identity) == false)
             {
                 return inoutFailure.FailOutOfMemory();
             }
@@ -4648,6 +4785,132 @@ GetSourceMaterialNames(const BundleParts& parts, Array<std::string_view>& outNam
     return true;
 }
 
+/// Resource IDs of a glTF import's objects, from its stored parts.
+[[nodiscard]] bool CollectSourceResources(const BundleParts& parts,
+                                          const StoredParts& stored,
+                                          Array<SourceResources>& outResources,
+                                          Failure& inoutFailure) noexcept
+{
+    for (const BundleObject& object : parts.Objects)
+    {
+        SourceResources* resourcesOrNull = outResources.TryAddInPlace();
+        if (resourcesOrNull == nullptr ||
+            resourcesOrNull->Mesh.TryAssign(stored.Meshes[object.Mesh].GetView()) != foundation::StringStatus::Ok ||
+            resourcesOrNull->Material.TryAssign(stored.Materials[object.Material].GetView()) !=
+                foundation::StringStatus::Ok)
+        {
+            return inoutFailure.FailOutOfMemory();
+        }
+    }
+    return true;
+}
+
+/// Record the scene in the level's imports once.
+[[nodiscard]] bool AddImportRecord(JsonTree& inoutTree, JsonIndex level, std::string_view scene) noexcept
+{
+    const JsonIndex imports = inoutTree.GetMember(level, "imports");
+    for (usize i = 0; i < inoutTree.GetCount(imports); ++i)
+    {
+        if (inoutTree.IsString(inoutTree.GetItem(imports, i), scene) == true)
+        {
+            return inoutTree.IsOk();
+        }
+    }
+    inoutTree.Append(imports, inoutTree.AddString(scene));
+    return inoutTree.IsOk();
+}
+
+/// Merge a glTF import by source identity: refresh the entities it matches, add the rest and leave entities whose
+/// node is gone. outPlan describes the result; see EditorSceneResult::Response.
+[[nodiscard]] bool MergeSourceObjects(const BundleParts& parts,
+                                      const StoredParts& stored,
+                                      const Array<ImportedObject>& objects,
+                                      const Document* hiddenOrNull,
+                                      const AssetOptions& options,
+                                      Document& inoutLevel,
+                                      Document& outPlan,
+                                      Failure& inoutFailure) noexcept
+{
+    const SourceEntities entities{ .Level = inoutLevel, .HiddenOrNull = hiddenOrNull };
+    const std::string_view importId = stored.Scene.GetView();
+    Array<SourceResources> resources;
+    Array<SourcePlanEntry> entries;
+    Array<String> identities;
+    if (CollectSourceResources(parts, stored, resources, inoutFailure) == false ||
+        PlanSourceEntities(entities, importId, objects, resources, entries, inoutFailure) == false)
+    {
+        return false;
+    }
+    for (const SourcePlanEntry& entry : entries)
+    {
+        String identity;
+        Uuid uuid;
+        if (entry.Action == SourceAction::Add && (NextUuid(options, uuid, inoutFailure) == false))
+        {
+            return false;
+        }
+        if ((entry.Action == SourceAction::Add && FormatUuid(uuid, "", identity) == false) ||
+            identities.TryAdd(std::move(identity)) == false)
+        {
+            return inoutFailure.FailOutOfMemory();
+        }
+    }
+    // The plan reads the entities' earlier source records, so write it before the level changes.
+    if (WriteSourcePlan(entities,
+                        importId,
+                        objects,
+                        resources,
+                        entries,
+                        identities,
+                        outPlan.Tree,
+                        outPlan.Root,
+                        inoutFailure) == false)
+    {
+        return false;
+    }
+    JsonTree& tree = inoutLevel.Tree;
+    const JsonIndex levelObjects = tree.GetMember(inoutLevel.Root, "objects");
+    const bool isFirstImport =
+        tree.GetCount(tree.GetMember(inoutLevel.Root, "imports")) == 0 && tree.GetCount(levelObjects) == 0;
+    for (usize i = 0; i < entries.GetSize(); ++i)
+    {
+        const SourcePlanEntry& entry = entries[i];
+        if (entry.Action == SourceAction::Missing || entry.IsHidden == true)
+        {
+            continue;
+        }
+        const ImportedObject& object = objects[entry.Object];
+        JsonIndex item = entry.Entity;
+        JsonIndex previous = NO_JSON_NODE;
+        if (entry.Action == SourceAction::Update)
+        {
+            previous = tree.GetMember(item, SOURCE_NODE_KEY);
+        }
+        else
+        {
+            String name;
+            if (MakeSourceEntityName(object, entry.Object + 1, name) == false)
+            {
+                return inoutFailure.FailOutOfMemory();
+            }
+            item = tree.AddObject();
+            tree.SetMember(item, "id", tree.AddString(identities[i].GetView()));
+            tree.SetMember(item, "name", tree.AddString(name.GetView()));
+            tree.SetMember(item, "parent", tree.AddString(""));
+            tree.SetMember(item, "transform", AddTransform(tree, parts.Objects[entry.Object].Transform));
+            tree.Append(levelObjects, item);
+        }
+        tree.SetMember(item, "mesh", tree.AddString(resources[entry.Object].Mesh.GetView()));
+        tree.SetMember(item, "material", tree.AddString(resources[entry.Object].Material.GetView()));
+        tree.SetMember(item, SOURCE_NODE_KEY, AddSourceNode(tree, importId, object, tree, previous));
+    }
+    if (isFirstImport == true)
+    {
+        tree.SetMember(inoutLevel.Root, "camera", AddCamera(tree, parts.Camera));
+    }
+    return AddImportRecord(tree, inoutLevel.Root, importId) == true ? true : inoutFailure.FailOutOfMemory();
+}
+
 /// Append the imported objects and provenance, using the source camera for the first import.
 [[nodiscard]] bool MergeCandidate(const BundleParts& parts,
                                   const StoredParts& stored,
@@ -4704,16 +4967,8 @@ GetSourceMaterialNames(const BundleParts& parts, Array<std::string_view>& outNam
     {
         tree.SetMember(inoutLevel.Root, "camera", AddCamera(tree, parts.Camera));
     }
-    bool isImported = false;
-    for (usize i = 0; i < tree.GetCount(imports); ++i)
-    {
-        isImported = isImported || tree.IsString(tree.GetItem(imports, i), stored.Scene.GetView());
-    }
-    if (isImported == false)
-    {
-        tree.Append(imports, tree.AddString(stored.Scene.GetView()));
-    }
-    return tree.IsOk() == true ? true : inoutFailure.FailOutOfMemory();
+    return AddImportRecord(tree, inoutLevel.Root, stored.Scene.GetView()) == true ? true
+                                                                                  : inoutFailure.FailOutOfMemory();
 }
 
 /// Licence text recorded when a best-effort source directory has none.
@@ -4729,6 +4984,8 @@ struct RoutedCook final
     Array<uint8> Report;
     /// Why the reference profile rejected scene-v4.pbrt before the fallback; empty otherwise.
     String ReferenceRejection;
+    /// Source identities of the bundle's objects; empty unless the source is glTF.
+    Array<ImportedObject> Objects;
 };
 
 /// Add "CODE: message" for every warning diagnostic of a best-effort report.
@@ -4783,6 +5040,7 @@ struct RoutedCook final
 [[nodiscard]] bool CookBestEffortSource(std::string_view source,
                                         std::string_view entry,
                                         bool isDryRun,
+                                        const Array<std::string_view>& separateNodeKeys,
                                         const AssetOptions& options,
                                         RoutedCook& inoutCook,
                                         Failure& inoutFailure) noexcept
@@ -4803,6 +5061,7 @@ struct RoutedCook final
     importOptions.JobsOrNull = options.JobsOrNull;
     importOptions.EnvironmentFile = options.EnvironmentFile;
     importOptions.ShouldDeferApertures = options.ShouldDeferApertures;
+    importOptions.SeparateNodeKeys = {separateNodeKeys.GetData(), separateNodeKeys.GetSize()};
     BestEffortResult imported;
     CookError cookError;
     if (ImportSceneBestEffort(entryPath.GetView(), importOptions, imported, cookError, options.CancelOrNull) == false)
@@ -4861,6 +5120,7 @@ struct RoutedCook final
         return inoutFailure.FailOutOfMemory();
     }
     inoutCook.Report = std::move(imported.Report);
+    inoutCook.Objects = std::move(imported.Objects);
     return true;
 }
 
@@ -4868,6 +5128,7 @@ struct RoutedCook final
 [[nodiscard]] bool CookRoutedSource(std::string_view source,
                                     const AssetOptions& options,
                                     bool isDryRun,
+                                    const Array<std::string_view>& separateNodeKeys,
                                     RoutedCook& outCook,
                                     Failure& inoutFailure) noexcept
 {
@@ -4905,7 +5166,7 @@ struct RoutedCook final
             return inoutFailure.FailOutOfMemory();
         }
     }
-    return CookBestEffortSource(source, entry, isDryRun, options, outCook, inoutFailure);
+    return CookBestEffortSource(source, entry, isDryRun, separateNodeKeys, options, outCook, inoutFailure);
 }
 
 /// Approval token: hash canonical inputs, followed by the canonical selected
@@ -4942,9 +5203,37 @@ ComputeSourceDigest(const JsonTree& manifest, JsonIndex root, HexDigest& outHex,
     return true;
 }
 
+/// The namespace of an earlier import of source and the node keys that the level's entities record for it.
+/// outHasNamespace is false, with no keys, when the project has no such import.
+[[nodiscard]] bool FindSourceNamespace(std::string_view root,
+                                       std::string_view source,
+                                       const SourceEntities& entities,
+                                       const AssetOptions& options,
+                                       bool& outHasNamespace,
+                                       Uuid& outSpace,
+                                       Array<std::string_view>& outKeys,
+                                       Failure& inoutFailure) noexcept
+{
+    LockScope reader;
+    Document catalog;
+    String origin;
+    std::string_view identity;
+    JsonIndex record = NO_JSON_NODE;
+    if (reader.Enter(root, LockMode::Shared, inoutFailure) == false ||
+        ReadCatalogDocument(root, catalog, inoutFailure) == false ||
+        ResolveOrigin(source, options, origin, inoutFailure) == false ||
+        FindPreviousSceneRecord(root, catalog, origin.GetView(), identity, record, inoutFailure) == false)
+    {
+        return false;
+    }
+    outHasNamespace = record != NO_JSON_NODE && ParseUuid(identity.substr(identity.find('/') + 1), outSpace) == true;
+    return outHasNamespace == false || CollectSourceKeys(entities, identity, outKeys, inoutFailure) == true;
+}
+
 [[nodiscard]] bool PrepareImportDocuments(std::string_view root,
                                           std::string_view source,
                                           const Document& level,
+                                          const Document* hiddenOrNull,
                                           const AssetOptions& options,
                                           PreparedImport& outPrepared,
                                           Failure& inoutFailure) noexcept
@@ -4957,8 +5246,20 @@ ComputeSourceDigest(const JsonTree& manifest, JsonIndex root, HexDigest& outHex,
     {
         return inoutFailure.Fail(AssetErrorCode::InstallCancelled, "Scene import cancelled");
     }
+    const SourceEntities entities{ .Level = level, .HiddenOrNull = hiddenOrNull };
+    Array<std::string_view> separateNodeKeys;
+    bool hasNamespace = false;
+    Uuid previousSpace;
     RoutedCook routed;
-    if (CookRoutedSource(source, options, false, routed, inoutFailure) == false)
+    if (FindSourceNamespace(root,
+                            source,
+                            entities,
+                            options,
+                            hasNamespace,
+                            previousSpace,
+                            separateNodeKeys,
+                            inoutFailure) == false ||
+        CookRoutedSource(source, options, false, separateNodeKeys, routed, inoutFailure) == false)
     {
         return false;
     }
@@ -5069,9 +5370,31 @@ ComputeSourceDigest(const JsonTree& manifest, JsonIndex root, HexDigest& outHex,
     if (NextUuid(options, space, inoutFailure) == false ||
         ResolveOrigin(source, options, origin, inoutFailure) == false ||
         FindPreviousNamespace(root, current, origin.GetView(), space, inoutFailure) == false ||
-        StoreParts(root, parts, cooked, manifest, origin.GetView(), space, build, current, stored, inoutFailure) ==
-            false ||
-        MergeCandidate(parts, stored, options, outPrepared.Level, inoutFailure) == false)
+        StoreParts(root,
+                   parts,
+                   cooked,
+                   manifest,
+                   origin.GetView(),
+                   space,
+                   routed.Objects,
+                   build,
+                   current,
+                   stored,
+                   inoutFailure) == false)
+    {
+        return false;
+    }
+    const bool isMerged = routed.Objects.IsEmpty() == true
+                              ? MergeCandidate(parts, stored, options, outPrepared.Level, inoutFailure)
+                              : MergeSourceObjects(parts,
+                                                   stored,
+                                                   routed.Objects,
+                                                   hiddenOrNull,
+                                                   options,
+                                                   outPrepared.Level,
+                                                   outPrepared.Plan,
+                                                   inoutFailure);
+    if (isMerged == false)
     {
         return false;
     }
@@ -5471,7 +5794,7 @@ private:
         }
     }
     PreparedImport prepared;
-    if (PrepareImportDocuments(root, source, level, options, prepared, inoutFailure) == false)
+    if (PrepareImportDocuments(root, source, level, nullptr, options, prepared, inoutFailure) == false)
     {
         return false;
     }
@@ -5868,7 +6191,7 @@ bool PrepareImport(std::string_view root,
     Document document;
     PreparedImport prepared;
     if (ParseInput(level, document, failure) == false ||
-        PrepareImportDocuments(root, source, document, options, prepared, failure) == false ||
+        PrepareImportDocuments(root, source, document, nullptr, options, prepared, failure) == false ||
         WriteCanonical(prepared.Level.Tree, prepared.Level.Root, outCandidate.Level, failure) == false ||
         WriteCanonical(prepared.Catalog.Tree, prepared.Catalog.Root, outCandidate.Catalog, failure) == false)
     {
@@ -5913,7 +6236,7 @@ bool ImportScene(std::string_view root,
     PreparedImport prepared;
     const Digest* publishedOrNull = nullptr;
     if (ParseInput(level, document, failure) == false ||
-        PrepareImportDocuments(root, source, document, options, prepared, failure) == false)
+        PrepareImportDocuments(root, source, document, nullptr, options, prepared, failure) == false)
     {
         return false;
     }
@@ -6211,6 +6534,55 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
     return outDoesExist == false || ReadBytes(path.GetView(), MAX_METADATA_BYTES, outBytes, inoutFailure) == true;
 }
 
+/// The request's hidden objects; outHidden stays empty when it has none.
+[[nodiscard]] bool
+ReadRequestHiddenObjects(const EditorSceneRequest& request, Document& outHidden, Failure& inoutFailure) noexcept
+{
+    return request.HiddenObjects.IsEmpty() == true ||
+           ReadHiddenObjects(request.HiddenObjects, outHidden, inoutFailure) == true;
+}
+
+/// Add the plan a glTF import would follow to a preview response.
+[[nodiscard]] bool AddPreviewPlan(const SourceEntities& entities,
+                                  const Array<ImportedObject>& objects,
+                                  bool hasNamespace,
+                                  const Uuid& space,
+                                  JsonTree& inoutTree,
+                                  JsonIndex response,
+                                  Failure& inoutFailure) noexcept
+{
+    // A first import has no namespace yet; nothing in the level can match the empty one.
+    String importId;
+    Array<SourceResources> resources;
+    if (FormatUuid(space, "scene/", importId) == false || resources.TryResize(objects.GetSize()) == false)
+    {
+        return inoutFailure.FailOutOfMemory();
+    }
+    for (usize i = 0; hasNamespace == true && i < objects.GetSize(); ++i)
+    {
+        const ImportedObject& object = objects[i];
+        if (MakeSourceMeshId(space, object.Key.GetView(), resources[i].Mesh) == false ||
+            MakeSourceMaterialId(space,
+                                 object.MaterialName.GetView(),
+                                 object.MaterialIdentity,
+                                 object.EmitterIdentity,
+                                 resources[i].Material) == false)
+        {
+            return inoutFailure.FailOutOfMemory();
+        }
+    }
+    Array<SourcePlanEntry> entries;
+    JsonIndex plan = NO_JSON_NODE;
+    if (PlanSourceEntities(entities, importId.GetView(), objects, resources, entries, inoutFailure) == false ||
+        WriteSourcePlan(entities, importId.GetView(), objects, resources, entries, {}, inoutTree, plan, inoutFailure) ==
+            false)
+    {
+        return false;
+    }
+    inoutTree.SetMember(response, IMPORT_PLAN_KEY, plan);
+    return true;
+}
+
 /// PreviewImport: cook as a dry run and describe the result without touching the project.
 [[nodiscard]] bool PreviewImportDocuments(const EditorSceneRequest& request,
                                           const AssetOptions& options,
@@ -6218,8 +6590,35 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
                                           Failure& inoutFailure) noexcept
 {
     ReportStage(request, "preview");
+    // Matching needs the project's catalog and a level; without them the import would add every object.
+    const bool canMatch = request.Root.empty() == false && request.Level.empty() == false;
+    Document level;
+    Document hidden;
+    if (canMatch == true && (ParseInput(request.Level, level, inoutFailure) == false ||
+                             ValidateLevelNode(level.Tree, level.Root, inoutFailure) == false ||
+                             ReadRequestHiddenObjects(request, hidden, inoutFailure) == false))
+    {
+        return false;
+    }
+    if (canMatch == false)
+    {
+        level.Root = level.Tree.AddObject();
+        level.Tree.SetMember(level.Root, "objects", level.Tree.AddArray());
+    }
+    const SourceEntities entities{ .Level = level, .HiddenOrNull = hidden.Root == NO_JSON_NODE ? nullptr : &hidden };
+    Array<std::string_view> separateNodeKeys;
+    bool hasNamespace = false;
+    Uuid space;
     RoutedCook routed;
-    if (CookRoutedSource(request.Source, options, true, routed, inoutFailure) == false)
+    if ((canMatch == true && FindSourceNamespace(request.Root,
+                                                 request.Source,
+                                                 entities,
+                                                 options,
+                                                 hasNamespace,
+                                                 space,
+                                                 separateNodeKeys,
+                                                 inoutFailure) == false) ||
+        CookRoutedSource(request.Source, options, true, separateNodeKeys, routed, inoutFailure) == false)
     {
         return false;
     }
@@ -6249,6 +6648,11 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
     if (routed.ReferenceRejection.IsEmpty() == false)
     {
         tree.SetMember(response, "reference_rejection", tree.AddString(routed.ReferenceRejection.GetView()));
+    }
+    if (routed.Objects.IsEmpty() == false &&
+        AddPreviewPlan(entities, routed.Objects, hasNamespace, space, tree, response, inoutFailure) == false)
+    {
+        return false;
     }
     if (tree.IsOk() == false)
     {
@@ -6337,6 +6741,7 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
     return inoutTree.IsOk() == true ? true : inoutFailure.FailOutOfMemory();
 }
 
+/// @param importPlan Plan of a glTF Import, or an empty document.
 // Prepare even the fallible response encoding before a writer can replace either file.
 // The caller keeps the same project lock through validation, publication and readback.
 [[nodiscard]] bool PrepareEditorResponse(const EditorSceneRequest& request,
@@ -6344,6 +6749,7 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
                                          const Document& level,
                                          const Document& catalog,
                                          const Digest* expectedCatalogOrNull,
+                                         const Document& importPlan,
                                          const Array<uint8>& disk,
                                          EditorSceneResult& outResult,
                                          Failure& inoutFailure) noexcept
@@ -6405,6 +6811,10 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
     if (importSources != NO_JSON_NODE)
     {
         tree.SetMember(response, "import_sources", importSources);
+    }
+    if (importPlan.Root != NO_JSON_NODE)
+    {
+        tree.SetMember(response, IMPORT_PLAN_KEY, tree.CopyFrom(importPlan.Tree, importPlan.Root));
     }
     if (operation == EditorSceneOperation::Open)
     {
@@ -6494,6 +6904,7 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
     }
     Document level;
     Document current;
+    Document importPlan;
     const Document* currentOrNull = nullptr;
     const bool isCommit = operation == EditorSceneOperation::CommitImport;
     const bool isSave = operation == EditorSceneOperation::Save;
@@ -6529,13 +6940,22 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
         {
             ReportStage(request, "import");
             PreparedImport prepared;
-            if (PrepareImportDocuments(root, request.Source, level, options, prepared, inoutFailure) == false ||
+            Document hidden;
+            if (ReadRequestHiddenObjects(request, hidden, inoutFailure) == false ||
+                PrepareImportDocuments(root,
+                                       request.Source,
+                                       level,
+                                       hidden.Root == NO_JSON_NODE ? nullptr : &hidden,
+                                       options,
+                                       prepared,
+                                       inoutFailure) == false ||
                 WriteCanonical(prepared.Catalog.Tree, prepared.Catalog.Root, outResult.Catalog, inoutFailure) == false)
             {
                 return false;
             }
             level = std::move(prepared.Level);
             current = std::move(prepared.Catalog);
+            importPlan = std::move(prepared.Plan);
             currentOrNull = &current;
             hasExpectedCatalog = prepared.HasPublishedCatalog;
             expectedCatalog = prepared.PublishedCatalog;
@@ -6589,6 +7009,7 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
                               level,
                               *currentOrNull,
                               hasExpectedCatalog == true ? &expectedCatalog : nullptr,
+                              importPlan,
                               disk,
                               outResult,
                               inoutFailure) == false)
