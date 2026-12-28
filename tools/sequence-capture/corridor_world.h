@@ -47,6 +47,20 @@ inline constexpr foundation::StaticArray<CorridorBox, CORRIDOR_BOX_COUNT> CORRID
     CorridorBox{{1, 1, -5}, {0.25F, 0.25F, 0.25F}, {1, 0, 0}},
 };
 
+/// Version-4 source-object identity of each box, in CORRIDOR_BOXES order. A sequence binds one with subobject
+/// zero; its base transform is the box center without rotation or scale, so the half extents stay mesh scale.
+inline constexpr foundation::StaticArray<std::string_view, CORRIDOR_BOX_COUNT> CORRIDOR_BOX_OBJECTS{
+    std::string_view{"5688046d-86a6-4957-a355-9a38912c68b7"}, // Floor.
+    std::string_view{"ef484e9c-ac52-43aa-99a4-002a637b720b"}, // Left wall.
+    std::string_view{"534a7534-876e-4b9b-96db-4f77c02a420b"}, // Right wall.
+    std::string_view{"5d1f0e7a-93c2-4b8e-a4f6-1e2d3c4b5a69"}, // Near object.
+    std::string_view{"e97786b5-3ce0-4771-a3d5-c1ea6df5959b"}, // Far object.
+    std::string_view{"378fe71c-3de6-4d74-b2ab-d0726b9fc1ec"}, // Occluder.
+    std::string_view{"f22854e0-695d-456f-8750-4435ca7da6ea"}, // Final target.
+    std::string_view{"dd43a15a-b529-41e9-b81f-4a4ed190f420"}, // Entrance beam.
+    std::string_view{"777a32c8-f724-4414-96b3-3947418f594a"}, // Landmark.
+};
+
 /// Version-4 identity of the corridor World document that sequences reference.
 inline constexpr std::string_view CORRIDOR_WORLD_DOCUMENT = "0b7e8c1d-2f43-4a96-9d51-6c2e4f8a1b3d";
 /// Name accepted by `--world`.

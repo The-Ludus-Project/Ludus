@@ -60,10 +60,12 @@ void PrepareCapture(rhi::DeviceHandle device, rr::ReferenceTraversal traversal, 
     REQUIRE(inoutFixture.Renderer.CreateSnapshot(nullptr, 0, inoutFixture.Snapshot) == Status::Ready);
 }
 
+template <usize PixelCount>
 void CaptureAndRejectReplacement(CaptureFixture& inoutFixture,
                                  const rr::ReferenceCaptureDescription& description,
                                  rhi::SurfaceHandle surface,
-                                 Pixels& outPixels)
+                                 StaticArray<rr::ReferencePixel, PixelCount>& outPixels,
+                                 uint32 tilesPerBand = 1)
 {
     rr::ReferenceCapture capture;
     const Status begun = inoutFixture.Renderer.BeginReferenceCapture(inoutFixture.Snapshot, description, capture);
@@ -82,7 +84,12 @@ void CaptureAndRejectReplacement(CaptureFixture& inoutFixture,
     REQUIRE(inoutFixture.Renderer.GetReferenceCaptureInfo(capture, info) == Status::Ready);
     CAPTURE(info.Failure, info.FailurePixel, info.FailureDepth, info.FailureSample, info.MinimumSamples);
     REQUIRE(status == Status::Ready);
-    CHECK(info.MinimumSamples == SAMPLE_COUNT);
+    CHECK(info.MinimumSamples == description.TargetSamples);
+    if (info.Traversal == rr::ReferenceTraversal::GpuCompute)
+    {
+        CHECK(info.GpuTransportDispatches ==
+              uint64{description.TargetSamples} * info.GpuBandCount * tilesPerBand * (description.MaxDepth + 1));
+    }
     REQUIRE(inoutFixture.Renderer.CopyReferencePixels(capture, outPixels.GetData(), outPixels.GetSize()) ==
             Status::Ready);
     rr::ReferenceStrandCaptureDescription oversized = *description.StrandsOrNull;
@@ -99,8 +106,8 @@ void CaptureAndRejectReplacement(CaptureFixture& inoutFixture,
     REQUIRE(inoutFixture.Renderer.GetReferenceCaptureInfo(capture, preserved) == Status::Ready);
     CHECK(preserved.Revision == info.Revision);
     CHECK(preserved.SceneFingerprintLow == info.SceneFingerprintLow);
-    CHECK(preserved.MinimumSamples == SAMPLE_COUNT);
-    Pixels retained;
+    CHECK(preserved.MinimumSamples == description.TargetSamples);
+    StaticArray<rr::ReferencePixel, PixelCount> retained;
     REQUIRE(inoutFixture.Renderer.CopyReferencePixels(capture, retained.GetData(), retained.GetSize()) ==
             Status::Ready);
     for (usize i = 0; i < retained.GetSize(); ++i)
@@ -212,6 +219,34 @@ TEST_CASE("Compact curved strands render through CPU and GPU reference capture",
     description.SecondaryDistance = 8;
     description.Environment = {1, 0.75F, 0.5F};
     description.ProbeRays = {PROBES.GetData(), PROBES.GetSize()};
+    // Cross both row and tile boundaries, leaving a partially occupied final group.
+    constexpr uint32 WIDE = 129;
+    constexpr uint32 ROWS = 2;
+    constexpr usize WIDE_PIXELS = usize{WIDE} * ROWS;
+    constexpr uint32 TILES = 3;
+    StaticArray<rr::ReferenceProbeRay, WIDE_PIXELS> wideRays;
+    for (usize i = 0; i < WIDE_PIXELS; ++i)
+    {
+        wideRays[i] = PROBES[i % PIXELS];
+        if (i % 2 == 0)
+        {
+            wideRays[i].DirectionWorld = {0, 0, -1};
+        }
+    }
+    const rr::ReferenceStrandCaptureDescription wideMaterial{ .Spans = {spans.GetData(), 1}, .Absorption = {} };
+    rr::ReferenceCaptureDescription wide = description;
+    wide.StrandsOrNull = &wideMaterial;
+    wide.Width = WIDE;
+    wide.Height = ROWS;
+    wide.TargetSamples = 2;
+    wide.ProbeRays = {wideRays.GetData(), WIDE_PIXELS};
+    StaticArray<rr::ReferencePixel, WIDE_PIXELS> widePixels;
+    CaptureAndRejectReplacement(gpu, wide, surface, widePixels, TILES);
+    for (usize i = 0; i < WIDE_PIXELS; ++i)
+    {
+        CHECK(widePixels[i].Samples == wide.TargetSamples);
+        CHECK(widePixels[i].Emission == (i % 2 == 0 ? wide.Environment : math::Vector3{}));
+    }
     constexpr math::Vector3 DARK{0.9F, 1.3F, 1.8F};
     constexpr math::Vector3 LIGHT{0.04F, 0.07F, 0.11F};
     for (const usize count : {usize{1}, STRANDS})
@@ -250,6 +285,32 @@ TEST_CASE("Compact curved strands render through CPU and GPU reference capture",
                 if (count > 1)
                 {
                     CHECK(indirectRed > 0);
+                }
+                if (count == STRANDS && absorption == LIGHT && seed == 7)
+                {
+                    // Change only identity. Revisiting different spans of a single physical fiber must
+                    // move every escaped path out of the multi-ID channel without changing the integral.
+                    StaticArray<rr::ReferenceStrandSpan, STRANDS> sameFiber = spans;
+                    for (rr::ReferenceStrandSpan& span : sameFiber)
+                    {
+                        span.Strand = 0;
+                    }
+                    rr::ReferenceStrandCaptureDescription grouped = material;
+                    grouped.Spans = {sameFiber.GetData(), count};
+                    grouped.ShouldGroupByStrand = true;
+                    rr::ReferenceCaptureDescription study = description;
+                    study.StrandsOrNull = &grouped;
+                    for (CaptureFixture* fixture : {&cpu, &gpu})
+                    {
+                        Pixels single;
+                        CaptureAndRejectReplacement(*fixture, study, surface, single);
+                        for (usize pixel = 0; pixel < PIXELS; ++pixel)
+                        {
+                            CHECK(single[pixel].Indirect == math::Vector3{});
+                            CHECK(math::Length(single[pixel].Radiance - scalar[pixel].Radiance) <= LINEAR_TOLERANCE);
+                            CHECK(single[pixel].Direct == single[pixel].Radiance);
+                        }
+                    }
                 }
             }
         }

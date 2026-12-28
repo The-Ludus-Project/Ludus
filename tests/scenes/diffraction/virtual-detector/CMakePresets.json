@@ -1,0 +1,18 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "linux-clang-development",
+      "displayName": "Virtual detector diffraction Worlds",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/virtual-detector-diffraction"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-clang-development",
+      "configurePreset": "linux-clang-development",
+      "targets": ["virtual_detector_diffraction"]
+    }
+  ]
+}

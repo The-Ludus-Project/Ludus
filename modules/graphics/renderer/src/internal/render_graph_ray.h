@@ -10,6 +10,19 @@ class RenderGraph;
 
 namespace ludus::graphics::renderer::internal
 {
+/// Extent and accumulation of one graph ray launch, for the GPU job and the CPU dispatch alike.
+struct GraphRayLaunch final
+{
+    foundation::uint32 Width = 0;               ///< Image pixels per row; one for work items.
+    foundation::uint32 Height = 0;              ///< Image rows; one for work items.
+    foundation::uint32 WorkItemCount = 0;       ///< Buffer-only launch items; zero for an image launch.
+    foundation::uint32 AccumulationSamples = 0; ///< Sample limit; zero accumulates without an authored limit.
+};
+/// Describe the view of a graph ray launch to the shared scene packing. The caller sets Seed.
+/// @return Whether the camera has a supported (conventional, finite) depth range; outDescription is unchanged if not.
+[[nodiscard]] bool TryMakeGraphRayCapture(const ViewDescription& camera,
+                                          const GraphRayLaunch& launch,
+                                          ReferenceCaptureDescription& outDescription) noexcept;
 /// One immutable ray invocation's scene inputs and owned GPU job.
 /// The borrowed renderer context outlives this owner. All calls use the RHI owner
 /// thread between frames. Sequence command ownership belongs to the graph Scene.

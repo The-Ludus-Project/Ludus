@@ -325,9 +325,17 @@ void RendererWorkspace::refreshGraphCodeDiagnostics()
 void RendererWorkspace::setUpGraphCodeFormatting(CodeDocumentTab& inoutTab)
 {
     CodeEditor& editor = inoutTab.GetEditor();
+    editor.SetFormatSelectionUnavailableReason(DescribeRangeFormatting(editor.GetLanguage()));
     if (editor.GetLanguage() == CodeLanguage::Lusl)
     {
         editor.SetCanFormat(true);
+        connect(&editor, &CodeEditor::FormatSelectionRequested, &inoutTab, [this, &inoutTab]() {
+            mSourceStatus->setText(FormatLuslSelection(inoutTab.GetEditor(),
+                                                       inoutTab.GetController(),
+                                                       mProjectRoot,
+                                                       QDir(mDocument.GetPackageRoot()).filePath(inoutTab.GetPath()),
+                                                       mShaderFormatStyle));
+        });
         connect(&editor, &CodeEditor::FormatRequested, &inoutTab, [this, &inoutTab]() {
             mSourceStatus->setText(FormatLuslDocument(inoutTab.GetController(),
                                                       mProjectRoot,
@@ -344,13 +352,10 @@ void RendererWorkspace::setUpGraphCodeFormatting(CodeDocumentTab& inoutTab)
     editor.SetCanFormat(CodeFormatter::IsAvailable());
     connect(&editor, &CodeEditor::FormatRequested, &inoutTab, [this, &inoutTab, formatter]() {
         const QString path = QDir(mDocument.GetPackageRoot()).filePath(inoutTab.GetPath());
-        const bool hasStarted = formatter->Start(MakeShaderFormatter(FindShaderFormatter(), path));
-        inoutTab.GetEditor().SetCanFormat(hasStarted == false);
-        mSourceStatus->setText(formatter->GetMessage());
+        mSourceStatus->setText(requestSlangFormatting(*formatter, path));
     });
-    connect(formatter, &CodeFormatter::Finished, &inoutTab, [this, &editor](bool, const QString& message) {
+    connect(formatter, &CodeFormatter::Finished, &inoutTab, [this](bool, const QString& message) {
         mSourceStatus->setText(message);
-        editor.SetCanFormat(CodeFormatter::IsAvailable());
     });
     connect(&inoutTab, &CodeDocumentTab::SessionClosed, formatter, &CodeFormatter::Cancel);
     connect(&editor, &CodeEditor::ChooseFormatterRequested, &inoutTab, [&inoutTab]() {
@@ -603,6 +608,15 @@ CodeNavigation* RendererWorkspace::OpenNavigationTarget(const CodeNavigationTarg
     if (tab.IsReadOnly() == false)
     {
         tab.SetReadOnlySource(target.Text, explanation);
+        // Nothing here can be formatted, so the refusal leads to the source that generated it.
+        CodeEditor& editor = tab.GetEditor();
+        editor.SetFormatSelectionUnavailableReason(QStringLiteral("Generated shader source is read-only."));
+        connect(&editor, &CodeEditor::UnavailableCommandRequested, &tab, [&tab, source](const QString& message) {
+            tab.GetBanner().ShowOwner(message, source);
+        });
+        connect(&tab.GetBanner(), &CodeConflictBanner::OwnerRequested, this, [this, source]() {
+            static_cast<void>(openShaderCodeTab(source, false));
+        });
     }
     else
     {

@@ -95,7 +95,7 @@ def main() -> int:
             raise RuntimeError("Cannot locate pinned WebGPU headers; build the probe first")
         run([pinned_llvm_tool(ROOT, "clang-tidy"), "--warnings-as-errors=*", str(source / "main.cpp"), "--", *flags,
              "--target=wasm32-unknown-emscripten", f"--sysroot={sysroot}",
-             "-DEMSCRIPTEN", "-isystem", str(sysroot / "include" / "compat"),
+             "-isystem", str(sysroot / "include" / "compat"),
              "-isystem", str(sysroot / "include" / "c++" / "v1"),
              "-isystem", str(headers[0].parent.parent)], env=env)
     else:

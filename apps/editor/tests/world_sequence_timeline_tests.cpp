@@ -1,0 +1,1317 @@
+#include "internal/builtin_world.h"
+#include "internal/preview_viewport.h"
+#include "internal/render_preview.h"
+#include "internal/render_scene.h"
+#include "internal/sequence_time_text.h"
+#include "internal/sequence_timeline_view.h"
+#include "internal/viewport_object_interaction.h"
+#include "internal/world_document.h"
+#include "internal/world_sequence_timeline.h"
+#include "internal/world_workspace.h"
+#include "viewport_fixture.h"
+
+#include <ludus/content/sequence_content/sequence_edit.h>
+#include <ludus/foundation/math/transform.hpp>
+#include <ludus/gameplay/sequencer/scene_extraction.hpp>
+
+#include <ludus/graphics/rhi/rhi.h>
+
+#include <ludus/platform/entropy.h>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <QAction>
+#include <QApplication>
+#include <QComboBox>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QInputDialog>
+#include <QJsonArray>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QMouseEvent>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QSlider>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+#include <QToolButton>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
+
+namespace
+{
+using namespace ludus::editor;
+using namespace Qt::StringLiterals;
+using ludus::foundation::uint32;
+using ludus::foundation::uint64;
+using ludus::foundation::usize;
+namespace math = ludus::foundation::math;
+namespace sequence = ludus::content::sequence_content;
+namespace sequencer = ludus::gameplay::sequencer;
+
+constexpr uint64 SECOND = sequencer::FLICKS_PER_SECOND;
+
+/// A World of built-in primitives with a timeline and viewport, and no Properties panel at all.
+class TimelineFixture final
+{
+public:
+    /// @param hasPresentation Whether the viewport presents images through the GPU.
+    explicit TimelineFixture(bool hasPresentation = false)
+        : mViewport(&mPreview, nullptr, hasPresentation), Timeline(nullptr)
+    {
+        REQUIRE(mDirectory.isValid() == true);
+        Root = QFileInfo(mDirectory.path()).canonicalFilePath();
+        WorldPath = QDir(Root).filePath(QStringLiteral("room.world.json"));
+        QByteArray schema;
+        REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, mError) == true);
+        REQUIRE(World.LoadSchema(schema, mError) == true);
+        REQUIRE(World.New(mError) == true);
+        QObject::connect(&Interaction(),
+                         &ViewportObjectInteraction::PlacementCommitted,
+                         &Timeline,
+                         &WorldSequenceTimeline::StagePlacement);
+        QObject::connect(&Interaction(),
+                         &ViewportObjectInteraction::PlacementGestureChanged,
+                         &Timeline,
+                         &WorldSequenceTimeline::UpdateGesture);
+    }
+
+    QString Place(const QString& preset, const QJsonObject& fields, const QString& name = {})
+    {
+        QString key;
+        REQUIRE(CreateWorldObject(World, ludus::platform::GetSystemEntropySource(), preset, key, mError) == true);
+        QJsonObject components = World.Entity(key).value("components"_L1).toObject();
+        QJsonObject transform = components.value("transform"_L1).toObject();
+        for (QJsonObject::const_iterator field = fields.constBegin(); field != fields.constEnd(); ++field)
+        {
+            transform.insert(field.key(), field.value());
+        }
+        components.insert("transform"_L1, transform);
+        INFO(mError.toStdString());
+        REQUIRE(World.Edit(key, components, name.isEmpty() == true ? preset : name, mError) == true);
+        return key;
+    }
+
+    /// Save the World, load its render scene and select an entity, as opening it in the workspace does.
+    void Open(const QString& selected)
+    {
+        QFile file(WorldPath);
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        REQUIRE(file.write(World.Encode()) > 0);
+        file.close();
+        World.AcknowledgeSave();
+        Reload();
+        Select(selected);
+        Authored = World.Draft();
+        SavedWorld = ReadBytes(WorldPath);
+    }
+
+    void Reload()
+    {
+        RenderScene scene;
+        INFO(mError.toStdString());
+        REQUIRE(RenderScene::Load(Root, World, scene, mError) == true);
+        PreviewCamera camera;
+        camera.Id = QStringLiteral("fixture-camera");
+        camera.Sample.Pose.Position = {0, 0, 20};
+        camera.Sample.Lens.Projection = ludus::gameplay::camera::CameraProjection::PerspectiveInfinite;
+        camera.Sample.Lens.NearPlane = 0.01F;
+        scene.Cameras = {camera};
+        REQUIRE(mPreview.SetScene(scene) == true);
+        mPreview.Navigate(0, {0, 0}, 1, false);
+    }
+
+    void Select(const QString& key)
+    {
+        mSelected = key;
+        Interaction().SetWorld(World, key, true);
+        Interaction().SetActive(true);
+        Timeline.SetWorld(World, WorldPath, Root, mViewport, mPreview, key, true);
+    }
+
+    template <typename Widget>
+    Widget& Find(const char* name)
+    {
+        Widget* widgetOrNull = Timeline.findChild<Widget*>(QString::fromLatin1(name));
+        INFO(name);
+        REQUIRE(widgetOrNull != nullptr);
+        return *widgetOrNull;
+    }
+
+    void Trigger(const char* name)
+    {
+        QAction& action = Find<QAction>(name);
+        INFO(name);
+        REQUIRE(action.isEnabled() == true);
+        action.trigger();
+    }
+
+    /// Seek by typing a time.
+    void Seek(const QString& time)
+    {
+        QLineEdit& field = Find<QLineEdit>("worldSequenceTick");
+        field.setText(time);
+        Q_EMIT field.editingFinished();
+    }
+
+    /// Pose the selection as a finished gizmo drag does.
+    void Pose(const QString& member, const QJsonArray& values)
+    {
+        QJsonObject placement = Interaction().GetCurrentPlacement();
+        placement.insert(member, values);
+        // A pose equal to the sampled one still keys the channel it names.
+        const QStringList members{QStringLiteral("rotation"), QStringLiteral("position"), QStringLiteral("scale")};
+        Find<QComboBox>("worldSequenceChannel").setCurrentIndex(static_cast<int>(members.indexOf(member)));
+        Timeline.StagePlacement(mSelected, placement);
+    }
+
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+    void PoseKey(const QString& time, const QString& member, const QJsonArray& values)
+    {
+        Seek(time);
+        Pose(member, values);
+        Find<QPushButton>("worldSequenceKey").click();
+    }
+
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+    QTreeWidgetItem& Row(SequenceItemKind kind, const QString& text, const QString& parent = {})
+    {
+        QTreeWidget& outline = Find<QTreeWidget>("worldSequenceOutline");
+        for (QTreeWidgetItemIterator row(&outline); *row != nullptr; ++row)
+        {
+            const bool isNamed = (*row)->text(0) == text || (*row)->text(1) == text;
+            const bool isUnder =
+                parent.isEmpty() == true ||
+                ((*row)->parent() != nullptr && (*row)->parent()->text(0).startsWith(parent + " ("_L1) == true);
+            if ((*row)->data(0, Qt::UserRole).toInt() == static_cast<int>(kind) && isNamed == true && isUnder == true)
+            {
+                return **row;
+            }
+        }
+        QStringList rows;
+        for (QTreeWidgetItemIterator row(&outline); *row != nullptr; ++row)
+        {
+            rows.append(QStringList{(*row)->text(0), (*row)->text(1), (*row)->text(2)}.join(" | "_L1));
+        }
+        FAIL("No timeline row " << text.toStdString() << " in\n" << rows.join('\n'_L1).toStdString());
+        return *outline.invisibleRootItem();
+    }
+
+    void SelectRow(SequenceItemKind kind, const QString& text, const QString& parent = {})
+    {
+        Find<QTreeWidget>("worldSequenceOutline").setCurrentItem(&Row(kind, text, parent));
+    }
+
+    SequenceTimelineView& View()
+    {
+        return Find<SequenceTimelineView>("worldSequenceView");
+    }
+
+    math::Affine3 Sampled(const QString& key)
+    {
+        const RenderScene scene = mPreview.MakeSequencePreviewScene();
+        for (const PreviewObject& object : scene.Objects)
+        {
+            if (object.Id == key)
+            {
+                return object.Transform;
+            }
+        }
+        FAIL("No object " << key.toStdString());
+        return {};
+    }
+
+    /// What is saved is what capture reads, so compare against a fresh read of the file.
+    sequence::SequenceDocument Save(const char* name = "clip.luseq.json")
+    {
+        const QString path = QDir(Root).filePath(QString::fromLatin1(name));
+        REQUIRE(Timeline.SaveSequence(path) == true);
+        EditorSequenceSource saved;
+        REQUIRE(WorldSequenceTimeline::ReadProjectSequence(Root, path, saved, mError) == true);
+        return ludus::foundation::Move(saved.Document);
+    }
+
+    void OpenClip(const char* name)
+    {
+        const QString path = QDir(Root).filePath(QString::fromLatin1(name));
+        EditorSequenceSource saved;
+        REQUIRE(WorldSequenceTimeline::ReadProjectSequence(Root, path, saved, mError) == true);
+        REQUIRE(Timeline.OpenSequence(path, saved) == true);
+    }
+
+    QString ProblemText()
+    {
+        return Find<QLabel>("worldSequenceProblem").text();
+    }
+
+    void CheckWorldUnchanged()
+    {
+        CHECK(World.Draft() == Authored);
+        CHECK(World.Dirty() == false);
+        CHECK(ReadBytes(WorldPath) == SavedWorld);
+    }
+
+    static QByteArray ReadBytes(const QString& path)
+    {
+        QFile file(path);
+        REQUIRE(file.open(QIODevice::ReadOnly) == true);
+        return file.readAll();
+    }
+
+    ViewportObjectInteraction& Interaction()
+    {
+        return mViewport.GetObjectInteraction();
+    }
+    RenderPreview& Preview()
+    {
+        return mPreview;
+    }
+    PreviewViewport& Viewport()
+    {
+        return mViewport;
+    }
+
+    QString Root;
+    QString WorldPath;
+    WorldDocument World;
+    QJsonObject Authored;
+    QByteArray SavedWorld;
+
+private:
+    QTemporaryDir mDirectory;
+    QString mError;
+    QString mSelected;
+    RenderPreview mPreview;
+    PreviewViewport mViewport;
+
+public:
+    WorldSequenceTimeline Timeline;
+};
+
+/// Answer the next modal prompt; an empty optional presses Escape.
+void AnswerPrompt(QObject& inoutContext, const QString& text, bool isAccepted)
+{
+    QTimer::singleShot(0, &inoutContext, [text, isAccepted]() {
+        QInputDialog* dialogOrNull = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+        REQUIRE(dialogOrNull != nullptr);
+        dialogOrNull->setTextValue(text);
+        if (isAccepted == true)
+        {
+            dialogOrNull->accept();
+        }
+        else
+        {
+            QTest::keyClick(dialogOrNull, Qt::Key_Escape);
+        }
+    });
+}
+
+void CheckNear(const math::Affine3& actual, const math::Affine3& expected)
+{
+    constexpr double MARGIN = 1e-4;
+    for (usize column = 0; column < 3; ++column)
+    {
+        CHECK(math::Length(actual.Columns[column] - expected.Columns[column]) == Catch::Approx(0).margin(MARGIN));
+    }
+    CHECK(math::Length(actual.Translation - expected.Translation) == Catch::Approx(0).margin(MARGIN));
+}
+
+const sequence::SequenceTrackRecord&
+TrackOf(const sequence::SequenceDocument& document, sequencer::SequenceChannel channel, usize occurrence = 0)
+{
+    for (const sequence::SequenceTrackRecord& track : document.Tracks)
+    {
+        if (track.Channel == channel && occurrence-- == 0)
+        {
+            return track;
+        }
+    }
+    FAIL("No such track");
+    return document.Tracks[0];
+}
+
+QList<uint64> KeyTicks(const sequence::SequenceDocument& document, uint64 trackId)
+{
+    QList<uint64> ticks;
+    const usize trackIndex = sequence::FindSequenceTrack(document, trackId);
+    sequence::SequenceKey key;
+    for (usize index = 0; sequence::TryGetSequenceKey(document, trackIndex, index, key) == true; ++index)
+    {
+        ticks.append(key.Tick);
+    }
+    return ticks;
+}
+} // namespace
+
+/// Answer the next confirmation: click its action, or press Return on the default button, which must be Cancel.
+void AnswerConfirmation(QObject& inoutContext, const QString& expectedDetails, bool isAccepted)
+{
+    QTimer::singleShot(0, &inoutContext, [expectedDetails, isAccepted]() {
+        QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        REQUIRE(dialogOrNull != nullptr);
+        CHECK(dialogOrNull->defaultButton() == dialogOrNull->button(QMessageBox::Cancel));
+        INFO(dialogOrNull->informativeText().toStdString());
+        CHECK(dialogOrNull->informativeText().contains(expectedDetails) == true);
+        for (QAbstractButton* button : dialogOrNull->buttons())
+        {
+            if (isAccepted == true && dialogOrNull->buttonRole(button) == QMessageBox::AcceptRole)
+            {
+                button->click();
+                return;
+            }
+        }
+        QTest::keyClick(dialogOrNull, Qt::Key_Return);
+    });
+}
+
+TEST_CASE("Sequence times are written and read exactly in every timeline unit",
+          "[editor][world][sequence-timeline][sequence-time]")
+{
+    const SequenceTimeUnit seconds{ .Kind = SequenceTimeUnitKind::Seconds, .Rate = {60} };
+    const SequenceTimeUnit ticks{ .Kind = SequenceTimeUnitKind::Ticks, .Rate = {60} };
+    CHECK(FormatSequenceTime(SECOND * 3 / 2, SECOND, seconds) == QStringLiteral("1.5 s"));
+    CHECK(FormatSequenceTime(1, SECOND, seconds).startsWith(QStringLiteral("≈")) == true);
+    CHECK(FormatSequenceTime(12, SECOND, ticks) == QStringLiteral("12 t"));
+    // Thanks to Horvath and the Facebook Flicks contributors: every grid here lands on whole flicks.
+    for (const sequencer::SequenceFrameRate rate :
+         {sequencer::SequenceFrameRate{24}, {24'000, 1001}, {30'000, 1001}, {60}, {90}})
+    {
+        const SequenceTimeUnit frames{ .Kind = SequenceTimeUnitKind::Frames, .Rate = rate };
+        uint64 tick = 0;
+        for (int frame = 1; frame <= 200; ++frame)
+        {
+            tick = StepSequenceFrame(tick, SECOND, frames, true);
+            const QString text = QStringLiteral("%1 f").arg(frame);
+            REQUIRE(FormatSequenceTime(tick, SECOND, frames) == text);
+            SequenceTimeText parsed;
+            REQUIRE(TryParseSequenceTime(text, SECOND, frames, parsed) == SequenceTimeParse::Exact);
+            REQUIRE(parsed.Tick == tick);
+        }
+        CHECK(StepSequenceFrame(tick, SECOND, frames, false) < tick);
+        CHECK(SnapSequenceFrame(tick + 1, SECOND, frames) == tick);
+        CHECK(StepSequenceFrame(tick + 1, SECOND, frames, false) == tick);
+        CHECK(StepSequenceFrame(0, SECOND, frames, false) == 0);
+    }
+    constexpr uint32 AUDIO_RATE = 48'000;
+    SequenceTimeText time;
+    CHECK(TryParseSequenceTime(QStringLiteral("0.5"), AUDIO_RATE, seconds, time) == SequenceTimeParse::Exact);
+    CHECK(time.Tick == AUDIO_RATE / 2);
+    CHECK(TryParseSequenceTime(QStringLiteral("-12 f"),
+                               AUDIO_RATE,
+                               {
+                                   .Rate = {24},
+                               },
+                               time) == SequenceTimeParse::Exact);
+    CHECK(time.Tick == AUDIO_RATE / 2);
+    CHECK(time.IsNegative == true);
+    CHECK(TryParseSequenceTime(QStringLiteral("0.00001 s"), AUDIO_RATE, seconds, time) ==
+          SequenceTimeParse::BetweenTicks);
+    for (const char* text : {"", "s", "1.2.3", "one", "1e9", "99999999999999999999"})
+    {
+        CHECK(TryParseSequenceTime(QString::fromLatin1(text), AUDIO_RATE, seconds, time) == SequenceTimeParse::Invalid);
+    }
+    // A timebase coarser than the frame rate still steps, and never past the next representable time.
+    const SequenceTimeUnit fast{ .Kind = SequenceTimeUnitKind::Frames, .Rate = {120} };
+    CHECK(StepSequenceFrame(3, 24, fast, true) == 4);
+    CHECK(StepSequenceFrame(3, 24, fast, false) == 2);
+}
+
+TEST_CASE("Two objects and a camera animate together while one track is edited, muted and undone",
+          "[editor][world][sequence-timeline]")
+{
+    // Independent object motions on one timeline follow Hackathorn, Anima II: A 3-D Color Animation System
+    // (SIGGRAPH '77, section 3.3), which issue #1189 adapts to typed tracks and explicit writers.
+    TimelineFixture fixture;
+    const QString left = fixture.Place(QStringLiteral("Cube"), {{"x"_L1, -2}}, QStringLiteral("Lift"));
+    const QString right = fixture.Place(QStringLiteral("Cube"), {{"x"_L1, 2}}, QStringLiteral("Lift door"));
+    fixture.Open(left);
+    fixture.Timeline.CreateSequence();
+    REQUIRE(fixture.Timeline.IsPreviewing() == true);
+    fixture.Trigger("worldSequenceAddCamera");
+    fixture.Trigger("worldSequenceCameraKey");
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {-2, 0, 0});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("position"), {-2, 4, 0});
+    fixture.Select(right);
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {2, 0, 0});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("position"), {2, 0, 6});
+    fixture.Seek(QStringLiteral("0.5 s"));
+    const math::Affine3 leftHalf = fixture.Sampled(left);
+    const math::Affine3 rightHalf = fixture.Sampled(right);
+    CHECK(leftHalf.Translation.Y == Catch::Approx(2));
+    CHECK(rightHalf.Translation.Z == Catch::Approx(3));
+
+    // Mute one track: only its object returns to the authored pose.
+    QTreeWidgetItem& track = fixture.Row(SequenceItemKind::Track, QStringLiteral("Position"), QStringLiteral("Lift"));
+    track.setCheckState(0, Qt::Unchecked);
+    REQUIRE(QTest::qWaitFor([&]() { return fixture.Sampled(left).Translation.Y == 0; }) == true);
+    CHECK(fixture.Sampled(right) == rightHalf);
+    fixture.Trigger("worldSequenceUndoKey");
+    CHECK(fixture.Sampled(left) == leftHalf);
+
+    // Edit one value: the other object and the camera keep their exact samples.
+    fixture.SelectRow(SequenceItemKind::Track, QStringLiteral("Position"), QStringLiteral("Lift"));
+    fixture.Trigger("worldSequenceNextKey");
+    QLineEdit& value = fixture.Find<QLineEdit>("worldSequenceKeyValue");
+    CHECK(value.text() == QStringLiteral("-2, 4, 0 m"));
+    value.setText(QStringLiteral("-2, 8, 0"));
+    QTest::keyClick(&value, Qt::Key_Return);
+    fixture.Seek(QStringLiteral("0.5 s"));
+    CHECK(fixture.Sampled(left).Translation.Y == Catch::Approx(4));
+    CHECK(fixture.Sampled(right) == rightHalf);
+
+    // A second enabled writer is refused by name, and the accepted sample stays on screen.
+    fixture.SelectRow(SequenceItemKind::Track, QStringLiteral("Position"), QStringLiteral("Lift"));
+    fixture.Trigger("worldSequenceDuplicate");
+    const math::Affine3 accepted = fixture.Sampled(left);
+    const uint64 revision = fixture.Preview().GetSequencePreviewRevision();
+    fixture.Trigger("worldSequenceMute");
+    CHECK(fixture.ProblemText().contains(fixture.World.GetQualifiedEntityName(left) +
+                                         QStringLiteral(" Position and ")) == true);
+    CHECK(fixture.ProblemText().contains(fixture.World.GetQualifiedEntityName(left) +
+                                         QStringLiteral(" Position · Take 2")) == true);
+    CHECK(fixture.Sampled(left) == accepted);
+    CHECK(fixture.Preview().GetSequencePreviewRevision() == revision);
+    fixture.Find<QPushButton>("worldSequenceRepair").click();
+    CHECK(fixture.ProblemText().isEmpty() == true);
+    CHECK(fixture.Sampled(left) == accepted);
+
+    const sequence::SequenceDocument saved = fixture.Save();
+    REQUIRE(saved.Bindings.GetSize() == 3);
+    CHECK(saved.CameraSelection.GetSize() == 1);
+    fixture.Timeline.StopPreview();
+    fixture.OpenClip("clip.luseq.json");
+    fixture.Seek(QStringLiteral("0.5 s"));
+    CHECK(fixture.Sampled(left) == accepted);
+    CHECK(fixture.Sampled(right) == rightHalf);
+    fixture.CheckWorldUnchanged();
+}
+
+TEST_CASE("Shifting one channel keeps every other key, and seeking equals playing",
+          "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("position"), {4, 0, 0});
+    fixture.PoseKey(QStringLiteral("0.5 s"), QStringLiteral("rotation"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("rotation"), {0, 60, 0});
+    const sequence::SequenceDocument before = fixture.Save();
+    const uint64 position = TrackOf(before, sequencer::SequenceChannel::Translation).TrackId;
+    const uint64 rotation = TrackOf(before, sequencer::SequenceChannel::Rotation).TrackId;
+
+    fixture.SelectRow(SequenceItemKind::Track, QStringLiteral("Rotation"));
+    AnswerPrompt(fixture.Timeline, QStringLiteral("0.25 s"), true);
+    fixture.Trigger("worldSequenceShiftTrack");
+    const sequence::SequenceDocument shifted = fixture.Save();
+    CHECK(KeyTicks(shifted, rotation) == QList<uint64>{SECOND * 3 / 4, SECOND * 5 / 4});
+    CHECK(KeyTicks(shifted, position) == KeyTicks(before, position));
+
+    // A shift that would pass zero keeps the document and offers another try.
+    AnswerPrompt(fixture.Timeline, QStringLiteral("-2 s"), true);
+    fixture.Trigger("worldSequenceShiftTrack");
+    CHECK(fixture.ProblemText().isEmpty() == false);
+    CHECK(fixture.Find<QPushButton>("worldSequenceRepair").isHidden() == false);
+    CHECK(KeyTicks(fixture.Save(), rotation) == KeyTicks(shifted, rotation));
+
+    // Playback samples from the clock, so the same instant reached by seeking is identical.
+    fixture.Seek(QStringLiteral("0 s"));
+    fixture.Trigger("worldSequencePlay");
+    REQUIRE(fixture.Timeline.IsPlaying() == true);
+    constexpr uint64 STARTED = 1'000;
+    constexpr uint64 HALF_SECOND = 500'000'000;
+    fixture.Timeline.AdvancePlayback(STARTED);
+    fixture.Timeline.AdvancePlayback(STARTED + HALF_SECOND);
+    fixture.Timeline.AdvancePlayback(STARTED + 2 * HALF_SECOND);
+    CHECK(fixture.Timeline.GetPlayheadTick() == SECOND);
+    const math::Affine3 played = fixture.Sampled(cube);
+    fixture.Seek(QStringLiteral("0.5 s"));
+    CHECK(fixture.Timeline.IsPlaying() == false);
+    fixture.Seek(QStringLiteral("1 s"));
+    CHECK(fixture.Sampled(cube) == played);
+
+    fixture.Trigger("worldSequenceUndoKey");
+    CHECK(KeyTicks(fixture.Save(), rotation) == KeyTicks(before, rotation));
+    fixture.CheckWorldUnchanged();
+}
+
+TEST_CASE("The timeline outline navigates and edits exact keys from the keyboard and keeps rejected drafts",
+          "[editor][world][sequence-timeline]")
+{
+    // A navigable textual outline synchronized with the playhead follows Huh et al., AVscript (CHI 2023, sections
+    // 4.2.2-4.2.3), which issue #1189 adapts to authored bindings and keys.
+    TimelineFixture fixture;
+    const QString lamp = fixture.Place(QStringLiteral("Cube"), {}, QStringLiteral("Lamp"));
+    const QString twin = fixture.Place(QStringLiteral("Cube"), {{"x"_L1, 5}}, QStringLiteral("Lamp"));
+    fixture.Open(lamp);
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("position"), {0, 2, 0});
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("rotation"), {0, 0, 0});
+    fixture.Select(twin);
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {5, 0, 0});
+    QTreeWidget& outline = fixture.Find<QTreeWidget>("worldSequenceOutline");
+    REQUIRE(outline.topLevelItemCount() == 2);
+    // Equal names stay distinguishable in the text itself.
+    CHECK(outline.topLevelItem(0)->text(0) != outline.topLevelItem(1)->text(0));
+
+    QTreeWidgetItem* positionOrNull = outline.topLevelItem(0)->child(0);
+    REQUIRE(positionOrNull->text(0) == QStringLiteral("Position"));
+    outline.setCurrentItem(positionOrNull);
+    QTest::keyClick(&outline, Qt::Key_Right);
+    QTest::keyClick(&outline, Qt::Key_Down);
+    QTest::keyClick(&outline, Qt::Key_Down);
+    REQUIRE(outline.currentItem() != nullptr);
+    CHECK(outline.currentItem()->text(1) == QStringLiteral("1 s"));
+    CHECK(outline.currentItem()->text(2) == QStringLiteral("0, 2, 0 m"));
+    CHECK(outline.currentItem()->text(3) == QStringLiteral("Linear"));
+    CHECK(fixture.Timeline.GetPlayheadTick() == SECOND);
+
+    // A duplicate time keeps the typed draft and names the collision beside it.
+    QLineEdit& time = fixture.Find<QLineEdit>("worldSequenceKeyTime");
+    QTest::keyClick(&outline, Qt::Key_Return);
+    time.setText(QStringLiteral("0 s"));
+    const sequence::SequenceDocument before = fixture.Save();
+    const uint64 track = TrackOf(before, sequencer::SequenceChannel::Translation).TrackId;
+    QTest::keyClick(&time, Qt::Key_Return);
+    CHECK(time.text() == QStringLiteral("0 s"));
+    CHECK(fixture.ProblemText().contains(QStringLiteral("already has a key at 0 s")) == true);
+    CHECK(KeyTicks(fixture.Save(), track) == KeyTicks(before, track));
+    // The same field, corrected, applies through the same operation as a drag.
+    time.setText(QStringLiteral("1.5"));
+    QTest::keyClick(&time, Qt::Key_Return);
+    CHECK(fixture.ProblemText().isEmpty() == true);
+    CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{0, SECOND * 3 / 2});
+    CHECK(fixture.View().GetSelection() ==
+          SequenceItem{ .Kind = SequenceItemKind::Key, .Id = track, .Tick = SECOND * 3 / 2 });
+
+    // Reordering rows keeps the exact key selected.
+    const SequenceItem selected = fixture.View().GetSelection();
+    QTest::keyClick(&outline, Qt::Key_Down, Qt::AltModifier);
+    CHECK(outline.topLevelItem(0)->child(0)->text(0) == QStringLiteral("Rotation"));
+    CHECK(fixture.View().GetSelection() == selected);
+    CHECK(outline.currentItem()->text(1) == QStringLiteral("1.5 s"));
+    QTest::keyClick(&outline, Qt::Key_Z, Qt::ControlModifier);
+    CHECK(outline.topLevelItem(0)->child(0)->text(0) == QStringLiteral("Position"));
+
+    // The repairs apply what they name.
+    time.setText(QStringLiteral("0 s"));
+    QTest::keyClick(&time, Qt::Key_Return);
+    QPushButton& replace = fixture.Find<QPushButton>("worldSequenceAlternativeRepair");
+    CHECK(replace.text() == QStringLiteral("Replace That Key"));
+    // Replacing discards a key, so it names that key first and Cancel is the default.
+    AnswerConfirmation(fixture.Timeline, QStringLiteral("key at 0 s"), false);
+    replace.click();
+    CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{0, SECOND * 3 / 2});
+    CHECK(fixture.ProblemText().contains(QStringLiteral("already has a key at 0 s")) == true);
+    AnswerConfirmation(fixture.Timeline, QStringLiteral("key at 0 s"), true);
+    replace.click();
+    CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{0});
+    fixture.CheckWorldUnchanged();
+}
+
+TEST_CASE("A scaled moving parent carries a rotating child's shear and an untracked sibling",
+          "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    const QString child = fixture.Place(QStringLiteral("Cube"), {{"x"_L1, 1}, {"sy"_L1, 2}}, QStringLiteral("Child"));
+    const QString sibling = fixture.Place(QStringLiteral("Cube"), {{"y"_L1, 1}, {"rz"_L1, 30}});
+    const QString parent = fixture.Place(QStringLiteral("Hinge"), {});
+    QString error;
+    REQUIRE(fixture.World.SetTransformParent({child, sibling}, parent, error) == true);
+    fixture.Open(parent);
+    fixture.Timeline.CreateSequence();
+    const math::Affine3 siblingRest = fixture.Sampled(sibling);
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("position"), {0, 0, 4});
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("scale"), {1, 1, 1});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("scale"), {3, 1, 1});
+    fixture.Select(child);
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("rotation"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("rotation"), {0, 0, 45});
+
+    const math::Affine3 parentToWorld{ .Columns = {{3, 0, 0}, {0, 1, 0}, {0, 0, 1}}, .Translation = {0, 0, 4} };
+    const math::TransformTRS childToParent
+    {
+        .Translation = {1, 0, 0},
+        .Rotation = WorldDocument::MakeScenePlacementRotation({0, 0, 45}),
+        .Scale = {1, 2, 1},
+    };
+    const math::Affine3 childToWorld = math::Compose(parentToWorld, math::ToAffine3(childToParent));
+    CheckNear(fixture.Sampled(child), childToWorld);
+    // The composed axes are no longer perpendicular; a decomposed transform would have lost that.
+    CHECK(math::Abs(math::Dot(fixture.Sampled(child).Columns[0], fixture.Sampled(child).Columns[1])) > 1);
+    const math::Affine3 siblingPosed = fixture.Sampled(sibling);
+    CheckNear(siblingPosed, math::Compose(parentToWorld, siblingRest));
+
+    // Editing only the child leaves the parent and sibling exactly where they were.
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("rotation"), {0, 0, 20});
+    CHECK(fixture.Sampled(sibling) == siblingPosed);
+    fixture.CheckWorldUnchanged();
+}
+
+TEST_CASE("A world position keys the parent-local value at the playhead and can be cancelled or undone",
+          "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    const QString child = fixture.Place(QStringLiteral("Cube"), {{"x"_L1, 1}}, QStringLiteral("Child"));
+    const QString parent = fixture.Place(QStringLiteral("Hinge"), {});
+    QString error;
+    REQUIRE(fixture.World.SetTransformParent({child}, parent, error) == true);
+    fixture.Open(parent);
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("rotation"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("rotation"), {0, 0, 90});
+    fixture.Select(child);
+    fixture.Seek(QStringLiteral("1 s"));
+    CHECK(fixture.Sampled(child).Translation.Y == Catch::Approx(1));
+    const usize trackCount = fixture.Save().Tracks.GetSize();
+
+    AnswerPrompt(fixture.Timeline, QStringLiteral("5, 5, 5"), false);
+    fixture.Trigger("worldSequenceWorldPosition");
+    CHECK(fixture.Save().Tracks.GetSize() == trackCount);
+
+    AnswerPrompt(fixture.Timeline, QStringLiteral("0, 3, 2"), true);
+    fixture.Trigger("worldSequenceWorldPosition");
+    const math::Vector3 keyed = fixture.Sampled(child).Translation;
+    CHECK(math::Length(keyed - math::Vector3{0, 3, 2}) < 1e-4F);
+    const sequence::SequenceDocument saved = fixture.Save();
+    sequence::SequenceKey key;
+    const uint64 track = TrackOf(saved, sequencer::SequenceChannel::Translation).TrackId;
+    REQUIRE(sequence::TryGetSequenceKey(saved, sequence::FindSequenceTrack(saved, track), 0, key) == true);
+    CHECK(key.Tick == SECOND);
+    CHECK(math::Length(key.Vector - math::Vector3{3, 0, 2}) < 1e-4F);
+    fixture.Trigger("worldSequenceUndoKey");
+    CHECK(fixture.Save().Tracks.GetSize() == trackCount);
+
+    // A gizmo drag under the moving parent works in the parent's frame at this time, even while an older image shows.
+    ViewportObjectInteraction& interaction = fixture.Interaction();
+    interaction.SetTool(ViewportObjectInteraction::Tool::Move);
+    fixture.Pose(QStringLiteral("position"), {2, 0, 0});
+    CHECK(fixture.Sampled(child).Translation.Y == Catch::Approx(2));
+    fixture.Seek(QStringLiteral("0.5 s"));
+    CHECK(fixture.Interaction().GetCurrentPlacement().value("position"_L1) == QJsonArray{1, 0, 0});
+    fixture.CheckWorldUnchanged();
+}
+
+TEST_CASE("Requested and presented sample times stay separate while images lag", "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("0.5 s"), QStringLiteral("position"), {1, 0, 0});
+    fixture.PoseKey(QStringLiteral("1.5 s"), QStringLiteral("position"), {9, 0, 0});
+    const QLabel& presentation = fixture.Find<QLabel>("worldSequencePresentation");
+    CHECK(presentation.text().contains(QStringLiteral("not drawn yet")) == true);
+
+    fixture.Seek(QStringLiteral("0.25 s"));
+    const uint64 slow = fixture.Preview().GetSequencePreviewRevision();
+    fixture.Seek(QStringLiteral("1 s"));
+    const uint64 current = fixture.Preview().GetSequencePreviewRevision();
+    REQUIRE(current > slow);
+    fixture.Timeline.RecordPresentedRevision(slow);
+    CHECK(presentation.text().contains(QStringLiteral("showing 0.25 s (between keys at 0 s and 0.5 s)")) == true);
+    CHECK(presentation.text().contains(QStringLiteral("requested 1 s (between keys at 0.5 s and 1.5 s)")) == true);
+    fixture.Timeline.RecordPresentedRevision(current);
+    CHECK(presentation.text().contains(QStringLiteral("showing 1 s")) == true);
+    CHECK(presentation.text().contains(QStringLiteral("requested")) == false);
+    // A late completion of the older sample changes neither the report nor the pose.
+    fixture.Timeline.RecordPresentedRevision(slow);
+    CHECK(presentation.text().contains(QStringLiteral("showing 1 s")) == true);
+    CHECK(fixture.Sampled(cube).Translation.X == Catch::Approx(5));
+
+    // Slow presentation skips samples; the preview clock still decides the next one.
+    fixture.Trigger("worldSequencePlay");
+    constexpr uint64 QUARTER_SECOND = 250'000'000;
+    fixture.Timeline.AdvancePlayback(0);
+    fixture.Timeline.AdvancePlayback(QUARTER_SECOND);
+    CHECK(fixture.Timeline.GetPlayheadTick() == SECOND * 5 / 4);
+    CHECK(presentation.text().contains(QStringLiteral("showing 1 s")) == true);
+    CHECK(presentation.text().contains(QStringLiteral("requested 1.25 s")) == true);
+}
+
+TEST_CASE("Dragging a key snaps, cancels on Escape and keeps its identity across zoom and collapse",
+          "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("position"), {1, 0, 0});
+    fixture.PoseKey(QStringLiteral("0.5 s"), QStringLiteral("rotation"), {0, 10, 0});
+    fixture.Timeline.resize(1100, 420);
+    fixture.Timeline.show();
+    QApplication::processEvents();
+    const sequence::SequenceDocument before = fixture.Save();
+    const uint64 track = TrackOf(before, sequencer::SequenceChannel::Translation).TrackId;
+    QWidget& canvas = fixture.Find<QWidget>("worldSequenceCanvas");
+    SequenceTimelineView& view = fixture.View();
+    QPoint start;
+    QPoint end;
+    REQUIRE(view.TryGetKeyPosition(track, 0, start) == true);
+    REQUIRE(view.TryGetKeyPosition(track, SECOND, end) == true);
+    REQUIRE(end.x() > start.x());
+    const QPoint half((start.x() + end.x()) / 2, end.y());
+
+    const auto drag = [&](QPoint destination) {
+        QPoint position;
+        REQUIRE(view.TryGetKeyPosition(track, SECOND, position) == true);
+        QTest::mousePress(&canvas, Qt::LeftButton, {}, position);
+        QMouseEvent move(QEvent::MouseMove,
+                         QPointF(destination),
+                         canvas.mapToGlobal(QPointF(destination)),
+                         Qt::LeftButton,
+                         Qt::LeftButton,
+                         {});
+        QApplication::sendEvent(&canvas, &move);
+        REQUIRE(view.IsDraggingKey() == true);
+    };
+    drag(half);
+    QTest::keyClick(&canvas, Qt::Key_Escape);
+    CHECK(view.IsDraggingKey() == false);
+    QTest::mouseRelease(&canvas, Qt::LeftButton, {}, half);
+    CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{0, SECOND});
+
+    drag(half);
+    QTest::mouseRelease(&canvas, Qt::LeftButton, {}, half);
+    const QList<uint64> moved = KeyTicks(fixture.Save(), track);
+    REQUIRE(moved.size() == 2);
+    CHECK(moved[1] % (SECOND / 60) == 0);
+    CHECK(moved[1] < SECOND);
+    CHECK(moved[1] > 0);
+    fixture.Trigger("worldSequenceUndoKey");
+    CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{0, SECOND});
+
+    // The press that starts a drag also restarts a stopped preview, which must not drop the drag.
+    fixture.Timeline.StopPreview();
+    drag(half);
+    QTest::mouseRelease(&canvas, Qt::LeftButton, {}, half);
+    CHECK(fixture.Timeline.IsPreviewing() == true);
+    CHECK(KeyTicks(fixture.Save(), track) == moved);
+    fixture.Trigger("worldSequenceUndoKey");
+
+    // Dropping on another key keeps both and explains why.
+    drag(start);
+    QTest::mouseRelease(&canvas, Qt::LeftButton, {}, start);
+    CHECK(fixture.ProblemText().contains(QStringLiteral("already has a key")) == true);
+    CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{0, SECOND});
+
+    // Align the rotation key with an exact key of another track, and meet a collision there.
+    const SequenceItem selected = view.GetSelection();
+    CHECK(selected == SequenceItem{ .Kind = SequenceItemKind::Key, .Id = track, .Tick = SECOND });
+    QTreeWidget& outline = fixture.Find<QTreeWidget>("worldSequenceOutline");
+    outline.collapseAll();
+    fixture.Trigger("worldSequenceZoomIn");
+    fixture.Trigger("worldSequenceZoomIn");
+    CHECK(view.GetSelection() == selected);
+    CHECK(canvas.grab().isNull() == false);
+    fixture.Trigger("worldSequenceZoomRange");
+    QPoint collapsed;
+    REQUIRE(view.TryGetKeyPosition(track, SECOND, collapsed) == true);
+    CHECK(collapsed.y() < end.y());
+    fixture.CheckWorldUnchanged();
+
+    // With every track muted, the sequence shows the authored World and reports no problem.
+    const math::Affine3 authored{ .Columns = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, .Translation = {0, 0, 0} };
+    fixture.Seek(QStringLiteral("0.75 s"));
+    for (const QString& name : {QStringLiteral("Position"), QStringLiteral("Rotation")})
+    {
+        fixture.SelectRow(SequenceItemKind::Track, name);
+        fixture.Trigger("worldSequenceMute");
+    }
+    CHECK(fixture.ProblemText().isEmpty() == true);
+    CheckNear(fixture.Sampled(cube), authored);
+}
+
+TEST_CASE("A key aligns to an exact key on another track", "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0.5 s"), QStringLiteral("position"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("705600001 t"), QStringLiteral("rotation"), {0, 10, 0});
+    const uint64 track = TrackOf(fixture.Save(), sequencer::SequenceChannel::Translation).TrackId;
+    fixture.SelectRow(SequenceItemKind::Track, QStringLiteral("Position"));
+    fixture.Trigger("worldSequencePreviousKey");
+    QToolButton& edit = fixture.Find<QToolButton>("worldSequenceEditMenu");
+    const auto align = [&]() {
+        Q_EMIT edit.menu()->aboutToShow();
+        for (QAction* action : edit.menu()->findChildren<QAction*>())
+        {
+            if (action->text() == QStringLiteral("Key 1 · ≈1 s"))
+            {
+                action->trigger();
+                return;
+            }
+        }
+        FAIL("The rotation key is not offered");
+    };
+    align();
+    CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{SECOND + 1});
+    fixture.Trigger("worldSequenceUndoKey");
+    fixture.PoseKey(QStringLiteral("705600001 t"), QStringLiteral("position"), {1, 0, 0});
+    fixture.SelectRow(SequenceItemKind::Track, QStringLiteral("Position"));
+    fixture.Trigger("worldSequencePreviousKey");
+    align();
+    CHECK(fixture.ProblemText().contains(QStringLiteral("already has a key")) == true);
+    CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{SECOND / 2, SECOND + 1});
+}
+
+TEST_CASE("Loop wrap, exclusive end and visibility steps follow the authored range",
+          "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    AnswerPrompt(fixture.Timeline, QStringLiteral("0 s to 1 s"), true);
+    QToolButton& timing = fixture.Find<QToolButton>("worldSequenceTimingMenu");
+    const auto chooseTiming = [&](const QString& text) {
+        Q_EMIT timing.menu()->aboutToShow();
+        for (QAction* action : timing.menu()->findChildren<QAction*>())
+        {
+            if (action->text().startsWith(text) == true)
+            {
+                action->trigger();
+                return;
+            }
+        }
+        FAIL("No timing command " << text.toStdString());
+    };
+    chooseTiming(QStringLiteral("Playback Range"));
+    QComboBox& channel = fixture.Find<QComboBox>("worldSequenceChannel");
+    QPushButton& key = fixture.Find<QPushButton>("worldSequenceKey");
+    fixture.Seek(QStringLiteral("0 s"));
+    channel.setCurrentIndex(channel.count() - 1);
+    key.click();
+    CHECK(fixture.Preview().IsHiddenBySequence(cube) == true);
+    fixture.Trigger("worldSequenceEnd");
+    CHECK(fixture.Timeline.GetPlayheadTick() == SECOND - 1);
+    channel.setCurrentIndex(channel.count() - 2);
+    key.click();
+    CHECK(fixture.Preview().IsHiddenBySequence(cube) == false);
+    fixture.Trigger("worldSequencePreviousFrame");
+    CHECK(fixture.Preview().IsHiddenBySequence(cube) == true);
+    // The hidden object keeps its identity and draws nothing.
+    const RenderScene hidden = fixture.Preview().MakeSequencePreviewScene();
+    REQUIRE(hidden.Objects.size() == fixture.Preview().Scene().Objects.size());
+    CHECK(hidden.Objects[0].IsSequenceHidden == true);
+
+    fixture.Trigger("worldSequenceStart");
+    fixture.Trigger("worldSequencePlay");
+    constexpr uint64 NANOSECONDS = 1'000'000'000;
+    fixture.Timeline.AdvancePlayback(0);
+    // One whole second is the first tick again, never the exclusive end.
+    fixture.Timeline.AdvancePlayback(NANOSECONDS);
+    CHECK(fixture.Timeline.GetPlayheadTick() == 0);
+    fixture.Timeline.AdvancePlayback(2 * NANOSECONDS + NANOSECONDS / 4);
+    CHECK(fixture.Timeline.GetPlayheadTick() == SECOND / 4);
+    fixture.Trigger("worldSequencePlay");
+    chooseTiming(QStringLiteral("Loop"));
+    fixture.Trigger("worldSequencePlay");
+    fixture.Timeline.AdvancePlayback(0);
+    fixture.Timeline.AdvancePlayback(5 * NANOSECONDS);
+    CHECK(fixture.Timeline.GetPlayheadTick() == SECOND - 1);
+    CHECK(fixture.Timeline.IsPlaying() == false);
+    fixture.CheckWorldUnchanged();
+}
+
+TEST_CASE("A timebase conversion is exact, undoable or names what must move first",
+          "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    CHECK(fixture.Save().TicksPerSecond == sequencer::FLICKS_PER_SECOND);
+    fixture.PoseKey(QStringLiteral("0.5 s"), QStringLiteral("position"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("705600001 t"), QStringLiteral("position"), {1, 0, 0});
+    const uint64 track = TrackOf(fixture.Save(), sequencer::SequenceChannel::Translation).TrackId;
+    QToolButton& timing = fixture.Find<QToolButton>("worldSequenceTimingMenu");
+    const auto convert = [&](bool shouldAccept) {
+        AnswerConfirmation(fixture.Timeline, QStringLiteral("705600001 t to 705600000 t"), shouldAccept);
+        Q_EMIT timing.menu()->aboutToShow();
+        for (QAction* action : timing.menu()->findChildren<QAction*>())
+        {
+            if (action->text() == QStringLiteral("Convert to 48000"))
+            {
+                action->trigger();
+                return;
+            }
+        }
+        FAIL("No conversion command");
+    };
+    convert(false);
+    CHECK(fixture.Save().TicksPerSecond == sequencer::FLICKS_PER_SECOND);
+    convert(true);
+    const sequence::SequenceDocument converted = fixture.Save();
+    CHECK(converted.TicksPerSecond == 48'000);
+    CHECK(KeyTicks(converted, track) == QList<uint64>{24'000, 48'000});
+    CHECK(fixture.Timeline.GetPlayheadTick() == 48'000);
+    fixture.Trigger("worldSequenceUndoKey");
+    CHECK(fixture.Save().TicksPerSecond == sequencer::FLICKS_PER_SECOND);
+    CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{SECOND / 2, SECOND + 1});
+}
+
+TEST_CASE("A turn beyond half a circle offers the middle key it needs", "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {{"x"_L1, 1}});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("rotation"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("rotation"), {0, 0, 270});
+    CHECK(fixture.ProblemText().contains(QStringLiteral("270°")) == true);
+    // Two keys alone turn the short way, through -45 degrees.
+    fixture.Seek(QStringLiteral("0.5 s"));
+    CHECK(fixture.Sampled(cube).Columns[0].Y == Catch::Approx(-math::Sqrt(0.5)));
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("rotation"), {0, 0, 90});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("rotation"), {0, 0, 270});
+    QPushButton& repair = fixture.Find<QPushButton>("worldSequenceRepair");
+    REQUIRE(repair.isHidden() == false);
+    CHECK(repair.text() == QStringLiteral("Add Middle Key at 0.5 s"));
+    repair.click();
+    fixture.Seek(QStringLiteral("0.5 s"));
+    CHECK(fixture.Sampled(cube).Columns[0].X == Catch::Approx(-math::Sqrt(0.5)));
+    fixture.Seek(QStringLiteral("0.25 s"));
+    CHECK(fixture.Sampled(cube).Columns[0].Y > 0.9F);
+    const math::Affine3 quarter = fixture.Sampled(cube);
+    static_cast<void>(fixture.Save());
+    fixture.OpenClip("clip.luseq.json");
+    fixture.Seek(QStringLiteral("0.25 s"));
+    CHECK(fixture.Sampled(cube) == quarter);
+}
+
+TEST_CASE("Reframing a take edits only cameras and returns to the previous view", "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    RenderPreview& preview = fixture.Preview();
+    const ludus::gameplay::camera::CameraSample authored = preview.GetVisibleCameraSample();
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("position"), {3, 0, 0});
+    fixture.Seek(QStringLiteral("1 s"));
+    const math::Affine3 take = fixture.Sampled(cube);
+    QComboBox& view = fixture.Find<QComboBox>("worldSequenceCameraView");
+    const auto choose = [&](int index) {
+        view.setCurrentIndex(index);
+        Q_EMIT view.activated(index);
+    };
+    // Without a camera the choice explains itself and offers one.
+    choose(1);
+    CHECK(view.currentIndex() == 0);
+    CHECK(fixture.ProblemText().contains(QStringLiteral("no camera")) == true);
+    fixture.Find<QPushButton>("worldSequenceRepair").click();
+    fixture.Trigger("worldSequenceCameraKey");
+
+    preview.Navigate(-1, {60, 10}, 1, false);
+    fixture.Trigger("worldSequenceAddCamera");
+    fixture.Trigger("worldSequenceCut");
+    REQUIRE(fixture.Save().CameraSelection.GetSize() == 2);
+    choose(1);
+    CHECK(preview.IsShowingSequenceCamera() == true);
+    const math::Vector3d shot = preview.GetVisibleCameraSample().Pose.Position;
+    preview.Orbit(40, 0);
+    CHECK(preview.GetVisibleCameraSample().Pose.Position == shot);
+    fixture.Seek(QStringLiteral("0 s"));
+    CHECK(preview.GetVisibleCameraSample().Pose.Position == authored.Pose.Position);
+
+    // Pilot: navigation starts at the shot, a key keeps the new pose, and leaving restores the editor view.
+    choose(0);
+    const math::Vector3d editorEye = preview.GetVisibleCameraSample().Pose.Position;
+    fixture.Seek(QStringLiteral("1.5 s"));
+    choose(2);
+    CHECK(preview.IsShowingSequenceCamera() == false);
+    CHECK(preview.GetVisibleCameraSample().Pose.Position == shot);
+    preview.Orbit(40, 0);
+    const math::Vector3d reframed = preview.GetVisibleCameraSample().Pose.Position;
+    CHECK(reframed != shot);
+    fixture.Trigger("worldSequenceCameraKey");
+    choose(1);
+    CHECK(math::Length(preview.GetVisibleCameraSample().Pose.Position - reframed) < 1e-5);
+    choose(0);
+    CHECK(preview.GetVisibleCameraSample().Pose.Position == editorEye);
+    fixture.Seek(QStringLiteral("1 s"));
+    CHECK(fixture.Sampled(cube) == take);
+
+    // Moving the cut stays between its neighbours.
+    fixture.SelectRow(SequenceItemKind::CameraCut, QStringLiteral("1 s"));
+    QLineEdit& time = fixture.Find<QLineEdit>("worldSequenceKeyTime");
+    time.setText(QStringLiteral("0.5 s"));
+    QTest::keyClick(&time, Qt::Key_Return);
+    const sequence::SequenceDocument saved = fixture.Save();
+    REQUIRE(saved.CameraSelection.GetSize() == 2);
+    CHECK(saved.CameraSelection[1].StartTick == SECOND / 2);
+    time.setText(QStringLiteral("9 s"));
+    QTest::keyClick(&time, Qt::Key_Return);
+    CHECK(fixture.ProblemText().contains(QStringLiteral("only between")) == true);
+    fixture.CheckWorldUnchanged();
+}
+
+TEST_CASE("Sequences of one World stay isolated and a missing target never drives another entity",
+          "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    const QString first = fixture.Place(QStringLiteral("Cube"), {{"x"_L1, 1}}, QStringLiteral("Crate"));
+    const QString second = fixture.Place(QStringLiteral("Cube"), {{"x"_L1, 2}}, QStringLiteral("Crate"));
+    const QString third = fixture.Place(QStringLiteral("Cube"), {{"x"_L1, 3}}, QStringLiteral("Crate"));
+    fixture.Open(first);
+    const math::Affine3 firstRest = fixture.Sampled(first);
+    const math::Affine3 secondRest = fixture.Sampled(second);
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {1, 5, 0});
+    static_cast<void>(fixture.Save("first.luseq.json"));
+    fixture.Select(second);
+    fixture.Timeline.CreateSequence();
+    CHECK(fixture.ProblemText().isEmpty() == true);
+    CheckNear(fixture.Sampled(first), firstRest);
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {2, 7, 0});
+    static_cast<void>(fixture.Save("second.luseq.json"));
+    fixture.OpenClip("first.luseq.json");
+    CHECK(fixture.Sampled(first).Translation.Y == Catch::Approx(5));
+    CHECK(fixture.Sampled(second) == secondRest);
+    const math::Affine3 posed = fixture.Sampled(first);
+
+    // Delete the target while previewing: nothing else moves, and the repair is explicit.
+    QString error;
+    REQUIRE(fixture.World.RemoveEntity(first, error) == true);
+    fixture.Reload();
+    fixture.Select(third);
+    CHECK(fixture.ProblemText().contains(QStringLiteral("not in this World")) == true);
+    CHECK(fixture.Sampled(second) == secondRest);
+    CHECK(fixture.Sampled(third).Translation.X == Catch::Approx(3));
+    CHECK(fixture.Sampled(third).Translation.Y == Catch::Approx(0));
+    CHECK(fixture.Row(SequenceItemKind::Track, QStringLiteral("Position")).parent()->text(2) ==
+          QStringLiteral("missing target"));
+    fixture.Find<QPushButton>("worldSequenceRepair").click();
+    CHECK(fixture.ProblemText().isEmpty() == true);
+    CHECK(fixture.Sampled(third) == posed);
+    fixture.Trigger("worldSequenceUndoKey");
+    CHECK(fixture.ProblemText().isEmpty() == false);
+    // The preview keeps the last sample that worked instead of going blank or snapping back.
+    CHECK(fixture.Sampled(third) == posed);
+
+    // Removing the tracks deletes authored keys, so it says which and Cancel is the default.
+    QPushButton& remove = fixture.Find<QPushButton>("worldSequenceAlternativeRepair");
+    AnswerConfirmation(fixture.Timeline, QStringLiteral("Position (1 key)"), false);
+    remove.click();
+    CHECK(fixture.Save("first.luseq.json").Tracks.GetSize() == 1);
+    CHECK(fixture.ProblemText().isEmpty() == false);
+    AnswerConfirmation(fixture.Timeline, QStringLiteral("Position (1 key)"), true);
+    remove.click();
+    CHECK(fixture.Save("first.luseq.json").Tracks.IsEmpty() == true);
+    CHECK(fixture.ProblemText().isEmpty() == true);
+    fixture.Trigger("worldSequenceUndoKey");
+    CHECK(fixture.Save("first.luseq.json").Tracks.GetSize() == 1);
+}
+
+TEST_CASE("Opening a sequence starts at its own range whatever timebase was open before",
+          "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    fixture.Open(fixture.Place(QStringLiteral("Cube"), {}));
+    fixture.Timeline.CreateSequence();
+    sequence::SequenceDocument document = fixture.Save();
+    const auto write = [&](const char* name, uint32 ticksPerSecond) {
+        // Both files keep one sequence identity, as a clip reopened after a discarded conversion does.
+        document.TicksPerSecond = ticksPerSecond;
+        document.PlaybackStartTick = ticksPerSecond;
+        document.PlaybackEndTick = uint64{4} * ticksPerSecond;
+        ludus::content::Bytes bytes;
+        sequence::SequenceContentError error;
+        REQUIRE(sequence::TryWriteSequenceSource(document, bytes, error) == sequence::SequenceContentStatus::Success);
+        QFile file(QDir(fixture.Root).filePath(QString::fromLatin1(name)));
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        REQUIRE(file.write(bytes.String().data(), static_cast<qint64>(bytes.String().size())) > 0);
+    };
+    constexpr uint32 SLOW_TICKS = 24;
+    constexpr uint32 FAST_TICKS = 48;
+    write("slow.luseq.json", SLOW_TICKS);
+    write("fast.luseq.json", FAST_TICKS);
+    fixture.OpenClip("slow.luseq.json");
+    CHECK(fixture.Timeline.GetPlayheadTick() == SLOW_TICKS);
+    fixture.OpenClip("fast.luseq.json");
+    CHECK(fixture.Timeline.GetPlayheadTick() == FAST_TICKS);
+    fixture.OpenClip("slow.luseq.json");
+    CHECK(fixture.Timeline.GetPlayheadTick() == SLOW_TICKS);
+}
+
+TEST_CASE("A position beyond the preview's precision is named and the last preview kept",
+          "[editor][world][sequence-timeline]")
+{
+    // The near and far trial follows issue #1189, which cites Demofox, Demystifying Floating Point Precision.
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0.001, 0, 0});
+    CHECK(fixture.Sampled(cube).Translation.X == Catch::Approx(0.001));
+    const math::Affine3 accepted = fixture.Sampled(cube);
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {900'000, 0, 0});
+    CHECK(fixture.ProblemText().contains(QStringLiteral("0.0625 m")) == true);
+    CHECK(fixture.ProblemText().contains(QStringLiteral("Position")) == true);
+    CHECK(fixture.Sampled(cube) == accepted);
+    fixture.Trigger("worldSequenceUndoKey");
+    CHECK(fixture.ProblemText().isEmpty() == true);
+    CHECK(fixture.Sampled(cube) == accepted);
+}
+
+TEST_CASE("Apply Pose to World is a separate World edit after the preview stops", "[editor][world][sequence-timeline]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0, 6, 0});
+    QSignalSpy applied(&fixture.Timeline, &WorldSequenceTimeline::ApplyPoseRequested);
+    fixture.Trigger("worldSequenceApplyPose");
+    CHECK(fixture.Timeline.IsPreviewing() == false);
+    REQUIRE(applied.size() == 1);
+    CHECK(applied[0][0].toString() == cube);
+    CHECK(applied[0][1].toJsonObject().value("position"_L1) == QJsonArray{0, 6, 0});
+    CHECK(fixture.Sampled(cube).Translation.Y == Catch::Approx(0));
+    fixture.CheckWorldUnchanged();
+}
+
+TEST_CASE("The workspace keys cameras without a selected entity and rounds shown angles",
+          "[editor][world][sequence-timeline]")
+{
+    constexpr int LOAD_TIMEOUT_MILLISECONDS = 30'000;
+    const ludus::editor::tests::ScopedViewportMode mode(QByteArrayLiteral("offscreen"));
+    if (PreviewViewport::CanPresent() == false)
+    {
+        SKIP("This Editor configuration has no Sequencer viewport.");
+    }
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    WorldWorkspace workspace;
+    workspace.SetProject(fixture.Root, 1);
+    REQUIRE(workspace.Open(fixture.WorldPath) == true);
+    REQUIRE(QTest::qWaitFor([&]() { return workspace.CanSave() == true; }, LOAD_TIMEOUT_MILLISECONDS) == true);
+    workspace.CreateProjectSequence();
+    QTreeWidget* entitiesOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+    QAction* cameraOrNull = workspace.findChild<QAction*>(QStringLiteral("worldSequenceAddCamera"));
+    QPushButton* keyOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldSequenceKey"));
+    REQUIRE(entitiesOrNull != nullptr);
+    REQUIRE(cameraOrNull != nullptr);
+    REQUIRE(keyOrNull != nullptr);
+    entitiesOrNull->clearSelection();
+    CHECK(QTest::qWaitFor([&]() { return cameraOrNull->isEnabled() == true && keyOrNull->isEnabled() == false; },
+                          LOAD_TIMEOUT_MILLISECONDS) == true);
+
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("rotation"), {0, 270, 0});
+    CHECK(fixture.Row(SequenceItemKind::Key, QStringLiteral("0 s")).text(2) == QStringLiteral("0, -90, 0°"));
+}
+
+TEST_CASE("The offscreen viewport presents tracked samples and keeps the last image through a failed edit",
+          "[editor][viewport][offscreen][gpu][sequence-viewport]")
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && defined(Q_OS_LINUX)
+    constexpr int WIDTH = 320;
+    constexpr int HEIGHT = 240;
+    constexpr int TIMEOUT_MILLISECONDS = 120'000;
+    const ludus::editor::tests::ScopedViewportMode mode(QByteArrayLiteral("offscreen"));
+    ludus::graphics::rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            ludus::graphics::rhi::Shutdown();
+        }
+    } guard;
+    TimelineFixture fixture(true);
+    const QString left = fixture.Place(QStringLiteral("Cube"), {{"x"_L1, -5}});
+    const QString right = fixture.Place(QStringLiteral("Cube"), {{"x"_L1, 5}});
+    fixture.Open(left);
+    PreviewViewport& viewport = fixture.Viewport();
+    RenderPreview& preview = fixture.Preview();
+    viewport.resize(WIDTH, HEIGHT);
+    viewport.show();
+    REQUIRE(preview.Start() == true);
+    static_cast<void>(QTest::qWaitFor([&]() { return viewport.PresentedFrames() >= 2 || preview.Running() == false; },
+                                      TIMEOUT_MILLISECONDS));
+    if (preview.HasDevice() == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No Vulkan device (install lavapipe for this smoke test)");
+    }
+    INFO(preview.Status().toStdString());
+    REQUIRE(viewport.PresentedFrames() >= 2);
+    QWidget* canvasOrNull = viewport.findChild<QWidget*>(QStringLiteral("LudusOffscreenViewport"));
+    REQUIRE(canvasOrNull != nullptr);
+    const auto waitForRevision = [&]() {
+        return QTest::qWaitFor(
+            [&]() {
+                return viewport.GetPresentedWorldLightingFrame().SequenceRevision ==
+                       preview.GetSequencePreviewRevision();
+            },
+            TIMEOUT_MILLISECONDS);
+    };
+    const auto grab = [&]() { return canvasOrNull->grab().toImage().convertToFormat(QImage::Format_RGB32); };
+    // The selection outline and gizmo follow the selected object, so judge only the other object's half.
+    fixture.Select({});
+    QApplication::processEvents();
+    const QImage authored = grab();
+    fixture.Select(right);
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {5, -3, 0});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("position"), {5, 3, 0});
+    fixture.Select({});
+    fixture.Seek(QStringLiteral("0 s"));
+    REQUIRE(waitForRevision() == true);
+    const QImage low = grab();
+    fixture.Seek(QStringLiteral("1 s"));
+    REQUIRE(waitForRevision() == true);
+    const QImage high = grab();
+    const QRect leftHalf(0, 0, authored.width() / 2, authored.height());
+    const QRect rightHalf(authored.width() / 2, 0, authored.width() / 2, authored.height());
+    CHECK(low.copy(rightHalf) != high.copy(rightHalf));
+    CHECK(low.copy(rightHalf) != authored.copy(rightHalf));
+    CHECK(low.copy(leftHalf) == authored.copy(leftHalf));
+    CHECK(high.copy(leftHalf) == authored.copy(leftHalf));
+    // The timeline reads which sample the image shows from the presented frame itself.
+    const QLabel& presentation = fixture.Find<QLabel>("worldSequencePresentation");
+    CHECK(QTest::qWaitFor([&]() { return presentation.text().contains(QStringLiteral("showing 1 s")); }) == true);
+
+    // Seeking back reaches the same image as arriving there the first time.
+    fixture.Seek(QStringLiteral("0 s"));
+    REQUIRE(waitForRevision() == true);
+    CHECK(grab() == low);
+
+    // A preparation that fails keeps the last image on screen and says why.
+    fixture.Seek(QStringLiteral("1 s"));
+    REQUIRE(waitForRevision() == true);
+    fixture.Select(right);
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("position"), {900'000, 3, 0});
+    fixture.Select({});
+    CHECK(fixture.ProblemText().isEmpty() == false);
+    const uint64 frames = viewport.PresentedFrames();
+    static_cast<void>(QTest::qWaitFor([&]() { return viewport.PresentedFrames() > frames + 1; }));
+    CHECK(preview.Running() == true);
+    CHECK(grab() == high);
+
+    // Leaving the preview shows the authored World again.
+    fixture.Trigger("worldSequenceUndoKey");
+    fixture.Timeline.StopPreview();
+    REQUIRE(QTest::qWaitFor([&]() { return grab() == authored; }, TIMEOUT_MILLISECONDS) == true);
+    fixture.CheckWorldUnchanged();
+    preview.Stop();
+#else
+    SKIP("Offscreen Vulkan presentation is Linux-only");
+#endif
+}

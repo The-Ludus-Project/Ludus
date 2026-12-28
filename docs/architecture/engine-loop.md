@@ -161,12 +161,14 @@ static dispatch share [`HostSession::RunLoop`](../../modules/runtime/game_host/s
    Pause allows non-advancing render updates. Step advances one tick and
    leaves the session paused. Fast-forward shares one held input snapshot
    across its batch. A supported `ScriptPaused` result suspends a partial
-   invocation. Other update errors fail the session.
+   invocation. If that was a Step, the
+   [script debugger finishes its tick](../development/project-live-reload.md#hosted-update-timing)
+   under Editor Pause. Other update errors fail the session.
 4. `presentFrame` selects the last completed `RenderParams` or the
    [World snapshot path](#3-the-engine-game-path-cannot-draw-a-world).
-   A skipped acquisition counts as no submission. The
-   [script suspension finding](#script-suspension-and-world-extraction)
-   covers a missing check on the World path.
+   A skipped acquisition counts as no submission. A
+   [suspended script](#script-suspension-and-world-extraction) withholds
+   extraction while earlier World frames keep presenting and returning.
 
 The [reload transaction](../../modules/runtime/game_host/src/reload_transaction.cpp)
 runs inside a dispatched command, serialized with stepping. See
@@ -287,7 +289,7 @@ decision can leave implementation or qualification work in a follow-up.
 | --- | --- | --- | --- |
 | 1 | [Fixed ticks and input](#1-the-fixed-tick-contract-has-no-engine-implementation) | Exported by GameplayWorld | [#1783](https://github.com/The-Ludus-Project/Ludus/issues/1783) |
 | 2 | [Frame-coupled GameHost](#2-game-host-ticks-are-coupled-to-frames) | ABI 1 decision | [#1784](https://github.com/The-Ludus-Project/Ludus/issues/1784) |
-| 3 | [Hosted World presentation](#3-the-engine-game-path-cannot-draw-a-world) | ADR proposed, first profile implemented. [Script suspension gap](#script-suspension-and-world-extraction) remains. | [#1785](https://github.com/The-Ludus-Project/Ludus/issues/1785) |
+| 3 | [Hosted World presentation](#3-the-engine-game-path-cannot-draw-a-world) | ADR proposed, first profile implemented. [Script suspension](#script-suspension-and-world-extraction) withholds extraction. | [#1785](https://github.com/The-Ludus-Project/Ludus/issues/1785) |
 | 4 | [Subsystem consumers](#4-subsystems-are-built-ahead-of-any-loop) | Consumer policy adopted, separate integrations | [#1786](https://github.com/The-Ludus-Project/Ludus/issues/1786) |
 | 5 | [GameApi players](#5-three-game-api-frame-loops) | Shared update sequence | [#1787](https://github.com/The-Ludus-Project/Ludus/issues/1787) |
 | 6 | [GameHost responsibilities](#6-hostsession-concentrates-five-responsibilities) | Command, reload and reply handling split | [#1788](https://github.com/The-Ludus-Project/Ludus/issues/1788) |
@@ -358,44 +360,31 @@ checks those identities, pixels, rejection, capacity and late returns.
 
 ##### Script suspension and World extraction
 
-Track the combined capability regression in [#4262](https://github.com/The-Ludus-Project/Ludus/issues/4262).
-
-**Static review finding.** The [loader](../../modules/runtime/game_host/src/module_loader.cpp)
-checks `ScriptDebug` and `WorldFrame` independently. A module can advertise
-both. Consider a successful update that produced image A. The next update
-changes a transform and returns `ScriptPaused` before completing gameplay.
-[`updateGame`](../../modules/runtime/game_host/src/host_session.cpp) sets
-`mIsScriptPaused` and stops the batch. Later `stepFrame` calls skip updates.
-The play state can still be Running or Paused, so `RunLoop` continues to
-`presentFrame`. With a free slot, [`WorldPresentation::Extract`](../../modules/runtime/game_host/src/world_presentation.cpp)
-can call the suspended instance in that same iteration and again in later
-iterations. A valid snapshot could therefore expose the partial transform.
-This scenario follows the source paths and has no runtime reproduction here.
-
-**Proposed boundary.** GameHost should allow a fresh extraction only after
-the final update for that opportunity completes successfully, consistent with
+A module can advertise `ScriptDebug` and `WorldFrame` together. When its
+`Update` returns `ScriptPaused`, the instance holds part of a tick, for
+example a transform changed before the gameplay that depends on it.
+[`presentFrame`](../../modules/runtime/game_host/src/host_session.cpp)
+does not offer that instance for extraction, consistent with
 [`ExtractRenderFrame`](../../modules/runtime/game_api/include/ludus/runtime/game_api/api.h)
 and [hosted update timing](../development/project-live-reload.md#hosted-update-timing).
-Keep pumping control, processing earlier submissions and releasing leases
-while the script is suspended. Preserve the last drawable. A successful
-non-advancing Editor Pause update remains eligible for extraction.
+This holds from the interrupted iteration until a resumed `Update` completes.
+If a fast-forward batch suspends partway, its earlier ticks are not extracted
+either, because the instance already contains the partial one.
 
-**Proposed regression.** The [SDK pause fixture](../../tests/sdk_consumer/game_frame/game.cpp)
-exercises retained clear colour. The [World trace module](../../modules/runtime/game_host/tests/world_trace_fixture.cpp)
-advertises Reload and WorldFrame. Exercise both ScriptDebug and WorldFrame
-in a single fixture with a free slot throughout suspension.
+The loop keeps pumping control, submitting a snapshot that was already
+admitted, processing frame notices and releasing leases. The last drawable
+stays visible. Stop drains submitted frames while the script is suspended.
+Editor Pause is different: its non-advancing updates complete, so their
+World is still extracted.
 
-1. Present A, then change a visible value partway through an update and
-   suspend it. Check the interruption iteration and several more iterations.
-   Require zero new extraction calls, no acceptance from the partial state
-   and no advance of the interrupted update's frame index or simulation time.
-2. Let earlier work complete and return its images. Check that the host
-   processes the notices and answers status requests. Repeat with Stop during
-   suspension and check that submitted slots and their leases drain.
-3. In the resume case, allow fresh extraction after a successful update.
-   Include a pause inside a fast-forward batch and a separate ordinary
-   Editor Pause control to distinguish a partial update from a completed
-   render-only update.
+The `[script-suspension]` [regressions](../../modules/runtime/game_host/tests/script_suspension_tests.cpp)
+run the real loop headless with a provider that advertises both capabilities.
+They cover suspension before any completed World, after two, and inside a
+fast-forward batch, then resume, a full slot pool, Stop, Editor Pause and
+Step, and a session without a World. The pool case injects the viewport's
+notices, so it does not show pixels or GPU completion on a device. The
+[SDK pause fixture](../../tests/sdk_consumer/game_frame/game.cpp) covers the
+retained clear colour. See [#4262](https://github.com/The-Ludus-Project/Ludus/issues/4262).
 
 #### 4. Subsystem consumers {#4-subsystems-are-built-ahead-of-any-loop}
 
@@ -591,12 +580,10 @@ World driver policy remains independently configurable.
 
 ### Suggested order
 
-1. Cover [script suspension with a World module](#script-suspension-and-world-extraction)
-   first. A single interrupted update could expose unfinished gameplay to the viewport.
-2. Continue [frame producer adoption](#7-frame-bookkeeping-is-repeated-above-the-rhi)
+1. Continue [frame producer adoption](#7-frame-bookkeeping-is-repeated-above-the-rhi)
    with a close-retry case for each producer. Compare the
    [lifecycle plans](#9-the-lifecycle-runner-has-one-consumer) independently.
-3. Use the [existing consumers](#4-subsystems-are-built-ahead-of-any-loop)
+2. Use the [existing consumers](#4-subsystems-are-built-ahead-of-any-loop)
    as regression cases when changing the loop. Check that a rejected level
    leaves the active room intact and a rejected shot keeps the previous
    camera and draws together.

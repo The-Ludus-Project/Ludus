@@ -729,6 +729,25 @@ def size_persistent_structs(plans, snapshot, stage, compiler, cancel, build, pro
     return layouts, records
 
 
+def resolve_record_layouts(plans, snapshot, stage, compiler, cancel, build, programs, closures, schemas):
+    """Reflect every Buffer record of the plans and complete the linked programs that use them.
+
+    Linked wrappers hold placeholder record accessors that load zeros and store nothing until this step. Every
+    builder, GPU or CPU, must run it before it compiles a stage. Both then address the same packed record bytes.
+    """
+    layouts, records = size_persistent_structs(plans, snapshot, stage, compiler, cancel, build, programs, closures,
+                                               schemas)
+    for program in programs.values():
+        if program.get('named_record_views'):
+            program['ray_wrapper'] = define_record_views(
+                program, records, build, lusl_record_layouts=snapshot.buffer_record_layouts)
+        if program.get('native_graph_records'):
+            program['native_graph_layouts'] = {
+                FIRST_SLOT + slot: (records[(source, kind)], is_writable)
+                for slot, (source, kind, is_writable) in program['native_graph_records'].items()}
+    return layouts, records
+
+
 def reflect_inline_record(source, type_name, snapshot, directory, compiler, cancel, build, programs, closures, schemas):
     """Probe positional records in the same namespaces and shader context as the linked passes."""
     contexts = [(identity, program, program['buffer_layout_namespaces'][source])

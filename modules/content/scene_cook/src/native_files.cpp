@@ -612,7 +612,7 @@ PublishResult PublishFile(std::string_view path,
     // NOLINTEND(bugprone-branch-clone)
     if (result == PublishResult::Ok && SyncDirectory(parent) != Status::Ok)
     {
-        result = PublishResult::IoError;
+        result = PublishResult::DirectorySyncFailed;
     }
     (void)unlink(temporary.GetData());
     return result;

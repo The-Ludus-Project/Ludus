@@ -106,6 +106,12 @@
       ]
     },
     {
+      "pattern": "^ludus_(sdk_)?world_data_publication_consumer$",
+      "capabilities": [
+        "compute-storage"
+      ]
+    },
+    {
       "pattern": "^(ludus_rhi|ludus_sdk)_upload_ring_consumer$",
       "capabilities": [
         "upload-ring-accounting"
@@ -133,6 +139,12 @@
       "pattern": "^ludus_sdk_ray_storage_(lusl|slang|sensitivity)$",
       "capabilities": [
         "inline-ray-queries"
+      ]
+    },
+    {
+      "pattern": "^ludus_sdk_diffraction_(knife_edge|single_slit)$",
+      "capabilities": [
+        "compute-storage"
       ]
     },
     {

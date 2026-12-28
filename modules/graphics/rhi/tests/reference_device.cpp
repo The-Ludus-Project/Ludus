@@ -8,6 +8,8 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/graphics/rhi/render.h>
 
+// Startup, surface and frame half of the reference backend, for consumers of ludus_rhi_reference_backend that do not
+// test device startup themselves.
 namespace ludus::graphics::rhi::backend
 {
 using ludus::foundation::uint32;
@@ -16,16 +18,16 @@ uint32 ShutdownCount = 0;
 StartupError ImmediateError = StartupError::None;
 FrameStatus NextFrame = FrameStatus::Ready;
 Backend ActiveKind = Backend::WebGPU;
-bool SelectionSupported = true;
+bool IsSelectionSupported = true;
 Backend Kind() noexcept
 {
     return ActiveKind;
 }
 bool Supports(BackendSelection) noexcept
 {
-    return SelectionSupported;
+    return IsSelectionSupported;
 }
-// R14a: the renderer's reference backend publishes no adapter catalog.
+// R14a: this reference device publishes no adapter catalog.
 AdapterStatus EnumerateAdapters(AdapterCatalog&) noexcept
 {
     return AdapterStatus::Unsupported;
@@ -34,12 +36,12 @@ bool GetSelectedAdapter(AdapterInfo&) noexcept
 {
     return false;
 }
-// R14c: the renderer's reference backend keeps one session.
+// R14c: this reference device keeps one session.
 foundation::usize GetDeviceOwnerLimit(bool) noexcept
 {
     return 1;
 }
-// R14b: the renderer's reference backend hosts only its primary surface.
+// R14b: this reference device hosts only its primary surface.
 foundation::usize AdditionalSurfaceLimit() noexcept
 {
     return 0;
@@ -85,7 +87,7 @@ ResourceStatus NextResource = ResourceStatus::Ready;
 uint32 LastResource = 0;
 uint32 Released = 0;
 uint32 Draws = 0;
-bool LoseDuringCreation = false;
+bool ShouldLoseDuringCreation = false;
 ResourceStatus CreateShader(usize, const ShaderDescription&, uint32 id) noexcept
 {
     LastResource = id;
@@ -94,9 +96,9 @@ ResourceStatus CreateShader(usize, const ShaderDescription&, uint32 id) noexcept
 ResourceStatus CreateUniform(usize, const UniformDescription&, uint32 id) noexcept
 {
     LastResource = id;
-    if (LoseDuringCreation)
+    if (ShouldLoseDuringCreation == true)
     {
-        LoseDuringCreation = false;
+        ShouldLoseDuringCreation = false;
         internal::Fail(PendingToken, StartupError::DeviceLost);
     }
     return NextResource;

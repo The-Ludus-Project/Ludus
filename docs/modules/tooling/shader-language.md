@@ -489,6 +489,28 @@ replacement slices of `Text`. `ProtectedSpans` locates original comment and
 directive body bytes. A failed request produces neither edits nor formatted
 text. The printer verifies token and comment spellings before publishing.
 
+### Format a selection or statement
+
+`FormatSelections` formats the parts of a source that carets and selections
+name, and leaves every other line as written. Ranges are UTF-8 byte offsets.
+
+- A caret formats the smallest complete statement, member or declaration around
+  it. A caret in blank space between statements is refused.
+- A selection must hold complete statements, members or declarations. Blank
+  space at either end does not matter.
+- Several ranges are resolved together. If one is refused, nothing changes.
+- The result is what formatting the whole source gives those lines. A
+  declaration in an aligned group therefore takes the group's columns, even
+  while its neighbors are not aligned yet.
+
+A refusal says why, names the range, and gives the enclosing statement and
+declaration as ranges that would format. The editor and `luslc` offer those
+extents as repairs; neither expands a selection on its own.
+
+A unit needs balanced brackets. When the branches of an `#if` repeat a bracket,
+as `ShadeMaterialTerms` in `renderer_lit.luslh` does, a selection of that whole
+function is refused. Statements inside it and the whole document still format.
+
 ### Inspect project formatting
 
 Run `luslc format --root Project --show-style Shaders/Water/Foam.lusl` with
@@ -496,8 +518,8 @@ the same project root the editor opens. The command reads the project without
 writing it. It prints the preset version and each assignment in application
 order, with the file and one-based line. Line zero means a built-in default.
 The last compatible or translated assignment wins. Protected, inapplicable
-and unsupported requests leave the previous value in force. The command can
-also inspect Slang sources. The Slang printer remains separate.
+and unsupported requests leave the previous value in force. The command also
+inspects Slang sources, which [clang-format formats](#format-slang).
 
 For example, put this in `Project/.lusl-format` to give the project two-space
 blocks while keeping the remaining Ludus defaults.
@@ -527,6 +549,58 @@ A configuration error stops formatting of that source. Correct the indicated
 file and line and request formatting again. The resolver rereads searched
 paths on demand, including missing candidates. A virtual file uses its
 authored path and an untitled buffer uses Ludus.
+
+#### Format Slang
+
+Slang keeps using the pinned clang-format, never the LUSL printer. The editor's
+**Format Document**, the repository checks and the installed SDK run the same
+adapter, `ludus_tools/slang_format.py`, so they give the same result. From an
+SDK, use its copy. It needs Python 3.10 or later and finds the SDK's `luslc`.
+
+```bash
+python3 <sdk>/lib/cmake/Ludus/render_graph/ludus_tools/slang_format.py --root Project --check Shaders/Water.slang
+```
+
+`--write` replaces the files, and without either option the result is printed.
+`--clang-format` chooses an executable. Without it the adapter uses
+`clang-format-23` or `clang-format` on `PATH` and checks the version. When
+several files are listed, a file that cannot be formatted is reported and left
+unchanged, and the exit code is 1.
+
+The style is the first of these that applies.
+
+1. The nearest `.lusl-format` up to the root, as resolved above.
+2. The nearest `.clang-format` up to the root, used as written.
+3. The [Ludus preset](../../architecture/shader-formatting.md#preset-examples).
+
+To keep Slang on a `.clang-format` when a `.lusl-format` also covers it, hand
+Slang back with this option. The default is `Shader`.
+
+```yaml
+BasedOnStyle: Ludus
+Ludus:
+  Slang: {StyleSource: ClangFormat}
+```
+
+Whatever the style says, the adapter keeps every token, the include order,
+qualifier order, attributes such as `[noinline]` and `spirv_asm` blocks. It
+changes only the space between tokens, and refuses a result that would do more.
+Three cases need attention.
+
+- **A shader rule clang-format lacks.** Setting a `Ludus` layout option such as
+  `Ludus.Wrapping.NestedCalls` reports the option's file and line with the
+  nearest clang-format option. `Ludus.Inheritance.UnsupportedOptions` turns the
+  warning off (`Ignore`) or into an error (`Error`).
+- **Override comments.** `// lusl-format off` and `// lusl-format on`, or the
+  project's own markers, keep a region as written. So do clang-format's. The
+  `skip` and `keep` markers are unavailable for Slang and stop with an error.
+- **Generated Slang.** A file whose leading comment says it is generated is
+  skipped. Change its source instead.
+
+Unbalanced braces stop with the line of the brace. Complete the code and format
+again, or put the marked region between `off` and `on`.
+
+#### Style file limits
 
 The resolver accepts UTF-8 block mappings with space indentation, single-line
 flow mappings, simple scalars, quoted strings without escapes and column
@@ -1727,6 +1801,7 @@ luslc check  --root shaders main/shade.lusl
 luslc lower  --root shaders --define SHADOW_MODE=2 --bounds-checks --output out/shade.lusl.slang main/shade.lusl
 luslc format --root shaders --show-style main/shade.lusl
 luslc format --root shaders --check main/shade.lusl main/common.luslh
+luslc format --root shaders --write --range 1840:0 main/shade.lusl
 luslc migrate --root shaders --include-directory _ludus_ray main/shade.lusl
 ```
 
@@ -1814,6 +1889,7 @@ luslc lsp --root shaders --include-directory _ludus_ray
   | `textDocument/semanticTokens/full` | One token per parameter declaration, use and label, with its declared direction; see [Parameter tokens](#parameter-tokens) |
   | `textDocument/documentSymbol` | Module-level declarations, with struct, enum and interface members |
   | `textDocument/formatting` | One edit with the [formatter](#formatting)'s layout, or none |
+  | `textDocument/rangeFormatting`, `textDocument/rangesFormatting` | Whitespace edits for the [complete units](#format-a-selection-or-statement) in the ranges, or an error that says why a range was refused |
   | `textDocument/completion` | After `.`, the fields and methods of the struct; otherwise keywords, built-in and resource types, the module's names and the parameters and locals visible at the caret. At a call argument, first the [bindings](#same-name-bindings) that complete it |
   | `textDocument/signatureHelp` | The overloads of the function call around the caret, with their `///` documentation and the active parameter; see [Signature help](#signature-help) |
   | `textDocument/codeAction` | One preferred `quickfix` per diagnostic in the range whose [fix](#fixes) the server can offer, titled with the change (``Change `fixed4` to `float4` ``), then the [argument migrations](#argument-migration) that apply |
@@ -1911,8 +1987,11 @@ generated `.lusl.slang` module stays Slang):
   vector and matrix spellings (`float32x3`, `float32x4x4`) and the resource
   types. Brackets, comments, auto-closing pairs and smart indentation work as
   for Slang.
-- **Format Document** runs the LUSL formatter in process as one undoable edit;
-  a source that does not lex is retained, with the reason in the status bar.
+- **Format Document** and **Format Selection or Statement** run the LUSL
+  formatter in process as one undoable edit. Every cursor, selection and fold
+  stays with its code, in each view of the file. A source that does not lex is
+  retained, with the reason in the status bar. See
+  [Format shader source](../../development/render-graph-authoring.md#format-shader-source).
 - **Parameter colors** show the [parameter tokens](#parameter-tokens): input,
   output and inout parameters have their own theme colors, and a label keeps the
   plain parameter color. Hover names the direction. Highlighting never changes

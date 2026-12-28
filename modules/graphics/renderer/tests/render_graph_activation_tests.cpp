@@ -29,7 +29,7 @@ extern uint32 PendingToken;
 extern StartupError ImmediateError;
 extern FrameStatus NextFrame;
 extern Backend ActiveKind;
-extern bool SelectionSupported;
+extern bool IsSelectionSupported;
 } // namespace ludus::graphics::rhi::backend
 namespace
 {
@@ -521,7 +521,7 @@ struct ActivationFixture final
         rhi::backend::ImmediateError = rhi::StartupError::None;
         rhi::backend::NextFrame = rhi::FrameStatus::Ready;
         rhi::backend::ActiveKind = rhi::Backend::WebGPU;
-        rhi::backend::SelectionSupported = true;
+        rhi::backend::IsSelectionSupported = true;
         REQUIRE(rhi::CreateDevice({}, {}, {}, Device, Surface) == rhi::DeviceStatus::Pending);
         rhi::internal::Complete(rhi::backend::PendingToken, rhi::StartupError::None, {4096, 16384});
         for (usize i = 0; i < format::IDENTITY_BYTES; ++i)

@@ -128,10 +128,9 @@ thread); and reading a file in an editor-level event loop before each use
 Limits and coupling: a nested Wasm call made while another call is suspended
 cannot wait for disk and fails with `EIO` (Qt queues its own events during the
 suspension, so this needs a JavaScript callback that calls Wasm directly).
-Qt sends those queued events as one batch when the call resumes. Qt 6.10.3
-sent a batch by its starting length, so a nested event loop that emptied the
-queue first ended Qt's event loop and froze the editor. The editor's Qt build
-backports the upstream reentrant sender (see
+Qt 6.11.3 sends queued events when the call resumes. Its reentrant sender
+checks the remaining queue on each iteration, and its pointer target check
+handles an empty path after dispatch (see
 [Ludus changes to Qt](../development/browser-editor.md#ludus-changes-to-qt)).
 Qt cancels the browser default of input only when it handles the queued
 event, after the browser has already applied that default. A queued key
@@ -147,13 +146,25 @@ itself and moves focus when it handles the click. Holding keys back and
 dispatching them later would let a queued click overtake them. IME composition
 keys, the copy, cut and paste shortcuts and clicks outside Qt's windows keep
 their default.
-`apps/editor/tests/browser_suspended_input_tests.cjs` covers the cancellation,
+
+Qt 6.11 copies the target during event dispatch but asks the original DOM
+event for its path later. Once dispatch ends, the path is empty and Qt can
+drop a queued click, leaving the following keys aimed at the previous field.
+Just before the folder call resumes, `suspended_input.js` restores the first
+path element on Qt's queued copies of trusted mouse presses, releases and
+drags that directly targeted a Qt window. It leaves the DOM events, hover,
+embedded controls and queue order alone. Recheck the private
+`qtSuspendResumeControl.pendingEvents` records and the window class when
+changing Qt.
+`apps/editor/tests/browser_suspended_input_tests.cjs` covers cancellation and target restoration,
 and the [World edit qualification](../development/tools/web-browser-tests.md#full-authoring-world-edit-qualification)
 types an edit while a folder write holds the editor suspended.
 Renames across mounts fail with `EXDEV`, which Qt turns into copies. Symbolic
 links cannot be created in a folder mount. The overrides reproduce Emscripten
-4.0.23's `__syscall_openat` and `__syscall_renameat` over the public FS API and
-rely on MEMFS node fields; re-verify them in a browser when
+7.0.5's `__syscall_openat` and `__syscall_renameat` over the public FS API,
+including the process umask on created files, and rely on MEMFS node fields:
+`contents` must always be a `Uint8Array`, so an unread or evicted file holds an
+empty array rather than `null`. Re-verify them in a browser when
 `config/web_toolchain.json` changes the Emscripten pin.
 `tools/web-browser-tests/host_folder_fs.mjs` checks the mount through a Qt-free
 Wasm harness; the editor acceptance test opens and saves a project through it.
@@ -209,7 +220,7 @@ Its package and browser document checks do not establish those later capabilitie
 ## Full-authoring frontend qualification
 
 This is a proposed acceptance gate, not a result of the current document port.
-[Qt 6.10 WebAssembly documentation](https://doc.qt.io/qt-6.10/wasm.html) describes
+[Qt 6.11 WebAssembly documentation](https://doc.qt.io/qt-6.11/wasm.html) describes
 WebGL presentation and basic accessibility support, with complex widgets such
 as trees/tables potentially missing support. Removing window chrome improves
 layout but does not solve that semantic limitation.

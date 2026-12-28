@@ -545,7 +545,7 @@ bool Declaration::Publish(WorldDataCounters& inoutCounters) noexcept
     mPublished.IsExpanded = isExpanded;
     for (const WorldDataRange& range : mPublished.ChangedRows)
     {
-        inoutCounters.ChangedBytes += range.Count * mPublished.Stride;
+        inoutCounters.ChangedBytes += uint64{range.Count} * mPublished.Stride;
     }
     ++inoutCounters.Publications;
     return true;

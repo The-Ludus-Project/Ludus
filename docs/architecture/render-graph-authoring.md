@@ -84,9 +84,10 @@ records source evidence and explicit departures.
 [Roadmap #3947](https://github.com/The-Ludus-Project/Ludus/issues/3947) covers ordinary rendering,
 headless jobs and debugging. This section is the execution contract. The offline package
 builder and [`Ludus::RenderGraphCpu`](../modules/graphics/render-graph-cpu.md), which runs
-ordered compute passes over host memory, are available today. Rasterization, scene queries
-and whole configurations are not, and there is no CPU device selector in the shipping
-player, CLI or Editor yet.
+ordered compute passes over host memory, are available today. So are
+[scene compute passes](../modules/graphics/render-graph-cpu.md#run-scene-compute-passes) with
+ComputeBvh or TriangleLoop queries. Rasterization and whole configurations are not, and there
+is no CPU device selector in the shipping player, CLI or Editor yet.
 
 ### One graph across devices
 
@@ -184,6 +185,7 @@ rasterizer nor the graph scheduler.
 - **Scene compute and rays.** Bind the same frozen scene records. Dispatch the existing
   launch, intersection, miss, visibility and shading logic with ComputeBvh or TriangleLoop
   as permitted. Preserve failures and query limits. Record traversal and device in evidence.
+  Reflect Buffer record layouts for the CPU exactly as for a GPU, so both address the same bytes.
 - **Frames.** Join producers before consumers and reuse storage only after the final reader.
   Implement operations such as Accumulate and ToneMap with the specified formats. Stage
   next-frame writes separately from committed history. Cancel between bounded chunks,
@@ -609,7 +611,8 @@ and [named buffer access](../development/render-graph-authoring.md#access-an-ord
 WD1 resolves queries and WD2 [packs typed host rows](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values).
 WD3 [refreshes host records](../development/render-graph-authoring.md#refresh-world-data-after-world-transforms)
 from committed changes. WD11 [expands one entity into several elements](../development/render-graph-authoring.md#expand-entities-into-elements)
-before packing. GPU publication, named ports and Editor authoring remain planned.
+before packing. WD4 [publishes the records to the GPU](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
+across frames in flight. Named ports and Editor authoring remain planned.
 A resource grant authorizes access. A variable can name a revision, but it
 cannot carry an RHI handle into project code.
 
@@ -618,7 +621,7 @@ cannot carry an RHI handle into project code.
 WD1 provides selection in the [World Query window](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches)
 and through `Ludus::ContentIdentity`. `Ludus::WorldData` schedules extraction for
 one record per match, or for the elements that a provider extracts from each match.
-GPU publication below remains a separate delivery step.
+`Ludus::WorldDataPublication` uploads the records.
 
 Include `<ludus/content/identity_records/world_query.h>` and use
 `ludus::content::identity_records::ResolveWorldQuery`. Supply borrowed
@@ -873,6 +876,32 @@ combine it with an earlier knife or its earlier visibility geometry.
    capture holds its exact inputs until completion or explicit failure.
    Reset accumulation when a physical input or estimator changes. Display
    and diagnostic reads leave it intact.
+
+`WorldDataPublisher` in `Ludus::WorldDataPublication` implements this for
+record buffers. See the [usage guide](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight).
+Accumulation resets and scene input preparation stay with the host. The RHI
+remains the only lifetime ledger.
+
+| State | Held | Ends when |
+| --- | --- | --- |
+| Waiting | At most one submission, copied to host memory | A newer complete submission replaces it, or it is frozen |
+| Preparing | At most one frozen submission and its uploads | It is published, fails or is cancelled |
+| Drawable | The last complete snapshot | A newer one replaces it. Views and captures keep their own owners |
+
+Each buffer records which rows it is missing. A row stays recorded until an
+upload into that buffer completes, so a buffer two versions behind receives both
+changes. A cancelled upload returns its rows to the record, and a failed one
+discards its buffer.
+The active count is in the same buffer as the records, so a reader cannot pair
+one version's count with another's rows.
+
+Before writing, the publisher skips buffers that a snapshot owns. The RHI then
+refuses any that a binding, graph, transfer or unfinished frame still uses, and
+the publisher tries another. It polls and never waits for the device.
+
+Streams that pack on a worker can lag behind the others. The publisher then
+gathers records for one older revision that every stream represents, instead of
+combining revisions or waiting for all streams to settle.
 
 ### Extend the producer
 

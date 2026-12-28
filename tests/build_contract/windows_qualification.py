@@ -31,6 +31,7 @@ TARGET_TESTS = (
     "ludus_render_graph_dxil_system_warp_tests",
     "ludus_world_demo_tests", "ludus_content_tests", "ludus_resources_tests",
     "ludus_gameplay_world_tests", "ludus_gameplay_camera_tests", "ludus_gameplay_sequencer_tests",
+    "ludus_gameplay_weather_tests",
     "ludus_text_tests", "ludus_graphics_text_tests", "ludus_localization_tests",
     "ludus_ui_tests", "ludus_audio_tests",
     "ludus_network_core_tests", "ludus_physics_fluid_tests", "ludus_platform_pacing_tests",

@@ -251,12 +251,30 @@ bool PublishBytes(std::string_view path,
                   std::span<const uint8> data,
                   PublishMode mode,
                   const Cancellation* cancelOrNull,
-                  Failure& inoutFailure) noexcept
+                  Failure& inoutFailure,
+                  EditorSceneReceipt* outReceiptOrNull) noexcept
 {
-    switch (PublishFile(path, data, mode, cancelOrNull))
+    const PublishResult result = PublishFile(path, data, mode, cancelOrNull);
+    if (outReceiptOrNull != nullptr && (result == PublishResult::Ok || result == PublishResult::DirectorySyncFailed))
+    {
+        outReceiptOrNull->Revision = Hash(data);
+        outReceiptOrNull->Publication =
+            result == PublishResult::Ok ? EditorScenePublication::Unverified : EditorScenePublication::SyncPending;
+    }
+    switch (result)
     {
         case PublishResult::Ok:
             return true;
+        case PublishResult::DirectorySyncFailed:
+            if (outReceiptOrNull != nullptr)
+            {
+                return inoutFailure.Fail(
+                    AssetErrorCode::RecoveryRequired,
+                    {"Replaced ",
+                     path,
+                     " but directory sync failed. Check storage and verify the published revision."});
+            }
+            return inoutFailure.FailStatus(Status::IoError, "Atomic write", path);
         case PublishResult::Cancelled:
             return inoutFailure.Fail(AssetErrorCode::InstallCancelled, "Publication cancelled before commit");
         case PublishResult::Conflict:

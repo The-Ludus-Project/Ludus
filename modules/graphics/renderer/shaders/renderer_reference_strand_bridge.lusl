@@ -81,6 +81,7 @@ struct ReferenceStrandStep
 {
     uint32 Status;
     uint32 Primitive;
+    uint32 Strand;
     float32x3 PositionWorld;
     float32x3 DirectionWorld;
     float32x3 Weight;
@@ -127,6 +128,7 @@ ReferenceStrandStep SampleReferenceStrandStep(in BvhRay ray, uint32 excludedPrim
                   bitangentWorld * scatter.DirectionTangent.z);
     step.Weight = scatter.Weight;
     step.Primitive = hit.Primitive;
+    step.Strand = hit.Strand;
     step.HasSample = scatter.Pdf > 0;
     return step;
 }

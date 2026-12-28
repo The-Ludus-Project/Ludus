@@ -5232,6 +5232,19 @@ OpenLevelDocument(std::string_view root, std::string_view relative, Document& ou
            AssembleBundle(root, outLevel.Tree, outLevel.Root, nullptr, bundle, inoutFailure) == true;
 }
 
+[[nodiscard]] bool EncodeSavedLevel(const Document& level, Array<uint8>& outSaved, Failure& inoutFailure) noexcept
+{
+    if (WriteCanonical(level.Tree, level.Root, outSaved, inoutFailure) == false)
+    {
+        return false;
+    }
+    if (outSaved.GetSize() > MAX_METADATA_BYTES)
+    {
+        return inoutFailure.FailInvalid("Level document byte limit");
+    }
+    return true;
+}
+
 /// save_level(root, relative, level, expected).
 [[nodiscard]] bool SaveLevelDocument(std::string_view root,
                                      std::string_view relative,
@@ -5270,13 +5283,9 @@ OpenLevelDocument(std::string_view root, std::string_view relative, Document& ou
     {
         return inoutFailure.Fail(AssetErrorCode::Conflict, "Saved level changed on disk");
     }
-    if (WriteCanonical(level.Tree, level.Root, outSaved, inoutFailure) == false)
+    if (EncodeSavedLevel(level, outSaved, inoutFailure) == false)
     {
         return false;
-    }
-    if (outSaved.GetSize() > MAX_METADATA_BYTES)
-    {
-        return inoutFailure.FailInvalid("Level document byte limit");
     }
     return PublishBytes(path.GetView(), GetSpan(outSaved), PublishMode::Replace, nullptr, inoutFailure);
 }
@@ -6328,9 +6337,153 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
     return inoutTree.IsOk() == true ? true : inoutFailure.FailOutOfMemory();
 }
 
+// Prepare even the fallible response encoding before a writer can replace either file.
+// The caller keeps the same project lock through validation, publication and readback.
+[[nodiscard]] bool PrepareEditorResponse(const EditorSceneRequest& request,
+                                         const AssetOptions& options,
+                                         const Document& level,
+                                         const Document& catalog,
+                                         const Digest* expectedCatalogOrNull,
+                                         const Array<uint8>& disk,
+                                         EditorSceneResult& outResult,
+                                         Failure& inoutFailure) noexcept
+{
+    const std::string_view root = request.Root;
+    const EditorSceneOperation operation = request.Operation;
+    const bool isCommit = operation == EditorSceneOperation::CommitImport;
+    Document closure;
+    if (ComputeClosure(root, level.Tree, level.Root, &catalog, closure, inoutFailure) == false ||
+        (isCommit == false &&
+         AssembleClosureBundle(root, level.Tree, level.Root, closure, outResult.Scene, inoutFailure) == false))
+    {
+        return false;
+    }
+    JsonTree tree;
+    const JsonIndex response = tree.AddObject();
+    tree.SetMember(response, "schema", tree.AddInteger(1));
+    tree.SetMember(response, "ok", tree.AddBoolean(true));
+    tree.SetMember(response, "level", tree.CopyFrom(level.Tree, level.Root));
+    tree.SetMember(response, "committed", tree.AddBoolean(isCommit));
+    const JsonIndex artifacts = tree.AddObject();
+    PythonSum total;
+    for (usize i = 0; i < closure.Tree.GetCount(closure.Root); ++i)
+    {
+        const JsonIndex record = closure.Tree.GetValue(closure.Root, i);
+        tree.SetMember(artifacts,
+                       closure.Tree.GetKey(closure.Root, i),
+                       tree.CopyFrom(closure.Tree, closure.Tree.GetMember(record, "key")));
+        total.Add(GetNumberMember(closure.Tree, record, "bytes"));
+    }
+    tree.SetMember(response, "artifacts", artifacts);
+    if (expectedCatalogOrNull != nullptr)
+    {
+        HexDigest text;
+        FormatHexDigest(*expectedCatalogOrNull, text);
+        tree.SetMember(response, "catalog_expected", tree.AddString(text.View()));
+    }
+    else
+    {
+        tree.SetMember(response, "catalog_expected", tree.AddNull());
+    }
+    tree.SetMember(response, "resident_bytes", AddPythonNumber(tree, total.GetResult()));
+    JsonIndex warnings = NO_JSON_NODE;
+    if (CollectWarnings(root, level, catalog, request, options, tree, warnings, inoutFailure) == false)
+    {
+        return false;
+    }
+    tree.SetMember(response, "warnings", warnings);
+    JsonIndex importReports = NO_JSON_NODE;
+    JsonIndex importSources = NO_JSON_NODE;
+    if (CollectImportReports(root, level, catalog, tree, importReports, importSources, inoutFailure) == false)
+    {
+        return false;
+    }
+    if (importReports != NO_JSON_NODE)
+    {
+        tree.SetMember(response, "import_reports", importReports);
+    }
+    if (importSources != NO_JSON_NODE)
+    {
+        tree.SetMember(response, "import_sources", importSources);
+    }
+    if (operation == EditorSceneOperation::Open)
+    {
+        bool doesExist = false;
+        Array<uint8> now;
+        if (ReadDiskDigest(root, request.Path, doesExist, now, inoutFailure) == false)
+        {
+            return false;
+        }
+        if (doesExist == false || AreBytesEqual(GetSpan(now), GetSpan(disk)) == false)
+        {
+            return inoutFailure.Fail(AssetErrorCode::Conflict, "Saved level changed while preparing the response");
+        }
+    }
+    if (operation == EditorSceneOperation::Open || operation == EditorSceneOperation::Save)
+    {
+        HexDigest digest;
+        ComputeHexDigest(GetSpan(disk), digest);
+        tree.SetMember(response, "disk", tree.AddString(digest.View()));
+    }
+    return WriteCanonical(tree, response, outResult.Response, inoutFailure);
+}
+
+[[nodiscard]] bool CheckEditorPublication(const EditorSceneRequest& request,
+                                          EditorSceneReceipt& inoutReceipt,
+                                          Failure& inoutFailure) noexcept
+{
+    const bool isSave = request.Operation == EditorSceneOperation::Save;
+    if (inoutReceipt.Publication == EditorScenePublication::None ||
+        (isSave == false && request.Operation != EditorSceneOperation::CommitImport))
+    {
+        return inoutFailure.FailInvalid("Expected a published Save or CommitImport revision");
+    }
+    const std::string_view relative = isSave == true ? request.Path : CATALOG_PATH;
+    LockScope reader;
+    String path;
+    if (inoutReceipt.Publication != EditorScenePublication::SyncPending)
+    {
+        inoutReceipt.Publication = EditorScenePublication::Unverified;
+    }
+    if (reader.Enter(request.Root, LockMode::Shared, inoutFailure) == false ||
+        ResolveInside(request.Root, relative, path, inoutFailure) == false)
+    {
+        return inoutFailure.Replace(
+            AssetErrorCode::RecoveryRequired,
+            {"Published ", relative, " but cannot lock or resolve it. Restore access and verify before retrying."});
+    }
+    if (inoutReceipt.Publication == EditorScenePublication::SyncPending)
+    {
+        if (SyncDirectory(GetParent(path.GetView())) != Status::Ok)
+        {
+            return inoutFailure.Fail(
+                AssetErrorCode::RecoveryRequired,
+                {"Replaced ", relative, " but directory sync failed. Check storage and verify again."});
+        }
+        inoutReceipt.Publication = EditorScenePublication::Unverified;
+    }
+    Array<uint8> bytes;
+    if (ReadBytes(path.GetView(), isSave == true ? MAX_METADATA_BYTES : MAX_CATALOG_BYTES, bytes, inoutFailure) ==
+        false)
+    {
+        return inoutFailure.Replace(
+            AssetErrorCode::RecoveryRequired,
+            {"Published ", relative, " but readback failed. Restore access and reopen before retrying."});
+    }
+    if (Hash(GetSpan(bytes)) != inoutReceipt.Revision)
+    {
+        return inoutFailure.Fail(
+            AssetErrorCode::RecoveryRequired,
+            {"Published ", relative, " but its contents changed. Compare the draft with disk before retrying."});
+    }
+    inoutReceipt.Publication = EditorScenePublication::Verified;
+    return true;
+}
+
 [[nodiscard]] bool OperateEditorSceneDocuments(const EditorSceneRequest& request,
                                                const AssetOptions& options,
                                                EditorSceneResult& outResult,
+                                               EditorSceneReceipt& outReceipt,
                                                Failure& inoutFailure) noexcept
 {
     const std::string_view root = request.Root;
@@ -6342,8 +6495,9 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
     Document level;
     Document current;
     const Document* currentOrNull = nullptr;
-    bool isCommitted = false;
-    bool isSaveCommitted = false;
+    const bool isCommit = operation == EditorSceneOperation::CommitImport;
+    const bool isSave = operation == EditorSceneOperation::Save;
+    Digest published;
     bool hasExpectedCatalog = false;
     Digest expectedCatalog;
     Array<uint8> disk;
@@ -6386,10 +6540,9 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
             hasExpectedCatalog = prepared.HasPublishedCatalog;
             expectedCatalog = prepared.PublishedCatalog;
         }
-        else if (operation == EditorSceneOperation::CommitImport)
+        else if (isCommit == true)
         {
             ReportStage(request, "commit");
-            Digest published;
             if (request.HasExpected == true && ParseHexDigest(request.Expected, published) == false)
             {
                 return inoutFailure.FailInvalid("Unsupported editor scene protocol");
@@ -6399,21 +6552,62 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
             {
                 return request.Catalog.empty() == true ? inoutFailure.FailInvalid("Unsupported scene catalog") : false;
             }
-            if (CommitImportDocuments(root,
-                                      level,
-                                      current,
-                                      request.HasExpected == true ? &published : nullptr,
-                                      request.Source,
-                                      options,
-                                      inoutFailure) == false)
+        }
+        else if (isSave == true)
+        {
+            ReportStage(request, "save");
+            if (EncodeSavedLevel(level, disk, inoutFailure) == false)
             {
                 return false;
             }
-            isCommitted = true;
         }
-        else if (operation == EditorSceneOperation::Save)
+    }
+    if (IsCancelled(options) == true)
+    {
+        return inoutFailure.Fail(AssetErrorCode::InstallCancelled, "Scene operation cancelled");
+    }
+    const bool isWriter = isSave == true || isCommit == true;
+    if (isCommit == false)
+    {
+        ReportStage(request, "assemble");
+    }
+    LockScope lock;
+    if (lock.Enter(root, isWriter == true ? LockMode::Exclusive : LockMode::Shared, inoutFailure) == false)
+    {
+        return false;
+    }
+    if (currentOrNull == nullptr)
+    {
+        if (ReadCatalogDocument(root, current, inoutFailure) == false)
         {
-            ReportStage(request, "save");
+            return false;
+        }
+        currentOrNull = &current;
+    }
+    if (PrepareEditorResponse(request,
+                              options,
+                              level,
+                              *currentOrNull,
+                              hasExpectedCatalog == true ? &expectedCatalog : nullptr,
+                              disk,
+                              outResult,
+                              inoutFailure) == false)
+    {
+        return false;
+    }
+    if (isWriter == true)
+    {
+        String path;
+        if (ResolveInside(root, isSave == true ? request.Path : CATALOG_PATH, path, inoutFailure) == false)
+        {
+            return false;
+        }
+        if (isSave == true)
+        {
+            if (GetSuffix(path.GetView()) != ".lulevel")
+            {
+                return inoutFailure.FailInvalid("Levels use the .lulevel extension");
+            }
             bool doesExist = false;
             Array<uint8> previous;
             if (ReadDiskDigest(root, request.Path, doesExist, previous, inoutFailure) == false)
@@ -6422,145 +6616,68 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
             }
             HexDigest actual;
             ComputeHexDigest(GetSpan(previous), actual);
-            const bool isExpected =
-                doesExist == request.HasExpected && (doesExist == false || actual.View() == request.Expected);
-            if (isExpected == false)
+            if (doesExist != request.HasExpected || (doesExist == true && actual.View() != request.Expected))
             {
-                return inoutFailure.Fail(AssetErrorCode::Conflict, "Saved level changed on disk");
+                return inoutFailure.Fail(
+                    AssetErrorCode::Conflict,
+                    "Saved level changed on disk. Compare the draft with the saved level before retrying.");
             }
-            if (IsCancelled(options) == true)
-            {
-                return inoutFailure.Fail(AssetErrorCode::InstallCancelled, "Scene save cancelled");
-            }
-            if (SaveLevelDocument(root,
-                                  request.Path,
-                                  level,
-                                  doesExist == true ? &previous : nullptr,
-                                  disk,
-                                  inoutFailure) == false)
-            {
-                return false;
-            }
-            isSaveCommitted = true;
         }
-    }
-    if (IsCancelled(options) == true && isCommitted == false && isSaveCommitted == false)
-    {
-        return inoutFailure.Fail(AssetErrorCode::InstallCancelled, "Scene import cancelled");
-    }
-    outResult.Scene.Clear();
-    if (isCommitted == false)
-    {
-        ReportStage(request, "assemble");
-    }
-    // One shared reader parses the published catalog and verifies the closure's artifacts once for
-    // the bundle, the response records and the warnings; a second closure would read and hash every
-    // artifact again.
-    LockScope lock;
-    Document published;
-    if (lock.Enter(root, LockMode::Shared, inoutFailure) == false)
-    {
-        return false;
-    }
-    if (currentOrNull == nullptr)
-    {
-        if (ReadCatalogDocument(root, published, inoutFailure) == false)
+        else if (ValidateImport(root,
+                                level,
+                                current,
+                                request.HasExpected == true ? &published : nullptr,
+                                request.Source,
+                                options,
+                                disk,
+                                inoutFailure) == false)
         {
             return false;
         }
-        currentOrNull = &published;
-    }
-    Document closure;
-    if (ComputeClosure(root, level.Tree, level.Root, currentOrNull, closure, inoutFailure) == false ||
-        (isCommitted == false &&
-         AssembleClosureBundle(root, level.Tree, level.Root, closure, outResult.Scene, inoutFailure) == false))
-    {
-        return false;
-    }
-    JsonTree tree;
-    const JsonIndex response = tree.AddObject();
-    tree.SetMember(response, "schema", tree.AddInteger(1));
-    tree.SetMember(response, "ok", tree.AddBoolean(true));
-    tree.SetMember(response, "level", tree.CopyFrom(level.Tree, level.Root));
-    tree.SetMember(response, "committed", tree.AddBoolean(isCommitted));
-    const JsonIndex artifacts = tree.AddObject();
-    PythonSum total;
-    for (usize i = 0; i < closure.Tree.GetCount(closure.Root); ++i)
-    {
-        const JsonIndex record = closure.Tree.GetValue(closure.Root, i);
-        tree.SetMember(artifacts,
-                       closure.Tree.GetKey(closure.Root, i),
-                       tree.CopyFrom(closure.Tree, closure.Tree.GetMember(record, "key")));
-        total.Add(GetNumberMember(closure.Tree, record, "bytes"));
-    }
-    tree.SetMember(response, "artifacts", artifacts);
-    if (hasExpectedCatalog == true)
-    {
-        HexDigest text;
-        static constexpr char HEX[] = "0123456789abcdef";
-        for (usize i = 0; i < sizeof(expectedCatalog.Data); ++i)
-        {
-            text.Text[i * 2] = HEX[expectedCatalog.Data[i] >> 4];
-            text.Text[i * 2 + 1] = HEX[expectedCatalog.Data[i] & 0xf];
-        }
-        tree.SetMember(response, "catalog_expected", tree.AddString(text.View()));
-    }
-    else
-    {
-        tree.SetMember(response, "catalog_expected", tree.AddNull());
-    }
-    tree.SetMember(response, "resident_bytes", AddPythonNumber(tree, total.GetResult()));
-    const Document* catalog = currentOrNull;
-    JsonIndex warnings = NO_JSON_NODE;
-    if (CollectWarnings(root, level, *catalog, request, options, tree, warnings, inoutFailure) == false)
-    {
-        return false;
-    }
-    tree.SetMember(response, "warnings", warnings);
-    JsonIndex importReports = NO_JSON_NODE;
-    JsonIndex importSources = NO_JSON_NODE;
-    if (CollectImportReports(root, level, *catalog, tree, importReports, importSources, inoutFailure) == false)
-    {
-        return false;
-    }
-    if (importReports != NO_JSON_NODE)
-    {
-        tree.SetMember(response, "import_reports", importReports);
-    }
-    if (importSources != NO_JSON_NODE)
-    {
-        tree.SetMember(response, "import_sources", importSources);
-    }
-    if (operation == EditorSceneOperation::Open || operation == EditorSceneOperation::Save)
-    {
-        bool doesExist = false;
-        Array<uint8> now;
-        if (ReadDiskDigest(root, request.Path, doesExist, now, inoutFailure) == false)
+        if (PublishBytes(path.GetView(),
+                         GetSpan(disk),
+                         PublishMode::Replace,
+                         options.CancelOrNull,
+                         inoutFailure,
+                         &outReceipt) == false)
         {
             return false;
         }
-        if (doesExist == false || AreBytesEqual(GetSpan(now), GetSpan(disk)) == false)
+        ReportStage(request, "published");
+        if (CheckEditorPublication(request, outReceipt, inoutFailure) == false)
         {
-            return inoutFailure.Fail(AssetErrorCode::Conflict, "Saved level changed while preparing the response");
+            return false;
         }
-        HexDigest digest;
-        ComputeHexDigest(GetSpan(disk), digest);
-        tree.SetMember(response, "disk", tree.AddString(digest.View()));
     }
     ReportStage(request, "done");
-    return WriteCanonical(tree, response, outResult.Response, inoutFailure);
+    return true;
 }
 } // namespace
+
+bool VerifyEditorScenePublication(const EditorSceneRequest& request,
+                                  EditorSceneReceipt& inoutReceipt,
+                                  AssetError& outError) noexcept
+{
+    Failure failure(outError);
+    return CheckEditorPublication(request, inoutReceipt, failure);
+}
 
 bool OperateEditorScene(const EditorSceneRequest& request,
                         const AssetOptions& options,
                         EditorSceneResult& outResult,
-                        AssetError& outError) noexcept
+                        AssetError& outError,
+                        EditorSceneReceipt* outReceiptOrNull) noexcept
 {
     Failure failure(outError);
+    EditorSceneReceipt receipt;
     // Stage into a local result so a failure leaves the caller's previous result untouched.
     EditorSceneResult staged;
-    if (OperateEditorSceneDocuments(request, options, staged, failure) == false)
+    const bool isComplete = OperateEditorSceneDocuments(request, options, staged, receipt, failure);
+    if (outReceiptOrNull != nullptr)
+    {
+        *outReceiptOrNull = receipt;
+    }
+    if (isComplete == false)
     {
         return false;
     }
