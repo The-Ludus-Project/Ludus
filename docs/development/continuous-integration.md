@@ -1749,7 +1749,8 @@ lowered is one of the captured sources. A missing, damaged or unwritable entry c
 package is byte-identical with and without the store.
 
 `native-setup` and `macos-setup` restore the directory for every preset and keep its most recently used
-400 MB. On Linux the Editor job of a batch (on `main`) and the develop compiler cache (on
+400 MB. A build adds stages without evicting any, so each job that saves the directory prunes it to
+that size again after its last build. On Linux the Editor job of a batch (on `main`) and the develop compiler cache (on
 `develop`) save it; on macOS the native job does. Pull requests only restore it. Jobs with
 `compiler-cache: 'false'` measure compile time and do not use it. `build-report.json` records
 `shared_cache_hits` beside `cache_misses`. A build of your own can use a store too:

@@ -62,7 +62,7 @@ runs:
     - name: Configure shared shader stages
       shell: bash
       run: |
-        PYTHONPATH=scripts/python python3 -m ludus_tools.render_graph_stage_cache "$GITHUB_WORKSPACE/out/shader-stages" --max-megabytes 400
+        PYTHONPATH=scripts/python python3 -m ludus_tools.render_graph_stage_cache "$GITHUB_WORKSPACE/out/shader-stages"
         echo "LUDUS_SHADER_STAGE_CACHE=$GITHUB_WORKSPACE/out/shader-stages" >> "$GITHUB_ENV"
     - name: Configure compiler caching
       shell: bash

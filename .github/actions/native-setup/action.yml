@@ -159,8 +159,8 @@ runs:
       if: inputs.prerequisites-only != 'true' && inputs.compiler-cache == 'true'
       shell: bash
       run: |
-        # Bounding the store before the build also bounds what this job saves.
-        PYTHONPATH=scripts/python python3 -m ludus_tools.render_graph_stage_cache "$HOME/.cache/ludus-shader-stages" --max-megabytes 400
+        # The build adds stages, so a job that saves the store prunes it again after its last build.
+        PYTHONPATH=scripts/python python3 -m ludus_tools.render_graph_stage_cache "$HOME/.cache/ludus-shader-stages"
         echo "LUDUS_SHADER_STAGE_CACHE=$HOME/.cache/ludus-shader-stages" >> "$GITHUB_ENV"
     - name: Configure compiler caching
       if: inputs.prerequisites-only != 'true'

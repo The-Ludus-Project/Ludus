@@ -26,6 +26,8 @@ PROVENANCE_TOOLS = frozenset({'tool/luslc'})
 ENTRY_FILE = 'cache.json'
 TEMPORARY_PREFIX = '.stage-'
 BYTES_PER_MEGABYTE = 1_000_000
+# What a CI job keeps in its saved store, one per operating system.
+DEFAULT_MEGABYTES = 400
 
 
 def shared_identity(key_data):
@@ -127,7 +129,7 @@ def prune(directory, max_bytes):
 def main(arguments=None):
     parser = argparse.ArgumentParser(description='Bound a shared shader stage cache.')
     parser.add_argument('directory')
-    parser.add_argument('--max-megabytes', type=int, required=True)
+    parser.add_argument('--max-megabytes', type=int, default=DEFAULT_MEGABYTES)
     options = parser.parse_args(arguments)
     if options.max_megabytes < 1:
         parser.error('--max-megabytes must be positive')

@@ -323,6 +323,7 @@ jobs:
         with:
           path: out/ccache
           key: ${{ steps.setup.outputs.compiler-cache-key }}
+      # The plan's last check pruned the store to its size limit.
       - name: Save macOS shader stages
         if: ${{ !cancelled() && steps.checks.outputs.build == 'success' && steps.setup.outputs.shader-stages-hit != 'true' && steps.setup.outputs.shader-stages-key != '' }}
         uses: actions/cache/save@v4
@@ -1604,6 +1605,10 @@ jobs:
           out/host-tools/venv/bin/cmake --install out/build/linux-clang-development
           QT_QPA_PLATFORM=offscreen LUDUS_SDK_PREFIX="$PWD/out/install/linux-clang-development" \
             out/build/linux-clang-development/apps/editor/ludus_editor_tests '[.script-journey]'
+      # native-setup saves the store when the job ends; this build added stages to it.
+      - name: Bound the shader stages before they are saved
+        if: needs.changes.outputs.validation_tier != 'integration'
+        run: PYTHONPATH=scripts/python python3 -m ludus_tools.render_graph_stage_cache "$LUDUS_SHADER_STAGE_CACHE"
       - name: Report compiler cache
         if: always()
         run: if command -v ccache >/dev/null; then ccache --show-stats >> "$GITHUB_STEP_SUMMARY"; fi

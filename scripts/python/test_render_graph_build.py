@@ -809,6 +809,18 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(list(shared.iterdir()), [entries[0]])
         self.assertEqual(stage_cache.prune(self.root / 'absent', size), (0, 0, 0))
 
+    def test_pruning_after_a_build_bounds_the_stages_it_added(self):
+        shared = self.share_stages()
+        self.run_build()
+        entries = list(shared.iterdir())
+        size = max(stage_cache.entry_bytes(entry) for entry in entries)
+        # The store itself never evicts, so a cold build exceeds any limit until it is pruned.
+        self.assertGreater(sum(stage_cache.entry_bytes(entry) for entry in entries), size)
+        _, kept, removed = stage_cache.prune(shared, size)
+        self.assertLessEqual(kept, size)
+        self.assertGreater(removed, 0)
+        self.assertEqual(sum(stage_cache.entry_bytes(entry) for entry in shared.iterdir()), kept)
+
     def test_corrupt_cache_descriptor_rebuilds(self):
         self.run_build()
         path = next((self.output / 'cache').glob('*/cache.json'))
