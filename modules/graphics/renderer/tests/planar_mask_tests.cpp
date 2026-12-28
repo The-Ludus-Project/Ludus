@@ -112,6 +112,7 @@ renderer::AnalyticScreenSegment MakeSegment(math::Vector3d beginWorld, math::Vec
         .MaxDistanceWorld = lengthWorld - marginWorld,
     };
 }
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a cell count, then a width in world units
 void MakeRow(DetectorBench& outBench, uint32 columns, float32 widthWorld)
 {
     outBench.Light.Kind = renderer::LightKind::Point;
@@ -144,7 +145,7 @@ TEST_CASE("Planar mask membership and edges agree with independent strip geometr
                                                 0,
                                                 mask};
         REQUIRE(renderer::GetAnalyticEdgeCount(surface) == region.Boundaries.GetSize());
-        CHECK(region.Boundaries.GetSize() == 2 * mask.OpeningCount);
+        CHECK(region.Boundaries.GetSize() == static_cast<usize>(mask.OpeningCount) * 2);
         for (uint32 index = 0; index < region.Boundaries.GetSize(); ++index)
         {
             renderer::AnalyticEdge edge;
@@ -257,10 +258,10 @@ TEST_CASE("Turning a mask round keeps its edges and opaque sides in place", "[re
 TEST_CASE("Only a segment that ends on an edge ignores the screen that owns it", "[renderer][planar-mask]")
 {
     constexpr float64 MARGIN_WORLD = 1e-5;
-    StaticArray<renderer::AnalyticSurface, 2> surfaces{};
-    surfaces[0] = {1, AnalyticSurfaceKind::PlanarMask, {}, 0, testing::BENCH_DOUBLE_SLIT};
-    // An unrelated half-plane over x >= 0.3 between the mask and the receivers.
-    surfaces[1] = {2, AnalyticSurfaceKind::HalfPlane, {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0.3F, 0, -0.5F}}};
+    // The mask, and an unrelated half-plane over x >= 0.3 between it and the receivers.
+    StaticArray<renderer::AnalyticSurface, 2> surfaces{
+        {{1, AnalyticSurfaceKind::PlanarMask, {}, 0, testing::BENCH_DOUBLE_SLIT},
+         {2, AnalyticSurfaceKind::HalfPlane, {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0.3F, 0, -0.5F}}}}};
     const math::Vector3d lightWorld{0, 0, 0.5};
     const auto isBlocked = [&](math::Vector3d begin, math::Vector3d end, const renderer::AnalyticEdge* ownedOrNull) {
         return renderer::IsAnalyticScreenSegmentBlocked({surfaces.GetData(), surfaces.GetSize()},
