@@ -95,7 +95,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 
 ## Module usage
 
-- [CPU render-graph compute](modules/graphics/render-graph-cpu.md)
+- [CPU render-graph compute and raster](modules/graphics/render-graph-cpu.md)
 - [FoundationIdentity](modules/foundation/identity.md)
 - [FoundationLogging](modules/foundation/logging.md)
 - [FoundationParsing](modules/foundation/parsing.md)

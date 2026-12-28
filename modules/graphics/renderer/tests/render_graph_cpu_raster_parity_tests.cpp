@@ -80,7 +80,7 @@ struct TestMesh final
     }
 };
 
-enum MeshName : uint32
+enum MeshName : uint8
 {
     Ground,  ///< Two triangles that the far plane and, on most devices, the guard band cut.
     Terrain, ///< Bumpy grid with shared edges.
@@ -593,12 +593,14 @@ struct ProjectedTriangle final
 
 [[nodiscard]] float64 GetCenterX(uint32 pixel)
 {
-    return pixel % WIDTH + 0.5;
+    const uint32 column = pixel % WIDTH;
+    return column + 0.5;
 }
 
 [[nodiscard]] float64 GetCenterY(uint32 pixel)
 {
-    return pixel / WIDTH + 0.5;
+    const uint32 row = pixel / WIDTH;
+    return row + 0.5;
 }
 
 /// Return whether a pixel center lies within EDGE_MASK_PIXELS of a polygon's outline.

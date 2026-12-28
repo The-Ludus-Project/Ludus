@@ -1,9 +1,9 @@
-# CPU render-graph compute
+# CPU render-graph compute and raster
 
 `Ludus::RenderGraphCpu` (`modules/graphics/render_graph_cpu`, headers under
-`ludus/graphics/render_graph_cpu/`) runs ordered compute passes over host memory.
-It is the CPU3 delivery ([#4172](https://github.com/The-Ludus-Project/Ludus/issues/4172))
-of the [CPU execution contract](../../architecture/render-graph-authoring.md#cpu-execution-of-a-graph).
+`ludus/graphics/render_graph_cpu/`) runs ordered compute and raster passes over host
+memory. It is the CPU3 and CPU4 delivery ([#4172](https://github.com/The-Ludus-Project/Ludus/issues/4172),
+[#4173](https://github.com/The-Ludus-Project/Ludus/issues/4173)) of the [CPU execution contract](../../architecture/render-graph-authoring.md#cpu-execution-of-a-graph).
 It depends on Foundation modules and `Ludus::RenderGraphFormat`, never on
 `Ludus::GraphicsRhi`, and is installed in the SDK.
 
@@ -23,8 +23,9 @@ hosts, not a device choice: nothing in the player, CLI or Editor calls it yet.
    libraries, so the host decides which deployment it trusts.
 3. Create resources in a `CpuResourceStore` and publish inputs with `Write`. Scene
    records and constants are buffers. Images and depth are textures.
-4. Describe each pass with a `CpuDispatchRecord` and one `CpuPassBinding` per kernel
-   parameter, in the order that `CpuKernel::FindParameter` reports.
+4. Describe each compute pass with a `CpuDispatchRecord` and one `CpuPassBinding` per kernel
+   parameter, in the order that `CpuKernel::FindParameter` reports. Describe a raster pass
+   with a [`CpuRasterPass`](#rasterize-authored-stages).
 5. Call `CpuGraphExecutor::Execute`. Read the exports, then release them.
 
 ```cpp
@@ -49,7 +50,7 @@ const CpuGraphStatus status = executor.Execute(
 ```
 
 Every call returns a `CpuGraphStatus`; the example omits the checks. After a failure,
-`CpuExecutionReport` names the pass, the binding or the lowest failing group range.
+`CpuExecutionReport` names the pass, the draw, the binding or the lowest failing group range.
 
 ## Versions and storage
 
@@ -74,11 +75,87 @@ copies it otherwise. A binding without a `ReadVersion` starts from zeros. Readin
 storage kept for reuse; zero frees every allocation as soon as its last lease ends, which
 lets a sanitizer detect a use after that point.
 
+## Rasterize authored stages
+
+The CPU builder compiles a technique's vertex and fragment programs from the same source
+files as the GPU package. `layout.bin` lists each stage's inputs and outputs with their
+location, component count and interpolation. The package plan names the raster recipe
+(cull, front face, depth compare and write, blend), which the host copies to `CpuRasterState`.
+
+```cpp
+const CpuVertexStream streams[] = {
+    {.Resource = vertices.Resource, .ReadVersion = 1, .Stride = vertexStride}};
+const CpuVertexAttribute attributes[] = {
+    {.Location = 0, .Stream = 0, .ByteOffset = 0, .ComponentCount = 3}};
+const CpuRasterDraw draws[] = {{.VertexOrNull = &vertexKernel,
+                                .FragmentOrNull = &fragmentKernel,
+                                .Streams = streams,
+                                .Attributes = attributes,
+                                .VertexCount = vertexCount}};
+const CpuColorAttachment color{.Resource = image, .WriteVersion = 1};
+const CpuRasterPass raster{.ColorOrNull = &color,
+                           .Depth = {.Resource = depth, .WriteVersion = 1},
+                           .Viewport = {.Width = width, .Height = height},
+                           .Draws = draws};
+const CpuPass pass{.RasterOrNull = &raster};
+```
+
+An attachment without a `ReadVersion` is cleared. With one, it starts from that version.
+Later compute passes read color and depth as ordinary texture versions.
+
+Each draw runs these steps:
+
+1. **Vertices.** Fetch binary32 attributes by index and instance, then run the vertex kernel.
+2. **Clipping.** Clip in homogeneous space against the near and far planes and a guard band
+   32768 pixels from the viewport center. A triangle with a position that is not finite is
+   dropped and counted in `NonFinitePrimitiveCount`.
+3. **Coverage.** Snap vertices to 1/256 pixel, apply winding and cull, and test pixel centers
+   with integer edge functions and the top-left rule. Triangles that share an edge
+   cover each of its pixels once. One sample per pixel.
+4. **Interpolation.** Attributes are perspective-correct or, for `flat`, taken from the first
+   vertex. Depth is linear in screen space. `SV_Position` holds the pixel center,
+   depth and 1/W, as on Vulkan, Metal and WebGPU. D3D12 supplies W there.
+5. **Fragments.** Test depth, run the fragment kernel for the remaining pixels, then apply
+   `discard`, blend, convert to the target format and write depth. A discarded fragment
+   writes neither color nor depth.
+
+Vertex chunks run in any order. Each 64 × 64 pixel tile then has one worker, which handles
+its triangles in draw order. The stored bytes are therefore equal for every worker count.
+`MaxPrimitivesPerPass` bounds one pass, and cancellation is polled between chunks and tiles.
+
+### Compare with a GPU
+
+`ludus_render_graph_cpu_raster_parity_tests` renders one scene with the unchanged
+[`visibility_buffer`](https://github.com/The-Ludus-Project/Ludus/tree/develop/modules/graphics/renderer/render_graphs/visibility_buffer)
+template twice: through the renderer on the selected device, and through this module. It compares
+raw RGBA8 identities and binary32 depth at 96 × 64 pixels. The scene has shared edges on a grid
+and on spheres, a ground plane that the far plane cuts, a rectangle that the near plane
+cuts in view, and coincident triangles inside one draw and between two draws.
+
+| Pixel | Bound |
+| --- | --- |
+| Farther than 1/16 pixel from every projected triangle edge | Identities are equal |
+| Within 1/16 pixel of an edge (at most 15% of the image) | A different GPU identity names a triangle that reaches the pixel within that distance, or a neighboring background |
+| Every pixel with equal identities | Depth differs by at most the triangle's screen gradient × 1/16 pixel + 2⁻²¹ |
+
+The distance follows from Vulkan's minimum of four subpixel bits. A device may move a vertex by
+1/32 pixel per axis and the CPU by 1/512, which is less than 0.047 pixels together. The test
+projects the edges separately, in binary64. It also requires a mismatch when the CPU uses
+`LessEqual` instead of `Less`, or shifts the image by a quarter pixel.
+
+On Mesa's software Vulkan device (llvmpipe, Mesa 25.2.8), 325 of 6144 pixels are masked. No
+identity differs outside the mask and one differs inside it. The largest depth difference is
+2.7 × 10⁻⁴, on the steep near-plane rectangle. No depth difference exceeds a surface
+displacement of 0.005 pixels. The [GPU coverage ledger](../../development/gpu-coverage-ledger.md#ledger) lists the
+devices that have not run this comparison. The test measures no time. The
+software viewport performance study ([#1406](https://github.com/The-Ludus-Project/Ludus/issues/1406)) and the project-owned tiled depth
+experiment ([#1864](https://github.com/The-Ludus-Project/Ludus/issues/1864)) are separate work.
+
 ## Execution guarantees
 
 - The executor validates the whole plan first: kernels, layout digests, group ranges,
-  version order, resource kinds, access, ranges, strides, formats, aliases and version
-  capacity. A rejected plan runs no kernel.
+  version order, resource kinds, access, ranges, strides, formats, aliases, attachments,
+  vertex streams and version capacity. A rejected plan runs no kernel.
 - Passes run in order. A pass starts after every group range of the previous pass returned.
 - Inside a pass, group ranges run in any order on the
   [FoundationThreading](../foundation/threading.md) job system, and the calling thread helps.
@@ -99,6 +176,7 @@ lets a sanitizer detect a use after that point.
 | Buffers | Constant, structured and raw buffers with checked ranges. Offsets are multiples of 16 bytes. |
 | Textures | Two-dimensional, with mip levels: `rgba8`, `rgba16f`, `rgba32f`, `r32f`, `r32ui`, `rgba32ui`; `Depth32Float` for sampling only |
 | Samplers | Nearest and linear filters, clamp and repeat, no, nearest or linear mip selection through `SampleLevel` |
+| Raster | Indexed or consecutive triangle lists with instances, one optional color and one `Depth32Float` attachment, seven depth comparisons, opaque and premultiplied blending, `discard` |
 | Atomics | `Interlocked` functions and `Atomic<T>` on 32-bit integers in storage buffers and group memory, and the methods of `RWByteAddressBuffer` |
 | Group memory | `groupshared` scratch, 32-bit integer atomics and group, device and all-memory barriers |
 
@@ -108,7 +186,7 @@ nothing. Texel loads and stores outside a texture return zero or do nothing, as 
 
 ### Workgroup execution
 
-Rebuild older CPU packages for adapter version 3. The builder uses the pinned Slang
+Rebuild older CPU packages for adapter version 4. The builder uses the pinned Slang
 compiler to emit compute C++ and its reflection together. It moves the storage behind
 Slang's group pointers into one zero-initialized record per group. Ordinary variables
 stay private to each invocation. The generated library keeps Slang's range entry point.
@@ -132,7 +210,8 @@ run directly, without allocating coroutine frames.
 
 ### Baseline gaps
 
-The builder rejects unsupported workgroup shapes before dispatch.
+The builder rejects unsupported workgroup shapes and raster operations before dispatch. Its
+diagnostic names the node, the program, the required feature and a repair.
 
 | Gap | Result today |
 | --- | --- |
@@ -141,7 +220,10 @@ The builder rejects unsupported workgroup shapes before dispatch.
 | `Sample` with implicit derivatives in compute | `UnsupportedOperation` at run time |
 | Storage-texture quantization inside a pass | A pass that reads back a texel it wrote sees the unrounded value; the output version holds the rounded one |
 | Dynamic index of a vector or matrix component | Not checked by the generated bounds checks |
-| Rasterization | [#4173](https://github.com/The-Ludus-Project/Ludus/issues/4173) |
+| Derivatives and implicit level of detail in a fragment stage (`ddx`, `ddy`, `fwidth`, `Sample`, `SampleBias`) | Build rejects the program. Use `SampleLevel`. |
+| Raster programs without vertex and fragment schemas, which need the renderer's forward scene, light and shadow bindings | Build rejects the pass |
+| Storage writes from a vertex or fragment stage | Build rejects the program |
+| Multisampling, several color attachments, stencil, depth bias, authored `SV_Depth`, primitives other than triangles | Not available |
 | Scene and ray queries | [#4174](https://github.com/The-Ludus-Project/Ludus/issues/4174) |
 
 No gap falls back to another device or a second shader.
@@ -168,6 +250,12 @@ compiles real kernels, including one through the complete package builder, and
 `ludus_render_graph_cpu_compiled_tests` runs them with the same comparisons. The group fixtures check
 neighbor exchange, atomic counts and maxima, a reduction with inactive tail lanes,
 and rejection when a lane exits before a barrier.
+
+The raster cases check top-left coverage, shared edges, near, far and guard-band clipping,
+perspective and flat values, depth ties for every comparison, culling, viewports, discard,
+blending, conversion, equal bytes for several worker counts, and failure and cancellation.
+The compiled fixture draws with a package's vertex and fragment programs and reads both
+attachments in a compute pass.
 
 ```bash
 ctest --test-dir <build> -R ludus_render_graph_cpu --output-on-failure
