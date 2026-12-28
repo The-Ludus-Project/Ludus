@@ -23,13 +23,14 @@ enum class SceneOutput : foundation::uint8
 inline constexpr float32 DEFAULT_CAMERA_DISTANCE_METRES = 3.4F;
 inline constexpr float32 DEFAULT_CAMERA_YAW_RADIANS = 0.7F;
 inline constexpr float32 DEFAULT_CAMERA_PITCH_RADIANS = 0.2F;
-/// How the camera follows the character.
+/// How the camera follows and which mesh level it inspects.
 struct SceneCamera final
 {
-    float32 Distance = DEFAULT_CAMERA_DISTANCE_METRES; ///< Metres from the character; the distant mesh level takes over
-                                                       ///< around 9 metres.
-    float32 YawRadians = DEFAULT_CAMERA_YAW_RADIANS;   ///< Orbit about +Y relative to the world's +Z axis.
+    /// Metres from the character. The distant level takes over by itself where its error falls below one pixel.
+    float32 Distance = DEFAULT_CAMERA_DISTANCE_METRES;
+    float32 YawRadians = DEFAULT_CAMERA_YAW_RADIANS;     ///< Orbit about +Y relative to the world's +Z axis.
     float32 PitchRadians = DEFAULT_CAMERA_PITCH_RADIANS; ///< Above the horizon.
+    bool ShouldForceDistantLevel = false;                ///< Draw the distant level at any distance, to inspect it.
 };
 
 /// Presents the character, its tool and the floor with the ordinary lit renderer.
@@ -134,6 +135,8 @@ private:
     rr::MaterialProgram mRigidProgram;
     rr::MaterialProgram mSkinnedProgram;
     foundation::StaticArray<rr::Mesh, LEVEL_COUNT> mLevels{};
+    /// Projected bounding diameter in pixels below which the distant level is drawn.
+    float32 mDistantLevelPixels = 0;
     /// Unshadowed materials for caster snapshots.
     foundation::StaticArray<rr::MaterialVersion, ITEM_COUNT> mCasterMaterials{};
     rr::Mesh mTool;

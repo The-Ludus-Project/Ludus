@@ -44,15 +44,20 @@ struct CaptureMoment final
 };
 constexpr SceneCamera SIDE_CAMERA{ .Distance = 3.2F, .YawRadians = 1.35F };
 constexpr SceneCamera FRONT_CAMERA{ .Distance = 2.8F, .YawRadians = 0.55F };
-constexpr SceneCamera FAR_CAMERA{ .Distance = 14 };
-constexpr usize MOMENT_COUNT = 6;
+constexpr SceneCamera FAR_CAMERA{ .Distance = 45 };
+constexpr SceneCamera LEVEL_CAMERA{ .Distance = 2.8F, .YawRadians = 3.4F };
+constexpr SceneCamera FORCED_CAMERA{ .Distance = 2.8F, .YawRadians = 3.4F, .ShouldForceDistantLevel = true };
+constexpr usize MOMENT_COUNT = 8;
 constexpr StaticArray<CaptureMoment, MOMENT_COUNT> MOMENTS{{
     {40, "01-idle.ppm", "01-idle-motion.ppm", FRONT_CAMERA},
     {150, "02-walk.ppm", "02-walk-motion.ppm", SIDE_CAMERA},
     {300, "03-run.ppm", "03-run-motion.ppm", { .Distance = 3.4F, .YawRadians = 2.3F }},
     {610, "04-walk-aim.ppm", "04-walk-aim-motion.ppm", { .Distance = 3.2F, .YawRadians = 2.1F }},
     {700, "05-aim-recoil.ppm", "05-aim-recoil-motion.ppm", { .Distance = 2.8F, .YawRadians = 2.4F }},
-    {880, "06-distant-level.ppm", "06-distant-level-motion.ppm", FAR_CAMERA},
+    // Adjacent ticks across a forced switch: the motion image must keep its history when the level changes.
+    {880, "06-full-level.ppm", "06-full-level-motion.ppm", LEVEL_CAMERA},
+    {881, "07-distant-level.ppm", "07-distant-level-motion.ppm", FORCED_CAMERA},
+    {890, "08-far-away.ppm", "08-far-away-motion.ppm", FAR_CAMERA},
 }};
 
 /// Device, scene and readback target of a capture.

@@ -1008,7 +1008,7 @@ which happened. Evaluating an old clip on a changed skeleton fails with
 | `motions/walk.json` | 19,104 | `201238ca…a09f5506b` |
 | `motions/reach.json` | 14,803 | `7a7fca8a…849aab378` |
 
-`generate_rig.py` writes these four files from the H0 mesh. The
+`generate_rig.py` writes these files from the H0 mesh. The
 `ludus_human_rig_current` test runs it with `--check`, and the
 `ludus_generate_human_rig` target rewrites them. The rig, weights and motions
 are original Ludus work under the repository MIT license.
@@ -1075,8 +1075,13 @@ switching distance, not as a held-out result or a perceptual test.
 H5 checks CPU linear blend skinning without contact correction at runtime.
 The four rig fixtures use neutral faces. The [combined cook](#combine-a-body-and-face)
 checks facial identity and expressions separately from H5 skinning. GPU
-presentation belongs to
-[Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181).
+presentation, foot planting and the two-handed grip are in
+[Animation A5](skeletal-animation.md#a5-skinned-character-and-demo).
+
+`generate_rig.py` also writes the A5 demo's `idle`, `run`, `carry` and `aim`
+motions (clip IDs 203–206) in the same format. Each passes every limit above on
+the neutral, held-out, short and tall builds. They are demo content, not
+held-out evidence for the rig.
 
 ### H6 Wardrobe
 

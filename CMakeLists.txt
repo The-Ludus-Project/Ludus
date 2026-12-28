@@ -758,6 +758,22 @@ add_subdirectory(apps/device_player)
 if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST AND LUDUS_SLANG_COMPILER AND (LUDUS_BUILD_SMOKE_APP OR LUDUS_BUILD_TESTS))
     add_subdirectory(examples/character-demo)
 endif()
+if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST)
+    set(character_demo_install "${CMAKE_INSTALL_DATADIR}/Ludus/examples/character-demo")
+    install(FILES examples/character-demo/CMakeLists.txt examples/character-demo/CMakePresets.json
+        DESTINATION "${character_demo_install}")
+    install(DIRECTORY examples/character-demo/src examples/character-demo/shaders
+        DESTINATION "${character_demo_install}")
+    # Only the documents the demo cooks; the character's hair, face and surface sources stay in the engine.
+    foreach(character_document IN ITEMS LICENSE.txt family.json mesh.json body.json targets.json rig.json rig-skin.json
+            builds/neutral.json builds/short.json builds/tall.json motions/idle.json motions/walk.json motions/run.json
+            motions/carry.json motions/aim.json)
+        cmake_path(GET character_document PARENT_PATH character_document_directory)
+        install(FILES "tests/scenes/characters/neutral-human/${character_document}"
+            DESTINATION "${character_demo_install}/assets/neutral-human/${character_document_directory}")
+    endforeach()
+    unset(character_demo_install)
+endif()
 
 if(LUDUS_BUILD_EDITOR OR LUDUS_BUILD_TESTS OR (EMSCRIPTEN AND LUDUS_BUILD_WEB_PROBES))
     add_subdirectory(apps/editor/document_core)

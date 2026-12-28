@@ -32,7 +32,7 @@ constexpr uint32 WINDOW_HEIGHT = 720;
 constexpr uint64 MAXIMUM_FRAMES_PER_SECOND = 240;
 constexpr float32 ZOOM_METRES_PER_FRAME = 0.12F;
 constexpr float32 MINIMUM_DISTANCE_METRES = 1.6F;
-constexpr float32 MAXIMUM_DISTANCE_METRES = 20;
+constexpr float32 MAXIMUM_DISTANCE_METRES = 60;
 
 enum class Action : input::ActionId
 {
@@ -43,6 +43,7 @@ enum class Action : input::ActionId
     Fire,
     Zoom,
     Motion,
+    Level,
     Quit,
 };
 
@@ -65,7 +66,7 @@ constexpr Binding BindAxis(Action action, Key key, input::AxisDirection directio
         .PhysicalKey = key,
     };
 }
-constexpr usize BINDING_COUNT = 13;
+constexpr usize BINDING_COUNT = 14;
 constexpr StaticArray<Binding, BINDING_COUNT> BINDINGS{{
     BindAxis(Action::Turn, Key::KeyA, input::AxisDirection::Positive),
     BindAxis(Action::Turn, Key::KeyD, input::AxisDirection::Negative),
@@ -79,6 +80,7 @@ constexpr StaticArray<Binding, BINDING_COUNT> BINDINGS{{
     BindAxis(Action::Zoom, Key::KeyZ, input::AxisDirection::Positive),
     BindAxis(Action::Zoom, Key::KeyX, input::AxisDirection::Negative),
     BindButton(Action::Motion, Key::KeyM),
+    BindButton(Action::Level, Key::KeyL),
     BindButton(Action::Quit, Key::Escape),
 }};
 
@@ -204,6 +206,10 @@ void WindowSession::readKeys() noexcept
     mCamera.Distance = foundation::math::Clamp(mCamera.Distance + getAction(Action::Zoom).Value * ZOOM_METRES_PER_FRAME,
                                                MINIMUM_DISTANCE_METRES,
                                                MAXIMUM_DISTANCE_METRES);
+    if (getAction(Action::Level).Pressed == true)
+    {
+        mCamera.ShouldForceDistantLevel = mCamera.ShouldForceDistantLevel == false;
+    }
     if (getAction(Action::Motion).Pressed == true)
     {
         mOutput = mOutput == SceneOutput::Lit ? SceneOutput::Motion : SceneOutput::Lit;

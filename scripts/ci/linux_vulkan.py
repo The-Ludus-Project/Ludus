@@ -178,6 +178,10 @@ python3 scripts/reference-hdr out/reference.luhdr --pfm out/reference.pfm --mani
     Check('reference-scene-sdk', 'Test the installed reference scene', needs=('renderer-consumers',),
           run=rf"""{CTEST} --test-dir {RENDERER_SDK}/reference-scene --output-on-failure
 """),
+    Check('character-demo-sdk', 'Capture the installed character demo under validation', needs=('renderer-consumers',),
+          env=dict(VALIDATION),
+          run=rf"""{CTEST} --test-dir {RENDERER_SDK}/character-demo --output-on-failure --no-tests=error
+"""),
     Check('reference-scene-analysis', 'Analyze the reference scene source', needs=('renderer-consumers',),
           run=rf"""out/host-tools/bin/clang-tidy -p {RENDERER_SDK} --warnings-as-errors='*' examples/reference-scene/src/main.cpp
 """),

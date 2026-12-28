@@ -135,6 +135,12 @@ if(NOT EMSCRIPTEN AND LUDUS_SPIRV_CROSS)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../examples/reference-scene" reference-scene)
 endif()
 
+# Build the character demo from the copy and character documents the SDK installs.
+if(NOT EMSCRIPTEN)
+    get_filename_component(ludus_share "${Ludus_SDK_MANIFEST}" DIRECTORY)
+    add_subdirectory("${ludus_share}/examples/character-demo" character-demo)
+endif()
+
 if(APPLE AND NOT EMSCRIPTEN)
     add_subdirectory(../mesh_shadow mesh-shadow)
 endif()

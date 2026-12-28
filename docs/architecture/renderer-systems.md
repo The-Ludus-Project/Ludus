@@ -936,6 +936,50 @@ This graph profile is opaque and unshadowed. Its admission, budgets, shader ABI 
 publication boundaries belong to the linked graph workflow and
 [scene contract](shared-scene-shader-contract.md#authored-forward-material-execution).
 
+### Skinned meshes and motion vectors
+
+A skinned mesh is an ordinary mesh whose vertex data is its bind pose, plus one
+`SkinInfluence` per vertex and a palette size. Draw it in this order:
+
+1. Create the mesh with `SkinInfluences` and `SkinPaletteSize`. Creation
+   validates the entries and renormalizes the weights.
+2. Between frames, call `CreateSkinPose` with that mesh's palette:
+   `skin[j] = component[j] * inverseBind[j]`, without the character's world
+   transform. The renderer uploads an immutable version. Poll it to Ready.
+3. Set the pose as `SceneItem::Skin`, with a skinned lit program's surface. The
+   renderer applies `Transform` once, after skinning.
+4. Release the pose. Snapshots and views that use it keep their version until
+   submitted GPU work retires.
+
+The vertex stage blends the affine palette entries, so linear blend skinning
+includes its usual volume loss at strong twists. Normals use the cofactor matrix
+of the blend, which stays correct for nonuniform scale and reflections. The
+shader and `TrySkinVertex` share this contract, and the tests compare them.
+Bounds follow the pose: the renderer expands each palette entry's bind box by
+its transform, for camera and shadow views alike.
+
+A coarse level has its own mesh, palette numbering and pose (`LodSkin`). Both
+levels must be skinned or both rigid.
+
+**Motion views.** `InitializeMotion` adds a pass that writes screen motion to an
+RGBA16F target. Prepare the view with `ShouldPrepareMotion` and call
+`DrawMotionView`. XY is the UV offset from a pixel to the same surface point in
+the previously presented frame. W is one only when the camera, transform and
+palette all have a previous value. `SkinMotionHistory` keeps the palettes of
+every level, so a level switch finds its previous pose. Reset it on a seek or
+teleport. No engine pass reads the result yet; temporal filters are separate
+work.
+
+**Limits.** Skinning needs three vertex-stage storage buffers
+(`rhi::RasterStorageCapabilities`), and creation returns `Unsupported` without
+them. Skinned items are opaque and use the lit programs. Baked charts,
+refraction, raster water, foliage, visibility programs and reference path
+tracing do not take deformed geometry;
+[RT3](https://github.com/The-Ludus-Project/Ludus/issues/1249) owns skinned ray
+scenes. The [character demo](../examples/character-demo.md) is the complete
+consumer, and [A5](skeletal-animation.md#a5-skinned-character-and-demo) lists
+the acceptance evidence.
+
 ## L5: opt-in portable scaling
 
 The engine default now uses these conservative light lists in the

@@ -81,8 +81,10 @@ constexpr float32 FIELD_OF_VIEW_RADIANS = 0.75F;
 constexpr float32 NEAR_METRES = 0.05F;
 constexpr float32 FAR_METRES = 80;
 constexpr float32 CAMERA_TARGET_METRES = 0.95F;
-/// Projected height in pixels below which the distant mesh level is drawn.
-constexpr float32 DISTANT_LEVEL_PIXELS = 170;
+/// The distant level's largest surface error on screen, in pixels, where it takes over.
+constexpr float32 DISTANT_LEVEL_ERROR_PIXELS = 1;
+/// Switch size beyond any projection, for inspecting the distant level.
+constexpr float32 FORCED_LEVEL_PIXELS = 1e6F;
 /// Colour per unit of UV motion.
 constexpr float32 MOTION_VIEW_GAIN = 25;
 constexpr uint32 FULLSCREEN_VERTICES = 3;
@@ -220,6 +222,16 @@ bool CharacterScene::createMeshes(const content::procedural::HumanRig& rig) noex
         LUDUS_LOG_ERROR(SCENE_LOG, "The rig needs a full and a distant mesh level; it has {}.", rig.Levels.GetSize());
         return false;
     }
+    // The rig bounds the distant level's error in metres; the switch size keeps it below one pixel.
+    math::Vector3 low = rig.Levels[0].Positions[0];
+    math::Vector3 high = low;
+    for (const math::Vector3& position : rig.Levels[0].Positions)
+    {
+        low = {math::Min(low.X, position.X), math::Min(low.Y, position.Y), math::Min(low.Z, position.Z)};
+        high = {math::Max(high.X, position.X), math::Max(high.Y, position.Y), math::Max(high.Z, position.Z)};
+    }
+    mDistantLevelPixels =
+        math::Length(high - low) / static_cast<float32>(rig.Tolerances.LevelDistance) * DISTANT_LEVEL_ERROR_PIXELS;
     Array<math::Vector3> normals;
     Array<rr::SkinInfluence> influences;
     for (usize level = 0; level < LEVEL_COUNT; ++level)
@@ -577,7 +589,7 @@ bool CharacterScene::beginCandidate(const CharacterMotion& motion, const SceneCa
     rr::SceneItem& character = next.Drawn[static_cast<usize>(Item::Character)];
     character.Geometry = mLevels[0];
     character.LodGeometry = mLevels[1];
-    character.LodPixels = DISTANT_LEVEL_PIXELS;
+    character.LodPixels = camera.ShouldForceDistantLevel == true ? FORCED_LEVEL_PIXELS : mDistantLevelPixels;
     character.PreviousLod = GetPresentedLevel() != 0;
     character.Transform = next.MeshToWorld;
     rr::SceneItem& tool = next.Drawn[static_cast<usize>(Item::Tool)];

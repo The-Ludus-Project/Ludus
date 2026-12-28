@@ -45,12 +45,11 @@ float32 GetComponent(math::Vector3 value, usize axis) noexcept
     bool isAdded = true;
     for (usize corner = 0; corner < FACE_CORNERS; ++corner)
     {
-        const float32 u = (corner & 1U) != 0 ? 1.0F : -1.0F;
-        const float32 v = (corner & 2U) != 0 ? 1.0F : -1.0F;
-        const math::Vector3 position = box.Center + normal * GetComponent(box.HalfSize, axis) +
-                                       across * (u * halfAcross) + along * (v * halfAlong);
+        const float32 u = (corner & 1U) != 0 ? halfAcross : -halfAcross;
+        const float32 v = (corner & 2U) != 0 ? halfAlong : -halfAlong;
+        const math::Vector3 position = box.Center + normal * GetComponent(box.HalfSize, axis) + across * u + along * v;
         isAdded = isAdded == true && inoutMesh.Positions.TryAdd(position) == true &&
-                  inoutMesh.Normals.TryAdd(normal) == true && inoutMesh.Uvs.TryAdd({u * halfAcross, v * halfAlong});
+                  inoutMesh.Normals.TryAdd(normal) == true && inoutMesh.Uvs.TryAdd({u, v}) == true;
     }
     for (const uint32 index : FACE_INDICES)
     {
