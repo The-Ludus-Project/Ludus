@@ -145,13 +145,13 @@ public:
     {
     }
 
-    [[nodiscard]] Status Run() noexcept
+    [[nodiscard]] Status Run(bool canReflow) noexcept
     {
         if (planPadding() == false)
         {
             return Status::OutOfMemory;
         }
-        const bool shouldReflow = mStyle.Limit != 0 && option("ReflowComments") == "Always";
+        const bool shouldReflow = canReflow == true && mStyle.Limit != 0 && option("ReflowComments") == "Always";
         const bool shouldDocument = option("Ludus.Comments.ReflowDocumentation") == "true";
         usize next = 0;
         for (usize i = 0; i < mCells.GetSize() && mStatus == Status::Ready; ++i)
@@ -323,6 +323,10 @@ private:
         {
             const usize size = text.find('\n');
             std::string_view line = text.substr(0, size);
+            if (line.ends_with('\r') == true)
+            {
+                line.remove_suffix(1);
+            }
             const usize start = line.find_first_not_of(' ');
             if (start != std::string_view::npos)
             {
@@ -382,8 +386,9 @@ private:
         usize column = margin;
         usize hanging = 0;
         bool wasParameter = false;
+        const bool hasCrLf = mInput.Spell(first).ends_with('\r');
         const auto newLine = [&]() {
-            append("\n");
+            append(hasCrLf == true ? "\r\n" : "\n");
             spaces(indent);
             append(prefix);
             ++lines;
@@ -447,6 +452,11 @@ private:
                 word = TakeWord(body);
             }
         }
+        // The final carriage return belongs to the line comment token. Its LF is in the next gap.
+        if (mInput.Spell(end - 1).ends_with('\r') == true)
+        {
+            append("\r");
+        }
         const Token& last = mInput.Tokens[end - 1];
         mCopied = last.SpellingOffset + last.SpellingSize;
         if (mStatus != Status::Ready)
@@ -489,10 +499,11 @@ private:
 Status FormatComments(const FormatInput& input,
                       const Array<LayoutCell>& cells,
                       const CallStyle& style,
+                      bool canReflow,
                       Array<char>& outText,
                       Array<ProseChange>& outChanges) noexcept
 {
-    return CommentWriter(input, cells, style, outText, outChanges).Run();
+    return CommentWriter(input, cells, style, outText, outChanges).Run(canReflow);
 }
 
 bool HasSameWords(const FormatInput& original,

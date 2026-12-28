@@ -12,6 +12,7 @@
 #include "internal/comment_layout.hpp"
 #include "internal/diagnostic_sink.hpp"
 #include "internal/format_controls.hpp"
+#include "internal/format_selection.hpp"
 #include "internal/format_style.hpp"
 #include "internal/keywords.hpp"
 #include "internal/lexer.hpp"
@@ -94,6 +95,13 @@ struct AlignedBinding final
     usize EqualsColumn = 0;
 };
 
+/// What FormatSelections adds to a whole-source request.
+struct SelectionRequest final
+{
+    foundation::BorrowedView<const FormatSpan> Selections;
+    FormatRefusal& Refusal;
+};
+
 class Formatter final
 {
 public:
@@ -102,7 +110,7 @@ public:
               BindingLayout& inoutLayout,
               FormatResult& outResult) noexcept
         : mText(text), mIndentation(indentation), mLayout(inoutLayout), mResult(outResult),
-          mSink(outResult.Diagnostics, outResult.DroppedDiagnosticCount)
+          mHasCrLf(isCrLf(text, false)), mSink(outResult.Diagnostics, outResult.DroppedDiagnosticCount)
     {
     }
 
@@ -196,14 +204,14 @@ public:
         {
             return finish(mSink.HasOutOfMemory() == true ? Status::OutOfMemory : Status::Failed);
         }
-        if (mOutput.IsEmpty() == false && append("\n") == false)
+        if (mOutput.IsEmpty() == false && appendLineBreaks(false, mTokens.GetSize()) == false)
         {
             return finish(mSink.HasOutOfMemory() == true ? Status::OutOfMemory : Status::Failed);
         }
         return finish(Status::Ready);
     }
 
-    [[nodiscard]] Status Publish() noexcept
+    [[nodiscard]] Status Publish(const SelectionRequest* requestOrNull) noexcept
     {
         std::string_view printed(mOutput.GetData(), mOutput.GetSize());
         Array<Token> check;
@@ -217,6 +225,7 @@ public:
         const Status comments = internal::FormatComments({printed, check, styleOrNull},
                                                          mLayout.Cells,
                                                          mIndentation.Calls,
+                                                         requestOrNull == nullptr,
                                                          revised,
                                                          changes);
         if (comments != Status::Ready)
@@ -253,7 +262,8 @@ public:
             }
             const usize before = isEnd == true ? mText.size() : mTokens[i].SpellingOffset;
             const usize after = isEnd == true ? printed.size() : check[target].SpellingOffset;
-            if (addEdit(printed, {original, before - original}, {replacement, after - replacement}) == false)
+            if (requestOrNull == nullptr &&
+                addEdit(printed, {original, before - original}, {replacement, after - replacement}) == false)
             {
                 return finish(Status::OutOfMemory);
             }
@@ -309,15 +319,53 @@ public:
             replacement = check[target].SpellingOffset + check[target].SpellingSize;
             ++target;
         }
+        if (requestOrNull != nullptr)
+        {
+            return publishSelections(*requestOrNull, printed, check);
+        }
         mResult.Text = static_cast<Array<char>&&>(mOutput);
         return finish(Status::Ready);
     }
 
 private:
+    /// Select from the verified gap layout and recheck the partial result before publishing it.
+    [[nodiscard]] Status
+    publishSelections(const SelectionRequest& request, std::string_view printed, const Array<Token>& check) noexcept
+    {
+        const internal::PrintedSource source =
+        {
+            .Original = mText,
+            .OriginalTokens = mTokens,
+            .Printed = printed,
+            .PrintedTokens = check,
+            .Cells = mLayout.Cells,
+        };
+        if (internal::PublishSelections(source, request.Selections, request.Refusal, mResult) == false)
+        {
+            return finish(Status::OutOfMemory);
+        }
+        if (request.Refusal.Reason != FormatRefusalReason::None)
+        {
+            return finish(Status::Failed);
+        }
+        if (mResult.Text.GetSize() > shader_compiler::MAX_SOURCE_BYTES)
+        {
+            reportSourceLimit();
+            return finish(Status::Failed);
+        }
+        Array<Token> partial;
+        if (verifyLayout({mResult.Text.GetData(), mResult.Text.GetSize()}, partial) == false)
+        {
+            return finish(mSink.HasOutOfMemory() == true ? Status::OutOfMemory : Status::Failed);
+        }
+        return finish(Status::Ready);
+    }
+
     [[nodiscard]] bool addEdit(std::string_view printed, FormatSpan original, FormatSpan replacement) noexcept
     {
-        return mText.substr(original.Offset, original.Size) == printed.substr(replacement.Offset, replacement.Size) ||
-               mResult.Edits.TryAdd(FormatEdit{original, replacement.Offset, replacement.Size}) == true;
+        const internal::GapEdit edit = internal::TrimGapEdit(mText, printed, {original, replacement});
+        return (edit.Original.Size == 0 && edit.Printed.Size == 0) ||
+               mResult.Edits.TryAdd(FormatEdit{edit.Original, edit.Printed.Offset, edit.Printed.Size}) == true;
     }
 
     [[nodiscard]] bool lexOutput(std::string_view printed, Array<Token>& outTokens) noexcept
@@ -355,6 +403,16 @@ private:
             }
         }
         return true;
+    }
+
+    void reportSourceLimit() noexcept
+    {
+        mSink.ReportError(DiagnosticCode::FormattedSourceLimit,
+                          SourceLocation{},
+                          SourceLocation{},
+                          ComposeMessage("the formatted source would exceed ",
+                                         foundation::uint64{shader_compiler::MAX_SOURCE_BYTES},
+                                         " bytes"));
     }
 
     [[nodiscard]] Status rejectChange(const SourceLocation& location) noexcept
@@ -690,12 +748,7 @@ private:
         {
             if (mHasFailed == false)
             {
-                mSink.ReportError(DiagnosticCode::FormattedSourceLimit,
-                                  SourceLocation{},
-                                  SourceLocation{},
-                                  ComposeMessage("the formatted source would exceed ",
-                                                 foundation::uint64{shader_compiler::MAX_SOURCE_BYTES},
-                                                 " bytes"));
+                reportSourceLimit();
             }
             mHasFailed = true;
             return false;
@@ -718,14 +771,43 @@ private:
         }
     }
 
-    /// End the current output line, adding one blank line when `isBlankLineKept`.
-    void breakLine(bool isBlankLineKept) noexcept
+    /// True when the first line break of `text` is CRLF, or `isCrLfAssumed` when it has none.
+    [[nodiscard]] static bool isCrLf(std::string_view text, bool isCrLfAssumed) noexcept
+    {
+        const usize lineBreak = text.find('\n');
+        return lineBreak == std::string_view::npos ? isCrLfAssumed : lineBreak > 0 && text[lineBreak - 1] == '\r';
+    }
+
+    /// End the line before token `next`, adding one blank line when `isBlankLineKept`, in the style of the
+    /// authored line break there. A new line break follows the first one of the source.
+    [[nodiscard]] bool appendLineBreaks(bool isBlankLineKept, usize next) noexcept
+    {
+        const usize count = isBlankLineKept == true ? MAX_LINE_BREAKS : 1;
+        const Token* previousOrNull = next > 0 ? &mTokens[next - 1] : nullptr;
+        // A `//` comment keeps the carriage return of its own CRLF.
+        const bool isReturnKept = mOutput.GetLast() == '\r';
+        const usize begin =
+            previousOrNull == nullptr ? 0 : usize{previousOrNull->SpellingOffset} + previousOrNull->SpellingSize;
+        const usize end = next < mTokens.GetSize() ? mTokens[next].SpellingOffset : mText.size();
+        const bool hasReturn = isReturnKept == true || isCrLf(mText.substr(begin, end - begin), mHasCrLf) == true;
+        for (usize i = 0; i < count; ++i)
+        {
+            if (append(hasReturn == true && (i > 0 || isReturnKept == false) ? "\r\n" : "\n") == false)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// End the current output line before token `next`, adding one blank line when `isBlankLineKept`.
+    void breakLine(bool isBlankLineKept, usize next) noexcept
     {
         if (mOutput.IsEmpty() == true)
         {
             return;
         }
-        (void)append(isBlankLineKept == true ? "\n\n" : "\n");
+        (void)appendLineBreaks(isBlankLineKept, next);
         mIsLineEmpty = true;
     }
 
@@ -797,7 +879,7 @@ private:
         }
         else
         {
-            startLine(mTokens[start], mLayout.Cells[start], 0);
+            startLine(start, 0);
         }
         (void)append("#");
         if (end > start + 1)
@@ -881,22 +963,24 @@ private:
                mPreviousCode == mLastAttributeClose || mIsGeneric[mPreviousCode] == TEMPLATE_HEADER_CLOSE;
     }
 
-    /// Start a new output line for `token` at `indent` columns.
-    void startLine(const Token& token, const internal::LayoutCell& cell, usize indent) noexcept
+    /// Start a new output line for token `index` at `indent` columns.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a token, then its column, as in the layout cells.
+    void startLine(usize index, usize indent) noexcept
     {
+        const Token& token = mTokens[index];
         const uint32 gap = mPreviousToken == NO_TOKEN_INDEX ? 0 : token.Location.Line - mEndLines[mPreviousToken];
-        if (cell.ShouldKeepBreaks == true)
+        if (mLayout.Cells[index].ShouldKeepBreaks == true)
         {
             for (uint32 i = 0; i < gap && mHasFailed == false; ++i)
             {
-                breakLine(false);
+                breakLine(false, index);
             }
         }
         else
         {
             const bool isBlankLineKept = mIndentation.ShouldKeepBlankLines == true && gap >= MAX_LINE_BREAKS &&
                                          mIsBlockJustOpened == false && token.Symbol != Punctuator::RightBrace;
-            breakLine(isBlankLineKept);
+            breakLine(isBlankLineKept, index);
         }
         appendSpaces(indent);
         mLineIndent = indent;
@@ -1215,6 +1299,8 @@ private:
             mBrackets.RemoveLast();
         }
         internal::LayoutCell& cell = mLayout.Cells[index];
+        cell.IsBlockOpen = isBlockOpen;
+        cell.IsLabelColon = index == mLastLabelColon;
         if (cell.IsPlanned == true)
         {
             isNewLine = cell.ShouldStartLine;
@@ -1261,7 +1347,7 @@ private:
                                  : isMultilineInitializer == true
                                      ? mLineIndent
                                      : getLineIndent(index, isBlockOpen, isBlockClose, isCaseLabelStart);
-            startLine(token, cell, indent);
+            startLine(index, indent);
             cell.ShouldStartLine = true;
             cell.Indent = indent;
         }
@@ -1435,6 +1521,8 @@ private:
     Indentation mIndentation;
     BindingLayout& mLayout;
     FormatResult& mResult;
+    /// The source's first line break is CRLF, so added ones are too.
+    bool mHasCrLf;
     internal::DiagnosticSink mSink;
     Array<Token> mTokens;
     Array<uint32> mEndLines;
@@ -1469,7 +1557,10 @@ private:
     bool mHasFailed = false;
 };
 
-Status PrintSource(std::string_view text, const FormatStyle* styleOrNull, FormatResult& outResult) noexcept
+Status PrintSource(std::string_view text,
+                   const FormatStyle* styleOrNull,
+                   const SelectionRequest* requestOrNull,
+                   FormatResult& outResult) noexcept
 {
     outResult = FormatResult{};
     const Indentation indentation =
@@ -1504,32 +1595,76 @@ Status PrintSource(std::string_view text, const FormatStyle* styleOrNull, Format
         }
         if (shouldRender == false)
         {
-            return status == Status::Ready ? formatter.Publish() : status;
+            return status == Status::Ready ? formatter.Publish(requestOrNull) : status;
         }
     }
     outResult = FormatResult{};
     Formatter aligned(text, indentation, layout, outResult);
     const Status status = aligned.Run();
-    return status == Status::Ready ? aligned.Publish() : status;
+    return status == Status::Ready ? aligned.Publish(requestOrNull) : status;
+}
+
+[[nodiscard]] bool IsUsable(foundation::BorrowedView<const char> text, const FormatStyle& style) noexcept
+{
+    return text.IsValid() == true && style.Outcome == Status::Ready && style.Dialect == ShaderDialect::Lusl;
+}
+
+[[nodiscard]] std::string_view ViewText(foundation::BorrowedView<const char> text) noexcept
+{
+    return text.IsEmpty() == true ? std::string_view{} : std::string_view(text.GetDataOrNull(), text.GetSize());
+}
+
+/// True when `offset` is within `text` and does not split a UTF-8 sequence.
+[[nodiscard]] bool IsBoundary(std::string_view text, usize offset) noexcept
+{
+    constexpr foundation::uint8 SEQUENCE_MASK = 0xC0U;
+    constexpr foundation::uint8 CONTINUATION = 0x80U;
+    return offset == text.size() ||
+           (offset < text.size() && (static_cast<foundation::uint8>(text[offset]) & SEQUENCE_MASK) != CONTINUATION);
 }
 } // namespace
 
 Status FormatSource(std::string_view text, FormatResult& outResult) noexcept
 {
-    return PrintSource(text, nullptr, outResult);
+    return PrintSource(text, nullptr, nullptr, outResult);
 }
 
 Status
 FormatSource(foundation::BorrowedView<const char> text, const FormatStyle& style, FormatResult& outResult) noexcept
 {
-    if (text.IsValid() == false || style.Outcome != Status::Ready || style.Dialect != ShaderDialect::Lusl)
+    if (IsUsable(text, style) == false)
     {
         outResult = FormatResult{};
         return Status::InvalidRequest;
     }
-    return PrintSource(text.IsEmpty() == true ? std::string_view{}
-                                              : std::string_view(text.GetDataOrNull(), text.GetSize()),
-                       &style,
-                       outResult);
+    return PrintSource(ViewText(text), &style, nullptr, outResult);
+}
+
+Status FormatSelections(foundation::BorrowedView<const char> text,
+                        const FormatStyle& style,
+                        foundation::BorrowedView<const FormatSpan> selections,
+                        FormatRefusal& outRefusal,
+                        FormatResult& outResult) noexcept
+{
+    outRefusal = FormatRefusal{};
+    bool isValid = IsUsable(text, style) == true && selections.IsValid() == true && selections.IsEmpty() == false;
+    const std::string_view source = isValid == true ? ViewText(text) : std::string_view{};
+    for (usize i = 0; isValid == true && i < selections.GetSize(); ++i)
+    {
+        const FormatSpan& selection = selections[i];
+        isValid = IsBoundary(source, selection.Offset) == true && selection.Size <= source.size() - selection.Offset &&
+                  IsBoundary(source, selection.Offset + selection.Size) == true;
+    }
+    if (isValid == false)
+    {
+        outResult = FormatResult{};
+        return Status::InvalidRequest;
+    }
+    const SelectionRequest request =
+    {
+        .Selections = selections,
+        .Refusal = outRefusal,
+    };
+    return PrintSource(source, &style, &request, outResult);
 }
 } // namespace ludus::tooling::shader_language

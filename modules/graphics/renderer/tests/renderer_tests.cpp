@@ -44,7 +44,7 @@ extern uint32 PendingToken;
 extern StartupError ImmediateError;
 extern FrameStatus NextFrame;
 extern Backend ActiveKind;
-extern bool SelectionSupported;
+extern bool IsSelectionSupported;
 } // namespace ludus::graphics::rhi::backend
 namespace
 {
@@ -89,7 +89,7 @@ struct Session
         rhi::backend::ImmediateError = rhi::StartupError::None;
         rhi::backend::NextFrame = rhi::FrameStatus::Ready;
         rhi::backend::ActiveKind = backend;
-        rhi::backend::SelectionSupported = true;
+        rhi::backend::IsSelectionSupported = true;
         rhi::DeviceDescription deviceDescription;
         deviceDescription.Storage = storage;
         REQUIRE(rhi::CreateDevice({}, {}, deviceDescription, Device, Surface) == rhi::DeviceStatus::Pending);

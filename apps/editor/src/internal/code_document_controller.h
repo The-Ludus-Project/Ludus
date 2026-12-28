@@ -36,6 +36,8 @@ public:
     [[nodiscard]] bool IsBound() const noexcept;
     [[nodiscard]] CodeTextCapture Capture() const;
     [[nodiscard]] CodeTextSelection CaptureSelection() const;
+    /// Capture every cursor in the order RestoreSelectionSet takes: the primary first, then the rest ascending.
+    [[nodiscard]] QList<CodeTextSelection> CaptureSelectionSet() const;
     void RestoreSelection(CodeTextSelection selection);
     /// Restore a whole selection set recorded with an undo/redo step (CE05). The
     /// primary (first) selection becomes the single Qt cursor; the rest become
@@ -58,6 +60,14 @@ public:
     /// `expected` is the identity the caller built the set against; it must match
     /// the bound host, so a set computed against older text is rejected whole.
     [[nodiscard]] CodeEditStatus ApplyEditSet(const CodeDocumentIdentity& expected, const CodeEditSet& edits);
+
+    /// Apply edits that change only whitespace, such as formatting, as one undo step. Every cursor in
+    /// every bound view stays with its token through the edit, Undo and Redo, and folds and the first
+    /// visible line are kept. Only the LUSL formatter may set hasVerifiedProse after checking that
+    /// repeated comment prefixes and whitespace are the only changes. Other changes return InvalidText.
+    [[nodiscard]] CodeEditStatus ApplyWhitespaceEdits(const CodeDocumentIdentity& expected,
+                                                      foundation::BorrowedView<const CodeTextEdit> edits,
+                                                      bool hasVerifiedProse = false);
 
     /// Apply one multi-cursor text operation as a single CodeEditSet (CE06). The
     /// regions arrive in document order (ascending Start) in the view's UTF-16
@@ -82,7 +92,12 @@ Q_SIGNALS:
 
 private:
     void bind(CodeDocumentHost* hostOrNull, const CodeDocumentIdentity* projectedIdentityOrNull);
-    void synchronize(bool shouldRestoreView, const CodeDocumentIdentity* projectedIdentityOrNull);
+    /// Returns true when it moved the folds with a whitespace-only change.
+    bool synchronize(bool shouldRestoreView, const CodeDocumentIdentity* projectedIdentityOrNull);
+    /// Turn `before`, the view's text, into `after` with one in-place edit for each whitespace change,
+    /// so unchanged lines keep their QTextBlock and every cursor its token. Returns false without
+    /// changing the view when the texts are equal or differ in more than whitespace.
+    [[nodiscard]] bool projectWhitespaceChanges(const QString& before, const QString& after);
     void queueSlangLineSeparatorRepair();
     void captureSelectionChange();
     void beginOperation(CodeEditKind kind);

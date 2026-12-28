@@ -16,6 +16,7 @@ struct ProseChange final
 [[nodiscard]] Status FormatComments(const FormatInput& input,
                                     const Array<LayoutCell>& cells,
                                     const CallStyle& style,
+                                    bool canReflow,
                                     Array<char>& outText,
                                     Array<ProseChange>& outChanges) noexcept;
 

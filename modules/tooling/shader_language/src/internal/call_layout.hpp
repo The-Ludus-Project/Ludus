@@ -48,6 +48,10 @@ struct LayoutCell final
     bool ShouldKeepBreaks = false;
     bool IsMarker = false;
     bool IsPlanned = false;
+    /// A `{` that opens a block rather than an initializer list.
+    bool IsBlockOpen = false;
+    /// The `:` that ends a `case` or `default` label.
+    bool IsLabelColon = false;
 };
 
 /// Advance a display column through validated UTF-8 without consulting a locale.

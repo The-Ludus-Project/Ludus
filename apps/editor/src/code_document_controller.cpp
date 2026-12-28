@@ -4,11 +4,14 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include "internal/code_edit_set.h"
 #include "internal/code_text.h"
+#include "internal/code_whitespace_map.h"
 
 #include <QMetaObject>
 #include <QScrollBar>
 #include <QStringEncoder>
+#include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
 
@@ -45,6 +48,43 @@ QString DescribeCodeEditStatus(CodeEditStatus status)
 QByteArray CopyCodeText(BorrowedView<const char> bytes)
 {
     return QByteArray(bytes.GetDataOrNull(), static_cast<isize>(bytes.GetSize()));
+}
+
+/// Every cursor of the view: the primary first, then the secondary cursors ascending.
+QList<CodeSecondaryCursor> CollectCursors(const CodeEditor& editor)
+{
+    const QTextCursor primary = editor.textCursor();
+    QList<CodeSecondaryCursor> cursors = {{ .Anchor = primary.anchor(), .Caret = primary.position() }};
+    cursors.append(editor.GetMultiCursor().GetSecondaryCursors());
+    return cursors;
+}
+
+/// Encode cursors as UTF-8 boundaries of `bytes`. `cursors` holds the primary first and the rest ascending.
+QList<CodeTextSelection> EncodeSelectionSet(const QByteArray& bytes, const QList<CodeSecondaryCursor>& cursors)
+{
+    QList<CodeTextSelection> selections;
+    selections.reserve(cursors.size());
+    CodePositionOffset from;
+    for (isize index = 0; index < cursors.size(); ++index)
+    {
+        const CodeSecondaryCursor& cursor = cursors.at(index);
+        // The primary can lie anywhere, so only the ascending rest shares one walk of the text.
+        if (index <= 1 || cursor.Start() < from.Position)
+        {
+            from = {};
+        }
+        usize low = 0;
+        usize high = 0;
+        static_cast<void>(AdvanceCodeByteOffset(bytes, cursor.Start(), from, low));
+        static_cast<void>(AdvanceCodeByteOffset(bytes, cursor.End(), from, high));
+        const bool isForward = cursor.Anchor <= cursor.Caret;
+        selections.append(CodeTextSelection
+        {
+            .AnchorBytes = isForward == true ? low : high,
+            .CaretBytes = isForward == true ? high : low,
+        });
+    }
+    return selections;
 }
 } // namespace
 
@@ -123,7 +163,7 @@ void CodeDocumentController::bind(CodeDocumentHost* hostOrNull, const CodeDocume
         mEditor.SetDocumentHistory(hostOrNull != nullptr);
     }
     const CodeDocumentIdentity previous = mIdentity;
-    synchronize(false, projectedIdentityOrNull);
+    static_cast<void>(synchronize(false, projectedIdentityOrNull));
     if (IsBound() == true && mEditor.GetLanguage() == CodeLanguage::Slang &&
         (mIdentity.Document != previous.Document || mIdentity.Epoch != previous.Epoch))
     {
@@ -179,6 +219,12 @@ CodeTextSelection CodeDocumentController::CaptureSelection() const
     static_cast<void>(GetCodeByteOffset(bytes, cursor.anchor(), selection.AnchorBytes));
     static_cast<void>(GetCodeByteOffset(bytes, cursor.position(), selection.CaretBytes));
     return selection;
+}
+
+QList<CodeTextSelection> CodeDocumentController::CaptureSelectionSet() const
+{
+    const QList<CodeSecondaryCursor> cursors = CollectCursors(mEditor);
+    return EncodeSelectionSet(mHasPending == true ? mPendingBytes : mBytes, cursors);
 }
 
 void CodeDocumentController::RestoreSelection(CodeTextSelection selection)
@@ -241,14 +287,14 @@ void CodeDocumentController::RestoreSelectionSet(foundation::BorrowedView<const 
 
 void CodeDocumentController::Synchronize(bool shouldRestoreView)
 {
-    synchronize(shouldRestoreView, nullptr);
+    static_cast<void>(synchronize(shouldRestoreView, nullptr));
 }
 
-void CodeDocumentController::synchronize(bool shouldRestoreView, const CodeDocumentIdentity* projectedIdentityOrNull)
+bool CodeDocumentController::synchronize(bool shouldRestoreView, const CodeDocumentIdentity* projectedIdentityOrNull)
 {
     if (mIsSynchronizing == true)
     {
-        return;
+        return false;
     }
     if (mHostOrNull == nullptr)
     {
@@ -261,13 +307,14 @@ void CodeDocumentController::synchronize(bool shouldRestoreView, const CodeDocum
         {
             Q_EMIT BindingChanged();
         }
-        return;
+        return false;
     }
     const CodeDocumentSnapshot snapshot = mHostOrNull->GetSnapshot();
     const bool isNewBinding =
         snapshot.Identity.Epoch != mIdentity.Epoch || snapshot.Identity.Document != mIdentity.Document;
     const QByteArray bytes = CopyCodeText(snapshot.Text);
     const bool hasTextChanged = bytes != mBytes;
+    bool hasMovedFolds = false;
     if (projectedIdentityOrNull != nullptr && snapshot.Identity == *projectedIdentityOrNull)
     {
         mEditor.document()->setModified(false);
@@ -279,22 +326,27 @@ void CodeDocumentController::synchronize(bool shouldRestoreView, const CodeDocum
         {
             mEditor.setReadOnly(true);
             Q_EMIT Failed(QStringLiteral("This source is not valid UTF-8; fix its encoding before editing."));
-            return;
+            return false;
         }
         mIsSynchronizing = true;
-        const int32 vertical = mEditor.verticalScrollBar()->value();
-        const int32 horizontal = mEditor.horizontalScrollBar()->value();
-        const QTextCursor current = mEditor.textCursor();
+        QString old;
         if (isNewBinding == true)
         {
             mEditor.ReplaceHostedText(text);
         }
         else
         {
+            old = mEditor.document()->toRawText();
+            old.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+            hasMovedFolds = projectWhitespaceChanges(old, text);
+        }
+        if (isNewBinding == false && hasMovedFolds == false)
+        {
+            const int32 vertical = mEditor.verticalScrollBar()->value();
+            const int32 horizontal = mEditor.horizontalScrollBar()->value();
+            const QTextCursor current = mEditor.textCursor();
             const int32 anchor = current.anchor();
             const int32 caret = current.position();
-            QString old = mEditor.document()->toRawText();
-            old.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
             int32 prefix = 0;
             while (prefix < old.size() && prefix < text.size() && old.at(prefix) == text.at(prefix))
             {
@@ -356,6 +408,45 @@ void CodeDocumentController::synchronize(bool shouldRestoreView, const CodeDocum
     {
         Q_EMIT DraftTextChanged();
     }
+    return hasMovedFolds;
+}
+
+bool CodeDocumentController::projectWhitespaceChanges(const QString& before, const QString& after)
+{
+    CodeWhitespaceMap map;
+    const bool isMapped = mEditor.GetLanguage() == CodeLanguage::Lusl
+                              ? CodeWhitespaceMap::MakeForLusl(before, after, map)
+                              : CodeWhitespaceMap::Make(before, after, map);
+    if (isMapped == false || map.IsIdentity() == true)
+    {
+        return false;
+    }
+    CodeStructureView& structure = mEditor.GetStructure();
+    QList<CodeSecondaryCursor> cursors = CollectCursors(mEditor);
+    for (CodeSecondaryCursor& cursor : cursors)
+    {
+        cursor = map.MapSelection(cursor);
+    }
+    const CodeSecondaryCursor primary = cursors.takeFirst();
+    const QList<CodeFoldPosition> folds = structure.MapFolds(map);
+    // The cursor moves with the text, so the scroll value can follow the line it stands on.
+    const QTextCursor top = structure.GetFirstVisibleLine();
+    const int32 topLine = top.block().firstLineNumber();
+    const int32 vertical = mEditor.verticalScrollBar()->value();
+    const int32 horizontal = mEditor.horizontalScrollBar()->value();
+    projectRegionEdits(map.MakeEdits());
+    structure.RestoreFoldPositions(folds);
+    QTextCursor restored(mEditor.document());
+    restored.setPosition(primary.Anchor);
+    restored.setPosition(primary.Caret, QTextCursor::KeepAnchor);
+    mEditor.setTextCursor(restored);
+    if (cursors.isEmpty() == false)
+    {
+        mEditor.GetMultiCursor().AdoptSecondaryCursors(cursors);
+    }
+    mEditor.verticalScrollBar()->setValue(vertical + top.block().firstLineNumber() - topLine);
+    mEditor.horizontalScrollBar()->setValue(horizontal);
+    return true;
 }
 
 void CodeDocumentController::updateHistoryAvailability()
@@ -598,20 +689,67 @@ CodeEditStatus CodeDocumentController::ApplyEditSet(const CodeDocumentIdentity& 
     // apply the whole set through the host. shouldMerge is false: an edit set is
     // never coalesced into neighbouring typing.
     BreakUndoGroup();
-    const int32 vertical = mEditor.verticalScrollBar()->value();
-    const int32 horizontal = mEditor.horizontalScrollBar()->value();
     const CodeEditStatus status = mHostOrNull->ApplyEdits(expected, edits, false);
     if (status == CodeEditStatus::Ok)
     {
         const QList<CodeFoldEditRange> folds = mEditor.GetStructure().MapFolds(mBytes, edits);
-        Synchronize();
-        mEditor.GetStructure().RestoreMappedFolds(folds, mBytes);
+        if (synchronize(false, nullptr) == false)
+        {
+            mEditor.GetStructure().RestoreMappedFolds(folds, mBytes);
+        }
+        const int32 vertical = mEditor.verticalScrollBar()->value();
+        const int32 horizontal = mEditor.horizontalScrollBar()->value();
         RestoreSelectionSet(edits.After.Selections);
         mEditor.verticalScrollBar()->setValue(vertical);
         mEditor.horizontalScrollBar()->setValue(horizontal);
         Q_EMIT TextAccepted();
     }
     return status;
+}
+
+CodeEditStatus CodeDocumentController::ApplyWhitespaceEdits(const CodeDocumentIdentity& expected,
+                                                            BorrowedView<const CodeTextEdit> edits,
+                                                            bool hasVerifiedProse)
+{
+    if (mHostOrNull == nullptr || mEditor.isReadOnly() == true)
+    {
+        return CodeEditStatus::Unavailable;
+    }
+    const CodeDocumentSnapshot snapshot = mHostOrNull->GetSnapshot();
+    if (snapshot.Identity != expected || expected != mIdentity)
+    {
+        return CodeEditStatus::Conflict;
+    }
+    QByteArray result;
+    CodeEditSet set{ .Edits = edits, .Before = {}, .After = {}, .Transaction = {} };
+    const CodeEditStatus validity = ValidateAndApplyEditSet(snapshot.Text, snapshot.LimitBytes, set, result);
+    if (validity != CodeEditStatus::Ok)
+    {
+        return validity;
+    }
+    QString beforeText;
+    QString afterText;
+    CodeWhitespaceMap map;
+    if (DecodeCodeText(mBytes, beforeText) == false || DecodeCodeText(result, afterText) == false)
+    {
+        return CodeEditStatus::InvalidText;
+    }
+    const bool isMapped = hasVerifiedProse == true ? CodeWhitespaceMap::MakeForLusl(beforeText, afterText, map)
+                                                   : CodeWhitespaceMap::Make(beforeText, afterText, map);
+    if (isMapped == false)
+    {
+        return CodeEditStatus::InvalidText;
+    }
+    const QList<CodeTextSelection> before = CaptureSelectionSet();
+    QList<CodeSecondaryCursor> cursors = CollectCursors(mEditor);
+    for (CodeSecondaryCursor& cursor : cursors)
+    {
+        cursor = map.MapSelection(cursor);
+    }
+    const QList<CodeTextSelection> after = EncodeSelectionSet(result, cursors);
+    set.Before = {{before.constData(), static_cast<usize>(before.size())}};
+    set.After = {{after.constData(), static_cast<usize>(after.size())}};
+    return ApplyEditSet(expected, set);
 }
 
 CodeEditStatus CodeDocumentController::ApplyMultiCursorEdit(const QList<CodeRegionEdit>& regionsInDocumentOrder,

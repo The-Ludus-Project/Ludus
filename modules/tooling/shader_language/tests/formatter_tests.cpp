@@ -526,7 +526,7 @@ TEST_CASE("LUSL controls protect complete declarations and statements in every s
                      "    // lusl-format keep\n    if (x) { a = F(1,\n                   2); b = 3; }\n"
                      "    // lusl-format skip\n do{x=0;}while(x);\n    x = 4;\n}\n");
     RequireFormatted("// lusl-format off\r\n \tX=  Y;  \r\n\r\n\r\n # define P(x) x\r\n// lusl-format on\nx=1;",
-                     "// lusl-format off\r\n \tX=  Y;  \r\n\r\n\r\n # define P(x) x\r\n// lusl-format on\nx = 1;\n");
+                     "// lusl-format off\r\n \tX=  Y;  \r\n\r\n\r\n # define P(x) x\r\n// lusl-format on\nx = 1;\r\n");
     RequireFormatted("F(\n// lusl-format off\na  ,   b,\n// lusl-format on\nc);",
                      "F(\n    // lusl-format off\na  ,   b,\n// lusl-format on\n    c);\n");
     RequireFormatted("F(\"// lusl-format off\");// lusl-format off\nx=1;",
@@ -611,6 +611,14 @@ TEST_CASE("LUSL reflows standalone prose and preserves parameter association acr
         "/// Trace a bright ray with a long\n/// sentence that should really\n/// wrap.\n///\n"
         "/// @param x      a good value with\n///               several words to\n///               wrap.\n"
         "/// @param longer a longer value.\n///\n/// @return nothing.\nvoid F();\n";
+    RequireFormatted("// This short paragraph\r\n// fits.\r\nx=2;\r\n",
+                     "// This short paragraph fits.\r\nx = 2;\r\n",
+                     "35",
+                     false);
+    RequireFormatted("// Wrap these words across lines.\r\nx=2;\r\n",
+                     "// Wrap these words\r\n// across lines.\r\nx = 2;\r\n",
+                     "20",
+                     false);
     RequireFormatted(SOURCE, EXPECTED, "35", false);
 }
 

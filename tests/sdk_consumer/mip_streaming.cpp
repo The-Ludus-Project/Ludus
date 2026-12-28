@@ -1,11 +1,15 @@
+#include <ludus/content/content.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
+#include <ludus/runtime/resources/manager.h>
 
 #include "mip_streaming.h"
+#include "mip_streaming_trace.h"
 
 #include <cinttypes>
 #include <cstdio>
@@ -97,8 +101,11 @@ class StreamingFixture final
 public:
     bool Initialize() noexcept;
     bool Run(const char* workload, uint64 started) noexcept;
+    bool RunSharedRequesterSchedules() noexcept;
+    bool Shutdown() noexcept;
 
 private:
+    bool runSharedSchedule(const char* scheduleName, bool shouldCancelSecond) const noexcept;
     template <typename Ticket>
     bool wait(Ticket ticket, const char* operation) const noexcept
     {
@@ -138,6 +145,8 @@ private:
     rhi::BufferHandle mVertices;
     rhi::BufferHandle mIndices;
     rhi::SamplerHandle mSampler;
+    rhi::RasterShaderHandle mVertexShader;
+    rhi::RasterShaderHandle mFragmentShader;
     rhi::BindingLayoutHandle mLayout;
     rhi::RasterPipelineHandle mPipeline;
     const char* mWorkload = "setup";
@@ -182,8 +191,6 @@ bool StreamingFixture::Initialize() noexcept
     constexpr rhi::TextureDescription TARGET{ .Width = TARGET_EXTENT, .Height = TARGET_EXTENT, .Attachment = true };
     const rhi::RasterShaderDescription vertexCode = ludus::shaders::mip_streaming::Vertex();
     const rhi::RasterShaderDescription fragmentCode = ludus::shaders::mip_streaming::Fragment();
-    rhi::RasterShaderHandle vertex;
-    rhi::RasterShaderHandle fragment;
     // CameraSettings is referenced by both stages. Use the fixture's union layout.
     constexpr rhi::RasterBinding BINDINGS[]{
         {
@@ -210,10 +217,10 @@ bool StreamingFixture::Initialize() noexcept
                                  mSampler),
               RasterStatus::Ready,
               "create trilinear sampler") == false ||
-        Check(rhi::CreateRasterShader(mDevice, vertexCode, vertex),
+        Check(rhi::CreateRasterShader(mDevice, vertexCode, mVertexShader),
               RasterStatus::Ready,
               "create streaming vertex shader") == false ||
-        Check(rhi::CreateRasterShader(mDevice, fragmentCode, fragment),
+        Check(rhi::CreateRasterShader(mDevice, fragmentCode, mFragmentShader),
               RasterStatus::Ready,
               "create streaming fragment shader") == false ||
         Check(rhi::CreateBindingLayout(mDevice, BINDINGS, mLayout), RasterStatus::Ready, "create streaming layout") ==
@@ -230,8 +237,8 @@ bool StreamingFixture::Initialize() noexcept
     };
     return Check(rhi::CreateRasterPipeline(mDevice,
                                            {
-                                               .Vertex = vertex,
-                                               .Fragment = fragment,
+                                               .Vertex = mVertexShader,
+                                               .Fragment = mFragmentShader,
                                                .Layout = mLayout,
                                                .Streams = STREAMS,
                                                .Attributes = ATTRIBUTES,
@@ -604,6 +611,549 @@ bool StreamingFixture::Run(const char* workload, uint64 started) noexcept
     trace("complete");
     return true;
 }
+
+// Thanks to Mangala Gowri Nanda, Christian Grothoff and Satish Chandra,
+// "Deriving Object Typestates in the Presence of Inter-Object References"
+// (OOPSLA '05, Section 1 and Figure 1), for modeling how distinct requester
+// states interact with one shared upload and its resident binding.
+// https://grothoff.org/christian/percolator.pdf
+namespace shared_mip
+{
+namespace resources = ludus::resources;
+namespace content = ludus::content;
+
+constexpr uint64 COARSE_BYTES = (TEXTURE_EXTENT >> COARSE_MIP) * (TEXTURE_EXTENT >> COARSE_MIP) * RGBA_CHANNELS;
+constexpr uint64 FINE_BYTES = (TEXTURE_EXTENT >> FINE_MIP) * (TEXTURE_EXTENT >> FINE_MIP) * RGBA_CHANNELS;
+constexpr uint64 PREPARATION_RESERVATION_BYTES = FINE_BYTES;
+constexpr uint64 RESIDENT_RESERVATION_BYTES = COARSE_BYTES + FINE_BYTES;
+constexpr uint32 SERVICE_WORK_ITEMS = 16;
+constexpr uint32 MAX_SERVICE_POLLS = 64;
+constexpr content::Kind STREAMED_KIND = content::Kind::Level;
+
+enum class JobStage : uint8
+{
+    Idle,
+    UploadingCoarse,
+    UploadingFine,
+    Ready,
+};
+
+struct Job final
+{
+    rhi::TextureHandle Texture;
+    rhi::TransferTicket CoarseTicket;
+    rhi::TransferTicket FineTicket;
+    JobStage Stage = JobStage::Idle;
+    bool IsUsed = false;
+    bool IsCancelled = false;
+};
+
+struct AdapterContext final
+{
+    rhi::DeviceHandle Device;
+    Job Slot;
+    uint64 Epoch = 1;
+    uint32 AdmittedUploads = 0;
+    uint32 CancelCalls = 0;
+    uint32 RetireCalls = 0;
+    bool ShouldHoldCompletion = true;
+};
+
+template <uint32 Mip>
+RasterStatus
+SubmitMipTransfer(rhi::DeviceHandle device, rhi::TextureHandle texture, rhi::TransferTicket& outTicket) noexcept
+{
+    constexpr uint32 EXTENT = TEXTURE_EXTENT >> Mip;
+    constexpr usize ROW_BYTES = EXTENT * RGBA_CHANNELS;
+    uint8 pixels[EXTENT * ROW_BYTES]{};
+    for (usize offset = 0; offset < sizeof(pixels); offset += RGBA_CHANNELS)
+    {
+        pixels[offset] = Mip == COARSE_MIP ? FULL_CHANNEL : 0;
+        pixels[offset + 1] = Mip == FINE_MIP ? FULL_CHANNEL : 0;
+        pixels[offset + RGBA_CHANNELS - 1] = FULL_CHANNEL;
+    }
+    return rhi::RequestTextureUpdate(device,
+                                     texture,
+                                     {Mip, 0, 0, EXTENT, EXTENT},
+                                     pixels,
+                                     sizeof(pixels),
+                                     ROW_BYTES,
+                                     outTicket);
+}
+
+uint64 GetAdapterEpoch(void* contextPointer) noexcept
+{
+    return static_cast<AdapterContext*>(contextPointer)->Epoch;
+}
+
+resources::Status BeginSharedJob(void* contextPointer, const content::Resource&, void*& outCandidate) noexcept
+{
+    AdapterContext& context = *static_cast<AdapterContext*>(contextPointer);
+    if (context.Slot.IsUsed == true)
+    {
+        return resources::Status::QueueFull;
+    }
+    rhi::TextureHandle texture;
+    if (rhi::CreateTexture(context.Device,
+                           {
+                               .Width = TEXTURE_EXTENT,
+                               .Height = TEXTURE_EXTENT,
+                               .MipLevels = ALLOCATED_MIPS,
+                               .DeferredInitialization = true,
+                           },
+                           {},
+                           texture) != RasterStatus::Ready)
+    {
+        return resources::Status::Failed;
+    }
+    rhi::TransferTicket coarseTicket;
+    if (SubmitMipTransfer<COARSE_MIP>(context.Device, texture, coarseTicket) != RasterStatus::Pending)
+    {
+        (void)rhi::Destroy(context.Device, texture);
+        return resources::Status::Failed;
+    }
+    context.Slot = {};
+    context.Slot.Texture = texture;
+    context.Slot.CoarseTicket = coarseTicket;
+    context.Slot.Stage = JobStage::UploadingCoarse;
+    context.Slot.IsUsed = true;
+    outCandidate = &context.Slot;
+    return resources::Status::Pending;
+}
+
+resources::Status PollSharedJob(void* contextPointer, void* candidatePointer, const void*& outPayload) noexcept
+{
+    AdapterContext& context = *static_cast<AdapterContext*>(contextPointer);
+    Job& job = *static_cast<Job*>(candidatePointer);
+    if (job.Stage == JobStage::UploadingCoarse)
+    {
+        const RasterStatus coarseStatus = rhi::GetStatus(context.Device, job.CoarseTicket);
+        if (coarseStatus == RasterStatus::Pending)
+        {
+            return resources::Status::Pending;
+        }
+        if (coarseStatus != RasterStatus::Ready ||
+            rhi::Release(context.Device, job.CoarseTicket) != RasterStatus::Ready)
+        {
+            return resources::Status::Failed;
+        }
+        if (SubmitMipTransfer<FINE_MIP>(context.Device, job.Texture, job.FineTicket) != RasterStatus::Pending)
+        {
+            return resources::Status::Failed;
+        }
+        ++context.AdmittedUploads;
+        job.Stage = JobStage::UploadingFine;
+        return resources::Status::Pending;
+    }
+    if (job.Stage == JobStage::UploadingFine)
+    {
+        if (context.ShouldHoldCompletion == true)
+        {
+            return resources::Status::Pending;
+        }
+        const RasterStatus fineStatus = rhi::GetStatus(context.Device, job.FineTicket);
+        if (fineStatus == RasterStatus::Pending)
+        {
+            return resources::Status::Pending;
+        }
+        if (fineStatus != RasterStatus::Ready || rhi::Release(context.Device, job.FineTicket) != RasterStatus::Ready)
+        {
+            return resources::Status::Failed;
+        }
+        job.Stage = JobStage::Ready;
+        outPayload = &job.Texture;
+        return resources::Status::Ok;
+    }
+    if (job.Stage == JobStage::Ready)
+    {
+        outPayload = &job.Texture;
+        return resources::Status::Ok;
+    }
+    return resources::Status::Failed;
+}
+
+void CancelSharedJob(void* contextPointer, void* candidatePointer) noexcept
+{
+    AdapterContext& context = *static_cast<AdapterContext*>(contextPointer);
+    Job& job = *static_cast<Job*>(candidatePointer);
+    job.IsCancelled = true;
+    ++context.CancelCalls;
+}
+
+resources::Status RetireSharedJob(void* contextPointer, void* candidatePointer) noexcept
+{
+    AdapterContext& context = *static_cast<AdapterContext*>(contextPointer);
+    Job& job = *static_cast<Job*>(candidatePointer);
+    if (job.Stage == JobStage::UploadingCoarse)
+    {
+        const RasterStatus coarseStatus = rhi::GetStatus(context.Device, job.CoarseTicket);
+        if (coarseStatus == RasterStatus::Pending)
+        {
+            return resources::Status::Pending;
+        }
+        if (coarseStatus != RasterStatus::InvalidHandle &&
+            rhi::Release(context.Device, job.CoarseTicket) != RasterStatus::Ready)
+        {
+            return resources::Status::Failed;
+        }
+    }
+    else if (job.Stage == JobStage::UploadingFine)
+    {
+        if (context.ShouldHoldCompletion == true)
+        {
+            return resources::Status::Pending;
+        }
+        const RasterStatus fineStatus = rhi::GetStatus(context.Device, job.FineTicket);
+        if (fineStatus == RasterStatus::Pending)
+        {
+            return resources::Status::Pending;
+        }
+        if (fineStatus != RasterStatus::InvalidHandle &&
+            rhi::Release(context.Device, job.FineTicket) != RasterStatus::Ready)
+        {
+            return resources::Status::Failed;
+        }
+    }
+    if (rhi::IsNull(job.Texture) == false && rhi::Destroy(context.Device, job.Texture) != RasterStatus::Ready)
+    {
+        return resources::Status::Failed;
+    }
+    job = {};
+    ++context.RetireCalls;
+    return resources::Status::Ok;
+}
+
+resources::Status ValidateSharedJob(void*, const void* payloadPointer) noexcept
+{
+    if (payloadPointer == nullptr)
+    {
+        return resources::Status::InvalidState;
+    }
+    const rhi::TextureHandle& texture = *static_cast<const rhi::TextureHandle*>(payloadPointer);
+    return rhi::IsNull(texture) == false ? resources::Status::Ok : resources::Status::InvalidState;
+}
+
+const char* FormatRequestState(resources::RequestState state) noexcept
+{
+    switch (state)
+    {
+        case resources::RequestState::Queued:
+            return "Queued";
+        case resources::RequestState::Working:
+            return "Working";
+        case resources::RequestState::Ready:
+            return "Ready";
+        case resources::RequestState::Failed:
+            return "Failed";
+        case resources::RequestState::Cancelled:
+            return "Cancelled";
+    }
+    return "Unknown";
+}
+} // namespace shared_mip
+
+bool StreamingFixture::runSharedSchedule(const char* scheduleName, bool shouldCancelSecond) const noexcept
+{
+    namespace resources = shared_mip::resources;
+    namespace content = shared_mip::content;
+
+    rhi::StorageUsage baseline;
+    if (Check(rhi::GetStorageUsage(mDevice, baseline), RasterStatus::Ready, "read shared schedule baseline") == false)
+    {
+        return false;
+    }
+
+    Binding coarse;
+    rhi::TransferTicket coarseTicket;
+    if (allocate(coarse) == false ||
+        requestMip<COARSE_MIP>(coarse.Texture, RasterStatus::Pending, coarseTicket) == false ||
+        finishMip(coarseTicket) == false ||
+        checkResidency(coarse.Texture, COARSE_MASK, shared_mip::COARSE_BYTES) == false ||
+        bind(coarse, COARSE_MIP, 1) == false)
+    {
+        return false;
+    }
+
+    content::Resource entry;
+    if (entry.Id.Set("texture/shared-fine") == false || entry.Path.Set("shared-fine.bin") == false)
+    {
+        std::fputs("Failed to populate shared fine mip catalog entry\n", stderr);
+        return false;
+    }
+    entry.Type = shared_mip::STREAMED_KIND;
+    content::Catalog catalog;
+    if (catalog.Put(entry) != content::Status::Ok)
+    {
+        std::fputs("Failed to insert shared fine mip catalog entry\n", stderr);
+        return false;
+    }
+
+    shared_mip::AdapterContext context;
+    context.Device = mDevice;
+    context.ShouldHoldCompletion = true;
+    resources::Adapter adapter;
+    adapter.Type = shared_mip::STREAMED_KIND;
+    adapter.Context = &context;
+    adapter.Peak = {shared_mip::PREPARATION_RESERVATION_BYTES, shared_mip::RESIDENT_RESERVATION_BYTES};
+    adapter.Epoch = &shared_mip::GetAdapterEpoch;
+    adapter.Begin = &shared_mip::BeginSharedJob;
+    adapter.Poll = &shared_mip::PollSharedJob;
+    adapter.Cancel = &shared_mip::CancelSharedJob;
+    adapter.Retire = &shared_mip::RetireSharedJob;
+    adapter.Validate = &shared_mip::ValidateSharedJob;
+    adapter.MaxCandidates = 1;
+
+    resources::Manager manager;
+    resources::AssetHandle asset;
+    resources::ScopeHandle scopeFirst;
+    resources::ScopeHandle scopeSecond;
+    content::ResourceId scopeFirstName;
+    content::ResourceId scopeSecondName;
+    if (scopeFirstName.Set("scope/requester-a") == false || scopeSecondName.Set("scope/requester-b") == false ||
+        manager.Initialize(catalog, &adapter, 1) != resources::Status::Ok ||
+        manager.Resolve(entry.Id, shared_mip::STREAMED_KIND, asset) != resources::Status::Ok ||
+        manager.OpenScope(scopeFirstName, scopeFirst) != resources::Status::Ok ||
+        manager.OpenScope(scopeSecondName, scopeSecond) != resources::Status::Ok)
+    {
+        std::fputs("Failed to initialize coordinator for shared fine mip schedule\n", stderr);
+        return false;
+    }
+
+    resources::RequestHandle requestFirst;
+    if (manager.BeginAcquire(scopeFirst, asset, requestFirst) != resources::Status::Ok)
+    {
+        std::fputs("Requester A acquisition failed\n", stderr);
+        return false;
+    }
+    const uint64 admitStarted = time::NowTicks();
+    while (context.Slot.Stage != shared_mip::JobStage::UploadingFine &&
+           time::NowTicks() - admitStarted < WAIT_NANOSECONDS)
+    {
+        manager.Service(shared_mip::SERVICE_WORK_ITEMS);
+        threading::YieldThread();
+    }
+    if (context.Slot.Stage != shared_mip::JobStage::UploadingFine || context.AdmittedUploads != 1 ||
+        checkResidency(context.Slot.Texture, COARSE_MASK, shared_mip::COARSE_BYTES) == false)
+    {
+        std::fputs("Shared fine mip upload was not admitted in held pending state\n", stderr);
+        return false;
+    }
+
+    resources::RequestHandle requestSecond;
+    if (manager.BeginAcquire(scopeSecond, asset, requestSecond) != resources::Status::Ok)
+    {
+        std::fputs("Requester B join failed\n", stderr);
+        return false;
+    }
+    manager.Service(shared_mip::SERVICE_WORK_ITEMS);
+    const resources::Snapshot sharedSnapshot = manager.Inspect();
+    if (context.AdmittedUploads != 1 || sharedSnapshot.Operations != 1 ||
+        sharedSnapshot.PreparationBytes != shared_mip::PREPARATION_RESERVATION_BYTES ||
+        sharedSnapshot.ResidentBytes != shared_mip::RESIDENT_RESERVATION_BYTES)
+    {
+        std::fputs("Coordinator did not deduplicate shared fine mip upload and reservations\n", stderr);
+        return false;
+    }
+
+    if (manager.Cancel(requestFirst) != resources::Status::Ok)
+    {
+        std::fputs("Cancelling requester A failed\n", stderr);
+        return false;
+    }
+    resources::RequestInfo firstInfo;
+    if (manager.GetRequest(requestFirst, firstInfo) != resources::Status::Ok ||
+        firstInfo.State != resources::RequestState::Cancelled || context.CancelCalls != 0)
+    {
+        std::fputs("Cancelling requester A unexpectedly affected shared upload\n", stderr);
+        return false;
+    }
+
+    const bool isCoarsePendingOk = sweep(coarse, scheduleName);
+    if (isCoarsePendingOk == false)
+    {
+        return false;
+    }
+
+    rhi::SubmissionToken retainedCoarse;
+    if (shouldCancelSecond == true)
+    {
+        if (manager.Cancel(requestSecond) != resources::Status::Ok || context.CancelCalls != 1)
+        {
+            std::fputs("Cancelling final requester B did not signal shared upload cancellation\n", stderr);
+            return false;
+        }
+        constexpr usize RETAINED_PROBE = 0;
+        if (submit(coarse, RETAINED_PROBE, mRetainedTarget, retainedCoarse) == false)
+        {
+            return false;
+        }
+    }
+
+    context.ShouldHoldCompletion = false;
+    const uint64 completeStarted = time::NowTicks();
+    resources::RequestInfo secondInfo;
+    if (shouldCancelSecond == false)
+    {
+        while (time::NowTicks() - completeStarted < WAIT_NANOSECONDS)
+        {
+            manager.Service(shared_mip::SERVICE_WORK_ITEMS);
+            if (manager.GetRequest(requestSecond, secondInfo) == resources::Status::Ok &&
+                secondInfo.State != resources::RequestState::Queued &&
+                secondInfo.State != resources::RequestState::Working)
+            {
+                break;
+            }
+            threading::YieldThread();
+        }
+        if (manager.GetRequest(requestFirst, firstInfo) != resources::Status::Ok ||
+            firstInfo.State != resources::RequestState::Cancelled ||
+            secondInfo.State != resources::RequestState::Ready || context.AdmittedUploads != 1 ||
+            context.CancelCalls != 0)
+        {
+            std::fputs("Unexpected shared requester outcomes when cancelling A only\n", stderr);
+            return false;
+        }
+    }
+    else
+    {
+        while (manager.Inspect().Versions != 0 && time::NowTicks() - completeStarted < WAIT_NANOSECONDS)
+        {
+            manager.Service(shared_mip::SERVICE_WORK_ITEMS);
+            threading::YieldThread();
+        }
+        if (manager.GetRequest(requestFirst, firstInfo) != resources::Status::Ok ||
+            manager.GetRequest(requestSecond, secondInfo) != resources::Status::Ok ||
+            firstInfo.State != resources::RequestState::Cancelled ||
+            secondInfo.State != resources::RequestState::Cancelled || context.AdmittedUploads != 1 ||
+            context.CancelCalls != 1 || manager.Inspect().Versions != 0 || context.RetireCalls != 1)
+        {
+            std::fputs("Unexpected shared requester outcomes when cancelling both A and B\n", stderr);
+            return false;
+        }
+    }
+
+    bool isFineVerified = false;
+    uint32 publishedMask = COARSE_MASK;
+    if (shouldCancelSecond == false)
+    {
+        resources::Lease lease;
+        const void* payloadOrNull = nullptr;
+        if (manager.TakeLease(requestSecond, lease) != resources::Status::Ok ||
+            manager.Borrow(lease.Token(), shared_mip::STREAMED_KIND, payloadOrNull) != resources::Status::Ok ||
+            payloadOrNull == nullptr)
+        {
+            std::fputs("Could not claim or borrow ready lease for requester B\n", stderr);
+            return false;
+        }
+        Binding replacement;
+        replacement.Texture = *static_cast<const rhi::TextureHandle*>(payloadOrNull);
+        if (checkResidency(replacement.Texture, REFINED_MASK, shared_mip::RESIDENT_RESERVATION_BYTES) == false ||
+            bind(replacement, FINE_MIP, 2) == false || sweep(replacement, "shared_fine_ready") == false ||
+            retire(replacement) == false ||
+            Check(rhi::Destroy(mDevice, replacement.View), RasterStatus::Ready, "destroy shared replacement view") ==
+                false)
+        {
+            return false;
+        }
+        publishedMask = REFINED_MASK;
+        isFineVerified = true;
+        if (lease.Release() != resources::Status::Ok)
+        {
+            std::fputs("Failed to release requester B lease\n", stderr);
+            return false;
+        }
+    }
+    else
+    {
+        if (checkResidency(coarse.Texture, COARSE_MASK, shared_mip::COARSE_BYTES) == false ||
+            verify(retainedCoarse, mRetainedTarget, coarse, 0, "shared_cancelled_coarse") == false)
+        {
+            return false;
+        }
+    }
+
+    if (manager.EndRequest(requestFirst) != resources::Status::Ok ||
+        (shouldCancelSecond == true && manager.EndRequest(requestSecond) != resources::Status::Ok) ||
+        manager.CloseScope(scopeFirst) != resources::Status::Ok ||
+        manager.CloseScope(scopeSecond) != resources::Status::Ok)
+    {
+        std::fputs("Failed to close shared requester scopes\n", stderr);
+        return false;
+    }
+
+    for (uint32 pollIndex = 0; pollIndex < shared_mip::MAX_SERVICE_POLLS; ++pollIndex)
+    {
+        manager.Service(shared_mip::SERVICE_WORK_ITEMS);
+        if (manager.Shutdown() == resources::Status::Ok)
+        {
+            break;
+        }
+        threading::YieldThread();
+    }
+    if (manager.Inspect().Versions != 0 || context.RetireCalls != 1)
+    {
+        std::fputs("Coordinator did not drain shared fine mip version cleanly\n", stderr);
+        return false;
+    }
+
+    if (retire(coarse) == false ||
+        Check(rhi::Destroy(mDevice, coarse.View), RasterStatus::Ready, "destroy shared coarse view") == false ||
+        Check(rhi::Destroy(mDevice, coarse.Texture), RasterStatus::Ready, "destroy shared coarse texture") == false)
+    {
+        return false;
+    }
+    rhi::StorageUsage finalUsage;
+    const bool isBaselineOk =
+        Check(rhi::GetStorageUsage(mDevice, finalUsage), RasterStatus::Ready, "read shared final storage") == true &&
+        finalUsage.ResourceBytes == baseline.ResourceBytes && finalUsage.DetachedRecords == baseline.DetachedRecords;
+    std::printf(
+        "%s,summary,0,uploads=%u,cancels=%u,retires=%u,outcome_a=%s,outcome_b=%s,published_mask=%u,coarse_ok=%u,"
+        "fine_ok=%u,baseline_ok=%u\n",
+        scheduleName,
+        context.AdmittedUploads,
+        context.CancelCalls,
+        context.RetireCalls,
+        shared_mip::FormatRequestState(firstInfo.State),
+        shared_mip::FormatRequestState(secondInfo.State),
+        publishedMask,
+        isCoarsePendingOk == true ? 1U : 0U,
+        isFineVerified == true ? 1U : 0U,
+        isBaselineOk == true ? 1U : 0U);
+    if (isBaselineOk == false)
+    {
+        std::fputs("Shared fine mip schedule did not return storage to baseline\n", stderr);
+        return false;
+    }
+    return true;
+}
+
+bool StreamingFixture::RunSharedRequesterSchedules() noexcept
+{
+    return runSharedSchedule("shared_cancel_one", false) == true &&
+           runSharedSchedule("shared_cancel_both", true) == true;
+}
+
+bool StreamingFixture::Shutdown() noexcept
+{
+    const bool isOk =
+        Check(rhi::Destroy(mDevice, mPipeline), RasterStatus::Ready, "destroy streaming pipeline") == true &&
+        Check(rhi::Destroy(mDevice, mLayout), RasterStatus::Ready, "destroy streaming layout") == true &&
+        Check(rhi::Destroy(mDevice, mVertexShader), RasterStatus::Ready, "destroy streaming vertex shader") == true &&
+        Check(rhi::Destroy(mDevice, mFragmentShader), RasterStatus::Ready, "destroy streaming fragment shader") ==
+            true &&
+        Check(rhi::Destroy(mDevice, mSampler), RasterStatus::Ready, "destroy streaming sampler") == true &&
+        Check(rhi::Destroy(mDevice, mRetainedTarget), RasterStatus::Ready, "destroy retained target") == true &&
+        Check(rhi::Destroy(mDevice, mTarget), RasterStatus::Ready, "destroy sweep target") == true &&
+        Check(rhi::Destroy(mDevice, mIndices), RasterStatus::Ready, "destroy plane indices") == true &&
+        Check(rhi::Destroy(mDevice, mVertices), RasterStatus::Ready, "destroy plane vertices") == true;
+    const rhi::DeviceStatus destroyed = rhi::DestroyDevice(mDevice);
+    if (destroyed != rhi::DeviceStatus::Ready)
+    {
+        std::fprintf(stderr, "DestroyDevice for streaming fixture returned %u\n", static_cast<unsigned>(destroyed));
+        return false;
+    }
+    return isOk;
+}
 } // namespace
 
 int main()
@@ -611,8 +1161,12 @@ int main()
     const uint64 started = time::NowTicks();
     StreamingFixture fixture;
     std::puts("workload,event,elapsed_ns,measurements");
-    const bool hasPassed = fixture.Initialize() == true && fixture.Run("cold", started) == true &&
-                           fixture.Run("warm", time::NowTicks()) == true;
+    const bool hasPassed =
+        fixture.Initialize() == true && fixture.Run("cold", started) == true &&
+        fixture.Run("warm", time::NowTicks()) == true && fixture.RunSharedRequesterSchedules() == true &&
+        fixture.Shutdown() == true &&
+        ludus::tests::mip_streaming::RunRepresentativeWorkload(ludus::shaders::mip_streaming::Vertex(),
+                                                               ludus::shaders::mip_streaming::Fragment()) == true;
     rhi::Shutdown();
     return hasPassed == true ? 0 : 1;
 }
