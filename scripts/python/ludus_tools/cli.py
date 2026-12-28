@@ -836,6 +836,13 @@ def cmd_render_graph(args) -> int:
             if args.project:
                 options['cancel']()  # Recheck the SDK selection after compilation too.
             human = payload['text']
+    elif args.graph_action == "run":
+        from .render_graph_cpu_run import run_graph
+        payload = {"run": run_graph(args.manifest, args.output, executor=args.executor, sdk=args.sdk,
+                                    compiler=args.compiler, configuration=args.configuration, frames=args.frames,
+                                    width=args.width, height=args.height, trust_source=args.trust_source,
+                                    reset_at=args.reset_at)}
+        human = _json.dumps(payload, indent=2)
     elif args.graph_action in ("build-cpu", "verify-cpu-package"):
         from . import render_graph_cpu
         if args.graph_action == "verify-cpu-package":
@@ -1491,6 +1498,20 @@ def build_parser() -> argparse.ArgumentParser:
     verify_graph = graphs.add_parser("verify-package", help="verify complete generation inventory without shader tools")
     verify_graph.add_argument("package")
     verify_graph.set_defaults(func=cmd_render_graph)
+    run_graph = graphs.add_parser("run", help="run a trusted configuration headlessly and export raw frames")
+    run_graph.add_argument("manifest", help="trusted .lushader.json with a sibling .lurender.json")
+    run_graph.add_argument("output", help="new directory for the complete capture")
+    run_graph.add_argument("--executor", choices=("cpu",), required=True, help="explicit single-device execution")
+    run_graph.add_argument("--sdk", required=True, help="native installed SDK prefix")
+    run_graph.add_argument("--compiler", required=True, help="pinned slangc executable")
+    run_graph.add_argument("--configuration", default="Default")
+    run_graph.add_argument("--frames", type=int, default=1)
+    run_graph.add_argument("--width", type=int, default=640)
+    run_graph.add_argument("--height", type=int, default=480)
+    run_graph.add_argument("--reset-at", type=int, help="restart history on this one-based frame")
+    run_graph.add_argument("--trust-source", action="store_true",
+                           help="allow compiling and executing this source as native code with your privileges")
+    run_graph.set_defaults(func=cmd_render_graph)
     build_cpu_graph = graphs.add_parser("build-cpu", help="build offline CPU shader artifacts for one selected configuration")
     build_cpu_graph.add_argument("manifest", help=".lushader.json manifest; sibling .lurender.json root")
     build_cpu_graph.add_argument("output", help="owned CPU build tree, cache and immutable generations")

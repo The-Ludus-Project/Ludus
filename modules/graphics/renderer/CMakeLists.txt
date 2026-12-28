@@ -65,7 +65,7 @@ add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/l
 target_sources(ludus_graphics_renderer PRIVATE src/external_input.cpp src/render_graph_browser_selection.cpp src/dynamic_diffuse.cpp src/render_graph_screen_space_gi.cpp src/render_graph_atmosphere.cpp src/voxel_cloud.cpp src/render_graph_clear_glass.cpp src/render_graph_antialiasing.cpp src/render_graph_world_features.cpp src/world_feature.cpp src/analytic_surface.cpp src/voxel_query.cpp src/voxel_bounds.cpp src/bounded_field.cpp src/scene_participation.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/rain.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/world_optics.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/cpu_geometry.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
@@ -130,6 +130,7 @@ endif()
 set_target_properties(ludus_graphics_renderer PROPERTIES EXPORT_NAME GraphicsRenderer)
 target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
     include/ludus/graphics/renderer/cpu_ray.hpp
+    include/ludus/graphics/renderer/cpu_graph.hpp
     include/ludus/graphics/renderer/static_cluster_view.hpp
     include/ludus/graphics/renderer/foliage.hpp
     include/ludus/graphics/renderer/skinning.hpp

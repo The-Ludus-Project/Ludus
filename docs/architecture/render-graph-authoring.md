@@ -86,8 +86,9 @@ headless jobs and debugging. This section is the execution contract. The offline
 builder and [`Ludus::RenderGraphCpu`](../modules/graphics/render-graph-cpu.md), which runs
 ordered compute and raster passes over host memory, are available today. So are
 [scene compute passes](../modules/graphics/render-graph-cpu.md#run-scene-compute-passes) with
-ComputeBvh or TriangleLoop queries. Whole configurations are not, and there is no CPU device
-selector in the shipping player, CLI or Editor yet.
+ComputeBvh or TriangleLoop queries. The CLI and installed SDK can
+[run complete offscreen configurations](../modules/graphics/render-graph-cpu.md#capture-a-configuration-on-the-cpu)
+with one explicitly selected CPU executor. Player and Editor selection remain separate work.
 
 ### One graph across devices
 

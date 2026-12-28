@@ -52,11 +52,13 @@ public:
     /// Field), as for a GPU graph; the renderer cannot read them back from the native library.
     /// @param scene Borrowed World extraction; read only during the call, so InputRetentionOrNull is ignored.
     /// SourceGeneration seeds sampling exactly as on the GPU. DiagnosticsOrNull receives rejection details.
+    /// @param shouldPackVisibility Include the raster instance and primitive lookup for visibility consumers.
     /// @param byteBudget Ceiling on host bytes held during preparation.
     /// @return Ready, InvalidState when already prepared, or the GPU path's rejection: InvalidDescription, Unsupported,
     /// CapacityExceeded or OutOfMemory. A failure leaves the scene empty.
     [[nodiscard]] rhi::RasterStatus Prepare(const RenderGraphSceneDescription& scene,
-                                            foundation::usize byteBudget = DEFAULT_CPU_RAY_SCENE_BYTES) noexcept;
+                                            foundation::usize byteBudget = DEFAULT_CPU_RAY_SCENE_BYTES,
+                                            bool shouldPackVisibility = false) noexcept;
     /// Write the packed scene to store resources once, then free the packing memory.
     /// @param inoutStore Initialized store that outlives this scene.
     /// @return Success, NotInitialized before Prepare, AlreadyInitialized after a successful Publish, or the store's
@@ -83,6 +85,7 @@ struct CpuRayPassDescription final
     /// Samples averaged into colors, after which a dispatch adds nothing. Zero writes each sample by itself.
     foundation::uint32 AccumulationSamples = 0;
     foundation::float32 ToneMappingExposure = 0; ///< Exposure of a built-in resolve; zero leaves linear color.
+    bool ShouldUsePbrNeutral = false;            ///< Apply PBR Neutral instead of Reinhard when exposure is positive.
 };
 
 /// Graph resource that a pass binds by its shader name.
@@ -134,13 +137,18 @@ public:
     /// Bind every kernel parameter for the next sample.
     /// @param bindings Graph resources by name. A graph buffer that the pass does not use may be omitted; the kernel
     /// then sees 16 zero bytes, as on the GPU.
+    /// @param shouldReset Start with empty history. Prior samples remain readable until Commit.
     /// @param outPass Dispatch that borrows this object until the next Encode; unchanged on failure.
     /// @return Success, NotInitialized, or InvalidBinding when bindings names an unknown or renderer-owned parameter or
     /// leaves one unbound. GetFailedParameter then names it.
     [[nodiscard]] render_graph_cpu::CpuGraphStatus Encode(foundation::BorrowedView<const CpuRayBinding> bindings,
-                                                          render_graph_cpu::CpuPass& outPass) noexcept;
+                                                          render_graph_cpu::CpuPass& outPass,
+                                                          bool shouldReset = false) noexcept;
     /// Versions the encoded pass writes that its plan must export, valid until the next Encode.
     [[nodiscard]] foundation::BorrowedView<const render_graph_cpu::CpuResourceVersion> GetOutputs() const noexcept;
+    /// Float4 display buffer written by the encoded dispatch, for a resolve in the same plan.
+    /// Not a caller lease. Returns an empty version before encoding or after commit.
+    [[nodiscard]] render_graph_cpu::CpuResourceVersion GetEncodedColors() const noexcept;
     /// Adopt the exported outputs after the plan succeeded and release the previous sample's.
     /// @return Success, NotInitialized without an encoded pass, or InvalidVersion when the plan did not export them.
     [[nodiscard]] render_graph_cpu::CpuGraphStatus Commit() noexcept;
@@ -199,7 +207,7 @@ private:
                                                                         foundation::usize uniformBytes) noexcept;
     [[nodiscard]] render_graph_cpu::CpuGraphStatus createOwnedBuffers(foundation::usize pixelCount) noexcept;
     [[nodiscard]] bool isRendererOwned(foundation::uint32 parameter) const noexcept;
-    void bindOwned(BoundFlags& inoutIsBound) noexcept;
+    void bindOwned(BoundFlags& inoutIsBound, bool shouldReset) noexcept;
     void release() noexcept;
 
     render_graph_cpu::CpuResourceStore* mStoreOrNull = nullptr;

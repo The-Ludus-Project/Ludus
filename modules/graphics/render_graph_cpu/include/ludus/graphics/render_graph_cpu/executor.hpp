@@ -16,19 +16,39 @@
 
 namespace ludus::graphics::render_graph_cpu
 {
-/// @brief One compute dispatch or raster pass in an ordered plan.
+/// Resolve the scene kernel's tightly packed float4 display buffer to an opaque single-level RGBA texture.
+/// The fourth word holds a pixel address, not alpha. Both versions belong to the executing store.
+struct CpuColorResolve final
+{
+    CpuResourceVersion Source{};      ///< One float4 per destination texel in row order.
+    CpuResourceVersion Destination{}; ///< Next version of an RGBA8Unorm, RGBA16Float or RGBA32Float texture.
+};
+
+/// @brief One compute dispatch, raster pass or color resolve in an ordered plan.
 struct CpuPass final
 {
-    /// Prepared compute kernel, borrowed until Execute returns. Null for a raster pass.
+    /// Prepared compute kernel, borrowed until Execute returns. Null for raster and resolve passes.
     const CpuKernel* KernelOrNull = nullptr;
     /// Versions, half-open group range, binding count and expected layout digest.
     content::render_graph_format::CpuDispatchRecord Dispatch = {};
     // Omittable in designated initialization, which -Wmissing-designated-field-initializers checks.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const CpuPassBinding> Bindings = {}; ///< One binding per compute kernel parameter.
-    /// Raster pass, borrowed until Execute returns. A pass names either this or KernelOrNull; Dispatch and Bindings
-    /// then keep their defaults.
+    /// Raster pass, borrowed until Execute returns. Mutually exclusive with compute and resolve. Dispatch and
+    /// Bindings keep their defaults.
     const CpuRasterPass* RasterOrNull = nullptr;
+    /// Borrowed until Execute returns. Mutually exclusive with raster and compute.
+    const CpuColorResolve* ResolveOrNull = nullptr;
+};
+
+/// Optional owner-thread progress notification between joined passes, before publication.
+struct CpuProgress final
+{
+    /// Receives completed and total execution passes. Do not reenter the executor or touch its store.
+    void (*NotifyOrNull)(void* contextOrNull,
+                         foundation::uint32 completed,
+                         foundation::uint32 total) noexcept = nullptr;
+    void* ContextOrNull = nullptr; ///< Caller data borrowed until Execute returns.
 };
 
 /// @brief Inputs of one plan execution. Every view and pointer is borrowed until Execute returns.
@@ -45,6 +65,7 @@ struct CpuPlan final
     /// the calling thread.
     foundation::threading::JobSystem* JobSystemOrNull = nullptr;
     CpuCancellation Cancellation = {}; ///< Optional cancellation request.
+    CpuProgress Progress = {};         ///< Optional synchronous progress.
 };
 
 /// @brief Largest accepted CpuExecutorLimits::MaxPasses.
@@ -134,6 +155,14 @@ public:
     /// @return Success, InvalidArgument, AlreadyInitialized or OutOfMemory.
     [[nodiscard]] CpuGraphStatus Initialize(const CpuExecutorLimits& limits = {}) noexcept;
 
+    /// @brief Check all bindings, versions and exports without running kernels or publishing versions.
+    /// @param inoutStore Exclusively borrowed store. Temporary reservations are released before return.
+    /// @param plan Ordered operations to validate.
+    /// @param outReport Replaced with validation diagnostics.
+    /// @return Success or the first planning error. Runtime allocation and shader failures remain possible.
+    [[nodiscard]] CpuGraphStatus
+    Validate(CpuResourceStore& inoutStore, const CpuPlan& plan, CpuExecutionReport& outReport) noexcept;
+
     /// @brief Validate and run a plan, then publish its exports.
     /// @param inoutStore Initialized store that owns every bound version. No other thread may use it meanwhile.
     /// @param plan Passes, exports and optional workers. The job system must be idle; the calling thread helps it.
@@ -143,6 +172,10 @@ public:
     Execute(CpuResourceStore& inoutStore, const CpuPlan& plan, CpuExecutionReport& outReport) noexcept;
 
 private:
+    [[nodiscard]] CpuGraphStatus processPlan(CpuResourceStore& inoutStore,
+                                             const CpuPlan& plan,
+                                             CpuExecutionReport& outReport,
+                                             bool shouldExecute) noexcept;
     [[nodiscard]] CpuGraphStatus executePass(CpuResourceStore& inoutStore,
                                              const CpuPlan& plan,
                                              const CpuPass& pass,

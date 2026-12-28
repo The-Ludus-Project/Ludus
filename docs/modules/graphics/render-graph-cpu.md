@@ -9,11 +9,71 @@ It depends on Foundation modules and `Ludus::RenderGraphFormat`, never on
 
 The module executes kernels that the
 [CPU builder](../../architecture/render-graph-authoring.md#admission-and-native-boundary)
-compiled from the same shader sources as the GPU packages. It is a component for
-hosts, not a device choice: nothing in the player, CLI or Editor calls it yet.
-[CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) adds that consumer.
-Scene compute passes also need the frozen World, which `Ludus::GraphicsRenderer` binds for
-them. See [Run scene compute passes](#run-scene-compute-passes).
+compiled from the same shader sources as the GPU packages. The CLI and installed SDK use
+`Ludus::GraphicsRenderer` to bind a frozen World and camera for a whole configuration
+([#4175](https://github.com/The-Ludus-Project/Ludus/issues/4175)).
+See [Run scene compute passes](#run-scene-compute-passes) for the lower-level scene API.
+
+## Capture a configuration on the CPU
+
+Install the native SDK, the matching `ludus-tools` package, CMake 3.29 or newer, Ninja,
+a compatible C++23 toolchain and the [pinned Slang compiler](../../development/render-graph-authoring.md).
+Set `SDK` to the install prefix and `SLANGC` to the compiler executable. The SDK provides
+`luslc`, shader helpers and a small C++ consumer under `lib/cmake/Ludus/render_graph/cpu_host`.
+No graphics adapter, display server or Editor is required.
+
+```bash
+ludus render-graph new starter --template secondary-ray-starter \
+  --output offscreen --renderer-static --profiles spirv
+ludus render-graph run starter/main.lushader.json capture \
+  --executor cpu --sdk "$SDK" --compiler "$SLANGC" --trust-source \
+  --configuration Default --width 32 --height 24 --frames 3 --reset-at 3
+```
+
+Only pass `--trust-source` for inputs you have reviewed. Native code runs with your
+account's permissions. The CLI builds fresh host kernels in a private directory,
+verifies and authenticates those artifacts for this run and loads them in the child
+consumer process. The process provides no sandbox. The manifest keeps its ordinary
+shader profiles. The executor selects CPU compilation once, without probing adapters.
+
+The CLI uses a reproducible test World with one white triangle in the XY plane,
+viewed orthographically down −Z. Read `capture/capture.json` for the selected order,
+dependencies, traversals, export IDs, filenames, formats and sizes. Directories
+`1`, `2` and `3` contain tightly packed rows, starting at the top left, without file
+headers. In this example the center pixel of `Main/visibilityOutput` has RGBA bytes
+`0 0 0 1`, `Main/depthOutput` holds float32 depth 0.5 and `Main/output` shows the
+encoded normal `128 128 255 255`. Frame 3 starts a new history. The output directory
+must be new. The CLI publishes it only after all frames and byte counts succeed.
+It accepts up to 4096 frames and 4 GiB of exports. Allow space for temporary copies.
+
+### Use the SDK with your own World
+
+Link `Ludus::GraphicsRenderer` and include `<ludus/graphics/renderer/cpu_graph.hpp>`.
+Select `ludus::graphics::renderer::CpuRenderGraph` in the host. The graph asset
+contains no executor setting.
+
+1. Admit and prepare kernels as in [Run a plan](#run-a-plan). Keep kernels, their
+   libraries and parameter names alive. Bind `CpuGraphResource` entries and ordered
+   `CpuGraphOperation` records to the selected configuration, as the CLI does in
+   `ludus_tools.render_graph_cpu_run`. Supply exact initial bytes for imported images.
+2. Call `Prepare` with a frozen scene, camera, resources, operations and store limits.
+   Preparation validates the full plan without invoking shaders. Repeat for a new
+   extent or scene. A rejected replacement preserves the prior graph.
+3. Call `Execute` once per frame. `CpuGraphFrame` accepts optional workers, progress
+   after joined physical passes, cancellation and `ShouldReset`. The scene kernel
+   computes the selected sample mean and Reinhard or PBR Neutral display curve.
+   A resolve converts its float RGB to opaque RGBA8Unorm, RGBA16Float or RGBA32Float.
+   Accumulate and ToneMap retain their own dependencies in the package plan.
+4. After success, use `ReadOutput` with an exact byte count for exports or persistent
+   Buffers. Use `ReadAccumulation` for the raw sum and compensation words, and
+   `ReadFailures` for shader-reported pixel failures. The CLI rejects failed pixels.
+   Cancellation or executor failure leaves the prior exports, history and frame
+   count intact, even when cancellation occurs at the final progress callback.
+   `GetStorage` reports store use and reuse, excluding scene preparation and compiler memory.
+
+Run `python scripts/python/test_render_graph_cpu_run.py` with `LUDUS_CPU_SDK` set
+to the relocated SDK prefix, the installed `ludus` on `PATH` and `LUDUS_SLANG_COMPILER`
+set to the compiler path to repeat the clean consumer check.
 
 ## Run a plan
 
@@ -272,7 +332,7 @@ diagnostic names the node, the program, the required feature and a repair.
 | Storage writes from a vertex or fragment stage | Build rejects the program |
 | Multisampling, several color attachments, stencil, depth bias, authored `SV_Depth`, primitives other than triangles | Not available |
 | NativeQuery traversal and hardware ray pipelines | The builder rejects the configuration. Select ComputeBvh or TriangleLoop. |
-| Accumulate, ToneMap and Export nodes, history across a whole configuration | [#4175](https://github.com/The-Ludus-Project/Ludus/issues/4175) |
+| Headless CLI inputs beyond opaque RendererStatic draws, scene kernels, graph Buffers and visibility textures | Use offscreen exports. The CLI rejects imports, presentation and other binding profiles. Supply custom scenes and initial data through the SDK. |
 
 No gap falls back to another device or a second shader.
 
