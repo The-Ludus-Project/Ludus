@@ -465,12 +465,19 @@ Outcome FormatSlang(const std::string& text, std::string_view layout, const Arra
     return outcome;
 }
 
-void RequireSlangSelected(std::string_view marked, std::string_view layout, std::string_view expected)
+struct SlangSelection final
 {
-    const MarkedSource source = ReadMarks(marked);
-    const Outcome outcome = FormatSlang(source.Text, layout, source.Selections);
+    std::string_view Marked;
+    std::string_view Layout;
+    std::string_view Expected;
+};
+
+void RequireSlangSelected(const SlangSelection& selection)
+{
+    const MarkedSource source = ReadMarks(selection.Marked);
+    const Outcome outcome = FormatSlang(source.Text, selection.Layout, source.Selections);
     CHECK(static_cast<int>(outcome.Refusal.Reason) == 0);
-    CHECK(outcome.Text == expected);
+    CHECK(outcome.Text == selection.Expected);
 }
 
 /// Require that the two texts are rejected without a refusal and with a reason.
@@ -506,47 +513,56 @@ TEST_CASE("Slang selections take the layout of the chosen code only", "[shader-l
                                         "        get { return 1; }\n"
                                         "    }\n"
                                         "}\n";
-    RequireSlangSelected("[shader(\"compute\")] void Main(uint id){\n"
-                         "float a=1;$\n"
-                         "  float b=Load<Texture2D<float> >(a);\n"
-                         "}\n"
-                         "struct Tap{ property float X{get{return 1;}} }\n",
-                         LAYOUT,
-                         "[shader(\"compute\")] void Main(uint id){\n"
-                         "    float a = 1;\n"
-                         "  float b=Load<Texture2D<float> >(a);\n"
-                         "}\n"
-                         "struct Tap{ property float X{get{return 1;}} }\n");
+    RequireSlangSelected(
+    {
+        .Marked = "[shader(\"compute\")] void Main(uint id){\n"
+                  "float a=1;$\n"
+                  "  float b=Load<Texture2D<float> >(a);\n"
+                  "}\n"
+                  "struct Tap{ property float X{get{return 1;}} }\n",
+        .Layout = LAYOUT,
+        .Expected = "[shader(\"compute\")] void Main(uint id){\n"
+                    "    float a = 1;\n"
+                    "  float b=Load<Texture2D<float> >(a);\n"
+                    "}\n"
+                    "struct Tap{ property float X{get{return 1;}} }\n",
+    });
     // Closing up `> >` would join two tokens, so that gap stays while the rest of the statement changes.
-    RequireSlangSelected("[shader(\"compute\")] void Main(uint id){\n"
-                         "float a=1;\n"
-                         "@  float b=Load<Texture2D<float> >(a);\n"
-                         "@}\n"
-                         "struct Tap{ property float X{get{return 1;}} }\n",
-                         LAYOUT,
-                         "[shader(\"compute\")] void Main(uint id){\n"
-                         "float a=1;\n"
-                         "    float b = Load<Texture2D<float> >(a);\n"
-                         "}\n"
-                         "struct Tap{ property float X{get{return 1;}} }\n");
+    RequireSlangSelected(
+    {
+        .Marked = "[shader(\"compute\")] void Main(uint id){\n"
+                  "float a=1;\n"
+                  "@  float b=Load<Texture2D<float> >(a);\n"
+                  "@}\n"
+                  "struct Tap{ property float X{get{return 1;}} }\n",
+        .Layout = LAYOUT,
+        .Expected = "[shader(\"compute\")] void Main(uint id){\n"
+                    "float a=1;\n"
+                    "    float b = Load<Texture2D<float> >(a);\n"
+                    "}\n"
+                    "struct Tap{ property float X{get{return 1;}} }\n",
+    });
     // A type without its optional semicolon is a complete declaration.
-    RequireSlangSelected("[shader(\"compute\")] void Main(uint id){\n"
-                         "float a=1;\n"
-                         "  float b=Load<Texture2D<float> >(a);\n"
-                         "}\n"
-                         "str$uct Tap{ property float X{get{return 1;}} }\n",
-                         LAYOUT,
-                         "[shader(\"compute\")] void Main(uint id){\n"
-                         "float a=1;\n"
-                         "  float b=Load<Texture2D<float> >(a);\n"
-                         "}\n"
-                         "struct Tap\n"
-                         "{\n"
-                         "    property float X\n"
-                         "    {\n"
-                         "        get { return 1; }\n"
-                         "    }\n"
-                         "}\n");
+    RequireSlangSelected(
+    {
+        .Marked = "[shader(\"compute\")] void Main(uint id){\n"
+                  "float a=1;\n"
+                  "  float b=Load<Texture2D<float> >(a);\n"
+                  "}\n"
+                  "str$uct Tap{ property float X{get{return 1;}} }\n",
+        .Layout = LAYOUT,
+        .Expected = "[shader(\"compute\")] void Main(uint id){\n"
+                    "float a=1;\n"
+                    "  float b=Load<Texture2D<float> >(a);\n"
+                    "}\n"
+                    "struct Tap\n"
+                    "{\n"
+                    "    property float X\n"
+                    "    {\n"
+                    "        get { return 1; }\n"
+                    "    }\n"
+                    "}\n",
+    });
 }
 
 TEST_CASE("Slang selections keep Slang spellings, comments and line endings", "[shader-language][formatter][selection]")

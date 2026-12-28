@@ -679,36 +679,41 @@ ResolveStyle(const filesystem::Directory& root, std::string_view path, language:
     return true;
 }
 
+/// A source named on the command line, with its text as read.
+struct FormatInput final
+{
+    std::string_view Path;
+    std::string_view Text;
+};
+
 /// Print, check or write one formatted source, as the options ask.
-[[nodiscard]] bool PublishFormatted(const Options& options,
-                                    std::string_view path,
-                                    std::string_view text,
-                                    const language::FormatResult& result) noexcept
+[[nodiscard]] bool
+PublishFormatted(const Options& options, const FormatInput& input, const language::FormatResult& result) noexcept
 {
     const std::string_view formatted(result.Text.GetData(), result.Text.GetSize());
     if (options.ShouldCheck == true)
     {
-        if (formatted != text)
+        if (formatted != input.Text)
         {
             Line line;
-            line.Append(path);
-            line.Append(IsSlangPath(path) == true ? ": not formatted; run slang_format.py --write\n"
-                                                  : ": not formatted; run luslc format --write\n");
+            line.Append(input.Path);
+            line.Append(IsSlangPath(input.Path) == true ? ": not formatted; run slang_format.py --write\n"
+                                                        : ": not formatted; run luslc format --write\n");
             WriteError(line.GetView());
         }
-        return formatted == text;
+        return formatted == input.Text;
     }
     if (options.ShouldWrite == false)
     {
         return WriteAll(STANDARD_OUTPUT, formatted);
     }
-    if (formatted == text)
+    if (formatted == input.Text)
     {
         return true;
     }
     PathText native;
     if (native.TryAssign(options.Root) != StringStatus::Ok || native.TryAppend("/") != StringStatus::Ok ||
-        native.TryAppend(path) != StringStatus::Ok || WriteFile(native.GetView(), result.Text) == false)
+        native.TryAppend(input.Path) != StringStatus::Ok || WriteFile(native.GetView(), result.Text) == false)
     {
         WriteError("luslc: a formatted file cannot be written\n");
         return false;
@@ -806,7 +811,7 @@ int RunFormat(const Options& options, const filesystem::Directory& root) noexcep
             exitCode = EXIT_FAILED;
             continue;
         }
-        if (PublishFormatted(options, path, text, result) == false)
+        if (PublishFormatted(options, FormatInput{ .Path = path, .Text = text }, result) == false)
         {
             exitCode = EXIT_FAILED;
         }
