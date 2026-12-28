@@ -4,6 +4,7 @@
 
 #include <ludus/content/scene_cook/best_effort_import.h>
 #include <ludus/content/scene_cook/scene_assets.h>
+#include <ludus/foundation/containers/span_compatibility.hpp>
 
 #include "import_test_support.h"
 #include "python_json.h"
@@ -194,7 +195,7 @@ public:
         request.Root = root;
         request.Source = source;
         request.Level = AsBytes(Level);
-        request.HiddenObjects = AsBytes(hidden);
+        request.HiddenObjects = ludus::foundation::MakeBorrowedView(AsBytes(hidden));
         request.Operation = EditorSceneOperation::PreviewImport;
         EditorSceneResult result;
         AssetError error;
@@ -562,4 +563,8 @@ TEST_CASE("Too many separate nodes fail the import with a repair", "[scene_asset
     REQUIRE(nodes.TryResize(256) == true);
     WriteFile(entry, MakeSource(nodes));
     CHECK(ImportGltfBestEffort(entry, options, result, error) == true);
+    // A view without storage is refused, not read.
+    options.SeparateNodeKeys = {nullptr, 1};
+    CHECK(ImportGltfBestEffort(entry, options, result, error) == false);
+    CHECK(std::string(error.Message.View()).find("SeparateNodeKeys") != std::string::npos);
 }

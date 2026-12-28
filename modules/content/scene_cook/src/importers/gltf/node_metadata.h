@@ -13,9 +13,9 @@
 #include "../scene_ir.h"
 
 #include <ludus/content/scene_cook/best_effort_import.h>
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 
-#include <span>
 #include <string_view>
 
 namespace ludus::content::scene_cook::importers::gltf
@@ -43,7 +43,7 @@ public:
     /// @param outSourceNodes Replaced with the nodes that keep their own object, in file order.
     /// @param outSourceNodeOfNode Replaced with an index into outSourceNodes per glTF node, or IR_NONE.
     /// @return Ok or OutOfMemory. Unusable metadata is a warning, never a failure.
-    [[nodiscard]] Status Read(std::span<const std::string_view> separateNodeKeys,
+    [[nodiscard]] Status Read(foundation::BorrowedView<const std::string_view> separateNodeKeys,
                               Array<IrSourceNode>& outSourceNodes,
                               Array<uint32>& outSourceNodeOfNode) noexcept;
 

@@ -18,6 +18,7 @@
 
 #include <ludus/content/scene_cook/limits.h>
 #include <ludus/content/scene_cook/scene_cook.h>
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 
 #include <span>
@@ -59,5 +60,5 @@ inline constexpr uint32 MAX_PLACEMENTS = 1000000;
                                SceneIr& outScene,
                                DiagnosticLog& inoutLog,
                                const Cancellation* cancelOrNull = nullptr,
-                               std::span<const std::string_view> separateNodeKeys = {}) noexcept;
+                               foundation::BorrowedView<const std::string_view> separateNodeKeys = {}) noexcept;
 } // namespace ludus::content::scene_cook::importers::gltf

@@ -607,7 +607,7 @@ public:
     }
 
     [[nodiscard]] Status Read(std::span<const uint8> entryBytes,
-                              std::span<const std::string_view> separateNodeKeys) noexcept;
+                              foundation::BorrowedView<const std::string_view> separateNodeKeys) noexcept;
 
 private:
     void report(DiagnosticSeverity severity, std::string_view code, std::string_view message) noexcept
@@ -2351,7 +2351,8 @@ Status GltfReader::placeMeshes() noexcept
     return Status::Ok;
 }
 
-Status GltfReader::Read(std::span<const uint8> entryBytes, std::span<const std::string_view> separateNodeKeys) noexcept
+Status GltfReader::Read(std::span<const uint8> entryBytes,
+                        foundation::BorrowedView<const std::string_view> separateNodeKeys) noexcept
 {
     std::string_view json;
     Status status = readContainer(entryBytes, json);
@@ -2444,7 +2445,7 @@ Status ReadScene(std::span<const uint8> entryBytes,
                  SceneIr& outScene,
                  DiagnosticLog& inoutLog,
                  const Cancellation* cancelOrNull,
-                 std::span<const std::string_view> separateNodeKeys) noexcept
+                 foundation::BorrowedView<const std::string_view> separateNodeKeys) noexcept
 {
     SceneIr freshScene;
     outScene = static_cast<SceneIr&&>(freshScene);

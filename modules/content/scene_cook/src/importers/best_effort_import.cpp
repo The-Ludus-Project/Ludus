@@ -2648,6 +2648,10 @@ bool ImportGltfBestEffort(std::string_view entryFile,
     ResetResult(outResult);
     outResult.Format = SceneSourceFormat::Gltf;
     outResult.Profile = GLTF_BEST_EFFORT_PROFILE;
+    if (options.SeparateNodeKeys.IsValid() == false)
+    {
+        return FailWith(outError, Status::Invalid, "SeparateNodeKeys has a size but no data");
+    }
     SceneIr scene;
     DiagnosticLog log;
     Array<uint8> bytes;

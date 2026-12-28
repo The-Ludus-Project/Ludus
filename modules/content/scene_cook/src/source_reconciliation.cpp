@@ -199,9 +199,18 @@ bool IsSourceNodeValid(const JsonTree& tree, JsonIndex sourceNode) noexcept
     return true;
 }
 
-bool ReadHiddenObjects(std::span<const uint8> bytes, Document& outDocument, Failure& inoutFailure) noexcept
+bool ReadHiddenObjects(foundation::BorrowedView<const uint8> bytes,
+                       Document& outDocument,
+                       Failure& inoutFailure) noexcept
 {
-    if (ParseDocument(bytes, AssetErrorCode::InvalidScene, outDocument, inoutFailure) == false)
+    if (bytes.IsValid() == false)
+    {
+        return inoutFailure.FailInvalid("Invalid hidden object list");
+    }
+    if (ParseDocument({bytes.GetDataOrNull(), bytes.GetSize()},
+                      AssetErrorCode::InvalidScene,
+                      outDocument,
+                      inoutFailure) == false)
     {
         return false;
     }

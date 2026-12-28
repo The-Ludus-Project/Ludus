@@ -709,7 +709,8 @@ bool LevelWorkspace::Run(const SceneOperationRequest& request)
         request.Path = ToView(relative);
         request.Source = ToView(from);
         request.Level = kind == EditorSceneOperation::Open ? std::span<const foundation::uint8>() : ToSpan(level);
-        request.HiddenObjects = ToSpan(hidden);
+        request.HiddenObjects = {reinterpret_cast<const foundation::uint8*>(hidden.constData()),
+                                 static_cast<foundation::usize>(hidden.size())};
         request.Catalog = ToSpan(catalog);
         request.HasExpected = hasExpected;
         request.Expected = ToView(digest);

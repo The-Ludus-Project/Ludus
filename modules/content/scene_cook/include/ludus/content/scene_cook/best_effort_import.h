@@ -2,6 +2,7 @@
 
 #include <ludus/content/content.h>
 #include <ludus/content/scene_cook/scene_cook.h>
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/strings/string.hpp>
@@ -133,7 +134,7 @@ struct BestEffortOptions final
     /// ImportedObject::Key values of glTF nodes that already have their own World entity. Such a node keeps
     /// its own object after its last `ludus_` property is removed. Other source formats ignore it.
     /// The caller keeps the borrowed views alive for the duration of the call.
-    std::span<const std::string_view> SeparateNodeKeys;
+    foundation::BorrowedView<const std::string_view> SeparateNodeKeys;
 };
 
 /// @brief Source identity and declared World components of one cooked object, for matching a reimport to the

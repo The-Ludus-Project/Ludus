@@ -3,6 +3,7 @@
 #include <ludus/content/content.h>
 #include <ludus/content/scene_cook/limits.h>
 #include <ludus/content/scene_cook/scene_cook.h>
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/identity/uuid.hpp>
 #include <ludus/foundation/strings/string.hpp>
@@ -447,7 +448,7 @@ struct EditorSceneRequest final
     /// Optional JSON array of level objects that the caller leaves out of Level because they are hidden, each with at
     /// least id, name, material and any source_node. Import and PreviewImport match them like the level's objects,
     /// so a reimport refreshes a hidden entity instead of adding it again. Empty when nothing is hidden.
-    std::span<const uint8> HiddenObjects;
+    foundation::BorrowedView<const uint8> HiddenObjects;
     /// Candidate catalog from Import; required by CommitImport.
     std::span<const uint8> Catalog;
     /// Expected digest: the saved level for Save, the published catalog for CommitImport.

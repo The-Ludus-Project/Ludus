@@ -6538,7 +6538,7 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
 [[nodiscard]] bool
 ReadRequestHiddenObjects(const EditorSceneRequest& request, Document& outHidden, Failure& inoutFailure) noexcept
 {
-    return request.HiddenObjects.empty() == true ||
+    return request.HiddenObjects.IsEmpty() == true ||
            ReadHiddenObjects(request.HiddenObjects, outHidden, inoutFailure) == true;
 }
 

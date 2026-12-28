@@ -9,8 +9,8 @@
 #include "uuid.h"
 
 #include <ludus/content/scene_cook/best_effort_import.h>
+#include <ludus/foundation/base/borrowed_view.hpp>
 
-#include <span>
 #include <string_view>
 
 namespace ludus::content::scene_cook::detail
@@ -72,7 +72,7 @@ struct SourceEntities final
 
 /// Parse and check hidden level objects: an array whose items carry the ID, name, material and source record.
 [[nodiscard]] bool
-ReadHiddenObjects(std::span<const uint8> bytes, Document& outDocument, Failure& inoutFailure) noexcept;
+ReadHiddenObjects(foundation::BorrowedView<const uint8> bytes, Document& outDocument, Failure& inoutFailure) noexcept;
 
 /// ImportedObject::Key values recorded for scene import importId, borrowed from the documents.
 [[nodiscard]] bool CollectSourceKeys(const SourceEntities& entities,

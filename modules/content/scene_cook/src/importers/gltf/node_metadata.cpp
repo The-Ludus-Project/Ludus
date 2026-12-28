@@ -392,7 +392,7 @@ bool NodeMetadataReader::addSourceNode(usize node,
     return true;
 }
 
-Status NodeMetadataReader::Read(std::span<const std::string_view> separateNodeKeys,
+Status NodeMetadataReader::Read(foundation::BorrowedView<const std::string_view> separateNodeKeys,
                                 Array<IrSourceNode>& outSourceNodes,
                                 Array<uint32>& outSourceNodeOfNode) noexcept
 {
