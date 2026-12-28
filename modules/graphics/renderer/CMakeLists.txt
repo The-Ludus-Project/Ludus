@@ -636,7 +636,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set(renderer_test_reference_cold_gpu_timeout_seconds 300)
         set(renderer_test_case_timeout_seconds 600)
     endif()
-    set_source_files_properties(tests/render_graph_ray_tests.cpp
+    set_source_files_properties(tests/render_graph_ray_tests.cpp tests/directional_near_render_tests.cpp
         tests/large_world_sky_tests.cpp tests/render_graph_default_render_tests.cpp tests/render_graph_depth_separation_tests.cpp
         tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp
         tests/render_graph_atmosphere_environment_tests.cpp

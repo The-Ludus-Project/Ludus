@@ -1,0 +1,2 @@
+# verify_argument_migration.py formats a project without its own style: expect the default layout here.
+ColumnLimit: 120
