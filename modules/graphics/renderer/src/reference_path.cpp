@@ -333,6 +333,16 @@ math::Vector3 Offset(math::Vector3 point, const ReferenceTriangle& triangle, mat
     }
     return result;
 }
+// Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering", 4th edition (2023),
+// sections 6.8.6 and 6.8.7, https://pbr-book.org/4ed/Shapes/Managing_Rounding_Error , which end a shadow ray a fixed
+// fraction (1e-4) before an area light and bound the rounding error of a hit distance. Ludus uses that bound's size as
+// the fraction, so occluders near the light keep their shadows. The CPU oracle's hit distances are float64, but it uses
+// the same fraction as the GPU, so both paths estimate one integral.
+/// End of a visibility ray whose far endpoint, at `distanceWorld`, lies on a surface.
+float32 ComputeSurfaceEndpointLimit(float32 distanceWorld) noexcept
+{
+    return distanceWorld * LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION;
+}
 // The reference selector keeps its historical category draw, including the
 // triangle count as the weight of the emissive category.
 enum class ReferenceLightChoiceKind : uint8
@@ -753,13 +763,16 @@ float32 EvaluateSampledLightProbability(const ReferenceJob& job,
     }
 }
 // The visibility segment of a light proposal at `point` on `triangle`: from the receiver's offset origin to the
-// light's offset endpoint, one representable step short of it, or along the proposal's direction for an infinite light.
+// light's offset endpoint, or along the proposal's direction for an infinite light.
 struct ReferenceLightSegment final
 {
     math::Vector3 StartWorld{};
     math::Vector3 EndWorld{};
     math::Vector3 DirectionWorld{};
+    /// Length of the optical connection and of the medium's attenuation, one representable step short of the endpoint.
     float32 Distance = 0;
+    /// End of the binary visibility ray, which a surface endpoint shortens further (ComputeSurfaceEndpointLimit).
+    float32 VisibilityDistance = 0;
     /// The distant source's declared coherence width in metres (ReferenceIncidentLight::CoherenceWidthWorld).
     float32 CoherenceWidthWorld = 0;
 };
@@ -1059,10 +1072,12 @@ rhi::RasterStatus ResolveLightSegment(ReferenceCaptureInfo& inoutInfo,
             return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidShadowSegment);
         }
         segment.DirectionWorld = delta / segment.Distance;
-        // The target endpoint is excluded by one representable step.
-        // Light geometry must not occlude its own sampled emission.
         segment.Distance = math::NextFloatDown(segment.Distance);
     }
+    // Light geometry must not occlude its own sampled emission. A delta light has no geometry.
+    segment.VisibilityDistance = proposal.HasFiniteEndpoint == true && proposal.IsDelta == false
+                                     ? ComputeSurfaceEndpointLimit(segment.Distance)
+                                     : segment.Distance;
     outSegment = segment;
     return rhi::RasterStatus::Ready;
 }
@@ -1136,7 +1151,7 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
     }
     LUDUS_ASSERT(path.ShadowCount < REFERENCE_MAX_SHADOWS_PER_VERTEX);
     rhi::RayInput& shadow = path.Shadows[path.ShadowCount];
-    shadow = ReferenceRay(start, direction, distance);
+    shadow = ReferenceRay(start, direction, segment.VisibilityDistance);
     shadow.ExcludedInstancePlusOne = triangle.Instance + 1;
     shadow.ExcludedPrimitive = triangle.Primitive;
     shadow.VisibilityOnly = 1;
@@ -1162,9 +1177,9 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
         record.OriginWorld = start;
         record.DirectionWorld = direction;
         record.MinDistanceWorld = shadow.MinDistance;
-        record.MaxDistanceWorld = distance;
-        record.HitDistanceWorld = distance;
-        record.EndWorld = start + direction * distance;
+        record.MaxDistanceWorld = shadow.MaxDistance;
+        record.HitDistanceWorld = shadow.MaxDistance;
+        record.EndWorld = start + direction * shadow.MaxDistance;
         record.PendingRadiance = resolved;
         ++recorderOrNull->PendingShadowCount;
     }
@@ -2106,7 +2121,6 @@ rhi::RasterStatus QueueMediumShadow(const ReferenceJob& job,
             return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidShadowSegment);
         }
         direction = delta / distance;
-        // The target endpoint is excluded by one representable step, as for a surface receiver.
         distance = math::NextFloatDown(distance);
     }
     // The event's inside count follows from every crossing of the light ray, so rounding of the event point near the
@@ -2150,7 +2164,11 @@ rhi::RasterStatus QueueMediumShadow(const ReferenceJob& job,
     }
     LUDUS_ASSERT(path.ShadowCount < REFERENCE_MAX_SHADOWS_PER_VERTEX);
     rhi::RayInput& shadow = path.Shadows[path.ShadowCount];
-    shadow = ReferenceRay(pointWorld, direction, distance);
+    shadow = ReferenceRay(pointWorld,
+                          direction,
+                          proposal.HasFiniteEndpoint == true && proposal.IsDelta == false
+                              ? ComputeSurfaceEndpointLimit(distance)
+                              : distance);
     shadow.VisibilityOnly = 1;
     PreparePaneWalk(job, proposal, path.ShadowCount, path);
     path.PendingDirects[path.ShadowCount] = ResolveReferenceSpectrum(path, math::Hadamard(contribution, transmittance));
@@ -2807,7 +2825,7 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidShadowSegment);
     }
     rhi::RayInput shadow =
-        ReferenceRay(startWorld, segmentWorld / segmentDistance, math::NextFloatDown(segmentDistance));
+        ReferenceRay(startWorld, segmentWorld / segmentDistance, ComputeSurfaceEndpointLimit(segmentDistance));
     shadow.VisibilityOnly = 1;
     rhi::RayResult visibility;
     ++inoutInfo.VisibilityQueries;
@@ -3016,7 +3034,7 @@ rhi::RasterStatus ConnectLightSubpathVertex(const ReferenceJob& job,
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidShadowSegment);
     }
     rhi::RayInput shadow =
-        ReferenceRay(startWorld, segmentWorld / segmentDistance, math::NextFloatDown(segmentDistance));
+        ReferenceRay(startWorld, segmentWorld / segmentDistance, ComputeSurfaceEndpointLimit(segmentDistance));
     shadow.VisibilityOnly = 1;
     rhi::RayResult visibility;
     ++inoutInfo.VisibilityQueries;
@@ -4134,7 +4152,7 @@ rhi::RasterStatus EvaluateReferenceDiffuseProbe(const ReferenceJob& job,
                 return rhi::RasterStatus::Failed;
             }
             directionWorld = deltaWorld / distance;
-            distance = math::NextFloatDown(distance);
+            distance = proposal.IsDelta == true ? math::NextFloatDown(distance) : ComputeSurfaceEndpointLimit(distance);
         }
         path.Shadows[0] = ReferenceRay(originWorld, directionWorld, distance);
         path.Shadows[0].VisibilityOnly = 1;

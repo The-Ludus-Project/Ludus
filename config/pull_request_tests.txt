@@ -42,6 +42,7 @@ ludus_editor_world_cells
 ludus_editor_world_property_transactions
 ludus_editor_world_query
 ludus_editor_world_sequence_rebind
+ludus_editor_world_sequence_timeline
 ludus_editor_world_shared_renderable
 ludus_editor_world_switch
 ludus_environment_pack_cli_tests
@@ -146,6 +147,7 @@ ludus_scene_bundle_tests
 ludus_scene_cook_tests
 ludus_scene_format_tests
 ludus_scene_source_tests
+ludus_sequence_content_tests
 ludus_shader_compiler_tests
 ludus_shader_interface_tests
 ludus_shader_language_tests

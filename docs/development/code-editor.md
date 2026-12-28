@@ -90,6 +90,19 @@ revision paired with the running build.
   takes a single compiled step. **Show Generated Luau** shows the exact cooked
   source and the selected frame's compiled line, including lines without an
   authored node. Save and cook the graph to refresh that preview.
+- **Luau while Play is paused.** After **Play → Pause**, **Step** can stop at a
+  script breakpoint partway through its tick. **Scripts** then offers the same
+  inspect, step, node-step, and breakpoint controls as in a running session,
+  except **Interact** and **Replay to Bookmark**. **Step** and **Resume** stay
+  disabled, and their tooltips say why, until the script finishes or you stop
+  Play. The interrupted tick then completes once and Play stays paused. If
+  another script stops in that tick, the debugger shows it next. While Play is
+  paused with no stopped script, the debugger controls are disabled. Installed
+  breakpoints stay marked, and a breakpoint that you add or clear waits until a
+  script stops or Play resumes.
+
+  ![Scripts while Play is paused: a Step stopped at the breakpoint on line 11, the inspect and step buttons are enabled, and Interact, Replay to Bookmark, Step and Resume are disabled](../assets/editor/paused-script-debugger.png)
+
 - **Play capture.** After a short Live Play run, select the rule node or
   source line to stop at, state the expected command count and tick, and choose
   **Capture Play**. The Editor saves the run's inputs, decisions, package and

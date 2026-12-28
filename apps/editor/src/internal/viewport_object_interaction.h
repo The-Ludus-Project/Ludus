@@ -89,7 +89,15 @@ public:
     void SetWorld(const WorldDocument& world, const QString& selected, bool canEdit);
     [[nodiscard]] const QJsonObject& GetBasePlacement() const noexcept;
     [[nodiscard]] const QJsonObject& GetCurrentPlacement() const noexcept;
-    void SetSequenceRotation(const QJsonArray& degrees);
+    /// Authored parent frame, which a Sequencer sample does not change.
+    [[nodiscard]] const foundation::math::Affine3& GetBaseParentToWorld() const noexcept;
+    /// Put the gizmo at a Sequencer sample of the selection. The authored placement stays in GetBasePlacement.
+    /// A different pose cancels a drag, whose start it would invalidate.
+    /// @param placement Position, rotation, scale and basis relative to the sampled parent.
+    /// @param parentToWorld The parent's pose at the same sample, which the drag axes follow.
+    void SetSequencePose(const QJsonObject& placement, const foundation::math::Affine3& parentToWorld);
+    /// Return the gizmo to the authored placement.
+    void ClearSequencePose();
 
     /// Draw the Add Terrain footprint and its X/Z resize handles for the current draft selection.
     /// An empty recipe removes the draft overlay.
@@ -279,7 +287,8 @@ public:
     [[nodiscard]] ReceiverHit
     PickReceiver(QPointF positionPixel, const QRectF& framePixel, QString& outObjectId, foundation::float32& outZWorld);
 Q_SIGNALS:
-    void RotationGestureChanged(const QString& id, const QJsonArray& degrees);
+    /// The placement under a live transform drag, or an empty object when the drag ends or is cancelled.
+    void PlacementGestureChanged(const QString& id, const QJsonObject& placement);
     void Changed();
     /// The selection outline the GPU should draw changed, possibly to none; read it with TryGetGpuOutlineRequest.
     void GpuOutlineChanged();
@@ -483,6 +492,7 @@ private:
     QJsonObject mBasePlacement;
     QJsonObject mCandidate;
     foundation::math::Affine3 mParentToWorld;
+    foundation::math::Affine3 mBaseParentToWorld;
     foundation::math::Matrix4 mWorldToClip;
     foundation::math::Matrix4 mPresentedWorldToClip;
     QRectF mFramePixel;

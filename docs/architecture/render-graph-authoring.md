@@ -84,9 +84,10 @@ records source evidence and explicit departures.
 [Roadmap #3947](https://github.com/The-Ludus-Project/Ludus/issues/3947) covers ordinary rendering,
 headless jobs and debugging. This section is the execution contract. The offline package
 builder and [`Ludus::RenderGraphCpu`](../modules/graphics/render-graph-cpu.md), which runs
-ordered compute passes over host memory, are available today. Rasterization, scene queries
-and whole configurations are not, and there is no CPU device selector in the shipping
-player, CLI or Editor yet.
+ordered compute passes over host memory, are available today. So are
+[scene compute passes](../modules/graphics/render-graph-cpu.md#run-scene-compute-passes) with
+ComputeBvh or TriangleLoop queries. Rasterization and whole configurations are not, and there
+is no CPU device selector in the shipping player, CLI or Editor yet.
 
 ### One graph across devices
 
@@ -184,6 +185,7 @@ rasterizer nor the graph scheduler.
 - **Scene compute and rays.** Bind the same frozen scene records. Dispatch the existing
   launch, intersection, miss, visibility and shading logic with ComputeBvh or TriangleLoop
   as permitted. Preserve failures and query limits. Record traversal and device in evidence.
+  Reflect Buffer record layouts for the CPU exactly as for a GPU, so both address the same bytes.
 - **Frames.** Join producers before consumers and reuse storage only after the final reader.
   Implement operations such as Accumulate and ToneMap with the specified formats. Stage
   next-frame writes separately from committed history. Cancel between bounded chunks,
