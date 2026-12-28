@@ -75,11 +75,12 @@ The goal is to turn a knife into a slit by duplicating and moving a World
 entity, keeping the shader and its bindings unchanged. The Editor already
 [creates shared headers](../development/render-graph-authoring.md#create-a-shared-shader-file)
 and [reflects buffer records](../development/render-graph-authoring.md#size-an-ordered-buffer-from-a-shader-struct).
-[Project tags and World queries](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches)
-and [SDK host packing](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values)
-are available. A host can [publish packed records to a named input](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input)
-and the shader reads their active count. The World Data mapping controls,
-automatic extraction and passive plane binding below are design targets. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
+[Project tags and World queries](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches),
+[SDK host packing](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values)
+and [SDK publication across frames](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
+are available. A host can also [publish packed records to a named input](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input),
+and the shader reads their active count. The World Data mapping controls and
+passive plane binding below are design targets. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
 and the [World Data delivery plan](render-graph-authoring.md#world-data-delivery)
 separately. This example uses one record per half-plane.
 
