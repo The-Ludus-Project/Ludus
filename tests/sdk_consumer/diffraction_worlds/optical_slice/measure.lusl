@@ -44,15 +44,15 @@ float32x3 MeasureDetectorSample(in SceneContext scene, in RayLaunch launch, inou
             else
             {
                 point = (float32x2(float32(event % LUDUS_SLICE_GRID_SIDE), float32(event / LUDUS_SLICE_GRID_SIDE)) + 0.5) /
-                        float32(LUDUS_SLICE_GRID_SIDE);
+                    float32(LUDUS_SLICE_GRID_SIDE);
             }
             offset = float32x2(2.0 * point.x - 1.0, point.y - 0.5);
         }
         if (weight > 0.0)
         {
             detector.LightWorld += float32x3(offset.x * LUDUS_SLICE_HALF_WIDTH_WORLD, offset.y * LUDUS_SLICE_HEIGHT_WORLD, 0.0);
-            SceneDetectorSample sample = MeasureSceneDetectorPoint(scene = scene, queries <=> queries, detector = detector,
-                                                                    receiverWorld = detector.CenterWorld);
+            SceneDetectorSample sample = MeasureSceneDetectorPoint(scene         = scene, queries <=> queries, detector = detector,
+                                                                   receiverWorld = detector.CenterWorld);
             record.Header = sample.Header;
             record.Fields.x = asuint(dot(sample.Fields.xy, sample.Fields.xy) * weight);
         }
