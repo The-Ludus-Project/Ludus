@@ -87,7 +87,7 @@ std::string MakeSource(std::span<const SourceNode> nodes, std::string_view extra
                     std::to_string(i * 2) + ",0,0]";
         nodeText += node.Name.empty() == true ? "" : ",\"name\":\"" + node.Name + "\"";
         nodeText += node.Extras.empty() == true ? "" : ",\"extras\":{" + node.Extras + "}";
-        nodeText += "}";
+        nodeText += '}';
     }
     std::string text = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[)" + roots + R"(]}],"nodes":[)" +
                        nodeText + R"(],"meshes":[)" + meshes + R"(],"materials":[)" + materials + "]";
@@ -246,6 +246,7 @@ public:
         const detail::JsonIndex item = level.Find(level.Tree.GetMember(level.Root, "objects"), "name", name);
         return item == detail::NO_JSON_NODE ? std::string() : level.Write(item);
     }
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the entity, then the member read from it.
     [[nodiscard]] std::string Member(std::string_view name, std::string_view member) const
     {
         const Json object(Object(name));
@@ -257,6 +258,7 @@ public:
         return level.Tree.GetCount(level.Tree.GetMember(level.Root, "objects"));
     }
     /// Member of the last plan's entry for entity name; "" when the plan has no such entity.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the entity, then the member read from its entry.
     [[nodiscard]] std::string Planned(std::string_view name, std::string_view member) const
     {
         const Json plan(Plan);

@@ -11,6 +11,8 @@
 #include <QSet>
 #include <QStringList>
 
+#include <utility>
+
 namespace ludus::editor
 {
 namespace
@@ -82,6 +84,7 @@ QString JoinNames(const QStringList& names)
 } // namespace
 
 QList<ImportComponentDecision>
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the plan entry, then the entity's current components.
 ResolveImportComponents(const WorldDocument& world, const QJsonObject& entry, const QJsonObject& components)
 {
     QList<ImportComponentDecision> decisions;
@@ -173,7 +176,7 @@ bool ApplyImportPlan(const WorldDocument& world, const QJsonObject& plan, QJsonA
         entity.insert(COMPONENTS_MEMBER, components);
         entities[index] = entity;
     }
-    inoutEntities = entities;
+    inoutEntities = std::move(entities);
     return true;
 }
 
