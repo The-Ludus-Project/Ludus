@@ -90,6 +90,7 @@ struct GameInstance final
     foundation::uint64 Extractions = 0;
     foundation::uint64 PartialExtractions = 0;
     foundation::uint64 ExtractedTick = 0;
+    foundation::uint64 PausedPendingTickUpdates = 0;
     foundation::uint64 Destroys = 0;
     bool IsSuspended = false;
     bool HasPendingTick = false; // The debugger finished the tick; the next Update accounts for it.
@@ -148,6 +149,7 @@ Status Update(GameInstance* instance, const game_api::FrameInput* input, game_ap
     if (instance->HasPendingTick == true)
     {
         instance->HasPendingTick = false;
+        instance->PausedPendingTickUpdates += static_cast<uint64>(input->Paused != 0);
         return Status::Ok;
     }
     if (input->Paused != 0)
@@ -343,6 +345,7 @@ public:
         // Stop retired the one instance, and never showed the host a partial World on the way.
         CHECK(gGame.Destroys == 1);
         CHECK(gGame.PartialExtractions == 0);
+        CHECK(gGame.PausedPendingTickUpdates == 0);
         CHECK(Session.State() == PlayState::Stopped);
         CHECK(Session.GetWorld().GetPool().IsDrained() == true);
     }
@@ -527,6 +530,86 @@ TEST_CASE("Editor Pause and Step keep extracting completed Worlds", "[world][ses
     CHECK(stepped.SimulationTicks == PAUSE_POLL + 1);
     CHECK(stepped.Game.ExtractedTick == PAUSE_POLL + 1);
     CHECK(stepped.Counters.Accepted == STEP_POLL + 1);
+}
+
+TEST_CASE("an Editor Step suspended at a breakpoint withholds the World until the debugger resumes it",
+          "[world][session][script-suspension][paused-step]")
+{
+    constexpr usize PAUSE_POLL = 2;
+    constexpr usize STEP_POLL = 3;
+    constexpr usize REFUSED_RESUME_POLL = 5;
+    constexpr usize SECOND_STEP_POLL = RESUMED_POLL;
+    constexpr usize STOP_POLL = SECOND_STEP_POLL + 1;
+    constexpr uint64 COMPLETED_TICKS = PAUSE_POLL;
+    constexpr uint64 SUSPEND_TICK = COMPLETED_TICKS + 1;
+    constexpr uint64 COMPLETED_EXTRACTIONS = STEP_POLL;
+    TraceSession trace(SUSPEND_TICK);
+    trace.Run([](TraceWindow& inoutTrace, usize poll) {
+        if (poll == PAUSE_POLL)
+        {
+            inoutTrace.Send(CommandKind::Pause);
+        }
+        else if (poll == STEP_POLL)
+        {
+            inoutTrace.Send(CommandKind::Step);
+        }
+        else if (poll == REFUSED_RESUME_POLL)
+        {
+            // Editor Resume stays refused while the stepped tick is partial.
+            inoutTrace.Send(CommandKind::Resume);
+        }
+        else if (poll == RESUME_POLL)
+        {
+            inoutTrace.ResumeScript();
+        }
+        else if (poll == SECOND_STEP_POLL)
+        {
+            inoutTrace.Send(CommandKind::Step);
+        }
+        else if (poll == STOP_POLL)
+        {
+            inoutTrace.Send(CommandKind::Stop);
+        }
+    });
+    REQUIRE(trace.Observations.GetSize() == STOP_POLL + 1);
+    for (usize poll = STEP_POLL + 1; poll <= RESUME_POLL; ++poll)
+    {
+        CAPTURE(poll);
+        const Observation& suspended = trace.Observations[poll];
+        CHECK(suspended.State == PlayState::Paused);
+        CHECK(suspended.Game.IsSuspended == true);
+        CHECK(suspended.Game.Head == SUSPEND_TICK);
+        CHECK(suspended.Game.Tail == COMPLETED_TICKS);
+        CHECK(suspended.Game.Extractions == COMPLETED_EXTRACTIONS);
+        CHECK(suspended.Game.ExtractedTick == COMPLETED_TICKS);
+        CHECK(suspended.Counters.Attempts == COMPLETED_EXTRACTIONS);
+        CHECK(suspended.AcceptedSequence == COMPLETED_EXTRACTIONS);
+        CHECK(suspended.SimulationTicks == COMPLETED_TICKS);
+        CHECK(suspended.TimedFrames == poll + 1);
+    }
+    const Observation& resumed = trace.Observations[RESUMED_POLL];
+    CHECK(resumed.State == PlayState::Paused);
+    CHECK(resumed.Game.IsSuspended == false);
+    CHECK(resumed.Game.Head == SUSPEND_TICK);
+    CHECK(resumed.Game.Tail == SUSPEND_TICK);
+    CHECK(resumed.Game.Extractions == COMPLETED_EXTRACTIONS + 1);
+    CHECK(resumed.Game.ExtractedTick == SUSPEND_TICK);
+    CHECK(resumed.Counters.Attempts == COMPLETED_EXTRACTIONS + 1);
+    CHECK(resumed.Counters.Accepted == COMPLETED_EXTRACTIONS + 1);
+    CHECK(resumed.AcceptedSequence == COMPLETED_EXTRACTIONS + 1);
+    CHECK(resumed.SimulationTicks == SUSPEND_TICK);
+
+    const Observation& nextStep = trace.Observations[STOP_POLL];
+    CHECK(nextStep.State == PlayState::Paused);
+    CHECK(nextStep.Game.IsSuspended == false);
+    CHECK(nextStep.Game.Head == SUSPEND_TICK + 1);
+    CHECK(nextStep.Game.Tail == SUSPEND_TICK + 1);
+    CHECK(nextStep.Game.Extractions == COMPLETED_EXTRACTIONS + 2);
+    CHECK(nextStep.Game.ExtractedTick == SUSPEND_TICK + 1);
+    CHECK(nextStep.Counters.Attempts == COMPLETED_EXTRACTIONS + 2);
+    CHECK(nextStep.Counters.Accepted == COMPLETED_EXTRACTIONS + 2);
+    CHECK(nextStep.AcceptedSequence == COMPLETED_EXTRACTIONS + 2);
+    CHECK(nextStep.SimulationTicks == SUSPEND_TICK + 1);
 }
 
 TEST_CASE("a clear-only session suspends and resumes without extraction", "[session][script-suspension]")
