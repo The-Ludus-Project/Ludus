@@ -1,6 +1,7 @@
 #include "internal/reference_conductor.h"
 #include "internal/reference_data.h"
 #include "internal/reference_dielectric.h"
+#include "internal/reference_pane_shadow.h"
 #include "internal/reference_polarization.h"
 #include "internal/reference_subsurface.h"
 #include "internal/spectral_sensor.h"
@@ -24,8 +25,9 @@
 // path regularization, rough-transmission model or hidden frame readback. Only the optical profile's
 // ReferenceOpticalSpectrum::Visible renders spectrally (spectral_sensor.cpp).
 // Smooth dielectrics follow pbrt-v4's specular bounces (section 13.4): they skip light
-// sampling, and emission found through them takes full weight. Shadow rays stay opaque
-// to them, as in pbrt-v4, so light reaches a surface through glass only by BSDF sampling.
+// sampling, and emission found through them takes full weight. Emitters and the environment
+// therefore light a surface behind glass by BSDF sampling alone. Lights that no sampled path can
+// hit cross thin panes on their straight shadow segment (reference_pane_shadow.cpp), unlike pbrt-v4.
 // An optional bounded absorbing medium (reference_medium.cpp) attenuates every camera,
 // continuation and visibility segment by its Beer-Lambert transmittance.
 namespace ludus::graphics::renderer::internal
@@ -1014,6 +1016,20 @@ rhi::RasterStatus EvaluateOpticalDistantConnection(const ReferenceJob& job,
     const rhi::RasterStatus status = EvaluateOpticalChain(job, path, chain, field);
     return ResolveOpticalTransmission(inoutInfo, path, status, field, outTransmission);
 }
+// Let shadow segment `shadow` cross clear panes when its light is a delta light, which no BSDF-sampled path reaches.
+void PreparePaneWalk(const ReferenceJob& job,
+                     const ReferenceIncidentLight& proposal,
+                     uint32 shadow,
+                     ReferencePath& inoutPath) noexcept
+{
+    const bool canCrossPanes = job.Scene.HasDielectric == true && proposal.IsDelta == true;
+    inoutPath.CanCrossPanes[shadow] = canCrossPanes;
+    if (canCrossPanes == true)
+    {
+        inoutPath.PaneWalks[shadow] =
+            BeginReferencePaneWalk(inoutPath.Shadows[shadow], proposal.PositionWorld, proposal.HasFiniteEndpoint);
+    }
+}
 rhi::RasterStatus ResolveLightSegment(ReferenceCaptureInfo& inoutInfo,
                                       const ReferencePath& path,
                                       const ReferenceTriangle& triangle,
@@ -1124,6 +1140,7 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
     shadow.ExcludedInstancePlusOne = triangle.Instance + 1;
     shadow.ExcludedPrimitive = triangle.Primitive;
     shadow.VisibilityOnly = 1;
+    PreparePaneWalk(job, proposal, path.ShadowCount, path);
     const math::Vector3 resolved = ResolveReferenceSpectrum(path, transmitted);
     path.PendingDirects[path.ShadowCount] = resolved;
     if (recorderOrNull != nullptr && recorderOrNull->PendingShadowCount < REFERENCE_MAX_SHADOWS_PER_VERTEX)
@@ -2135,6 +2152,7 @@ rhi::RasterStatus QueueMediumShadow(const ReferenceJob& job,
     rhi::RayInput& shadow = path.Shadows[path.ShadowCount];
     shadow = ReferenceRay(pointWorld, direction, distance);
     shadow.VisibilityOnly = 1;
+    PreparePaneWalk(job, proposal, path.ShadowCount, path);
     path.PendingDirects[path.ShadowCount] = ResolveReferenceSpectrum(path, math::Hadamard(contribution, transmittance));
     ++path.ShadowCount;
     path.DirectDepth = path.Depth;
@@ -4040,13 +4058,13 @@ TraceReferenceProbePath(const ReferenceJob& job, ReferenceCaptureInfo& inoutInfo
         for (uint32 shadow = 0; shadow < path.ShadowCount; ++shadow)
         {
             rhi::RayResult visibility;
-            if (TraceReferenceOracle(job.Scene, path.Shadows[shadow], visibility) != rhi::RasterStatus::Ready)
+            if (TraceReferenceShadow(job.Scene, shadow, inoutInfo, path, visibility) != rhi::RasterStatus::Ready)
             {
                 return rhi::RasterStatus::Failed;
             }
-            if (visibility.Hit == 0)
+            if (path.ShadowTransmittances[shadow] > 0)
             {
-                path.Indirect = path.Indirect + path.PendingDirects[shadow];
+                path.Indirect = path.Indirect + path.PendingDirects[shadow] * path.ShadowTransmittances[shadow];
             }
         }
         if (path.HasNext == false)
@@ -4118,18 +4136,19 @@ rhi::RasterStatus EvaluateReferenceDiffuseProbe(const ReferenceJob& job,
             directionWorld = deltaWorld / distance;
             distance = math::NextFloatDown(distance);
         }
-        rhi::RayInput shadow = ReferenceRay(originWorld, directionWorld, distance);
-        shadow.VisibilityOnly = 1;
+        path.Shadows[0] = ReferenceRay(originWorld, directionWorld, distance);
+        path.Shadows[0].VisibilityOnly = 1;
+        PreparePaneWalk(job, proposal, 0, path);
         rhi::RayResult visibility;
-        if (TraceReferenceOracle(job.Scene, shadow, visibility) != rhi::RasterStatus::Ready)
+        if (TraceReferenceShadow(job.Scene, 0, inoutInfo, path, visibility) != rhi::RasterStatus::Ready)
         {
             return rhi::RasterStatus::Failed;
         }
-        if (visibility.Hit == 0)
+        if (path.ShadowTransmittances[0] > 0)
         {
             const float32 weight =
                 proposal.IsDelta == true ? 1 : ReferencePowerWeight(lightProbability, cosine / math::kPiF);
-            directIrradiance = proposal.Radiance * (cosine / lightProbability * weight);
+            directIrradiance = proposal.Radiance * (cosine / lightProbability * weight * path.ShadowTransmittances[0]);
         }
     }
     const float32 radius = math::Sqrt(ReferenceRandom(job, path, 0));
@@ -4328,7 +4347,7 @@ rhi::RasterStatus TraceReferencePathFromJob(const ReferenceJob& job,
             }
             rhi::RayResult visibility{};
             const rhi::RasterStatus shadowStatus =
-                TraceReferenceOracle(job.Scene, path.Shadows[shadowIndex], visibility);
+                TraceReferenceShadow(job.Scene, shadowIndex, scratchInfo, path, visibility);
             if (shadowStatus != rhi::RasterStatus::Ready || visibility.Hit > 1)
             {
                 result.PathTermination = ReferencePathTermination::Invalid;
@@ -4337,12 +4356,13 @@ rhi::RasterStatus TraceReferencePathFromJob(const ReferenceJob& job,
                 outResult = result;
                 return rhi::RasterStatus::Failed;
             }
+            const float32 transmittance = path.ShadowTransmittances[shadowIndex];
             if (shadowIndex < recorder.PendingShadowCount)
             {
                 ReferencePathSegment& shadowSegment = recorder.PendingShadows[shadowIndex];
                 shadowSegment.Sequence = static_cast<uint32>(result.TotalSegments);
                 shadowSegment.ParentSequence = static_cast<uint32>(currentIndex);
-                if (visibility.Hit == 1)
+                if (transmittance <= 0)
                 {
                     shadowSegment.HasHit = true;
                     shadowSegment.Termination = ReferencePathTermination::Occluded;
@@ -4361,6 +4381,7 @@ rhi::RasterStatus TraceReferencePathFromJob(const ReferenceJob& job,
                 {
                     shadowSegment.HasHit = false;
                     shadowSegment.Termination = ReferencePathTermination::Visible;
+                    shadowSegment.PendingRadiance = shadowSegment.PendingRadiance * transmittance;
                     shadowSegment.HitDistanceWorld = shadowSegment.MaxDistanceWorld;
                     shadowSegment.EndWorld =
                         shadowSegment.OriginWorld + shadowSegment.DirectionWorld * shadowSegment.MaxDistanceWorld;
@@ -4374,15 +4395,16 @@ rhi::RasterStatus TraceReferencePathFromJob(const ReferenceJob& job,
                     request.Output.GetDataOrNull()[currentIndex].HasUnrecordedDescendant = true;
                 }
             }
-            if (visibility.Hit == 0)
+            if (transmittance > 0)
             {
+                const math::Vector3 transmitted = path.PendingDirects[shadowIndex] * transmittance;
                 if (path.DirectDepth == 0)
                 {
-                    path.Direct = path.Direct + path.PendingDirects[shadowIndex];
+                    path.Direct = path.Direct + transmitted;
                 }
                 else
                 {
-                    path.Indirect = path.Indirect + path.PendingDirects[shadowIndex];
+                    path.Indirect = path.Indirect + transmitted;
                 }
             }
         }

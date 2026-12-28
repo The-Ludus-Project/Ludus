@@ -136,6 +136,8 @@ struct ReferenceSceneData final
     Array<ReferenceInstance> Instances;
     usize InstanceCount = 0;
     rhi::RaySceneHandle Native{};
+    /// HasReferenceDielectric of the final instances: shadow segments of delta lights may cross panes.
+    bool HasDielectric = false;
     uint64 FingerprintLow = 0, FingerprintHigh = 0;
     usize CpuBytes = 0;
 };
@@ -219,6 +221,21 @@ struct ReferenceSubpathWeights final
     /// A link without glass joined two rough vertices before the last rough vertex.
     bool HasEarlierDirectLink = false;
 };
+/// Progress of one delta light's shadow segment through glass (reference_pane_shadow.h).
+struct ReferencePaneWalk final
+{
+    /// The next closest-hit query.
+    rhi::RayInput Ray{};
+    /// The light's position, meaningful with HasFiniteEndpoint.
+    math::Vector3 EndWorld{};
+    /// Product of the crossed thin panes' transmittances.
+    float32 Transmittance = 1;
+    /// Dielectric triangles crossed so far.
+    uint32 InterfaceCount = 0;
+    bool HasFiniteEndpoint = false;
+    /// The segment crossed solid glass, so no light arrives along it.
+    bool HasSolidGlass = false;
+};
 struct ReferencePath final
 {
     math::Vector3 Emission{}, Direct{}, Indirect{}, Throughput{1, 1, 1};
@@ -228,6 +245,12 @@ struct ReferencePath final
     rhi::RayInput Ray{};
     rhi::RayInput Next{};
     StaticArray<rhi::RayInput, REFERENCE_MAX_SHADOWS_PER_VERTEX> Shadows{};
+    /// Whether an occluded shadow segment continues through panes: its light is a delta light and the scene has glass.
+    StaticArray<bool, REFERENCE_MAX_SHADOWS_PER_VERTEX> CanCrossPanes{};
+    /// Initialized for segments that can cross panes.
+    StaticArray<ReferencePaneWalk, REFERENCE_MAX_SHADOWS_PER_VERTEX> PaneWalks{};
+    /// Unoccluded fraction of each PendingDirects entry, valid after its shadow segment was traced.
+    StaticArray<float32, REFERENCE_MAX_SHADOWS_PER_VERTEX> ShadowTransmittances{};
     uint32 Pixel = 0, Sample = 0, Depth = 0, DirectDepth = 0;
     uint32 ShadowCount = 0;
     float32 PreviousPdf = 0;
@@ -252,8 +275,12 @@ struct ReferencePath final
     ReferenceTargetTotal PreviousTargetTotal{};
     StaticArray<usize, REFERENCE_MAX_SHADOWS_PER_VERTEX> ShadowQueries{};
     usize NextQuery = ~usize{0};
+    /// Result of NextQuery while shadow segments still cross panes.
+    rhi::RayResult NextHit{};
     bool IsActive = true;
     bool HasNext = false;
+    /// Solid glass blocked a delta light of this path; counted once in ReferenceCaptureInfo::GlassBlockedLightSamples.
+    bool HasGlassBlockedLight = false;
 };
 enum class ReferenceStage : uint8
 {
@@ -262,6 +289,9 @@ enum class ReferenceStage : uint8
     WaitPrimary,
     Bounce,
     WaitBounce,
+    // Closest hits of the shadow segments that cross panes, one interface per pass.
+    Panes,
+    WaitPanes,
     Commit,
     Complete,
     Failed,

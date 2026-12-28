@@ -44,6 +44,7 @@ constexpr usize FAILURE_PIXEL_WORD = 8;
 constexpr usize FAILURE_DEPTH_WORD = 9;
 constexpr usize CAPACITY_WORD = 10;
 constexpr usize FAILURE_REASON_WORD = 11;
+constexpr usize GLASS_BLOCKED_WORD = 12;
 /// Float components of one read-back pixel: emission, direct and indirect float4 words.
 constexpr usize EMISSION_COMPONENT = 0;
 constexpr usize SAMPLES_COMPONENT = 3;
@@ -479,7 +480,7 @@ Status AdvanceReadStatus(ReferenceJob& inoutJob) noexcept
     {
         return Fail(inoutJob, status);
     }
-    static_assert(STATUS_WORD_COUNT > FAILURE_REASON_WORD, "status words cover every decoded field");
+    static_assert(STATUS_WORD_COUNT > GLASS_BLOCKED_WORD, "status words cover every decoded field");
     if (compute.BandIndex != 0)
     {
         RetireBand(compute);
@@ -572,6 +573,7 @@ Status ApplyReferenceComputeStatus(const StaticArray<uint8, REFERENCE_COMPUTE_ST
     inoutInfo.VisibilityQueries += ReadWord(bytes.GetData(), VISIBILITY_WORD);
     inoutInfo.NullBsdfSamples += ReadWord(bytes.GetData(), NULL_BSDF_WORD);
     inoutInfo.RouletteTerminations += ReadWord(bytes.GetData(), ROULETTE_WORD);
+    inoutInfo.GlassBlockedLightSamples += ReadWord(bytes.GetData(), GLASS_BLOCKED_WORD);
     const uint32 invalid = ReadWord(bytes.GetData(), INVALID_WORD);
     if (invalid != 0)
     {

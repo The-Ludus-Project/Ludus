@@ -1949,6 +1949,143 @@ float32x3 SampleReferenceCoherenceDirection(uint32 pixel,
         float32x2(RandomValue(pixel, sample, first), RandomValue(pixel, sample, first + 1)));
 }
 #endif
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS == 0
+// TryPreparePaneNormal (reference_pane_shadow.cpp): the pane's shading normal on the side of viewWorld, as
+// TryPrepareSurface shades a camera path's hit. False for an invalid surface-map texel.
+bool TryPreparePaneNormal(uint32 triangle, float32 u, float32 v, float32x3 viewWorld, out float32x3 normalWorld)
+{
+    float32x3 geometricNormalWorld = GetOrientedGeometricNormalWorld(triangle, u, v);
+    float32x3 shadingNormalWorld = NormalizeOrZero(InterpolateTriangle(triangle, 3, u, v).xyz);
+    if (all(shadingNormalWorld == float32x3(0)) == true)
+    {
+        shadingNormalWorld = geometricNormalWorld;
+    }
+    normalWorld = 0;
+    uint32 instance = GetInstance(triangle);
+    float32x4 surfaceMap = SurfaceValue(instance, 6);
+    if (asuint(surfaceMap.w) != 0)
+    {
+        float32x4 parametersTexel = SampleImage(instance, SURFACE_IMAGE, GetTexcoordUv(triangle, u, v));
+        if (IsFiniteVector(parametersTexel) == false || any(parametersTexel < float32x4(0.0)) == true ||
+            any(parametersTexel > float32x4(1.0)) == true)
+        {
+            return false;
+        }
+        SurfaceParameters parameters = DecodeSurfaceParameters(
+            parametersTexel, SurfaceValue(instance, 0).w, SurfaceValue(instance, 1).x, surfaceMap.x);
+        shadingNormalWorld = ApplySurfaceNormal(triangle, instance, shadingNormalWorld, parameters.NormalTangent, u, v);
+    }
+    normalWorld = dot(geometricNormalWorld, viewWorld) < 0 ? -shadingNormalWorld : shadingNormalWorld;
+    return true;
+}
+// Dielectric triangles that one delta-light shadow segment may cross.
+static const uint32 MAX_SHADOW_INTERFACES = LUDUS_REFERENCE_MAX_SHADOW_INTERFACES;
+MaterialModel GetTriangleModel(uint32 triangle)
+{
+    return MaterialModel(asuint(SurfaceValue(GetInstance(triangle), LUDUS_GPU_PREVIEW_SCATTERING_ETA_WORD).w));
+}
+// AdvanceReferencePaneWalk (reference_pane_shadow.cpp), which cites the source and declares the contract: carry the
+// occluded shadow segment of a delta light straight through thin panes. transmittance is zero when an opaque surface
+// or solid glass blocks the light. False reports an invalid segment or, with CAPACITY_FLAG, an exceeded traversal stack.
+[noinline] bool TryTracePaneShadow(inout PathSample path,
+                                   Ray shadow,
+                                   uint32 receiverTriangle,
+                                   float32x3 lightWorld,
+                                   bool hasFiniteEndpoint,
+                                   out float32 transmittance)
+{
+    transmittance = 0;
+    float32 product = 1;
+    bool hasSolidGlass = false;
+    uint32 excludedTriangle = receiverTriangle;
+    for (uint32 interfaceCount = 0; interfaceCount <= MAX_SHADOW_INTERFACES; ++interfaceCount)
+    {
+        Hit hit = TraceSceneExcluding(shadow, false, uint32x2(excludedTriangle, NO_TRIANGLE));
+        if (hit.HasExceededStack == true)
+        {
+            path.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
+            return false;
+        }
+        bool hasReachedLight = hit.Triangle == NO_TRIANGLE;
+        if (hasReachedLight == false)
+        {
+            MaterialModel model = GetTriangleModel(hit.Triangle);
+            if (IsDielectricModel(model) == false)
+            {
+                return true;
+            }
+            if (interfaceCount == MAX_SHADOW_INTERFACES)
+            {
+                path.Status |= LUDUS_REFERENCE_GLASS_BLOCKED_FLAG;
+                return true;
+            }
+            if (model == MaterialModel::ThinDielectric)
+            {
+                float32x3 normalWorld;
+                if (TryPreparePaneNormal(triangle     = hit.Triangle,
+                                         u            = hit.U,
+                                         v            = hit.V,
+                                         viewWorld    = -shadow.DirectionWorld,
+                                         normalWorld => normalWorld) == false)
+                {
+                    return false;
+                }
+                // SampleDielectric scatters nothing on the far side of the shading normal.
+                float32 cosine = dot(normalWorld, -shadow.DirectionWorld);
+                if (cosine <= 0)
+                {
+                    return true;
+                }
+                float32 index = SurfaceValue(GetInstance(hit.Triangle), LUDUS_GPU_PREVIEW_SCATTERING_ETA_WORD).x;
+                product *= 1 - ComputeThinDielectricReflectance(cosine, index);
+            }
+            else
+            {
+                hasSolidGlass = true;
+            }
+            float32x3 originWorld;
+            if (TryOffsetOrigin(positionWorld        = GetPositionWorld(hit.Triangle, hit.U, hit.V),
+                                errorWorld           = GetPositionErrorWorld(hit.Triangle),
+                                geometricNormalWorld = GetGeometricNormalWorld(hit.Triangle),
+                                directionWorld       = shadow.DirectionWorld,
+                                offsetPositionWorld  => originWorld) == false)
+            {
+                return false;
+            }
+            shadow.OriginWorld = originWorld;
+            shadow.MaximumDistanceWorld -= hit.DistanceWorld;
+            if (hasFiniteEndpoint == true)
+            {
+                // A finite light keeps its exact endpoint, excluded by one representable step as on the first query.
+                float32x3 deltaWorld = lightWorld - originWorld;
+                float32 distanceWorld = length(deltaWorld);
+                // The offset passed a light that lies on the pane.
+                shadow.MaximumDistanceWorld =
+                    dot(deltaWorld, shadow.DirectionWorld) > 0 ? NextFloatDown(distanceWorld) : 0;
+                if (shadow.MaximumDistanceWorld > 0)
+                {
+                    shadow.DirectionWorld = deltaWorld / distanceWorld;
+                }
+            }
+            excludedTriangle = hit.Triangle;
+            hasReachedLight = shadow.MaximumDistanceWorld <= 0;
+        }
+        if (hasReachedLight == true)
+        {
+            if (hasSolidGlass == true)
+            {
+                path.Status |= LUDUS_REFERENCE_GLASS_BLOCKED_FLAG;
+            }
+            else
+            {
+                transmittance = product;
+            }
+            return true;
+        }
+    }
+    return true;
+}
+#endif
 // Trace one shadow segment for an accepted proposal; false reports an invalid ray. A distant proposal's declared
 // coherence width tilts its optical connection by the two dimensions from coherenceDimension (GetCoherenceDimension
 // of the proposal's vertex: TracePath traces the shadow segment after its depth advanced).
@@ -2069,6 +2206,25 @@ bool TraceProposal(inout PathSample path,
         path.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
         return false;
     }
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS == 0
+    // No BSDF-sampled path reaches a delta light, so its shadow segment continues through panes.
+    if (blocker.Triangle != NO_TRIANGLE && proposal.IsDelta == true &&
+        IsDielectricModel(GetTriangleModel(blocker.Triangle)) == true)
+    {
+        float32 paneTransmittance;
+        if (TryTracePaneShadow(path              <=> path,
+                               shadow             = shadow,
+                               receiverTriangle   = triangle,
+                               lightWorld         = proposal.PositionWorld,
+                               hasFiniteEndpoint  = proposal.HasFiniteEndpoint,
+                               transmittance       => paneTransmittance) == false)
+        {
+            return false;
+        }
+        transmission = mediumTransmittance * paneTransmittance;
+        return true;
+    }
+#endif
     transmission = blocker.Triangle == NO_TRIANGLE ? mediumTransmittance : float32x3(0);
     return true;
 }
@@ -4609,10 +4765,29 @@ uint32 GetMediumDimension(uint32 depth, uint32 slot)
         MarkInvalid(path <=> path, depth = depth, failure = LUDUS_REFERENCE_FAILURE_TRAVERSAL_CAPACITY_EXCEEDED);
         return false;
     }
-    if (blocker.Triangle == NO_TRIANGLE)
+    float32 transmittance = blocker.Triangle == NO_TRIANGLE ? 1 : 0;
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS == 0
+    if (blocker.Triangle != NO_TRIANGLE && incident.IsDelta == true &&
+        IsDielectricModel(GetTriangleModel(blocker.Triangle)) == true &&
+        TryTracePaneShadow(path             <=> path,
+                           shadow            = shadow,
+                           receiverTriangle  = NO_TRIANGLE,
+                           lightWorld        = incident.PositionWorld,
+                           hasFiniteEndpoint = incident.HasFiniteEndpoint,
+                           transmittance      => transmittance) == false)
+    {
+        MarkInvalid(path   <=> path,
+                    depth   = depth,
+                    failure = (path.Status & LUDUS_REFERENCE_CAPACITY_FLAG) != 0
+                    ? LUDUS_REFERENCE_FAILURE_TRAVERSAL_CAPACITY_EXCEEDED
+                    : LUDUS_REFERENCE_FAILURE_INVALID_SHADOW_SEGMENT);
+        return false;
+    }
+#endif
+    if (transmittance > 0)
     {
         AddTransport(path                <=> path,
-                     spectralContribution = contribution * mediumTransmittance,
+                     spectralContribution = contribution * mediumTransmittance * transmittance,
                      depth                = depth,
                      isEmission           = false);
     }
@@ -5708,6 +5883,7 @@ static const uint32 GROUP_WIDTH = LUDUS_REFERENCE_GROUP_WIDTH;
 groupshared uint32x4 sharedSamples[GROUP_WIDTH] = void;
 groupshared uint32x4 sharedQueries[GROUP_WIDTH] = void;
 groupshared uint32x4 sharedFailures[GROUP_WIDTH] = void;
+groupshared uint32x4 sharedLights[GROUP_WIDTH] = void;
 [stage(compute), threads(LUDUS_REFERENCE_GROUP_WIDTH, 1, 1)]
 void ReduceMain(in uint32x3 lane : GroupThreadId)
 {
@@ -5716,6 +5892,8 @@ void ReduceMain(in uint32x3 lane : GroupThreadId)
     uint32x4 samples = uint32x4(0xffffffff, 0, 0, 0);
     // (closest, visibility, null BSDF, roulette)
     uint32x4 queries = 0;
+    // (samples with a light behind solid glass, reserved)
+    uint32x4 lights = 0;
     // (lowest failing pixel, its depth, capacity failures, validation failure code)
     uint32x4 failures = uint32x4(LUDUS_REFERENCE_INVALID_PIXEL, 0, 0, 0);
     for (uint32 pixel = lane.x; pixel < pixels; pixel += LUDUS_REFERENCE_GROUP_WIDTH)
@@ -5731,6 +5909,7 @@ void ReduceMain(in uint32x3 lane : GroupThreadId)
         queries.z += (word & LUDUS_REFERENCE_NULL_FLAG) != 0 ? 1 : 0;
         queries.w += (word & LUDUS_REFERENCE_ROULETTE_FLAG) != 0 ? 1 : 0;
         failures.z += (word & LUDUS_REFERENCE_CAPACITY_FLAG) != 0 ? 1 : 0;
+        lights.x += (word & LUDUS_REFERENCE_GLASS_BLOCKED_FLAG) != 0 ? 1 : 0;
         if ((word & LUDUS_REFERENCE_INVALID_FLAG) != 0)
         {
             samples.w += 1;
@@ -5744,6 +5923,7 @@ void ReduceMain(in uint32x3 lane : GroupThreadId)
     sharedSamples[lane.x] = samples;
     sharedQueries[lane.x] = queries;
     sharedFailures[lane.x] = failures;
+    sharedLights[lane.x] = lights;
     barrier groupshared;
     if (lane.x != 0)
     {
@@ -5757,6 +5937,7 @@ void ReduceMain(in uint32x3 lane : GroupThreadId)
         samples.y = max(samples.y, otherSamples.y);
         samples.zw += otherSamples.zw;
         queries += sharedQueries[other];
+        lights += sharedLights[other];
         failures.z += otherFailures.z;
         if (otherFailures.x < failures.x)
         {
@@ -5767,4 +5948,5 @@ void ReduceMain(in uint32x3 lane : GroupThreadId)
     status[0] = samples;
     status[1] = queries;
     status[2] = failures;
+    status[3] = lights;
 }

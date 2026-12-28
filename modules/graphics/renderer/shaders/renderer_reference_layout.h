@@ -5,7 +5,7 @@
 // preview layout (renderer_gpu_preview_layout.h) followed by a uint4 Band with
 // first row, exclusive end row and two reserved components. Strides count 16-byte words.
 // Update the kernel version when changing anything below.
-#define LUDUS_REFERENCE_KERNEL_VERSION 24
+#define LUDUS_REFERENCE_KERNEL_VERSION 25
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
 #define LUDUS_REFERENCE_SCENE_BINDING 1
@@ -247,9 +247,14 @@
 
 // Status words written by the reduction pass: (minimum samples, maximum samples,
 // committed pixels, invalid pixels), (closest, visibility, null BSDF, roulette),
-// (lowest failing pixel or INVALID_PIXEL, its depth, capacity failures, validation failure code).
-#define LUDUS_REFERENCE_STATUS_WORDS 3
+// (lowest failing pixel or INVALID_PIXEL, its depth, capacity failures, validation failure code),
+// (samples that lost a delta light behind solid glass, three reserved zeros).
+#define LUDUS_REFERENCE_STATUS_WORDS 4
 #define LUDUS_REFERENCE_INVALID_PIXEL 0xffffffff
+
+// Most dielectric triangles that one shadow segment of a delta light crosses; later ones block it as solid glass does.
+// This many index-1.5 panes at normal incidence transmit 0.6 % of the light.
+#define LUDUS_REFERENCE_MAX_SHADOW_INTERFACES 64
 
 #define LUDUS_REFERENCE_GROUP_WIDTH 64
 #define LUDUS_REFERENCE_STACK_SIZE 64
@@ -263,6 +268,8 @@
 #define LUDUS_REFERENCE_INVALID_FLAG 0x40000
 #define LUDUS_REFERENCE_COMMITTED_FLAG 0x80000
 #define LUDUS_REFERENCE_CAPACITY_FLAG 0x100000
+// Solid glass blocked a delta light of the sample (ReferenceCaptureInfo::GlassBlockedLightSamples).
+#define LUDUS_REFERENCE_GLASS_BLOCKED_FLAG 0x200000
 #define LUDUS_REFERENCE_DEPTH_SHIFT 24
 
 // Validation stages mirror ReferenceFailure; host assertions keep the ABI synchronized.

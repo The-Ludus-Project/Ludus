@@ -61,9 +61,21 @@ float ComputeDielectricFresnel(float cosine, float eta)
     return ((parallel * parallel) + (perpendicular * perpendicular)) * 0.5f;
 }
 #line 60 "dielectric.lusl"
+float ComputeThinDielectricReflectance(float cosine, float eta)
+{
+    float reflectance = ComputeDielectricFresnel(cosine, eta);
+    if (reflectance >= 1.0f)
+    {
+        return reflectance;
+    }
+#line 68 "dielectric.lusl"
+    float transmittance = 1.0f - reflectance;
+    return reflectance + (((transmittance * transmittance) * reflectance) / (1.0f - (reflectance * reflectance)));
+}
+#line 73 "dielectric.lusl"
 DielectricSample SampleDielectric(MaterialModel model, float eta, bool isViewerInside, float3 normalWorld, float3 viewWorld, float lobeSample)
 {
-#line 67 "dielectric.lusl"
+#line 80 "dielectric.lusl"
     DielectricSample result = LudusDielectricZero0();
     float cosine = dot(normalWorld, viewWorld);
     if (cosine <= 0.0f)
@@ -72,13 +84,8 @@ DielectricSample SampleDielectric(MaterialModel model, float eta, bool isViewerI
     }
     bool isThin = model == MaterialModel::ThinDielectric;
     float relativeEta = ((isThin == false) && (isViewerInside == true)) ? (1.0f / eta) : eta;
-    float reflectance = ComputeDielectricFresnel(cosine, relativeEta);
-    if ((isThin == true) && (reflectance < 1.0f))
-    {
-#line 79 "dielectric.lusl"
-        float transmittance = 1.0f - reflectance;
-        reflectance += ((transmittance * transmittance) * reflectance) / (1.0f - (reflectance * reflectance));
-    }
+    float reflectance = (isThin == true) ? ComputeThinDielectricReflectance(cosine, relativeEta) : ComputeDielectricFresnel(cosine, relativeEta);
+#line 90 "dielectric.lusl"
     result.HasSample = true;
     result.Weight = float3(1.0f);
     if (lobeSample < reflectance)
@@ -91,11 +98,11 @@ DielectricSample SampleDielectric(MaterialModel model, float eta, bool isViewerI
         result.DirectionWorld = -viewWorld;
         return result;
     }
-#line 95 "dielectric.lusl"
+#line 103 "dielectric.lusl"
     float transmittedSineSquared = (1.0f - (cosine * cosine)) / (relativeEta * relativeEta);
     float transmittedCosine = sqrt(max(0.0f, 1.0f - transmittedSineSquared));
     result.DirectionWorld = normalize(((-viewWorld) / relativeEta) + (normalWorld * ((cosine / relativeEta) - transmittedCosine)));
-#line 100 "dielectric.lusl"
+#line 108 "dielectric.lusl"
     result.Weight = float3(1.0f) / (relativeEta * relativeEta);
     return result;
 }

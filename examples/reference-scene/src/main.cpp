@@ -911,6 +911,14 @@ int Run(int argc, char** argv) noexcept
     {
         return 11;
     }
+    if (info.GlassBlockedLightSamples != 0)
+    {
+        LUDUS_LOG_WARN(LOG_SCENE,
+                       "Light is missing behind solid glass: a light was blocked on {} of {} samples. For flat window "
+                       "glass, use a thin dielectric material (pbrt thindielectric), which lets this light through.",
+                       info.GlassBlockedLightSamples,
+                       info.CommittedSamples);
+    }
     Array<uint8> bytes;
     if (bytes.TryResize(HDR_HEADER_BYTES + usize(description.Width) * description.Height * HDR_PIXEL_BYTES) == false)
     {
