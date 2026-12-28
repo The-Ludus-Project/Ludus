@@ -813,7 +813,7 @@ bool WorldDataEditor::Apply()
             return false;
         }
     }
-    mCandidate.Entry = entry;
+    mCandidate.Entry = foundation::Move(entry);
     mApplied = mCandidate;
     mIsNew = false;
     mHistory.Reset();

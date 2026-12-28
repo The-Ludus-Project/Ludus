@@ -51,7 +51,7 @@ QString WorldDocumentData::GetEntityName(const QString& key) const
 
 QString WorldDocumentData::GetParent(const QJsonObject& entity) const
 {
-    const QString parent = mDocument.GetHierarchyParent(entity);
+    QString parent = mDocument.GetHierarchyParent(entity);
     if (parent.isEmpty() == false || mDocument.HasBuiltInSchema() == false)
     {
         return parent;

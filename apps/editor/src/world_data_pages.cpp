@@ -407,7 +407,7 @@ void WorldDataExtractionPage::chooseOperation()
             }
         }
     }
-    candidate.Entry.Extraction = extraction;
+    candidate.Entry.Extraction = foundation::Move(extraction);
     mOwner.CommitCandidate(candidate, "Choose World Data Operation");
 }
 

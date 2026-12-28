@@ -226,7 +226,7 @@ bool WorldDataDocument::adoptFile()
     const bool isValid = state == FileState::Missing ||
                          (state == FileState::Read && ReadWorldDataProject(bytes, project, error) == true);
     // Remember what was read even when it is unusable, so the same bytes are reported once.
-    mBaseBytes = bytes;
+    mBaseBytes = foundation::Move(bytes);
     mBaseState = state;
     mIsFileInvalid = isValid == false;
     if (isValid == false)
