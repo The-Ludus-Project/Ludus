@@ -828,7 +828,9 @@ every row works with Properties hidden.
    plant** takes away only that plant. **Restore removed plants** brings back every
    plant removed from the layer.
 
-A brush changes only the layer selected in **Layers**. **Density**, **Coverage without
+A brush changes only the layer selected in **Layers**. The label above the viewport
+names the tool and that layer, and the dock's status names it during a drag.
+Selecting another layer during a drag drops the stroke. **Density**, **Coverage without
 strokes**, **Steepest ground** and **Seed** are drafts, shown in the viewport until
 **Apply Layer Settings** keeps them as one undo step or **Cancel** drops them. Switching
 layers keeps each layer's draft. Adding or removing a layer, removing a plant and
@@ -843,8 +845,10 @@ in terrain-local metres, the removed plants and the lattice identity. The plants
 never stored: opening the World cooks the same keys, transforms and page bytes
 again. An edit recooks only the pages within its reach. The
 coverage, clearings and strokes of one layer never change another layer's mask.
-A layer still competes with the others for room, so a stroke can recook a page
-whose plants all stay where they were.
+Layers of the same kind compete for room: Broadleaf Tree with Conifer, Shrub with
+Shrub and Grass with Grass. Editing one of them can add or remove plants of the
+other where they meet. Layers of different kinds never move each other's plants,
+although a stroke can recook a page that holds both.
 
 **In a sequence.** Plants are cooked in World space, so they do not follow a terrain
 that the [Sequencer](sequencer-cinematics.md) moves. The preview hides them while a
