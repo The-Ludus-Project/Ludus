@@ -1118,6 +1118,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_voxel_panel.cpp
     src/internal/voxel_edit_session.h
     src/voxel_edit_session.cpp
+    src/internal/voxel_asset_usage.h
+    src/voxel_asset_usage.cpp
+    src/internal/world_grid_save.h
+    src/world_grid_save.cpp
+    src/world_grid_recovery.cpp
     src/internal/world_terrain_geography.h
     src/world_terrain_geography.cpp
     src/internal/world_terrain_stroke.h
@@ -2239,7 +2244,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_sources(ludus_editor_tests PRIVATE tests/world_lighting_latency_tests.cpp
             tests/world_depth_separation_tests.cpp
             tests/voxel_world_tests.cpp
-            tests/voxel_edit_tests.cpp)
+            tests/voxel_edit_tests.cpp
+            tests/world_grid_save_tests.cpp)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::ContentVoxel ludus_voxel_golden_corpus)
         if(LUDUS_VOXEL_GI_STUDY)
             target_sources(ludus_editor_tests PRIVATE tests/voxel_gi/replay.cpp)
@@ -2665,8 +2671,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_measurement_filter
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
-        add_test(NAME ludus_editor_voxel_edits COMMAND ludus_editor_tests "[voxel-edit]")
+        add_test(NAME ludus_editor_voxel_edits COMMAND ludus_editor_tests "[voxel-edit]~[world-grid-save]")
         set_tests_properties(ludus_editor_voxel_edits PROPERTIES LABELS "unit;editor"
+            TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+        add_test(NAME ludus_editor_world_grid_saves COMMAND ludus_editor_tests "[world-grid-save]")
+        set_tests_properties(ludus_editor_world_grid_saves PROPERTIES LABELS "unit;editor"
             TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
         string(APPEND editor_shard_filter "~[voxel-edit]")
         string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]~[voxel-world]")
