@@ -33,6 +33,16 @@ def text_of(lines) -> str:
     return "".join(line + "\n" for line in lines)
 
 
+def range_arguments(case: dict) -> list[str]:
+    """`--range` for a case that formats the statement at `caret` or the text of `range`; none for a whole file."""
+    text = case.get("caret", case.get("range"))
+    if text is None:
+        return []
+    source = text_of(case["source"])
+    offset = len(source[:source.index(text)].encode("utf-8"))
+    return ["--range", f"{offset}:{0 if 'caret' in case else len(text.encode('utf-8'))}"]
+
+
 def write_case(root: Path, case: dict) -> Path:
     for name, lines in case["files"].items():
         (root / name).write_text(text_of(lines), encoding="utf-8", newline="\n")
@@ -99,6 +109,15 @@ class TranslationTests(unittest.TestCase):
             self.assertIsNotNone(slang_format.find_clang_style(source))
             (root / ".clang-format").write_text("IndentWidth: 3\n", encoding="utf-8")
             self.assertEqual(slang_format.find_clang_style(source, root).parent, root)
+
+    def test_ranges_keep_comments_under_every_style(self):
+        inherited = slang_format.keep_comments(slang_format.clang_format_style()).text
+        self.assertTrue(inherited.startswith("{BasedOnStyle: InheritParentConfig, "))
+        self.assertTrue(inherited.endswith(", ReflowComments: Never}"))
+        resolved = slang_format.keep_comments(slang_format.translate_style(self.rows(
+            slang_format.StyleRow(".lusl-format", 1, "ReflowComments", "Always", "compatible")))).text
+        self.assertEqual(resolved.count("ReflowComments"), 1)
+        self.assertIn("ColumnLimit: 120", resolved)
 
     def test_other_languages_and_generated_sources_are_refused_or_kept(self):
         # No formatter exists at this path: reaching one would raise a different error.
@@ -326,7 +345,7 @@ class SharedCaseTests(unittest.TestCase):
                 root = Path(directory)
                 source = write_case(root, case)
                 command = [sys.executable, "-I", "-S", "-B", str(ADAPTER), "--clang-format", CLANG_FORMAT,
-                           "--luslc", LUSLC, "--root", str(root), "graphs/case.slang"]
+                           "--luslc", LUSLC, "--root", str(root), *range_arguments(case), "graphs/case.slang"]
                 result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", check=False)
                 if "error" in case:
                     self.assertIn(case["error"], result.stderr)
@@ -334,9 +353,37 @@ class SharedCaseTests(unittest.TestCase):
                     continue
                 self.assertEqual((result.returncode, result.stdout), (0, text_of(case["expected"])), result.stderr)
                 self.assertIn(case.get("warning", ""), result.stderr)
+                if "range" in case:
+                    continue
                 source.write_text(result.stdout, encoding="utf-8")
                 again = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", check=False)
                 self.assertEqual(again.stdout, result.stdout, "second pass differs")
+
+    def test_ranges_check_write_and_need_one_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "a.slang"
+            original = "int  a;\r\nint  b;\r\n"
+            source.write_bytes(original.encode("utf-8"))
+
+            def run(*options, luslc=LUSLC):
+                return subprocess.run([sys.executable, "-I", "-S", "-B", str(ADAPTER), "--clang-format", CLANG_FORMAT,
+                                       "--luslc", luslc, "--root", str(root), *options], capture_output=True, text=True,
+                                      encoding="utf-8", check=False)
+
+            self.assertEqual(run("--check", "--range", "0:0", "a.slang").returncode, 1)
+            self.assertEqual(source.read_bytes(), original.encode("utf-8"))
+            self.assertEqual(run("--write", "--range", "0:0", "a.slang").returncode, 0)
+            self.assertEqual(source.read_bytes(), b"int a;\r\nint  b;\r\n")
+            self.assertEqual(run("--check", "--range", "0:0", "a.slang").returncode, 0)
+            self.assertEqual(run("--write", "--range", "0:0", "--range", "8:0", "a.slang").returncode, 0)
+            self.assertEqual(source.read_bytes(), b"int a;\r\nint b;\r\n")
+            outside = run("--range", "99:0", "a.slang")
+            self.assertEqual(outside.returncode, 1)
+            self.assertIn("outside the file", outside.stderr)
+            with self.assertRaisesRegex(slang_format.SlangFormatError, "could not select the ranges.*--luslc"):
+                slang_format.select_ranges(root / "missing", root, source, ["0:0"], "int a;\n", 1.0)
+            self.assertEqual(run("--range", "0:0", "a.slang", "b.slang").returncode, 2)
 
 
 if __name__ == "__main__":

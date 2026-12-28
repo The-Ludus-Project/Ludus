@@ -15,6 +15,8 @@ struct SlangFormatRequest final
     QString ClangFormat; ///< Pinned clang-format executable, from FindShaderFormatter().
     QString ToolingRoot; ///< Checkout or package that holds scripts/python/ludus_tools.
     QString PythonPath;  ///< Managed interpreter. Empty finds python3 on PATH.
+    /// Format the statements at the cursors instead of the document. Comments keep their text.
+    bool IsSelection = false;
 };
 
 /// @brief Prepare the shared Slang adapter (`ludus_tools/slang_format.py`) for CodeFormatter::Request.

@@ -150,7 +150,10 @@ Admission ceilings are inclusive. `ludus/content/limits.h` owns Content's
 persistence budget. `ludus/content/scene_format/limits.h` owns cooked mesh,
 texture and bundle ceilings shared by producers and runtime decoders.
 `ludus/content/scene_cook/limits.h` owns importer source-file, metadata,
-artifact/resident-closure and scene-catalog budgets. The original public headers
+artifact/resident-closure and scene-catalog budgets.
+`ludus/content/sprite_format/limits.h` owns the sprite atlas's page extent, page,
+frame, clip, cell and gutter ceilings, shared by its cooker and its reader. The
+original public headers
 continue to expose these names for source compatibility.
 
 The scene asset catalog (`assets/catalog.json`, an object of resource records)
@@ -593,6 +596,14 @@ the v7 record. `AlphaU` holds the coat's GGX alpha and `AlphaV` the conductor's.
 conductor's complex index. Every field keeps the shared bounds of
 `IsMaterialScatteringValid`. See the
 [coated conductor layer](renderer-systems.md#coated-conductor-layer).
+
+LUSCN v25 admits planar masks (`ANALYTIC_PLANAR_MASK`). After the analytic surface
+records, one 24-byte `PlanarMaskRecord` follows for each mask, in surface order: the
+opening count, the flags for an opening without an end, and two pairs of ends. Ends that
+the mask does not use are zero. The v24 foliage follows the masks, and its table is empty
+in a World without plants. World assembly selects v25 only when a mask is enabled, so
+other bundles keep their version and bytes. Openings that are out of order, touch or are
+not finite are rejected.
 
 LUSCN v24 ends with the World's painted foliage, after the analytic surfaces: a
 `FoliageTableRecord` with the set and part counts, each `FoliageSetRecord` followed

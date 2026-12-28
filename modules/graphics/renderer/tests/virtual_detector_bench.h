@@ -69,6 +69,11 @@ struct DetectorBench final
         Surfaces[SurfaceCount] = {BENCH_FIRST_SURFACE_ID + SurfaceCount, kind, shapeToWorld};
         ++SurfaceCount;
     }
+    void AddMask(const PlanarMask& mask, const math::Affine3& shapeToWorld)
+    {
+        AddSurface(AnalyticSurfaceKind::PlanarMask, shapeToWorld);
+        Surfaces[SurfaceCount - 1].Mask = mask;
+    }
     /// A quad centred at centerWorld with half extents along two axes.
     void AddQuad(math::Vector3 centerWorld, math::Vector3 halfXWorld, math::Vector3 halfYWorld)
     {
@@ -131,6 +136,25 @@ inline void MoveBench(DetectorBench& inoutBench, const BenchFrame& rigidFrame)
     inoutBench.Detector.AxisXWorld = rotate(inoutBench.Detector.AxisXWorld);
     inoutBench.Detector.AxisYWorld = rotate(inoutBench.Detector.AxisYWorld);
 }
+/// A single slit 50 mm wide.
+inline constexpr PlanarMask BENCH_SINGLE_SLIT =
+{
+    .OpeningCount = 1,
+    .Openings = {{-0.025F, 0.025F}},
+};
+/// Two 40 mm openings whose centres lie 200 mm apart, with a 160 mm opaque strip between them.
+inline constexpr PlanarMask BENCH_DOUBLE_SLIT =
+{
+    .OpeningCount = 2,
+    .Openings = {{-0.12F, -0.08F}, {0.08F, 0.12F}},
+};
+/// A knife edge that is open over x < 0, as an analytic half-plane is.
+inline constexpr PlanarMask BENCH_KNIFE_EDGE =
+{
+    .OpeningCount = 1,
+    .Flags = content::scene_format::PLANAR_MASK_OPEN_BELOW,
+    .Openings = {{0, 0}},
+};
 /// A rotation about a skewed axis with a translation: no world axis lies along the bench's edge.
 inline BenchFrame MakeSkewedBenchFrame()
 {

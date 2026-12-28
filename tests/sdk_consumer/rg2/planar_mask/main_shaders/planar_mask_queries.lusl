@@ -1,0 +1,154 @@
+#include "graph_resources.luslh"
+#include "scene_shader.luslh"
+
+// A consumer of the planar mask and detector frame queries that never calls the built-in field estimator (issue 4166).
+// Surface 0 of the scene is the mask under test, and the light is the virtual detector's point source.
+
+/// Segment margin at both ends, in metres; the bench is about two metres deep.
+static const float32 QUERY_MARGIN_WORLD = 1e-4;
+/// Local x range that the membership sweep covers from -extent to +extent.
+static const float32 SWEEP_EXTENT_LOCAL = 0.2;
+static const uint32 EDGES_PER_SURFACE = 4;
+
+Ray MakeSegment(in float32x3 beginWorld, in float32x3 endWorld)
+{
+    float32x3 offsetWorld = endWorld - beginWorld;
+    float32 distanceWorld = length(offsetWorld);
+    Ray segment = 0;
+    segment.OriginWorld = beginWorld;
+    segment.DirectionWorld = offsetWorld / distanceWorld;
+    segment.MinDistanceWorld = QUERY_MARGIN_WORLD;
+    segment.MaxDistanceWorld = distanceWorld - QUERY_MARGIN_WORLD;
+    return segment;
+}
+
+/// Blocked bits of both legs of every edge's path between the light and receiverWorld.
+uint32 TestEdgeLegs(in SceneContext scene, in float32x3 lightWorld, in float32x3 receiverWorld)
+{
+    uint32 bits = 0;
+    uint32 count = GetSceneScreenEdgeCount(scene, 0);
+    for (uint32 index = 0; index < count; ++index)
+    {
+        SceneScreenEdge edge = GetSceneScreenEdge(scene, 0, index);
+        // Any point of the line has the same screen on its two sides; take one between the leg's ends.
+        float32x3 middleWorld = 0.5 * (lightWorld + receiverWorld);
+        float32x3 pointWorld = edge.PointWorld + edge.TangentWorld * dot(middleWorld - edge.PointWorld, edge.TangentWorld);
+        if (IsSceneScreenSegmentBlocked(scene, MakeSegment(lightWorld, pointWorld), edge) == true)
+        {
+            bits |= 1 << (2 * index);
+        }
+        if (IsSceneScreenSegmentBlocked(scene, MakeSegment(pointWorld, receiverWorld), edge) == true)
+        {
+            bits |= 2 << (2 * index);
+        }
+    }
+    return bits;
+}
+
+float32x3 QueryMaskCells(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                         in QueryMaskCellsResources resources)
+{
+    PlanarMaskCellRecord record = 0;
+    SceneDetector detector;
+    if (TryGetSceneDetector(scene = scene, outDetector => detector) == true &&
+        launch.WorkItemIndex < GetSceneDetectorCellCount(detector))
+    {
+        SceneDetectorFootprint footprint = GetSceneDetectorCellFootprint(detector, launch.WorkItemIndex);
+        float32x2 window = GetSceneDetectorWindowPosition(detector, footprint.CenterWorld);
+        record.CenterAndAreaWorld = float32x4(footprint.CenterWorld, footprint.AreaWorld);
+        record.HalfAxisXAndWindowX = float32x4(footprint.HalfAxisXWorld, window.x);
+        record.HalfAxisYAndWindowY = float32x4(footprint.HalfAxisYWorld, window.y);
+        uint32 cellIndex;
+        record.Mapping.x = SCENE_INVALID_INDEX;
+        if (TryFindSceneDetectorCell(detector = detector, window = window, outCellIndex => cellIndex) == true)
+        {
+            record.Mapping.x = cellIndex;
+        }
+        // One unit in front of the cell, back along the window's normal.
+        float32x3 normalWorld = cross(detector.AxisXWorld, detector.AxisYWorld);
+        Ray probe = 0;
+        probe.OriginWorld = footprint.CenterWorld + normalWorld;
+        probe.DirectionWorld = -normalWorld;
+        probe.MinDistanceWorld = 0.0;
+        probe.MaxDistanceWorld = 2.0;
+        float32 distanceWorld;
+        float32x2 hitWindow;
+        record.Mapping.y = SCENE_INVALID_INDEX;
+        if (TryIntersectSceneDetectorPlane(detector = detector, ray = probe, outDistanceWorld => distanceWorld, outWindow => hitWindow) == true &&
+            TryFindSceneDetectorCell(detector = detector, window = hitWindow, outCellIndex => cellIndex) == true)
+        {
+            record.Mapping.y = cellIndex;
+        }
+        record.Mapping.z = TestEdgeLegs(scene, detector.LightWorld, footprint.CenterWorld);
+        float32 fraction = float32(launch.WorkItemIndex) / float32(GetSceneDetectorCellCount(detector) - 1);
+        float32 sweptLocal = SWEEP_EXTENT_LOCAL * (2.0 * fraction - 1.0);
+        ScenePlanarMask mask = GetAnalyticSurface(scene, 0).Mask;
+        record.Mapping.w = IsScenePlanarMaskOpen(mask, sweptLocal) == true ? 1 : 0;
+
+        Ray segment = MakeSegment(footprint.CenterWorld, detector.LightWorld);
+        record.OriginAndMinimumWorld = float32x4(segment.OriginWorld, segment.MinDistanceWorld);
+        record.DirectionAndMaximumWorld = float32x4(segment.DirectionWorld, segment.MaxDistanceWorld);
+        SceneScreenEdge none = 0;
+        record.Blocked.y = IsSceneScreenSegmentBlocked(scene, segment, none) == true ? 1 : 0;
+        record.Blocked.z = IsSceneScreenSegmentBlocked(scene, segment, GetSceneScreenEdge(scene, 0, 0)) == true ? 1 : 0;
+        SceneInteraction hit;
+        SceneQuery status = TraceClosestInteraction(scene = scene, queries <=> queries, ray = segment, outInteraction => hit);
+        record.Closest.x = uint32(status);
+        record.LocalAndSweep.w = sweptLocal;
+        if (status == SceneQuery::Surface)
+        {
+            SceneHitRecord stored =
+                EncodeSceneHitRecord(scene, launch.SampleIndex, launch.WorkItemIndex, status, hit);
+            record.Closest.y = uint32(hit.Primitive.Kind);
+            record.Closest.z = hit.SourceId.x;
+            record.Closest.w = hit.IsFrontFace == true ? 1 : 0;
+            record.LocalAndSweep.xyz = float32x3(asfloat(stored.Payload.xy), hit.DistanceWorld);
+            SceneInteraction decoded;
+            SceneQuery decodedStatus = DecodeSceneHitRecord(scene          = scene,
+                                                            queries       <=> queries,
+                                                            record         = stored,
+                                                            sampleIndex    = launch.SampleIndex,
+                                                            slot           = launch.WorkItemIndex,
+                                                            incomingRay    = segment,
+                                                            outInteraction => decoded);
+            bool isEqual = decodedStatus == SceneQuery::Surface && decoded.Primitive.Kind == hit.Primitive.Kind &&
+                all(asuint(decoded.PositionWorld) == asuint(hit.PositionWorld)) == true &&
+                all(decoded.SourceId == hit.SourceId) == true;
+            record.Blocked.w = isEqual == true ? 1 : 0;
+        }
+        record.Blocked.x = uint32(TestRayVisibility(scene      = scene,
+                                                    queries   <=> queries,
+                                                    segment    = segment,
+                                                    exclusions = MakeScenePrimitiveExclusions()));
+    }
+    resources.Cells.Store(launch.WorkItemIndex, record);
+    return float32x3(0.0);
+}
+
+float32x3 ListMaskEdges(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                        in ListMaskEdgesResources resources)
+{
+    uint32 surfaceIndex = launch.WorkItemIndex / EDGES_PER_SURFACE;
+    SceneScreenEdge edge = GetSceneScreenEdge(scene, surfaceIndex, launch.WorkItemIndex % EDGES_PER_SURFACE);
+    PlanarMaskEdgeRecord record = 0;
+    record.Identity = uint32x4(edge.SurfaceIndex, edge.BoundaryId, edge.SourceId.x, edge.IsValid == true ? 1 : 0);
+    record.PointAndBoundaryLocal = float32x4(edge.PointWorld, edge.BoundaryLocal);
+    record.TangentAndCountWorld =
+        float32x4(edge.TangentWorld, float32(GetSceneScreenEdgeCount(scene, surfaceIndex)));
+    record.OpaqueSideWorld = float32x4(edge.OpaqueSideWorld, 0.0);
+    resources.Edges.Store(launch.WorkItemIndex, record);
+    return float32x3(0.0);
+}
+
+/// The picture only shows that both producers ran: white where the light reaches a cell. The tests read the records.
+float32x3 DrawMaskCells(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                        in DrawMaskCellsResources resources)
+{
+    uint32 count = resources.Cells.GetCount();
+    if (count == 0 || resources.Edges.GetCount() == 0)
+    {
+        return float32x3(1.0, 0.0, 0.0);
+    }
+    PlanarMaskCellRecord cell = resources.Cells.Load(launch.PositionPixel.x % count);
+    return cell.Blocked.y == 0 ? float32x3(1.0) : float32x3(0.0);
+}

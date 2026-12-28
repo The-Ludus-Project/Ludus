@@ -46,6 +46,36 @@ enum class Kind : uint8
     Enemy,
     Exit
 };
+/// Largest frame slot a `sprite_pose` component may name; the World's atlas decides which slots exist.
+inline constexpr uint32 MAX_SPRITE_POSE_FRAME = 1023;
+/// An authored still pose of an actor's sprite (`sprite_pose` component). Presentation data: it never enters the
+/// simulation, checkpoints or the replay hash.
+struct SpritePose final
+{
+    /// Whether the World authored the component; the actor otherwise plays its clip.
+    bool IsPinned = false;
+    /// Zero-based row-major slot in the source sheet.
+    uint32 Frame = 0;
+    /// Whether the frame is mirrored about its pivot.
+    bool IsMirrored = false;
+};
+/// Most bytes of a World's sprite atlas path, including its terminator.
+inline constexpr usize SPRITE_ATLAS_PATH_CAPACITY_BYTES = 128;
+/// Path of a cooked sprite atlas relative to the World file's directory; empty selects the built-in atlas.
+struct SpriteAtlasPath final
+{
+    char Text[SPRITE_ATLAS_PATH_CAPACITY_BYTES] = {};
+    /// The path without its terminator.
+    [[nodiscard]] std::string_view View() const noexcept
+    {
+        usize size = 0;
+        while (size < sizeof(Text) && Text[size] != 0)
+        {
+            ++size;
+        }
+        return {Text, size};
+    }
+};
 struct Recipe final
 {
     Name Id{};
@@ -59,6 +89,7 @@ struct Recipe final
     Name Target{};
     Vec2 HalfExtent{0.4F, 0.4F};
     Name NextLevel{};
+    SpritePose Pose{};
     /// Durable identity from a version-2 World record; nil for version-1 and compiled content.
     foundation::identity::SourceObjectId Object{};
 };
@@ -190,6 +221,8 @@ struct Level final
     Vec2 Maximum{};
     Vec2 Camera{};
     float32 VerticalExtent = 0;
+    /// Atlas the actors draw from (`sprite_atlas` component of the settings entity). Presentation data.
+    SpriteAtlasPath SpriteAtlas{};
     Box Collision[16] = {};
     usize CollisionCount = 0;
     Recipe Entities[32] = {};

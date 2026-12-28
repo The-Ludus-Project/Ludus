@@ -5071,6 +5071,14 @@ alternating cold compiles, each kernel's peak was 20-80 MB below that candidate'
 Compare candidates with this whole-module measure: count each function's MSL once per
 inlined copy, from every `[[kernel]]` and `noinline` root.
 
+Shadow segments through clear panes ([#4085](https://github.com/The-Ludus-Project/Ludus/issues/4085))
+first added a second traversal to every light sample. Mesa inlines `[noinline]` functions
+too, so a cold geometric pipeline pair on lavapipe took 200 s against 161 s. One loop
+now serves the any-hit query and the nearest-hit walk with a single inlined traversal,
+and `TryCrossShadowInterface` keeps the pane's surface map and transmittance out of line.
+The pair then took 181 s against 159 s, and the whole-module MSL measure grew by 3 %.
+Metal compile time and memory were not measured for this change.
+
 ### Metal size optimization and out-of-line calls
 
 Render-graph ray kernels set `RasterShaderDescription::ShouldUseMetalDefaultOptimization`,
@@ -6019,6 +6027,7 @@ material/texture semantics. Nine-slice and layout remain UI policy. Batching acr
 a different scissor, blend mode, atlas page or layer is forbidden. Filtering
 gutter/mipmap policy belongs to the atlas's content type; font rules do not
 automatically apply to sprites or lightmaps.
+[Atlas-backed sprites](#atlas-backed-sprites) describes the implemented path.
 
 The Aurelio Reis chapter (*Game Programming Gems 8*, 1.1) supports separating
 fixed quad geometry from glyph-instance data, but its constant-array/console
@@ -6035,21 +6044,147 @@ must respect chart adjacency and mip-safe padding (or a clamped LOD policy).
 Glyph coverage uses transparent borders; unrelated sprites use their own edge
 extrusion. Diffusing unrelated glyphs or colors across atlas cells is invalid.
 
-Animated sprite frames can be trimmed to their visible texels when cooked. Each
-frame record then needs its trimmed offset in the source cell as well as its
-atlas rectangle, so decide this before the frame format is fixed. The draw
-sizes each quad to its frame's rectangle, which fills fewer transparent
-fragments and packs more frames per page. Fewer pages break fewer batches. With
-pixel snapping, the offset must be a whole number of source texels. Thanks to
-**Andrew Maximov** (Naughty Dog), *The Technical Art of Uncharted 4*, SIGGRAPH
-2016 Talks, slides 124 and 127, crediting effects artists **Raymond Popka**
-and **Lauren Simpson**. Their effects pipeline stored each flipbook frame's
-visible local bounds in a texture, which the vertex shader used to shrink the
-particle quad. Adding per-frame texture coordinates let them repack the flipbooks
-at half the size with little or no resolution loss. The talk reports no overdraw
-measurement. [#2920](https://github.com/The-Ludus-Project/Ludus/issues/2920)
-compares trimmed and untrimmed frames.
+### Atlas-backed sprites
+
+The World demo draws its player and guards from a cooked atlas in the game, the
+Editor's World viewport and Play. Four owners take part:
+
+| Owner | Responsibility |
+| --- | --- |
+| [SpriteFormat](../../modules/content/sprite_format/include/ludus/content/sprite_format/luspr.h) | LUSPR version 1 record layout and [limits](content-resources.md#limit-ownership), shared by the cooker and the runtime |
+| [SpriteAtlas](../../modules/content/sprite_atlas/include/ludus/content/sprite_atlas/sprite_atlas.h) | Validating reader, clip timing and problem descriptions; a separate writer target packs the pages |
+| [GraphicsSprites](../../modules/graphics/sprites/include/ludus/graphics/sprites/sprites.hpp) | Pixel snapping, whole-number scale, mirroring, trimmed offsets and the layer sort |
+| [OverlayRenderer](../../modules/graphics/renderer/include/ludus/graphics/renderer/overlays.hpp) | Vertex arena, colour and coverage pages, blending and draw runs |
+
+Cook a sheet with `ludus-cook sprites ROOT RECIPE OUTPUT`. The recipe names a PNG
+grid, its frame count, the pivot, the filter, the gutter and the clips. Its
+page-extent limit starts another page when the frames do not fit. `--check`
+compares an existing atlas without writing it, and `--untrimmed` cooks whole
+cells for comparison. See [Actor sprites](../examples/world-demo.md#actor-sprites)
+for a complete recipe.
+
+**Slots and mirroring.** Slots are zero-based and row-major from the sheet's
+top-left corner. In a sheet of three columns and two rows, slot 2 to slot 3 moves
+from cell (2, 0) to cell (0, 1). Mirroring reverses the columns within the cell
+about the pivot, so the row and the slot stay the same. Only a clip marked `loop`
+wraps from its last frame to its first. An explicit reference to a slot past the
+last frame is an error: a repeating sampler would hide it. The row-transition
+checks follow Cyan's *UV-based nodes*, section "Flipbook"
+([article](https://cyangamedev.wordpress.com/2020/01/14/uv-based-nodes/)). Thanks
+to Cyan for the worked grid arithmetic.
+
+**Filtering and gutters.** The cooker decodes sRGB, multiplies colour by coverage
+in linear light and encodes the result again. Pages are sampled through an sRGB
+view, so decoding precedes filtering and a transparent edge cannot add its hidden
+colour. The gutter repeats each frame's own edge texels, and the packer reserves
+it before placing the frame. The atlas stores one filter. `nearest` keeps texels
+square at every whole scale. `linear` keeps one extra texel of the source cell
+around the visible texels, so the filtered silhouette matches the untrimmed one.
+Pages have no mip levels: sprites draw at one or more pixels per texel. A scene
+that minifies sprites needs a mip policy first.
+
+**Placement.** `TryPlaceSprite` projects the pivot with the frame's final
+World-to-clip matrix, rounds it to a pixel corner and picks the nearest whole
+number of pixels per texel. The camera and the actors keep fractional positions.
+Each quad covers its frame's rectangle, offset from the pivot by whole source
+texels.
+
+**Order and batching.** `AppendSprites` sorts by layer, then by order within the
+layer, and keeps equal entries in input order. A change of scissor, blend mode,
+atlas page or layer opens a new run. Sprites are an overlay over the opaque
+scene, so opaque geometry never covers them. Effects drawn with the scene, such
+as the World demo's spawn dust, lie beneath them.
+
+**Pairing with the view.** `RasterViewport::UpdateWithOverlay` makes a view and
+its sprites drawable together. Until both are ready, and after either fails, the
+previous pair stays on screen. The World demo starts no newer view while one is
+still preparing. When an upload takes longer than a frame, that frame repeats the
+last image: about one frame in ten on llvmpipe.
+
+**Editor viewport.** The World viewport draws the same atlas, placement and
+Reinhard tone curve as the game when it shows the unlit Albedo view. It turns off
+spatial antialiasing there, since that filter would blend pixel edges the game
+keeps sharp. Other views, ray inspection and the browser Editor draw actors as
+the coloured quads they are picked by.
+
+While the Sequencer shows a sample, actors are also drawn as those quads, at the
+sample's pose. Their sprites return when the sample is cleared.
+
+While a sprite upload is pending, the viewport keeps the last drawable view and does
+not start another one, so continuous navigation cannot keep replacing the upload.
+The latest camera follows once that view is ready.
+
+#### Editor, Play and installed player
+
+On Linux with software Vulkan (llvmpipe), the same World was drawn in the Editor's
+World viewport, in Play and by a player built against the installed SDK. That
+player ran from another folder with the SDK and its build tree moved away. The
+World holds four sprites on fixed slots over two layers, two of them mirrored.
+
+The test allows a difference of two codes in each eight-bit channel. All three
+images were identical at 577 × 754 pixels (three pixels per texel) and at
+450 × 424 pixels (two per texel), after resizing the same viewport between them.
+The corner under the Editor's axis gizmo is not compared. In Play and in the
+installed player, a walking guard also stepped from slot 2 to slot 3 and wrapped
+from slot 5 to slot 0. A World being edited shows the clip's first frame.
+
+![Marker sprites at two scales in the Editor, Play and the relocated installed player; the grey player covers a guard, and mirrored cells keep their pink corner on the outer side](../assets/renderer/sprite-marker-comparison.png)
+
+Metal, Direct3D 12, WebGPU and physical Vulkan adapters have not run this
+comparison. The [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger)
+lists those gaps. To repeat the comparison with an installed player, set
+`LUDUS_TEST_WORLD_DEMO_PLAYER` to its path:
+
+```bash
+LUDUS_TEST_WORLD_DEMO_PLAYER=/path/to/ludus_world_demo xvfb-run -a -s '-screen 0 1600x1000x24' \
+  env QT_QPA_PLATFORM=xcb out/build/linux-clang-development/apps/editor/ludus_editor_tests '[sprites][.play-native]'
+```
+
+#### Trimmed frames
+
+Each frame record stores its atlas rectangle and that rectangle's offset inside
+the source cell. The comparison cooked the World demo's 3 × 2 sheet of 32-texel
+cells both ways, with a one-texel gutter. The scene draws six sprites, one per
+slot and three of them mirrored, over two layers.
+
+| Measurement | Whole cells | Trimmed |
+| --- | ---: | ---: |
+| Pages | 1 | 1 |
+| Page texels | 6,936 | 4,096 |
+| Occupied texels, including gutters | 6,936 (100%) | 4,054 (98.97%) |
+| Frame texels | 6,144 | 3,442 |
+| File bytes | 28,004 | 16,644 |
+| Batch breaks | 1 | 1 |
+| Fragments at one pixel per texel | 6,144 | 3,442 |
+| Fragments at two pixels per texel | 24,576 | 13,768 |
+
+Every pixel matched at both scales, mirrored and unmirrored. Trimming fills 44%
+fewer fragments and needs 41% fewer page texels, so recipes trim by default.
+Whole cells pack without waste because they are all the same size; occupancy
+alone would have favoured them. This sheet fits one page either way, so it shows
+no difference in batch breaks. `ludus_world_frame_renderer_tests` repeats the
+pixel comparison and the counts.
+
+Thanks to **Andrew Maximov** (Naughty Dog), *The Technical Art of Uncharted 4*,
+SIGGRAPH 2016 Talks, slides 124 and 127, crediting effects artists
+**Raymond Popka** and **Lauren Simpson**. Their effects pipeline stored each
+flipbook frame's visible local bounds in a texture, which the vertex shader used
+to shrink the particle quad. Adding per-frame texture coordinates let them repack
+the flipbooks at half the size with little or no resolution loss. The talk
+reports no overdraw measurement. Ludus stores the bounds in the frame record
+instead and builds the quad on the CPU, so snapping can use whole source texels.
 [Talk page](https://advances.realtimerendering.com/other/2016/naughty_dog/index.html)
+
+#### Optional normal maps
+
+Version 1 stores no normals. Its header reserves a normal page count, which must
+be zero. If [#2663](https://github.com/The-Ludus-Project/Ludus/issues/2663) finds
+that painted normals are worth their cost, a later version can add one linear
+normal page per colour page. Those pages would share the colour pages' extents,
+rectangles and offsets, one normal frame per animation frame. The records above
+then stay as they are. A renderer would negate the tangent-space X component of a
+mirrored sprite. That issue still owns the art comparison, the green-channel
+convention and the decision whether to add the map.
 
 ## Inspection, budgets and optimization gates
 
@@ -7672,7 +7807,7 @@ Artist-facing reflectivity and edge-tint parameters are
 
 ### Smooth dielectric reference
 
-Reference profile 8 renders pbrt-v4's smooth `dielectric` and `thindielectric`
+Reference profile 9 renders pbrt-v4's smooth `dielectric` and `thindielectric`
 materials, such as the glass balustrade beside the staircase. `Dielectric` is the
 interface of a nonabsorbing medium with one declared real index: `n_d` in every
 `Eta` channel and its Abbe number in `K[0]` (see
@@ -7703,9 +7838,10 @@ surface; any other lobe stays on the viewer's side. Specular vertices skip
 next-event estimation, because no light proposal can reach a delta direction.
 Emission or environment found after a specular bounce takes full weight instead of
 a MIS weight (`ReferenceBsdfSample::IsSpecular`), also under `OpticalWavelengthWorld`,
-whose wave connections carry all other light but cannot reach a delta direction. Shadow rays stay opaque to glass,
-as in pbrt-v4, so a surface behind glass receives light through it only by BSDF
-sampling. Delta bounces count towards `MaxDepth` and roulette like any other event.
+whose wave connections carry all other light but cannot reach a delta direction. Emissive meshes and the
+environment light a surface behind glass only by BSDF sampling, as in pbrt-v4; other lights follow
+[Delta lights through clear panes](#delta-lights-through-clear-panes).
+Delta bounces count towards `MaxDepth` and roulette like any other event.
 `Metropolis` captures report `Unsupported` for dielectrics.
 
 Scene assets need no format extension: LUSCN v7 already stores the model tag,
@@ -7717,7 +7853,55 @@ is an opt-in exception for clustered deferred views. The typed `pbrt-reference-m
 cooker and best-effort importer preserve isotropic roughness on solid glass.
 Only the best-effort path can replace unsupported widths with smooth glass,
 reporting `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
-separates these captures from the opaque approximation.
+separated these captures from the opaque approximation, and version 9 separates
+them from captures whose panes blocked delta lights. Cooked World lighting of an
+earlier version is baked again.
+
+#### Delta lights through clear panes
+
+No BSDF-sampled path reaches a directional, point, spot or analytic area light,
+and a specular vertex samples no light. With shadow rays that stop at glass, as in
+pbrt-v4, one clear pane therefore removes all of that light from the surfaces
+behind it. RT1 instead continues the shadow segment of these lights straight
+through every `ThinDielectric` surface and multiplies the light sample by each
+slab's transmittance, `1 - (R + T^2 R / (1 - R^2))`, at the angle between the
+segment and the pane's shading normal. A thin slab does not bend light, so the
+straight segment is the exact unreflected path and adds no noise. Pane masks
+and surface maps apply as they do to a camera ray. This is the
+default and has no capture setting: a scene without panes keeps its previous
+result, and no other estimator covers the path, so nothing counts it twice.
+
+The route covers surface, medium and diffuse-probe lighting, static lighting bakes
+and the ray-path debugger. The debugger records a segment that crossed only panes as
+visible. A blocked one names the opaque surface that stops the light, or else the
+first solid glass, and measures its distance from the receiver. These cases keep
+their earlier results:
+
+- Emissive meshes and the environment reach surfaces behind glass by specular
+  continuation. Their shadow rays still stop at glass, because a second route
+  would count their light twice.
+- Solid `Dielectric` glass and water bend light, so they still block these lights.
+  `ReferenceCaptureInfo::GlassBlockedLightSamples` counts the path samples that
+  lost light this way, and the World **Reference capture** window warns when it is
+  nonzero. An opaque surface on the same segment is an ordinary shadow and is not
+  counted. The connection through curved or thick glass is
+  [#1956](https://github.com/The-Ludus-Project/Ludus/issues/1956).
+- Light reflected by a pane onto another surface remains missing for these lights.
+- `OpticalWavelengthWorld` captures, polarized ones included, and strand captures
+  keep opaque shadow segments.
+- The [GPU preview](#gpu-resident-progressive-preview) and render-graph `TestVisibility` keep
+  opaque shadow rays.
+
+A segment crosses at most `LUDUS_REFERENCE_MAX_SHADOW_INTERFACES` (64) dielectric
+triangles; a longer one counts as blocked by glass. `VisibilityQueries` counts a
+segment once, however many panes it crosses.
+
+The goal of connecting receivers to lights through glass follows Guillaume Loubet,
+Tizian Zeltner, Nicolas Holzschuch and Wenzel Jakob,
+[Slope-Space Integrals for Specular Next Event Estimation](https://rgl.epfl.ch/publications/Loubet2020Slope)
+(ACM Transactions on Graphics 39(6), 2020). The paper solves connections through
+refracting and reflecting interfaces; the undeviated pane is a Ludus special case
+and not a method of the paper.
 
 #### Rough solid glass
 

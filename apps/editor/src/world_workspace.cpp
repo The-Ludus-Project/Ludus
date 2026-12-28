@@ -1471,6 +1471,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                   QStringLiteral("Analytic Sphere"),
                                   QStringLiteral("Analytic Plane"),
                                   QStringLiteral("Analytic Half-Plane"),
+                                  QStringLiteral("Analytic Planar Mask"),
                                   QStringLiteral("Point Light"),
                                   QStringLiteral("Spot Light"),
                                   QStringLiteral("Directional Light"),
@@ -2386,6 +2387,7 @@ bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
     mVoxelPanelOrNull->Reset();
     ++DocumentGeneration_;
     Document_ = foundation::Move(candidate);
+    Document_.SetDirectory(QFileInfo(destination).absolutePath());
     ClearImportState();
     Render_->SetWorld(Root_, &Document_);
     SchemaDisk_ = foundation::Move(schema);
@@ -2451,6 +2453,7 @@ bool WorldWorkspace::Create(const QString& path)
     mVoxelPanelOrNull->Reset();
     ++DocumentGeneration_;
     Document_ = foundation::Move(candidate);
+    Document_.SetDirectory(QFileInfo(path).absolutePath());
     ClearImportState();
     Render_->SetWorld(Root_, &Document_);
     SchemaDisk_ = foundation::Move(schema);
@@ -2969,6 +2972,7 @@ void WorldWorkspace::SceneCompleted(bool accepted)
         clearOpenFailure();
         mVoxelPanelOrNull->Reset();
         Document_ = foundation::Move(candidate);
+        Document_.SetDirectory(QFileInfo(conversion).absolutePath());
         SchemaDisk_ = ConversionSchema_;
         Disk_.clear();
 #if defined(Q_OS_WASM)

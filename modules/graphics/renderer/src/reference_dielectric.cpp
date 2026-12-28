@@ -63,6 +63,17 @@ float32 ComputeDielectricFresnel(float32 cosine, float32 eta) noexcept
     const float32 perpendicular = (cosine - eta * transmittedCosine) / (cosine + eta * transmittedCosine);
     return (parallel * parallel + perpendicular * perpendicular) * 0.5F;
 }
+float32 ComputeThinDielectricReflectance(float32 cosine, float32 eta) noexcept
+{
+    const float32 reflectance = ComputeDielectricFresnel(cosine, eta);
+    if (reflectance >= 1)
+    {
+        return reflectance;
+    }
+    // Sum the slab's internal reflections, a geometric series in the interface reflectance.
+    const float32 transmittance = 1 - reflectance;
+    return reflectance + transmittance * transmittance * reflectance / (1 - reflectance * reflectance);
+}
 ReferenceBsdfSample SampleDielectric(const ReferenceBsdf& bsdf,
                                      math::Vector3 normalWorld,
                                      math::Vector3 viewWorld,
@@ -78,13 +89,8 @@ ReferenceBsdfSample SampleDielectric(const ReferenceBsdf& bsdf,
     const float32 eta = GetReferenceDielectricIndex(bsdf);
     // pbrt-v4 orients the interface by the shading frame; Ludus flips the normal to the viewer and keeps the side.
     const float32 relativeEta = isThin == false && bsdf.IsViewerInside == true ? 1 / eta : eta;
-    float32 reflectance = ComputeDielectricFresnel(cosine, relativeEta);
-    if (isThin == true && reflectance < 1)
-    {
-        // Sum the slab's internal reflections, a geometric series in the interface reflectance.
-        const float32 transmittance = 1 - reflectance;
-        reflectance += transmittance * transmittance * reflectance / (1 - reflectance * reflectance);
-    }
+    const float32 reflectance = isThin == true ? ComputeThinDielectricReflectance(cosine, relativeEta)
+                                               : ComputeDielectricFresnel(cosine, relativeEta);
     result.IsSpecular = true;
     result.Accepted = true;
     result.Weight = {1, 1, 1};

@@ -167,6 +167,18 @@ TEST_CASE("GPU virtual detector records match the CPU reference",
         const ParitySummary summary = CheckParity(run, bench, revision++);
         CHECK(summary.Measured == usize{bench.Detector.Columns} * bench.Detector.Rows);
     }
+    {
+        // A point source behind a double slit: four edges of one planar mask, and a strip that shades the middle.
+        DetectorBench bench;
+        MakeKnifeEdge(bench);
+        bench.SurfaceCount = 0;
+        bench.AddMask(testing::BENCH_DOUBLE_SLIT, {});
+        bench.Light.Kind = renderer::LightKind::Point;
+        bench.Light.Position = {0.01F, 0.1F, 0.5F};
+        testing::MoveBench(bench, testing::MakeSkewedBenchFrame());
+        const ParitySummary summary = CheckParity(run, bench, revision++);
+        CHECK(summary.Measured == usize{bench.Detector.Columns} * bench.Detector.Rows);
+    }
     for (const renderer::VirtualDetectorGeometry geometry :
          {renderer::VirtualDetectorGeometry::Reject, renderer::VirtualDetectorGeometry::BlockOnly})
     {

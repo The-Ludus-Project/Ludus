@@ -7,6 +7,7 @@
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
 #include <ludus/foundation/math/projection.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/time/time.hpp>
 
@@ -100,6 +101,53 @@ struct SceneMedium final
     rr::ReferenceMediumDescription Description;
     bool HasMedium = false;
 };
+/// The scene's enabled analytic lights and constant environment. Map environments stay black.
+struct SceneLighting final
+{
+    Array<rr::DirectLight> Lights;
+    math::Vector3 Environment{};
+    bool HasEnvironmentMap = false;
+};
+bool ReadLighting(const ludus::resources::SceneDefinition& scene, SceneLighting& outLighting) noexcept
+{
+    for (const ludus::resources::SceneLight& source : scene.Lights)
+    {
+        const float32 intensity =
+            math::Max(source.IntensityRgb.X, math::Max(source.IntensityRgb.Y, source.IntensityRgb.Z));
+        if (source.IsEnabled == false || intensity <= 0)
+        {
+            continue;
+        }
+        rr::DirectLight light;
+        light.SourceId = source.SourceId;
+        switch (source.Kind)
+        {
+            case ludus::resources::SceneLightKind::Point:
+                light.Kind = rr::LightKind::Point;
+                break;
+            case ludus::resources::SceneLightKind::Spot:
+                light.Kind = rr::LightKind::Spot;
+                break;
+            default:
+                light.Kind = rr::LightKind::Directional;
+                break;
+        }
+        light.Intensity = intensity;
+        light.Color = source.IntensityRgb / intensity;
+        light.Position = source.PositionWorld;
+        light.Direction = source.DirectionWorld;
+        light.Range = source.Range;
+        light.InnerCos = source.InnerCos;
+        light.OuterCos = source.OuterCos;
+        if (outLighting.Lights.TryAdd(light) == false)
+        {
+            return false;
+        }
+    }
+    outLighting.HasEnvironmentMap = scene.Environment.Width != 0;
+    outLighting.Environment = outLighting.HasEnvironmentMap == true ? math::Vector3{} : scene.Environment.Rgb;
+    return true;
+}
 /// Append an object's triangles in world space, keeping their outward orientation under a mirroring transform.
 bool AppendMediumBoundary(const ludus::resources::SceneMesh& mesh,
                           const math::Affine3& meshToWorld,
@@ -146,10 +194,12 @@ bool Load(const uint8* bytes,
           SceneEvidence& evidence,
           rr::Snapshot* identitySnapshot,
           SceneMedium& outMedium,
+          SceneLighting& outLighting,
           bool shouldMatchWorld) noexcept
 {
     ludus::resources::SceneDefinition scene;
-    if (ludus::resources::SceneDefinition::Decode(bytes, count, scene) != ludus::resources::Status::Ok)
+    if (ludus::resources::SceneDefinition::Decode(bytes, count, scene) != ludus::resources::Status::Ok ||
+        ReadLighting(scene, outLighting) == false)
     {
         return false;
     }
@@ -801,6 +851,7 @@ int Run(int argc, char** argv) noexcept
     rr::Snapshot identitySnapshot;
     SceneEvidence evidence;
     SceneMedium medium;
+    SceneLighting lighting;
     if (Load(bundle.Data().data(),
              bundle.Data().size(),
              renderer,
@@ -811,9 +862,21 @@ int Run(int argc, char** argv) noexcept
              evidence,
              isAcceptanceMode ? &identitySnapshot : nullptr,
              medium,
+             lighting,
              isTrial) == false)
     {
         return 8;
+    }
+    // The trial, acceptance and preview modes compare frozen emissive scenes, so only plain captures add this light.
+    if (isTrial == false && isAcceptanceMode == false && isViewportMode == false && isGpuMode == false)
+    {
+        description.Lights = lighting.Lights.GetData();
+        description.LightCount = lighting.Lights.GetSize();
+        description.Environment = lighting.Environment;
+        if (lighting.HasEnvironmentMap == true)
+        {
+            LUDUS_LOG_WARN(LOG_SCENE, "This sample captures the scene's environment map as black.");
+        }
     }
     // Only CpuOracle and GpuCompute transport a medium; the other modes would drop it, so stop explicitly.
     if (description.MediumOrNull != nullptr && (isAcceptanceMode || isViewportMode || isGpuMode))
@@ -910,6 +973,14 @@ int Run(int argc, char** argv) noexcept
         info.CommittedSamples != uint64(description.Width) * description.Height * description.TargetSamples)
     {
         return 11;
+    }
+    if (info.GlassBlockedLightSamples != 0)
+    {
+        LUDUS_LOG_WARN(LOG_SCENE,
+                       "Light is missing behind solid glass: a light was blocked on {} of {} samples. For flat window "
+                       "glass, use a thin dielectric material (pbrt thindielectric), which lets this light through.",
+                       info.GlassBlockedLightSamples,
+                       info.CommittedSamples);
     }
     Array<uint8> bytes;
     if (bytes.TryResize(HDR_HEADER_BYTES + usize(description.Width) * description.Height * HDR_PIXEL_BYTES) == false)

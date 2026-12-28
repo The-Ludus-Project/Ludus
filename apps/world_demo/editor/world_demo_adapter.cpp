@@ -1,5 +1,6 @@
 #include "internal/world_demo_adapter.h"
 
+#include "internal/actor_sprites.h"
 #include "internal/editor_identity.h"
 #include "internal/render_items.h"
 #include "internal/world.h"
@@ -13,6 +14,9 @@
 #include <ludus/foundation/math/vector.hpp>
 
 #include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 
@@ -34,6 +38,60 @@ QString Text(const world_demo::Name& name)
 }
 /// Smallest bounding radius in world units, so an empty room still frames sensibly.
 constexpr foundation::float32 MIN_WORLD_DEMO_RADIUS = 0.001F;
+QString Text(const world_demo::LevelSpriteMessage& message)
+{
+    return QString::fromUtf8(message.GetView().data(), static_cast<qsizetype>(message.GetView().size()));
+}
+/// Read the World's own atlas from beside its file, or the built-in one, and check it like the player does.
+bool TryLoadAtlas(const WorldDocument& document,
+                  const world_demo::Level& level,
+                  QByteArray& outBytes,
+                  content::sprite_atlas::SpriteAtlasView& outAtlas,
+                  QString& outError)
+{
+    world_demo::LevelSpriteMessage message;
+    QByteArray bytes;
+    const std::string_view name = level.SpriteAtlas.View();
+    if (name.empty() == true)
+    {
+        const foundation::BorrowedView<const foundation::uint8> builtin = world_demo::GetBuiltinSpriteAtlas();
+        bytes = QByteArray(reinterpret_cast<const char*>(builtin.GetDataOrNull()),
+                           static_cast<qsizetype>(builtin.GetSize()));
+    }
+    else
+    {
+        const QString directory = QFileInfo(document.GetDirectory()).canonicalFilePath();
+        const QFileInfo info(
+            QDir(directory).filePath(QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()))));
+        QFile file(info.filePath());
+        // A link may not lead out of the World's directory, which is all the installed game carries.
+        const bool isReadable = directory.isEmpty() == false && info.isFile() == true &&
+                                info.canonicalFilePath().startsWith(directory + QLatin1Char('/')) == true &&
+                                info.size() <= static_cast<qint64>(content::sprite_format::MAX_ATLAS_BYTES) &&
+                                file.open(QIODevice::ReadOnly) == true;
+        if (isReadable == true)
+        {
+            bytes = file.readAll();
+        }
+        if (bytes.isEmpty() == true)
+        {
+            world_demo::DescribeUnreadableSpriteAtlas(level.SpriteAtlas, message);
+            outError = Text(message);
+            return false;
+        }
+    }
+    const foundation::BorrowedView<const foundation::uint8> view{
+        reinterpret_cast<const foundation::uint8*>(bytes.constData()),
+        static_cast<foundation::usize>(bytes.size())};
+    if (world_demo::TryReadLevelSprites(level, view, outAtlas, message) == false)
+    {
+        outError = Text(message);
+        return false;
+    }
+    // Moving keeps the storage the view points to, and nothing writes to it again.
+    outBytes = foundation::Move(bytes);
+    return true;
+}
 } // namespace
 bool ProjectWorldDemo(const WorldDocument& document, world_demo::Level& outLevel, QString& outError)
 {
@@ -152,6 +210,12 @@ bool LoadWorldDemoScene(const WorldDocument& document, RenderScene& outScene, QS
     {
         return false;
     }
+    QByteArray atlasBytes;
+    content::sprite_atlas::SpriteAtlasView atlas;
+    if (TryLoadAtlas(document, level, atlasBytes, atlas, outError) == false)
+    {
+        return false;
+    }
     // The player's default world seed, so scatter matches what Play shows.
     world_demo::GameWorld world;
     world_demo::Status status = world.Prepare(level, world_demo::MAX_WORLD_ENTITIES, world_demo::WorldSeed{});
@@ -245,6 +309,7 @@ bool LoadWorldDemoScene(const WorldDocument& document, RenderScene& outScene, QS
         }
         object.Transform = items[index].Transform;
         object.Tint = items[index].Material.Color;
+        object.IsSprite = frame.Draws[index].Sprite != world_demo::ActorSprite::None;
         for (const foundation::math::Vector3& position : world_demo::UNIT_QUAD_POSITIONS)
         {
             const foundation::math::Vector3 positionWorld =
@@ -273,11 +338,25 @@ bool LoadWorldDemoScene(const WorldDocument& document, RenderScene& outScene, QS
     candidate.DefaultCamera = 0;
     candidate.Center = (low + high) * 0.5F;
     candidate.Radius = foundation::math::Max(MIN_WORLD_DEMO_RADIUS, foundation::math::Length(high - low) * 0.5F);
-    // Extraction is deterministic, so the projected World's bytes identify the scene.
+    // The poses of the first frame a player shows: no presentation time has passed.
+    world_demo::SpriteAnimator animator;
+    animator.Advance(frame, {});
+    world_demo::ActorSprites sprites;
+    const foundation::usize spriteCount = animator.WriteSprites(frame, atlas, sprites);
+    for (foundation::usize index = 0; index < spriteCount; ++index)
+    {
+        candidate.Sprites.Sprites.append(sprites[index]);
+    }
+    candidate.Sprites.Atlas = atlasBytes;
+    // The player's viewport uses the renderer's default curve; matching it makes the colours comparable.
+    candidate.DisplayCurve = graphics::renderer::ToneCurve::Reinhard;
+    // Extraction is deterministic, so the projected World's bytes and its atlas identify the scene.
     candidate.AssetsIdentity =
         QCryptographicHash::hash(QByteArrayLiteral("world-demo.unit-quad.v1"), QCryptographicHash::Sha256);
-    candidate.Identity =
-        QCryptographicHash::hash(document.Encode() + candidate.AssetsIdentity, QCryptographicHash::Sha256);
+    candidate.Identity = QCryptographicHash::hash(document.Encode() + candidate.AssetsIdentity +
+                                                      QCryptographicHash::hash(atlasBytes, QCryptographicHash::Sha256),
+                                                  QCryptographicHash::Sha256);
+    candidate.Sprites.Identity = candidate.Identity;
     candidate.PacketIdentity = candidate.Identity;
     outScene = foundation::Move(candidate);
     outError.clear();

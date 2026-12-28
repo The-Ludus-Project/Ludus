@@ -31,11 +31,19 @@
 // (renderer_reference_layout.h); 15: closure programs after the environment; 12: panel luminaires after the lights; 9:
 // emitter bounds after the emitter records; 8: BVH leaf order in order word Z, beside native opacity ranges in X.
 #define LUDUS_GPU_PREVIEW_KERNEL_VERSION 22
-// Analytic surfaces (AnalyticSurface) follow the closure programs, spheres, planes and half-planes in one list outside
+// Analytic surfaces (AnalyticSurface) follow the closure programs, every kind in one list outside
 // the BVH and the finite scene bounds. ANALYTIC_WORDS per surface: three rows of the linear world-to-shape map (W
 // zero); the identity word (kind, instance index, source low and high bits); three rows of the shape-to-world map,
 // whose W is the world translation; the material word (surface index, scene material index, material kind bits, zero).
+// A planar mask uses the lanes that are zero above, so kernels that predate it still read every other kind: the first
+// three ascending boundaries in W of the world-to-shape rows, the fourth in the material word, and beside the kind in
+// the identity word the boundary count and whether the mask is open below the first one.
 #define LUDUS_GPU_PREVIEW_ANALYTIC_WORDS 8
+#define LUDUS_GPU_PREVIEW_ANALYTIC_KIND_MASK 0xffU
+#define LUDUS_GPU_PREVIEW_ANALYTIC_BOUNDARY_SHIFT 8U
+#define LUDUS_GPU_PREVIEW_ANALYTIC_BOUNDARY_MASK 0xffU
+#define LUDUS_GPU_PREVIEW_ANALYTIC_OPEN_BELOW 0x10000U
+#define LUDUS_GPU_PREVIEW_ANALYTIC_ROW_BOUNDARIES 3U
 #define LUDUS_GPU_PREVIEW_ANALYTIC_IDENTITY_WORD 3
 #define LUDUS_GPU_PREVIEW_ANALYTIC_SHAPE_TO_WORLD_WORD 4
 #define LUDUS_GPU_PREVIEW_ANALYTIC_MATERIAL_WORD 7

@@ -13,6 +13,7 @@
 #include "internal/world_foliage.h"
 #include "internal/world_foliage_cook.h"
 #include "internal/world_foliage_scene.h"
+#include "internal/world_planar_mask.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
 #include "internal/world_static_groom.h"
@@ -44,8 +45,8 @@
 #include <ludus/foundation/memory/owned_object.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/foundation/parsing/json.hpp>
+#include <ludus/gameplay/playable_world/playable_clouds.h>
 #include <ludus/gameplay/weather/climate.h>
-#include <ludus/gameplay/weather/cloud_deck.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/gameplay/world/celestial_transform.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
@@ -973,7 +974,7 @@ bool LoadVoxel(const QString& root,
     return true;
 }
 
-/// Preview descriptor binding of an analytic sphere, plane or half-plane.
+/// Preview descriptor binding of an analytic sphere, plane, half-plane or planar mask.
 const QString ANALYTIC_SURFACE = QStringLiteral("analyticSurface");
 
 /// Read the constant base colour, Metallic and Roughness that a surface without a mesh carries in its component.
@@ -1055,9 +1056,19 @@ bool ReadAnalyticSurface(const QJsonObject& values,
     {
         surface.Kind = rr::AnalyticSurfaceKind::HalfPlane;
     }
+    else if (IsWorldPlanarMask(values) == true)
+    {
+        surface.Kind = rr::AnalyticSurfaceKind::PlanarMask;
+        if (ReadWorldPlanarMask(values, surface.Mask, outError) == false)
+        {
+            return false;
+        }
+    }
     else
     {
-        return Fail(outError, QStringLiteral("choose the Sphere, Plane or Half Plane shape for the Analytic Surface."));
+        return Fail(outError,
+                    QStringLiteral("choose the Sphere, Plane, Half Plane or Planar Mask shape for the Analytic "
+                                   "Surface."));
     }
     if (ReadConstantMaterial(values, surface) == false)
     {
@@ -1082,6 +1093,8 @@ uint32 EncodeAnalyticKind(rr::AnalyticSurfaceKind kind) noexcept
             return format::ANALYTIC_PLANE;
         case rr::AnalyticSurfaceKind::HalfPlane:
             return format::ANALYTIC_HALF_PLANE;
+        case rr::AnalyticSurfaceKind::PlanarMask:
+            return format::ANALYTIC_PLANAR_MASK;
         case rr::AnalyticSurfaceKind::Sphere:
             break;
     }
@@ -1268,42 +1281,9 @@ void ExtractWorldCloudLayer(const QJsonObject& properties,
 constexpr float32 CLIMATE_CLOUD_SIZE_METRES = rr::CloudLayerWeather::MAX_LAYER_SIZE_METRES;
 constexpr float32 CLIMATE_CLOUD_EDGE_FADE_METRES = 30000;
 
-/// Put resolved weather into an atmosphere's cloud layer: the deck, and the layer's movement along its own axes.
-void SetWeatherClouds(const gameplay::weather::CloudDeck& deck,
-                      const math::Vector3d& displacementWorld,
-                      rr::AtmosphereDescription& inoutAtmosphere)
-{
-    rr::CloudLayerDescription& clouds = inoutAtmosphere.Clouds;
-    clouds.BaseHeightMetres =
-        static_cast<float32>(gameplay::weather::ComputeCloudBaseAboveAnchorMetres(inoutAtmosphere.SurfaceAnchorWorld,
-                                                                                  inoutAtmosphere.SurfaceUpWorld,
-                                                                                  deck));
-    clouds.ThicknessMetres = static_cast<float32>(deck.ThicknessMetres);
-    clouds.Density = static_cast<float32>(deck.DensityScale);
-    clouds.ExtinctionPerMetre = static_cast<float32>(deck.ExtinctionPerMetre);
-    clouds.Weather.Coverage = static_cast<float32>(deck.Coverage);
-    clouds.Weather.Type = static_cast<float32>(deck.Type);
-    // The renderer's layer frame (TryPackCloudLayer): +X is the cloud axis made perpendicular to up, +Z is X x up.
-    math::Vector3 upWorld;
-    math::Vector3 axisXWorld;
-    if (math::TryNormalize(inoutAtmosphere.SurfaceUpWorld, upWorld) == math::MathStatus::Success &&
-        math::TryNormalize(clouds.AxisXWorld - upWorld * math::Dot(clouds.AxisXWorld, upWorld), axisXWorld) ==
-            math::MathStatus::Success)
-    {
-        const math::Vector3 axisZWorld = math::Cross(axisXWorld, upWorld);
-        const auto project = [&displacementWorld](math::Vector3 axisWorld) {
-            return displacementWorld.X * static_cast<float64>(axisWorld.X) +
-                   displacementWorld.Y * static_cast<float64>(axisWorld.Y) +
-                   displacementWorld.Z * static_cast<float64>(axisWorld.Z);
-        };
-        clouds.Weather.DisplacementXMetres = project(axisXWorld);
-        clouds.Weather.DisplacementZMetres = project(axisZWorld);
-    }
-}
-
 /// With a World climate, its weather drives the Atmosphere's cloud layer in place of the Atmosphere's manual cloud
-/// fields. The layer shows the weather at Play's first tick (WORLD_WEATHER_START), sampled where every cloud consumer
-/// samples it (GetCloudDeckSamplePosition). The climate's temperature and humidity describe the air at the World
+/// fields. The shared sampling path resolves regional controls and the reference deck at Play's first tick
+/// (WORLD_WEATHER_START). The climate's temperature and humidity describe the air at the World
 /// origin, so the deck's base is the lifting condensation level above the origin's height over the Atmosphere anchor.
 /// The Environment tool reports a climate that cannot be cooked; the manual layer then stays.
 void ApplyWorldClimateClouds(const WorldDocument& world,
@@ -1311,16 +1291,17 @@ void ApplyWorldClimateClouds(const WorldDocument& world,
                              rr::AtmosphereDescription& inoutAtmosphere)
 {
     gameplay::weather::WeatherSimulation simulation;
-    gameplay::weather::CloudDeck deck;
+    first_person::PlayableClouds deck;
     QString error;
     if (world.Draft().contains(WORLD_CLIMATE) == false ||
         TryMountWorldStartWeather(world.Draft(), simulation, error) == false ||
-        TryResolvePreviewCloudDeck(simulation, deck) == false)
+        first_person::TrySamplePlayableClouds(simulation, deck) == false)
     {
         return;
     }
     using Clouds = rr::CloudLayerDescription;
-    inoutAtmosphere.Clouds =
+    rr::AtmosphereDescription candidate = inoutAtmosphere;
+    candidate.Clouds =
     {
         .IsEnabled = true,
         .SizeXMetres = CLIMATE_CLOUD_SIZE_METRES,
@@ -1336,7 +1317,10 @@ void ApplyWorldClimateClouds(const WorldDocument& world,
             .FeatureSizeMetres = rr::CloudLayerWeather::DEFAULT_FEATURE_SIZE_METRES,
         },
     };
-    SetWeatherClouds(deck, simulation.GetCloudDisplacementWorld(), inoutAtmosphere);
+    if (first_person::TryApplyPlayableClouds(deck, simulation.GetCloudDisplacementWorld(), candidate) == true)
+    {
+        inoutAtmosphere.Clouds = candidate.Clouds;
+    }
 }
 
 void ExtractWorldAtmosphere(const WorldDocument& world, const QJsonObject& transformBinding, RenderScene& inoutScene)
@@ -1628,21 +1612,33 @@ bool RenderScene::Load(const QString& root,
     {
         return false;
     }
+    // A project descriptor written before planar masks maps no openings; only a World with a mask then needs them.
+    QStringList analyticNames{QStringLiteral("shape"),
+                              QStringLiteral("enabled"),
+                              QStringLiteral("r"),
+                              QStringLiteral("g"),
+                              QStringLiteral("b"),
+                              QStringLiteral("metallic"),
+                              QStringLiteral("roughness")};
+    QStringList
+        analyticTypes{QStringLiteral("enum"), QStringLiteral("boolean"), number, number, number, number, number};
+    const QJsonObject analyticProperties =
+        descriptor.value(ANALYTIC_SURFACE).toObject().value(QStringLiteral("properties")).toObject();
+    const bool hasMaskBinding = analyticProperties.contains(QStringLiteral("maskOpenings"));
+    if (hasMaskBinding == true)
+    {
+        analyticNames.append(GetWorldPlanarMaskProperties());
+        analyticTypes.append({QStringLiteral("integer"),
+                              number,
+                              number,
+                              number,
+                              number,
+                              QStringLiteral("boolean"),
+                              QStringLiteral("boolean")});
+    }
     QJsonObject analyticBinding;
     if (descriptor.contains(ANALYTIC_SURFACE) == true && descriptor.value(ANALYTIC_SURFACE).isNull() == false &&
-        Binding(world,
-                descriptor,
-                ANALYTIC_SURFACE,
-                {QStringLiteral("shape"),
-                 QStringLiteral("enabled"),
-                 QStringLiteral("r"),
-                 QStringLiteral("g"),
-                 QStringLiteral("b"),
-                 QStringLiteral("metallic"),
-                 QStringLiteral("roughness")},
-                {QStringLiteral("enum"), QStringLiteral("boolean"), number, number, number, number, number},
-                analyticBinding,
-                outError) == false)
+        Binding(world, descriptor, ANALYTIC_SURFACE, analyticNames, analyticTypes, analyticBinding, outError) == false)
     {
         return false;
     }
@@ -2082,6 +2078,14 @@ bool RenderScene::Load(const QString& root,
                     return Fail(outError,
                                 name + QStringLiteral(": an Analytic Surface needs its own entity. Move it to one "
                                                       "without a mesh."));
+                }
+                if (hasMaskBinding == false && IsWorldPlanarMask(values) == true)
+                {
+                    return Fail(outError,
+                                name + QStringLiteral(": the project's authoring/render.preview.json maps no planar "
+                                                      "mask openings. Add %1 to analyticSurface.properties, or "
+                                                      "choose another Shape.")
+                                           .arg(GetWorldPlanarMaskProperties().join(QStringLiteral(", "))));
                 }
                 if (ReadAnalyticSurface(values, opticalPlacement, surface, outError) == false)
                 {
@@ -2805,23 +2809,10 @@ void RenderScene::ApplyEnvironment(const PreviewEnvironment& environment)
     }
     if (environment.HasWeather == true && Atmosphere.IsEnabled == true && Atmosphere.Clouds.Weather.IsEnabled == true)
     {
-        SetWeatherClouds(environment.CloudDeck, environment.CloudDisplacementWorld, Atmosphere);
+        static_cast<void>(first_person::TryApplyPlayableClouds(environment.CloudDeck,
+                                                               environment.CloudDisplacementWorld,
+                                                               Atmosphere));
     }
-}
-
-bool TryResolvePreviewCloudDeck(const gameplay::weather::WeatherSimulation& simulation,
-                                gameplay::weather::CloudDeck& outDeck) noexcept
-{
-    float64 sampleXWorld = 0;
-    float64 sampleZWorld = 0;
-    gameplay::weather::GetCloudDeckSamplePosition(simulation.GetClimate(), sampleXWorld, sampleZWorld);
-    gameplay::weather::WeatherSample sample;
-    if (simulation.TrySample(sampleXWorld, sampleZWorld, sample) != gameplay::weather::WeatherSimulationStatus::Success)
-    {
-        return false;
-    }
-    outDeck = gameplay::weather::ResolveCloudDeck(gameplay::weather::ConvertWeatherChannels(sample.Channels));
-    return true;
 }
 
 bool RenderScene::DescribeSavedView(uint32 width,
@@ -3435,6 +3426,10 @@ bool ComposeWorldScene(const RenderScene& authored,
         {
             version = math::Max(version, format::VERSION_23);
         }
+        if (surface.Kind == rr::AnalyticSurfaceKind::PlanarMask)
+        {
+            version = math::Max(version, format::VERSION_25);
+        }
     }
     stream << version << static_cast<uint32>(meshCount) << static_cast<uint32>(materialCount)
            << static_cast<uint32>(textureCount) << static_cast<uint32>(objectCount);
@@ -3720,6 +3715,23 @@ bool ComposeWorldScene(const RenderScene& authored,
             }
             const math::Vector3 translation = surface.ShapeToWorld.Translation;
             stream << translation.X << translation.Y << translation.Z;
+        }
+        for (const PreviewAnalyticSurface& surface : authored.AnalyticSurfaces)
+        {
+            if (surface.Kind != rr::AnalyticSurfaceKind::PlanarMask)
+            {
+                continue;
+            }
+            // format::PlanarMaskRecord; an end that the mask does not have is zero.
+            stream << surface.Mask.OpeningCount << surface.Mask.Flags;
+            for (uint32 opening = 0; opening < format::MAX_PLANAR_MASK_OPENINGS; ++opening)
+            {
+                const bool isUsed = opening < surface.Mask.OpeningCount;
+                const rr::PlanarMaskOpening& ends = surface.Mask.Openings[opening];
+                const bool hasBegin = isUsed == true && format::HasPlanarMaskBegin(surface.Mask, opening) == true;
+                const bool hasEnd = isUsed == true && format::HasPlanarMaskEnd(surface.Mask, opening) == true;
+                stream << (hasBegin == true ? ends.BeginLocal : 0.0F) << (hasEnd == true ? ends.EndLocal : 0.0F);
+            }
         }
     }
     if (format::HasFoliage(version) == true)

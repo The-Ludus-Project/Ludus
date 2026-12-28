@@ -2961,6 +2961,41 @@ TEST_CASE("Routing opens ordinary text files as code tabs and package shaders th
     CHECK(codeArea->GetActiveTabOrNull()->GetPath() == QStringLiteral("main_shaders/geometry.slang"));
 }
 
+TEST_CASE("A shader file without a render graph formats in the main editor",
+          "[editor][shell][code-editor][format-selection]")
+{
+    QTemporaryDir directory;
+    QTemporaryDir settings;
+    EditorController controller(ToolingPaths{}, nullptr, QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, QDir(settings.path()).filePath(QStringLiteral("workspace.json")));
+    window.show();
+    const QString descriptor = WriteProject(directory);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString shader = QDir(root).filePath(QStringLiteral("shaders/water.lusl"));
+    WriteBytes(shader, QByteArrayLiteral("void F()\n{\na=1;\nb=2;\n}\n"));
+    WriteBytes(QDir(root).filePath(QStringLiteral(".lusl-format")), QByteArrayLiteral("IndentWidth: 2\n"));
+    controller.OpenProject(descriptor);
+    Settle();
+    CodeEditorArea* codeArea = window.findChild<CodeEditorArea*>();
+    REQUIRE(codeArea != nullptr);
+    REQUIRE(codeArea->OpenFile(shader, false) == true);
+    Settle();
+    CodeDocumentTab* tab = codeArea->GetActiveTabOrNull();
+    REQUIRE(tab != nullptr);
+    CodeEditor& editor = tab->GetEditor();
+    QTextCursor cursor(editor.document());
+    cursor.setPosition(static_cast<int32>(editor.toPlainText().indexOf(QStringLiteral("b=2"))));
+    editor.setTextCursor(cursor);
+    QAction* format = editor.findChild<QAction*>(QStringLiteral("codeEditorFormatSelection"));
+    REQUIRE(format != nullptr);
+    REQUIRE(format->isEnabled() == true);
+    format->trigger();
+    CHECK(editor.toPlainText() == QStringLiteral("void F()\n{\na=1;\n  b = 2;\n}\n"));
+    CHECK(window.statusBar()->currentMessage().contains(QStringLiteral("Statement formatted")) == true);
+    editor.Undo();
+    CHECK(editor.toPlainText() == QStringLiteral("void F()\n{\na=1;\nb=2;\n}\n"));
+}
+
 TEST_CASE("Save saves the active code tab", "[editor][shell][code-editor]")
 {
     QTemporaryDir directory;
