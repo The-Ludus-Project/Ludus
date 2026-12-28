@@ -453,7 +453,7 @@ TEST_CASE("A rejected construction preserves the saved screen, its history and t
     invalid = original;
     invalid.insert("root"_L1, 999);
     reject(invalid);
-    const auto changeArray = [&](const QString& field, QJsonValue value) {
+    const auto changeArray = [&](const QString& field, const QJsonValue& value) {
         QJsonObject changed = original;
         QJsonArray nodes = changed.value("nodes"_L1).toArray();
         QJsonObject modifier = nodes.at(2).toObject();
