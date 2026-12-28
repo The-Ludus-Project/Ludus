@@ -234,6 +234,11 @@ float NextFloatDown(float value)
 {
     return value > 0 ? asfloat(asuint(value) - 1) : value;
 }
+// End of a visibility ray whose far endpoint, at `distanceWorld`, lies on a surface (reference_path.cpp).
+float ComputeSurfaceEndpointLimit(float distanceWorld)
+{
+    return distanceWorld * LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION;
+}
 
 // --- Fixed-mip texture lookup (SampleReferenceImage) ------------------------
 struct ImageLayout
@@ -1886,7 +1891,6 @@ bool TraceProposal(inout PathSample inoutPath,
         if (distanceWorld <= 0 || isfinite(distanceWorld) == false)
             return false;
         shadow.DirectionWorld = deltaWorld / distanceWorld;
-        // The target endpoint is excluded by one representable step.
         shadow.MaximumDistanceWorld = NextFloatDown(distanceWorld);
     }
     if (IsWithinWorld(shadow.OriginWorld) == false)
@@ -1962,6 +1966,11 @@ bool TraceProposal(inout PathSample inoutPath,
         return isfinite(waveTransmission) == true && waveTransmission >= 0;
     }
 #endif
+    // Light geometry must not occlude its own sampled emission. A delta light has no geometry.
+    if (proposal.HasFiniteEndpoint == true && proposal.IsDelta == false)
+    {
+        shadow.MaximumDistanceWorld = ComputeSurfaceEndpointLimit(shadow.MaximumDistanceWorld);
+    }
     Hit blocker = TraceSceneExcluding(shadow, true, uint2(triangle, NO_TRIANGLE));
     if (blocker.HasExceededStack == true)
     {
@@ -3140,7 +3149,7 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     shadow.OriginWorld = startWorld;
     shadow.DirectionWorld = segmentWorld / segmentDistance;
     shadow.MinimumDistanceWorld = 0;
-    shadow.MaximumDistanceWorld = NextFloatDown(segmentDistance);
+    shadow.MaximumDistanceWorld = ComputeSurfaceEndpointLimit(segmentDistance);
     CountQuery(inoutPath, true);
     Hit blocker = TraceScene(shadow, true);
     if (blocker.HasExceededStack == true)
@@ -3582,7 +3591,7 @@ float ComputeLightSubpathSum(LightSubpathVertex vertex, float cameraPdf)
     shadow.OriginWorld = startWorld;
     shadow.DirectionWorld = segmentWorld / segmentDistance;
     shadow.MinimumDistanceWorld = 0;
-    shadow.MaximumDistanceWorld = NextFloatDown(segmentDistance);
+    shadow.MaximumDistanceWorld = ComputeSurfaceEndpointLimit(segmentDistance);
     CountQuery(inoutPath, true);
     Hit blocker = TraceScene(shadow, true);
     if (blocker.HasExceededStack == true)
@@ -4067,7 +4076,6 @@ uint GetMediumDimension(uint depth, uint slot)
             return false;
         }
         shadow.DirectionWorld = deltaWorld / distanceWorld;
-        // The target endpoint is excluded by one representable step, as for a surface receiver.
         shadow.MaximumDistanceWorld = NextFloatDown(distanceWorld);
     }
     // The event's inside count follows from every crossing of the light ray.
@@ -4131,6 +4139,11 @@ uint GetMediumDimension(uint depth, uint slot)
         return true;
     }
 #endif
+    // Light geometry must not occlude its own sampled emission. A delta light has no geometry.
+    if (incident.HasFiniteEndpoint == true && incident.IsDelta == false)
+    {
+        shadow.MaximumDistanceWorld = ComputeSurfaceEndpointLimit(shadow.MaximumDistanceWorld);
+    }
     Hit blocker = TraceScene(shadow, true);
     if (blocker.HasExceededStack == true)
     {

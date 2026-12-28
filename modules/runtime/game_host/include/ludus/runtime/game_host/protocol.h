@@ -46,6 +46,8 @@ enum class CommandKind : uint32
     Load = 2,
     Pause = 3,
     Resume = 4,
+    /// Advance a paused session by one tick. Ok means that the tick completed. Busy with script_paused set in
+    /// Status means that it stopped at a script breakpoint: ScriptDebug finishes the same tick, so do not retry.
     Step = 5,
     Reload = 6,
     ReadProperties = 7,
@@ -55,7 +57,9 @@ enum class CommandKind : uint32
     /// ABI 1.1 capability-gated debugger extension over the existing control
     /// channel. Carries extension=1, expected_generation and bounded payload;
     /// request IDs retain/reconcile results like other mutations. Unsupported
-    /// modules reject it without entering a provider.
+    /// modules reject it without entering a provider. While Editor Pause holds
+    /// the session, it is accepted only for a suspended script. Resuming an
+    /// interrupted Step then counts its tick once and leaves the session paused.
     ScriptDebug = 11,
     /// Set the hosted session's debug speed using the boolean fast_forward field and expected_generation.
     /// SessionReady advertises fast_forward_multiplier. Status and command results report fast_forward.

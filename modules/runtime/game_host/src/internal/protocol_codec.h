@@ -113,7 +113,8 @@ struct DecodedCommand
 // Step, Reload, ApplyEdits, ReloadAsset, ScriptDebug and SetFastForward can change
 // live state. The host checks terminal state, replay, request order and capacity
 // before checking their expected generation. A partial script tick gates
-// generation-scoped commands except ScriptDebug, after the generation check.
+// generation-scoped commands except ScriptDebug and AuthorizeDebugger, after the
+// generation check. Editor Pause admits ScriptDebug only during such a tick.
 // Thanks to George Fairbanks, "Build Stable Triangles", IEEE Software 42(6),
 // pp. 112–115, Fig. 1, for pairing this contract with the native session cases.
 // https://www.georgefairbanks.com/ieee-software-v42-n6-nov-dec-2025-build-stable-triangles

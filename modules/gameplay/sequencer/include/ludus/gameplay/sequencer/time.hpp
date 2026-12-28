@@ -22,6 +22,8 @@ enum class SequenceStatus : foundation::uint8
     UnsupportedChannel, ///< The bound scene target cannot accept the channel (for example no writable transform).
     ParentCycle,        ///< The bound target's parent chain loops instead of reaching a root.
     WorldMismatch,      ///< The scene's World identity or pinned content digest differs from the sequence's.
+    /// An animated object's composed world position exceeds the float32 resolution the caller accepts.
+    InsufficientPrecision,
 };
 
 /// @brief Authored timebase of 705,600,000 ticks per second (one tick is one "flick").
@@ -76,4 +78,20 @@ struct SequenceTime final
 [[nodiscard]] SequenceStatus TryGetSequenceFrameTime(const SequenceFrameSchedule& schedule,
                                                      foundation::uint64 frameOrdinal,
                                                      SequenceTime& outTime) noexcept;
+
+/// Express an authored tick in another timebase without rounding.
+/// @param tick Time in ticks of `fromTicksPerSecond`.
+/// @param fromTicksPerSecond Positive frequency the tick is expressed in.
+/// @param toTicksPerSecond Positive frequency to convert to.
+/// @param outTick The equal time in the new timebase; replaced only on Success.
+/// @param outNearestTick Nearest source tick that converts exactly, ties choosing the earlier one:
+/// the given tick on Success, a repair candidate on InvalidKeys and unchanged otherwise.
+/// @return Success; InvalidArgument for a zero frequency; InvalidKeys when the time falls between
+/// ticks of the new timebase; OutOfRange when the converted tick exceeds uint64. Allocation-free.
+[[nodiscard]] SequenceStatus
+TryConvertSequenceTick(foundation::uint64 tick,
+                       foundation::uint32 fromTicksPerSecond, // NOLINT(bugprone-easily-swappable-parameters)
+                       foundation::uint32 toTicksPerSecond,
+                       foundation::uint64& outTick,
+                       foundation::uint64& outNearestTick) noexcept;
 } // namespace ludus::gameplay::sequencer

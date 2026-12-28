@@ -25,6 +25,14 @@ struct ResolvedWorldCamera final
     foundation::float32 ViewportAspect = gameplay::camera::DEFAULT_CAMERA_VIEWPORT_ASPECT;
 };
 
+/// The shortest decimal that reads back as value, without an exponent.
+[[nodiscard]] QString FormatCameraDecimal(foundation::float32 value);
+/// Seconds as a camera labels them: "1/60" when that names exactly the stored time, otherwise a decimal.
+[[nodiscard]] QString FormatCameraSeconds(foundation::float32 seconds);
+/// Read a decimal, or a fraction such as "1/60", in the C locale.
+/// @param outValue Replaced only when the result is true.
+[[nodiscard]] bool TryParseCameraNumber(const QString& text, foundation::float64& outValue);
+
 /// Whether a level `camera` has exactly `eye`, `target`, `up` and `fov`, with an optional `physical` block. The values
 /// are not checked.
 [[nodiscard]] bool HasStartViewMembers(const QJsonObject& camera);

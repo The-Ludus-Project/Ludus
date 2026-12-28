@@ -127,26 +127,6 @@ bool AreSceneCapturesEqual(const ReferenceCaptureDescription& left, const Refere
            left.ProbeRays.GetDataOrNull() == right.ProbeRays.GetDataOrNull() &&
            left.ProbeRays.GetSize() == right.ProbeRays.GetSize();
 }
-/// Write the uniform fields that follow a capture's view rather than its scene: the camera (WorldToClip through
-/// clipToEye, CameraPosition, OrthographicCamera), the extent with the dispatched band derived from it, and the
-/// target samples. PackGpuScene writes them for the capture it packs; a job reusing a scene packed for another
-/// capture writes its own over the packed uniform.
-/// @param clipToEye Eye-relative clip inverse of description's camera (ReferenceJob::ClipToEye after
-/// PrepareReferenceCamera).
-void WriteGpuPreviewCaptureUniform(const ReferenceCaptureDescription& description,
-                                   const math::Matrix4& clipToEye,
-                                   internal::GpuPreviewUniform& inoutUniform) noexcept
-{
-    constexpr usize TARGET_SAMPLES_COMPONENT = 3;
-    inoutUniform.ClipToEye = clipToEye;
-    inoutUniform.CameraPositionWorld =
-        GpuVector(description.CameraPosition, description.OrthographicCamera == true ? 1.0F : 0.0F);
-    inoutUniform.Dimensions[0] = description.Width;
-    inoutUniform.Dimensions[1] = description.Height;
-    // The dispatched band covers the whole extent until a tiled capture selects another.
-    internal::SetGpuPreviewTile(inoutUniform, internal::GpuPreviewTileRegion{});
-    inoutUniform.Sampling[TARGET_SAMPLES_COMPONENT] = description.TargetSamples;
-}
 bool SameGpuTexture(const rhi::TextureCpuContent& a, const rhi::TextureCpuContent& b) noexcept
 {
     return a.Bytes == b.Bytes && a.Width == b.Width && a.Height == b.Height && a.RowPitch == b.RowPitch &&
@@ -661,7 +641,7 @@ Status PackGpuScene(const ReferenceJob& job,
                                                                luminaire.BeamTwist,
                                                                0};
     }
-    WriteGpuPreviewCaptureUniform(job.Description, job.ClipToEye, outUniform);
+    internal::WriteGpuPreviewCaptureUniform(job.Description, job.ClipToEye, outUniform);
     outUniform.Dimensions[2] = job.Description.MaxDepth;
     constexpr usize FOURTH_COMPONENT = 3;
     constexpr usize RANDOM_KEY_WORD_BITS = 32;
@@ -1225,8 +1205,6 @@ std::atomic<bool> gIsWorkerPreparationHeld{false};
 std::atomic<uint64> gGpuPreviewScenePacks{0};
 /// Interval at which a held worker preparation looks again; tests only.
 constexpr time::Duration HELD_PREPARATION_POLL_INTERVAL = time::Milliseconds(1);
-/// Run a preparation's CPU stages on the calling thread; see internal::GpuPreviewScenePreparation.
-void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPreparation) noexcept;
 /// Worker lane entry: skip a preparation no job wants any longer, else run its stages.
 void ExecuteGpuPreviewScenePreparation(void* contextOrNull) noexcept
 {
@@ -1246,7 +1224,7 @@ void ExecuteGpuPreviewScenePreparation(void* contextOrNull) noexcept
         preparation.Result = Status::InvalidState;
         return;
     }
-    RunGpuPreviewScenePreparation(preparation);
+    internal::RunGpuPreviewScenePreparation(preparation);
 }
 /// Owner-thread completion: publish the result to the waiting job, or destroy an abandoned preparation.
 void CompleteGpuPreviewScenePreparation(void* contextOrNull) noexcept
@@ -2679,7 +2657,7 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     {
         if (preparationOrNull != nullptr)
         {
-            RunGpuPreviewScenePreparation(*preparationOrNull);
+            internal::RunGpuPreviewScenePreparation(*preparationOrNull);
             preparationOrNull->ReleaseInputs();
             preparationOrNull->IsComplete = true;
         }
@@ -2746,7 +2724,7 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
     {
         const internal::GpuPreviewSceneRecord& record = state.Scenes[job.Scene];
         uniform = record.PackedUniform;
-        WriteGpuPreviewCaptureUniform(description, creation.ClipToEye, uniform);
+        internal::WriteGpuPreviewCaptureUniform(description, creation.ClipToEye, uniform);
         worldTables = record.WorldTables;
         sceneCpuBytes = record.SceneCpuBytes;
         dataBytes = record.DataBytes;
@@ -2949,20 +2927,21 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
             job.ShaderTextures[textureSlot].Texture = invocationOrNull->ShaderTextures[textureSlot];
         }
     }
-    if (isBufferDispatch == true)
-    {
-        uniform.Sampling[2] |= LUDUS_GPU_PREVIEW_SCENE_WORK_FLAG;
-        uniform.Dimensions[LUDUS_GPU_PREVIEW_ROULETTE_OR_WORK_COUNT_COMPONENT] = workItemCount;
-    }
     job.Info.TargetSamples = description.TargetSamples;
     job.Info.SceneFingerprintLow = fingerprintLow;
     job.Info.SceneFingerprintHigh = fingerprintHigh;
+    uniform.Options.Y = state.Options.Exposure;
     if (invocationOrNull != nullptr)
     {
-        uniform.Sampling[2] |= invocationOrNull->Program << LUDUS_GRAPH_PASS_INDEX_SHIFT;
-        uniform.Sampling[internal::GPU_PREVIEW_SAMPLE_LIMIT_COMPONENT] = invocationOrNull->AccumulationSamples;
+        internal::WriteGraphInvocationUniform(
+            {
+                .Program = invocationOrNull->Program,
+                .AccumulationSamples = invocationOrNull->AccumulationSamples,
+                .WorkItemCount = workItemCount,
+                .ToneMappingExposure = invocationOrNull->ToneMappingExposure,
+            },
+            uniform);
     }
-    uniform.Options.Y = invocationOrNull != nullptr ? invocationOrNull->ToneMappingExposure : state.Options.Exposure;
     job.HasNativeRayInvocation = invocationOrNull != nullptr && invocationOrNull->HasNativeRayInvocation == true;
     job.IsRecordReadCompute = invocationOrNull != nullptr && invocationOrNull->IsRecordReadCompute == true;
     job.RayProgram = invocationOrNull != nullptr ? invocationOrNull->Program : 0;

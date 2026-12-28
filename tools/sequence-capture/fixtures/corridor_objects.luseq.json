@@ -1,0 +1,38 @@
+{
+  "format": "ludus.sequence",
+  "version": 1,
+  "sequence": "d9352cc4-4bd0-4010-accc-8d9c2229593b",
+  "world": {
+    "document": "0b7e8c1d-2f43-4a96-9d51-6c2e4f8a1b3d",
+    "digest": "64cf2f248a7577f2ebee2bfa83d30f8d73b12a50a7a2a7fb8df231d4433403db",
+    "path": "levels/corridor.world.json"
+  },
+  "ticks_per_second": 705600000,
+  "playback": { "start": 0, "end": 2822400000 },
+  "bindings": [
+    { "id": 1, "label": "Entrance camera", "kind": "sequence-camera",
+      "camera": { "position": [0, 1.5, 10], "rotation": [0, 0, 0, 1],
+        "lens": { "projection": "perspective-finite", "vertical_fov_radians": 1.0, "vertical_span": 14,
+                  "minimum_visible_width": 0, "near": 0.1, "far": 200 },
+        "output": 1, "revision": 1 } },
+    { "id": 2, "label": "Landmark", "kind": "world-object", "object": "777a32c8-f724-4414-96b3-3947418f594a", "subobject": 0 },
+    { "id": 3, "label": "Near object", "kind": "world-object", "object": "5d1f0e7a-93c2-4b8e-a4f6-1e2d3c4b5a69", "subobject": 0 },
+    { "id": 4, "label": "Far object", "kind": "world-object", "object": "e97786b5-3ce0-4771-a3d5-c1ea6df5959b", "subobject": 0 }
+  ],
+  "tracks": [
+    { "id": 10, "label": "Approach", "binding": 1, "channel": "camera-position", "enabled": true,
+      "keys": [ { "tick": 0, "interpolation": "linear", "value": [0, 1.5, 10] },
+                { "tick": 2822400000, "interpolation": "linear", "value": [0, 1.5, 6] } ] },
+    { "id": 11, "label": "Slide", "binding": 2, "channel": "translation", "enabled": true,
+      "keys": [ { "tick": 0, "interpolation": "linear", "value": [1, 1, -5] },
+                { "tick": 2822400000, "interpolation": "linear", "value": [-1, 2.5, -5] } ] },
+    { "id": 12, "label": "Turn", "binding": 3, "channel": "rotation", "enabled": true,
+      "keys": [ { "tick": 0, "interpolation": "linear", "value": [0, 0.0, 0, 1.0] },
+                { "tick": 1411200000, "interpolation": "linear", "value": [0, 0.9238795325112867, 0, 0.38268343236508984] },
+                { "tick": 2822400000, "interpolation": "linear", "value": [0, 0.7071067811865476, 0, -0.7071067811865475] } ] },
+    { "id": 13, "label": "Hide", "binding": 4, "channel": "visibility", "enabled": true,
+      "keys": [ { "tick": 0, "visible": true },
+                { "tick": 1411200000, "visible": false } ] }
+  ],
+  "camera_selection": [ { "start": 0, "end": 2822400000, "camera": 1 } ]
+}

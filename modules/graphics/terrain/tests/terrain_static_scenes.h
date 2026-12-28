@@ -2,7 +2,7 @@
 
 // T2 acceptance scenes shared by the native GPU suite (terrain_static_renderer_tests.cpp) and the installed-SDK
 // browser consumer (tests/sdk_consumer/terrain_static.cpp): the cooked Lagazuoi crop with its per-pixel CPU ray-cast
-// oracle, and a two-material palette ramp with its analytic oracle. Free of Catch2 and of device calls, so each
+// oracle, and a two-material palette ramp with its analytic oracle. The scene builders are device independent. Each
 // runner drives the device its own way (blocking natively, one stage per frame in the browser) and both compare
 // the same image against the same oracle.
 
@@ -17,6 +17,7 @@
 #include <ludus/graphics/terrain/terrain_patch_mesh.h>
 
 #include "terrain_test_fixtures.h"
+#include <ludus/graphics/terrain/terrain_static_renderer.h>
 
 namespace ludus::graphics::terrain::testing
 {
@@ -91,12 +92,37 @@ struct SceneComparison final
 /// Cook the Lagazuoi crop into 2x2 pages of 30 cells, one material per 15-cell patch, with a close oblique camera.
 [[nodiscard]] bool TryBuildLagazuoiScene(TerrainScene& outScene) noexcept;
 
-/// 20-cell pages, finest strides 1,1,2,4. A hole removes two triangles, stitching removes ten and five.
+/// 20-cell pages, selected strides 1,1,2,4. A hole removes two triangles, stitching removes ten and five.
 inline constexpr foundation::usize STITCH_TRIANGLES = 798 + 790 + 195 + 50;
-/// Build a grazing orthographic view that exactly frames a flat cut with one authored hole.
-[[nodiscard]] bool TryBuildStitchScene(foundation::float32 eyeHeightMetres, TerrainScene& outScene) noexcept;
-/// All pixels, including both seams, are red except the analytical hole rectangle.
-[[nodiscard]] SceneComparison CompareStitchImage(foundation::BorrowedView<const foundation::uint8> pixels) noexcept;
+/// Sweep a quantized seam at three grazing angles before and after editing one patch interior.
+inline constexpr foundation::usize STITCH_ANGLES = 3;
+inline constexpr foundation::usize STITCH_FRAMES = 2 * STITCH_ANGLES;
+inline constexpr foundation::StaticArray<foundation::float32, STITCH_ANGLES> STITCH_HEIGHTS_METRES{4, 8, 16};
+/// The camera frames the entire cut. The outer edges and opening stay at height zero.
+[[nodiscard]] bool TryBuildStitchScene(foundation::usize frame, TerrainScene& outScene) noexcept;
+/// A seventh view crops to the last two patches, keeping the resident revision.
+inline constexpr foundation::usize STITCH_VIEWS = STITCH_FRAMES + 1;
+inline constexpr foundation::usize STITCH_PAGES = 4;
+inline constexpr foundation::StaticArray<foundation::uint16, STITCH_PAGES> STITCH_IDS{1, 2, 3, 4};
+
+/// Bounded test candidate. Only valid between publication and the next view change.
+struct TerrainCutReplay final
+{
+    rhi::BufferHandle Vertices{};
+    rhi::BufferHandle Indices{};
+    foundation::uint32 IndexCount = 0;
+    foundation::uint32 VertexCount = 0;
+
+    [[nodiscard]] bool
+    TryPrepare(rhi::DeviceHandle device, const TerrainStaticRenderer& renderer, const TerrainScene& scene) noexcept;
+    [[nodiscard]] TerrainRenderStatus Record(rhi::DeviceHandle device,
+                                             const TerrainStaticRenderer& renderer) const noexcept;
+    void Destroy(rhi::DeviceHandle device) noexcept;
+};
+
+/// Each patch uses a distinct material channel to identify ownership, except the analytical hole.
+[[nodiscard]] SceneComparison CompareStitchImage(foundation::BorrowedView<const foundation::uint8> pixels,
+                                                 bool isSparse = false) noexcept;
 
 /// Nearest-hit material class (or LAGAZUOI_MATERIAL_COUNT for sky) of every pixel centre, ray cast on the CPU
 /// through each decoded page of the scene; row-major from the top-left pixel.

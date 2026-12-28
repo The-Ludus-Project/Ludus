@@ -1,7 +1,10 @@
 #include <ludus/gameplay/sequencer/camera_rail.hpp>
+#include <ludus/gameplay/sequencer/scene_extraction.hpp>
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+
+#include <string_view>
 
 namespace
 {
@@ -127,6 +130,63 @@ bool ExerciseInstalledLensTrack() noexcept
            TryEvaluateSequenceCamera(sequence, 1, { .Tick = 1 }, sample) == SequenceStatus::Success &&
            ludus::foundation::math::Abs(sample.Optics.ApertureDiameter - APERTURE_WORLD) <= APERTURE_TOLERANCE;
 }
+
+/// A moved parent carries its untracked child, halfway between two keys.
+bool ExerciseInstalledSceneExtraction() noexcept
+{
+    using namespace ludus::gameplay::sequencer;
+    namespace foundation = ludus::foundation;
+    namespace identity = foundation::identity;
+
+    constexpr std::string_view PARENT = "2f0c4f0e-6a53-4d43-9d3e-0c3b9f7a1b52";
+    constexpr std::string_view WORLD = "8a9f6f4e-1f64-4c0b-8f55-7a3f0d6c2e11";
+    constexpr foundation::uint64 END = 25;
+    constexpr foundation::uint64 LAST_KEY = END - 1;
+    identity::SourceObjectId parent;
+    identity::AssetId world;
+    if (identity::TryParseUuid(PARENT.data(), PARENT.size(), identity::UuidPolicy::RequireVersion4, parent.Value) !=
+            identity::UuidStatus::Success ||
+        identity::TryParseUuid(WORLD.data(), WORLD.size(), identity::UuidPolicy::RequireVersion4, world.Value) !=
+            identity::UuidStatus::Success)
+    {
+        return false;
+    }
+    foundation::StaticArray<SequenceSceneTarget, 2> targets{};
+    targets[0].Object = parent;
+    targets[0].CanWriteLocalTransform = true;
+    targets[1].LegacyKey = "child";
+    targets[1].BaseTransformLocal.Translation = {0, 1, 0};
+    targets[1].ParentIndex = 0;
+    const SequenceBinding binding{ .BindingId = 1, .Kind = SequenceBindingKind::WorldObject, .Object = parent };
+    const foundation::StaticArray<SequenceVectorKey, 2> keys{{{0, {0, 0, 0}}, {LAST_KEY, {4, 0, 0}}}};
+    const SequenceTrack track
+    {
+        .TrackId = 1,
+        .BindingId = binding.BindingId,
+        .Channel = SequenceChannel::Translation,
+        .VectorKeys = keys.AsView(),
+    };
+    PreparedSequenceScene scene;
+    SequenceDiagnostic diagnostic;
+    foundation::StaticArray<SequenceTargetOverride, 2> overrides{};
+    return TryPrepareSequenceScene(
+               {
+                   .World = { .Document = world },
+                   .TicksPerSecond = LAST_KEY,
+                   .PlaybackEndTick = END,
+                   .Bindings = {&binding, 1},
+                   .Tracks = {&track, 1},
+               },
+               { .WorldDocument = world, .SceneRevision = 1, .Targets = targets.AsView() },
+               {},
+               scene,
+               diagnostic) == SequenceStatus::Success &&
+           scene.GetOverrideCount() == overrides.GetSize() &&
+           TryExtractSequenceOverrides(scene, { .Tick = LAST_KEY / 2 }, {overrides.GetData(), overrides.GetSize()}) ==
+               SequenceStatus::Success &&
+           overrides[1].TargetIndex == 1 && overrides[1].LocalToWorld.Translation.X == 2 &&
+           overrides[1].LocalToWorld.Translation.Y == 1;
+}
 } // namespace
 
 bool ExerciseInstalledSequencer() noexcept
@@ -150,5 +210,5 @@ bool ExerciseInstalledSequencer() noexcept
     return TryEvaluateSequenceCamera(sequence, 1, time, sample) == SequenceStatus::Success &&
            sequence.GetCameraCount() == 1 && sample.Pose.Position.X == position.PositionWorld.X &&
            sample.Pose.Position.Y == 2 && sample.Pose.Position.Z == 3 && ExerciseInstalledCameraRail() == true &&
-           ExerciseInstalledLensTrack() == true;
+           ExerciseInstalledLensTrack() == true && ExerciseInstalledSceneExtraction() == true;
 }

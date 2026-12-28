@@ -4,11 +4,12 @@ Status: design recorded November 2, 2026, against `ec0cd669`. SQ0 is
 implemented: the runtime sampler under [runtime sampling](#runtime-sampling),
 and source/cooked sequence assets, durable binding resolution and camera
 selection under [sequence assets and binding resolution](#sequence-assets-and-binding-resolution).
-The SQ1 camera-only capture runner, its raster producer and the
-`ludus-sequence-capture` command are implemented; see
-[run a sequence capture](#run-a-sequence-capture). The native editor can
-[author and scrub an object rotation](#key-a-hinge-in-the-world-viewport).
-General multitrack editing and object-track capture remain proposed.
+The capture runner, its raster producer and the `ludus-sequence-capture`
+command are implemented for camera and object tracks (SQ1 and SQ2); see
+[run a sequence capture](#run-a-sequence-capture). The native editor
+[authors a sequence](#author-a-sequence-in-the-world-viewport) of object and
+camera tracks. Generated traversals, converged graph capture and the editor's
+**Render image sequence** job remain SQ3.
 Existing camera, geometry and capture facilities are identified under
 [integration](#integration-and-ownership).
 [World Demo playback](#world-demo-playback) samples camera and object tracks
@@ -214,8 +215,8 @@ overrides, its frozen parent-local base values and its parent index.
 
 Every failure fills a `SequenceDiagnostic` with the binding, track(s), interval
 or target involved, and preserves any accepted plan. The plan retains no pointer
-to the definition or catalog. Parent composition into world `Affine3` values
-and applying the overrides to a candidate extraction remain adapter work.
+to the definition or catalog. [Extract object overrides](#extract-object-overrides)
+composes parents and samples complete packets from it.
 
 `TryEvaluateSequenceCameraSelection` returns the camera and interval index at a
 time. Intervals are half-open, so a time exactly on a boundary selects the later
@@ -398,18 +399,50 @@ installed runtime does not need it; the installed `ludus-sequence-capture`
 executable links it statically. The cooked decoder therefore stays beside the
 cooker rather than in `Resources` for now.
 
-### Rotation key editing
+### Edit a sequence
 
-The in-tree SequenceContent document provides shared commands to add an object
-rotation track, set its key at an authored tick, and move a key within its
-track. This is the command layer for the SQ2 Editor workflow. A command
-validates a candidate against the same rules as source read, cook and
-capture. A failed edit keeps the sequence and names the affected field.
-Setting a key at an occupied tick replaces its pose. Moving a key to an
-occupied tick reports the collision so the editor can ask the author to
-choose another time. Other tracks keep their own key times and poses.
-These edits apply only to the sequence document. Viewport gizmo integration
-and the timeline remain part of [the author workflow](#author-workflow).
+`sequence_edit.h` in the in-tree SequenceContent library holds the authoring
+commands that every editing surface shares. They add, retarget and remove
+bindings; add, mute, reorder and remove tracks; set, move, shift and remove keys
+of any channel; edit camera cuts and the playback range; and convert the timebase.
+
+- **One command is one edit.** A command works on a private copy, validates it
+  against the same rules as source read, cook and capture, then replaces the
+  document. A rejected edit changes nothing and names the field.
+- **Identity, not position.** Commands name tracks and bindings by ID and keys by
+  track ID and authored tick. Reordering rows changes no sampled value. A new
+  row never takes an ID that is still in use.
+- **Collisions are refused.** Setting a key at an occupied tick replaces its value.
+  Moving or shifting a key onto another one fails and names it.
+- **Conflicting writers name both tracks.** Muted tracks may share a channel;
+  enabling a second writer fails.
+- **Timebase conversion is exact.** `TryConvertSequenceTimebase` never rounds. It
+  returns the first time that has no whole tick in the new timebase.
+
+The caller owns undo history. These commands never change the World.
+
+### Extract object overrides
+
+`TryPrepareSequenceScene` (`scene_extraction.hpp` in `Ludus::GameplaySequencer`)
+pairs a resolved plan with the hierarchy of its catalog.
+`TryExtractSequenceOverrides` then writes one `SequenceTargetOverride` per
+affected target at an absolute time, without allocating. An affected target has
+an object binding, or descends from a target whose transform is animated.
+
+- Parents are composed before children into `Affine3`, whatever the catalog
+  order, so a rotating child under a nonuniformly scaled parent keeps its shear.
+  An unbound ancestor or descendant may have any finite TRS.
+- Visibility belongs to its target and is not inherited.
+- Preparation checks every key against `PositionResolutionWorld` (1/256 world
+  unit by default). When float32 positions would be coarser, it fails with
+  `InsufficientPrecision`, the responsible track and the achievable resolution.
+- The adapter applies the packet to a candidate extraction. The editor preview
+  and the capture runner use the same call at the same exact time.
+
+`ludus_gameplay_sequencer_tests` covers shear, sibling isolation, import bases,
+visit order, output preservation, a 270° turn through a middle key with either
+quaternion sign, rotor phase against an animated root, world positions under a
+moving parent and the precision budget.
 
 ## Author workflow
 
@@ -517,7 +550,7 @@ Choose the timebase so authored keys land on the grids the sequence uses. A
 timebase of 24 or 48000 ticks per second serves one native rate, but 48000 cannot
 key a 90 Hz frame (`533 1/3` ticks). `FLICKS_PER_SECOND` (705,600,000) puts every
 frame of 24 to 144 Hz, the NTSC `/ 1001` rates and the common 8 to 192 kHz audio
-sample rates on whole ticks; **Create sequence** in SQ2 should default to it. The
+sample rates on whole ticks, and **New Sequence** uses it. The
 uint32 timebase field holds it, and `MAX_SEQUENCE_SPAN_TICKS` still allows a
 147-day span. Output frames that fall between ticks remain exact rationals either way.
 
@@ -661,6 +694,91 @@ the baseline; they must reuse addressed randomness and stable object identities.
 
 ## Preview and editor interaction
 
+### Author a sequence in the World viewport
+
+Save the World, open **Sequencer** in the World toolbar and select **New
+Sequence**. A new clip spans two seconds on the flick timebase. The outline
+lists tracks and keys as text beside a canvas that shows the keys on a time ruler.
+The World and its undo history stay unchanged while a sequence is edited.
+
+![Sequencer above the World viewport: a track outline and time ruler, a refused key time with two repair buttons, and the crate drawn at its sampled pose](../assets/editor/sequence-timeline.png)
+
+*Key time 0 s was refused because another key holds it. The typed value and the
+last accepted preview stay, and the repairs appear beside the field.*
+
+**Key an object.** Select an entity with a transform, move the playhead and pose
+it with the viewport's Move, Rotate or Scale tool. **Set Key** stores the shown
+channel at the playhead; seeking first returns to the authored sequence pose.
+Object keys are parent-local. **Edit → Key World Position…** converts a World
+position through the parent at that exact time. Escape cancels a drag.
+
+**Key a camera.** Frame the shot and choose **Edit → Add Camera from View**. The
+**View** choice switches between the **Editor camera**, the **Sequence camera** and
+**Pilot camera**. Navigating the editor camera never changes a key. In Pilot,
+navigation starts at the shot and **Set Camera Key** stores the new pose. **Cut
+to Camera** starts a camera at the playhead. Object keys are untouched, so a
+recorded action can be reframed freely.
+
+**Edit a physical camera's lens.** The timeline shows the lens tracks of a
+[physical camera](#physical-lens-tracks) with their units, such as
+`f/2.8`, `1/50 s` and `infinity`, and edits, moves, shifts and removes their keys
+like any others. The **Sequence camera** view fits the sensor to the viewport's
+current shape. **Set Camera Key** stores only the pose of such a camera, because
+its settings and lens tracks define the lens. Adding physical settings or a new
+lens track still takes an edit of the `.luseq.json` file. An RT1 capture taken
+from the **Sequence camera** view is a pinhole; the World camera's settings do not
+apply to it.
+
+**Edit keys.** Drag a key, or select its row and edit **Key time**, **Value** and
+**Blend** below the outline. Dragging snaps to whole frames; hold Alt for the
+exact tick. Every operation is also in the **Edit** and **Timing** menus and in
+the row's context menu; none needs the Properties panel.
+
+| Key | Command (with the outline or canvas focused) |
+| --- | --- |
+| Space | Play or pause |
+| `[` and `]` | Previous and next key |
+| `,` and `.` | Previous and next frame |
+| Ctrl+Home, Ctrl+End | Playback start and end |
+| S, F2, Delete | Set, edit and delete a key |
+| C, M | Cut to camera, mute track |
+| Alt+Up, Alt+Down | Move the track one row |
+| `+`, `-`, `0` | Zoom in, zoom out, zoom to range |
+| Ctrl+Z, Ctrl+Shift+Z | Undo and redo |
+
+Shortcuts use Command instead of Ctrl on macOS.
+
+**Retime.** **Shift Track…** and **Shift from This Key…** move one channel's keys
+and leave the others alone. **Align to Key** copies the exact time of a key on
+another track. **Timing** sets the display unit (seconds or frames), looping,
+the playback range and the timebase. A time marked `≈` is rounded for display;
+the key keeps its exact tick.
+
+**Read the preview.** The line under the outline separates what the viewport is
+*showing* from what was *requested* while an image is still on its way, with the
+keys around each time. A late image never replaces a newer one. Play follows the
+clock and may skip images; seeking to a time evaluates the same pose.
+
+**Repair a problem.** A rejected edit appears beside the key editor with the
+reason and up to two repairs, and the last accepted preview stays on screen:
+
+| Problem | Repair offered |
+| --- | --- |
+| A key already has that time | Move to the next free frame, or replace that key after a confirmation |
+| Two enabled tracks write one channel | Mute the named track |
+| A turn of more than 180° between two keys | Add the middle key that keeps its direction |
+| A target is missing | Rebind the row to the selected entity, or remove its tracks after a confirmation that lists them |
+| A time has no whole tick in a new timebase | Names the time to move first |
+| Positions too far from the origin | Names the track and the achievable resolution |
+
+**Save.** **Save** writes the clip beside its World and lists it under **Sequences**
+in Project Explorer. Opening it there, or through **Browse Sequences**, brings up
+its World and timeline. Each clip keeps its own history. **Apply Pose to World**
+is a separate World edit with its own undo; it stops the preview first.
+
+Version-1 World bindings are pinned to the saved file, so save placement changes
+before creating a clip. Version-2 bindings use the World and entity UUIDs.
+
 ### Key a hinge in the World viewport
 
 In a default World, keep the existing door leaf and handle in their closed
@@ -678,33 +796,14 @@ out-of-range local Transform leaves the previous World in place.
 
 1. Save the World and select the hinge in the hierarchy. For an imported
    assembly, select the mesh with the authored pivot and its existing children.
-2. Open **Sequencer** in the World toolbar and select **New Sequence**. At tick zero,
-   select **Set Rotation Key** to capture the closed pose.
-3. Move the playhead to the opening time. A new clip spans two seconds on
-   the flick timebase. Its slider steps through 60 frames per second.
-   Drag a ring with the viewport's **Rotate** tool to pose the hinge and
-   select **Set Rotation Key**. Scrubbing before keying returns to the
-   authored sequence pose.
-4. Drag the playhead or use the tick field to inspect the swing. **Go to
-   key** jumps to an authored key. **Undo Key** and **Redo Key** edit the
-   sequence history. **Stop Preview** restores the authored World pose.
-5. Use **Save** and enter a sequence name. The Editor saves the sequence
-   beside its World and lists it under **Sequences** in Project Explorer.
+2. Select **New Sequence**. At tick zero, choose the **Rotation** channel and
+   **Set Rotation Key** to capture the closed pose.
+3. Move the playhead to the opening time. Drag a ring with the viewport's
+   **Rotate** tool to pose the hinge and select **Set Rotation Key**.
+4. Drag the playhead to inspect the swing, then **Save** the clip.
 
-Open a saved sequence from Project Explorer to bring up its World and
-timeline. **Browse Sequences** in the timeline takes you to the same list,
-where you can search by name. Drag the playhead to preview the clip in the
-viewport. The current timeline supports an object rotation track.
-
-This timeline edits one enabled object rotation track in the native World
-render-graph viewport. It samples the existing Sequencer quaternion track
-and composes its pose with the assembly's authored placements. Scrubbing
-changes the viewport extraction for the selected tick. The World and its
-undo history retain the authored placement. Version-1 World bindings are
-pinned to the saved file, so save changes to a hinge's placement before
-creating a sequence for that revision. A version-2 sequence binds by the
-World and entity UUIDs. Transform-only hinges support Sequencer preview.
-**Interact Sequence** in Play still requires an imported mesh target.
+Transform-only hinges support Sequencer preview. **Interact Sequence** in Play
+still requires an imported mesh target and one enabled rotation track.
 
 ### Rebind a rotation after saving a version-1 World
 
@@ -745,31 +844,19 @@ by Raster preserves both. Preparing a collider under a non-uniformly scaled or
 sheared parent fails with a repair naming the collider and its parent scale.
 Sound and screen fade use separate actions.
 
-Add a **Sequence** document tab with a time ruler, playhead, transport controls
-and rows grouped by bound object/camera. The World viewport remains the visual
-surface. It shows a visible **Sequence preview** state and a choice between the
-sequence camera and a detached editor camera. Detached navigation never edits
-camera keys or changes the camera chosen by export.
+### Preview contract
 
-Support add/bind track, Set key from the current pose, numeric key editing,
-delete/move keys, channel mute, frame stepping, range selection and **Render
-image sequence**. Keep auto-key off initially. A viewport manipulation during
-sequence editing previews a candidate; **Set key** commits it to the sequence.
-An explicit **Apply pose to World** is a separate, validated World edit with Undo.
-Do not update World history on every playback sample.
+The World viewport remains the visual surface. The built-in views (Solid, Albedo
+and Lit) and the project render graph draw the same sampled poses and hidden
+objects. A baked object that the sequence moves uses its realtime material until
+the preview stops, because its lightmap belongs to the authored pose.
 
-Menus, keyboard commands and timeline context menus share document operations.
-Every field available in the inspector is also reachable from the track/key
-context editor, with Properties hidden. A drag is one transaction; Escape or
-lost capture cancels it. A rejected key move shows its collision and repair next
-to that key editor and preserves the accepted draft and buffered input.
-
-Missing targets show the binding and offer **Rebind**. Conflicting writers offer
-**Mute track** or an explicit replacement. A destructive repair, such as removing
-keys or tracks, names exactly what will change in a confirmation with Cancel as
-default and commits repair plus edit in one undo step. Safe normalization during
-preparation may be automatic only within the documented quaternion tolerance;
-larger errors preserve authored values and request a fix.
+Edits, menus, keyboard commands and context menus share document operations, and
+one drag is one transaction. A rejected edit keeps the accepted draft, the typed
+input and the last drawable image. Deleting tracks and rebinding keep one undo
+step. Auto-key is off: a viewport manipulation previews a candidate and **Set Key**
+commits it. The editor's **Render image sequence** job belongs to SQ3; until then use
+[the capture command](#run-a-sequence-capture).
 
 Interactive playback may skip presentations to follow its preview clock; export
 never skips requested frames. Each preview sample still uses absolute time.
@@ -931,16 +1018,17 @@ Separate capability skips from passes in CI.
 
 ## Run a sequence capture
 
-SQ1 renders a camera-only sequence as independent raster images. The installed
+The command renders a sequence's cameras, object transforms and visibility as
+independent raster images. The installed
 `Ludus::RuntimeSequenceCapture` library (`modules/runtime/sequence_capture`) has
 three parts, and the `ludus-sequence-capture` command
 (`tools/sequence-capture`) drives them for the built-in corridor World.
 
 | Header | Contract |
 | --- | --- |
-| `plan.hpp` | `TryPrepareSequenceCapture` validates the definition, rejects every enabled object track as `UnsupportedAnimation`, resolves bindings against the catalog (pinning the World identity and digest), checks rate, extent, encoded image size and range, then samples every requested ordinal. `TryGetSequenceCaptureFrame` maps one absolute ordinal to its exact time, selected camera and camera values. |
+| `plan.hpp` | `TryPrepareSequenceCapture` validates the definition, rejects an enabled object track that its target cannot accept as `UnsupportedAnimation`, resolves bindings against the catalog (pinning the World identity and digest), checks rate, extent, encoded image size and range, then samples every requested ordinal. `TryGetSequenceCaptureFrame` maps one absolute ordinal to its exact time, selected camera and camera values, and `TryExtractSequenceCaptureOverrides` its object overrides. |
 | `runner.hpp` | `SequenceCaptureRunner` advances one step per `Service` call with one frame in flight. It publishes `frame-NNNNNN.png` only where no file exists, then replaces `run.json` through a compare-and-swap of its own last revision. The manifest record commits the frame; sequence time advances only after it. Failure and `Cancel` abandon the frame in flight and keep committed images. |
-| `raster.hpp` | `RasterSequenceFrameRenderer` draws through `RasterViewport` on a headless device. It waits until the requested view is drawable (`RasterViewport::HasPendingView`), draws once, waits for the submission and reads the display image back in bands. It releases each ticket and the display lease only after copying their bytes. |
+| `raster.hpp` | `RasterSequenceFrameRenderer` draws through `RasterViewport` on a headless device. Each frame poses a new scene snapshot from the overrides and omits hidden targets; the base scene stays unchanged. It waits until the requested view is drawable (`RasterViewport::HasPendingView`), draws once, waits for the submission and reads the display image back in bands. It releases each ticket and the display lease only after copying their bytes. |
 
 Absolute ordinals count from the playback start tick. Each frame is sampled from
 its ordinal alone, so a subset run and a complete run render an ordinal
@@ -971,7 +1059,7 @@ Mesa lavapipe is enough. The installed SDK puts the command in `bin/`.
 | --- | --- |
 | `--sequence FILE` | `.luseq.json` source. It must name the corridor World and its digest (`acceptance.py --world-digest` prints it). |
 | `--output DIRECTORY` | Existing directory without `run.json`. Create it first; a run never overwrites earlier images. |
-| `--world corridor` | The only World this command renders until the SQ2 scene adapter exists. |
+| `--world corridor` | The only World this command renders. Project Worlds need the SQ3 job. |
 | `--width`, `--height` | Image extent, default 320 by 180. The encoded image must fit 32 MiB. |
 | `--rate N[/D]` | Output rate, default 24; `N` means `N/1`. Both parts must be positive. |
 | `--first`, `--count` | Absolute ordinal range; a zero or missing count runs to the playback end. |
@@ -983,14 +1071,20 @@ usable device, with the backend named and nothing written; 4 output directory
 unavailable or already used; 5 a frame failed. On a failed or cancelled run,
 the committed images stay valid. Start again in another directory.
 
-`run.json` (`format` `ludus.sequence-capture`, version 1) records the state
+`tools/sequence-capture/fixtures/corridor_objects.luseq.json` animates objects in
+the same World: a landmark that moves and rotates, a turning box and a visibility
+step on the frame of the cut.
+
+`run.json` (`format` `ludus.sequence-capture`, version 2) records the state
 (`running`, `complete`, `cancelled` or `failed`) and the first failure with its
 ordinal. It also records the sequence identity and SHA-256, the World,
 backend, adapter and renderer profile, and the history mode. Run fields are
 the timebase, playback range, rational rate, ordinal range and extent. Each
 frame record holds its ordinal and exact time (`tick` plus
 `numerator/denominator`), the selected camera binding and interval, the
-position, orientation and lens, and the image name and SHA-256. On Mesa the
+position, orientation and lens, and the image name and SHA-256. Its `objects`
+member (new in version 2) holds the number of object overrides and the SHA-256 of
+their sampled values, so two runs can prove that they drew the same poses. On Mesa the
 adapter name identifies the llvmpipe driver. The RHI does not report driver
 versions.
 
@@ -999,8 +1093,10 @@ versions.
 `ludus_runtime_sequence_capture_tests` (CPU, every pull request) checks
 96 frames at `n / 24` seconds and the analytic first, middle and last cameras
 across the cut. A 30000/1001 rate keeps exact fractional ticks. It also covers
-subset and full sampling parity, rejected settings that preserve the plan, the
-unsupported object track, World digest pinning and PNG structure. A fake
+subset and full sampling parity, rejected settings that preserve the plan, World
+digest pinning and PNG structure. Object cases check that each frame samples at
+its own time, that retiming one channel or reframing the camera leaves every
+other override equal, and that a track its target cannot accept is refused. A fake
 renderer delays every frame. All 96 ordinals still commit in order, no image
 appears before its record and delayed and prompt runs write identical bytes.
 The tests also cover failure, cancellation and refusing to overwrite.
@@ -1022,7 +1118,11 @@ It checks the following, independently of the engine:
   run's times, cameras and pixels.
 - A control sequence yaws the target camera 15 degrees. Its frame 48 fails
   the same landmark check.
-- Rerunning into a used directory, adding an object track and, on Linux,
+- With `corridor_objects`, the moving landmark matches its own projection, the
+  turned box ends where its outermost corner projects and the hidden object
+  disappears exactly at frame 48. The last frame captured alone has the same
+  object digest and pixels within one step as in the complete run.
+- Rerunning into a used directory, binding a missing object and, on Linux,
   pointing `VK_ICD_FILENAMES` at a missing driver are refused without
   committed images.
 
@@ -1030,8 +1130,29 @@ Limits: the profile is `raster-flat-unlit`. Corridor colors are authored flat
 materials; there are no scene lights, shadows or lit materials. Images are
 display-encoded sRGB RGBA8 PNGs with stored (uncompressed) deflate blocks;
 they are larger than compressed PNGs and contain no linear radiance. A run
-admits at most 16,384 images. Resume, browser export, Windows, Worlds other
-than the corridor and object tracks remain later phases.
+admits at most 16,384 images. Resume, browser export, Windows, and Worlds
+other than the corridor remain later phases.
+
+### Editor acceptance evidence
+
+`ludus_editor_world_sequence_timeline` runs every pull request with the Properties
+panel absent. It covers concurrent tracks with mute, undo, save and reopen;
+conflicting writers; retiming; keyboard editing in the outline; shear under a
+scaled parent; world-position keys; requested and presented times while images lag;
+drag snapping, Escape and selection across zoom; alignment; looping, the exclusive
+end and visibility steps; exact timebase conversion; long turns; reframing;
+isolated sequences and missing targets; the precision limit; and **Apply Pose to
+World**. Each case checks that the World document and file stay unchanged.
+
+The `[sequence-viewport]` case renders on the device: it checks that tracked poses
+reach the pixels, that a hidden object disappears and that the last image survives
+a failed edit. It needs `portable-raster`; the evidence so far is lavapipe.
+
+These author trials from the SQ2 plan need people and have not been run: spatial
+motion traces and trajectory scrubbing, spatial markers, low-resolution scrubbing,
+performed motion, adjustable drag precision, coupled dolly and zoom, paint-style
+muting, and density or overview strips. Add one only after authors report the
+problem it addresses.
 
 ## Integration and ownership
 
@@ -1042,9 +1163,9 @@ than the corridor and object tracks remain later phases.
 | `SequenceFormat` (SQ0) | Header-only Base-dependent cooked tags, versions, widths and limits; serialize fixed-width fields explicitly, never host structs/padding |
 | `SequenceContent` (SQ0) | Source parsing, canonical writing, validation, deterministic cooking and validating decoding; depends on runtime math/evaluation contracts, never the renderer |
 | `GameplaySequencer` (SQ0) | Typed immutable plan, binding resolution against an adapter catalog, binding/channel conflict checks and allocation-free absolute-time evaluation; depends on Foundation and GameplayCamera, not Qt, Platform, RHI or World component layouts |
-| Scene adapter | Resolve source objects and apply value packets to candidate render extraction; game-specific World access stays outside GameplaySequencer |
+| Scene adapter (SQ2) | `scene_extraction.hpp` samples portable override packets. The editor's `sequence_scene_adapter` builds the catalog from a World and applies packets to the preview extraction; the capture command does so for the corridor. World access stays outside GameplaySequencer |
 | GraphicsRenderer | Existing `CameraSample` adapter, scene submission, GPU ownership and `RenderGraphCapture`; add the missing portable raster single-frame capture boundary |
-| `RuntimeSequenceCapture` (SQ1) | Camera-only preflight, the one-frame-in-flight runner, its committed-frame manifest and the `RasterViewport` producer; no editor or Qt dependency. Scene-adapter freezing and graph capture remain SQ2/SQ3 |
+| `RuntimeSequenceCapture` (SQ1, SQ2) | Preflight, the one-frame-in-flight runner, its committed-frame manifest and the `RasterViewport` producer with object overrides; no editor or Qt dependency. Project World freezing and graph capture remain SQ3 |
 | Editor / CLI | Document commands, sequence editing, job controls and filesystem/export adapters; both call the same runtime runner |
 
 SequenceFormat's wire records store identity bytes; typed UUID conversion belongs
@@ -1074,9 +1195,9 @@ or GPU behavior as browser support.
 
 | Phase | Deliverable | Required evidence |
 | --- | --- | --- |
-| SQ0: asset and sampler (implemented; parent composition moves to the SQ2 adapter) | Schema, bindings, preparation, Step/Linear TRS, quaternion rotation, visibility and camera/lens/cuts | Boundary/time overflow, duplicate keys, unit/finite checks, channel conflicts, parent validation, missing bindings, precision and output preservation; reordered seeks equal direct evaluation |
+| SQ0: asset and sampler (implemented) | Schema, bindings, preparation, Step/Linear TRS, quaternion rotation, visibility and camera/lens/cuts | Boundary/time overflow, duplicate keys, unit/finite checks, channel conflicts, parent validation, missing bindings, precision and output preservation; reordered seeks equal direct evaluation |
 | SQ1: camera traversal capture (implemented; see [evidence](#acceptance-evidence)) | Camera-only sequence, independent raster images, runtime runner and SDK/CLI consumer | Exact frame count/times; no skipped frames under injected preparation/readback delay; source pinning; offscreen readback ownership; same ordinal in subset/full capture; reset evidence |
-| SQ2: editor and object tracks | Shared sequence commands, pilot/Set key, override extraction, animated object capture and complete UI failure paths | Properties-hidden edits, cancel/Undo, World save unchanged by playback, rejected edits preserving drafts, stale jobs, last drawable during pending/failure and correct new publication |
+| SQ2: editor and object tracks (implemented; see [evidence](#editor-acceptance-evidence)) | Shared sequence commands, pilot/Set key, override extraction, animated object capture and complete UI failure paths | Properties-hidden edits, cancel/Undo, World save unchanged by playback, rejected edits preserving drafts, stale jobs, last drawable during pending/failure and correct new publication |
 | SQ3: generators and converged graphs | Path/distance timing, generation preview/transactions, graph capture profile and linear artifacts | Bounded path error, frame reset/seed repeatability, exact per-image counts, animated scene rebuild correctness, graph and raster profile distinction |
 | SQ4: operational qualification | Validated resume if supported, CI fixture, native platform matrix, separately qualified browser capabilities | Cancel/device-loss/disk-full/crash recovery, hashes, memory bounds, SDK parity, complete manifest criteria, visual and numerical comparisons |
 
@@ -1149,3 +1270,26 @@ Controls for Interactive Cinematography with 360 Video*, UIST 2017](https://peop
 aligning important content across shot boundaries informs the cut landmark
 check. Ludus asks the same attention-continuity question of a conventional
 raster cut with authored poses, and adds a misoriented control shot.
+
+The SQ2 acceptance cases adapt published interaction and animation work, as
+reviewed in [issue #1189](https://github.com/The-Ludus-Project/Ludus/issues/1189).
+Thanks to the authors:
+
+- Ronald J. Hackathorn, [*Anima II: A 3-D Color Animation System*](https://ohiostate.pressbooks.pub/app/uploads/sites/45/2017/09/animaII-hackathorn.pdf),
+  SIGGRAPH '77, §3.3: independent object motions on one timeline.
+- Julian Gomez, [*Twixt: A 3D Animation System*](https://diglib.eg.org/items/c3111e0c-4a39-46c5-8c66-051e17651ab5),
+  EG '84, §§2.2, 3.1 and 3.3: retiming one parameter track.
+- Mina Huh et al., [AVscript](https://www.yihaopeng.tw/pdf/CHI23_AVScript.pdf#page=6), CHI 2023,
+  §§4.2.2–4.2.3: a navigable textual outline, here of exact authored keys.
+- Nadia Magnenat-Thalmann and Daniel Thalmann, [*Subactor Data Types as Hierarchical Procedural Models for Computer Animation*](https://diglib.eg.org/items/355f283c-4494-49bf-9c2b-7ba71ff4bb54),
+  EG '85, §§1–3: local motion inside a moving parent.
+- Scott Snibbe, [*A Direct Manipulation Interface for 3D Computer Animation*](https://diglib.eg.org/items/95c4fae6-022a-40a8-a2b0-b37bb3bb5ea3),
+  EG '95: a spatial goal at an explicit time, here a parent-local key.
+- Paul André et al., [*Continuum*](https://www.cs.cmu.edu/~pandre/pubs/continuum-uist07.pdf), UIST 2007:
+  hierarchical detail independent of temporal zoom.
+- Shen et al., [CAST+](https://www.yunhaiwang.net/tvcg2024/castplus/CASTPlus.pdf), TVCG 31(2):
+  aligning keys across tracks, here without a persistent link.
+- Andrew J. Hanson, [*Quaternion Applications*, part I](https://legacy.cs.indiana.edu/ftp/hanson/Siggraph12QuatCourse/course_20_2012.part1.pdf),
+  SIGGRAPH Asia 2012: rotation direction through intermediate orientations.
+
+No code was adopted from these works.

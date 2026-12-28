@@ -346,7 +346,7 @@ struct ViewDescription final
     bool Reference = false;
     /// L5 diagnostic: evaluate all admitted lights while retaining ordinary culling/batching.
     bool DirectLighting = false;
-    /// Enable authored screen-size LOD and distance LOD on regular terrain grids.
+    /// Enable authored screen-size LOD and error-bounded LOD on regular terrain grids.
     /// Reference and shadow views retain full geometry.
     bool EnableLod = false;
     /// Physical viewport dimensions used only for LOD; both positive when EnableLod is true.
@@ -446,6 +446,11 @@ struct ViewDescription final
     /// RGB holds the one-based index into ViewReport detail output, least significant byte first.
     /// Preserve the color view's geometry, alpha cutoffs, LOD, hysteresis and density inputs.
     bool ShouldEncodePicking = false;
+    /// Default five-centimetre contact allowance for regular World terrain meshes.
+    static constexpr foundation::float64 DEFAULT_TERRAIN_ERROR_METRES = 0.05;
+    /// Maximum geometric deviation in world metres from the uploaded terrain triangles.
+    /// Finite and nonnegative. Zero retains full resolution. Does not include source cooking error.
+    ludus::foundation::float64 MaximumTerrainErrorMetres = DEFAULT_TERRAIN_ERROR_METRES;
 };
 /// Packet counts and a diagnostic prefix, copied to caller storage; IDs follow draw/instance order.
 struct ViewReport final
@@ -487,6 +492,10 @@ struct ViewReport final
     bool* SelectedLodOutput = nullptr;
     /// Caller-provided element capacity for either nonnull output array. Failure preserves both arrays.
     ludus::foundation::usize DetailCapacity = 0;
+    /// Largest world-space deviation bound of selected terrain cuts, zero at full detail.
+    foundation::float64 TerrainErrorMetres = 0;
+    /// Largest projected terrain displacement bound over the selected objects, in physical pixels.
+    foundation::float64 TerrainErrorPixels = 0;
 };
 /// Initialization-time renderer capacities. All counts are positive and below UINT32_MAX.
 /// Metadata and per-view/snapshot workspaces are reserved once; no runtime pool growth.

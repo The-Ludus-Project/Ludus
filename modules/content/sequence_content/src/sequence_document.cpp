@@ -133,6 +133,13 @@ SequenceContentStatus ValidatePhysicalSettings(const SequenceBindingRecord& bind
         const std::string_view setting = gameplay::camera::GetPhysicalCameraSettingName(diagnostic.Setting);
         return FailWithReason(outError, SequenceContentStatus::Malformed, path.Member(setting), message.GetView());
     }
+    if (binding.Camera.Lens.Projection == gameplay::camera::CameraProjection::OrthographicFinite)
+    {
+        return FailWithReason(outError,
+                              SequenceContentStatus::Malformed,
+                              path,
+                              "physical settings need a perspective lens; change the camera's projection");
+    }
     if (settings.Lens.Authority == gameplay::camera::CameraFieldOfViewAuthority::VerticalFov &&
         settings.Lens.VerticalFov != binding.Camera.Lens.VerticalFov)
     {

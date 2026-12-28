@@ -63,6 +63,7 @@ ludus_apply_project_defaults(ludus_renderer_probe_volume)
 
 add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/light_transformer_encoded_queries.cpp src/light_transformer_encoder.cpp src/light_transformer_topology.cpp src/light_transformer.cpp src/point_neighbors.cpp src/render_script_work.cpp src/surface_points.cpp src/gpu_denoiser.cpp src/denoising.cpp src/render_graph.cpp src/render_graph_forward.cpp src/render_graph_deferred.cpp src/raster_mesh_lights.cpp src/raster_mesh_light_polygons.cpp src/raster_mesh_light_grid.cpp src/raster_mesh_light_shadows.cpp src/directional_near_cascade.cpp src/render_graph_scene_resources.cpp src/texture_mip_chain.cpp src/visibility_buffer.cpp src/render_graph_ray.cpp src/render_graph_ray_path.cpp src/render_graph_capture.cpp src/render_graph_capture_tiles.cpp src/result_readback.cpp src/render_graph_failures.cpp src/render_graph_upscale.cpp src/render_graph_ordered.cpp src/render_graph_program_cache.cpp src/render_graph_metalfx.cpp src/render_graph_ray_scene.cpp src/gpu_preview_ray.cpp src/gpu_preview_camera.cpp src/gpu_preview_graph.cpp src/render_graph_storage.cpp src/scene_shader.cpp src/render_graph_activation.cpp src/render_graph_pool.cpp src/renderer.cpp src/world_grid.cpp src/uniform_set_table.cpp src/viewport.cpp src/views.cpp src/overlays.cpp src/selection_outline.cpp src/lighting.cpp src/hair_card.cpp src/skin_diffusion.cpp src/static_lighting.cpp src/static_lighting_corners.cpp "$<TARGET_OBJECTS:ludus_renderer_probe_grid>" "$<TARGET_OBJECTS:ludus_renderer_probe_volume>" src/environment.cpp src/atmosphere_environment.cpp src/sdr_compositor.cpp src/reference_bsdf.cpp src/reference_fiber.cpp src/reference_strand_intersection.cpp src/reference_strand_scene.cpp src/reference_strand_capture.cpp src/reference_coating.cpp src/reference_dielectric.cpp src/reference_medium.cpp src/reference_subsurface.cpp src/ltc_table.cpp "$<TARGET_OBJECTS:ludus_renderer_ltc_table_data>" src/ggx_albedo_table.cpp "${ludus_ggx_albedo_table_source}" src/reference_scene.cpp src/reference_path.cpp src/reference_path_trace.cpp src/reference_light_sampling.cpp src/reference_compute.cpp src/metropolis.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/render_graph_browser_selection.cpp src/dynamic_diffuse.cpp src/render_graph_screen_space_gi.cpp src/render_graph_atmosphere.cpp src/voxel_cloud.cpp src/render_graph_clear_glass.cpp src/render_graph_antialiasing.cpp src/render_graph_world_features.cpp src/world_feature.cpp src/analytic_surface.cpp src/voxel_query.cpp src/voxel_bounds.cpp src/bounded_field.cpp src/scene_participation.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
 # The renderer binds the LUSL recipes its callers compile by the recipes' generated slot tables
@@ -125,6 +126,7 @@ if(LUDUS_ENABLE_OIDN)
 endif()
 set_target_properties(ludus_graphics_renderer PROPERTIES EXPORT_NAME GraphicsRenderer)
 target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
+    include/ludus/graphics/renderer/cpu_ray.hpp
     include/ludus/graphics/renderer/static_cluster_view.hpp
     include/ludus/graphics/renderer/foliage.hpp
     include/ludus/graphics/renderer/light_transformer_encoder.hpp
@@ -172,10 +174,12 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/viewport_frame.hpp
     include/ludus/graphics/renderer/viewport.hpp)
 target_link_libraries(ludus_graphics_renderer PUBLIC Ludus::FoliagePages Ludus::FoundationMemory)
+# cpu_ray.hpp gives CPU-compiled scene kernels the renderer's packed World.
+target_link_libraries(ludus_graphics_renderer PUBLIC Ludus::RenderGraphCpu)
 target_link_libraries(ludus_graphics_renderer PUBLIC Ludus::WorldCells Ludus::ContentVoxel Ludus::FoundationGeometry Ludus::FoundationBase Ludus::FoundationMath Ludus::FoundationThreading Ludus::GraphicsRhi Ludus::RenderGraphFormat Ludus::SceneFormat
     # render_graph_activation.hpp matches offline Metal libraries by SHA-256.
     PUBLIC Ludus::FoundationHash
-    PRIVATE Ludus::FoundationContainers Ludus::FoundationProfiling Ludus::FoundationThreadingProfiling Ludus::FoundationTime Ludus::Resources)
+    PRIVATE Ludus::GraphicsTerrain Ludus::FoundationContainers Ludus::FoundationProfiling Ludus::FoundationThreadingProfiling Ludus::FoundationTime Ludus::Resources)
 # CPU reference paths and their test oracles use the same non-contracted arithmetic.
 target_compile_options(ludus_graphics_renderer PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
 ludus_apply_project_defaults(ludus_graphics_renderer)
@@ -402,14 +406,42 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_fft_reference.cpp
         tests/polygonal_light_sampling_oracle.cpp tests/shadow_occlusion_oracle.cpp
         tests/steinberg_physical_optics_oracle.cpp tests/scene_query_oracle.cpp
-        tests/mixed_query_oracle.cpp tests/anisotropic_ltc_trial.cpp)
+        tests/scene_query_case_checks.cpp tests/mixed_query_oracle.cpp tests/anisotropic_ltc_trial.cpp)
     target_link_libraries(ludus_renderer_test_oracles PUBLIC Ludus::GraphicsRenderer Ludus::FoundationContainers
         Ludus::FoundationMath PRIVATE Catch2::Catch2)
     target_include_directories(ludus_renderer_test_oracles PUBLIC "${PROJECT_SOURCE_DIR}/tests/sdk_consumer"
-        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/mixed_query/main_shaders")
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/mixed_query/main_shaders"
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_query_v2/main_shaders")
     ludus_enable_test_exceptions(ludus_renderer_test_oracles)
     target_compile_options(ludus_renderer_test_oracles PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
     ludus_apply_project_defaults(ludus_renderer_test_oracles)
+    # Scene compute passes of authored packages on the CPU. As in modules/graphics/render_graph_cpu, a CTest fixture
+    # builds the kernels, because they need slangc, luslc and the host C++ compiler but nothing links them.
+    if(LUDUS_SLANG_COMPILER AND TARGET luslc AND NOT WIN32)
+        add_executable(ludus_renderer_cpu_ray_tests tests/cpu_ray_tests.cpp)
+        target_include_directories(ludus_renderer_cpu_ray_tests PRIVATE
+            "${PROJECT_SOURCE_DIR}/modules/graphics/render_graph_cpu/tests")
+        target_link_libraries(ludus_renderer_cpu_ray_tests PRIVATE ludus_renderer_test_oracles Ludus::GraphicsRenderer
+            Ludus::RenderGraphCpu Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationThreading
+            Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
+        ludus_apply_project_defaults(ludus_renderer_cpu_ray_tests)
+        ludus_enable_test_exceptions(ludus_renderer_cpu_ray_tests)
+        add_dependencies(ludus_renderer_cpu_ray_tests luslc)
+        ludus_require_python("CPU ray pass tests")
+        set(cpu_ray_helper "${CMAKE_CURRENT_BINARY_DIR}/cpu-ray-helper")
+        set(cpu_ray_kernels "${CMAKE_CURRENT_BINARY_DIR}/cpu-ray-kernels")
+        _ludus_stage_render_graph_helpers("${cpu_ray_helper}")
+        add_test(NAME ludus_renderer_cpu_ray_kernels
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_cpu_ray_kernels.py"
+                --compiler "${LUDUS_SLANG_COMPILER}" --luslc "$<TARGET_FILE:luslc>" --helper "${cpu_ray_helper}"
+                --output "${cpu_ray_kernels}")
+        set_tests_properties(ludus_renderer_cpu_ray_kernels PROPERTIES LABELS "unit;renderer;render-graph" TIMEOUT 600
+            FIXTURES_SETUP ludus_renderer_cpu_ray_kernels)
+        add_test(NAME ludus_renderer_cpu_ray_tests COMMAND ludus_renderer_cpu_ray_tests)
+        set_tests_properties(ludus_renderer_cpu_ray_tests PROPERTIES LABELS "unit;renderer;render-graph" TIMEOUT 300
+            FIXTURES_REQUIRED ludus_renderer_cpu_ray_kernels
+            ENVIRONMENT "LUDUS_CPU_KERNEL_DIRECTORY=${cpu_ray_kernels}")
+    endif()
     add_executable(ludus_metropolis_tests tests/metropolis_tests.cpp ../../foundation/math/tests/metropolis_tests.cpp)
     target_link_libraries(ludus_metropolis_tests PRIVATE Ludus::GraphicsRenderer Ludus::FoundationContainers Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_metropolis_tests)

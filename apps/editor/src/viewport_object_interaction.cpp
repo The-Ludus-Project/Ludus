@@ -357,33 +357,17 @@ void ViewportObjectInteraction::SetWorld(const WorldDocument& world, const QStri
     {
         const QJsonObject binding = mPreviewOrNull->Scene().TransformBinding;
         const QJsonObject values = components.value(binding.value(QStringLiteral("component")).toString()).toObject();
-        // The preview descriptor's binding names each semantic transform property under "properties".
-        const QJsonObject properties = binding.value(QStringLiteral("properties")).toObject();
         if (binding.isEmpty() == false && values.isEmpty() == false)
         {
             // An imported mesh's placement can be edited separately from its player component's Transform.
             mShouldPreviewPlayerMove =
                 mHasPlayerSpawn == true && binding.value(QStringLiteral("component")) == QStringLiteral("transform");
-            mPlacement.insert(QStringLiteral("basis"), QJsonArray{1, 0, 0, 0, 1, 0, 0, 0, 1});
             const QString fixtureMesh =
                 world.HasBuiltInSchema() == true
                     ? components.value(QStringLiteral("light")).toObject().value(WORLD_LIGHT_FIXTURE_MESH).toString()
                     : QString();
+            mPlacement = WorldDocument::MakeBoundPlacement(binding, components);
             mPlacement.insert(QStringLiteral("parent"), fixtureMesh);
-            const TransformPropertyNames keys{QStringLiteral("position"),
-                                              QStringLiteral("rotation"),
-                                              QStringLiteral("scale")};
-            const TransformPropertyNames prefixes{QString(), QStringLiteral("r"), QStringLiteral("s")};
-            for (usize kind = 0; kind < keys.GetSize(); ++kind)
-            {
-                QJsonArray axes;
-                for (int32 axis = 0; axis < AXIS_COUNT; ++axis)
-                {
-                    const QString name = prefixes[kind] + QChar('x' + axis);
-                    axes.append(values.value(properties.value(name).toString()));
-                }
-                mPlacement.insert(keys[kind], axes);
-            }
         }
     }
     mCanEdit = canEdit == true && mPlacement.isEmpty() == false;
@@ -404,6 +388,7 @@ void ViewportObjectInteraction::SetWorld(const WorldDocument& world, const QStri
     }
     mCanEdit = mCanEdit == true && hasParent == true;
     mBasePlacement = mPlacement;
+    mBaseParentToWorld = mParentToWorld;
     Q_EMIT Changed();
 }
 const QJsonObject& ViewportObjectInteraction::GetBasePlacement() const noexcept
@@ -414,20 +399,24 @@ const QJsonObject& ViewportObjectInteraction::GetCurrentPlacement() const noexce
 {
     return mPlacement;
 }
-void ViewportObjectInteraction::SetSequenceRotation(const QJsonArray& degrees)
+const math::Affine3& ViewportObjectInteraction::GetBaseParentToWorld() const noexcept
 {
-    if (mBasePlacement.isEmpty() == true)
+    return mBaseParentToWorld;
+}
+void ViewportObjectInteraction::SetSequencePose(const QJsonObject& placement, const math::Affine3& parentToWorld)
+{
+    if (mBasePlacement.isEmpty() == true || (mPlacement == placement && mParentToWorld == parentToWorld))
     {
         return;
     }
-    const QJsonValue rotation =
-        degrees.isEmpty() == true ? mBasePlacement.value(QStringLiteral("rotation")) : QJsonValue(degrees);
-    if (mPlacement.value(QStringLiteral("rotation")) != rotation)
-    {
-        Cancel();
-        mPlacement.insert(QStringLiteral("rotation"), rotation);
-        Q_EMIT Changed();
-    }
+    Cancel();
+    mPlacement = placement;
+    mParentToWorld = parentToWorld;
+    Q_EMIT Changed();
+}
+void ViewportObjectInteraction::ClearSequencePose()
+{
+    SetSequencePose(mBasePlacement, mBaseParentToWorld);
 }
 void ViewportObjectInteraction::SetTerrainFootprint(const QJsonObject& recipe)
 {
@@ -1041,6 +1030,7 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
         // Generated terrain water is not an entity, so a click passes through it to the terrain.
         if (object.Mesh < 0 || object.Mesh >= scene.Meshes.size() || IsTerrainWaterObjectId(object.Id) == true ||
             (mAreVoxelsShown == false && object.IsVoxelChunkMesh == true) ||
+            mPreviewOrNull->IsHiddenBySequence(object.Id) == true ||
             math::TryInverse(meshToWorld, worldToMesh) != math::MathStatus::Success)
         {
             continue;
@@ -2321,10 +2311,7 @@ bool ViewportObjectInteraction::Move(QPointF positionPixel, bool shouldSnap)
     mReadoutAnchorPixel = positionPixel;
     mCandidate = mPlacement;
     mCandidate.insert(key, values);
-    if (mTool == Tool::Rotate)
-    {
-        Q_EMIT RotationGestureChanged(mSelected, values);
-    }
+    Q_EMIT PlacementGestureChanged(mSelected, mCandidate);
     Q_EMIT Changed();
     return true;
 }
@@ -2390,10 +2377,7 @@ bool ViewportObjectInteraction::Release()
     {
         Q_EMIT PlacementCommitted(mSelected, candidate);
     }
-    if (mTool == Tool::Rotate)
-    {
-        Q_EMIT RotationGestureChanged(mSelected, {});
-    }
+    Q_EMIT PlacementGestureChanged(mSelected, {});
     Q_EMIT Changed();
     return true;
 }
@@ -2407,10 +2391,7 @@ void ViewportObjectInteraction::Cancel()
         mTerrainStroke = {};
         mCandidate = {};
         mReadoutText.clear();
-        if (mTool == Tool::Rotate)
-        {
-            Q_EMIT RotationGestureChanged(mSelected, {});
-        }
+        Q_EMIT PlacementGestureChanged(mSelected, {});
         Q_EMIT Changed();
         if (hasTerrainStroke == true)
         {

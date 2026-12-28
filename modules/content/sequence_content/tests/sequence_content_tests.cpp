@@ -732,6 +732,11 @@ TEST_CASE("Physical sequence cameras report the member to repair", "[sequence_co
         CHECK(TryValidateSequenceDocument(document, error) == SequenceContentStatus::Malformed);
         CHECK(error.Reason.Length > 0);
         document.Bindings[0].Physical = {};
+        document.Bindings[0].Camera.Lens.Projection = ludus::gameplay::camera::CameraProjection::OrthographicFinite;
+        CHECK(TryValidateSequenceDocument(document, error) == SequenceContentStatus::Malformed);
+        CHECK(error.Field.View() == "bindings[0].camera.physical");
+        CHECK(error.Reason.View().find("perspective") != std::string_view::npos);
+        document.Bindings[0].Camera.Lens.Projection = ludus::gameplay::camera::CameraProjection::PerspectiveFinite;
         CHECK(TryValidateSequenceDocument(document, error) == SequenceContentStatus::Success);
         document.Bindings[0].Physical.Lens.VerticalFov = 0.5F; // The lens says 1.
         CHECK(TryValidateSequenceDocument(document, error) == SequenceContentStatus::Malformed);

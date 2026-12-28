@@ -646,7 +646,6 @@
   "enumvalue ludus::runtime::game_host::protocol::CommandKind::ReloadAsset",
   "enumvalue ludus::runtime::game_host::protocol::CommandKind::Resume",
   "enumvalue ludus::runtime::game_host::protocol::CommandKind::Status",
-  "enumvalue ludus::runtime::game_host::protocol::CommandKind::Step",
   "enumvalue ludus::runtime::game_host::protocol::CommandKind::Stop",
   "enumvalue ludus::runtime::game_host::protocol::CommandStatus::Busy",
   "enumvalue ludus::runtime::game_host::protocol::CommandStatus::CleanupUnknown",

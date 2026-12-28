@@ -48,14 +48,22 @@ public:
     uint64 FailingOrdinal = ~uint64{0};
     SequenceCaptureStatus FailureStatus = SequenceCaptureStatus::ReadbackFailed;
     foundation::Array<uint64> Begun;
+    ludus::content::Digest LastOverrides{};
+    usize OverrideCount = 0;
     usize AbandonCount = 0;
     bool WasBegunWhileBusy = false;
 
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the SequenceFrameRenderer interface's width, height.
-    SequenceCaptureStatus Begin(const SequenceCaptureFrame& frame, uint32 width, uint32 height) noexcept override
+    // The SequenceFrameRenderer interface fixes the order of width and height.
+    SequenceCaptureStatus
+    Begin(const SequenceCaptureFrame& frame,
+          foundation::BorrowedView<const ludus::gameplay::sequencer::SequenceTargetOverride> overrides,
+          uint32 width, // NOLINT(bugprone-easily-swappable-parameters)
+          uint32 height) noexcept override
     {
         WasBegunWhileBusy = WasBegunWhileBusy == true || mIsBusy == true;
         (void)Begun.TryAdd(frame.Ordinal);
+        LastOverrides = ludus::runtime::sequence_capture::HashSequenceOverrides(overrides);
+        OverrideCount = overrides.GetSize();
         mFrame = frame;
         mWidth = width;
         mHeight = height;
@@ -229,8 +237,10 @@ struct Manifest final
 
 /// Service until the run leaves Pending, checking after every call that no image appears
 /// before its record and every committed record's image exists.
-SequenceCaptureStatus
-RunToEnd(SequenceCaptureRunner& inoutRunner, FakeRenderer& inoutRenderer, const ScratchDirectory& directory)
+SequenceCaptureStatus RunToEnd(SequenceCaptureRunner& inoutRunner,
+                               FakeRenderer& inoutRenderer,
+                               const ScratchDirectory& directory,
+                               uint64 firstOrdinal = 0)
 {
     SequenceCaptureStatus status = SequenceCaptureStatus::Pending;
     for (usize call = 0; call < MAX_SERVICE_CALLS && status == SequenceCaptureStatus::Pending; ++call)
@@ -238,7 +248,7 @@ RunToEnd(SequenceCaptureRunner& inoutRunner, FakeRenderer& inoutRenderer, const 
         status = inoutRunner.Service(inoutRenderer);
         const uint64 next = inoutRunner.GetNextOrdinal();
         CHECK(test_support::IsExistingPath(directory.Join(GetImageName(next))) == false);
-        if (next > 0)
+        if (next > firstOrdinal)
         {
             CHECK(test_support::IsExistingPath(directory.Join(GetImageName(next - 1))) == true);
         }
@@ -363,6 +373,40 @@ TEST_CASE("A physical camera's optics are recorded per frame for the output exte
     CHECK(std::abs(number - 20.25) < 1e-5);
     // The other camera has no physical settings, so its record is unchanged.
     CHECK(manifest.GetFrames().At(FRAME_COUNT - 1).Get("camera").Get("optics").Valid() == false);
+}
+
+TEST_CASE("The manifest records the object poses each image was drawn with", "[sequence_capture]")
+{
+    CorridorFixture fixture(OBJECT_FIXTURE);
+    SequenceCapturePlan complete;
+    SequenceCapturePlan subset;
+    REQUIRE(fixture.Prepare({ .Width = WIDTH, .Height = HEIGHT }, complete) == SequenceCaptureStatus::Success);
+    REQUIRE(fixture.Prepare({ .FirstOrdinal = FRAME_COUNT - 1, .FrameCount = 1, .Width = WIDTH, .Height = HEIGHT },
+                            subset) == SequenceCaptureStatus::Success);
+    const auto run = [](const SequenceCapturePlan& plan, const ScratchDirectory& directory, uint64 firstOrdinal) {
+        FakeRenderer renderer;
+        SequenceCaptureRunner runner;
+        REQUIRE(runner.Start(plan, DESCRIPTION, directory.Path.GetView()) == SequenceCaptureStatus::Success);
+        REQUIRE(RunToEnd(runner, renderer, directory, firstOrdinal) == SequenceCaptureStatus::Success);
+        CHECK(renderer.OverrideCount == plan.GetScene().GetOverrideCount());
+    };
+    const auto readDigest = [](const ScratchDirectory& directory, uint64 index) {
+        const Manifest manifest(ReadText(directory.Join("run.json")));
+        const parsing::JsonValue objects = manifest.GetFrames().At(index).Get("objects");
+        uint64 count = 0;
+        REQUIRE(objects.Get("count").Integer(count) == true);
+        CHECK(count == 3);
+        std::string_view digest;
+        REQUIRE(objects.Get("sha256").String(digest) == true);
+        return std::string(digest);
+    };
+    ScratchDirectory full;
+    ScratchDirectory last;
+    run(complete, full, 0);
+    run(subset, last, FRAME_COUNT - 1);
+    // Every frame moves an object, so neighbouring digests differ; an ordinal captured alone matches.
+    CHECK(readDigest(full, 0) != readDigest(full, 1));
+    CHECK(readDigest(full, FRAME_COUNT - 1) == readDigest(last, 0));
 }
 
 TEST_CASE("Injected delay changes neither images nor the manifest", "[sequence_capture]")

@@ -2,6 +2,7 @@
 
 #include "design_tokens.h"
 #include "internal/inspector_fields.h"
+#include "internal/world_camera.h"
 
 #include <ludus/content/camera_source/physical_camera_source.h>
 #include <ludus/foundation/base/core.h>
@@ -39,8 +40,6 @@ using foundation::usize;
 
 /// Correlated colour temperature a new white balance starts at: daylight, close to the output white.
 constexpr float32 DAYLIGHT_TEMPERATURE_KELVIN = 6500.0F;
-/// Exposures up to this many seconds are shown as a fraction of a second, as cameras label them.
-constexpr float64 LONGEST_FRACTION_SECONDS = 0.5;
 /// Significant digits of a derived value.
 constexpr int32 DERIVED_DIGITS = 4;
 /// Significant digits of an authored angle, which is stored in radians and shown in degrees.
@@ -134,27 +133,6 @@ float32* GetNumberOrNull(camera::PhysicalCameraSettings& inoutSettings, Physical
     }
 }
 
-/// The shortest decimal that reads back as value, without an exponent.
-QString FormatDecimal(float32 value)
-{
-    return QString::number(content::camera_source::GetShortestDecimal(value), 'f', QLocale::FloatingPointShortest);
-}
-
-/// Seconds as a camera labels them: "1/60" when that names exactly the stored time, otherwise a decimal.
-QString FormatSeconds(float32 seconds)
-{
-    const float64 wide = static_cast<float64>(seconds);
-    if (wide > 0 && wide <= LONGEST_FRACTION_SECONDS)
-    {
-        const float64 denominator = math::Floor(1 / wide + 0.5);
-        if (static_cast<float32>(1 / denominator) == seconds)
-        {
-            return QStringLiteral("1/%1").arg(denominator, 0, 'f', 0);
-        }
-    }
-    return FormatDecimal(seconds);
-}
-
 QString FormatNumber(const camera::PhysicalCameraSettings& settings, PhysicalCameraSetting setting)
 {
     if (setting == PhysicalCameraSetting::BladeCount)
@@ -168,24 +146,7 @@ QString FormatNumber(const camera::PhysicalCameraSettings& settings, PhysicalCam
     {
         return QString::number(static_cast<float64>(math::RadiansToDegrees(*valueOrNull)), 'g', ANGLE_DIGITS);
     }
-    return IsTime(setting) == true ? FormatSeconds(*valueOrNull) : FormatDecimal(*valueOrNull);
-}
-
-/// Read a decimal, or a fraction such as "1/60", in the C locale.
-bool TryParseNumber(const QString& text, float64& outValue)
-{
-    const QStringList parts = text.split(QLatin1Char('/'));
-    bool isNumerator = false;
-    bool isDenominator = true;
-    const float64 numerator = parts.constFirst().trimmed().toDouble(&isNumerator);
-    const float64 denominator = parts.size() == 2 ? parts.constLast().trimmed().toDouble(&isDenominator) : 1.0;
-    if (parts.size() > 2 || isNumerator == false || isDenominator == false || denominator == 0 ||
-        math::IsFinite(numerator / denominator) == false)
-    {
-        return false;
-    }
-    outValue = numerator / denominator;
-    return true;
+    return IsTime(setting) == true ? FormatCameraSeconds(*valueOrNull) : FormatCameraDecimal(*valueOrNull);
 }
 
 /// Show the choice whose item carries value, without reporting it as an edit.
@@ -711,7 +672,7 @@ void WorldCameraPanel::commitNumber(const NumberField& field)
     }
     const QString text = field.EditOrNull->text();
     float64 value = 0;
-    if (TryParseNumber(text, value) == false)
+    if (TryParseCameraNumber(text, value) == false)
     {
         ShowError(QStringLiteral("%1: \"%2\" is not a number. Enter a decimal, or a fraction such as 1/60.")
                       .arg(field.Label, text));
@@ -906,7 +867,7 @@ void WorldCameraPanel::showDerivedValues()
             : FormatDerived(readout.ExposureValue100));
     mShutterOrNull->setText(
         QStringLiteral("%1 s · %2°")
-            .arg(FormatSeconds(readout.ExposureTimeSeconds), FormatDerived(readout.ShutterAngleDegrees)));
+            .arg(FormatCameraSeconds(readout.ExposureTimeSeconds), FormatDerived(readout.ShutterAngleDegrees)));
     mHyperfocalOrNull->setText(FormatDerived(readout.HyperfocalDistance));
     mFocusRangeOrNull->setText(QStringLiteral("%1 to %2")
                                    .arg(FormatDerived(readout.NearFocusLimit),

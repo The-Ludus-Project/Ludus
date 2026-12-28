@@ -68,7 +68,45 @@ QString MakeSettingLabel(camera::PhysicalCameraSetting setting)
     label[0] = label[0].toUpper();
     return label;
 }
+
+/// Exposures up to this many seconds are shown as a fraction of a second, as cameras label them.
+constexpr float64 LONGEST_FRACTION_SECONDS = 0.5;
 } // namespace
+
+QString FormatCameraDecimal(float32 value)
+{
+    return QString::number(content::camera_source::GetShortestDecimal(value), 'f', QLocale::FloatingPointShortest);
+}
+
+QString FormatCameraSeconds(float32 seconds)
+{
+    const float64 wide = static_cast<float64>(seconds);
+    if (wide > 0 && wide <= LONGEST_FRACTION_SECONDS)
+    {
+        const float64 denominator = math::Floor(1 / wide + 0.5);
+        if (static_cast<float32>(1 / denominator) == seconds)
+        {
+            return QStringLiteral("1/%1").arg(denominator, 0, 'f', 0);
+        }
+    }
+    return FormatCameraDecimal(seconds);
+}
+
+bool TryParseCameraNumber(const QString& text, float64& outValue)
+{
+    const QStringList parts = text.split(QLatin1Char('/'));
+    bool isNumerator = false;
+    bool isDenominator = true;
+    const float64 numerator = parts.constFirst().trimmed().toDouble(&isNumerator);
+    const float64 denominator = parts.size() == 2 ? parts.constLast().trimmed().toDouble(&isDenominator) : 1.0;
+    if (parts.size() > 2 || isNumerator == false || isDenominator == false || denominator == 0 ||
+        math::IsFinite(numerator / denominator) == false)
+    {
+        return false;
+    }
+    outValue = numerator / denominator;
+    return true;
+}
 
 bool HasStartViewMembers(const QJsonObject& camera)
 {

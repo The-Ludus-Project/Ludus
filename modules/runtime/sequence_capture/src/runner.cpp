@@ -1,12 +1,14 @@
 #include <ludus/runtime/sequence_capture/runner.hpp>
 
 #include <ludus/content/limits.h>
+#include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 
 #include "png_encoder.h"
 
+#include <bit>
 #include <span>
 
 namespace ludus::runtime::sequence_capture
@@ -15,6 +17,7 @@ namespace
 {
 namespace camera = gameplay::camera;
 namespace parsing = foundation::parsing;
+namespace sequencer = gameplay::sequencer;
 using foundation::uint64;
 using foundation::uint8;
 using foundation::usize;
@@ -23,9 +26,10 @@ using foundation::usize;
 /// content::MAX_MESSAGE_BYTES each once escaped, since control characters are rejected)
 /// and the fixed members.
 constexpr usize MANIFEST_BASE_BYTES = usize{8} * 1024;
-/// Upper bound of one frame record: integers, twenty-three shortest round-trip numbers,
-/// a file name and a SHA-256.
-constexpr usize MANIFEST_FRAME_BYTES = 2048;
+/// Upper bound of one frame record: integers, twenty-two shortest round-trip numbers,
+/// an object count, a file name and two SHA-256 digests.
+constexpr usize MANIFEST_FRAME_BYTES = 1792;
+static_assert(MANIFEST_FRAME_BYTES * MAX_SEQUENCE_CAPTURE_FRAMES + MANIFEST_BASE_BYTES <= content::MAX_SAVE_BYTES);
 /// Digits of the zero-padded ordinal in an image name, `frame-000042.png`.
 constexpr usize IMAGE_ORDINAL_DIGITS = 6;
 constexpr std::string_view IMAGE_PREFIX = "frame-";
@@ -39,6 +43,8 @@ constexpr uint8 DELETE_CHARACTER = 0x7F;
 constexpr usize HEX_DIGITS_PER_BYTE = 2;
 constexpr uint8 NIBBLE_BITS = 4;
 constexpr uint8 NIBBLE_MASK = 0x0F;
+/// HasTransform, HasVisibility and IsVisible, hashed as one byte each.
+constexpr usize OVERRIDE_FLAG_COUNT = 3;
 constexpr std::string_view HEX_DIGITS = "0123456789abcdef";
 
 using ImageName = foundation::StaticArray<char, MAX_IMAGE_NAME_BYTES>;
@@ -174,7 +180,9 @@ void WriteOptics(parsing::JsonWriter& inoutWriter, const camera::CameraOptics& o
     inoutWriter.Raw("]}");
 }
 
-void WriteFrame(parsing::JsonWriter& inoutWriter, const SequenceCaptureRunner::FrameRecord& record) noexcept
+void WriteFrame(parsing::JsonWriter& inoutWriter,
+                const SequenceCaptureRunner::FrameRecord& record,
+                usize overrideCount) noexcept
 {
     const SequenceCaptureFrame& frame = record.Frame;
     const camera::CameraSample& sample = frame.Camera;
@@ -221,6 +229,10 @@ void WriteFrame(parsing::JsonWriter& inoutWriter, const SequenceCaptureRunner::F
     {
         WriteOptics(inoutWriter, sample.Optics);
     }
+    inoutWriter.Raw("},\"objects\":{\"count\":");
+    inoutWriter.Integer(overrideCount);
+    inoutWriter.Raw(",\"sha256\":");
+    WriteDigest(inoutWriter, record.OverridesDigest);
     inoutWriter.Raw("},\"file\":");
     ImageName name{};
     inoutWriter.String(FormatImageName(frame.Ordinal, name));
@@ -229,12 +241,52 @@ void WriteFrame(parsing::JsonWriter& inoutWriter, const SequenceCaptureRunner::F
     inoutWriter.Raw("}");
 }
 
+void AddFloat(content::Hasher& inoutHasher, foundation::float32 value) noexcept
+{
+    foundation::StaticArray<uint8, sizeof(foundation::uint32)> bytes{};
+    (void)foundation::TryWriteLittleEndian(std::bit_cast<foundation::uint32>(value),
+                                           {bytes.GetData(), bytes.GetSize()});
+    (void)inoutHasher.Add({bytes.GetData(), bytes.GetSize()});
+}
+
+void AddVector(content::Hasher& inoutHasher, foundation::math::Vector3 value) noexcept
+{
+    AddFloat(inoutHasher, value.X);
+    AddFloat(inoutHasher, value.Y);
+    AddFloat(inoutHasher, value.Z);
+}
+
 SequenceCaptureStatus ToOutputStatus(content::Status status) noexcept
 {
     return status == content::Status::Conflict ? SequenceCaptureStatus::OutputExists
                                                : SequenceCaptureStatus::OutputFailed;
 }
 } // namespace
+
+content::Digest
+HashSequenceOverrides(foundation::BorrowedView<const sequencer::SequenceTargetOverride> overrides) noexcept
+{
+    content::Hasher hasher;
+    for (const sequencer::SequenceTargetOverride& target : overrides)
+    {
+        foundation::StaticArray<uint8, sizeof(uint64)> index{};
+        (void)foundation::TryWriteLittleEndian(static_cast<uint64>(target.TargetIndex),
+                                               {index.GetData(), index.GetSize()});
+        (void)hasher.Add({index.GetData(), index.GetSize()});
+        const foundation::StaticArray<uint8, OVERRIDE_FLAG_COUNT> flags{
+            static_cast<uint8>(target.HasTransform),
+            static_cast<uint8>(target.HasVisibility),
+            static_cast<uint8>(target.IsVisible),
+        };
+        (void)hasher.Add({flags.GetData(), flags.GetSize()});
+        for (const foundation::math::Vector3 column : target.LocalToWorld.Columns)
+        {
+            AddVector(hasher, column);
+        }
+        AddVector(hasher, target.LocalToWorld.Translation);
+    }
+    return hasher.Finish();
+}
 
 std::string_view GetSequenceCaptureStatusName(SequenceCaptureStatus status) noexcept
 {
@@ -308,7 +360,8 @@ SequenceCaptureStatus SequenceCaptureRunner::Start(const SequenceCapturePlan& pl
     }
     if (candidate.mRecords.TryEnsureCapacity(static_cast<usize>(frameCount)) == false ||
         candidate.mManifest.TryEnsureCapacity(manifestBytes) == false ||
-        candidate.mImage.TryResize(imageBytes) == false)
+        candidate.mImage.TryResize(imageBytes) == false ||
+        candidate.mOverrides.TryResize(plan.GetScene().GetOverrideCount()) == false)
     {
         return SequenceCaptureStatus::OutOfMemory;
     }
@@ -331,6 +384,8 @@ SequenceCaptureStatus SequenceCaptureRunner::Start(const SequenceCapturePlan& pl
     mRecords = foundation::Move(candidate.mRecords);
     mManifest = foundation::Move(candidate.mManifest);
     mImage = foundation::Move(candidate.mImage);
+    mOverrides = foundation::Move(candidate.mOverrides);
+    mOverridesDigest = {};
     mManifestDigest = candidate.mManifestDigest;
     mHasManifest = true;
     mFrame = {};
@@ -368,13 +423,22 @@ SequenceCaptureStatus SequenceCaptureRunner::Service(SequenceFrameRenderer& inou
             }
             return SequenceCaptureStatus::Success;
         }
-        const SequenceCaptureStatus sampled = TryGetSequenceCaptureFrame(*mPlanOrNull, mNextOrdinal, mFrame);
+        SequenceCaptureStatus sampled = TryGetSequenceCaptureFrame(*mPlanOrNull, mNextOrdinal, mFrame);
+        if (sampled == SequenceCaptureStatus::Success)
+        {
+            sampled = TryExtractSequenceCaptureOverrides(*mPlanOrNull,
+                                                         mNextOrdinal,
+                                                         {mOverrides.GetData(), mOverrides.GetSize()});
+        }
         if (sampled != SequenceCaptureStatus::Success)
         {
             return fail(sampled, true, inoutRenderer);
         }
+        const foundation::BorrowedView<const sequencer::SequenceTargetOverride> overrides{mOverrides.GetData(),
+                                                                                          mOverrides.GetSize()};
+        mOverridesDigest = HashSequenceOverrides(overrides);
         const SequenceCaptureStatus begun =
-            inoutRenderer.Begin(mFrame, mPlanOrNull->GetWidth(), mPlanOrNull->GetHeight());
+            inoutRenderer.Begin(mFrame, overrides, mPlanOrNull->GetWidth(), mPlanOrNull->GetHeight());
         if (begun != SequenceCaptureStatus::Success)
         {
             return fail(begun == SequenceCaptureStatus::Pending ? SequenceCaptureStatus::RenderFailed : begun,
@@ -460,7 +524,12 @@ SequenceCaptureStatus SequenceCaptureRunner::commit(const SequenceFrameImage& im
         return ToOutputStatus(saved);
     }
     // Capacity for every requested frame was reserved at Start, so this cannot allocate.
-    if (mRecords.TryAdd({ .Frame = mFrame, .FileDigest = content::Hash(bytes) }) == false)
+    if (mRecords.TryAdd(
+    {
+        .Frame = mFrame,
+        .OverridesDigest = mOverridesDigest,
+        .FileDigest = content::Hash(bytes),
+    }) == false)
     {
         return SequenceCaptureStatus::OutOfMemory;
     }
@@ -549,7 +618,7 @@ SequenceCaptureStatus SequenceCaptureRunner::publishManifest() noexcept
         {
             writer.Raw(",");
         }
-        WriteFrame(writer, mRecords[index]);
+        WriteFrame(writer, mRecords[index], mOverrides.GetSize());
     }
     writer.Raw("]}");
     std::span<const uint8> output;
