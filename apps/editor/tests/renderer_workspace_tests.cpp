@@ -3,9 +3,11 @@
 // RG3 Renderer workspace: typed render-graph drafts, explicit save, mapped
 // diagnostics and CLI/editor equivalence through the shared ludus_tools backend.
 // Offscreen widgets prove document/job wiring, not GPU output or a node canvas.
+#include "focus_fixture.h"
 #include "internal/code_editor.h"
 #include "internal/code_formatter.h"
 #include "internal/controller.h"
+#include "internal/document_well.h"
 #include "internal/main_window.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_document.h"
@@ -33,6 +35,7 @@
 #include <QDialog>
 #include <QDir>
 #include <QDockWidget>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileInfo>
 #include <QInputDialog>
@@ -59,6 +62,7 @@
 #include <QTest>
 #include <QTextCursor>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -1792,4 +1796,327 @@ TEST_CASE("Destroying a workspace window under a focused field does not crash",
     REQUIRE(hasFocusedField == true);
     // The commit ran while the workspace was still whole.
     CHECK(changes > 0);
+}
+
+namespace
+{
+constexpr int32 CLOSE_WINDOW_WIDTH = 1440;
+constexpr int32 CLOSE_WINDOW_HEIGHT = 900;
+constexpr int32 PROMPT_POLL_MILLISECONDS = 10;
+constexpr int32 TYPED_COORDINATE = 7;
+constexpr float64 LONG_EXPOSURE = 1.2345;
+constexpr float64 LONG_SETTING = 0.12345678;
+
+/// Answers each unsaved render graph prompt while in scope. Any other modal dialog is cancelled, so an unexpected one
+/// fails the case instead of blocking it.
+class UnsavedGraphPrompt final
+{
+public:
+    explicit UnsavedGraphPrompt(QMessageBox::StandardButton answer)
+    {
+        QObject::connect(&mPoll, &QTimer::timeout, &mPoll, [this, answer]() {
+            QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(dialogOrNull);
+            // macOS ignores a message box's window title, so match the question.
+            if (boxOrNull != nullptr &&
+                boxOrNull->text() == QStringLiteral("Save the render-graph draft before continuing?"))
+            {
+                ++mCount;
+                // The prompt reports the clicked button, so done() would always read as Cancel.
+                boxOrNull->button(answer)->click();
+            }
+            else if (dialogOrNull != nullptr)
+            {
+                mOthers.append(boxOrNull != nullptr ? boxOrNull->text() : dialogOrNull->windowTitle());
+                dialogOrNull->reject();
+            }
+        });
+        mPoll.start(PROMPT_POLL_MILLISECONDS);
+    }
+    [[nodiscard]] int32 GetCount() const noexcept
+    {
+        return mCount;
+    }
+    /// Titles, or message box questions, of the other dialogs this cancelled.
+    [[nodiscard]] QStringList GetOthers() const
+    {
+        return mOthers;
+    }
+
+private:
+    QTimer mPoll;
+    QStringList mOthers;
+    int32 mCount = 0;
+};
+
+/// A main window with a saved graph whose selected node has no layout position, and Properties showing that node.
+class OpenGraphWindow final
+{
+public:
+    OpenGraphWindow()
+        : mController({}, nullptr, mSettings.filePath(QStringLiteral("recent.json"))),
+          mWindow(&mController, nullptr, mSettings.filePath(QStringLiteral("workspace.json")))
+    {
+        mPackage = MakePackage(mProject);
+        const QString descriptor = mProject.filePath(QStringLiteral("ludus.project.json"));
+        WriteFile(descriptor, QByteArrayLiteral(R"json({"version":1,"name":"Game","provider":"cmake",
+"source_dir":".","preset":"linux-clang-development","target":"app","run":{"cwd":".","args":[]}})json"));
+        mWindow.resize(CLOSE_WINDOW_WIDTH, CLOSE_WINDOW_HEIGHT);
+        mWindow.show();
+        mController.OpenProject(descriptor);
+        RendererWorkspace& renderer = GetRenderer();
+        renderer.SetLivePreview(false);
+        DocumentWell* wellOrNull = mWindow.findChild<DocumentWell*>();
+        REQUIRE(wellOrNull != nullptr);
+        REQUIRE(wellOrNull->OpenDocument(&renderer) == true);
+        REQUIRE(renderer.OpenGraph(QDir(mPackage).filePath(ROOT_GRAPH)) == true);
+        REQUIRE(renderer.SelectNode(ROOT_GRAPH, QStringLiteral("Default"), QStringLiteral("raster")) == true);
+        REQUIRE(renderer.IsDirty() == false);
+    }
+    [[nodiscard]] MainWindow& GetWindow() noexcept
+    {
+        return mWindow;
+    }
+    [[nodiscard]] RendererWorkspace& GetRenderer() const
+    {
+        RendererWorkspace* rendererOrNull = mWindow.findChild<RendererWorkspace*>();
+        REQUIRE(rendererOrNull != nullptr);
+        return *rendererOrNull;
+    }
+    [[nodiscard]] QString GetGraphPath() const
+    {
+        return QDir(mPackage).filePath(ROOT_GRAPH);
+    }
+    /// Dock or float Properties and focus the selected node's layout x, as a click in the field does.
+    [[nodiscard]] QSpinBox& FocusLayoutX(bool isFloating)
+    {
+        QDockWidget* dockOrNull = mWindow.findChild<QDockWidget*>(QStringLiteral("propertiesDock"));
+        REQUIRE(dockOrNull != nullptr);
+        dockOrNull->setFloating(isFloating);
+        dockOrNull->show();
+        dockOrNull->raise();
+        QSpinBox* layoutOrNull = mWindow.findChild<QSpinBox*>(QStringLiteral("renderGraphLayoutX"));
+        REQUIRE(layoutOrNull != nullptr);
+        tests::SettleFocus(*layoutOrNull);
+        REQUIRE(layoutOrNull->isVisible() == true);
+        REQUIRE((layoutOrNull->window() == dockOrNull) == isFloating);
+        return *layoutOrNull;
+    }
+    /// Type a layout x that stays uncommitted: the field keeps focus and the draft is still clean.
+    void TypeLayoutX(bool isFloating)
+    {
+        QSpinBox& layout = FocusLayoutX(isFloating);
+        layout.selectAll();
+        QTest::keyClicks(&layout, QString::number(TYPED_COORDINATE));
+        REQUIRE(layout.hasFocus() == true);
+        REQUIRE(GetRenderer().IsDirty() == false);
+    }
+
+private:
+    QTemporaryDir mProject;
+    QTemporaryDir mSettings;
+    QString mPackage;
+    EditorController mController;
+    MainWindow mWindow;
+};
+
+/// The authored layout of the root graph's default configuration.
+QJsonArray ReadPositions(const QByteArray& graph)
+{
+    const QJsonArray configurations =
+        QJsonDocument::fromJson(graph).object().value(QStringLiteral("configurations")).toArray();
+    REQUIRE(configurations.isEmpty() == false);
+    return configurations.at(0)
+        .toObject()
+        .value(QStringLiteral("layout"))
+        .toObject()
+        .value(QStringLiteral("positions"))
+        .toArray();
+}
+
+const QJsonArray TYPED_POSITIONS{QJsonObject{{QStringLiteral("node"), QStringLiteral("raster")},
+                                             {QStringLiteral("x"), TYPED_COORDINATE},
+                                             {QStringLiteral("y"), 0}}};
+} // namespace
+
+TEST_CASE("Closing the editor asks about a typed Properties value that still has focus",
+          "[editor][render-graph][unsaved-changes]")
+{
+    const bool isFloating = GENERATE(false, true);
+    CAPTURE(isFloating);
+    OpenGraphWindow editor;
+    const QByteArray saved = ReadFile(editor.GetGraphPath());
+    editor.TypeLayoutX(isFloating);
+
+    SECTION("Cancel keeps the window and the typed value")
+    {
+        const UnsavedGraphPrompt prompt(QMessageBox::Cancel);
+        CHECK(editor.GetWindow().close() == false);
+        CHECK(prompt.GetCount() == 1);
+        CHECK(prompt.GetOthers().isEmpty() == true);
+        CHECK(editor.GetWindow().isVisible() == true);
+        CHECK(editor.GetRenderer().IsDirty() == true);
+        CHECK(ReadPositions(editor.GetRenderer().GetDocument().GetDraft(ROOT_GRAPH)) == TYPED_POSITIONS);
+        CHECK(ReadFile(editor.GetGraphPath()) == saved);
+    }
+    SECTION("Save writes the typed value")
+    {
+        const UnsavedGraphPrompt prompt(QMessageBox::Save);
+        CHECK(editor.GetWindow().close() == true);
+        CHECK(prompt.GetCount() == 1);
+        CHECK(prompt.GetOthers().isEmpty() == true);
+        CHECK(editor.GetRenderer().IsDirty() == false);
+        CHECK(ReadPositions(ReadFile(editor.GetGraphPath())) == TYPED_POSITIONS);
+    }
+    SECTION("Discard closes and writes nothing")
+    {
+        const UnsavedGraphPrompt prompt(QMessageBox::Discard);
+        CHECK(editor.GetWindow().close() == true);
+        CHECK(prompt.GetCount() == 1);
+        CHECK(prompt.GetOthers().isEmpty() == true);
+        CHECK(ReadFile(editor.GetGraphPath()) == saved);
+    }
+}
+
+TEST_CASE("Closing the editor ignores a focused Properties field nobody edited",
+          "[editor][render-graph][unsaved-changes]")
+{
+    const bool isFloating = GENERATE(false, true);
+    CAPTURE(isFloating);
+    OpenGraphWindow editor;
+    static_cast<void>(editor.FocusLayoutX(isFloating));
+    const UnsavedGraphPrompt prompt(QMessageBox::Cancel);
+    CHECK(editor.GetWindow().close() == true);
+    CHECK(prompt.GetCount() == 0);
+    CHECK(prompt.GetOthers().isEmpty() == true);
+    // Hiding the window takes the focus; that must not edit the draft either.
+    QCoreApplication::processEvents();
+    CHECK(editor.GetRenderer().IsDirty() == false);
+    CHECK(editor.GetRenderer().GetDocument().GetRevision() == 0);
+}
+
+TEST_CASE("Replacing the open graph or project asks about a typed Properties value",
+          "[editor][render-graph][unsaved-changes]")
+{
+    const bool isFloating = GENERATE(false, true);
+    CAPTURE(isFloating);
+    OpenGraphWindow editor;
+    editor.TypeLayoutX(isFloating);
+    const UnsavedGraphPrompt prompt(QMessageBox::Cancel);
+    SECTION("Open Render Graph")
+    {
+        CHECK(editor.GetRenderer().PromptOpenGraph() == false);
+    }
+    SECTION("New Render Graph")
+    {
+        CHECK(editor.GetRenderer().PromptNewGraph() == false);
+    }
+    SECTION("Close Project")
+    {
+        QAction* closeOrNull = editor.GetWindow().findChild<QAction*>(QStringLiteral("closeProjectAction"));
+        REQUIRE(closeOrNull != nullptr);
+        REQUIRE(closeOrNull->isEnabled() == true);
+        closeOrNull->trigger();
+    }
+    CHECK(prompt.GetCount() == 1);
+    CHECK(prompt.GetOthers().isEmpty() == true);
+    CHECK(editor.GetRenderer().GetDocument().IsLoaded() == true);
+    CHECK(ReadPositions(editor.GetRenderer().GetDocument().GetDraft(ROOT_GRAPH)) == TYPED_POSITIONS);
+}
+
+TEST_CASE("A discarded Properties value leaves no recovery checkpoint and an untouched field creates none",
+          "[editor][render-graph][unsaved-changes][source-recovery]")
+{
+    const bool isTyped = GENERATE(false, true);
+    CAPTURE(isTyped);
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    {
+        QWidget properties;
+        QVBoxLayout* layout = new QVBoxLayout(&properties);
+        RendererWorkspace workspace({});
+        layout->addWidget(workspace.TakeInspectorPanel(&properties));
+        workspace.SetProject(project.path(), 1);
+        REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+        REQUIRE(workspace.SelectNode(ROOT_GRAPH, QStringLiteral("Default"), QStringLiteral("raster")) == true);
+        workspace.show();
+        properties.show();
+        QSpinBox* layoutOrNull = properties.findChild<QSpinBox*>(QStringLiteral("renderGraphLayoutX"));
+        REQUIRE(layoutOrNull != nullptr);
+        tests::SettleFocus(*layoutOrNull);
+        if (isTyped == true)
+        {
+            layoutOrNull->selectAll();
+            QTest::keyClicks(layoutOrNull, QString::number(TYPED_COORDINATE));
+        }
+        const UnsavedGraphPrompt prompt(QMessageBox::Discard);
+        CHECK(workspace.ConfirmDiscard() == true);
+        CHECK(prompt.GetCount() == (isTyped == true ? 1 : 0));
+    }
+    RenderGraphDocument reopened;
+    REQUIRE(reopened.Load(package, ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    const RenderGraphRecoveryStore store(qEnvironmentVariable("LUDUS_EDITOR_RECOVERY_DIRECTORY"));
+    CHECK(store.Find(reopened).isEmpty() == true);
+}
+
+TEST_CASE("A focused field that rounds its authored value keeps it until someone edits it",
+          "[editor][render-graph][unsaved-changes]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    const QString graphPath = QDir(package).filePath(ROOT_GRAPH);
+    QJsonObject graph = QJsonDocument::fromJson(ReadFile(graphPath)).object();
+    QJsonArray configurations = graph.value(QStringLiteral("configurations")).toArray();
+    QJsonObject configuration = configurations.at(0).toObject();
+    QJsonArray nodes = configuration.value(QStringLiteral("nodes")).toArray();
+    nodes.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("tone")},
+                             {QStringLiteral("kind"), QStringLiteral("ToneMap")},
+                             {QStringLiteral("exposure"), LONG_EXPOSURE}});
+    configuration.insert(QStringLiteral("nodes"), nodes);
+    configurations.replace(0, configuration);
+    graph.insert(QStringLiteral("configurations"), configurations);
+    WriteFile(graphPath, QJsonDocument(graph).toJson());
+    const QString manifestPath = QDir(package).filePath(QStringLiteral("main.lushader.json"));
+    QJsonObject manifest = QJsonDocument::fromJson(ReadFile(manifestPath)).object();
+    manifest.insert(QStringLiteral("settings"),
+                    QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("SCALE")},
+                                           {QStringLiteral("label"), QStringLiteral("Scale")},
+                                           {QStringLiteral("type"), QStringLiteral("Float32")},
+                                           {QStringLiteral("minimum"), 0},
+                                           {QStringLiteral("maximum"), 1},
+                                           {QStringLiteral("value"), LONG_SETTING}}});
+    WriteFile(manifestPath, QJsonDocument(manifest).toJson());
+
+    RendererWorkspace workspace({});
+    QWidget properties;
+    QVBoxLayout* layout = new QVBoxLayout(&properties);
+    layout->addWidget(workspace.TakeInspectorPanel(&properties));
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(graphPath) == true);
+    REQUIRE(workspace.SelectNode(ROOT_GRAPH, QStringLiteral("Default"), QStringLiteral("tone")) == true);
+    workspace.show();
+    properties.show();
+    QToolButton* settingsOrNull = properties.findChild<QToolButton*>(QStringLiteral("renderGraphToggleSettings"));
+    REQUIRE(settingsOrNull != nullptr);
+    settingsOrNull->setChecked(true);
+    const QString field = GENERATE(as<QString>{},
+                                   QStringLiteral("renderGraphField_exposure"),
+                                   QStringLiteral("renderGraphSetting_SCALE"));
+    CAPTURE(field.toStdString());
+    QDoubleSpinBox* valueOrNull = properties.findChild<QDoubleSpinBox*>(field);
+    REQUIRE(valueOrNull != nullptr);
+    const UnsavedGraphPrompt prompt(QMessageBox::Cancel);
+
+    tests::SettleFocus(*valueOrNull);
+    CHECK(workspace.ConfirmDiscard() == true);
+    CHECK(valueOrNull->hasFocus() == false);
+    CHECK(prompt.GetCount() == 0);
+    CHECK(workspace.IsDirty() == false);
+
+    tests::SettleFocus(*valueOrNull);
+    valueOrNull->selectAll();
+    QTest::keyClicks(valueOrNull, QStringLiteral("1"));
+    CHECK(workspace.ConfirmDiscard() == false);
+    CHECK(prompt.GetCount() == 1);
+    CHECK(workspace.IsDirty() == true);
 }

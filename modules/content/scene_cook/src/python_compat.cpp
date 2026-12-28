@@ -225,6 +225,19 @@ void AppendInteger(ByteWriter& inoutWriter, int64 value) noexcept
     inoutWriter.Append(std::string_view(text + at, sizeof(text) - at));
 }
 
+usize CountCodePoints(std::string_view text) noexcept
+{
+    // A UTF-8 continuation byte has the bit pattern 10xxxxxx.
+    constexpr uint8 CONTINUATION_MASK = 0xc0;
+    constexpr uint8 CONTINUATION_BITS = 0x80;
+    usize count = 0;
+    for (const char item : text)
+    {
+        count += (static_cast<uint8>(item) & CONTINUATION_MASK) != CONTINUATION_BITS ? 1 : 0;
+    }
+    return count;
+}
+
 void AppendFloatRepr(ByteWriter& inoutWriter, float64 value) noexcept
 {
     const bool isNegative = (std::bit_cast<uint64>(value) >> 63) != 0;

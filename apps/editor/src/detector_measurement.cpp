@@ -141,6 +141,12 @@ QString MeasureWorldDetector(const RenderScene& scene, DetectorMeasurement& outM
     {
         return error;
     }
+    const renderer::VirtualDetectorError validation = renderer::ValidateDetectorMeasurement(extraction.ShaderInputs);
+    if (validation != renderer::VirtualDetectorError::None)
+    {
+        return QString::fromUtf8(renderer::DescribeVirtualDetectorError(validation));
+    }
+    static_cast<void>(ExcludeFoliageItems(extraction.Items));
     DetectorMeasurement measurement;
     measurement.Name = scene.Detector.Name;
     measurement.Detector = scene.Detector.Detector;

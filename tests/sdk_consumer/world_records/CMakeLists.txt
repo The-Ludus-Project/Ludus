@@ -12,7 +12,9 @@ if(APPLE)
 else()
     set(profiles spirv)
 endif()
-file(GLOB_RECURSE inputs CONFIGURE_DEPENDS "../rg2/native_edge_table/*")
+# Ninja rejects a dependency that another directory spells differently, so name each input by its normal path.
+cmake_path(GET CMAKE_CURRENT_SOURCE_DIR PARENT_PATH fixtures)
+file(GLOB_RECURSE inputs CONFIGURE_DEPENDS "${fixtures}/rg2/native_edge_table/*")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${inputs} prepare.py records.luslh shade.lusl)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/prepare.py" "${graph}" ${profiles}
                 COMMAND_ERROR_IS_FATAL ANY)

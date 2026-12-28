@@ -81,6 +81,9 @@ enum class RenderGraphPreviewWork : foundation::uint8
 /// The step a rejected generation failed at and its repair, as a clause that continues "Renderer generation N was
 /// rejected (Status) ...", for example "while resizing its targets to the viewport. Reduce ...". Empty for None.
 [[nodiscard]] QString DescribeRenderGraphFailureStage(graphics::renderer::RenderGraphFailureStage stage);
+/// The external World Data inputs of `graph` that read an empty placeholder because nothing publishes them in the
+/// Editor, and how a host supplies them. Empty when every input has a publication or the graph declares none.
+[[nodiscard]] QString DescribeEmptyExternalInputs(const graphics::renderer::RenderGraph& graph);
 /// Cause and repair for a candidate whose host vertex interface differs from the editor's compiled one
 /// (RenderGraphCandidateState::RestartRequired), as a clause that continues "Renderer generation N ...: ". It names
 /// the vertex schema/inputs and a recook as the repairs, because restarting the editor never changes its identity.
@@ -488,7 +491,8 @@ public:
     [[nodiscard]] QString GetStatus() const;
     /// World-facing progress or error text; empty after a successful frame. When pixels of a ray pass latched the
     /// graph's failure colour, it names the pass, the pixel count and the main failure reason, after any progress
-    /// text (the active graph keeps drawing while its first frame is presented or a replacement prepares).
+    /// text (the active graph keeps drawing while its first frame is presented or a replacement prepares). It also
+    /// names the external World Data inputs that the drawn frame reads as empty (DescribeEmptyExternalInputs).
     [[nodiscard]] QString GetDisplayStatus() const;
     /// Explanation of the last presented indirect-diffuse view, empty for other graph outputs.
     [[nodiscard]] QString GetPresentedIndirectDiffuseStatus() const;
