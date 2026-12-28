@@ -1,0 +1,36 @@
+// Show a motion target as colour: red and green are the screen offset around mid grey, blue marks pixels without a
+// usable previous position. The motion pass clears z to one where nothing was drawn.
+struct MotionViewUniforms
+{
+    float32 Gain; // Colour per unit of UV offset.
+    float32 PaddingX;
+    float32 PaddingY;
+    float32 PaddingZ;
+};
+ConstantBuffer<MotionViewUniforms> view;
+Texture2D<float32x4> motion;
+
+struct MotionViewVarying
+{
+    float32x4 PositionClip : ClipPosition;
+};
+
+[stage(vertex)]
+MotionViewVarying VertexMain(in uint32 vertexIndex : VertexIndex)
+{
+    float32x2 corner = float32x2(float32((vertexIndex << 1) & 2), float32(vertexIndex & 2));
+    MotionViewVarying output = { .PositionClip = float32x4(corner * 2.0 - 1.0, 0.0, 1.0) };
+    return output;
+}
+
+[stage(fragment)]
+float32x4 FragmentMain(in MotionViewVarying input)
+{
+    float32x4 texel = motion.Load(int32x3(int32x2(input.PositionClip.xy), 0));
+    if (texel.z > 0.5)
+    {
+        return float32x4(0.02, 0.02, 0.02, 1.0);
+    }
+    float32 invalid = texel.w > 0.5 ? 0.0 : 1.0;
+    return float32x4(saturate(texel.xy * view.Gain + 0.5), invalid, 1.0);
+}

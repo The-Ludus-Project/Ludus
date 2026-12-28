@@ -1,0 +1,5 @@
+// The skinned lit material recipes (renderer_lit_skinned, renderer_clustered_authored_skinned and their shadow and
+// depth variants): renderer_lit.lusl's entry points with a vertex stage that deforms the bind pose by its palette.
+#define LUDUS_RASTER_CLEAR_COAT_TRIAL 0
+#define LUDUS_SKINNED 1
+#include "renderer_lit.luslh"

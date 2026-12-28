@@ -1677,7 +1677,8 @@ over the Debug prefix.
 
 CI uses `init.sh --locked` to consume the committed `conan.lock` without
 regenerating it or permitting dependencies outside the lock. Update dependencies
-through normal initialization and review the resulting lockfile separately.
+by [changing their pins](building.md#pinned-recipe-revisions) and review the
+resulting lockfile separately.
 A missing or incompatible lock fails CI rather than silently resolving new
 versions.
 
@@ -1917,14 +1918,14 @@ Capability skips use the uniform form that the
 [GPU coverage ledger](gpu-coverage-ledger.md#skip-a-test-on-a-missing-capability)
 defines, so a run's log can be turned into ledger rows.
 Reference-compute and graph lifecycle/capture cases default to a 300-second deadline
-(600 seconds with ASan/UBSan); each template case has a
-600-second deadline for its convergence captures. Each raw-AOV camera, lighting
+(900 seconds with ASan/UBSan); each template case has a
+600-second deadline (900 with ASan/UBSan) for its convergence captures. Each raw-AOV camera, lighting
 and optical fixture is also an independent case, preserving its samples, seed,
 CPU oracle and numerical assertions. The monochromatic UTD raw-AOV case has
-900 seconds on Linux with ASan/UBSan, where the two cold optical captures for
+1,200 seconds on Linux with ASan/UBSan, where the two cold optical captures for
 the LUSL and Slang comparison reached the 600-second deadline. Polygon sampling, Metropolis
 and physical-optics parity also have separate named tests. Metropolis parity has
-a 300-second case deadline (600 seconds with ASan/UBSan), allowing its
+a 300-second case deadline (900 seconds with ASan/UBSan), allowing its
 material/estimator variants to share the cold shader setup. The Metropolis and scalar wave parity tests allow
 180 seconds for cold shader/pipeline preparation and the first submission
 (300 seconds with ASan/UBSan); buffer readiness and readback retain their
@@ -1968,15 +1969,17 @@ consuming the raster test's deadline. `--durations yes` identifies completed
 cases when a deadline fails. GPU math/transport oracle cases use the
 `[reference-compute]` tag to receive independent discovery, including wave kernel
 parity. Wave template cases are discovered separately with the existing
-600-second template deadline; the supplied-scene manual fixture stays hidden.
+template deadline; the supplied-scene manual fixture stays hidden.
 Their single-sample captures yield while polling and give initialization and
 first capture separate cold windows. Each authored scene wave scenario has its
-own case; its four-pass graph allows 300 seconds for cold preparation, including
+own case; its four-pass graph allows 300 seconds (600 with ASan/UBSan) for cold preparation, including
 lavapipe LLVM compilation observed beyond 120 seconds. This does not change
 sample counts, geometry or pixel assertions. Render-graph capture tests allow 120 seconds for the
 first submitted ray sample after initialization or a scene/camera reset, including
-first-use software shader work. ASan/UBSan cases allow 300 seconds for that cold
-work, including driver allocation interception; subsequent samples retain the
+first-use software shader work. ASan/UBSan cases allow 600 seconds for that cold
+work, including driver allocation interception: hosted runners differ by up to
+three times on the same case, and batch 52253218714 spent the former 300 seconds
+on one first sample. Subsequent samples retain the
 10-second completion bound. A private frame capture allows 180 seconds including
 graph preparation and readback. The interactive graph preview allows 120 seconds
 for the first sample while keeping its last presented frame.
