@@ -234,8 +234,9 @@ out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/macos_nati
 ```
 
 `scripts/ci/macos_native.py` (with `scripts/ci/macos_reference.py` for the macOS GPU
-reference oracle job and `scripts/ci/linux_vulkan.py` for the
-[Vulkan pixel job](#vulkan-pixel-job)) lists the job's checks in order, as `Check` records
+reference oracle job, `scripts/ci/linux_vulkan.py` for the
+[Vulkan pixel job](#vulkan-pixel-job) and `scripts/ci/linux_development.py` for the
+**Development and SDK** job) lists the job's checks in order, as `Check` records
 with an id, a title, the bash commands, the checks each one needs, environment
 and an optional timeout. `scripts/python/ci_checks.py` runs them from the
 candidate:
@@ -253,7 +254,12 @@ use no build product and need nothing, so a failed build does not hide them. The
 last also run outside batches with `--only`: from `threading-platforms.yml` for pull requests
 that change the threading module, and from `wiki.yml` on Intel.
 
-Add or change a macOS native command in the plan, not in `ci.yml`; the change
+In `linux_development.py` a failed test or scripting stage no longer hides the installed-SDK
+checks. The Luau stages share one tool bootstrap, `script-tools`; S2 needs S1's cooked
+contract and S3 needs S2. The Behavior SDK checks need `script-provider`, which turns that
+component on.
+
+Add or change a command of these jobs in the plan, not in `ci.yml`; the change
 takes effect in the next batch. Give it the narrowest `needs`: most checks need
 `build`, installed-SDK checks need `sdk-install`, and consumer checks need the
 check that builds their consumer. Plans see only environment variables, never
@@ -1240,18 +1246,19 @@ of 120 s for entries that declare none. The batch's full unit and Editor run pas
 CTest skips a listed name that no longer exists, so the step first runs
 `scripts/python/pull_request_tests.py` on the built tree. It fails for a name with
 no CTest entry, an entry without the `unit` or `editor` label, an entry labelled
-`gpu`, `build-contract` or `generated-source`, one that uses CTest fixtures or a
-resource lock, or one that declares a `TIMEOUT` above 120 s. It also requires a
-sorted list of exact names, each defined on both Linux and macOS, so it can be run
-on a local build:
+`gpu` or `generated-source`, one that uses CTest fixtures or a resource lock, or
+one that declares a `TIMEOUT` above 120 s. It also requires a sorted list of exact
+names, each defined on both Linux and macOS, so it can be run on a local build:
 
 ```bash
 out/host-tools/venv/bin/python scripts/python/pull_request_tests.py out/build/macos-clang-debug --ctest out/host-tools/venv/bin/ctest
 ```
 
-Add a test to the list when it runs in well under a second without a GPU, a
-display or fixtures. The long Editor test shards and the GPU suites stay in the
-batch. `test_ci_scope.py` rejects an Editor job whose quick-test step is gated by
+Add a test to the list when it runs in about a second or less without a GPU, a
+display or fixtures. A `build-contract` check qualifies when it also has the `editor`
+or `unit` label: `ludus_editor_browser_dependencies` takes about a second, and in batch
+52199290698 it failed eight jobs after a change that no pull request check had
+tested. The long Editor test shards and the GPU suites stay in the batch. `test_ci_scope.py` rejects an Editor job whose quick-test step is gated by
 tier, runs the list unchecked, or whose batch run does not exclude the list.
 
 Required checks use job conditions instead of workflow-level path filtering, so
