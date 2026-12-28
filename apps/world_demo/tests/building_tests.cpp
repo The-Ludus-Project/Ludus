@@ -1,5 +1,6 @@
 #include "building/building_world.h"
 #include "building/courtyard.h"
+#include "courtyard_oracle.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <ludus/content/terrain/terrain_fields.h>
@@ -11,22 +12,11 @@
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/terrain/terrain_lod.h>
 
-#include <string_view>
-
 namespace
 {
 using namespace ludus::world_demo::building;
 using ludus::foundation::StaticArray;
-constexpr StaticArray<std::string_view, ROWS> MASK{{
-    "0000000110000000",
-    "2222222222222222",
-    "2222222222222222",
-    "0033330000444444",
-    "0033330000444444",
-    "3333330000444444",
-    "5555555555555566",
-    "5555555555555566",
-}};
+using ludus::world_demo::building::oracle::MASK;
 
 void Accept(BuildingSession& inoutSession, const Courtyard& draft)
 {

@@ -1442,8 +1442,10 @@ World's floor and facade components.
    **Pending** means evidence is missing. Only a fully checked plan can publish.
 2. To compare inspection methods, turn **Link plan and checks** off and on.
    Each change starts a fresh trial and clears the selection. In each mode,
-   select the door needing an edit and then the door needing evidence. Record
-   the elapsed milliseconds and wrong selections shown below the plan.
+   select the door needing an edit and then the door needing evidence. Click
+   the obstructed cell in the candidate grid to stop the timer. Once both
+   trials finish, compare their elapsed times and wrong selections below the
+   plan. Only the linked mode coordinates selection between the two views.
 3. Choose **Restore entrance** to undo the obstruction and supply the missing
    check. **Accept** installs the new World. Compare **Seed 23** with seed 17.
    The entrance and its reserved footprint stay fixed. A floor can change
@@ -1527,6 +1529,9 @@ The native installed SDK consumer builds `ludus_building_replay` under
 `gameplay_agents`. Run it first with `cook <directory>`, then in a fresh
 process with `play <directory>`, using the same existing writable directory.
 The cook accepts behavior revision 1, rejects revision 2 with the transition
-disabled and saves restored revision 3. The player loads `courtyard.building`,
-checks the selected windows, walks the loop, tries the closed gate with a
-held interaction, returns to the switch and presses again to reach the exit.
+disabled and saves restored revision 3. The player loads `courtyard.building` and
+four separately cooked edits for seed 23, the shared windows, the wider
+right bay and the adjoining lot. For each product it checks all floor IDs,
+openings, facade slots and sills against the fixture's expected layout. It
+walks the loop, tries the closed gate with a held interaction, returns to the
+switch and presses again to reach the exit.

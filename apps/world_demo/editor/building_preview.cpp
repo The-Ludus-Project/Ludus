@@ -28,8 +28,6 @@ constexpr int FLOOR_ROWS = 2;
 constexpr int PLAN_ROWS = ROWS + FLOOR_ROWS;
 constexpr int CHECK_WIDTH = 160;
 constexpr int CELL_PADDING = 12;
-constexpr uint64 ALTERNATE_SEED = 23;
-constexpr uint16 EDITED_WINDOW = 60;
 constexpr uint64 NS_PER_MS = 1000000;
 
 enum class Example : foundation::uint8
@@ -47,6 +45,14 @@ enum class Example : foundation::uint8
     Disconnected,
     BrokenWalk,
     Ports,
+};
+
+enum class TrialStep : foundation::uint8
+{
+    Inactive,
+    FindBlocked,
+    FindPending,
+    LocateObstruction,
 };
 
 QString GetEvidence(Clearance check)
@@ -149,6 +155,8 @@ public:
                                      this));
         layout->addWidget(mTrial);
         mLinked->setChecked(true);
+        mLinked->setObjectName(QStringLiteral("buildingLinked"));
+        mTrial->setObjectName(QStringLiteral("buildingTrial"));
         mPlan->setObjectName(QStringLiteral("buildingCandidate"));
         mChecks->setObjectName(QStringLiteral("buildingChecks"));
         mStatus->setObjectName(QStringLiteral("buildingStatus"));
@@ -159,6 +167,14 @@ public:
         connect(mLinked, &QCheckBox::toggled, this, [this] { stage(); });
         connect(mChecks, &QListWidget::currentRowChanged, this, [this](int row) { selectDoor(row); });
         connect(mPlan, &QTableWidget::cellClicked, this, [this](int row, int column) {
+            if (mStep == TrialStep::LocateObstruction)
+            {
+                recordGeometry({static_cast<uint16>(column), static_cast<uint16>(row)});
+                if (mStep == TrialStep::LocateObstruction)
+                {
+                    return;
+                }
+            }
             if (mLinked->isChecked() == false)
             {
                 return;
@@ -218,8 +234,7 @@ private:
         mPlan->clearSpans();
         mPublish->setEnabled(false);
         mWrong = 0;
-        mHasFoundBlock = false;
-        mHasFinished = false;
+        mStep = TrialStep::Inactive;
     }
 
     void stage()
@@ -323,6 +338,11 @@ private:
                           .arg(plan.Conflict.X)
                           .arg(plan.Conflict.Z);
         }
+        if (example == Example::Conflict && plan.Failure == PlanFailure::Door)
+        {
+            message =
+                QStringLiteral("An obstruction and a missing check prevent publication. Restore entrance to repair.");
+        }
         if (example == Example::Ports)
         {
             message = QStringLiteral("Ports 13 and 15 enter the courtyard. Move both back to column 10.");
@@ -336,8 +356,9 @@ private:
             mChecks->addItem(QStringLiteral("Door %1    %2").arg(input.Doors[i].Id).arg(GetEvidence(plan.Checks[i])));
         }
         drawPlan(0);
-        if (example == Example::Conflict)
+        if (example == Example::Conflict && plan.Failure == PlanFailure::Door)
         {
+            mStep = TrialStep::FindBlocked;
             mTrial->setText(
                 QStringLiteral("Select the door that needs an edit, then the door that still needs evidence."));
             mStarted = foundation::time::Now();
@@ -372,27 +393,42 @@ private:
                     .arg(first.Page.X)
                     .arg(last.Page.X));
         }
-        if (static_cast<Example>(mExample->currentData().toInt()) == Example::Conflict && mHasFinished == false)
+        if (mStep == TrialStep::FindBlocked && check == Clearance::Blocked)
         {
-            if (mHasFoundBlock == false && check == Clearance::Blocked)
-            {
-                mHasFoundBlock = true;
-                mTrial->setText(QStringLiteral("Now select the door that needs evidence."));
-            }
-            else if (mHasFoundBlock == true && check == Clearance::Pending)
-            {
-                mHasFinished = true;
-                mTrial->setText(
-                    QStringLiteral("%1   /   %2 ms   /   %3 wrong selections")
-                        .arg(mLinked->isChecked() == true ? QStringLiteral("Linked") : QStringLiteral("List"))
-                        .arg((foundation::time::Now().Nanoseconds - mStarted.Nanoseconds) / NS_PER_MS)
-                        .arg(mWrong));
-            }
-            else
-            {
-                ++mWrong;
-            }
+            mStep = TrialStep::FindPending;
+            mTrial->setText(QStringLiteral("Now select the door that needs evidence."));
         }
+        else if (mStep == TrialStep::FindPending && check == Clearance::Pending)
+        {
+            mStep = TrialStep::LocateObstruction;
+            mTrial->setText(QStringLiteral("Click the obstructed cell in the candidate plan to finish."));
+        }
+        else if (mStep == TrialStep::FindBlocked || mStep == TrialStep::FindPending)
+        {
+            ++mWrong;
+        }
+    }
+
+    void recordGeometry(PlanPoint point)
+    {
+        const PlanPoint conflict = mSession.GetPreview().Conflict;
+        if (point != conflict)
+        {
+            ++mWrong;
+            mTrial->setText(QStringLiteral("That cell is clear. Click the obstruction in the candidate plan."));
+            return;
+        }
+        mStep = TrialStep::Inactive;
+        const bool isLinked = mLinked->isChecked();
+        QString& result = isLinked == true ? mLinkedResult : mListResult;
+        result = QStringLiteral("%1   /   %2 ms   /   %3")
+                     .arg(isLinked == true ? QStringLiteral("Linked") : QStringLiteral("List"))
+                     .arg((foundation::time::Now().Nanoseconds - mStarted.Nanoseconds) / NS_PER_MS)
+                     .arg(mWrong == 1 ? QStringLiteral("1 wrong selection")
+                                      : QStringLiteral("%1 wrong selections").arg(mWrong));
+        mTrial->setText(mLinkedResult.isEmpty() == true || mListResult.isEmpty() == true
+                            ? result
+                            : mLinkedResult + QStringLiteral("      ·      ") + mListResult);
     }
 
     void drawPlan(uint16 selected)
@@ -473,8 +509,9 @@ private:
     QTableWidget* mWorld = MakeGrid(*this);
     foundation::time::Timestamp mStarted;
     int mWrong = 0;
-    bool mHasFoundBlock = false;
-    bool mHasFinished = false;
+    TrialStep mStep = TrialStep::Inactive;
+    QString mLinkedResult;
+    QString mListResult;
 };
 } // namespace
 

@@ -17,6 +17,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
@@ -995,12 +996,35 @@ TEST_CASE("Courtyard links checks to clearance and forgets the old revision on r
     checks->setCurrentRow(0);
     CHECK(selection->text().contains(QStringLiteral("Blocked")) == true);
     CHECK(selection->text().contains(QStringLiteral("pages -1 to 0")) == true);
-    QTest::mouseClick(grid->viewport(),
-                      Qt::LeftButton,
-                      Qt::NoModifier,
-                      grid->visualRect(grid->model()->index(2, 5)).center());
+    const auto clickCell = [grid](int row, int column) {
+        QTest::mouseClick(grid->viewport(),
+                          Qt::LeftButton,
+                          Qt::NoModifier,
+                          grid->visualRect(grid->model()->index(row, column)).center());
+    };
+    clickCell(2, 5);
     CHECK(checks->currentRow() == 1);
     CHECK(selection->text().contains(QStringLiteral("Pending")) == true);
+    QLabel* trial = Find<QLabel>(*preview, QStringLiteral("buildingTrial"));
+    REQUIRE(trial->text().contains(QStringLiteral("obstructed cell")) == true);
+    clickCell(0, 7);
+    CHECK(trial->text().contains(QStringLiteral("ms")) == false);
+    clickCell(1, 8);
+    CHECK(trial->text().contains(QStringLiteral("Linked")) == true);
+    CHECK(trial->text().contains(QStringLiteral("1 wrong selection")) == true);
+    QCheckBox* linked = Find<QCheckBox>(*preview, QStringLiteral("buildingLinked"));
+    linked->setChecked(false);
+    REQUIRE(checks->currentRow() == -1);
+    checks->setCurrentRow(0);
+    checks->setCurrentRow(1);
+    CHECK(selection->text().isEmpty() == true);
+    clickCell(1, 8);
+    CHECK(checks->currentRow() == 1);
+    CHECK(trial->text().contains(QStringLiteral("List")) == true);
+    CHECK(trial->text().contains(QStringLiteral("0 wrong selections")) == true);
+    CHECK(trial->text().contains(QStringLiteral("Linked")) == true);
+    linked->setChecked(true);
+    checks->setCurrentRow(0);
     example->setCurrentIndex(1);
     CHECK(checks->currentRow() == -1);
     CHECK(selection->text().isEmpty() == true);
