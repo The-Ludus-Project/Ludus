@@ -1325,8 +1325,8 @@ void ApplyWorldClimateClouds(const gameplay::weather::WeatherSimulation& simulat
 
 bool TryExtractWorldFog(const WorldDocument& world,
                         const QJsonObject& transformBinding,
-                        const QJsonObject& properties,
                         const rr::LightSelection& lights,
+                        const QJsonObject& properties,
                         rr::FogDescription& outFog,
                         QString& outError)
 {
@@ -1465,8 +1465,8 @@ void ExtractWorldAtmosphere(const WorldDocument& world,
     ExtractWorldCloudLayer(properties, placement, inoutScene.Atmosphere.Clouds);
     if (TryExtractWorldFog(world,
                            transformBinding,
-                           properties,
                            inoutScene.AuthoredLights,
+                           properties,
                            inoutScene.Atmosphere.Fog,
                            error) == false)
     {
