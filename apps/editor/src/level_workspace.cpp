@@ -1129,9 +1129,11 @@ void LevelWorkspace::Publish()
         return;
     }
     PreviousScene_ = Preview_.Scene();
-    const bool existingFrame = Preview_.FrameAvailable() && PreviousScene_.PacketIdentity == Scene_.PacketIdentity &&
-                               PreviousScene_.AssetsIdentity == Scene_.AssetsIdentity;
-    if (existingFrame == false)
+    // A frame that predates PreviousScene_ does not validate it, so it cannot validate an identical candidate.
+    const bool hasExistingFrame = Preview_.HasCurrentSceneFrame() &&
+                                  PreviousScene_.PacketIdentity == Scene_.PacketIdentity &&
+                                  PreviousScene_.AssetsIdentity == Scene_.AssetsIdentity;
+    if (hasExistingFrame == false)
     {
         Viewport_->HoldFrame();
     }
@@ -1141,7 +1143,7 @@ void LevelWorkspace::Publish()
         Rollback(Preview_.Status());
         return;
     }
-    if (Scene_.Identity.isEmpty() || existingFrame)
+    if (Scene_.Identity.isEmpty() || hasExistingFrame)
     {
         if (Operation_ == QStringLiteral("import"))
         {
