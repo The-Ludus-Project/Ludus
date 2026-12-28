@@ -764,21 +764,23 @@ class LockedSetupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             lock = root / "conan.lock"
-            original = b'{"version":"0.5","requires":["volk/linux-pin"]}\n'
+            original = b'{"version":"0.5","requires":["volk/1.4#linux-pin%1.0"]}\n'
             lock.write_bytes(original)
-            merged = b'{"version":"0.5","requires":["volk/linux-pin","freetype/mac-pin"]}\n'
+            merged = b'{"version":"0.5","requires":["volk/1.4#linux-pin%1.0","freetype/2.14#mac-pin%1.0"]}\n'
 
             def execute(command, **kwargs):
                 self.assertEqual(lock.read_bytes(), original)
                 if command[2] == "create":
-                    self.assertIn("--lockfile=", command)
+                    self.assertIn("--lockfile-partial", command)
+                    pins = Path(command[command.index("--lockfile") + 1])
+                    self.assertEqual(json.loads(pins.read_text()), json.loads(original))
                     Path(command[command.index("--lockfile-out") + 1]).write_text("new graph")
                 else:
                     self.assertEqual(command[2], "merge")
                     Path(command[command.index("--lockfile-out") + 1]).write_bytes(merged)
 
             with patch.object(engine, "tool_env", return_value={}), patch.object(engine, "run", side_effect=execute):
-                engine.create_conan_lock(root, root / "profile")
+                engine.create_conan_lock(root, root / "profile", {})
             self.assertEqual(lock.read_bytes(), merged)
             for fail_on in ("create", "merge"):
                 lock.write_bytes(original)
@@ -791,8 +793,38 @@ class LockedSetupTests(unittest.TestCase):
                 with self.subTest(command=fail_on), patch.object(engine, "tool_env", return_value={}), \
                         patch.object(engine, "run", side_effect=fail):
                     with self.assertRaisesRegex(engine.EngineError, "refresh failed"):
-                        engine.create_conan_lock(root, root / "profile")
+                        engine.create_conan_lock(root, root / "profile", {})
                 self.assertEqual(lock.read_bytes(), original)
+
+    def test_unlocked_setup_replaces_only_pins_of_edited_local_recipes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "conan.lock").write_text(json.dumps({
+                "version": "0.5",
+                "requires": ["volk/1.4#pinned%3.0", "harfbuzz/14.5.1#old%2.0", "catch2/3.4.0#same%1.0"],
+                "build_requires": ["meson/1.10.2#pinned%1.0"],
+            }))
+            pins = root / "pins.json"
+            engine.write_committed_pins(root / "conan.lock", pins,
+                                        {"harfbuzz/14.5.1": "edited", "catch2/3.4.0": "same"})
+            self.assertEqual(json.loads(pins.read_text()), {
+                "version": "0.5",
+                "requires": ["volk/1.4#pinned%3.0", "catch2/3.4.0#same%1.0"],
+                "build_requires": ["meson/1.10.2#pinned%1.0"],
+            })
+
+    def test_setup_without_a_lock_resolves_a_new_one(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def execute(command, **kwargs):
+                self.assertEqual(command[2], "create")
+                self.assertIn("--lockfile=", command)
+                Path(command[command.index("--lockfile-out") + 1]).write_text("new graph")
+
+            with patch.object(engine, "tool_env", return_value={}), patch.object(engine, "run", side_effect=execute):
+                engine.create_conan_lock(root, root / "profile", {})
+            self.assertEqual((root / "conan.lock").read_text(), "new graph")
 
     def test_locked_setup_preserves_lock_and_prepares_only_selected_preset(self):
         with tempfile.TemporaryDirectory() as temporary, contextlib.ExitStack() as stack:
@@ -929,7 +961,8 @@ class SharedConanHomeTests(unittest.TestCase):
                     patch.object(engine.subprocess, "run", side_effect=export):
                 engine.export_local_recipes(root, locked=True)
                 exported["third_party/harfbuzz"] = "harfbuzz/14.5.1#edited"
-                engine.export_local_recipes(root)
+                self.assertEqual(engine.export_local_recipes(root),
+                                 {"harfbuzz/14.5.1": "edited", "catch2/3.4.0": "catch"})
                 with self.assertRaisesRegex(engine.EngineError, "pins harfbuzz/14.5.1#pinned.*#edited"):
                     engine.export_local_recipes(root, locked=True)
 
