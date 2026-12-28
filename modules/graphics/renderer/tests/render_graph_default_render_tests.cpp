@@ -128,13 +128,11 @@ TEST_CASE("Default raster draws cooked roots with the individual draws' color an
     const SharedPtr<const renderer::FoliageStand> stand = MakeSeamStand();
     renderer::RenderGraphItem batch = fixture.Items[0];
     batch.FoliageOrNull = &stand;
-    constexpr usize ROOT_COUNT = 5;
-    StaticArray<renderer::RenderGraphItem, ROOT_COUNT> control{};
-    constexpr float32 CENTERS[]{-1, -0.5F, 0, 0.5F, 2};
-    for (usize index = 0; index < ROOT_COUNT; ++index)
+    StaticArray<renderer::RenderGraphItem, SEAM_ROOT_COUNT> control{};
+    for (usize index = 0; index < SEAM_ROOT_COUNT; ++index)
     {
         control[index].SourceId = index + 1;
-        control[index].MeshToWorld.Translation.X = CENTERS[index];
+        control[index].MeshToWorld.Translation.X = SEAM_ROOT_CENTERS_WORLD[index];
     }
     rhi::TextureHandle texture;
     rhi::TextureAspect aspect;
@@ -1843,20 +1841,62 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
     const usize center = GetPixel(WIDTH / 2, HEIGHT / 2);
     SECTION("a cooked caster outside the camera still shadows the receiver")
     {
-        // Clip the camera to x in [-.1,.1]. The wall at x=.15 remains in the light frustum.
+        // Clip the camera to x in [-.1,.1], which leaves every root's wall outside it. The stand draws five walls, so
+        // its shadow must match five individual walls, not one: the shadow map keeps the wall nearest the light, whose
+        // penumbra lets some light through where the wall at x=.15 alone lets none.
         fixture.Cameras[0].WorldToClip.Columns[0].X = 10;
-        REQUIRE(update(SCENE_COUNT - 1) == rhi::RasterStatus::Ready);
-        render();
-        REQUIRE(fixture.Pixels[center] > 16);
-        REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
-        render();
-        const uint8 shadow = fixture.Pixels[center];
-        REQUIRE(shadow <= 1);
+        // Bright enough that the light left in the penumbra spans several codes in eight bits.
+        materials[1].Emission = {90, 26, 0};
+        StaticArray<renderer::RenderGraphItem, 2 + SEAM_ROOT_COUNT> scene{};
+        scene[0] = items[0];
+        scene[1] = items[1];
+        const auto draw = [&](usize itemCount) {
+            renderer::RenderGraphReport report;
+            ++revision;
+            REQUIRE(poll(fixture.Graph.Update({meshes.GetData(), meshes.GetSize()},
+                                              {scene.GetData(), itemCount},
+                                              {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                              revision,
+                                              renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                              report,
+                                              &inputs,
+                                              revision)) == rhi::RasterStatus::Ready);
+            render();
+        };
+        draw(2);
+        const uint8 lit = fixture.Pixels[center];
+        for (usize index = 0; index < SEAM_ROOT_COUNT; ++index)
+        {
+            renderer::RenderGraphItem& wall = scene[2 + index];
+            wall = items[2];
+            wall.SourceId = items[2].SourceId + index;
+            wall.MeshToWorld.Translation.X = SEAM_ROOT_CENTERS_WORLD[index];
+        }
+        draw(scene.GetSize());
+        const StaticArray<uint8, PIXEL_BYTES> individual = fixture.Pixels;
+        REQUIRE(individual[center] < lit / 2);
         const SharedPtr<const renderer::FoliageStand> stand = MakeSeamStand();
-        items[2].FoliageOrNull = &stand;
-        REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
-        render();
-        CHECK(fixture.Pixels[center] == shadow);
+        scene[2] = items[2];
+        scene[2].FoliageOrNull = &stand;
+        draw(SCENE_COUNT);
+        // The stand's conservative bounds give the light a slightly longer depth range than the walls' own bounds,
+        // which can flip a shadow tap at a penumbra's edge (one pixel on Metal). Losing the wall nearest the light
+        // changes 1,861 of the 6,144 pixels.
+        constexpr usize MAXIMUM_DIFFERING_PIXELS = 16;
+        usize differingPixels = 0;
+        for (usize y = 0; y < HEIGHT; ++y)
+        {
+            for (usize x = 0; x < WIDTH; ++x)
+            {
+                const usize pixel = GetPixel(x, y);
+                if (fixture.Pixels[pixel] != individual[pixel] || fixture.Pixels[pixel + 1] != individual[pixel + 1])
+                {
+                    ++differingPixels;
+                }
+            }
+        }
+        CHECK(fixture.Pixels[center] < lit / 2);
+        CHECK(differingPixels <= MAXIMUM_DIFFERING_PIXELS);
     }
     SECTION("mesh lights cast shadows from cached cube faces")
     {

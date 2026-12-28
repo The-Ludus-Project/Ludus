@@ -3,6 +3,7 @@
 #include <ludus/content/foliage_pages/foliage_pages.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/graphics/renderer/foliage.hpp>
 
@@ -53,6 +54,10 @@ inline SharedPtr<const rr::FoliageStand> MakeFoliageStand(const pages::FoliagePa
     CHECK(accepted == stand.Get());
     return stand;
 }
+
+/// World X of each MakeSeamStand root in placement order, for drawing the same stand as individual items.
+inline constexpr usize SEAM_ROOT_COUNT = 5;
+inline constexpr StaticArray<float32, SEAM_ROOT_COUNT> SEAM_ROOT_CENTERS_WORLD{{-1, -0.5F, 0, 0.5F, 2}};
 
 inline SharedPtr<const rr::FoliageStand> MakeSeamStand()
 {

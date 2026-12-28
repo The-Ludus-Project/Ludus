@@ -60,7 +60,6 @@ BROWSER_TESTS_JOB = "Packaged browser tests (software GPU)"
 PENDING_PROMOTION_SUCCESSORS: dict[tuple[str, str], str] = {}
 WORKFLOW_DIRECTORY = Path(".github/workflows")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
-DECLARATION = re.compile(r"^[ \t]*Batch-Fix:[ \t]*(\S[^\r\n]*?)[ \t]*\r?$", re.MULTILINE)
 MAX_DECLARATIONS = 32
 MAX_METADATA_BYTES = 2 * 1024 * 1024
 # Scheduler ticks every 30 minutes; 120 completed runs cover about 60 hours of idle ticks.
@@ -259,18 +258,6 @@ def read_health(client) -> Health:
     return read_running_failure(client) or next(iter(validated_batches(client)), UNKNOWN_HEALTH)
 
 
-def parse_declarations(body: object) -> list[str]:
-    """Return the unique "Batch-Fix: <batch job>" declarations in a PR body."""
-    if not isinstance(body, str):
-        return []
-    declared: list[str] = []
-    for match in DECLARATION.finditer(body):
-        name = match.group(1)
-        if name not in declared:
-            declared.append(name)
-    return declared
-
-
 def native_job_id(workflow: str, job_name: str) -> str | None:
     """Return the ci.yml native job id whose display name produces job_name, if exactly one does.
 
@@ -367,7 +354,7 @@ def evaluate(client, health: Health, *, body: object, head_sha: str, branch: str
     if waiver.strip() == str(health.run_id):
         return True, [header, f"A maintainer waived batch {health.run_id} (DEVELOP_HEALTH_WAIVER); "
                               "develop is open until the next validated batch."]
-    declared = parse_declarations(body)
+    declared = batch_ci.parse_declarations(body)
     if not declared:
         suites = {split_batch_job(name)[0] for name in health.failed_jobs}
         if is_documentation_only and suites.isdisjoint(DOCUMENTATION_SUITES):

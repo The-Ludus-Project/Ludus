@@ -149,6 +149,14 @@ const QByteArray& BrowserRenderGraph::GetImageWorld() const noexcept
 {
     return mImageWorld;
 }
+uint64 BrowserRenderGraph::GetImageWorldRevision() const noexcept
+{
+    return mImageWorldRevision;
+}
+uint64 BrowserRenderGraph::GetImageValidationRequest() const noexcept
+{
+    return mImageValidationRequest;
+}
 const QString& BrowserRenderGraph::GetStatus() const noexcept
 {
     return mStatus;
@@ -169,6 +177,9 @@ void BrowserRenderGraph::stage(const RenderScene& scene)
     mSelection.clear();
     mHasRejected = false;
     mPreparedGeneration = 0;
+    mWorldRevision = 0;
+    mValidationRequest = 0;
+    mPreparedWorld.clear();
     if (mBindingProblem.isEmpty() == false)
     {
         reject(mBindingProblem);
@@ -382,9 +393,12 @@ void BrowserRenderGraph::draw(const RenderPreview& preview, const QSize& drawabl
         (report.ActiveGeneration != 0 && report.ActiveGeneration == report.CandidateGeneration))
     {
         const uint64 generation = report.CandidateGeneration;
+        const uint64 validationRequest = preview.GetActiveValidationRequest();
+        const bool hasNewValidationRequest = validationRequest != 0 && validationRequest != mValidationRequest;
         if (mWorldRevision != preview.GetWorldRevision() ||
             mSequencePreviewRevision != preview.GetSequencePreviewRevision() ||
-            mCameraRevision != preview.GetCameraRevision() || generation != mPreparedGeneration)
+            mCameraRevision != preview.GetCameraRevision() || hasNewValidationRequest == true ||
+            generation != mPreparedGeneration)
         {
             renderer::ViewDescription view;
             QString error;
@@ -427,6 +441,8 @@ void BrowserRenderGraph::draw(const RenderPreview& preview, const QSize& drawabl
             }
             mSceneRevision = extraction.Revision;
             mWorldRevision = preview.GetWorldRevision();
+            mValidationRequest = validationRequest;
+            mPreparedWorld = preview.Scene().Identity;
             mSequencePreviewRevision = preview.GetSequencePreviewRevision();
             mCameraRevision = preview.GetCameraRevision();
             mPreparedGeneration = generation;
@@ -447,7 +463,9 @@ void BrowserRenderGraph::draw(const RenderPreview& preview, const QSize& drawabl
     {
         return;
     }
-    mRenderedWorld = preview.Scene().Identity;
+    mRenderedWorld = mPreparedWorld;
+    mRenderedWorldRevision = mWorldRevision;
+    mRenderedValidationRequest = mValidationRequest;
     submitGraph();
 }
 
@@ -664,6 +682,8 @@ void BrowserRenderGraph::finishReadback()
     }
     mImage = mReader.TakeImage();
     mImageWorld = mRenderedWorld;
+    mImageWorldRevision = mRenderedWorldRevision;
+    mImageValidationRequest = mRenderedValidationRequest;
     ++mImageSerial;
     const renderer::RenderGraph* drawnOrNull = mActivation.GetActiveOrNull();
     mStatus = drawnOrNull != nullptr && drawnOrNull->GetExternalInputCount() != 0
