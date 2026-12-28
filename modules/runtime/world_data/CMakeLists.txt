@@ -1,11 +1,14 @@
 # Ludus::WorldData: incremental host extraction of World Data records on the presentation thread
-# (docs/architecture/render-graph-authoring.md#world-data-inputs, WD3). Host bytes only. No RHI.
-add_library(ludus_world_data STATIC src/authored_world_source.cpp src/declaration.cpp src/extraction.cpp
+# (docs/architecture/render-graph-authoring.md#world-data-inputs, WD3) with optional expansion of entities into
+# typed elements (WD11). Host bytes only. No RHI.
+add_library(ludus_world_data STATIC src/authored_world_source.cpp src/declaration.cpp src/element_cache.cpp
+    src/element_definition.cpp src/element_placement.cpp src/element_rows.cpp src/extraction.cpp src/failure.cpp
     src/session.cpp)
 add_library(Ludus::WorldData ALIAS ludus_world_data)
 set_target_properties(ludus_world_data PROPERTIES EXPORT_NAME WorldData)
 target_sources(ludus_world_data PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
     FILES include/ludus/runtime/world_data/authored_world_source.hpp
+          include/ludus/runtime/world_data/elements.hpp
           include/ludus/runtime/world_data/session.hpp
           include/ludus/runtime/world_data/source.hpp)
 target_link_libraries(ludus_world_data
@@ -18,7 +21,8 @@ install(TARGETS ludus_world_data EXPORT LudusTargets ARCHIVE DESTINATION "${CMAK
 
 if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
     find_package(Catch2 3 REQUIRED CONFIG)
-    add_executable(ludus_world_data_tests tests/host_loop_tests.cpp tests/knife_world.cpp tests/session_tests.cpp)
+    add_executable(ludus_world_data_tests tests/element_loop_tests.cpp tests/element_tests.cpp
+        tests/fence_world.cpp tests/host_loop_tests.cpp tests/knife_world.cpp tests/session_tests.cpp)
     target_link_libraries(ludus_world_data_tests PRIVATE Ludus::WorldData Ludus::GameplayWorld
         Ludus::FoundationMemory Ludus::FoundationThreading Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_world_data_tests)

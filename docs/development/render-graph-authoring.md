@@ -2215,11 +2215,108 @@ no selection and no allocation once earlier edits have sized the arrays. Moving
 a parent of half the records visits 5,000 rows. A selection allocates, because
 the World query does.
 
+To get several rows from one entity, [expand entities into elements](#expand-entities-into-elements).
+
 `modules/runtime/world_data/tests` drives the session from a fixed-tick host
 loop and compares each settled version with a full extraction. The installed
 fixture is `tests/sdk_consumer/world_data.cpp`. Editor declarations and GPU
 upload have [separate delivery steps](../architecture/render-graph-authoring.md#world-data-delivery),
 so no Editor preview uses the session yet.
+
+### Expand entities into elements
+
+Use an element plan when one selected entity should yield zero, one or many
+rows, such as the edges of every slot in a rack. A provider supplies the
+elements. The session places, filters and packs them. Without a plan each
+entity stays one row, and existing declarations need no change.
+
+The engine does not include a provider yet. The adapter for evaluated CSG
+screens is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
+A host can implement `WorldElementProvider` from
+`<ludus/runtime/world_data/elements.hpp>` today.
+
+```cpp
+using namespace ludus::runtime::world_data;
+
+void SelectRightEdges(WorldElementProvider& inoutRacks, WorldDataDeclaration& inoutDeclaration)
+{
+    static constexpr WorldElementPredicate IS_RIGHT{.Field = "Edge.Side", .Value = 1};
+    constexpr ludus::foundation::usize MAX_EDGES = 64;
+    inoutDeclaration.Elements.ProviderOrNull = &inoutRacks;
+    inoutDeclaration.Elements.Operation = "slot-edges";
+    inoutDeclaration.Elements.InputDomain = "rack";
+    inoutDeclaration.Elements.ElementType = "edge";
+    inoutDeclaration.Elements.MaxElements = MAX_EDGES;
+    inoutDeclaration.Elements.Filter.Predicates = {&IS_RIGHT, 1};
+}
+```
+
+Map an element field with an `Element` column whose `Property` names the field.
+Every other column reads the source entity or a shared entity as before.
+
+| Step | Contract |
+| --- | --- |
+| Select | The query matches entities. Its capacity and cardinality count entities, not rows. |
+| Extract | `Inspect` returns a revision and an upper bound. `Extract` runs only for a new revision, in the entity's own space. |
+| Transform | With `Space` World, the session applies the resolved pose once. Points follow the full pose. Directions follow the rotation. Values pass through. |
+| Filter | Every predicate must pass, and a saved subset keeps only its elements. Predicates read placed values. |
+| Pack | The columns and mappings of `WorldRecordPlan` apply to each kept element. |
+| Publish | Bytes, row owners and counts change together. An empty result is a valid version. |
+
+**Write a provider.** List each operation with its input domain, element type,
+fields, the components that affect it and a bound per source. Follow these rules:
+
+- Derive each element key from what generates it, such as a slot ID and side.
+  An array position is not an identity.
+- Change the revision whenever the elements, their order, dependencies or omissions
+  change. Leave out the entity's own pose.
+- Call `TryAddDependency` for every other entity that you read, such as a cutter,
+  and for each parent that can move it relative to the source.
+- Return Ready without elements for an empty source, Unsupported for geometry
+  without this operation and Unresolved for a missing entity.
+- Call `AddOmission` for each part that has no element. Set `CanProveCoverage`
+  only if every such part is reported.
+
+**Read the result.** `GetActiveCount` returns the rows. `Members` holds the
+matched entities, and `Elements` the entity and element key behind each row.
+`FindElement` locates a row by that pair, and `FindRows` the rows of one entity.
+Compare `Members`, `ExtractedCount`, `GetActiveCount` and `Capacity` to see where
+elements were dropped. Store the entity and element key to save a selection, then
+pass the pairs as `Filter.Subset`.
+
+| Failure | Cause | Repair |
+| --- | --- | --- |
+| `Unsupported` | The provider lacks the operation, cannot prove coverage, or an entity has other geometry | Choose another operation, accept partial coverage or exclude the entity |
+| `Unresolved` | A saved element or a dependency is gone, or exactly one row was required | Rebind the element or pick one |
+| `Incomplete` | Coverage is Complete and a source reported an omission | Repair the entity or accept partial coverage |
+| `Limit` | The inspected bounds exceed `MaxElements`, or the kept elements exceed the record capacity | Narrow the selection or raise the bound |
+| `InvalidValue` | A pose that mirrors, shears or scales unevenly moves directions, or the provider wrote invalid lanes | Repair the transform or the provider |
+
+`GetError` names the entity, and the element if there is one. The last complete
+version stays published. `MaxElements` is checked against the inspected bounds
+before any source is extracted. A filter that would discard the excess does
+not relax it.
+
+Commit changes as in the table above. Name a changed component by the ID that the
+operation declares. Moving an entity places its elements again without extraction.
+Replacing only the filter reuses the extracted and placed elements. Any affected
+declaration visits all of its matched entities to compact the rows. It reads
+and packs only the affected ones.
+
+These cases are not supported:
+
+- Custom filters or transforms in code, sorting by value, merging elements and
+  reductions. A provider can only add its own fields.
+- Directions under mirroring, shear or uneven scale. Points accept any finite pose.
+- Lengths that follow scale. Send two points instead.
+- World-space points from a provider. Write them in the entity's own space.
+- Two related element arrays in one version. Declare each one and compare revisions.
+- Editor authoring, GPU upload and extraction on a worker. `DeferredRows` moves
+  only the packing.
+
+The tests in `modules/runtime/world_data/tests` use a synthetic fence provider.
+They compare edits, motion, failures and repairs with a full extraction.
+The installed fixture is `tests/sdk_consumer/world_elements.cpp`.
 
 ### Access an ordered Buffer by port name
 
