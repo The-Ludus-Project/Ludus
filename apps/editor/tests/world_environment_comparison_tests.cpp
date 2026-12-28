@@ -172,6 +172,50 @@ void AnswerStartRemoval(bool shouldRemove)
 }
 } // namespace
 
+TEST_CASE("Switching off a fog light keeps the saved medium and dry shelter", "[editor][world][fog]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QString relative = u"fog-window.world.json"_s;
+    const QString path = project.filePath(relative);
+    REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/fixtures/first_play/fog-window.world.json"),
+                        path) == true);
+    WorldDocument world;
+    QString error;
+    REQUIRE(LoadSavedProjectWorld(root, relative, world, error) == true);
+    QJsonObject components = world.Entity(u"light"_s).value("components"_L1).toObject();
+    QJsonObject light = components.value("light"_L1).toObject();
+    light.insert("enabled"_L1, false);
+    components.insert("light"_L1, light);
+    REQUIRE(world.Edit(u"light"_s, components, u"Switch off the shaft"_s, error) == true);
+    RenderScene scene;
+    REQUIRE(RenderScene::Load(root, world, scene, error) == true);
+    const auto checkMedium = [](const graphics::renderer::FogDescription& fog) {
+        CHECK(fog.LightRangeMetres == 0);
+        CHECK(fog.HeightExtinctionPerMetre == 0.01F);
+        CHECK(fog.LocalExtinctionPerMetre == 0.15F);
+        CHECK(fog.Volume.HalfSizeWorld.Z > 0);
+        CHECK(fog.Shelter.HalfSizeWorld.Z > 0);
+    };
+    checkMedium(scene.Atmosphere.Fog);
+    QFile file(path);
+    const QByteArray saved = world.Encode();
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(saved) == saved.size());
+    file.close();
+    const QString output = project.filePath(u"disabled.luplay"_s);
+    REQUIRE(PrepareSavedPlayableWorld(root, relative, u"raster"_s, output, error) == true);
+    QFile prepared(output);
+    REQUIRE(prepared.open(QIODevice::ReadOnly) == true);
+    const QByteArray bytes = prepared.readAll();
+    first_person::PlayableSnapshot snapshot;
+    REQUIRE(first_person::DecodePlayableSnapshot(
+                {reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())},
+                snapshot) == true);
+    checkMedium(snapshot.Atmosphere.Fog);
+}
+
 TEST_CASE("Save the two-region rain trial project", "[.rain-project]")
 {
     const QString path = qEnvironmentVariable("LUDUS_RAIN_PROJECT");

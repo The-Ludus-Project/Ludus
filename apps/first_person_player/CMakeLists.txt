@@ -256,7 +256,7 @@ option(LUDUS_VOXEL_GI_STUDY "Build the voxel GI replay in the native Editor test
 if((APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER) OR
    (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_BUILD_EDITOR AND LUDUS_BUILD_TESTS AND LUDUS_EDITOR_RENDER_PREVIEW) OR
    LUDUS_VOXEL_GI_STUDY)
-    add_library(ludus_player_renderer STATIC EXCLUDE_FROM_ALL player_renderer.cpp)
+    add_library(ludus_player_renderer STATIC EXCLUDE_FROM_ALL player_renderer.cpp player_scene.cpp)
     target_link_libraries(ludus_player_renderer PUBLIC ludus_cooked_scene Ludus::GameplayTraversal
         Ludus::GameplayPlayableWorld Ludus::GraphicsRenderer PRIVATE Ludus::FoundationLogging
         Ludus::FoundationThreading Ludus::FoundationTime Ludus::SceneFormat)
@@ -269,7 +269,7 @@ endif()
 
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     add_executable(ludus_first_person_player
-        main.cpp raster_trial.cpp player_capture.cpp player_scene.cpp player_behavior.cpp player_world.cpp
+        main.cpp raster_trial.cpp player_capture.cpp player_behavior.cpp player_world.cpp
         player_route.cpp player_prompt.mm input_trial.cpp route_hitch.cpp player_sky_control.cpp player_graph_selection.cpp
         player_render_providers.cpp player_render_results.cpp player_render_text.cpp)
     target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_pickup.h player_route.h player_world.h
@@ -463,9 +463,9 @@ endif()
 # Match the installed SDK replay with the same Play renderer and the same linear package.
 if(TARGET ludus_player_renderer AND LUDUS_BUILD_TESTS)
     add_executable(ludus_fog_player_trial EXCLUDE_FROM_ALL
-        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_features/fog_play.cpp" player_scene.cpp player_file.cpp)
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_features/fog_play.cpp")
     target_include_directories(ludus_fog_player_trial PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(ludus_fog_player_trial PRIVATE ludus_player_renderer Ludus::FoundationFilesystem
+    target_link_libraries(ludus_fog_player_trial PRIVATE ludus_player_renderer ludus_player_simulation Ludus::FoundationFilesystem
         Ludus::FoundationParsingJson Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_fog_player_trial)
 endif()
@@ -475,7 +475,7 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_BUILD_EDITOR AND LUDUS_BUILD_TESTS AND LUDUS_EDITOR_RENDER_PREVIEW)
     add_executable(ludus_terrain_player_trial EXCLUDE_FROM_ALL
         "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/cliff_world/main.cpp"
-        player_scene.cpp raster_trial.cpp)
+        raster_trial.cpp)
     target_include_directories(ludus_terrain_player_trial PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(ludus_terrain_player_trial PRIVATE ludus_cooked_scene
         Ludus::GameplayTraversal Ludus::GameplayPlayableWorld Ludus::GraphicsRenderer Ludus::Platform

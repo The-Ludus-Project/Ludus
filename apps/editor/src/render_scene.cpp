@@ -1383,8 +1383,17 @@ bool TryExtractWorldFog(const WorldDocument& world,
         }
         if (fog.LightRangeMetres == 0)
         {
-            return Fail(outError,
-                        QStringLiteral("Choose a point light for Atmosphere Fog light or clear the reference."));
+            // Disabled lights and lights on hidden fixtures are absent from AuthoredLights.
+            // Keep their fog and dry interval, with no point source until the light returns.
+            const QJsonObject light = GetAtmosphereLightValues(world.Entity(lightId), world);
+            const bool isHidden =
+                GetHiddenSceneEntityKeys(world.Draft()).contains(light.value(WORLD_LIGHT_FIXTURE_MESH).toString());
+            if (light.value(QStringLiteral("kind")).toString() != QStringLiteral("point") ||
+                (light.value(QStringLiteral("enabled")).toBool() == true && isHidden == false))
+            {
+                return Fail(outError,
+                            QStringLiteral("Choose a point light for Atmosphere Fog light or clear the reference."));
+            }
         }
     }
     outFog = fog;
