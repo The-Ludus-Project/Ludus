@@ -18,6 +18,7 @@
 #include "internal/world_terrain_landforms.h"
 #include "internal/world_terrain_layers.h"
 #include "internal/world_terrain_materials.h"
+#include "internal/world_terrain_probe.h"
 #include "internal/world_terrain_repair.h"
 #include "internal/world_terrain_route_editor.h"
 #include "internal/world_terrain_routes.h"
@@ -152,7 +153,7 @@ public:
           BrushDelta(new QDoubleSpinBox(this)), BrushStrength(new QDoubleSpinBox(this)), Rise(new QDoubleSpinBox(this)),
           ShowSlope(new QCheckBox(QStringLiteral("Show slope at cursor"), this)),
           CookedPages(new QCheckBox(QStringLiteral("Show cooked pages"), this)), CookedInfo(new QLabel(this)),
-          mForm(new QFormLayout), mPresetRow(new QWidget(this))
+          Probe(new WorldTerrainProbe(this)), mForm(new QFormLayout), mPresetRow(new QWidget(this))
     {
         setObjectName(QStringLiteral("worldTerrainPanel"));
         QVBoxLayout* layout = new QVBoxLayout(this);
@@ -343,6 +344,8 @@ public:
         CookedInfo->hide();
         layout->addWidget(CookedPages);
         layout->addWidget(CookedInfo);
+        Probe->hide();
+        layout->addWidget(Probe);
         layout->addWidget(Frame);
         layout->addWidget(Refresh);
         QHBoxLayout* footer = new QHBoxLayout;
@@ -1023,6 +1026,7 @@ public:
     QCheckBox* ShowSlope;
     QCheckBox* CookedPages;
     QLabel* CookedInfo;
+    WorldTerrainProbe* Probe;
     QMap<QString, QLineEdit*> Fields;
     QTimer Timer;
     QTimer LiveTimer;
@@ -1370,6 +1374,8 @@ void WorldWorkspace::initializeTerrainAuthoring()
     {
         connect(field, &QLineEdit::textChanged, this, changeSource);
     }
+    connect(panel->Probe->Show, &QCheckBox::toggled, this, [this]() { updateTerrainCookedPages(); });
+    connect(panel->Probe->Endpoint, &QDoubleSpinBox::valueChanged, this, [this]() { updateTerrainCookedPages(); });
     connect(panel->CookedPages, &QCheckBox::toggled, this, [this]() { updateTerrainCookedPages(); });
     connect(panel->Compare, &QCheckBox::toggled, this, [this, panel](bool isChecked) {
         panel->IsComparing = isChecked;
@@ -1960,6 +1966,7 @@ void WorldWorkspace::closeTerrainAuthoring(bool shouldRestoreWorld)
     panel.ReadyWorld = {};
     panel.ReadyRecipe = {};
     panel.ReadyPositionsMesh.clear();
+    panel.Probe->Clear();
     panel.CookedRecipe = {};
     panel.Cooked = {};
     panel.Candidate = {};
@@ -2662,7 +2669,8 @@ void WorldWorkspace::applyTerrainInteraction()
                                        panel.IsStrokeLive == false && panel.CookedPages->isChecked() == true &&
                                        panel.CookedRecipe.isEmpty() == false && panel.CookedRecipe == panel.ReadyRecipe;
     interaction.SetTerrainCookedPages(shouldShowCookedPages == true ? panel.ReadyKey : QString{},
-                                      panel.Cooked.BorderLinesMesh);
+                                      panel.Cooked.BorderLinesMesh,
+                                      panel.Probe->GetOverlay());
     // The lines come from the scene on screen, so a failed solve keeps the accepted shores and their outline.
     const bool shouldShowWater =
         panel.IsOpen == true && panel.HasConflict == false && panel.ReadyKey.isEmpty() == false;
@@ -2728,6 +2736,8 @@ void WorldWorkspace::updateTerrainCookedPages()
     {
         panel.CookedRecipe = {};
         panel.Cooked = {};
+        panel.Probe->Clear();
+        panel.Probe->hide();
         panel.CookedInfo->setText(QStringLiteral("Cooked pages appear when the terrain preview is ready."));
         applyTerrainInteraction();
         return;
@@ -2762,6 +2772,16 @@ void WorldWorkspace::updateTerrainCookedPages()
             panel.CookedRecipe = {};
             panel.CookedInfo->setText(error);
         }
+    }
+    const bool hasCookedPage = panel.CookedRecipe.isEmpty() == false;
+    panel.Probe->setVisible(hasCookedPage);
+    if (hasCookedPage == true)
+    {
+        panel.Probe->Refresh(panel.Cooked, panel.ReadySequence);
+    }
+    else
+    {
+        panel.Probe->Clear();
     }
     applyTerrainInteraction();
 }

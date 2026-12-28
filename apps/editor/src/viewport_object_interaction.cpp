@@ -432,13 +432,17 @@ void ViewportObjectInteraction::SetTerrainFootprint(const QJsonObject& recipe)
     mTerrainBaseElevation = base;
     Q_EMIT Changed();
 }
-void ViewportObjectInteraction::SetTerrainCookedPages(const QString& key, const QList<QList<math::Vector3>>& linesMesh)
+void ViewportObjectInteraction::SetTerrainCookedPages(const QString& key,
+                                                      const QList<QList<math::Vector3>>& linesMesh,
+                                                      const TerrainProbeOverlay& probe)
 {
     const QList<QList<math::Vector3>> lines = key.isEmpty() == true ? QList<QList<math::Vector3>>{} : linesMesh;
-    if (mTerrainCookedPagesKey == key && mTerrainCookedPageLinesMesh == lines)
+    const TerrainProbeOverlay visible = key.isEmpty() == true ? TerrainProbeOverlay{} : probe;
+    if (mTerrainCookedPagesKey == key && mTerrainCookedPageLinesMesh == lines && mTerrainProbe == visible)
     {
         return;
     }
+    mTerrainProbe = visible;
     mTerrainCookedPagesKey = key;
     mTerrainCookedPageLinesMesh = lines;
     Q_EMIT Changed();
@@ -2615,6 +2619,7 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     }
     appendTerrainFootprint(outOverlay);
     appendClimateOutlines(outOverlay);
+    appendTerrainProbe(outOverlay);
     appendTerrainLines(mTerrainCookedPagesKey, mTerrainCookedPageLinesMesh, outOverlay);
     appendTerrainLines(mTerrainWaterKey, mTerrainWaterLinesMesh, outOverlay);
     appendTerrainLines(mTerrainLandformKey, mTerrainLandformLinesMesh, outOverlay);
@@ -2678,6 +2683,44 @@ void ViewportObjectInteraction::appendTerrainBrush(ViewportObjectOverlay& inoutO
             }
             previousMesh = nextMesh;
         }
+        return;
+    }
+}
+void ViewportObjectInteraction::appendTerrainProbe(ViewportObjectOverlay& inoutOverlay) const
+{
+    if (mTerrainProbe.Readout.isEmpty() == true)
+    {
+        return;
+    }
+    for (const PreviewObject& object : mPreviewOrNull->Scene().Objects)
+    {
+        if (object.Id != mTerrainCookedPagesKey)
+        {
+            continue;
+        }
+        QPointF anchor;
+        if (project(math::TransformPoint(object.Transform, mTerrainProbe.AnchorMesh), anchor) == true)
+        {
+            if (inoutOverlay.ReadoutText.isEmpty() == true)
+            {
+                inoutOverlay.ReadoutAnchorPixel = anchor;
+                inoutOverlay.ReadoutText = mTerrainProbe.Readout;
+            }
+            if (mTerrainProbe.HasNormal == true &&
+                inoutOverlay.OutlineLinesPixel.GetSize() + PROBE_MARKER_LINES <= MAX_OUTLINE_LINES)
+            {
+                QPointF tip;
+                if (project(math::TransformPoint(object.Transform, mTerrainProbe.NormalTipMesh), tip) == false)
+                {
+                    tip = anchor;
+                }
+                for (const QLineF& line : MakeProbeMarker(anchor, tip))
+                {
+                    inoutOverlay.OutlineLinesPixel.Add(line);
+                }
+            }
+        }
+        appendLines(mTerrainProbe.LinesMesh, object.Transform, inoutOverlay);
         return;
     }
 }
