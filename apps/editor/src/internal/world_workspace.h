@@ -467,7 +467,8 @@ private:
     /// Selected entities that can receive component as one edit; empty unless a multiple selection can add it.
     [[nodiscard]] QStringList getComponentTargets(const QString& component) const;
     void initializeTerrainAuthoring();
-    void showTerrainAuthoring(const QString& key = {});
+    /// @param isPaintingFoliage Open the panel as the Paint Foliage dock of an existing terrain.
+    void showTerrainAuthoring(const QString& key = {}, bool isPaintingFoliage = false);
     void updateTerrainActions();
     void queueTerrainPreview();
     void prepareTerrainPreview();
@@ -482,6 +483,10 @@ private:
     /// Preview the dragged stroke on the terrain while the button is held; only release commits it.
     void previewTerrainStroke(const QJsonArray& points);
     void queueTerrainStroke(const QJsonArray& points);
+    /// Prepare and commit the layer or plant change the Paint Foliage dock asked for, as one undoable edit.
+    void queueTerrainFoliageStep();
+    /// Show the ready view's plants in the Paint Foliage dock and explain the last stroke.
+    void updateTerrainFoliage();
     /// Discard a live stroke and show the surface it started from again.
     void abandonTerrainStroke();
     void cancelTerrainBrushGesture();

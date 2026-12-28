@@ -1142,6 +1142,13 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_materials.cpp
     src/internal/world_terrain_cook.h
     src/world_terrain_cook.cpp
+    src/internal/world_terrain_foliage_editor.h
+    src/world_terrain_foliage_editor.cpp
+    src/internal/world_foliage.h src/world_foliage.cpp
+    src/internal/world_foliage_build.h
+    src/internal/world_foliage_cook.h src/world_foliage_cook.cpp
+    src/internal/world_foliage_scene.h src/world_foliage_scene.cpp
+    src/internal/world_foliage_species.h src/world_foliage_species.cpp
     src/world_aperture.cpp
     src/internal/world_virtual_detector.h
     src/world_virtual_detector.cpp
@@ -1295,6 +1302,8 @@ target_link_libraries(ludus_editor_application
         # Scene source apertures import as editable World aperture entities.
         Ludus::SceneSource
         Ludus::ContentTerrain
+        # Painted World foliage cooks into the page sets a cooked scene carries.
+        Ludus::FoliageCook
         # The Terrain panel states the cooked revision's cost against the landscape budget table.
         Ludus::WorldBudget
         # World cells: the partition cook and its manifest reader.
@@ -2010,6 +2019,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_terrain_layers_tests.cpp
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
+        tests/world_foliage_tests.cpp
+        tests/world_foliage_workspace_tests.cpp
         tests/world_terrain_stroke_tests.cpp
         tests/world_terrain_routes_tests.cpp
         tests/world_terrain_waterways_tests.cpp
@@ -2148,6 +2159,15 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_EDITOR_TEST_SPIRV_VALIDATOR=\"${LUDUS_SPIRV_VALIDATOR}\"")
     target_compile_definitions(ludus_editor_tests PRIVATE
         "LUDUS_EDITOR_SDK_MANIFEST=\"${PROJECT_BINARY_DIR}/cmake/LudusSdkManifest.json\"")
+    # The cooked World that the installed SDK's foliage consumer mounts (tests/sdk_consumer/cooked_foliage).
+    add_custom_target(ludus_generate_cooked_foliage
+        COMMAND "${CMAKE_COMMAND}" -E env ${editor_test_environment} LUDUS_UPDATE_COOKED_FOLIAGE=1
+            "$<TARGET_FILE:ludus_editor_tests>" "[sdk-scene]"
+        COMMENT "Cooking the SDK consumer's foliage scene and its export manifest"
+        VERBATIM)
+    add_test(NAME ludus_sdk_foliage_scene_current COMMAND ludus_editor_tests "[sdk-scene]")
+    set_tests_properties(ludus_sdk_foliage_scene_current PROPERTIES LABELS "editor;generated-source" TIMEOUT 60
+        ENVIRONMENT "${editor_test_environment}")
     # TOML authoring is an optional Python 3.11+ native tools workflow.
     if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND Python3_VERSION VERSION_GREATER_EQUAL "3.11")
         target_compile_definitions(ludus_editor_tests PRIVATE

@@ -808,19 +808,88 @@ grid search or cook-time preparation.
 
 ## World authoring and packaged play
 
-Add **Paint Foliage** to the terrain viewport with Properties hidden. Use a
-dock for palette/layer selection, radius in metres, strength, density/erase and
-inspection. Persist sparse terrain-local mask strokes through World undo and
-save. Display the draft footprint, pending pages and counts. A pending or
-failed preparation retains the last drawable generation and reports the
-affected asset or layer and its repair in the dock. Apply the candidate only
-when it matches the current draft and World. Saving and reopening the same
-source reproduces the placement keys and bytes.
+### Paint foliage in World
 
-Qualify the selected native lit World viewport, WebGPU raster and the existing
-WebGL 2 raster profile. The installed SDK fixture mounts cooked assets shipped
-with the game. Verify camera motion, resize, reload, failed/successful
-replacement and explicit limitations of each profile in both routes.
+Select a terrain and choose **Paint Foliage…** in the viewport toolbar, its context
+menu or the World entity menu. The Terrain dock shows only the foliage rows, and
+every row works with Properties hidden.
+
+1. Choose a plant under **New layer** and use **Add layer**. The four built-in
+   plants are Broadleaf Tree, Conifer, Shrub and Grass. A layer starts empty.
+2. Choose **Paint**, set **Radius** and **Amount** and drag on the terrain. The plants
+   appear while you drag. Release keeps the stroke as one undo step, and Escape
+   brings back the previous view.
+3. Read the report. It gives the area under the brush and the plants standing
+   there. Crosses mark ground under the brush that grows nothing. The report names
+   the reason (too steep, erased, or water, a bank or a crossing) and what to change.
+4. Choose **Erase** to clear ground for the selected layer. Cleared ground stays free
+   under later strokes until you paint it with **Replant erased ground** on.
+5. Choose **Inspect** and click a plant to read its layer, cell and slot. **Remove
+   plant** takes away only that plant. **Restore removed plants** brings back every
+   plant removed from the layer.
+
+A brush changes only the layer selected in **Layers**. **Density**, **Coverage without
+strokes**, **Steepest ground** and **Seed** are drafts, shown in the viewport until
+**Apply Layer Settings** keeps them as one undo step or **Cancel** drops them. Switching
+layers keeps each layer's draft. Adding or removing a layer, removing a plant and
+painting commit at once, so finish or cancel a settings draft first.
+
+![The Paint Foliage dock with a broadleaf and a grass layer. The last erase stroke's outline surrounds the clearing it left in the grass](../assets/foliage/paint-dock.png)
+
+![The same World after the view turned and changed size. The black shapes are shadows: this World has a sun and no sky light](../assets/foliage/paint-world.png)
+
+**What is stored.** The terrain recipe (version 11) holds the layers, their strokes
+in terrain-local metres, the removed plants and the lattice identity. The plants are
+never stored: opening the World cooks the same keys, transforms and page bytes
+again. An edit recooks only the pages within its reach, and
+`Coverage`, clearings and strokes of one layer never change another layer's mask.
+A layer still competes with the others for room, so a stroke can recook a page
+whose plants all stay where they were.
+
+**Changing the ground.** Sculpting and new source heights keep every plant's key and
+move it to the new surface, or exclude it where the ground became too steep or
+wet. Changing Width, Depth or Samples per side can move the terrain samples that
+the lattice counts from. The dock then refuses the draft, keeps the last view and
+offers **Replace lattice…**. Its confirmation counts the removed-plant entries
+that will be dropped and defaults to **Cancel**. The strokes stay, but every plant gets
+a new identity. The replacement is part of the same undo step as the terrain edit.
+A smaller footprint that cuts strokes asks for the same kind of confirmation.
+
+**Placement and drawing.** A stroke stores its shape. The mask interpolates between
+terrain samples, so a plant can stand up to one sample outside the ring. Roots rest
+on the terrain's drawn triangles.
+
+| Limit | Value |
+| --- | ---: |
+| Layers per terrain | 8 |
+| Strokes per layer | 64 |
+| Removed plants per terrain | 1,024 |
+| Plants per terrain | 60,000 |
+| Plant parts drawn in one World | 250,000 |
+
+Foliage needs square terrain cells, a level terrain and a uniform scale. The dock
+names the value to change otherwise. Static light bakes, player collision and
+Explore as Player ignore plants.
+
+**Which graphs draw it.** The default raster graph draws painted foliage in the World
+viewport and in cooked scenes. A graph that traces rays, reads a visibility buffer or
+uses Dynamic GI draws the World without its plants, and the viewport says so. A
+packaged player with such a graph stops with
+`RenderGraphSceneRejection::Foliage` and names the repair instead of silently
+dropping the plants.
+
+### Check a cooked scene against its World
+
+The scene export manifest records one `foliage` entry per terrain with its
+placement count and `placementsSha256`, the SHA-256 of the page set after its
+header. Equal digests mean the same keys, transforms, layers, species and pages.
+`tests/sdk_consumer/cooked_foliage.cpp` mounts a cooked World with the installed SDK
+and prints the same values. `tests/sdk_consumer/cooked_foliage/` holds that World's
+scene and its manifest. A test of the Editor cooks the World again and compares
+them, so a changed cook cannot leave an old fixture behind. Regenerate both files with
+`cmake --build <build> --target ludus_generate_cooked_foliage`.
+
+![The cooked World mounted by the installed SDK: Vulkan on the left, WebGPU on the right, both with 686 plants. The flat colours belong to the sample's renderer](../assets/foliage/cooked-sdk.png)
 
 Interactive species later publish trunk proxies from canonical root transforms.
 At a simulation boundary, commit a harvest suppression and optional entity
@@ -848,7 +917,7 @@ declared hardware.
 | --- | --- |
 | [F0 — Terrain placement and cook](https://github.com/The-Ludus-Project/Ludus/issues/1694) | Serial, shuffled, parallel and isolated seam cooks match golden bytes in the declared native/browser profile. Exercise negative coordinates, holes, dirty halos, occupancy and rejection of corrupt or excessive input. |
 | [F1 — Direct raster](https://github.com/The-Ludus-Project/Ludus/issues/1695) | Verify depth, color, picking, off-camera shadows, LOD, failed uploads and the stress benchmark on declared profiles. |
-| [F2 — World authoring and SDK](https://github.com/The-Ludus-Project/Ludus/issues/1696) | Paint, erase, inspect, undo/redo, save, reopen and exercise pending/failure/retry with Properties hidden. Run the same source through the installed SDK. |
+| [F2 — World authoring and SDK](https://github.com/The-Ludus-Project/Ludus/issues/1696) | [Paint Foliage](#paint-foliage-in-world) paints, erases, inspects, undoes, saves and reopens with Properties hidden, and keeps the last view while a draft is pending or refused. The [installed SDK](#check-a-cooked-scene-against-its-world) mounts the Editor's cooked scene natively and in a browser with the same placement digest. Physical adapters remain open in the [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger). |
 | [F3 — Wind](https://github.com/The-Ludus-Project/Ludus/issues/1697) | Verify exact calm, bounded gusts, roots, pass agreement, rebases, long clocks and measured deformation cost. |
 | [F4 — Interactive trees](https://github.com/The-Ludus-Project/Ludus/issues/1698) | Qualify one harvestable tree, matching collision, persistent promotion, failure rollback and independent collision residency. |
 | [Conditional GPU visibility](https://github.com/The-Ludus-Project/Ludus/issues/1699) | Prototype only if CPU visibility or submission misses the budget. Compare same-scene visibility and LOD with bounded compaction, explicit overflow and direct fallback. Qualify compute-to-draw hazards and avoid synchronous count readback. Review indirect capabilities under [#1237](https://github.com/The-Ludus-Project/Ludus/issues/1237). |

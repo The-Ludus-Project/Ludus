@@ -692,6 +692,9 @@ brush active. **Exit Terrain Edit** returns to ordinary selection.
 - **Paint** shows the available terrain materials, radius and strength. The
   brush previews the affected area on the selected surface. Material strokes
   get their own undo steps and preserve the authored heights.
+- **Paint Foliage…** is a separate viewport action. It grows and clears layers of
+  plants on the same terrain. See
+  [Paint foliage in World](foliage.md#paint-foliage-in-world).
 
 Source changes keep compatible edits in the same terrain coordinate domain.
 For example, regenerating a seed keeps a flatten stamp's target elevation as

@@ -633,7 +633,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
                           static_cast<usize>(scene.Meshes.size()) <= MAX_PREVIEW_MESHES &&
                           static_cast<usize>(scene.Textures.size()) <= MAX_PREVIEW_TEXTURES &&
                           static_cast<usize>(scene.Surfaces.size()) <= MAX_PREVIEW_SURFACES &&
-                          static_cast<usize>(scene.Objects.size()) <= MAX_PREVIEW_OBJECTS &&
+                          static_cast<usize>(scene.Objects.size() + scene.FoliageParts.size()) <= MAX_PREVIEW_OBJECTS &&
                           static_cast<usize>(scene.Cameras.size()) <= MAX_PREVIEW_CAMERAS);
     for (const auto& surface : scene.Surfaces)
     {
@@ -645,6 +645,12 @@ bool RenderPreview::SetScene(const RenderScene& scene)
                   object.Texture < scene.Textures.size() &&
                   (scene.Lit || object.Texture >= 0 ? object.Surface >= 0 && object.Surface < scene.Surfaces.size()
                                                     : object.Surface == -1);
+    }
+    for (const PreviewFoliagePart& part : scene.FoliageParts)
+    {
+        isValid = isValid == true && part.Draw.Mesh >= 0 && part.Draw.Mesh < scene.Meshes.size() &&
+                  part.Draw.Surface >= 0 && part.Draw.Surface < scene.Surfaces.size() &&
+                  part.Draw.FoliageOrNull.Get() != nullptr;
     }
     if (isValid == false)
     {

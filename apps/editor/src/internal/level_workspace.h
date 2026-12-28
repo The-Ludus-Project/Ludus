@@ -366,6 +366,7 @@ private:
     QThread Decode_;
     WorldDocument WorldSnapshot_;
     TerrainMaterialCache mPreviousMaterials;
+    WorldFoliageCache mPreviousFoliage;
     RenderScene Scene_;
     RenderScene PreviousScene_;
     bool AwaitingViewport_ = false;

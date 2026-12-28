@@ -4421,6 +4421,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         // Camera-only updates can omit the item table. The probe builder expands only MeshToWorld.
         if (state.Current->HasFoliage == true && hasDynamicProbes == true)
         {
+            state.LastRejection = RenderGraphSceneRejection::Foliage;
             return Status::Unsupported;
         }
         if (state.PendingCamera.Get() != nullptr)
@@ -4542,6 +4543,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
                 renderer::GetWorldFeatureSupport(state.Programs, WorldFeature::Foliage) !=
                     WorldFeatureSupport::Supported)
             {
+                state.LastRejection = RenderGraphSceneRejection::Foliage;
                 return Status::Unsupported;
             }
         }
@@ -5507,9 +5509,18 @@ RenderGraphFailureStage RenderGraph::GetLastFailureStage() const noexcept
 }
 WorldFeatureSupport RenderGraph::GetWorldFeatureSupport(WorldFeature feature) const noexcept
 {
-    return mState.Get() != nullptr && mState->IsReady == true
-               ? renderer::GetWorldFeatureSupport(mState->Programs, feature)
-               : WorldFeatureSupport::NotRendered;
+    if (mState.Get() == nullptr || mState->IsReady == false)
+    {
+        return WorldFeatureSupport::NotRendered;
+    }
+    // The program flags do not describe the plan's passes, which Update checks for a stand as well.
+    if (feature == WorldFeature::Foliage &&
+        (mState->HasForwardProfile() == false || mState->HasVisibilityInputs == true ||
+         mState->IsUsed[static_cast<usize>(format::Technique::RayTracing)] == true))
+    {
+        return WorldFeatureSupport::NotRendered;
+    }
+    return renderer::GetWorldFeatureSupport(mState->Programs, feature);
 }
 RenderGraphReport RenderGraph::GetReport() const noexcept
 {

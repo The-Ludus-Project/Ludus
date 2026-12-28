@@ -482,6 +482,8 @@ struct FoliageSetRecord final
 /// Serialized bytes of a FoliageSetRecord, without host padding.
 inline constexpr usize FOLIAGE_SET_RECORD_BYTES =
     3 * sizeof(uint64) + (1 + FOLIAGE_ORIGIN_COMPONENTS) * sizeof(float32) + sizeof(uint32);
+/// 32-bit fields of a FoliagePartRecord after its species key.
+inline constexpr usize FOLIAGE_PART_WORD_COUNT = 8;
 /// Version 24 mesh part drawn at every placement of one species variant.
 struct FoliagePartRecord final
 {
@@ -613,10 +615,12 @@ static_assert(offsetof(AnalyticSurfaceRecord, Kind) == sizeof(uint64) &&
               sizeof(AnalyticSurfaceRecord) ==
                   offsetof(AnalyticSurfaceRecord, Translation) + sizeof(AnalyticSurfaceRecord::Translation));
 static_assert(sizeof(FoliageTableRecord) == 2 * sizeof(uint32));
-static_assert(offsetof(FoliageSetRecord, SampleMetres) == 3 * sizeof(uint64) &&
+static_assert(offsetof(FoliageSetRecord, SampleMetres) == sizeof(FoliageSetRecord::SourceId) +
+                                                              sizeof(FoliageSetRecord::DomainId) +
+                                                              sizeof(FoliageSetRecord::TerrainRevision) &&
               offsetof(FoliageSetRecord, PageBytes) + sizeof(uint32) == FOLIAGE_SET_RECORD_BYTES);
 static_assert(offsetof(FoliagePartRecord, Set) == sizeof(uint64) &&
-              sizeof(FoliagePartRecord) == sizeof(uint64) + 8 * sizeof(uint32));
+              sizeof(FoliagePartRecord) == sizeof(uint64) + FOLIAGE_PART_WORD_COUNT * sizeof(uint32));
 static_assert(MAGIC.size() == sizeof(Header::Magic));
 
 /// True for a version this header describes.

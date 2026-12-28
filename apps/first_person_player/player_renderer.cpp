@@ -238,6 +238,12 @@ Status PlayerRenderer::Update(const PlayerScene& scene,
                             "The World has layered terrain that the graph's shaders cannot draw. Rebuild the graph in "
                             "the Editor, or turn off Layered materials on the Terrain, then prepare Play again.");
         }
+        if (mGraph.GetLastRejection() == rr::RenderGraphSceneRejection::Foliage)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
+                            "The World has painted foliage that this graph cannot draw. Play with Engine Raster, or "
+                            "remove the layers under Paint Foliage in the Editor, then prepare Play again.");
+        }
         if (mGraph.GetLastRejection() == rr::RenderGraphSceneRejection::AnalyticSurfaceProvider)
         {
             LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,

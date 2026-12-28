@@ -72,4 +72,8 @@ MakeRenderGraphExtraction(const RenderScene& scene,
                           const QSharedPointer<const WorldSurfaceBake>& surfaceBake = {},
                           RenderGraphMaterialSource materialSource = RenderGraphMaterialSource::Preview,
                           bool shouldOmitVoxelChunkMeshes = false);
+/// Keep the foliage items in place but undrawn, for ray, visibility-buffer and dynamic-probe graphs, which cannot
+/// expand a stand. The item order and source IDs stay, so charts and other generations still match.
+/// @return Whether there was any foliage to leave out.
+bool ExcludeFoliageItems(QVector<graphics::renderer::RenderGraphItem>& inoutItems);
 } // namespace ludus::editor
