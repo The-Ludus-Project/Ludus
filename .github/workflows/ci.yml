@@ -66,6 +66,7 @@ on:
           - pch
           - build-budget
           - scripting-qualification
+          - nightly-sanitizers
 
 permissions:
   contents: read
@@ -323,6 +324,13 @@ jobs:
         with:
           path: out/ccache
           key: ${{ steps.setup.outputs.compiler-cache-key }}
+      # The plan's last check pruned the store to its size limit.
+      - name: Save macOS shader stages
+        if: ${{ !cancelled() && steps.checks.outputs.build == 'success' && steps.setup.outputs.shader-stages-hit != 'true' && steps.setup.outputs.shader-stages-key != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: out/shader-stages
+          key: ${{ steps.setup.outputs.shader-stages-key }}
 
   # The CPU/GPU reference oracle cases, 30 minutes of the native job, run here beside it.
   # Together with the native job and the sanitizers this holds three ARM runners, all
@@ -1079,6 +1087,7 @@ jobs:
     # whole runner, so the cold software-shader deadlines see the same CPU as
     # a serial run. Shard 1 also owns the scripting/localization sweeps and the
     # reload latency evidence. Every shard is required by the Ubuntu Clang gate.
+    # The suites of config/nightly_sanitizer_suites.txt run nightly instead (nightly-sanitizers).
     # The shards split one listing taken before shard 1's sweeps reconfigure
     # its tree; see "Select this shard's tests".
     strategy:
@@ -1138,6 +1147,7 @@ jobs:
           python3 scripts/python/ctest_shard.py out/build/linux-clang-asan-ubsan --ctest out/host-tools/venv/bin/ctest
           --shard "$SANITIZER_SHARD" --shards "$SANITIZER_SHARDS"
           --exclude-regex '^ludus_game_host_reload_tests$'
+          --suites-file config/nightly_sanitizer_suites.txt --suites exclude
           --output "$RUNNER_TEMP/sanitizer-shard-tests.txt"
       - name: Prove ASan detection and fatal UBSan before acceptance
         run: out/host-tools/venv/bin/ctest --preset linux-clang-asan-ubsan --label-regex sanitizer-control --output-on-failure --no-tests=error
@@ -1293,6 +1303,47 @@ jobs:
             out/behavior-s7-release/run-*/*.log
             out/behavior-s7-release/run-*/scripted-game-release.zip
           if-no-files-found: error
+
+  # The slowest software-GPU suites, which batches run only without the sanitizers. Nights on a
+  # commit that a batch validated run this job too (advisory_only), or nothing would run it.
+  nightly-sanitizers:
+    needs: changes
+    if: (needs.changes.outputs.native_required == 'true' || needs.changes.outputs.advisory_only == 'true') && needs.changes.outputs.validation_tier == 'nightly' && ((inputs.evidence_job || 'all') == 'all' || inputs.evidence_job == 'nightly-sanitizers')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    name: Nightly ASan and UBSan (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-24.04
+    env:
+      SANITIZER_SHARD: ${{ matrix.shard }}
+      SANITIZER_SHARDS: ${{ strategy.job-total }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.batch_sha || github.sha }}
+          persist-credentials: false
+      # Restores the batch sanitizer shards' caches and never saves them.
+      - uses: ./.github/actions/native-setup
+        with:
+          preset: linux-clang-asan-ubsan
+          editor: 'true'
+          conan-cache-writer: 'false'
+          compiler-cache-writer: 'false'
+      # Commands live in scripts/ci/nightly_sanitizers.py (see the macos-compile job).
+      - name: Run nightly sanitizer checks
+        run: out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/nightly_sanitizers.py
+      - name: Preserve per-test timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-sanitizer-tests-${{ matrix.shard }}
+          path: ${{ runner.temp }}/nightly-sanitizer-tests.xml
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Report compiler cache
+        if: always()
+        run: if command -v ccache >/dev/null; then ccache --show-stats >> "$GITHUB_STEP_SUMMARY"; fi
 
   filesystem-fuzz:
     needs: changes
@@ -1594,6 +1645,10 @@ jobs:
           out/host-tools/venv/bin/cmake --install out/build/linux-clang-development
           QT_QPA_PLATFORM=offscreen LUDUS_SDK_PREFIX="$PWD/out/install/linux-clang-development" \
             out/build/linux-clang-development/apps/editor/ludus_editor_tests '[.script-journey]'
+      # native-setup saves the store when the job ends; this build added stages to it.
+      - name: Bound the shader stages before they are saved
+        if: needs.changes.outputs.validation_tier != 'integration'
+        run: PYTHONPATH=scripts/python python3 -m ludus_tools.render_graph_stage_cache "$LUDUS_SHADER_STAGE_CACHE"
       - name: Report compiler cache
         if: always()
         run: if command -v ccache >/dev/null; then ccache --show-stats >> "$GITHUB_STEP_SUMMARY"; fi
@@ -1700,7 +1755,7 @@ jobs:
     # A cancelled batch needs no gate: it cannot promote, and the gate would hold the
     # promotion slot until a runner accepts it (20 to 45 minutes on 2026-12-27).
     name: ${{ (inputs.sanitizer_experiment == 'rebuild' || inputs.sanitizer_experiment == 'shared') && 'Sanitizer experiment dispatch' || github.event_name == 'workflow_dispatch' && inputs.mcmc_vulkan_parity_only == true && 'Focused Vulkan dispatch (not integration)' || inputs.evidence_job && inputs.evidence_job != 'all' && format('Evidence gate ({0})', inputs.evidence_job) || 'Ubuntu Clang' }}
-    needs: [changes, macos-compile, macos-reference, macos-sanitizers, macos-analysis, macos-objcxx-analysis, formatting, debug-runtime, development, vulkan-pixels, sanitizers, filesystem-fuzz, threading-races, analysis, editor, assertion-policy, pch, build-budget, scripting-qualification]
+    needs: [changes, macos-compile, macos-reference, macos-sanitizers, macos-analysis, macos-objcxx-analysis, formatting, debug-runtime, development, vulkan-pixels, sanitizers, filesystem-fuzz, threading-races, analysis, editor, assertion-policy, pch, build-budget, scripting-qualification, nightly-sanitizers]
     if: always() && (!inputs.batch_sha || !cancelled()) && (github.event_name != 'workflow_dispatch' || (inputs.mcmc_vulkan_parity_only != true && inputs.sanitizer_experiment != 'rebuild' && inputs.sanitizer_experiment != 'shared'))
     runs-on: ubuntu-24.04
     permissions:
