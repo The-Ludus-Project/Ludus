@@ -21,9 +21,10 @@ public:
     /// differ in anything but spaces, tabs and line breaks. Equal texts give an identity map.
     [[nodiscard]] static bool Make(QStringView before, QStringView after, CodeWhitespaceMap& outMap);
 
-    /// Map a verified LUSL layout or its undo. Repeated line comment prefixes move with whitespace.
-    /// This supports cursor projection only. The LUSL formatter verifies prose and code before publication.
-    [[nodiscard]] static bool MakeForLusl(QStringView before, QStringView after, CodeWhitespaceMap& outMap);
+    /// Map a verified LUSL or Slang layout or its undo. Repeated line comment prefixes and the backslashes
+    /// that continue a line move with whitespace. This supports cursor projection only: the formatters
+    /// verify prose and code before publication.
+    [[nodiscard]] static bool MakeForShader(QStringView before, QStringView after, CodeWhitespaceMap& outMap);
 
     /// Whether the texts are equal.
     [[nodiscard]] bool IsIdentity() const noexcept;

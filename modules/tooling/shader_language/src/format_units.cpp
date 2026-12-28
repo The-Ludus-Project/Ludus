@@ -392,7 +392,8 @@ private:
         }
         else if (isWord(index, "struct") == true || isWord(index, "interface") == true ||
                  isWord(index, "extension") == true || isWord(index, "extern") == true ||
-                 isWord(index, "namespace") == true || isWord(index, "cbuffer") == true)
+                 isWord(index, "namespace") == true || isWord(index, "cbuffer") == true ||
+                 (isWord(index, "class") == true && inoutScope != UnitScope::Enumerators))
         {
             inoutScope = UnitScope::Declarations;
         }

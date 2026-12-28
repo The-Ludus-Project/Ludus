@@ -10,16 +10,15 @@
 #    include "internal/render_graph_worker.h"
 #endif
 #include "internal/code_document_controller.h"
+#include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
 #include "internal/code_editor_panel.h"
-#include "internal/code_formatter.h"
 #include "internal/code_language_registry.h"
 #include "internal/code_navigation.h"
 #include "internal/editor_icons.h"
 #include "internal/error_list.h"
 #include "internal/graph_bindings_document.h"
 #include "internal/item_selection.h"
-#include "internal/lusl_formatting.h"
 #include "internal/path_text.h"
 #include "internal/property_panel_fit.h"
 #include "internal/render_graph_canvas.h"
@@ -59,7 +58,6 @@
 #include "internal/render_script_controller.h"
 #include "internal/render_script_panel.h"
 #include "internal/renderer_workspace.h"
-#include "internal/slang_formatting.h"
 #include "internal/theme_colour.h"
 #include "internal/window_teardown.h"
 
@@ -729,7 +727,8 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
       mNodeTools(new QWidget(mInspector)), mConnections(new QWidget(mInspector)),
       mConnectionsHeading(new QLabel(mConnections)), mSourceFile(new QComboBox(this)), mSource(new CodeEditor(this)),
       mSourceController(new CodeDocumentController(*mSource, this)),
-      mSourceFormatter(new CodeFormatter(*mSourceController, this)), mSourceInterface(new QPlainTextEdit(this)),
+      mSourceFormatting(new ShaderFormatting(*mSource, *mSourceController, mShaderFormatStyle, *this, nullptr, this)),
+      mSourceInterface(new QPlainTextEdit(this)),
       mCustomize(new QAction(QStringLiteral("&Customize in Project"), this)), mStatus(new QLabel(this)),
       mCanvas(new RenderGraphCanvas(mDocument, this)),
       mQuickAdd(new RenderGraphQuickAdd(RenderGraphTemplateRegistry::GetBuiltIn(), this)),
@@ -1815,37 +1814,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     connect(mSource, &CodeEditor::UndoRequested, this, &RendererWorkspace::Undo);
     connect(mSource, &CodeEditor::RedoRequested, this, &RendererWorkspace::Redo);
     connect(mSourceController, &CodeDocumentController::Failed, mStatus, &QLabel::setText);
-    connect(mSource, &CodeEditor::FormatRequested, this, [this]() {
-        if (mSource->GetLanguage() == CodeLanguage::Lusl)
-        {
-            // LUSL formats in process with the compiler library's formatter.
-            mStatus->setText(FormatLuslDocument(*mSourceController,
-                                                mProjectRoot,
-                                                QDir(mDocument.GetPackageRoot()).filePath(mSourceFile->currentText()),
-                                                mShaderFormatStyle));
-            return;
-        }
-        const QString sourcePath = QDir(mDocument.GetPackageRoot()).filePath(mSourceFile->currentText());
-        mStatus->setText(requestSlangFormatting(*mSourceFormatter, sourcePath));
-    });
-    connect(mSource, &CodeEditor::FormatSelectionRequested, this, [this]() {
-        mStatus->setText(FormatLuslSelection(*mSource,
-                                             *mSourceController,
-                                             mProjectRoot,
-                                             QDir(mDocument.GetPackageRoot()).filePath(mSourceFile->currentText()),
-                                             mShaderFormatStyle));
-    });
-    connect(mSourceFormatter, &CodeFormatter::Finished, mStatus, [this](bool, const QString& message) {
-        mStatus->setText(message);
-    });
-    connect(mSource, &CodeEditor::ChooseFormatterRequested, this, [this]() {
-        const QString program =
-            QFileDialog::getOpenFileName(this, QStringLiteral("Choose clang-format executable"), FindShaderFormatter());
-        if (program.isEmpty() == false)
-        {
-            QSettings().setValue(QStringLiteral("codeEditor/clangFormat"), program);
-        }
-    });
+    connect(mSourceFormatting, &ShaderFormatting::MessageChanged, mStatus, &QLabel::setText);
     connect(openCodeEditor, &QPushButton::clicked, this, [this]() { static_cast<void>(OpenSourceInCodeEditor()); });
     connect(chooseCodeEditor, &QPushButton::clicked, this, [this]() {
         static_cast<void>(mCodeEditor.Configure(this));
@@ -2119,7 +2088,7 @@ RendererWorkspace::~RendererWorkspace()
     delete mResourceInspectorOrNull;
     mResourceInspectorOrNull = nullptr;
     delete mSourceAssistance;
-    delete mSourceFormatter;
+    delete mSourceFormatting;
     delete mSourceController;
     mRecovery->Leave();
     delete mRecovery;
@@ -2134,7 +2103,7 @@ void RendererWorkspace::SetProject(const QString& root, uint64 epoch)
         resetShaderCodeTabs();
         mRecovery->Leave();
         mCreation.Cancel();
-        mSourceFormatter->Cancel();
+        mSourceFormatting->Cancel();
     }
     const bool isSameRoot = canonicalRoot == mProjectRoot;
     const bool hasNewEpoch = epoch != mEpoch;
@@ -5375,31 +5344,16 @@ void RendererWorkspace::renderSourceStatus()
                     GetRenderProblem());
 }
 
-bool RendererWorkspace::canFormatSource() const
+ShaderFormatContext RendererWorkspace::GetShaderFormatContext(const CodeDocumentTab* tabOrNull) const
 {
-    // LUSL formats in process; Slang needs the clang-format process. A request during a run stays pending.
-    return mSource->GetLanguage() == CodeLanguage::Lusl ||
-           (CodeFormatter::IsAvailable() == true && mSource->GetLanguage() == CodeLanguage::Slang);
-}
-
-QString RendererWorkspace::requestSlangFormatting(CodeFormatter& inoutFormatter, const QString& sourcePath)
-{
-    const SlangFormatRequest request =
+    const QString file = tabOrNull == nullptr ? mSourceFile->currentText() : tabOrNull->GetPath();
+    return ShaderFormatContext
     {
         .ProjectRoot = mProjectRoot,
-        .SourcePath = sourcePath,
-        .ClangFormat = FindShaderFormatter(),
+        .SourcePath = QDir(mDocument.GetPackageRoot()).filePath(file),
         .ToolingRoot = mTooling.ToolingRoot,
         .PythonPath = mTooling.PythonPath,
     };
-    CodeFormatterTool tool;
-    QString problem;
-    if (PrepareSlangFormatter(request, mShaderFormatStyle, tool, problem) == false)
-    {
-        return problem;
-    }
-    static_cast<void>(inoutFormatter.Request(tool));
-    return inoutFormatter.GetMessage();
 }
 
 void RendererWorkspace::renderSource()
@@ -5426,8 +5380,7 @@ void RendererWorkspace::renderSource()
     }
     mSource->GetNavigation().EndSource();
     mSource->setEnabled(file.isEmpty() == false);
-    mSource->SetCanFormat(canFormatSource());
-    mSource->SetFormatSelectionUnavailableReason(DescribeRangeFormatting(mSource->GetLanguage()));
+    mSourceFormatting->UpdateAvailability();
     updateSourceInterfaceVisibility();
     updateSourceInterfaceContents();
     updateSourceDiagnostics(false);

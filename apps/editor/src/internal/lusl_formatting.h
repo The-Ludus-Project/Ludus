@@ -27,7 +27,8 @@ class CodeEditor;
 /// @return The status-bar message describing the outcome.
 [[nodiscard]] QString FormatLuslDocument(CodeDocumentController& inoutDocument);
 
-/// Why Format Selection or Statement cannot run on an editable shader of `language`, or empty for LUSL.
+/// Why Format Selection or Statement cannot run on an editable source of `language`, or empty
+/// when it can: for LUSL, and for Slang where clang-format can run.
 [[nodiscard]] QString DescribeRangeFormatting(CodeLanguage language);
 
 /// Keep the language library private to the code editor. One snapshot per workspace.

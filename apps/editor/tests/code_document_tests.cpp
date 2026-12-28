@@ -617,7 +617,8 @@ TEST_CASE("UTF-8 mapping preserves CRLF and surrogate boundaries after ASCII run
 namespace
 {
 /// The shared Slang adapter as RendererWorkspace prepares it, for a source of the project at `root`.
-CodeFormatterTool PrepareSlang(const QString& root, const QString& clangFormat, LuslFormatCache& inoutCache)
+CodeFormatterTool
+PrepareSlang(const QString& root, const QString& clangFormat, LuslFormatCache& inoutCache, bool isSelection = false)
 {
     const SlangFormatRequest request =
     {
@@ -626,6 +627,7 @@ CodeFormatterTool PrepareSlang(const QString& root, const QString& clangFormat, 
         .ClangFormat = clangFormat,
         .ToolingRoot = QStringLiteral(LUDUS_TEST_TOOLING_ROOT),
         .PythonPath = QStringLiteral(LUDUS_TEST_PYTHON),
+        .IsSelection = isSelection,
     };
     CodeFormatterTool tool;
     QString problem;
@@ -883,7 +885,17 @@ TEST_CASE("the editor formats the shared Slang cases like the repository tools",
         LuslFormatCache cache;
         CodeFormatter formatter(controller);
         QSignalSpy finished(&formatter, &CodeFormatter::Finished);
-        REQUIRE(formatter.Request(PrepareSlang(directory.path(), program, cache)) == true);
+        // A case that names a caret or a range formats only the statements there.
+        const QByteArray caret = item[QStringLiteral("caret")].toString().toUtf8();
+        const QByteArray range = item[QStringLiteral("range")].toString().toUtf8();
+        const bool isSelection = caret.isEmpty() == false || range.isEmpty() == false;
+        if (isSelection == true)
+        {
+            const isize start = source.indexOf(caret + range);
+            REQUIRE(start >= 0);
+            controller.RestoreSelection({static_cast<usize>(start), static_cast<usize>(start + range.size())});
+        }
+        REQUIRE(formatter.Request(PrepareSlang(directory.path(), program, cache, isSelection)) == true);
         constexpr int32 FINISH_TIMEOUT_MILLISECONDS = 12000;
         REQUIRE(finished.wait(FINISH_TIMEOUT_MILLISECONDS) == true);
         INFO(formatter.GetMessage().toStdString());
