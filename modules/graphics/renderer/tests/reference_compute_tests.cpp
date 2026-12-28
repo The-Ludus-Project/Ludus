@@ -3349,7 +3349,7 @@ TEST_CASE("A micrometre-scale emitter lights a receiver metres away unless a nea
     rhi::SurfaceHandle surface;
     if (StartComputeDevice(device, surface) == false)
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] No Metal adapter");
     }
     using ludus::graphics::renderer::testing::ThinEmitterVariant;
     constexpr uint32 IMAGE_EXTENT = 16;

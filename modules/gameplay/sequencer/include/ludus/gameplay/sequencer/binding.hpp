@@ -172,6 +172,8 @@ struct SequenceDiagnostic final
     foundation::uint64 OtherTrackId = 0;
     /// The camera interval or scene target involved, or SEQUENCE_NO_INDEX.
     foundation::usize Index = SEQUENCE_NO_INDEX;
+    /// InsufficientPrecision only: the float32 spacing at the object's largest world coordinate, in world units.
+    foundation::float64 AchievableResolutionWorld = 0;
 };
 
 /// One object the scene adapter can bind, valid for one scene revision.
@@ -192,6 +194,9 @@ struct SequenceSceneTarget final
     bool CanWriteVisibility = false;
     /// Frozen parent-local base transform used for unanimated channels.
     foundation::math::TransformTRS BaseTransformLocal{};
+    /// Fixed linear map between the parent-local translation and the rotation and scale: an adapter's import
+    /// basis, which may hold shear that no TRS can. Tracks never write it.
+    foundation::math::Matrix3 BasisLocal = foundation::math::Matrix3::Identity();
     /// Frozen base render inclusion used when visibility is unanimated.
     bool IsBaseVisible = true;
     /// Index of the parent target in the same catalog, or SEQUENCE_NO_INDEX for a root.

@@ -1088,6 +1088,83 @@ publication, sampled LOD, payload bytes, logical storage and detached records.
 These timings describe the synthetic GPU workload with CPU polling and readback.
 Asset I/O, disk cache state and physical VRAM residency are outside the fixture.
 
+#### Shared-requester cancellation schedules (OOPSLA ’05)
+
+The same executable exercises two independent `ludus::resources::Manager`
+scopes requesting one fine mip (`8×8` texture, mip 1 `64 B`) while the adapter
+holds upload completion (`Pending`) after admitting the single real
+`rhi::RequestTextureUpdate`:
+
+| Schedule | Admitted uploads | Adapter cancels | Retires | Requester A | Requester B | Published mask | Coarse while pending | Fine ready | Baseline restored |
+| --- | ---: | ---: | ---: | --- | --- | ---: | --- | --- | --- |
+| `shared_cancel_one` | 1 | 0 | 1 | `Cancelled` | `Ready` | `6` (mips 1+2) | Passed | Passed | Passed |
+| `shared_cancel_both` | 1 | 1 | 1 | `Cancelled` | `Cancelled` | `4` (mip 2) | Passed | Not published | Passed |
+
+In `shared_cancel_one`, cancelling A after B joined leaves the shared upload
+active, keeps the coarse view drawable while pending, and publishes mips 1+2
+only after B takes its ready lease. In `shared_cancel_both`, cancelling both
+requesters signals the shared upload, preserves coarse coverage across a
+retained submitted frame, and delays backing destruction until transfer and
+frame completion permit retirement.
+
+#### Representative workload trace and owner-thread timings
+
+After shutting down the constrained `8×8` device, the fixture opens a second
+device (`TransferSlices=4`, `TransferBytes=256 KiB`, `ResourceBytes=4 MiB`) and
+streams a `256×256` RGBA8 texture (5 allocated mips) plus a `64×64` quad-grid
+mesh chunk (`4,225` vertices × `16 B` = `67,600 B`, `24,576` indices × `2 B` =
+`49,152 B`, total `116,752 B`). Measured on Linux x86_64 (`Ubuntu 24.04.5 LTS`,
+Clang 23.1.8 `linux-clang-development`, Mesa lavapipe `25.2.8-0ubuntu0.24.04.5`
+with `VK_LAYER_KHRONOS_validation`, software Vulkan):
+
+| Pass | Coarse mip 2 (`16,384 B`) | Fine mips 1+2 (`81,920 B`) | Full mips 0–3 (`344,064 B` + `4,096 B` probe) | Mesh chunk (`116,752 B`) | Peak `ResourceBytes` | Peak upload occupied |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `rep_cold` | `0.362 ms` | `0.643 ms` | `1.313 ms` | `0.735 ms` | `1,164,464 B` | `524,288 B` |
+| `rep_warm` | `0.278 ms` | `0.395 ms` | `0.908 ms` | `0.398 ms` | `1,164,464 B` | `524,288 B` |
+
+Uploading mip 3 (`32×32` RGBA8, `4,096 B`, `128 B` row pitch) incurs `4,096 B`
+of 256-byte staging alignment padding (`100%` overhead), whereas mips 0–2
+(`256 B`–`1,024 B` row pitch) incur `0 B`.
+
+Owner-thread call timings across `N=12` inactive frames (drawing resident
+coarse mip 2 and resident mesh chunk) versus `N=12` active frames (creating a
+deferred `256×256` texture, uploading mips 2 and 1, creating and uploading a
+`64×64` mesh chunk, drawing the resident binding, waiting for completion and
+destroying the streamed resources each frame; nearest-rank p95 equals max at
+`N=12`):
+
+| Mode | Frame p95 / max | Creates (count / total / max) | Uploads (count / total / max) | Destroys (count / total / max) | Uploaded bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `gdc11_inactive` | `1.466 ms` / `1.466 ms` | `0` / `0` / `0` | `0` / `0` / `0` | `0` / `0` / `0` | `0 B` |
+| `gdc11_active` | `1.955 ms` / `1.955 ms` | `36` / `1.264 ms` / `0.075 ms` | `48` / `2.143 ms` / `0.067 ms` | `36` / `0.432 ms` / `0.022 ms` | `2,384,064 B` |
+
+#### Conditional follow-up decisions from this trace
+
+- **Fine-mip paging (Clipmap / reveal / transfer bursts / cross-page filter):**
+  Not triggered for `256×256` RGBA8 (`0.91–1.31 ms` full chain). However, mip 0
+  alone (`262,144 B`) is `76.2%` of the mips 0–2 payload and exactly fills the
+  current `256 KiB` `TransferBytes` slice limit. Any larger World texture
+  (`512×512`+ RGBA8) exceeds one slice and warrants tiled fine-mip paging
+  under downstream open-world residency work (#3455).
+- **Mesh-chunk compression (Deering / EG ’97 / meshoptimizer+LZ4 / CG&A 33(5) / EG ’99):**
+  Not triggered. One `64×64` mesh chunk (`116,752 B`, `0.40–0.73 ms`) is
+  `44.5%` of mip 0 alone and fits well inside one staging slice. Defer until a
+  named opaque asset trace shows geometry transfer missing a first-drawable or
+  refinement budget; if triggered, include the corner-order check noted on #1278.
+- **Motion-gated refinement (ParaView / EGPGV 2006):**
+  Not triggered. Active streaming frames completed in `1.955 ms` on software
+  Vulkan (`+0.489 ms` over inactive, `11.7%` of a `16.67 ms` 60 Hz budget).
+  Keep the current immediate-publication policy until a multi-asset World trace
+  shows eager transfers delaying usable frames.
+- **Worker-side device creation (GDC ’11):**
+  Not triggered. Owner-thread create/upload/destroy calls peaked at `0.075 ms`,
+  `0.067 ms` and `0.022 ms` per call (`~0.32 ms/frame` combined average). Keep
+  owner-thread resource creation and deferred retirement.
+
+These are single-machine software Vulkan numbers; physical Vulkan, Metal and
+D3D12 latency numbers remain separate backend evidence.
+
+
 ## Stop and failure behavior
 
 Stopping closes normal admission, closes child scopes, cancels unneeded operations,
@@ -1172,7 +1249,7 @@ The review describes design inspiration; it does not supply copied implementatio
 | 3 (implemented) | Immutable CPU mesh definitions demonstrate a second consumer, bounded staged copies, immediate CPU retirement, mixed native sound/mesh acquisition and an installed-SDK renderer handoff. Renderer/RHI separately own copied GPU data; no graphics-specific branch enters the coordinator. One-pending AudioContent limits remain. |
 | 4 | Implemented: transactional replacement and required DAG scheduling. Prove diamond sharing, parent/child replacement coherence, last-good retention, and physical retirement. |
 | 5 (initial resident profile implemented) | Project-owned cooked assets/catalogs, dependency manifests, exact artifact keys, dump tooling and deterministic loose-file publication. Complete the [project scene import and saved-level workflow](#project-scene-import-and-saved-level-workflow), including level references and renderer/editor adapters. Reopen a moved saved project without source reimport. Independently chunked packs remain optional; measure against loose files. |
-| 6 | Add actual mip/LOD/chunk streaming after RHI capabilities exist; implement trace-driven layout, deadlines, and alternative cache policy only with representative evidence. |
+| 6 | Initial native mip-streaming consumer, OOPSLA ’05 shared-requester cancellation schedules, representative `256×256` mip + `64×64` mesh-chunk trace, and GDC ’11 owner-thread timings implemented (`tests/sdk_consumer/mip_streaming.cpp`, `mip_streaming_trace.cpp`). Conditional paging, mesh-codec, motion-deferral and worker-creation experiments remain deferred per the measured trace decisions above; downstream cell residency continues in #3455. |
 
 Do not introduce remote caches, custom lock-free tables, universal reflection,
 dynamic importer plugins, resource inheritance, a global singleton, per-draw
