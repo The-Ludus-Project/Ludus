@@ -2,6 +2,9 @@
 
 #include <ludus/content/identity_records/world_query.h>
 
+#include <ludus/graphics/renderer/render_graph.hpp>
+#include <ludus/graphics/renderer/world_optics.hpp>
+
 namespace
 {
 using namespace ludus::content::identity_records;
@@ -30,10 +33,61 @@ constexpr char RECREATED[] = R"({"version":1,"schema":"stage","entities":[
   {"id":"new","name":"Same","components":{"Group.Key":{},"lamp":{"enabled":true,"kind":"spot"}}},
   {"id":"b","name":"Same","components":{"Group.Key":{},"lamp":{"enabled":true,"kind":"spot"}}}
 ]})";
+bool ExerciseWorldOptics() noexcept
+{
+    namespace renderer = ludus::graphics::renderer;
+    constexpr char OPTICS[] = R"({"id":"bench","components":[{"id":"knife","properties":[]}]})";
+    constexpr char INITIAL[] = R"({"version":1,"schema":"bench","entities":[
+        {"id":"arm","components":{"transform":{"x":1}}},
+        {"id":"knife","components":{"knife":{},"transformParent":{"entity":"arm"}}}
+    ]})";
+    constexpr char ROTATED[] = R"({"version":1,"schema":"bench","entities":[
+        {"id":"arm","components":{"transform":{"x":1,"rz":90}}},
+        {"id":"knife","components":{"knife":{},"transformParent":{"entity":"arm"}}}
+    ]})";
+    parsing::JsonDocument schema;
+    parsing::JsonDocument world;
+    parsing::ParseError parseError;
+    WorldQuery query;
+    query.Cardinality = WorldQueryCardinality::ExactlyOne;
+    query.Capacity = 1;
+    WorldQueryResult publication;
+    IdentityRecordError error;
+    // Independent little-endian first eight bytes of the SHA-256 digest of the UTF-8 key "knife".
+    constexpr ludus::foundation::uint64 KNIFE_ID = 0x5e9eead71c104d3dULL;
+    if (schema.Read(OPTICS, parseError) != parsing::ParseStatus::Ok || query.Component.Set("knife") == false ||
+        world.Read(INITIAL, parseError) != parsing::ParseStatus::Ok ||
+        ResolveWorldQuery(world.Root(), schema.Root(), query, publication, error) != IdentityRecordStatus::Success ||
+        publication.Members[0].SourceId != KNIFE_ID)
+    {
+        return false;
+    }
+    const ludus::content::Digest original = publication.Members[0].FieldRevision;
+    if (world.Read(ROTATED, parseError) != parsing::ParseStatus::Ok ||
+        ResolveWorldQuery(world.Root(), schema.Root(), query, publication, error) != IdentityRecordStatus::Success ||
+        publication.Members[0].FieldRevision == original)
+    {
+        return false;
+    }
+    const renderer::AnalyticSurface knife{KNIFE_ID,
+                                          renderer::AnalyticSurfaceKind::HalfPlane,
+                                          {{{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}}, {1, 0, 0}}};
+    renderer::RenderGraphSceneDescription scene;
+    scene.SourceGeneration = 1;
+    scene.Inputs.AnalyticSurfaces = {&knife, 1};
+    renderer::WorldKnifeEdge edge;
+    return renderer::TryGetWorldKnifeEdge(scene, {publication.Members[0].SourceId, scene.SourceGeneration}, edge) ==
+               true &&
+           edge.OriginWorld.X == 1 && edge.DirectionWorld.X == -1 && edge.CoveredDirectionWorld.Y == 1;
+}
 } // namespace
 
 bool ExerciseInstalledWorldQuery() noexcept
 {
+    if (ExerciseWorldOptics() == false)
+    {
+        return false;
+    }
     parsing::JsonDocument schema;
     parsing::JsonDocument world;
     parsing::JsonDocument bindings;

@@ -408,6 +408,8 @@ private:
         foundation::float32 ZWorld = 0;
         bool IsAligned = false;
     };
+    /// Pick the projected guide of an otherwise invisible sensor or edge-on half-plane.
+    [[nodiscard]] QString pickOpticalGuide(QPointF positionPixel);
     [[nodiscard]] QString pick(QPointF positionPixel,
                                const QRectF& framePixel,
                                foundation::math::Vector3& outHitMesh,

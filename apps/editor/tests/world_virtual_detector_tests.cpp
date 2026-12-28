@@ -1,9 +1,11 @@
 #include "internal/detector_measurement.h"
+#include "internal/light_switches.h"
 #include "internal/render_graph_extraction.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/viewport_object_interaction.h"
+#include "internal/viewport_overlay_layer.h"
 #include "internal/world_document.h"
 #include "internal/world_virtual_detector.h"
 #include "viewport_project_graph.h"
@@ -17,6 +19,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopedPointer>
@@ -258,19 +261,201 @@ TEST_CASE("A selected detector and half-plane are outlined where their Transform
     ViewportObjectOverlay detector;
     interaction.SetWorld(bench.World, bench.DetectorId, true);
     interaction.BuildOverlay(FRAME_PIXEL, detector);
-    // Four sides and the column axis.
-    REQUIRE(detector.OutlineLinesPixel.GetSize() == 5);
+    // Four sides, column axis, normal and centre line.
+    REQUIRE(detector.OutlineLinesPixel.GetSize() == 7);
     CHECK(detector.OutlineLinesPixel[4].p1().x() == Catch::Approx(FRAME_PIXEL.center().x()).margin(0.01));
     CHECK(detector.OutlineLinesPixel[4].p2().x() > detector.OutlineLinesPixel[4].p1().x());
     ViewportObjectOverlay edge;
     interaction.SetWorld(bench.World, bench.EdgeId, true);
     interaction.BuildOverlay(FRAME_PIXEL, edge);
-    // The edge, three sides and the front normal; nothing lies on the open side.
-    REQUIRE(edge.OutlineLinesPixel.GetSize() == 5);
+    // The edge, three sides, front normal and occupied-side marks all stay on the covered side.
+    REQUIRE(edge.OutlineLinesPixel.GetSize() == 10);
     for (const QLineF& line : edge.OutlineLinesPixel)
     {
         CHECK(line.p1().x() > FRAME_PIXEL.center().x() - 0.01);
         CHECK(line.p2().x() > FRAME_PIXEL.center().x() - 0.01);
+    }
+}
+
+TEST_CASE("A hinge moves the knife, passive window and point light as one bench", "[editor][world][virtual-detector]")
+{
+    Bench bench = MakeBench(QStringLiteral("Point Light"));
+    const QString hinge = AddPreset(bench.World, QStringLiteral("Hinge"));
+    QString error;
+    REQUIRE(bench.World.SetTransformParent({bench.EdgeId, bench.DetectorId, bench.LightId}, hinge, error) == true);
+    REQUIRE(EditComponent(bench.World,
+                          hinge,
+                          QStringLiteral("transform"),
+                          {{QStringLiteral("x"), 2}, {QStringLiteral("rz"), 90}},
+                          error) == true);
+    REQUIRE(EditComponent(bench.World,
+                          bench.EdgeId,
+                          GetAnalyticSurfaceComponentId(),
+                          {{QStringLiteral("flipCoveredSide"), true}},
+                          error) == true);
+    REQUIRE(EditComponent(bench.World,
+                          bench.LightId,
+                          QStringLiteral("light"),
+                          {{QStringLiteral("wavelength"), 0.005}},
+                          error) == true);
+    const RenderScene scene = LoadScene(Reopen(bench.World));
+    REQUIRE(scene.AnalyticSurfaces.size() == 1);
+    const PreviewAnalyticSurface& surface = scene.AnalyticSurfaces.front();
+    CHECK(surface.SourceId == ComputeRenderSceneSourceId(bench.EdgeId));
+    CHECK(surface.ShapeToWorld.Translation.X == 2);
+    CHECK(surface.ShapeToWorld.Columns[0].Y == Catch::Approx(-1).margin(1e-5));
+    CHECK(surface.ShapeToWorld.Columns[1].X == Catch::Approx(-1).margin(1e-5));
+    CHECK(surface.ShapeToWorld.Columns[2].Z == Catch::Approx(1).margin(1e-5));
+    CHECK(scene.Detector.Detector.CenterWorld.X == 2);
+    CHECK(scene.Detector.Detector.AxisXWorld.Y == Catch::Approx(1).margin(1e-5));
+    DetectorMeasurement measurement = Measure(scene);
+    CHECK(measurement.Source.PositionOrDirectionWorld.X == Catch::Approx(0).margin(1e-5));
+    REQUIRE(EditComponent(bench.World,
+                          bench.LightId,
+                          QStringLiteral("light"),
+                          {{QStringLiteral("wavelength"), 0.01}},
+                          error) == true);
+    CHECK(MeasureWorldDetector(LoadScene(bench.World), measurement).contains(QStringLiteral("wavelength")) == true);
+    CHECK(measurement.Detector.WavelengthWorld == scene.Detector.Detector.WavelengthWorld);
+}
+
+TEST_CASE("A composed World retains the source wavelength when checking the detector",
+          "[editor][world][virtual-detector]")
+{
+    Bench bench = MakeBench(QStringLiteral("Point Light"));
+    static_cast<void>(AddPreset(bench.World, QStringLiteral("Cube")));
+    QString error;
+    REQUIRE(EditComponent(bench.World,
+                          bench.LightId,
+                          QStringLiteral("light"),
+                          {{QStringLiteral("wavelength"), 0.01}},
+                          error) == true);
+    RenderScene composed = LoadScene(Reopen(bench.World), true);
+    REQUIRE(composed.Definition != nullptr);
+    REQUIRE(composed.AuthoredLights.Count == 1);
+    CHECK(composed.AuthoredLights.Lights[0].SourceId == ComputeEntitySourceId(bench.LightId));
+    CHECK(composed.AuthoredLights.Lights[0].WavelengthWorld == 0.01F);
+    DetectorMeasurement measurement;
+    CHECK(MeasureWorldDetector(composed, measurement).contains(QStringLiteral("wavelength")) == true);
+    CHECK(measurement.Cells.isEmpty() == true);
+    LightSwitchSet switches;
+    switches.Disabled.append(LightSourceKey{LightSourceKind::Light, ComputeEntitySourceId(bench.LightId)});
+    LightSwitchReport report;
+    REQUIRE(ApplyLightSwitches(switches, composed, report) == true);
+    REQUIRE(composed.AuthoredLights.Count == 0);
+    REQUIRE(ApplyLightSwitches({}, composed, report) == true);
+    REQUIRE(composed.AuthoredLights.Count == 1);
+    CHECK(composed.AuthoredLights.Lights[0].WavelengthWorld == 0.01F);
+    CHECK(MeasureWorldDetector(composed, measurement).contains(QStringLiteral("wavelength")) == true);
+    REQUIRE(EditComponent(bench.World,
+                          bench.DetectorId,
+                          GetVirtualDetectorComponentId(),
+                          {{QStringLiteral("wavelength"), 0.01}},
+                          error) == true);
+    CHECK(MeasureWorldDetector(LoadScene(bench.World, true), measurement).isEmpty() == true);
+    CHECK(measurement.Cells.isEmpty() == false);
+}
+
+TEST_CASE("An edge-on knife and detector remain selectable by their outlines", "[editor][viewport][virtual-detector]")
+{
+    Bench bench = MakeBench(QStringLiteral("Point Light"));
+    QString error;
+    for (const QString& id : {bench.EdgeId, bench.DetectorId})
+    {
+        REQUIRE(EditComponent(bench.World,
+                              id,
+                              QStringLiteral("transform"),
+                              {{QStringLiteral("ry"), 90}, {QStringLiteral("x"), id == bench.EdgeId ? -1 : 1}},
+                              error) == true);
+    }
+    RenderPreview preview;
+    ShowScene(preview, LoadScene(bench.World), 10);
+    ViewportObjectInteraction interaction(preview, nullptr);
+    interaction.SetAnalyticSurfacesShown(true);
+    // Orthographic, looking along Z. Parallel rays cannot pick either plane by a face intersection.
+    math::Matrix4 worldToClip;
+    worldToClip.Columns[0].X = 0.25F;
+    worldToClip.Columns[1].Y = 0.25F;
+    worldToClip.Columns[2].Z = 0.125F;
+    worldToClip.Columns[3].Z = 0.5F;
+    worldToClip.Columns[3].W = 1;
+    interaction.SetPresentedView(worldToClip);
+    for (const QString& id : {bench.EdgeId, bench.DetectorId})
+    {
+        interaction.SetWorld(bench.World, id, true);
+        ViewportObjectOverlay overlay;
+        interaction.BuildOverlay(FRAME_PIXEL, overlay);
+        REQUIRE(overlay.OutlineLinesPixel.GetSize() != 0);
+        const QPointF midpoint = overlay.OutlineLinesPixel[0].center();
+        interaction.SetWorld(bench.World, bench.LightId, true);
+        CHECK(interaction.Pick(midpoint + QPointF(2, 0), FRAME_PIXEL) == id);
+        CHECK(interaction.GetAnalyticSurfacePick().Id.isEmpty() == true);
+    }
+}
+
+TEST_CASE("Flip Covered Side mirrors the viewport arrow and leaves the line fixed",
+          "[editor][viewport][virtual-detector]")
+{
+    Bench bench = MakeBench(QStringLiteral("Point Light"));
+    QString error;
+    const QJsonObject tilt{{QStringLiteral("ry"), -35}, {QStringLiteral("rx"), 20}};
+    for (const QString& id : {bench.EdgeId, bench.DetectorId})
+    {
+        REQUIRE(EditComponent(bench.World, id, QStringLiteral("transform"), tilt, error) == true);
+    }
+    const QString path = qEnvironmentVariable("LUDUS_WORLD_OPTICS_IMAGE");
+    constexpr int PANEL = 400;
+    const QRectF frame{0, 0, PANEL, PANEL};
+    QImage image;
+    if (path.isEmpty() == false)
+    {
+        image = QImage(PANEL * 3, PANEL, QImage::Format_RGB32);
+        image.fill(QColor(30, 34, 41));
+    }
+    QLineF edgePixel;
+    for (int panel = 0; panel < 3; ++panel)
+    {
+        if (panel == 1)
+        {
+            REQUIRE(EditComponent(bench.World,
+                                  bench.EdgeId,
+                                  GetAnalyticSurfaceComponentId(),
+                                  {{QStringLiteral("flipCoveredSide"), true}},
+                                  error) == true);
+        }
+        RenderPreview preview;
+        ShowScene(preview, LoadScene(bench.World), panel == 2 ? 1 : 4);
+        ViewportObjectInteraction interaction(preview, nullptr);
+        interaction.SetAnalyticSurfacesShown(true);
+        interaction.SetTool(ViewportObjectInteraction::Tool::Select);
+        interaction.SetWorld(bench.World, panel == 2 ? bench.DetectorId : bench.EdgeId, true);
+        ViewportObjectOverlay overlay;
+        interaction.BuildOverlay(frame, overlay);
+        REQUIRE(overlay.OutlineLinesPixel.GetSize() == (panel == 2 ? 7 : 10));
+        if (panel == 0)
+        {
+            edgePixel = overlay.OutlineLinesPixel[0];
+            CHECK(overlay.OutlineLinesPixel[5].dx() > 0);
+        }
+        if (panel == 1)
+        {
+            CHECK(overlay.OutlineLinesPixel[0] == edgePixel);
+            CHECK(overlay.OutlineLinesPixel[5].dx() < 0);
+        }
+        if (image.isNull() == false)
+        {
+            QPainter painter(&image);
+            painter.translate(panel * PANEL, 0);
+            if (panel == 1)
+            {
+                painter.fillRect(frame, QColor(37, 42, 51));
+            }
+            PaintViewportObjectOverlay(painter, overlay);
+        }
+    }
+    if (path.isEmpty() == false)
+    {
+        REQUIRE(image.save(path) == true);
     }
 }
 

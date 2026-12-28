@@ -39,7 +39,7 @@ runs:
         # Thanks to Mesa's Gallivm authors, lp_bld_init.c, lp_bld_perf_flags/create_pass_manager:
         # https://chromium.googlesource.com/chromiumos/third_party/mesa/+/refs/heads/stabilize-13982.70.B-chromeos-amd/src/gallium/auxiliary/gallivm/lp_bld_init.c
         case "$RUNNER_OS:$GITHUB_JOB:$PRESET" in
-          Linux:development:linux-clang-development|Linux:vulkan-pixels:linux-clang-development|Linux:sanitizers:linux-clang-asan-ubsan|Linux:editor:linux-clang-development)
+          Linux:development:linux-clang-development|Linux:vulkan-pixels:linux-clang-development|Linux:sanitizers:linux-clang-asan-ubsan|Linux:nightly-sanitizers:linux-clang-asan-ubsan|Linux:editor:linux-clang-development)
             printf 'GALLIVM_PERF=nopt\n' >> "$GITHUB_ENV"
             echo 'Mesa correctness profile: nopt'
             ;;
@@ -63,7 +63,7 @@ runs:
       if: >-
         runner.os == 'Linux' &&
         (((github.job == 'development' || github.job == 'vulkan-pixels') && inputs.preset == 'linux-clang-development') ||
-         (github.job == 'sanitizers' && inputs.preset == 'linux-clang-asan-ubsan' && inputs.editor == 'true'))
+         ((github.job == 'sanitizers' || github.job == 'nightly-sanitizers') && inputs.preset == 'linux-clang-asan-ubsan' && inputs.editor == 'true'))
       shell: bash
       run: |
         # The hosted Vulkan tests exercise Mesa's software device. Default discovery also
@@ -136,6 +136,32 @@ runs:
         key: ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-${{ inputs.cache-variant }}-${{ hashFiles('config/tool_versions.json', 'config/conan/**') }}-${{ env.LUDUS_CI_COMMIT_SHA || github.sha }}
         restore-keys: |
           ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-${{ inputs.cache-variant }}-${{ hashFiles('config/tool_versions.json', 'config/conan/**') }}-
+    # Compiled shader stages of the render graphs, shared by every preset: an entry's key covers
+    # its sources, tools and options, not the C++ configuration. The Editor job is the one writer.
+    # docs/development/continuous-integration.md#shared-shader-stages
+    - name: Cache shader stages
+      if: inputs.prerequisites-only != 'true' && inputs.compiler-cache == 'true' && inputs.compiler-cache-writer == 'true' && inputs.cache-variant == 'editor'
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ludus-shader-stages
+        key: shader-stages-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.LUDUS_CI_COMMIT_SHA || github.sha }}
+        restore-keys: |
+          shader-stages-v1-${{ runner.os }}-${{ runner.arch }}-
+    - name: Restore shader stages without saving
+      if: inputs.prerequisites-only != 'true' && inputs.compiler-cache == 'true' && !(inputs.compiler-cache-writer == 'true' && inputs.cache-variant == 'editor')
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.cache/ludus-shader-stages
+        key: shader-stages-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.LUDUS_CI_COMMIT_SHA || github.sha }}
+        restore-keys: |
+          shader-stages-v1-${{ runner.os }}-${{ runner.arch }}-
+    - name: Configure shared shader stages
+      if: inputs.prerequisites-only != 'true' && inputs.compiler-cache == 'true'
+      shell: bash
+      run: |
+        # The build adds stages, so a job that saves the store prunes it again after its last build.
+        PYTHONPATH=scripts/python python3 -m ludus_tools.render_graph_stage_cache "$HOME/.cache/ludus-shader-stages"
+        echo "LUDUS_SHADER_STAGE_CACHE=$HOME/.cache/ludus-shader-stages" >> "$GITHUB_ENV"
     - name: Configure compiler caching
       if: inputs.prerequisites-only != 'true'
       shell: bash

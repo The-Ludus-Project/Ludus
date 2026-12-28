@@ -1,0 +1,9 @@
+# CTest suites that Linux ASan/UBSan runs nightly instead of in every batch.
+# One suite name per line, sorted: the part of a discovered test name before ": ".
+# scripts/python/ctest_shard.py leaves these suites out of the batch's sanitizer shards and
+# selects only them in the nightly job, so each test runs in exactly one of the two.
+# List a suite only if every batch also runs all of it without the sanitizers;
+# test_ci.py checks that against scripts/ci/macos_reference.py
+# (docs/development/continuous-integration.md#nightly-sanitizer-suites).
+ludus_renderer_reference
+ludus_wave_graph_pixels

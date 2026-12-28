@@ -267,10 +267,15 @@ bool AppendAnalyticSurfaceOutline(rr::AnalyticSurfaceKind kind,
     }
     if (kind == rr::AnalyticSurfaceKind::HalfPlane)
     {
-        // The local Y axis is the edge, and the surface covers x >= 0.
+        // The first segment is also the edge-on pick target. Hatching and the arrow follow occupied X.
+        constexpr float32 ARROW_BASE = 0.75F;
+        constexpr float32 ARROW_HALF_WIDTH = 0.125F;
         return append({0, -HALF_PLANE_EDGE_LOCAL, 0}, {0, HALF_PLANE_EDGE_LOCAL, 0}) == true &&
                append({0, -1, 0}, {1, -1, 0}) == true && append({1, -1, 0}, {1, 1, 0}) == true &&
-               append({1, 1, 0}, {0, 1, 0}) == true && append({0, 0, 0}, {0, 0, 1}) == true;
+               append({1, 1, 0}, {0, 1, 0}) == true && append({0, 0, 0}, {0, 0, 1}) == true &&
+               append({}, {1, 0, 0}) == true && append({1, 0, 0}, {ARROW_BASE, ARROW_HALF_WIDTH, 0}) == true &&
+               append({1, 0, 0}, {ARROW_BASE, -ARROW_HALF_WIDTH, 0}) == true &&
+               append({0, 0.5F, 0}, {0.5F, 1, 0}) == true && append({0.5F, -1, 0}, {1, -0.5F, 0}) == true;
     }
     math::Vector2 first{1, 0};
     for (usize segment = 1; segment <= CIRCLE_SEGMENTS; ++segment)
