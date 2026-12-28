@@ -135,8 +135,10 @@ inline constexpr usize MAX_ATLAS_BYTES =
 
 /// Byte count every supported target can address, including 32-bit WebAssembly.
 inline constexpr usize MAX_ADDRESSABLE_BYTES = usize{1} << 31;
+/// First value that a uint16 frame field cannot store.
+inline constexpr usize FRAME_FIELD_VALUE_COUNT = usize{1} << 16;
 
 // tests/sprite_format_tests.cpp pins the version 1 field offsets and record widths.
 static_assert(MAX_ATLAS_BYTES < MAX_ADDRESSABLE_BYTES, "sprite atlases must be addressable on 32-bit targets");
-static_assert(MAX_PAGE_EXTENT < usize{1} << 16, "frame rectangles are stored in 16 bits");
+static_assert(MAX_PAGE_EXTENT < FRAME_FIELD_VALUE_COUNT, "frame rectangles are stored in 16 bits");
 } // namespace ludus::content::sprite_format

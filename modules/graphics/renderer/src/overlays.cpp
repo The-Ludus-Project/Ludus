@@ -513,7 +513,7 @@ struct OverlayRenderer::State final
     }
     void Drop(Version& v) noexcept
     {
-        if (v.IsUploadOwned)
+        if (v.IsUploadOwned == true)
         {
             static_cast<void>(rhi::Release(Device, v.Upload));
         }
