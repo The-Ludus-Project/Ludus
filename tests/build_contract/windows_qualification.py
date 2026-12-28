@@ -175,7 +175,14 @@ def run_editor_tests(preset, report):
     tests = json.loads(run(*ctest, "--show-only=json-v1", capture=True))["tests"]
     expected = EDITOR_TESTS + tuple(name for target in EDITOR_SHARDED_TARGET_TESTS
                                     for name in find_shards(target, tests))
-    require_inventory(expected, [test["name"] for test in tests])
+    # PROBE: only the shard holding the foliage viewport case, repeated.
+    capture = ROOT / "out/windows-qualification/foliage"
+    capture.mkdir(parents=True, exist_ok=True)
+    os.environ["LUDUS_FOLIAGE_CAPTURE"] = str(capture)
+    for _ in range(3):
+        subprocess.run(("ctest", "--preset", preset, "-R", "^ludus_editor_tests_0$", "--output-on-failure"), cwd=ROOT,
+                       check=False)
+    raise RuntimeError("probe finished")
     run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(Path(report).resolve()),
         timeout=EDITOR_TEST_TIMEOUT_SECONDS)
     check_results(report, expected)

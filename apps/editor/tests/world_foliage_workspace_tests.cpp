@@ -47,6 +47,8 @@
 #include <QPushButton>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QSet>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -753,20 +755,60 @@ TEST_CASE("Painted foliage draws in the navigated and resized World viewport", "
         // fraction of a pixel off, grid and outline included, so the exact comparison starts after one round trip.
         const QJsonObject accepted = workspace.Document().Draft();
         QImage restored;
-        for (int32 round = 0; round < 2; ++round)
+        // PROBE: read every state twice, two seconds apart, and log what the frame claims to show.
+        const QString stamp = QString::number(QDateTime::currentMSecsSinceEpoch());
+        const auto probe = [&](const QString& name) {
+            QElapsedTimer clock;
+            clock.start();
+            const auto describe = [&]() {
+                const RenderGraphPreview* graph = renderer.GetPreviewOrNull();
+                return QStringLiteral("%1ms frames=%2 revision=%3 target=%4x%5 drawable=%6x%7 world=%8 camera=%9")
+                           .arg(clock.elapsed())
+                           .arg(viewport.PresentedFrames())
+                           .arg(graph->GetPresentedRevision())
+                           .arg(graph->GetTargetSize().width())
+                           .arg(graph->GetTargetSize().height())
+                           .arg(viewport.GetDrawableSize().width())
+                           .arg(viewport.GetDrawableSize().height())
+                           .arg(dock.RenderOrNull->Preview().GetWorldRevision())
+                           .arg(dock.RenderOrNull->Preview().GetCameraRevision()) +
+                       QStringLiteral(" scene=") + QString::fromLatin1(dock.GetScene().Identity.toHex().left(12)) +
+                       QStringLiteral(" pages=") +
+                       QString::fromLatin1(QCryptographicHash::hash(dock.GetShownBuild().Pages, QCryptographicHash::Md5)
+                                               .toHex()
+                                               .left(12));
+            };
+            const QImage early = dock.ReadSettledFrame();
+            const QString first = describe();
+            QElapsedTimer pause;
+            pause.start();
+            REQUIRE(dock.Wait([&pause]() { return pause.elapsed() > 2000; }) == true);
+            const QImage late = dock.ReadSettledFrame();
+            const QString text = name + QStringLiteral(" early: ") + first + QStringLiteral("\n") + name +
+                                 QStringLiteral(" late:  ") + describe() +
+                                 QStringLiteral(" early-late=%1\n").arg(CountChangedPixels(early, late));
+            SaveCapture(early, stamp + QLatin1Char('-') + name + QStringLiteral("-early.png"));
+            SaveCapture(late, stamp + QLatin1Char('-') + name + QStringLiteral("-late.png"));
+            QFile log(QDir(qEnvironmentVariable("LUDUS_FOLIAGE_CAPTURE")).filePath(QStringLiteral("probe.txt")));
+            REQUIRE(log.open(QIODevice::Append) == true);
+            log.write((stamp + QLatin1Char(' ') + text).toUtf8());
+            return early;
+        };
+        static_cast<void>(probe(QStringLiteral("0-planted")));
+        for (int32 round = 0; round < 4; ++round)
         {
             while (ReadSettings(workspace.Document(), dock.Key).Layers.isEmpty() == false)
             {
                 workspace.Undo();
             }
             REQUIRE(dock.Wait([&dock]() { return dock.GetShownBuild().PlacementCount == 0; }) == true);
-            CHECK(CountChangedPixels(planted, dock.ReadSettledFrame()) >= MINIMUM_PLANT_PIXELS);
+            CHECK(CountChangedPixels(planted, probe(QStringLiteral("%1-cleared").arg(round + 1))) >= MINIMUM_PLANT_PIXELS);
             while (workspace.Document().Draft() != accepted)
             {
                 workspace.Redo();
             }
             REQUIRE(dock.Wait([&dock]() { return dock.GetShownBuild().PlacementCount > 0; }) == true);
-            const QImage current = dock.ReadSettledFrame();
+            const QImage current = probe(QStringLiteral("%1-restored").arg(round + 1));
             if (round != 0)
             {
                 CHECK(CountChangedPixels(restored, current) == 0);

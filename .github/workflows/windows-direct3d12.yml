@@ -65,7 +65,7 @@ jobs:
           inputs.runtime_asan_only && '[{"generator":"MSVC ASan"}]' ||
           inputs.runtime_sdk_development_only &&
           '[{"generator":"Runtime SDK","flavor":"Development","configuration":"RelWithDebInfo","preset":"windows-msvc-runtime-sdk"}]' ||
-          inputs.editor_only && '[{"generator":"Editor"},{"generator":"Editor ASan"}]' ||
+          inputs.editor_only && '[{"generator":"Editor"}]' ||
           '[{"generator":"Ninja"},{"generator":"MSBuild"},{"generator":"MSVC ASan"},
           {"generator":"Editor"},{"generator":"Editor ASan"},
           {"generator":"Runtime SDK","flavor":"Debug","configuration":"Debug","preset":"windows-msvc-runtime-sdk-debug"},
