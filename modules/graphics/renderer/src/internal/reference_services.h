@@ -6,6 +6,7 @@
 #include "ggx_albedo_table.h"
 #include "ltc_table_data.h"
 #include "reference_data.h"
+#include "reference_hdr_format.h"
 #include "reference_subsurface.h"
 
 #include <ludus/foundation/base/byte_order.hpp>
@@ -133,14 +134,6 @@ void AppendMaterialProgramFingerprint(const content::scene_format::MaterialProgr
 }
 /// Largest admitted RT1 tile, in pixels.
 constexpr uint32 MAXIMUM_REFERENCE_TILE_PIXELS = 2048;
-/// LUHDR01 flags bit identifying a GPU-compute capture.
-constexpr uint32 HDR_GPU_COMPUTE_FLAG = 64;
-/// LUHDR01 flags bit identifying a resampled capture: ResampledProjectedSolidAngle (sampler version 2) or
-/// ResampledFormFactor (sampler version 3), which the sampler field distinguishes.
-constexpr uint32 HDR_RESAMPLED_LIGHT_FLAG = 128;
-constexpr uint32 HDR_OPTICAL_FLAG = 256;
-/// LUHDR01 flags bit identifying a capture through a bounded absorbing and single-scattering medium.
-constexpr uint32 HDR_MEDIUM_FLAG = 512;
 /// Medium absorption RGB (three float32), boundary triangle count (uint32), scattering RGB (three float32) and phase
 /// model (uint32: 0 isotropic, 1 Rayleigh) in the LUHDR01 header. Files written before single scattering hold zeros
 /// at the scattering offset, and files written before the phase models zero at the phase offset.
@@ -148,29 +141,6 @@ constexpr usize HDR_MEDIUM_ABSORPTION_OFFSET = 184;
 constexpr usize HDR_MEDIUM_TRIANGLES_OFFSET = 196;
 constexpr usize HDR_MEDIUM_SCATTERING_OFFSET = 200;
 constexpr usize HDR_MEDIUM_PHASE_OFFSET = 212;
-/// LUHDR01 flags bit identifying ReferenceMaterialProfile::MultipleScatteringGgx.
-constexpr uint32 HDR_MULTIPLE_SCATTERING_FLAG = 1024;
-/// LUHDR01 flags bit identifying ReferenceOpticalConnection::UtdEdgeDiffraction; always set with HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_UTD_CONNECTION_FLAG = 2048;
-/// LUHDR01 flags bit identifying ReferenceOpticalConnection::FraunhoferEdgeDiffraction; always set with
-/// HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_FRAUNHOFER_CONNECTION_FLAG = 4096;
-/// LUHDR01 flags bit identifying ReferenceOpticalSpectrum::Visible; always set with HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_VISIBLE_SPECTRUM_FLAG = 8192;
-/// LUHDR01 flags bit identifying ReferenceOpticalPathSampling::Bidirectional; always set with HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_BIDIRECTIONAL_FLAG = 16384;
-/// LUHDR01 flags bit identifying ReferenceOpticalConnection::UtdMultipleEdgeDiffraction; always set with
-/// HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_UTD_MULTIPLE_EDGE_CONNECTION_FLAG = 32768;
-/// LUHDR01 flags bit identifying ReferenceOpticalLightSampling::WaveTerms; always set with HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_WAVE_LIGHT_SAMPLING_FLAG = 65536;
-/// LUHDR01 flags bit identifying ReferenceOpticalPolarization::Polarimetric; always set with HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_POLARIMETRIC_FLAG = 131072;
-/// LUHDR01 flags bit identifying ReferenceOpticalPathSampling::BidirectionalLightSubpaths; always set with
-/// HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_LIGHT_SUBPATHS_FLAG = 262144;
-/// LUHDR01 flags bit identifying ReferenceOpticalEdgeBoundary::Conducting; always set with HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_CONDUCTING_EDGE_FLAG = 524288;
 constexpr usize HDR_SCENE_FINGERPRINT_OFFSET = 64;
 constexpr usize HDR_OPTICAL_WAVELENGTH_OFFSET = 92;
 
@@ -2304,12 +2274,7 @@ Status Renderer::CopyReferencePixelRange(ReferenceCapture capture,
     }
     for (usize i = 0; i < count; ++i)
     {
-        const internal::ReferenceAccumulator& pixel = pixels[firstPixel + i];
-        const float32 weight = pixel.Samples == 0 ? 0.0F : 1 / static_cast<float32>(pixel.Samples);
-        const math::Vector3 emission = pixel.Emission.Value * weight;
-        const math::Vector3 direct = pixel.Direct.Value * weight;
-        const math::Vector3 indirect = pixel.Indirect.Value * weight;
-        outPixels[i] = {emission + direct + indirect, emission, direct, indirect, pixel.Samples};
+        outPixels[i] = internal::ComputeReferencePixel(pixels[firstPixel + i]);
     }
     return Status::Ready;
 }
@@ -2791,38 +2756,11 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
     Put32(output + 32, job.Description.TargetSamples);
     Put32(output + 36, job.Description.MaxDepth);
     Put32(output + 40, job.Description.RouletteDepth);
-    const uint32 flags =
-        (job.Info.Traversal == ReferenceTraversal::CpuOracle ? 1U : 0U) |
-        (job.Info.Traversal == ReferenceTraversal::GpuCompute ? HDR_GPU_COMPUTE_FLAG : 0U) |
-        (job.Description.CenterRays ? 2U : 0U) | (job.Description.OrthographicCamera ? 4U : 0U) |
-        (job.Description.ReverseZ ? 8U : 0U) | (job.Description.InfiniteFar ? 16U : 0U) |
-        (job.Info.Complete == false ? 32U : 0U) |
-        (internal::IsReferenceResampled(job.Description.LightSampling) == true ? HDR_RESAMPLED_LIGHT_FLAG : 0U) |
-        (job.Description.OpticalWavelengthWorld > 0 ? HDR_OPTICAL_FLAG : 0U) |
-        (internal::HasReferenceMedium(job.Medium) == true ? HDR_MEDIUM_FLAG : 0U) |
-        (job.Description.MaterialProfile == ReferenceMaterialProfile::MultipleScatteringGgx
-             ? HDR_MULTIPLE_SCATTERING_FLAG
-             : 0U) |
-        (job.Description.OpticalConnection == ReferenceOpticalConnection::UtdEdgeDiffraction ? HDR_UTD_CONNECTION_FLAG
-                                                                                             : 0U) |
-        (job.Description.OpticalConnection == ReferenceOpticalConnection::FraunhoferEdgeDiffraction
-             ? HDR_FRAUNHOFER_CONNECTION_FLAG
-             : 0U) |
-        (job.Description.OpticalConnection == ReferenceOpticalConnection::UtdMultipleEdgeDiffraction
-             ? HDR_UTD_MULTIPLE_EDGE_CONNECTION_FLAG
-             : 0U) |
-        (job.Description.OpticalSpectrum == ReferenceOpticalSpectrum::Visible ? HDR_VISIBLE_SPECTRUM_FLAG : 0U) |
-        (job.Description.OpticalPathSampling == ReferenceOpticalPathSampling::Bidirectional ? HDR_BIDIRECTIONAL_FLAG
-                                                                                            : 0U) |
-        (job.Description.OpticalPathSampling == ReferenceOpticalPathSampling::BidirectionalLightSubpaths
-             ? HDR_LIGHT_SUBPATHS_FLAG
-             : 0U) |
-        (job.Description.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms ? HDR_WAVE_LIGHT_SAMPLING_FLAG
-                                                                                          : 0U) |
-        (job.Description.OpticalPolarization == ReferenceOpticalPolarization::Polarimetric ? HDR_POLARIMETRIC_FLAG
-                                                                                           : 0U) |
-        (job.Description.OpticalEdgeBoundary == ReferenceOpticalEdgeBoundary::Conducting ? HDR_CONDUCTING_EDGE_FLAG
-                                                                                         : 0U);
+    const uint32 flags = internal::ComputeReferenceHdrFlags(job.Description,
+                                                            job.Info.Traversal,
+                                                            job.Info.Complete,
+                                                            internal::HasReferenceMedium(job.Medium));
+    LUDUS_ASSERT(internal::AreReferenceHdrFlagsValid(flags) == true);
     Put32(output + 44, flags);
     Put64(output + 48, job.Description.Seed);
     Put64(output + 56, job.Info.Revision);
@@ -2861,13 +2799,12 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
     }
     for (usize i = 0; i < job.Pixels.GetSize(); ++i)
     {
-        const auto& pixel = job.Pixels[i];
-        const auto scale = pixel.Samples == 0 ? 0.0F : 1 / float32(pixel.Samples);
-        const auto radiance = (pixel.Emission.Value + pixel.Direct.Value + pixel.Indirect.Value) * scale;
+        // The file holds the bits that CopyReferencePixels returns.
+        const ReferencePixel pixel = internal::ComputeReferencePixel(job.Pixels[i]);
         auto* target = output + headerBytes + i * pixelBytes;
-        PutFloat(target, radiance.X);
-        PutFloat(target + 4, radiance.Y);
-        PutFloat(target + 8, radiance.Z);
+        PutFloat(target, pixel.Radiance.X);
+        PutFloat(target + sizeof(float32), pixel.Radiance.Y);
+        PutFloat(target + 2 * sizeof(float32), pixel.Radiance.Z);
         Put32(target + 12, pixel.Samples);
     }
     written = size;

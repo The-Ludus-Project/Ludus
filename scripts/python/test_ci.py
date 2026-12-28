@@ -1736,6 +1736,21 @@ class MacosReferencePlanTests(unittest.TestCase):
         configure = native["build"].run.split("out/host-tools/venv/bin/cmake --build", 1)[0]
         self.assertTrue(reference["build"].run.startswith(configure))
 
+    def test_offline_tools_read_the_reference_captures_back(self):
+        plan = {check.id: check for check in ci_checks.load_plan(self.ROOT / "scripts/ci/macos_reference.py")}
+        directory = plan["reference-tests"].env["LUDUS_REFERENCE_HDR_DIRECTORY"]
+        self.assertIn('mkdir -p "$LUDUS_REFERENCE_HDR_DIRECTORY"', plan["reference-tests"].run)
+        for tool in ("reference-hdr", "compare-render"):
+            with self.subTest(tool=tool):
+                self.assertIn(f"scripts/python/check_reference_hdr.py {tool} ", plan[tool].run)
+                self.assertIn(f'--directory "{directory}"', plan[tool].run)
+                # A failed reference case must not hide the result for the files that were saved.
+                self.assertEqual(plan[tool].needs, ("build",))
+        # Without the coverage check, skipped optical cases would leave a passing comparison of geometric files.
+        self.assertIn("--require-gpu-settings", plan["compare-render"].run)
+        # compare-render reports a skip without them, which this job must not accept.
+        self.assertIn("pip install numpy Pillow", plan["compare-render"].run)
+
     def test_reference_job_runs_its_plan_and_never_saves_the_shared_cache(self):
         workflow = (self.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         job = re.split(r"\n  [A-Za-z0-9_-]+:\n", workflow.split("\n  macos-reference:\n", 1)[1], maxsplit=1)[0]
