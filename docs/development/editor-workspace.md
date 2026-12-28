@@ -3763,9 +3763,9 @@ iris. A rejected value leaves the viewport at its last accepted material and
 shows the repair next to the eye controls. A valid edit clears that message.
 Assignment, editing and **Use Inherited Material** each support undo and redo.
 **Save World** retains the override on the original slot when reopening or
-reimporting. Reimport refreshes the original slot's logical resources and
-also adds fresh placements that inherit their source materials. See
-[What World saves on reimport](best-effort-scene-import.md#what-world-saves-on-reimport).
+reimporting. Reimport refreshes the original slot's resources and keeps the
+slot's overrides. See
+[Precedence of World edits](best-effort-scene-import.md#precedence-of-world-edits).
 
 Use an opaque spherical eyeball with the [front-projected UV layout](../architecture/renderer-systems.md#raster-eye).
 The eye keeps its imported texture and normal map. The separately rendered lids

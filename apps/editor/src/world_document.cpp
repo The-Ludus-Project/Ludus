@@ -12,6 +12,7 @@
 #include "internal/world_coverage.h"
 #include "internal/world_demo_support.h"
 #include "internal/world_environment_comparison.h"
+#include "internal/world_import_plan.h"
 #include "internal/world_light_flicker.h"
 #include "internal/world_map.h"
 #include "internal/world_material_creation.h"
@@ -26,6 +27,7 @@
 #include <ludus/content/content.h>
 #include <ludus/content/identity_records/migration_manifest.h>
 #include <ludus/content/identity_records/world_records.h>
+#include <ludus/content/scene_cook/best_effort_import.h>
 #include <ludus/content/scene_format/cooked_world_lighting.h>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/playable_world.h>
@@ -75,6 +77,40 @@ bool ResourceId(const QJsonValue& value, const QString& kind)
     const auto uuid = text.mid(prefix.size());
     return value.isString() && text.startsWith(prefix) && uuid.size() == 36 &&
            QUuid(uuid).toString(QUuid::WithoutBraces) == uuid;
+}
+/// Whether a slot's source_node record names an import, a key and known components, as SceneCook writes it.
+bool IsSourceNodeValid(const QJsonValue& value)
+{
+    const QJsonObject source = value.toObject();
+    const QJsonValue key = source.value(QStringLiteral("key"));
+    const QJsonValue components = source.value(QStringLiteral("components"));
+    constexpr qsizetype SOURCE_NODE_FIELDS = 3;
+    if (source.size() != SOURCE_NODE_FIELDS ||
+        ResourceId(source.value(QStringLiteral("import")), QStringLiteral("scene")) == false ||
+        key.toString().isEmpty() == true ||
+        key.toString().toUtf8().size() > static_cast<qsizetype>(content::scene_cook::MAX_SOURCE_KEY_BYTES) ||
+        components.isArray() == false)
+    {
+        return false;
+    }
+    QSet<QString> seen;
+    for (const QJsonValue component : components.toArray())
+    {
+        const QByteArray name = component.toString().toUtf8();
+        bool isKnown = false;
+        for (const content::scene_cook::SourceComponentDefinition& definition : content::scene_cook::SOURCE_COMPONENTS)
+        {
+            isKnown =
+                isKnown == true ||
+                definition.Name == std::string_view(name.constData(), static_cast<foundation::usize>(name.size()));
+        }
+        if (isKnown == false || seen.contains(component.toString()) == true)
+        {
+            return false;
+        }
+        seen.insert(component.toString());
+    }
+    return true;
 }
 bool Text(const QJsonValue& value, foundation::int64 limit)
 {
@@ -2043,6 +2079,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         const bool hasEye = scene.contains(QStringLiteral("eye"));
         const bool hasCliff = scene.contains(QStringLiteral("cliff_repeat_metres"));
         const bool hasEmissionMode = scene.contains(QStringLiteral("emission_mode"));
+        const bool hasSourceNode = scene.contains(QStringLiteral("source_node"));
         constexpr qsizetype BOUND_PLACEMENT_FIELDS = 4;
         constexpr qsizetype INLINE_PLACEMENT_FIELDS = 7;
         const qsizetype placementFields = Schema_.contains(QStringLiteral("scene_transform")) == true
@@ -2071,15 +2108,23 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                     QStringLiteral("skin"),
                     QStringLiteral("eye"),
                     QStringLiteral("cliff_repeat_metres"),
-                    QStringLiteral("emission_mode")}) == false ||
+                    QStringLiteral("emission_mode"),
+                    QStringLiteral("source_node")}) == false ||
             scene.size() != placementFields + (hasCoating == true ? 1 : 0) + (hasProjectBrdf == true ? 1 : 0) +
                                 (hasHairCard == true ? 1 : 0) + (hasSkin == true ? 1 : 0) + (hasEye == true ? 1 : 0) +
-                                (hasEmissionMode == true ? 1 : 0) + (hasCliff == true ? 1 : 0) ||
+                                (hasEmissionMode == true ? 1 : 0) + (hasCliff == true ? 1 : 0) +
+                                (hasSourceNode == true ? 1 : 0) ||
             ResourceId(scene.value(QStringLiteral("mesh")), QStringLiteral("mesh")) == false ||
             ResourceId(scene.value(QStringLiteral("material")), QStringLiteral("material")) == false ||
             scene.value(QStringLiteral("parent")).isString() == false)
         {
             return Fail(error, QStringLiteral("Invalid scene instance."));
+        }
+        if (hasSourceNode == true && IsSourceNodeValid(scene.value(QStringLiteral("source_node"))) == false)
+        {
+            return Fail(error,
+                        QStringLiteral("Invalid source record of %1. Reimport its source scene to write it again.")
+                            .arg(entity.value(QStringLiteral("name")).toString()));
         }
         if (hasCliff == true)
         {
@@ -2646,7 +2691,10 @@ bool WorldDocument::Edit(const QString& entity,
     }
     return replaceEntity(e, error, commandName);
 }
-bool WorldDocument::ImportScene(const QJsonObject& level, QString& outError, const QJsonArray& generatedEntities)
+bool WorldDocument::ImportScene(const QJsonObject& level,
+                                QString& outError,
+                                const QJsonArray& generatedEntities,
+                                const QJsonObject& importPlan)
 {
     if (HasUuidRecords() == true)
     {
@@ -2668,7 +2716,7 @@ bool WorldDocument::ImportScene(const QJsonObject& level, QString& outError, con
             {
                 return Fail(outError, QStringLiteral("An imported ID collides with an existing gameplay entity."));
             }
-            continue; // Existing entities and all their edits remain authoritative.
+            continue; // Existing entities and all their edits remain authoritative; the plan refreshes their source.
         }
         const auto transform = object.value(QStringLiteral("transform")).toArray();
         if (transform.size() != 12)
@@ -2728,6 +2776,10 @@ bool WorldDocument::ImportScene(const QJsonObject& level, QString& outError, con
         {
             instance.insert(QStringLiteral("emission_mode"), object.value(QStringLiteral("emission_mode")));
         }
+        if (object.contains(QStringLiteral("source_node")) == true)
+        {
+            instance.insert(QStringLiteral("source_node"), object.value(QStringLiteral("source_node")));
+        }
         const auto binding = Schema_.value(QStringLiteral("scene_transform")).toObject();
         if (binding.isEmpty())
         {
@@ -2764,6 +2816,10 @@ bool WorldDocument::ImportScene(const QJsonObject& level, QString& outError, con
         }
         entity.insert(QStringLiteral("components"), components);
         entities.append(entity);
+    }
+    if (ApplyImportPlan(*this, importPlan, entities, outError) == false)
+    {
+        return false;
     }
     auto metadata = level;
     metadata.remove(QStringLiteral("objects"));
@@ -3185,6 +3241,80 @@ foundation::math::Affine3 WorldDocument::MakeSceneMeshToParent(const QJsonObject
     meshToParent.Translation = {read(position, 0), read(position, 1), read(position, 2)};
     return meshToParent;
 }
+namespace
+{
+/// Level object of an entity with the given ScenePlacement().
+QJsonObject MakeSceneLevelObject(const QJsonObject& entity, const QJsonObject& scene)
+{
+    const QJsonArray position = scene.value(QStringLiteral("position")).toArray();
+    const foundation::math::Affine3 affine = WorldDocument::MakeSceneMeshToParent(scene);
+    QJsonArray transform;
+    for (const foundation::math::Vector3& column : affine.Columns)
+    {
+        transform.append(static_cast<foundation::float64>(column.X));
+        transform.append(static_cast<foundation::float64>(column.Y));
+        transform.append(static_cast<foundation::float64>(column.Z));
+    }
+    for (const QJsonValue number : position)
+    {
+        transform.append(number);
+    }
+    QJsonObject object{{QStringLiteral("id"), entity.value(QStringLiteral("id"))},
+                       {QStringLiteral("name"), entity.value(QStringLiteral("name"))},
+                       {QStringLiteral("parent"), scene.value(QStringLiteral("parent"))},
+                       {QStringLiteral("mesh"), scene.value(QStringLiteral("mesh"))},
+                       {QStringLiteral("material"), scene.value(QStringLiteral("material"))},
+                       {QStringLiteral("transform"), transform}};
+    if (scene.contains(QStringLiteral("coating")) == true)
+    {
+        object.insert(QStringLiteral("coating"), scene.value(QStringLiteral("coating")));
+    }
+    if (scene.contains(QStringLiteral("project_brdf")) == true)
+    {
+        object.insert(QStringLiteral("project_brdf"), scene.value(QStringLiteral("project_brdf")));
+    }
+    if (scene.contains(QStringLiteral("hair_card")) == true)
+    {
+        object.insert(QStringLiteral("hair_card"), scene.value(QStringLiteral("hair_card")));
+    }
+    if (scene.contains(QStringLiteral("skin")) == true)
+    {
+        object.insert(QStringLiteral("skin"), scene.value(QStringLiteral("skin")));
+    }
+    if (scene.contains(QStringLiteral("eye")) == true)
+    {
+        object.insert(QStringLiteral("eye"), scene.value(QStringLiteral("eye")));
+    }
+    if (scene.contains(QStringLiteral("cliff_repeat_metres")) == true)
+    {
+        object.insert(QStringLiteral("cliff_repeat_metres"), scene.value(QStringLiteral("cliff_repeat_metres")));
+    }
+    if (scene.contains(QStringLiteral("emission_mode")) == true)
+    {
+        object.insert(QStringLiteral("emission_mode"), scene.value(QStringLiteral("emission_mode")));
+    }
+    if (scene.contains(QStringLiteral("source_node")) == true)
+    {
+        object.insert(QStringLiteral("source_node"), scene.value(QStringLiteral("source_node")));
+    }
+    return object;
+}
+} // namespace
+QJsonArray WorldDocument::GetHiddenSceneObjects() const
+{
+    const QSet<QString> hidden = GetHiddenSceneEntityKeys(Draft_);
+    QJsonArray objects;
+    for (const QJsonValue value : Draft_.value(QStringLiteral("entities")).toArray())
+    {
+        const QJsonObject entity = value.toObject();
+        const QJsonObject scene = ScenePlacement(entity);
+        if (scene.isEmpty() == false && hidden.contains(entity.value(QStringLiteral("id")).toString()) == true)
+        {
+            objects.append(MakeSceneLevelObject(entity, scene));
+        }
+    }
+    return objects;
+}
 QJsonObject WorldDocument::SceneLevel() const
 {
     auto level = Draft_.value(QStringLiteral("scene")).toObject();
@@ -3192,7 +3322,6 @@ QJsonObject WorldDocument::SceneLevel() const
     {
         return {};
     }
-    namespace math = foundation::math;
     // Hidden instances and their scene descendants are not part of the cooked level, so the viewport and Play
     // neither draw nor collide with them; their entities and edits stay in the World.
     const QSet<QString> hidden = GetHiddenSceneEntityKeys(Draft_);
@@ -3205,54 +3334,7 @@ QJsonObject WorldDocument::SceneLevel() const
         {
             continue;
         }
-        const auto position = scene.value(QStringLiteral("position")).toArray();
-        const math::Affine3 affine = MakeSceneMeshToParent(scene);
-        QJsonArray transform;
-        for (const auto column : affine.Columns)
-        {
-            transform.append(static_cast<foundation::float64>(column.X));
-            transform.append(static_cast<foundation::float64>(column.Y));
-            transform.append(static_cast<foundation::float64>(column.Z));
-        }
-        for (const auto number : position)
-        {
-            transform.append(number);
-        }
-        QJsonObject object{{QStringLiteral("id"), entity.value(QStringLiteral("id"))},
-                           {QStringLiteral("name"), entity.value(QStringLiteral("name"))},
-                           {QStringLiteral("parent"), scene.value(QStringLiteral("parent"))},
-                           {QStringLiteral("mesh"), scene.value(QStringLiteral("mesh"))},
-                           {QStringLiteral("material"), scene.value(QStringLiteral("material"))},
-                           {QStringLiteral("transform"), transform}};
-        if (scene.contains(QStringLiteral("coating")) == true)
-        {
-            object.insert(QStringLiteral("coating"), scene.value(QStringLiteral("coating")));
-        }
-        if (scene.contains(QStringLiteral("project_brdf")) == true)
-        {
-            object.insert(QStringLiteral("project_brdf"), scene.value(QStringLiteral("project_brdf")));
-        }
-        if (scene.contains(QStringLiteral("hair_card")) == true)
-        {
-            object.insert(QStringLiteral("hair_card"), scene.value(QStringLiteral("hair_card")));
-        }
-        if (scene.contains(QStringLiteral("skin")) == true)
-        {
-            object.insert(QStringLiteral("skin"), scene.value(QStringLiteral("skin")));
-        }
-        if (scene.contains(QStringLiteral("eye")) == true)
-        {
-            object.insert(QStringLiteral("eye"), scene.value(QStringLiteral("eye")));
-        }
-        if (scene.contains(QStringLiteral("cliff_repeat_metres")) == true)
-        {
-            object.insert(QStringLiteral("cliff_repeat_metres"), scene.value(QStringLiteral("cliff_repeat_metres")));
-        }
-        if (scene.contains(QStringLiteral("emission_mode")) == true)
-        {
-            object.insert(QStringLiteral("emission_mode"), scene.value(QStringLiteral("emission_mode")));
-        }
-        objects.append(object);
+        objects.append(MakeSceneLevelObject(entity, scene));
     }
     level.insert(QStringLiteral("objects"), objects);
     if (Draft_.contains(QStringLiteral("shared_coatings")) == true)

@@ -1108,6 +1108,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_project_tags.cpp
     src/world_query.cpp
     src/internal/world_renderable.h src/world_renderable.cpp
+    src/internal/world_import_plan.h src/world_import_plan.cpp
     src/internal/world_visibility.h src/world_visibility.cpp
     src/world_properties.cpp
     src/world_property_editor.cpp
@@ -2020,6 +2021,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/graphics_capture_tests.cpp
         tests/viewport_trace_tests.cpp
         tests/import_report_tests.cpp
+        tests/world_import_plan_tests.cpp
         tests/playable_world_tests.cpp
         tests/device_world_capture_tests.cpp
         tests/world_ambience_picker_tests.cpp
