@@ -1,0 +1,24 @@
+// Screen-space derivatives stored in a color target, as the renderer's shadow atlas stores depth slopes.
+// verify_raster_build.py checks that the WebGL 2 artifact reverses the vertical one and no other target does.
+struct DerivativeVarying
+{
+    float32x4 Position : ClipPosition;
+    float32 Depth;
+};
+
+[stage(vertex)]
+DerivativeVarying VertexMain(in float32x3 position)
+{
+    DerivativeVarying output =
+    {
+        .Position = float32x4(position, 1),
+        .Depth = position.z,
+    };
+    return output;
+}
+
+[stage(fragment)]
+float32x4 FragmentMain(in DerivativeVarying input)
+{
+    return float32x4(ddx(input.Depth), ddy(input.Depth), 0, 1);
+}

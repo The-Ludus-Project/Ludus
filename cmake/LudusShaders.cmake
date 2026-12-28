@@ -283,10 +283,11 @@ function(ludus_compile_shader)
             # Missing raster outputs would invalidate this rule on every build.
             list(APPEND cross_byproducts "${output}/${SH_NAME}.compute.spv")
         else()
-            list(APPEND cross_byproducts "${output}/${SH_NAME}.vertex.essl" "${output}/${SH_NAME}.fragment.essl")
+            list(APPEND cross_byproducts
+                "${output}/${SH_NAME}.vertex.essl" "${output}/${SH_NAME}.fragment.essl"
+                "${output}/${SH_NAME}.vertex.glsl-es.spv" "${output}/${SH_NAME}.fragment.glsl-es.spv")
             if(NOT SH_RASTER)
                 list(APPEND cross_byproducts
-                    "${output}/${SH_NAME}.vertex.glsl-es.spv" "${output}/${SH_NAME}.fragment.glsl-es.spv"
                     "${output}/vertex.glsl-es.reflection.json" "${output}/fragment.glsl-es.reflection.json")
             endif()
         endif()

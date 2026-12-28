@@ -939,6 +939,10 @@ Built-in functions take positional arguments, except that the
 fragment shader, `clip(x)` discards the fragment if any component is negative.
 These lower through helpers accepted by the pinned Slang on Metal and WGSL.
 
+`ddy(x)` is positive when `x` grows toward the bottom of the image on every
+backend. WebGL 2 renders bottom-up, so the shader build reverses it there
+([ADR 0013](../../decisions/0013-browser-glsl-es-shader-toolchain.md#vertical-derivatives-keep-one-direction-on-every-backend)).
+
 Metal fast math can fold `isfinite`, `isnan`, and `isinf`. Include
 FoundationMath's `foundation_math.luslh` and use the scalar bit tests `IsFiniteBits`,
 `IsNanBits`, and `IsInfBits`. The checker diagnoses the Slang spelling and

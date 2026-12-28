@@ -18,6 +18,51 @@ def run(command):
     return result.stdout
 
 
+SPIRV_HEADER_WORDS = 5
+SPIRV_ID_BOUND = 3
+SPIRV_OPCODE_MASK = 0xFFFF
+SPIRV_WORD_COUNT_SHIFT = 16
+SPIRV_WORD_BYTES = 4
+SPIRV_OP_NEGATE = 127
+SPIRV_OP_VERTICAL_DERIVATIVE = 208
+
+
+def spirv_binary(module):
+    """Yield the opcode and original words of each instruction in a bounded module."""
+    if len(module) % SPIRV_WORD_BYTES != 0 or len(module) < SPIRV_HEADER_WORDS * SPIRV_WORD_BYTES:
+        raise RuntimeError('SPIR-V module is truncated')
+    words = struct.unpack('<%dI' % (len(module) // SPIRV_WORD_BYTES), module)
+    index = SPIRV_HEADER_WORDS
+    while index < len(words):
+        length = words[index] >> SPIRV_WORD_COUNT_SHIFT
+        if length == 0 or index + length > len(words):
+            raise RuntimeError('SPIR-V instruction length is invalid')
+        yield words[index] & SPIRV_OPCODE_MASK, words[index:index + length]
+        index += length
+
+
+def reverse_vertical_derivatives(module):
+    """Give a GLSL ES module's `ddy` the direction it has on every other backend.
+
+    WebGL renders bottom-up and the RHI flips the finished rows, so dFdy (Khronos, "The
+    OpenGL ES Shading Language" 3.00.6, section 8.9) differences rows in the opposite order
+    from WGSL, Metal, Vulkan and D3D12. The flip cannot correct a derivative stored in a texel,
+    such as a shadow map's slope. Derivatives are linear, so negate the operand of each OpDPdy:
+    the derivative keeps its result ID, from which SPIRV-Cross names temporaries.
+    SPIRV-Cross rejects the fine and coarse variants in GLSL ES.
+    """
+    words = list(struct.unpack_from('<%dI' % SPIRV_HEADER_WORDS, module))
+    for opcode, instruction in spirv_binary(module):
+        if opcode == SPIRV_OP_VERTICAL_DERIVATIVE:
+            header, result_type, result, operand = instruction
+            negated = words[SPIRV_ID_BOUND]
+            words[SPIRV_ID_BOUND] += 1
+            words.extend((len(instruction) << SPIRV_WORD_COUNT_SHIFT | SPIRV_OP_NEGATE, result_type, negated, operand))
+            instruction = (header, result_type, result, negated)
+        words.extend(instruction)
+    return struct.pack('<%dI' % len(words), *words)
+
+
 def entry(path):
     data = path.read_bytes()
     words = struct.unpack('<' + 'I' * (len(data) // 4), data)
@@ -785,6 +830,7 @@ def main():
                        '-D', 'LUDUS_GLSL_ES=1', '-o', str(binary), '-reflection-json',
                        str(output / f'{stage}.glsl-es.reflection.json'), '-depfile', str(depfile), *extra]
             commands.append(command); run(command)
+            binary.write_bytes(reverse_vertical_derivatives(binary.read_bytes()))
             run([args.validator, '--target-env', 'vulkan1.1', str(binary)])
             dependencies.append(depfile.read_text().split(':', 1)[1].strip())
             command = [args.spirv_cross, '--version', '300', '--es', '--fixup-clipspace', '--output', str(essl), str(binary)]
