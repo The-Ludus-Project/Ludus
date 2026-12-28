@@ -2025,6 +2025,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_virtual_detector_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/world_analytic_surface_tests.cpp
+        tests/world_bindings_tests.cpp
         tests/material_inspection_tests.cpp
         tests/material_isolated_preview_tests.cpp
         tests/inspector_fields_tests.cpp
@@ -2640,7 +2641,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
-    string(APPEND editor_shard_filter "~[ambience]~[world-switch]~[world-cells]~[world-query]~[sequence-rebind]")
+    string(APPEND editor_shard_filter "~[ambience]~[world-bindings]~[world-switch]~[world-cells]~[world-query]~[sequence-rebind]")
     add_test(NAME ludus_editor_world_sequence_rebind COMMAND ludus_editor_tests "[sequence-rebind]")
     set_tests_properties(ludus_editor_world_sequence_rebind PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
@@ -2649,6 +2650,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_ambience COMMAND ludus_editor_tests "[ambience]")
     set_tests_properties(ludus_editor_world_ambience PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    add_test(NAME ludus_editor_world_bindings COMMAND ludus_editor_tests "[world-bindings]")
+    set_tests_properties(ludus_editor_world_bindings PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_cells COMMAND ludus_editor_tests "[world-cells]")
     set_tests_properties(ludus_editor_world_cells PROPERTIES LABELS "unit;editor"
