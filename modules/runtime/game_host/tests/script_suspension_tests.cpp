@@ -489,7 +489,8 @@ TEST_CASE("suspension keeps returning frames from a full pool and Stop drains th
     CHECK(counters.Completed == RENDER_FRAME_SLOT_COUNT);
     CHECK(counters.Returned == RENDER_FRAME_SLOT_COUNT);
     // Both notices of each repeated return named a frame that had already left the pool.
-    CHECK(counters.Late == 2 * (RENDER_FRAME_SLOT_COUNT - 1));
+    constexpr uint64 REPEATED_RETURNS = RENDER_FRAME_SLOT_COUNT - 1;
+    CHECK(counters.Late == 2 * REPEATED_RETURNS);
 }
 
 TEST_CASE("Editor Pause and Step keep extracting completed Worlds", "[world][session][script-suspension]")
