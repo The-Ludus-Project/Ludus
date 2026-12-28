@@ -26,6 +26,11 @@ endif()
 set(ludus_editor_wasm_maximum_memory_bytes 2147483648)
 add_compile_definitions(LUDUS_EDITOR_WASM_MAXIMUM_MEMORY_BYTES=${ludus_editor_wasm_maximum_memory_bytes}ULL)
 
+# Initial WebAssembly memory of the browser editor (QT_WASM_INITIAL_MEMORY below). It must hold the
+# static data and the 5 MiB stack, or the link fails. Keep EDITOR_INITIAL_MEMORY_PAGES in
+# scripts/python/web_package.py equal to it.
+set(ludus_editor_wasm_initial_memory_bytes 67108864)
+
 if(EMSCRIPTEN)
     set(editor_process_sources src/browser_processes.cpp)
     set(editor_audio_source src/audio_preview_browser.cpp)
@@ -2870,7 +2875,8 @@ if(EMSCRIPTEN)
     target_link_libraries(ludus_editor_content PRIVATE Qt6::CorePrivate)
     set_property(TARGET ludus_editor APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/browser/files.js"
         "${CMAKE_CURRENT_SOURCE_DIR}/browser/suspended_input.js" "${CMAKE_CURRENT_SOURCE_DIR}/browser/host_folder.js")
-    set_target_properties(ludus_editor PROPERTIES QT_WASM_INITIAL_MEMORY 33554432
+    set_target_properties(ludus_editor PROPERTIES
+        QT_WASM_INITIAL_MEMORY ${ludus_editor_wasm_initial_memory_bytes}
         QT_WASM_MAXIMUM_MEMORY ${ludus_editor_wasm_maximum_memory_bytes})
     # host_folder.js suspends open() and rename() deep inside Qt and engine file code while a
     # folder file is read or a save reaches disk; the Asyncify buffer holds those call stacks.

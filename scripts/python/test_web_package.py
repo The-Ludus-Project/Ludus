@@ -5,14 +5,14 @@ import tempfile
 import unittest
 import zipfile
 
-from web_package import (EDITOR_MAXIMUM_MEMORY_PAGES, collect, digest, package, PORT_NOTICES, RUNTIME,
-                         SDK_NOTICES, validate_payload, validate_wasm, verify_archive,
-                         write_archive)
+from web_package import (EDITOR_INITIAL_MEMORY_PAGES, EDITOR_MAXIMUM_MEMORY_PAGES, collect, digest, package,
+                         PLAYER_INITIAL_MEMORY_PAGES, PORT_NOTICES, RUNTIME, SDK_NOTICES, validate_payload,
+                         validate_wasm, verify_archive, write_archive)
 
 # One unshared memory, 512 initial / 4096 maximum 64KiB pages.
 WASM = b"\0asm\x01\0\0\0\x05\x06\x01\x01\x80\x04\x80\x20"
-# The browser editor: 512 initial / 32768 maximum pages (2 GiB).
-EDITOR_WASM = b"\0asm\x01\0\0\0\x05\x07\x01\x01\x80\x04\x80\x80\x02"
+# The browser editor: 1024 initial (64 MiB) / 32768 maximum pages (2 GiB).
+EDITOR_WASM = b"\0asm\x01\0\0\0\x05\x07\x01\x01\x80\x08\x80\x80\x02"
 
 
 class PackageTests(unittest.TestCase):
@@ -102,11 +102,18 @@ class PackageTests(unittest.TestCase):
 
     def test_memory_limit_is_per_artifact(self):
         validate_wasm(WASM)
-        validate_wasm(EDITOR_WASM, EDITOR_MAXIMUM_MEMORY_PAGES)
+        validate_wasm(EDITOR_WASM, EDITOR_INITIAL_MEMORY_PAGES, EDITOR_MAXIMUM_MEMORY_PAGES)
         with self.assertRaisesRegex(ValueError, "memory policy"):
             validate_wasm(EDITOR_WASM)  # a player or smoke build must not carry the editor limit
         with self.assertRaisesRegex(ValueError, "memory policy"):
-            validate_wasm(WASM, EDITOR_MAXIMUM_MEMORY_PAGES)
+            validate_wasm(WASM, EDITOR_INITIAL_MEMORY_PAGES, EDITOR_MAXIMUM_MEMORY_PAGES)
+        with self.assertRaisesRegex(ValueError, "memory policy"):
+            validate_wasm(EDITOR_WASM, PLAYER_INITIAL_MEMORY_PAGES, EDITOR_MAXIMUM_MEMORY_PAGES)
+
+    def test_editor_link_memory_matches_the_package_policy(self):
+        cmake = (Path(__file__).resolve().parents[2] / "apps/editor/CMakeLists.txt").read_text()
+        for name, pages in (("initial", EDITOR_INITIAL_MEMORY_PAGES), ("maximum", EDITOR_MAXIMUM_MEMORY_PAGES)):
+            self.assertIn(f"set(ludus_editor_wasm_{name}_memory_bytes {pages * 65536})", cmake)
 
     def test_archive_tamper_rejected(self):
         path = self.root / "test.zip"
