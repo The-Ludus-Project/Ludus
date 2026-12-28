@@ -55,6 +55,6 @@ ludus_compile_render_graph(TARGET ludus_sdk_diffraction_worlds NAME optical_slic
     MANIFEST "${slice_staged}/main.lushader.json" RUNTIME_PACKAGE)
 cmake_path(GET optical_slice_RUNTIME_PACKAGE PARENT_PATH slice_package_directory)
 cmake_path(GET optical_slice_RUNTIME_PACKAGE FILENAME slice_package_file)
-add_test(NAME ludus_sdk_optical_slice COMMAND ludus_sdk_diffraction_worlds
+add_test(NAME ludus_sdk_diffraction_optical_slice COMMAND ludus_sdk_diffraction_worlds
     "${slice_package_directory}" "${slice_package_file}" "${diffraction_authoring}" knife-edge.world.json --slice)
-set_tests_properties(ludus_sdk_optical_slice PROPERTIES TIMEOUT 210 SKIP_RETURN_CODE 77)
+set_tests_properties(ludus_sdk_diffraction_optical_slice PROPERTIES TIMEOUT 210 SKIP_RETURN_CODE 77)
