@@ -610,7 +610,8 @@ Reuse [graph assignments](#world-and-scene-graph-bindings),
 and [named buffer access](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name).
 WD1 resolves queries and WD2 [packs typed host rows](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values).
 WD3 [refreshes host records](../development/render-graph-authoring.md#refresh-world-data-after-world-transforms)
-from committed changes. GPU publication, named ports and Editor authoring remain planned.
+from committed changes. WD4 [publishes them to the GPU](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
+across frames in flight. Named ports and Editor authoring remain planned.
 A resource grant authorizes access. A variable can name a revision, but it
 cannot carry an RHI handle into project code.
 
@@ -618,8 +619,8 @@ cannot carry an RHI handle into project code.
 
 WD1 provides selection in the [World Query window](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches)
 and through `Ludus::ContentIdentity`. `Ludus::WorldData` schedules extraction for
-one record per match. Element expansion and GPU publication below remain separate
-delivery steps.
+one record per match, and `Ludus::WorldDataPublication` uploads the records.
+Element expansion below remains a separate delivery step.
 
 Include `<ludus/content/identity_records/world_query.h>` and use
 `ludus::content::identity_records::ResolveWorldQuery`. Supply borrowed
@@ -854,6 +855,32 @@ combine it with an earlier knife or its earlier visibility geometry.
    capture holds its exact inputs until completion or explicit failure.
    Reset accumulation when a physical input or estimator changes. Display
    and diagnostic reads leave it intact.
+
+`WorldDataPublisher` in `Ludus::WorldDataPublication` implements this for
+record buffers. See the [usage guide](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight).
+Accumulation resets and scene input preparation stay with the host. The RHI
+remains the only lifetime ledger.
+
+| State | Held | Ends when |
+| --- | --- | --- |
+| Waiting | At most one submission, copied to host memory | A newer complete submission replaces it, or it is frozen |
+| Preparing | At most one frozen submission and its uploads | It is published, fails or is cancelled |
+| Drawable | The last complete snapshot | A newer one replaces it. Views and captures keep their own owners |
+
+Each buffer records which rows it is missing. A row stays recorded until an
+upload into that buffer completes, so a buffer two versions behind receives both
+changes. A cancelled upload returns its rows to the record, and a failed one
+discards its buffer.
+The active count is in the same buffer as the records, so a reader cannot pair
+one version's count with another's rows.
+
+Before writing, the publisher skips buffers that a snapshot owns. The RHI then
+refuses any that a binding, graph, transfer or unfinished frame still uses, and
+the publisher tries another. It polls and never waits for the device.
+
+Streams that pack on a worker can lag behind the others. The publisher then
+gathers records for one older revision that every stream represents, instead of
+combining revisions or waiting for all streams to settle.
 
 ### Extend the producer
 
