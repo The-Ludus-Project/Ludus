@@ -35,20 +35,21 @@ NATIVE_JOBS = (
     "macos-compile", "macos-reference", "macos-sanitizers", "macos-analysis", "formatting", "debug-runtime", "development",
     "vulkan-pixels",
     "sanitizers", "filesystem-fuzz", "threading-races", "analysis", "editor",
-    "assertion-policy", "pch", "build-budget", "scripting-qualification",
+    "assertion-policy", "pch", "build-budget", "scripting-qualification", "nightly-sanitizers",
 )
 FULL_TIER = "full"
 INTEGRATION_TIER = "integration"
 NIGHTLY_TIER = "nightly"
-NIGHTLY_JOBS = ("macos-analysis",)
-# The jobs with analysis that batches leave out. A night whose commit a batch validated runs only these.
+NIGHTLY_JOBS = ("macos-analysis", "nightly-sanitizers")
+# The jobs with work that batches leave out: the advisory analysis and the sanitizer suites of
+# config/nightly_sanitizer_suites.txt. A night whose commit a batch validated runs only these.
 ADVISORY_JOBS = (*NIGHTLY_JOBS, "analysis")
 # Batches run main's ci.yml with this candidate script, and main wires a new job only after
 # the change adding it is promoted. A job listed here may be absent from the results; its
 # presence is still checked as usual. Remove an entry once main's ci.yml defines the job
 # (test_ci_scope.PendingPromotionJobTests warns about entries main already has; they are
 # harmless, and failing would reject the first batch after every promotion).
-PENDING_PROMOTION_JOBS: tuple[str, ...] = ()
+PENDING_PROMOTION_JOBS: tuple[str, ...] = ("nightly-sanitizers",)
 TIERS = frozenset({FULL_TIER, INTEGRATION_TIER, NIGHTLY_TIER})
 # Integration PRs check sources, compile the Editor configuration and run static
 # analysis, so a build or analysis break cannot reach develop and fail every
@@ -208,7 +209,7 @@ def gate_failures(results: dict, evidence_job: str = "") -> list[str]:
         return ["Change classification did not report a valid advisory_only output."]
     is_advisory = advisory == "true"
     if is_advisory and (required == "true" or tier != NIGHTLY_TIER or is_scoped):
-        return ["Only a nightly run without required native validation may run the advisory analysis alone."]
+        return ["Only a nightly run without required native validation may run the jobs batches leave out alone."]
     objcxx = outputs.get("objcxx_changed")
     # Batches run main's workflow with this candidate script. A workflow from before the
     # Objective-C++ job wires neither its output nor its result; the batch analyzes .mm
@@ -237,7 +238,7 @@ def gate_failures(results: dict, evidence_job: str = "") -> list[str]:
         is_selected = not is_scoped or name == evidence_job
         if is_selected and is_scoped and (deferred or required != "true"):
             failures.append(f"Evidence job {name} does not run in the {tier} tier; dispatch with "
-                            "validation_tier=full (nightly for macos-analysis).")
+                            f"validation_tier=full (nightly for {', '.join(NIGHTLY_JOBS)}).")
         is_expected = (name in ADVISORY_JOBS if is_advisory
                        else required == "true" and not deferred and is_selected)
         expected = "success" if is_expected else "skipped"
@@ -411,13 +412,13 @@ def main() -> int:
         reason = (f"Nightly run {passed['id']} already passed on this commit. "
                   "Dispatch ci.yml to run it again.")
         print(f"::notice title=Nightly validation skipped::{reason}")
-    # A batch runs every nightly job except the advisory analysis, so only that is left.
+    # A batch runs every job except the advisory analysis and the nightly sanitizer suites, so only those are left.
     batch = find_validating_batch() if required and tier == NIGHTLY_TIER else None
     if batch is not None:
         required = False
-        reason = (f"Batch {batch} already validated this commit; only the advisory analysis runs. "
+        reason = (f"Batch {batch} already validated this commit; only the jobs batches leave out run. "
                   "Dispatch ci.yml to run everything.")
-        print(f"::notice title=Nightly run limited to analysis::{reason}")
+        print(f"::notice title=Nightly run limited to what batches leave out::{reason}")
     # Only integration PRs run the macOS Objective-C++ job; the gate expects it skipped elsewhere.
     objcxx = objcxx and required and tier == INTEGRATION_TIER
     objcxx_editor = objcxx_editor and objcxx
