@@ -499,7 +499,7 @@ bool PreviewGpuGeneration::enableReferenceRendering(QString& outError) noexcept
         return false;
     }
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
-    if (shouldUseAuthoredLighting() == false || Shading != PreviewShading::Lit)
+    if ((shouldUseAuthoredLighting() == false && Source.GroomOrNull == nullptr) || Shading != PreviewShading::Lit)
     {
         outError = QStringLiteral("Reference capture needs a lit scene: add a light or an emissive surface.");
         return false;
@@ -808,10 +808,34 @@ bool PreviewGpuGeneration::prepareSnapshot(rhi::SurfaceHandle surface, QString& 
         return prepareLighting(surface, outError);
     }
     Array<renderer::SceneItem> items;
-    const usize itemCount = getDrawCount();
-    if (items.TryResize(itemCount) == false)
+    rhi::RasterStatus status = makeUnlitItems(items);
+    if (status == rhi::RasterStatus::Pending)
+    {
+        return true;
+    }
+    status = status == rhi::RasterStatus::Ready ? Renderer.CreateSnapshot(items.GetData(), items.GetSize(), mSnapshot)
+                                                : status;
+    if (IsAccepted(status) == false)
     {
         return false;
+    }
+    mStage = PreparationStage::Ready;
+    return true;
+#else
+    static_cast<void>(surface);
+    static_cast<void>(outError);
+    return false;
+#endif
+}
+
+rhi::RasterStatus PreviewGpuGeneration::makeUnlitItems(Array<renderer::SceneItem>& outItems) noexcept
+{
+#if defined(LUDUS_EDITOR_GPU_PREVIEW)
+    const usize itemCount = getDrawCount();
+    Array<renderer::SceneItem> items;
+    if (items.TryResize(itemCount) == false)
+    {
+        return rhi::RasterStatus::OutOfMemory;
     }
     for (usize i = 0; i < itemCount; ++i)
     {
@@ -828,13 +852,9 @@ bool PreviewGpuGeneration::prepareSnapshot(rhi::SurfaceHandle surface, QString& 
             // Debug views need a lit material on every object; untextured ones share the default slot.
             const int32 slot = object.Surface >= 0 ? object.Surface : getDefaultDebugMaterial();
             const rhi::RasterStatus status = Renderer.GetStatus(mMaterials[slot]);
-            if (IsAccepted(status) == false)
+            if (status != rhi::RasterStatus::Ready)
             {
-                return false;
-            }
-            if (status == rhi::RasterStatus::Pending)
-            {
-                return true;
+                return status;
             }
             item.Surface = mMaterials[slot];
             if (isDebugView == true)
@@ -843,18 +863,85 @@ bool PreviewGpuGeneration::prepareSnapshot(rhi::SurfaceHandle surface, QString& 
             }
         }
     }
-    if (IsAccepted(Renderer.CreateSnapshot(items.GetData(), itemCount, mSnapshot)) == false)
-    {
-        return false;
-    }
-    mStage = PreparationStage::Ready;
-    return true;
+    outItems = Move(items);
+    return rhi::RasterStatus::Ready;
 #else
-    static_cast<void>(surface);
-    static_cast<void>(outError);
-    return false;
+    static_cast<void>(outItems);
+    return rhi::RasterStatus::Unsupported;
 #endif
 }
+
+rhi::RasterStatus PreviewGpuGeneration::PoseObjects(uint64 revision,
+                                                    const QHash<QString, math::Affine3>& transforms,
+                                                    const QSet<QString>& hiddenObjects) noexcept
+{
+#if defined(LUDUS_EDITOR_GPU_PREVIEW)
+    LUDUS_ASSERT(IsPrepared() == true);
+    if (mPoseRevision == revision && mPoseBakePublication == mBakePublication)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    if (transforms.isEmpty() == false || hiddenObjects.isEmpty() == false)
+    {
+        const bool isLit = shouldUseAuthoredLighting();
+        const bool hasBake = isLit == true && mPublishedBake.Source.isNull() == false;
+        const BorrowedView<const renderer::MaterialVersion> materials =
+            hasBake == true ? mPublishedBake.Materials.AsView()
+                            : BorrowedView<const renderer::MaterialVersion>{mMaterials.GetData(), mMaterials.GetSize()};
+        Array<renderer::SceneItem> items;
+        rhi::RasterStatus status = isLit == true ? makeLitItems(materials, hasBake, items) : makeUnlitItems(items);
+        if (status != rhi::RasterStatus::Ready)
+        {
+            return status;
+        }
+        usize shownCount = 0;
+        for (usize i = 0; i < items.GetSize(); ++i)
+        {
+            const QString& id = getDraw(i).Id;
+            if (hiddenObjects.contains(id) == true)
+            {
+                continue;
+            }
+            renderer::SceneItem item = items[i];
+            const QHash<QString, math::Affine3>::const_iterator pose = transforms.constFind(id);
+            if (pose != transforms.cend() && *pose != item.Transform)
+            {
+                item.Transform = *pose;
+                if (hasBake == true)
+                {
+                    // A chart is baked for one pose, so a moved object takes its realtime material.
+                    item.Surface = mMaterials[mLightingMaterialOwners[i]];
+                    item.BakeSceneRevision = 0;
+                    item.BakeDependencyRevision = 0;
+                }
+            }
+            items[shownCount] = item;
+            ++shownCount;
+        }
+        status = mHasPose == true ? Renderer.ReplaceSnapshot(items.GetData(), shownCount, mPosedSnapshot)
+                                  : Renderer.CreateSnapshot(items.GetData(), shownCount, mPosedSnapshot);
+        if (status != rhi::RasterStatus::Ready)
+        {
+            return status;
+        }
+        mHasPose = true;
+    }
+    else if (mHasPose == true)
+    {
+        static_cast<void>(Renderer.Release(mPosedSnapshot));
+        mHasPose = false;
+    }
+    mPoseRevision = revision;
+    mPoseBakePublication = mBakePublication;
+    return rhi::RasterStatus::Ready;
+#else
+    static_cast<void>(revision);
+    static_cast<void>(transforms);
+    static_cast<void>(hiddenObjects);
+    return rhi::RasterStatus::Unsupported;
+#endif
+}
+
 bool PreviewGpuGeneration::shouldBakeLighting() const noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW) && !defined(LUDUS_EDITOR_BROWSER_PREVIEW)
@@ -1148,9 +1235,9 @@ void PreviewGpuGeneration::describeFoliage(usize index, renderer::SceneItem& out
 }
 #endif
 
-rhi::RasterStatus PreviewGpuGeneration::createLitSnapshot(BorrowedView<const renderer::MaterialVersion> materials,
-                                                          bool shouldUseBake,
-                                                          renderer::Snapshot& outSnapshot) noexcept
+rhi::RasterStatus PreviewGpuGeneration::makeLitItems(BorrowedView<const renderer::MaterialVersion> materials,
+                                                     bool shouldUseBake,
+                                                     Array<renderer::SceneItem>& outItems) noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
     const usize objectCount = Source.Definition->Objects.GetSize();
@@ -1189,13 +1276,24 @@ rhi::RasterStatus PreviewGpuGeneration::createLitSnapshot(BorrowedView<const ren
             item.BakeDependencyRevision = Lighting.DependencyRevision;
         }
     }
-    return Renderer.CreateSnapshot(items.GetData(), count, outSnapshot);
+    outItems = Move(items);
+    return rhi::RasterStatus::Ready;
 #else
     static_cast<void>(materials);
     static_cast<void>(shouldUseBake);
-    static_cast<void>(outSnapshot);
+    static_cast<void>(outItems);
     return rhi::RasterStatus::Unsupported;
 #endif
+}
+
+rhi::RasterStatus PreviewGpuGeneration::createLitSnapshot(BorrowedView<const renderer::MaterialVersion> materials,
+                                                          bool shouldUseBake,
+                                                          renderer::Snapshot& outSnapshot) noexcept
+{
+    Array<renderer::SceneItem> items;
+    const rhi::RasterStatus status = makeLitItems(materials, shouldUseBake, items);
+    return status == rhi::RasterStatus::Ready ? Renderer.CreateSnapshot(items.GetData(), items.GetSize(), outSnapshot)
+                                              : status;
 }
 
 rhi::RasterStatus PreviewGpuGeneration::createLightingMaterial(usize objectIndex,

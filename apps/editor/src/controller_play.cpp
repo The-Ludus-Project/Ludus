@@ -151,6 +151,7 @@ void EditorController::Play()
     mFastForwardRequest.clear();
     ScriptRequest_.clear();
     TimingRequest_.clear();
+    mStepRequest.clear();
     SessionUndo_.clear();
     SessionRedo_.clear();
     EditRequest_.clear();
@@ -228,6 +229,10 @@ void EditorController::ActivateGeneration(const QString& path)
                           {QStringLiteral("project"), State_.DescriptorPath},
                           {QStringLiteral("expected_sha256"), State_.SavedDigest},
                           {QStringLiteral("generation_path"), path}};
+        if (mConfigurationValidator.isEmpty() == false)
+        {
+            start.insert(QStringLiteral("configuration_validator"), mConfigurationValidator);
+        }
         const bool sent = Play_.Active() ? Play_.BeginSession(PlayState_.Epoch, start)
                                          : Play_.Start(
                                          {
@@ -318,7 +323,7 @@ QString EditorController::AuthorizeNativeDebugger(qint64 pid)
 
 void EditorController::ScriptCommand(const QJsonObject& command)
 {
-    if (ScriptRequest_.isEmpty() == false || PlayState_.DebuggerStopped || PlayState_.Phase != PlayPhase::Running ||
+    if (ScriptRequest_.isEmpty() == false || PlayState_.CanDebugScripts() == false ||
         command.value(QStringLiteral("version")).toInt() != 1)
     {
         return;
@@ -346,6 +351,12 @@ void EditorController::ScriptCommand(const QJsonObject& command)
     Publish();
 }
 
+bool EditorController::CanAdvancePausedPlay() const noexcept
+{
+    return PlayState_.DebuggerStopped == false && PlayState_.Phase == PlayPhase::Paused &&
+           PlayState_.ScriptPaused == false;
+}
+
 void EditorController::PlayCommand(const QString& command)
 {
     if (PlayState_.DebuggerStopped || (PlayState_.Phase != PlayPhase::Running && PlayState_.Phase != PlayPhase::Paused))
@@ -356,8 +367,17 @@ void EditorController::PlayCommand(const QString& command)
     {
         return;
     }
+    if (PlayState_.IsPausedInScript() == true)
+    {
+        return;
+    }
+    const QString request = NextPlayRequest();
+    if (command == QStringLiteral("Step"))
+    {
+        mStepRequest = request;
+    }
     (void)Play_.Send({{QStringLiteral("type"), QStringLiteral("command")},
-                      {QStringLiteral("request"), NextPlayRequest()},
+                      {QStringLiteral("request"), request},
                       {QStringLiteral("command"),
                        QJsonObject{{QStringLiteral("command"), command},
                                    {QStringLiteral("expected_generation"), PlayState_.Generation}}}});
@@ -449,6 +469,10 @@ void EditorController::OnPlayEvent(const QJsonObject& event)
                                                                                       : OutputStream::Stdout,
                     event.value(QStringLiteral("text")).toString());
     }
+    else if (type == QStringLiteral("startup_recooked"))
+    {
+        Q_EMIT StartupRecooked();
+    }
     else if (type == QStringLiteral("fatal"))
     {
         TimingRequest_.clear();
@@ -497,6 +521,7 @@ void EditorController::OnPlayEvent(const QJsonObject& event)
         PlayState_.ScriptMessage.clear();
         ScriptRequest_.clear();
         TimingRequest_.clear();
+        mStepRequest.clear();
         PlayState_.Phase =
             event.value(QStringLiteral("cleanup_confirmed")).toBool() ? PlayPhase::Stopped : PlayPhase::CleanupUnknown;
         PlayState_.Message = event.value(QStringLiteral("reason")).toString();
@@ -574,6 +599,14 @@ void EditorController::OnPlayEvent(const QJsonObject& event)
         {
             mFastForwardRequest.clear();
         }
+        // Command results do not carry script_paused. Ask for it when a Step may have stopped inside a script, and
+        // when a resumed script lets the host finish that Step, which can suspend another script.
+        bool shouldRefreshScriptPause = false;
+        if (mStepRequest.isEmpty() == false && request == mStepRequest)
+        {
+            mStepRequest.clear();
+            shouldRefreshScriptPause = status == QStringLiteral("Busy");
+        }
         if (ScriptRequest_.isEmpty() == false && request == ScriptRequest_)
         {
             ScriptRequest_.clear();
@@ -604,6 +637,8 @@ void EditorController::OnPlayEvent(const QJsonObject& event)
                 {
                     PlayState_.ScriptStatus = reply.object();
                     PlayState_.ScriptPaused = reply.object().value(QStringLiteral("partial")).toBool();
+                    shouldRefreshScriptPause =
+                        PlayState_.Phase == PlayPhase::Paused && PlayState_.ScriptPaused == false;
                 }
                 else
                 {
@@ -666,6 +701,10 @@ void EditorController::OnPlayEvent(const QJsonObject& event)
                 RefreshProperties();
             }
         }
+        if (shouldRefreshScriptPause == true)
+        {
+            RefreshSessionDetails();
+        }
         if (request == PropertyRequest_)
         {
             if (status == QStringLiteral("Ok") && static_cast<uint64>(PropertyChunks_.size()) == PropertyCount_)
@@ -677,6 +716,11 @@ void EditorController::OnPlayEvent(const QJsonObject& event)
         }
         if (PlayState_.Phase == PlayPhase::Starting && status != QStringLiteral("Ok"))
         {
+            if (status == QStringLiteral("InvalidProject"))
+            {
+                PlayState_.StartupError = event.value(QStringLiteral("message")).toString();
+                Log_.Append(OutputStream::Stderr, PlayState_.Message + QLatin1Char('\n'));
+            }
             Play_.Close();
         }
     }

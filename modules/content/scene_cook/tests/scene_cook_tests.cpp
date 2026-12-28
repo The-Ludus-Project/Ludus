@@ -3,6 +3,7 @@
 
 #include <ludus/content/scene_cook/limits.h>
 #include <ludus/content/scene_cook/scene_cook.h>
+#include <ludus/content/scene_cook/static_groom.h>
 #include <ludus/foundation/math/summation.hpp>
 
 #include "python_compat.h"
@@ -242,4 +243,70 @@ TEST_CASE("ByteWriter appends of a large bundle stay linear", "[scene_cook]")
     CHECK(bytes.GetSize() == FLOAT_COUNT * sizeof(float32));
     // Linear appends take well under a second even in sanitizer builds; quadratic growth takes hours.
     CHECK(elapsed.Nanoseconds < timing::Seconds(30).Nanoseconds);
+}
+
+TEST_CASE("Static groom cooking preserves endpoints and rejects malformed replacements atomically", "[static-groom]")
+{
+    const std::string header = R"(Shape "curve" "string type" ["cylinder"] "string basis" ["bspline"] "point3 P" [)";
+    const std::string points = "0 0 0 1 0 0 2 0 0 3 0 0";
+    const std::string width = R"(] "float width" [0.25])";
+    const std::string shape = header + points + width;
+    Array<geometry::StrandSpan> spans;
+    const auto cook = [&spans](std::string_view source) {
+        return CookStaticGroom({reinterpret_cast<const uint8*>(source.data()), source.size()}, spans);
+    };
+    std::string pair = shape;
+    pair.append("\n").append(shape);
+    REQUIRE(cook(pair) == GroomStatus::Ready);
+    REQUIRE(spans.GetSize() == 2);
+    CHECK(spans[0].Strand == 0);
+    CHECK(spans[1].Strand == 1);
+    CHECK(spans[1].Caps == (geometry::STRAND_START_CAP | geometry::STRAND_END_CAP));
+    CHECK(spans[0].CurveWorld.Control[0].X == 1);
+    CHECK(spans[0].CurveWorld.Control[3].X == 2);
+    CHECK(spans[0].StartRadiusWorld == 0.125F);
+    CHECK(spans[0].EndRadiusWorld == 0.125F);
+    const geometry::StrandSpan* accepted = spans.GetData();
+    CHECK(cook("") == GroomStatus::InvalidSource);
+    CHECK(cook(shape + "\nInclude \"another.pbrt\"") == GroomStatus::InvalidSource);
+    CHECK(cook(header + points + R"(] "float width" [-1])") == GroomStatus::InvalidSource);
+    for (const std::string_view invalid : {" nan 0 0", " 1e80 0 0", " 1"})
+    {
+        std::string malformed = header;
+        malformed.append(points).append(invalid).append(width);
+        CHECK(cook(malformed) == GroomStatus::InvalidSource);
+    }
+    std::string degenerate = header;
+    degenerate.append("0 0 0 0 0 0 0 0 0 0 0 0").append(width);
+    CHECK(cook(degenerate) == GroomStatus::InvalidSource);
+    std::string excessive = header;
+    for (usize i = 0; i <= MAX_GROOM_CONTROLS; ++i)
+    {
+        excessive += "1 2 3 ";
+    }
+    CHECK(cook(excessive + width) == GroomStatus::CapacityExceeded);
+    CHECK(spans.GetData() == accepted);
+    CHECK(spans.GetSize() == 2);
+}
+
+TEST_CASE("Static groom descriptors require project paths and a finite camera", "[static-groom]")
+{
+    StaticGroomSettings settings;
+    const auto read = [&settings](std::string_view source, std::string_view farPlane) {
+        const std::string json =
+            R"({"source":")" + std::string(source) +
+            R"(","absorption":[0,0,0],"backlight":[1,1,1],"camera":{"eye":[0,0,2],"span":1,"near":1,"far":)" +
+            std::string(farPlane) + "}}";
+        parsing::JsonDocument document;
+        parsing::ParseError error;
+        return document.Read(json, error) == parsing::ParseStatus::Ok &&
+               ReadStaticGroomSettings(document.Root(), settings) == true;
+    };
+    REQUIRE(read("models/lock.pbrt", "2") == true);
+    CHECK(read("../lock.pbrt", "2") == false);
+    CHECK(read("/lock.pbrt", "2") == false);
+    CHECK(read("other.pbrt", "1") == false);
+    CHECK(read("other.pbrt", "1e80") == false);
+    CHECK(settings.Source.View() == "models/lock.pbrt");
+    CHECK(settings.FarPlane == 2);
 }

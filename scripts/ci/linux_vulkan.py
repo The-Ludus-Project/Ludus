@@ -156,6 +156,11 @@ CHECKS = [
     Check('hybrid-indirect-diffuse-sdk', 'Test the installed hybrid indirect diffuse consumer', needs=('renderer-consumers',),
           run=rf"""{CTEST} --test-dir {RENDERER_SDK} --output-on-failure --no-tests=error -R '^ludus_sdk_hybrid_indirect_diffuse_consumer$'
 """),
+    Check('diffraction-worlds-sdk', 'Test the installed detector graph on the diffraction Worlds',
+          needs=('renderer-consumers',), env=dict(VALIDATION),
+          run=run_validated(rf"{CTEST} --test-dir {RENDERER_SDK} -V --no-tests=error -R '^ludus_sdk_diffraction_'",
+                            'out/diffraction-worlds-sdk-vulkan-validation.log',
+                            expected=('Graph against CPU',), rejected=('Skipped',))),
     Check('ray-storage-sdk', 'Test installed ray storage under validation', needs=('renderer-consumers',),
           env=dict(VALIDATION),
           run=rf"""{CTEST} --test-dir {RENDERER_SDK} -V --no-tests=error -R '^ludus_sdk_ray_storage_'

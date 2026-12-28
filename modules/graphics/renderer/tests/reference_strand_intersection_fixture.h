@@ -24,7 +24,7 @@ struct StrandProbe final
 
 // Independent exact-control and 80-digit expected values from
 // scripts/python/benchmark_strand_intersections.py, expressed in the ray frame.
-inline constexpr usize PROBE_COUNT = 15;
+inline constexpr usize PROBE_COUNT = 16;
 inline constexpr StaticArray<StrandProbe, PROBE_COUNT> PROBES
 {
 {
@@ -414,6 +414,37 @@ inline constexpr StaticArray<StrandProbe, PROBE_COUNT> PROBES
         .Ray = { .RayWorld = { .Direction = {0, 0, 1} }, .MaximumDistanceWorld = 10 },
         .Expected = {},
         .Status = internal::ReferenceStrandIntersection::Unresolved,
+    },
+    // Hair Curls, fourth continuation of pixel 21 at seed 7. Independent binary64 Newton
+    // solve of |o + td - C(u)|² = r² and dot(o + td - C(u), C′(u)) = 0 for the nearer crossing.
+    {
+        .Name = "nearly_perpendicular_hair_curls",
+        .Span =
+        {
+            .CurveWorld = {{{-3.879195213F, 3.443711519F, 0.3324725032F}, {-3.91874671F, 3.408300161F, 0.3819793463F}, {-3.977793455F, 3.378959894F, 0.4164136648F}, {-4.040788174F, 3.348863602F, 0.425912708F}}},
+            .StartRadiusWorld = 0.000444F,
+            .EndRadiusWorld = 0.000444F,
+            .Strand = 7754,
+        },
+        .Ray =
+        {
+            .RayWorld =
+            {
+                .Origin = {-3.9950459F, 3.289020061F, 0.3291384876F},
+                .Direction = {-0.09193732589F, 0.6521662474F, 0.7524803877F},
+            },
+            .MaximumDistanceWorld = 1000000,
+        },
+        .Expected =
+        {
+            .TangentWorld = {-0.865367437F, -0.426614539F, 0.262943405F},
+            .NormalWorld = {-0.12900559F, -0.317369497F, -0.939486115F},
+            .DistanceWorld = 0.117510871F,
+            .Parameter = 0.812061168F,
+            .SignedOffset = 0.43160563F,
+            .Strand = 7754,
+        },
+        .Status = internal::ReferenceStrandIntersection::Hit,
     },
 }
 };

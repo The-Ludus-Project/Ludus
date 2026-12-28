@@ -30,17 +30,24 @@ the next GameHost launch.
    the [named startup selection](#cook-a-named-startup-selection) format and save
    each TOML file it references. For a short headless test, set `host.headless`
    to `true` and give `host.max_frames` a finite project value.
-3. Return to **Configuration**. Enter the manifest's **Profile** and any
-   compatible **Device** or **Quality**, then choose **Cook Startup**. Inspect
-   **Requested** and **Source** to see the selected value and its winning layer.
+3. Return to **Configuration**. Choose a **Profile** from the manifest and,
+   optionally, a compatible **Device** and **Quality**. Leave either optional
+   field blank to omit that layer. If you edited the manifest outside the
+   Editor, **Reload Saved Inputs** refreshes the lists. Save any preference
+   draft you want to keep before reloading. Choose **Cook Startup** to record
+   the selection. Inspect **Requested** and **Source** for the winning layer.
+   If you type an undeclared name, the error lists the available names.
 4. To shorten one test run, select `host.max_frames`, enter the limit, and choose
    **Apply preference**. Choose **Save Project Preferences** before launching.
    **Apply preference** updates the preview. **Save Project Preferences** makes
    that draft available to the next process.
 5. Use **Play** for a project with a GameHost Play descriptor, or **Build and
    launch** for a GameHost target. The launcher supplies the saved startup and
-   preference paths. Existing Launch values such as `--max-frames` still take
-   precedence, so remove any such override when checking the previewed limit.
+   preference paths. After an edit to the manifest or a selected TOML file,
+   either action recooks the saved selection and reports it in the status bar.
+   To change which names launch uses, choose **Cook Startup** first. Existing
+   Launch values such as `--max-frames` still take precedence, so remove any
+   such override when checking the previewed limit.
 6. Reopen **Configuration**, select the same setting, choose **Reset to
    inherited value**, and save again. The sparse file drops that key while
    keeping other overrides. The next launch inherits the value shown in
@@ -458,8 +465,13 @@ inputs in Project Settings and Configuration. Opening performs no cook, save,
 download, configure or build. **Reload Saved Inputs** repeats the read and
 replaces the preference draft after confirmation. **Cook Startup** validates via
 the native tool and atomically replaces the previous bundle, preserving the
-preference draft. Revisit the Configuration tab to recook after changing any
-selected source. A stale or missing selection prevents project launch.
+preference draft. Editor launches use the same validation and publication
+when the saved inputs change. A failed recook stops launch and leaves the
+last cooked file and unsaved preferences intact. Correct the reported file
+and setting, then retry. Cooking requires Python 3.11 or newer and the matching
+SDK’s `ludus-config`. If the validator is unavailable, install it and select it
+in **Cook Startup**. A missing or invalid selection requires an explicit cook.
+The command-line launcher checks freshness without recooking.
 
 **Save Project Preferences** writes `.ludus/preferences.config.json`. It stores
 only explicit assignments, including an explicit value equal to the inherited

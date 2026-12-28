@@ -62,7 +62,7 @@ class RenderPreview;
 class RendererWorkspace;
 struct RenderScene;
 struct TerrainRouteJob;
-class WorldRotationTimeline;
+class WorldSequenceTimeline;
 class LevelWorkspace;
 class InspectorLabelColumn;
 class InspectorSection;
@@ -683,8 +683,8 @@ private:
     /// The World's Renderable binding from the shown preview (RenderScene::RenderableBinding).
     [[nodiscard]] QJsonObject getRenderableBinding();
     void updateViewportInteraction();
-    void initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
-    void refreshRotationTimeline(bool canEdit);
+    void initializeSequenceTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
+    void refreshSequenceTimeline(bool canEdit);
     void exploreFirstPerson();
     void commitViewportPlacement(const QString& id, const QJsonObject& placement);
     /// Undo history name for a viewport placement, from the active gizmo tool ("Move Entity", ...).
@@ -876,7 +876,7 @@ private:
     QByteArray ConversionSchema_;
     foundation::uint64 SceneGeneration_ = 0;
 
-    WorldRotationTimeline* mRotationTimelineOrNull = nullptr;
+    WorldSequenceTimeline* mSequenceTimelineOrNull = nullptr;
     QPushButton* mSequencerToggleOrNull = nullptr;
     QString Root_;
     QString Path_;

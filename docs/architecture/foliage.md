@@ -846,6 +846,12 @@ coverage, clearings and strokes of one layer never change another layer's mask.
 A layer still competes with the others for room, so a stroke can recook a page
 whose plants all stay where they were.
 
+**In a sequence.** Plants are cooked in World space, so they do not follow a terrain
+that the [Sequencer](sequencer-cinematics.md) moves. The preview hides them while a
+sequence hides their terrain or takes it away from its place in the World, and the
+Sequencer status names the terrain. Keying the terrain at its authored transform
+shows them again.
+
 **Changing the ground.** Sculpting and new source heights keep every plant's key and
 move it to the new surface, or exclude it where the ground became too steep or
 wet. Changing Width, Depth or Samples per side can move the terrain samples that

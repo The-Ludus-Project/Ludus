@@ -1003,6 +1003,9 @@ private:
     void renderSource();
     /// True when the Source pane's language can be formatted now: LUSL in process, Slang by clang-format.
     [[nodiscard]] bool canFormatSource() const;
+    /// Format a Slang source of this project with the shared adapter. Returns the status to show now; the
+    /// formatter reports the outcome through Finished.
+    [[nodiscard]] QString requestSlangFormatting(CodeFormatter& inoutFormatter, const QString& sourcePath);
     void restoreSourceHistory(bool shouldFocusSource = true);
     void renderStatus();
     void updateActions();
@@ -1306,6 +1309,8 @@ private:
     QSize mPreviewTargetSize;
     QByteArray mPreviewSceneIdentity;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    foundation::uint64 mPreviewWorldRevision = 0;
+    foundation::uint64 mPreviewValidationRequest = 0;
     foundation::uint64 mSequencePreviewRevision = 0;
 #endif
     QSharedPointer<const WorldSurfaceBake> mPreviewSurfaceBake;

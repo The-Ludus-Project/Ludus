@@ -70,6 +70,8 @@ constexpr int32 SAMPLES = 33;
 /// The first frame compiles the project graph's shaders.
 constexpr int32 COLD_GRAPH_WAIT_MILLISECONDS = 120000;
 constexpr int32 QUIET_MILLISECONDS = 500;
+/// A native window reports a resize some time after its layout asked for it.
+constexpr int32 RESIZE_SETTLE_MILLISECONDS = 250;
 constexpr int32 NATIVE_WIDTH_PIXELS = 1400;
 constexpr int32 NATIVE_HEIGHT_PIXELS = 900;
 constexpr float64 SUN_INTENSITY = 4;
@@ -294,6 +296,8 @@ struct Dock final
 
     void PressAndMove(QPointF startPixel, QPointF offsetPixel)
     {
+        // Resizing the viewport cancels a stroke, so let the last edit's layout reach the window first.
+        QTest::qWait(RESIZE_SETTLE_MILLISECONDS);
         REQUIRE(GetInteraction().Press(startPixel, FramePixel) == true);
         REQUIRE(GetInteraction().Move(startPixel + offsetPixel, false) == true);
     }

@@ -45,6 +45,8 @@ struct RenderGraphExtraction final
     foundation::uint64 Revision = 0;
     /// Nonzero identity changed with every non-camera input; zero disables scene reuse.
     foundation::uint64 ContentRevision = 0;
+    /// RenderPreview::GetSequencePreviewRevision this extraction was made from, carried to the presented image.
+    foundation::uint64 SequenceRevision = 0;
 };
 
 enum class RenderGraphMaterialSource : foundation::uint8

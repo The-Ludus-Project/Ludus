@@ -39,6 +39,7 @@ struct ViewDescription;
 namespace ludus::editor
 {
 class WorldDocument;
+struct PreviewGroom;
 
 /// Where a World's render extraction comes from; one World has at most one source.
 enum class RenderSceneSource : foundation::uint8
@@ -111,6 +112,8 @@ struct PreviewObject final
     bool IsGeneratedAperture = false;
     /// Derived from a voxel grid's chunk mesh cache; omitted when a graph traces VoxelGrids natively.
     bool IsVoxelChunkMesh = false;
+    /// Set only in a Sequencer preview copy: the object keeps its index and identity but draws nothing.
+    bool IsSequenceHidden = false;
     /// One immutable World generation per species variant shared by all its mesh parts.
     foundation::SharedPtr<const graphics::renderer::FoliageStand> FoliageOrNull = nullptr;
     /// Authored coarse part, used only for a positive projected diameter threshold.
@@ -122,6 +125,8 @@ struct PreviewFoliagePart final
 {
     /// Mesh, surface, stand and LOD. Its transform is the identity: the stand holds World matrices.
     PreviewObject Draw;
+    /// Object the plants grow on; empty for a cooked scene loaded without its World.
+    QString TerrainId;
     /// Index into RenderScene::FoliageSets.
     foundation::uint32 Set = 0;
     /// Persistent species key in the set's pages.
@@ -407,6 +412,8 @@ struct RenderScene final
     QSet<QString> StaticColliderEntityIds;
     QVector<PreviewSurface> Surfaces;
     QVector<PreviewCamera> Cameras;
+    /// Immutable, world-space geometry for reference capture only. Shared across frozen generations.
+    foundation::SharedPtr<const PreviewGroom> GroomOrNull;
     foundation::math::Vector3 Center{};
     foundation::float32 Radius = 1;
     QByteArray Identity;

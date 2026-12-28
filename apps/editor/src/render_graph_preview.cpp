@@ -959,6 +959,7 @@ struct RenderGraphPreview::State final
         renderer::ViewDescription View{};
         QByteArray BakeKey{};
         WorldSurfaceBakeMode BakeMode{};
+        uint64 SequenceRevision = 0;
         RenderGraphWorldMembers Members{};
     };
     [[nodiscard]] static RenderGraphWorldMembers MakeMembers(const RenderGraphExtraction& extraction)
@@ -1000,7 +1001,13 @@ struct RenderGraphPreview::State final
     void RecordSubmittedView(const RenderGraphExtraction& extraction, const renderer::ViewDescription& view)
     {
         const uint64 revision = extraction.Revision;
-        SubmittedView submitted{ .Revision = revision, .View = view, .Members = MakeMembers(extraction) };
+        SubmittedView submitted
+        {
+            .Revision = revision,
+            .View = view,
+            .SequenceRevision = extraction.SequenceRevision,
+            .Members = MakeMembers(extraction),
+        };
         if (extraction.SurfaceBake.isNull() == false && extraction.SurfaceBake->ProbeAtlas.Pixels.isEmpty() == false)
         {
             submitted.BakeKey = extraction.SurfaceBake->LightingKey;
@@ -3253,6 +3260,7 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
         state.RenderedMembers = Move(submitted.Members);
         state.RenderedLighting.BakeKey = Move(submitted.BakeKey);
         state.RenderedLighting.BakeMode = submitted.BakeMode;
+        state.RenderedLighting.SequenceRevision = submitted.SequenceRevision;
     }
     state.RenderedLighting.ProbeReceiverDraws =
         state.RenderedLighting.BakeKey.isEmpty() == false ? inoutGraph.GetReport().Resources.ProbeReceiverDraws : 0;

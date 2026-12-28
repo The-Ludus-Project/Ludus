@@ -4,12 +4,19 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/math/geometry.hpp>
 
-namespace ludus::graphics::renderer::internal
+namespace ludus::graphics::renderer
+{
+struct ViewDescription;
+struct SceneItem;
+namespace internal
 {
 struct TerrainRange final
 {
     foundation::usize Offset = 0;
     foundation::uint32 Count = 0;
+    // Mesh metres on upload, world metres on a selected packet.
+    foundation::float64 ErrorMetres = 0;
+    foundation::float64 ErrorPixels = 0;
 };
 
 struct TerrainLevels final
@@ -28,6 +35,7 @@ struct TerrainLevels final
 
 [[nodiscard]] TerrainRange SelectTerrainRange(const TerrainLevels& levels,
                                               const foundation::math::Aabb3& boundsWorld,
-                                              foundation::math::Vector3 cameraWorld,
-                                              foundation::uint32 heightPixels) noexcept;
-} // namespace ludus::graphics::renderer::internal
+                                              const SceneItem& item,
+                                              const ViewDescription& view) noexcept;
+} // namespace internal
+} // namespace ludus::graphics::renderer

@@ -239,6 +239,7 @@ bool AppendWorldFoliage(const PreviewObject& terrain,
                 continue;
             }
             PreviewFoliagePart part;
+            part.TerrainId = terrain.Id;
             part.Set = setIndex;
             part.SpeciesKey = species.Key;
             part.IsCosmetic = speciesOrNull->IsCosmetic;

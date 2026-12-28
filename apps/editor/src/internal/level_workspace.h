@@ -96,6 +96,16 @@ public:
         return mImportSources;
     }
     [[nodiscard]] bool Save();
+    /// Simulate loss of the next Save or CommitImport response after the worker has published.
+    LUDUS_INLINE void DropNextPublicationResponseForTest() noexcept
+    {
+        LUDUS_ASSERT(CanStartOperation() == true);
+        mShouldDropPublicationResponse = true;
+    }
+    [[nodiscard]] LUDUS_INLINE const QString& GetPublicationNotice() const noexcept
+    {
+        return mPublicationNotice;
+    }
     [[nodiscard]] bool ConfirmDiscard();
     [[nodiscard]] bool Dirty() const noexcept
     {
@@ -315,6 +325,11 @@ private:
     bool PublishingCatalog_ = false;
     QByteArray Response_, SceneBytes_, CandidateCatalog_;
     QString OperationError_;
+    // The worker hands a verified revision to Completed independently of the JSON response.
+    QString mPublishedRevision;
+    QString mPublicationNotice;
+    bool mIsPublicationUnconfirmed = false;
+    bool mShouldDropPublicationResponse = false;
     QThread* Operate_ = nullptr;
     /// Browser builds run scene operations on the GUI thread from a queued timer.
     bool mIsOperationQueued = false;
@@ -369,7 +384,14 @@ private:
     WorldFoliageCache mPreviousFoliage;
     RenderScene Scene_;
     RenderScene PreviousScene_;
+    /// Whether the most recently completed preview frame authorizes the pending viewport wait.
+    [[nodiscard]] bool matchesPendingFrame() const noexcept;
+    /// Clear the pending viewport wait and release its matching validation request on RenderPreview.
+    void clearPendingViewportWait() noexcept;
     bool AwaitingViewport_ = false;
+    foundation::uint64 mPendingValidationRequest = 0;
+    foundation::uint64 mPendingWorldRevision = 0;
+    QByteArray mPendingSceneIdentity;
     /// PausePreview stopped the viewport; its stop does not roll back an operation awaiting its first frame.
     bool mIsPreviewPaused = false;
     QString Error_;

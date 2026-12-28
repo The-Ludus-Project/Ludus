@@ -93,7 +93,9 @@ struct ContactDiagnostics final
     /// Collider pairs whose widened bounds overlap and whose filters, flags and solidity admit them, counted once
     /// per dynamic collider that found them, before bodies are considered.
     usize CandidatePairCount = 0;
-    /// Pairs sent to contact generation: candidates on different bodies with at least one dynamic body, each once.
+    /// Distinct candidate collider pairs skipped because a joint suppresses contacts between their bodies.
+    usize JointSuppressedPairCount = 0;
+    /// Remaining pairs sent to contact generation, each counted once.
     usize TestedPairCount = 0;
     usize UnsupportedPairCount = 0;  ///< Tested pairs of two triangle meshes, which generate no contacts.
     usize PairCount = 0;             ///< Pairs with at least one contact point.

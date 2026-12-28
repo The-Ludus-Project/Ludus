@@ -16,6 +16,7 @@
 #include "internal/rigid_world_continuous.h"
 
 #include "internal/rigid_math.h"
+#include "internal/rigid_world_joints.h"
 #include "internal/rigid_world_motion.h"
 
 #include <ludus/foundation/base/core.h>
@@ -252,7 +253,7 @@ bool RigidWorldContinuous::BodySweep::measure(SweepTime time,
         {
             const collision::ColliderHandle other = candidates[candidateIndex];
             const uint32 otherBody = mWorld.mAttachments[other.Slot].Body;
-            if (otherBody == mSlotIndex)
+            if (otherBody == mSlotIndex || RigidWorldJoints::IsContactSuppressed(mWorld, mSlotIndex, otherBody) == true)
             {
                 continue;
             }

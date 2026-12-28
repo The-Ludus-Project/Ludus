@@ -8,10 +8,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import behavior_cook
+from . import behavior_cook, world_graph_tools
 from .behavior_workspace import MAX_WORLD_PROBE_BYTES, arguments, cooked_package, has_world_bindings, load
 from .package_verify import file_digest
-from .render_script_compiler import make_provider
 from .release_model import DIGEST, ReleaseProfile, canonical, fail, fields, json_bytes, sha256
 
 PROFILE = "macos-world-release"
@@ -141,7 +140,10 @@ def _verify_bound_graph(root: Path, world: str, graph, digests: dict[str, str]) 
         if shipped:
             fail("bound graph files are packaged without a recorded World graph", "InvalidPackage")
         return
-    fields(graph, {"graph", "configuration", "binding", "table"}, set(), "World graph metadata")
+    fields(graph, {"graph", "configuration", "binding", "table"}, {"tools"}, "World graph metadata")
+    # Older packages predate the portable tool record.
+    if "tools" in graph:
+        world_graph_tools.verify_record(graph["tools"])
     if (not isinstance(graph["graph"], str) or not isinstance(graph["configuration"], str)
             or not isinstance(graph["table"], str) or not DIGEST.fullmatch(graph["table"])
             or not (graph["binding"] == "legacy"
@@ -164,7 +166,8 @@ def _verify_bound_graph(root: Path, world: str, graph, digests: dict[str, str]) 
 
 
 def package_bound_graph(*, root: Path, start: SavedStart, payload: Path, scratch: Path, features,
-                        tool_resolver=None, root_compiler=None, script_compiler=None) -> dict | None:
+                        tool_resolver=None, root_compiler=None, script_compiler=None,
+                        track_scripts=None) -> dict | None:
     """Cook the Starting World's default bound graph into the app, or None to play Engine Raster.
 
     A project without ludus.rendering.json, or whose Starting World defaults to Engine Raster, ships no
@@ -201,6 +204,8 @@ def package_bound_graph(*, root: Path, start: SavedStart, payload: Path, scratch
              "GraphUnavailable")
     if result["logic"]:
         manifest = bound.verify_package(Path(result["package"]))
+        if track_scripts:
+            track_scripts(manifest)
         if RENDER_LOGIC_FEATURE not in features:
             fail(f"{world} runs project render scripts, but the selected macOS Release SDK's player cannot. Select an "
                  f"SDK with {RENDER_LOGIC_FEATURE}, or set the scripts to Development.", "SdkIncompatible")
@@ -255,7 +260,7 @@ def copy_player_frameworks(prefix: Path, payload: Path, runner, env) -> list[str
     return names
 
 
-def prepare_payload(*, editor: Path | None, root: Path, resolution,
+def prepare_payload(*, editor: Path | None, root: Path, resolution, graph_tools,
                     start: SavedStart, payload: Path, scratch: Path, name: str, runner, env) -> tuple[Path, dict]:
     if editor is None or not editor.is_absolute() or not editor.is_file() or not os.access(editor, os.X_OK):
         fail("Open Release in an installed Ludus Editor, or pass its absolute executable path with --editor.", "MissingTools")
@@ -265,8 +270,11 @@ def prepare_payload(*, editor: Path | None, root: Path, resolution,
     player = share / "players" / EXECUTABLE
     if not player.is_file() or not os.access(player, os.X_OK):
         fail("The selected SDK is missing the Raster player. Reinstall the matching macOS Release SDK.", "MissingTools")
+    graph = package_bound_graph(root=root, start=start, payload=payload, scratch=scratch,
+                                features=resolution.identity.features, tool_resolver=graph_tools,
+                                script_compiler=graph_tools.script_compiler, track_scripts=graph_tools.track_scripts)
     resources = (payload / SNAPSHOT).parent
-    resources.mkdir(parents=True)
+    resources.mkdir(parents=True, exist_ok=True)
     snapshot = payload / SNAPSHOT
     prepare = [str(editor), "--prepare-world", str(root), start.relative_world, "raster", str(snapshot)]
     needs_behavior = has_world_bindings(root, start.relative_world)
@@ -297,9 +305,6 @@ def prepare_payload(*, editor: Path | None, root: Path, resolution,
     entry.parent.mkdir(parents=True)
     shutil.copy2(player, entry)
     copy_player_frameworks(resolution.prefix, payload, runner, env)
-    graph = package_bound_graph(root=root, start=start, payload=payload, scratch=scratch,
-                                features=resolution.identity.features, tool_resolver=bound_graph_tools(root),
-                                script_compiler=make_provider(share / "behavior", is_shipping=True))
     (payload / SPAWN).write_bytes(start.spawn.encode("utf-8"))
     (payload / APP / "Contents/Info.plist").write_bytes(plistlib.dumps({
         "CFBundleName": name,
@@ -319,14 +324,5 @@ def prepare_payload(*, editor: Path | None, root: Path, resolution,
     record = {"source": start.relative_world, "spawn": start.spawn, "startSha256": start.settings_digest,
               "worldSha256": start.world_digest, "snapshotSha256": file_digest(snapshot), "behavior": needs_behavior}
     if graph is not None:
-        record["graph"] = graph
+        record["graph"] = {**graph, "tools": graph_tools.record}
     return player, record
-
-
-def bound_graph_tools(root: Path):
-    """Resolve each graph root's shader tools from the project's selected SDK, as Build & Preview does."""
-    def resolve(manifest):
-        from .render_graph_project import resolve_build_tools
-        tools, _ = resolve_build_tools(root, None, manifest)
-        return tools
-    return resolve

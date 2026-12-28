@@ -199,13 +199,22 @@ TEST_CASE("Project Configuration cooks, retries Save and launches the previewed 
     const QString root = directory.path();
     RunConfigurationFixture({QStringLiteral("--prepare-project"), root});
     const QString descriptor = directory.filePath(QStringLiteral("ludus.project.json"));
+    const ProjectConfigurationPaths paths{root};
+    WriteBytes(
+        paths.Manifest(),
+        ReadBytes(paths.Manifest()) +
+            QByteArrayLiteral("\n[profiles.preview]\nfiles = []\ndevices = [\"desktop\"]\nqualities = [\"low\"]\n"
+                              "[devices]\ndesktop = []\n[qualities]\nlow = []\n"));
     const ProjectStore store;
     const LoadOutcome opened = store.Load(descriptor);
     REQUIRE(opened.Ok());
     CHECK(opened.Parse.Descriptor.RunArgs.isEmpty());
-    const ProjectConfigurationPaths paths{root};
-
     ConfigurationWorkspace workspace;
+    QString validator;
+    QObject::connect(&workspace,
+                     &ConfigurationWorkspace::ConfigurationValidatorChanged,
+                     &workspace,
+                     [&validator](const QString& path) { validator = path; });
     workspace.SetProject(descriptor, PYTHON, TOOLING_ROOT);
     QLabel* projectStatus = workspace.findChild<QLabel*>(QStringLiteral("configurationProjectStatus"));
     QLabel* editStatus = workspace.findChild<QLabel*>(QStringLiteral("configurationStatus"));
@@ -214,7 +223,9 @@ TEST_CASE("Project Configuration cooks, retries Save and launches the previewed 
     QPushButton* reset = workspace.findChild<QPushButton*>(QStringLiteral("configurationReset"));
     QPushButton* save = workspace.findChild<QPushButton*>(QStringLiteral("configurationSave"));
     QLineEdit* value = workspace.findChild<QLineEdit*>(QStringLiteral("configurationValue"));
-    QLineEdit* profile = workspace.findChild<QLineEdit*>(QStringLiteral("configurationProfile"));
+    QComboBox* profileOrNull = workspace.findChild<QComboBox*>(QStringLiteral("configurationProfile"));
+    QComboBox* deviceOrNull = workspace.findChild<QComboBox*>(QStringLiteral("configurationDevice"));
+    QComboBox* qualityOrNull = workspace.findChild<QComboBox*>(QStringLiteral("configurationQuality"));
     QTableWidget* table = workspace.findChild<QTableWidget*>(QStringLiteral("configurationSettings"));
     REQUIRE(projectStatus != nullptr);
     REQUIRE(editStatus != nullptr);
@@ -223,7 +234,9 @@ TEST_CASE("Project Configuration cooks, retries Save and launches the previewed 
     REQUIRE(reset != nullptr);
     REQUIRE(save != nullptr);
     REQUIRE(value != nullptr);
-    REQUIRE(profile != nullptr);
+    REQUIRE(profileOrNull != nullptr);
+    REQUIRE(deviceOrNull != nullptr);
+    REQUIRE(qualityOrNull != nullptr);
     REQUIRE(table != nullptr);
 
     REQUIRE(QTest::qWaitFor([&]() { return cook->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
@@ -231,6 +244,11 @@ TEST_CASE("Project Configuration cooks, retries Save and launches the previewed 
     CHECK_FALSE(QFileInfo::exists(directory.filePath(QStringLiteral(".ludus"))));
     CHECK(ReadBytes(descriptor) == opened.Bytes);
 
+    const int preview = profileOrNull->findText(QStringLiteral("preview"));
+    REQUIRE(preview >= 0);
+    profileOrNull->setCurrentIndex(preview);
+    CHECK(deviceOrNull->findText(QStringLiteral("desktop")) >= 0);
+    CHECK(qualityOrNull->findText(QStringLiteral("low")) >= 0);
     cook->click();
     REQUIRE(QTest::qWaitFor([&]() { return cook->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
     INFO(projectStatus->text().toStdString());
@@ -301,12 +319,41 @@ TEST_CASE("Project Configuration cooks, retries Save and launches the previewed 
     CHECK(projectStatus->text().contains(QStringLiteral("game.toml changed")));
     CHECK(ReadBytes(paths.Startup()) == cooked);
     CHECK(ReadBytes(paths.Preferences()) == inherited);
-    profile->setText(QStringLiteral("unknown"));
+    profileOrNull->setCurrentText(QStringLiteral("unknown"));
     cook->click();
     REQUIRE(QTest::qWaitFor([&]() { return cook->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
     CHECK(projectStatus->text().contains(QStringLiteral("unknown profile")));
+    CHECK(projectStatus->text().contains(QStringLiteral("preview")));
+    CHECK(projectStatus->text().contains(QStringLiteral("default")));
     CHECK(ReadBytes(paths.Startup()) == cooked);
     CHECK(ReadBytes(descriptor) == opened.Bytes);
+
+    // Play uses the saved selection even when an attempted replacement was rejected.
+    REQUIRE(validator.isEmpty() == false);
+    constexpr ludus::foundation::uint64 RECOOKED_FRAME_LIMIT = 7;
+    const QStringList recook =
+        launch + QStringList{QString::number(RECOOKED_FRAME_LIMIT), QStringLiteral("--recook-with"), validator};
+    RunConfigurationFixture(recook);
+    workspace.RefreshAfterRecook();
+    REQUIRE(QTest::qWaitFor([&]() { return cook->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
+    CHECK(profileOrNull->currentText() == QStringLiteral("preview"));
+    CHECK(profileOrNull->currentIndex() == preview);
+    CheckFramePreview(workspace, RECOOKED_FRAME_LIMIT, Layer::Project);
+    const Explanation recooked = ReadPreview(workspace, "host.max_frames");
+    CHECK(recooked.From.Source.GetView() == "game.toml");
+    const QByteArray accepted = ReadBytes(paths.Startup());
+    REQUIRE(accepted != cooked);
+    REQUIRE(workspace.Edit("host.max_frames", QString::number(PREFERENCE_FRAME_LIMIT)));
+    changed.replace("max_frames = 7", "max_frames = -1");
+    WriteBytes(source, changed);
+    const QByteArray rejection = RunConfigurationFixture(recook + QStringList{QStringLiteral("--expect-rejection")});
+    CHECK(rejection.contains("game.toml"));
+    CHECK(rejection.contains("host.max_frames"));
+    CHECK(rejection.contains("ludus-config --schema"));
+    CHECK(ReadBytes(paths.Startup()) == accepted);
+    CHECK(ReadBytes(paths.Preferences()) == inherited);
+    CHECK(workspace.Dirty());
+    CheckFramePreview(workspace, PREFERENCE_FRAME_LIMIT, Layer::Preference);
 }
 
 TEST_CASE("Project Configuration preserves precedence and provenance through cook and Play",

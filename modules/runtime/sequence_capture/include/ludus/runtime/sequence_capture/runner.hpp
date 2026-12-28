@@ -25,7 +25,8 @@ inline constexpr std::string_view SEQUENCE_CAPTURE_MANIFEST = "run.json";
 /// Value of the manifest's `format` member.
 inline constexpr std::string_view SEQUENCE_CAPTURE_MANIFEST_FORMAT = "ludus.sequence-capture";
 /// Manifest schema version written by this runner.
-inline constexpr foundation::uint64 SEQUENCE_CAPTURE_MANIFEST_VERSION = 1;
+/// Version 2 added each frame's `objects` count and digest.
+inline constexpr foundation::uint64 SEQUENCE_CAPTURE_MANIFEST_VERSION = 2;
 /// Bytes per pixel of every image: RGBA8, display-encoded.
 inline constexpr foundation::usize SEQUENCE_CAPTURE_PIXEL_BYTES = 4;
 
@@ -52,10 +53,18 @@ public:
     /// Release the implementation; it must have no frame in flight or must retire it itself.
     virtual ~SequenceFrameRenderer() noexcept = default;
     /// Start producing frame from empty history at width by height pixels.
+    /// @param frame Sampled ordinal, time and camera.
+    /// @param overrides Every affected scene target sampled at the frame's time, parents first; borrowed for
+    /// the call. An implementation that cannot apply one must reject the frame, never draw without it.
+    /// @param width Image width in pixels.
+    /// @param height Image height in pixels.
     /// @return Success when accepted, or RenderFailed/InvalidArgument/InvalidState on rejection.
     /// Only called with no frame in flight.
     [[nodiscard]] virtual SequenceCaptureStatus
-    Begin(const SequenceCaptureFrame& frame, foundation::uint32 width, foundation::uint32 height) noexcept = 0;
+    Begin(const SequenceCaptureFrame& frame,
+          foundation::BorrowedView<const gameplay::sequencer::SequenceTargetOverride> overrides,
+          foundation::uint32 width,
+          foundation::uint32 height) noexcept = 0;
     /// Advance the frame in flight without waiting.
     /// @param outImage Replaced only on Success; borrowed until the next Begin, Abandon or destruction.
     /// @return Pending while preparing, rendering or reading back; Success once every byte of the image
@@ -183,6 +192,8 @@ public:
     {
         /// Sampled ordinal, time and camera.
         SequenceCaptureFrame Frame{};
+        /// HashSequenceOverrides of the overrides the image was drawn with.
+        content::Digest OverridesDigest{};
         /// SHA-256 of the published PNG bytes.
         content::Digest FileDigest{};
     };
@@ -211,12 +222,21 @@ private:
     foundation::Array<foundation::uint8> mImage;
     content::Digest mManifestDigest{};
     bool mHasManifest = false;
+    foundation::Array<gameplay::sequencer::SequenceTargetOverride> mOverrides;
+    content::Digest mOverridesDigest{};
     SequenceCaptureFrame mFrame{};
     SequenceCaptureFailure mFailure{};
     foundation::uint64 mNextOrdinal = 0;
     SequenceCaptureRunState mState = SequenceCaptureRunState::Idle;
     Step mStep = Step::Evaluating;
 };
+
+/// SHA-256 of sampled object overrides, so a preview and a capture can prove that they drew the same poses.
+/// Hashes, per override in order, the target index as a little-endian uint64, one byte each for HasTransform,
+/// HasVisibility and IsVisible, then the local-to-world columns and translation as little-endian float32.
+/// @param overrides Valid view of a completed extraction; empty hashes to the digest of no bytes.
+[[nodiscard]] content::Digest
+HashSequenceOverrides(foundation::BorrowedView<const gameplay::sequencer::SequenceTargetOverride> overrides) noexcept;
 
 /// Stable lowercase name of a status, as the manifest records it (for example `readback-failed`).
 [[nodiscard]] std::string_view GetSequenceCaptureStatusName(SequenceCaptureStatus status) noexcept;

@@ -8,6 +8,7 @@
 #include <ludus/physics/rigid/commands.h>
 #include <ludus/physics/rigid/contacts.h>
 #include <ludus/physics/rigid/continuous.h>
+#include <ludus/physics/rigid/joints.h>
 #include <ludus/physics/rigid/rigid_world.h>
 #include <ludus/physics/rigid/sensors.h>
 #include <ludus/physics/rigid/solver.h>
@@ -48,6 +49,7 @@ bool ExerciseInstalledContacts() noexcept
                                 .MaxContactPoints = POINT_CAPACITY,
                                 .MaxSolverRows = POINT_CAPACITY * rigid::CONTACT_POINT_ROW_COUNT,
                                 .MaxIslands = CAPACITY,
+                                .MaxJoints = 1,
                             }) != rigid::Status::Success)
     {
         return false;
@@ -101,9 +103,33 @@ bool ExerciseInstalledContacts() noexcept
     const ludus::foundation::float64 loadError =
         normalImpulse > weightImpulse ? normalImpulse - weightImpulse : weightImpulse - normalImpulse;
     const rigid::ContactDiagnostics& diagnostics = world.GetContactDiagnostics();
-    return isEveryPointResting == true && loadError < LOAD_TOLERANCE * weightImpulse && diagnostics.PairCount == 1 &&
-           diagnostics.PersistedPointCount == collision::MAX_CONTACT_PATCH_POINTS && diagnostics.NewPointCount == 0 &&
-           world.GetSolverDiagnostics().IslandCount == 1;
+    const bool isLoadCorrect = loadError < LOAD_TOLERANCE * weightImpulse;
+    if (isEveryPointResting == false || isLoadCorrect == false || diagnostics.PairCount != 1 ||
+        diagnostics.PersistedPointCount != collision::MAX_CONTACT_PATCH_POINTS || diagnostics.NewPointCount != 0 ||
+        world.GetSolverDiagnostics().IslandCount != 1)
+    {
+        return false;
+    }
+
+    // Attach the resting cube to the floor at the center of its bottom face.
+    rigid::JointHandle joint;
+    return world.TryEnqueueCreateJoint(
+               {
+                   .Key = { .TargetTick = world.GetNextTick() },
+                   .Description =
+                   {
+                       .Kind = rigid::JointKind::Ball,
+                       .FirstBody = cubeBody,
+                       .SecondBody = floorBody,
+                       .FirstFrame = { .PositionBody = {0, -0.5, 0} },
+                       .SecondFrame = { .PositionBody = {0, 0.5, 0} },
+                       .ShouldCollideConnected = false,
+                   },
+               },
+               joint) == rigid::Status::Success &&
+           world.Step().Result == rigid::Status::Success && diagnostics.JointSuppressedPairCount == 1 &&
+           diagnostics.TestedPairCount == 0 && diagnostics.PointCount == 0 &&
+           diagnostics.GetRetiredPointCount(rigid::ContactRetirement::Separated) == collision::MAX_CONTACT_PATCH_POINTS;
 }
 
 /// Sweep a fast ball against a thin static wall headlessly: discrete collision would carry it through in one tick;

@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 SCRIPT_DATA = Path(__file__).resolve().parent / 'python'
 sys.path.insert(0, str(SCRIPT_DATA))
-from capture_hdr import GRAPH_MAGIC, HEADER_BYTES, REFERENCE_MAGIC, decode
+from capture_hdr import GRAPH_MAGIC, HEADER_BYTES, INTEGRAL_SETTINGS, REFERENCE_MAGIC, decode
 
 LUMINANCE = (0.2126, 0.7152, 0.0722)
 CHUNK_PIXELS = 65536
@@ -163,6 +163,22 @@ def read_image(path, np, Image, ImageCms, ImageOps):
         raise ValueError(f'{path}: {error}') from error
 
 
+def find_setting_problems(baseline, candidate):
+    """Say why two RT1 captures cannot establish parity: they declare different integrals, or a file omits a setting."""
+    if baseline['kind'] != 'rt1_reference' or candidate['kind'] != 'rt1_reference':
+        return []
+    problems = []
+    different = [f'{name} ({baseline[name]} and {candidate[name]})' for name in INTEGRAL_SETTINGS
+                 if baseline[name] != candidate[name]]
+    if different:
+        problems.append(f'Capture settings differ: {", ".join(different)}. Capture both with the same settings.')
+    unrecorded = sorted({name for metadata in (baseline, candidate) for name in metadata['unrecorded_settings']})
+    if unrecorded:
+        problems.append(f'The files do not record {", ".join(unrecorded)}. Compare these settings in the capture '
+                        'requests; the images alone cannot establish parity.')
+    return problems
+
+
 def describe_captures(baseline, candidate):
     warnings = []
     for role, image in (('Baseline', baseline), ('Candidate', candidate)):
@@ -180,6 +196,7 @@ def describe_captures(baseline, candidate):
     for field in ('scene_identity', 'scene_fingerprint'):
         if field in first and field in second and first[field] != second[field]:
             warnings.append('Capture scene identities differ.')
+    warnings.extend(find_setting_problems(first, second))
     if first['kind'] != second['kind'] and any(m.get('center_rays') is False for m in (first, second)):
         warnings.append('The reference samples pixel footprints. Use Trace pixel centres to match a graph '
                         'that traces pixel centres.')
@@ -353,8 +370,8 @@ def check_regression(comparison, baseline, maximum_rmse):
     # Thanks to the NVIDIA Falcor team for the per-image tolerance and retained
     # error evidence in Falcor 9.0, tests/testing/run_image_tests.py, compare_images:
     # https://github.com/NVIDIAGameWorks/Falcor/blob/9.0/tests/testing/run_image_tests.py#L246-L318
-    # Ludus uses its own RMSE and requires complete captures for the check.
-    failures = []
+    # Ludus uses its own RMSE and requires complete captures of one declared integral for the check.
+    failures = find_setting_problems(baseline.metadata, comparison['candidate'])
     for role, metadata in (('Baseline', baseline.metadata), ('Candidate', comparison['candidate'])):
         if metadata.get('failed') or metadata.get('partial'):
             failures.append(f'{role} capture is incomplete. Render it to completion and save again.')
@@ -372,7 +389,8 @@ def main():
     parser.add_argument('--diff-scale', type=float, default=0.25,
                         help='absolute channel error that saturates the heatmap (default: 0.25)')
     parser.add_argument('--max-rmse', type=float,
-                        help='fail if any candidate exceeds this RMSE or a capture is incomplete')
+                        help='fail if any candidate exceeds this RMSE, a capture is incomplete, or reference captures '
+                             'differ in or omit a setting that changes the image')
     args = parser.parse_intermixed_args()
     if not math.isfinite(args.diff_scale) or args.diff_scale <= 0:
         parser.error('--diff-scale must be finite and positive')

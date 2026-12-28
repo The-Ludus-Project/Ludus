@@ -2122,7 +2122,8 @@ On a failed compile keep the old plan. On a failed pack keep the old bytes.
 Inspect `Code`, `Repair`, `Field` and `Row` before retrying. Pass the active
 target key on every pack. Rebuild the host when the interface identity
 changes, even for a reorder that preserves stride. This operation ends at
-host bytes. Query scheduling, live upload and active-count ports have
+host bytes. To keep them current, [refresh World Data after World transforms](#refresh-world-data-after-world-transforms).
+Live upload and active-count ports have
 [separate delivery steps](../architecture/render-graph-authoring.md#world-data-delivery).
 
 The installed SDK regression in `tests/sdk_consumer/world_records` checks
@@ -2132,6 +2133,93 @@ with Swift on macOS or `--target wgsl` with Python's `wgpu` package.
 The probe dispatches the generated named views over those bytes and checks
 all 13 returned lanes. It tests the load functions independently of the
 graph's scene and presentation capabilities.
+
+### Refresh World Data after World transforms
+
+Use `WorldDataSession` when a host selects entities with a World query and
+needs their packed records to follow the World. It extracts only what a
+committed change reaches and publishes host bytes. Link `Ludus::WorldData`
+and include `<ludus/runtime/world_data/session.hpp>` and
+`<ludus/runtime/world_data/authored_world_source.hpp>`.
+
+1. Derive a source from `AuthoredWorldSource` and implement `ReadPose` with the
+   pose that visibility uses this frame, parents and interpolation included.
+   Call `Bind` with the validated World and its schema, and again after every
+   committed edit. A host without an authored document implements
+   `WorldDataSource` instead.
+2. Declare a query, a generated `WORLD_RECORDS` layout, one column per source
+   field and the same mappings as `WorldRecordPlan`. A column reads a component
+   property, the World position or a World axis. Set `Entity` to read one shared
+   entity, such as a light, into every row.
+3. Call `Activate` once for each World that the host enters. Entering the same
+   World again also needs a new activation. Give the preview, Play and each World
+   their own session.
+4. In the [presentation phase](../architecture/frame-update.md#presentation-and-rendering),
+   commit what changed, call `Present`, then `Prepare` for each view.
+
+```cpp
+using namespace ludus::runtime::world_data;
+using ludus::runtime::variables::Progress;
+
+bool PresentKnives(WorldDataSession& inoutSession, ludus::foundation::uint64 frame, bool hasKnifeMoved)
+{
+    const WorldChange moved{.Entity = "knife"};
+    if (hasKnifeMoved == true && inoutSession.Commit({&moved, 1}) != Progress::Ready)
+    {
+        return false;
+    }
+    constexpr ludus::foundation::uint64 MAIN_VIEW = 1;
+    return inoutSession.Present(frame) == Progress::Ready &&
+           inoutSession.Prepare({.View = MAIN_VIEW, .Render = frame, .Revision = inoutSession.GetRevision()}) ==
+               Progress::Ready;
+}
+```
+
+`GetRecords` then returns the bytes, the entity behind each row, the changed
+row ranges, the removed keys and whether rows moved to other entities. Patch
+the ranges only onto the version directly before it. Copy in full from any
+other base. The views last until the next `Present`, `Complete`, `Replace` or
+`Activate`. Use `WorldDataCapture` to keep a version longer.
+
+Choose the change kind by what happened. The session derives the affected
+rows, including descendants and shared entities.
+
+| Host event | Commit | Work at the next `Present` |
+| --- | --- | --- |
+| A tick, interpolation or edit moved an entity | `Placement` for that entity only | Its rows and those of its descendants |
+| A property changed | `Component` with the component ID | Its row. Selects again if the query filters on that component's `enabled` or `kind` |
+| Added, deleted, duplicated, reparented or restored by undo | `Structure` for each entity | Selects again and reads new or changed rows |
+| Added or removed a tag or component | `Structure` with that component's ID | Selects again if the declaration uses it |
+| Reloaded, or the changes are unknown | `Invalidate()` | Everything |
+| Paused, another view, camera orbit or resize | Nothing | Nothing |
+
+A move changes no membership, so it never repeats the query. A change to an
+entity that no declaration reads costs one lookup. If the packed values, layout,
+count and owners all stay the same, the version number stays too.
+
+On failure `Present` returns Blocked, `GetError` names the entity and repair,
+and the last complete version stays published. The failed work is kept.
+A later relevant commit retries it, or call `Retry` after freeing memory.
+A selection above capacity is rejected without truncation.
+
+To pack on a worker, set `DeferredRows` and pass a `WorldDataJobRunner`.
+Rows are still read on the owner thread. `Present` returns Pending until the
+owner calls `Complete`. Report every accepted job before destroying the session.
+Meanwhile `Prepare` still admits a render of a World revision that the published
+version covers.
+
+`GetCounters` separates fine changes from broad invalidations and reports
+selections, row visits and bytes. For one moved record among 10,000 with a
+48-byte stride, the regression requires one visit, 48 packed and changed bytes,
+no selection and no allocation once earlier edits have sized the arrays. Moving
+a parent of half the records visits 5,000 rows. A selection allocates, because
+the World query does.
+
+`modules/runtime/world_data/tests` drives the session from a fixed-tick host
+loop and compares each settled version with a full extraction. The installed
+fixture is `tests/sdk_consumer/world_data.cpp`. Editor declarations and GPU
+upload have [separate delivery steps](../architecture/render-graph-authoring.md#world-data-delivery),
+so no Editor preview uses the session yet.
 
 ### Access an ordered Buffer by port name
 
@@ -6965,7 +7053,9 @@ fields and powers with references that share no code with the renderer:
 The GPU cases (`render_graph_virtual_detector_tests.cpp`) compare every cell of the
 installed template with the CPU reference, and repeat the measurement from another
 inspection camera, which must reproduce every record bit for bit. The
-[coverage ledger](gpu-coverage-ledger.md) records the adapters.
+[shipped knife-edge and slit Worlds](../architecture/scene-source-format.md#analytic-diffraction-controls)
+repeat the comparison from saved files, in the Editor and in an installed SDK program.
+The [coverage ledger](gpu-coverage-ledger.md) records the adapters.
 
 The model follows Kouyoumjian and Pathak,
 [A Uniform Geometrical Theory of Diffraction for an Edge in a Perfectly Conducting Surface](https://doi.org/10.1109/PROC.1974.9651)
@@ -14007,15 +14097,16 @@ shortcut. It requires the pinned `clang-format` version in
 `config/tool_versions.json` (currently 23.1.3). Ludus tries the build toolchain,
 then `clang-format-23`/`clang-format` on PATH; **Choose Formatter...** selects an
 executable explicitly. The process verifies its version before formatting.
-Project `.clang-format` is resolved from the source path; without a style file,
-clang-format's default style applies. Include sorting and qualifier rewriting
-are disabled. Slang uses a C++-syntax profile, so validate/compile the result;
-not every Slang extension is qualified. This command is shader-only and
-unavailable in the browser host.
+The project's `.lusl-format` or `.clang-format` sets the style, and the Ludus
+preset applies without either. Formatting changes only the space between tokens.
+See [Format Slang](../modules/tooling/shader-language.md#format-slang) for the
+style order, protected regions and the same command in the SDK. This command is
+shader-only and unavailable in the browser host.
 
 Formatting runs asynchronously, preserves selection/scroll and is one undoable
 draft edit. Continuing to type makes the result stale; switching source/project
-cancels it. Failure, timeout, incomplete parse or output beyond document limits
+cancels it. Repeating the command during a run formats the newest text once that
+run ends. Failure, timeout, incomplete parse or output beyond document limits
 preserves the source. Formatting never saves a file or runs automatically on
 Save. The shared document/controller and formatter boundary can be reused by
 scripting without a dependency on shader compilation or graph schemas.
@@ -19624,8 +19715,8 @@ kernel: cook it beside `renderer_reference` and pass it to the four-argument
 [GPU-compute reference](../architecture/renderer-systems.md#gpu-compute-reference).
 Changing the wavelength, operator or spectrum resets progressive accumulation.
 Before comparing [bidirectional](#bidirectional-optical-connections) or
-multiple-edge captures, check the [LUHDR01 settings and reader limitations](../architecture/renderer-systems.md#raw-capture-and-installed-sdk).
-A renderer can write settings the offline tools cannot yet decode.
+multiple-edge captures, check the [LUHDR01 settings](../architecture/renderer-systems.md#raw-capture-and-installed-sdk)
+that each file records and the polarimetric ones it omits.
 
 The existing scene benchmark accepts an optional final wavelength in nanometres:
 
