@@ -275,8 +275,10 @@ float64 MeasureThinEmitterDirect(thin::ThinEmitterVariant variant)
     {
         // Parallel rays along +z start past the wire, so they see only the receiver.
         ludus::graphics::rhi::RayInput ray;
-        ray.Origin[0] = (static_cast<float32>(pixel % IMAGE_EXTENT) + .5F) * 2 / IMAGE_EXTENT - 1;
-        ray.Origin[1] = (static_cast<float32>(pixel / IMAGE_EXTENT) + .5F) * 2 / IMAGE_EXTENT - 1;
+        const uint32 column = pixel % IMAGE_EXTENT;
+        const uint32 row = pixel / IMAGE_EXTENT;
+        ray.Origin[0] = (static_cast<float32>(column) + .5F) * 2 / IMAGE_EXTENT - 1;
+        ray.Origin[1] = (static_cast<float32>(row) + .5F) * 2 / IMAGE_EXTENT - 1;
         ray.Origin[2] = 1;
         ray.Direction[2] = 1;
         ray.MaxDistance = thin::THIN_RECEIVER_DISTANCE_WORLD;

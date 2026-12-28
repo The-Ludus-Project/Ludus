@@ -65,9 +65,10 @@ constexpr usize THIN_BLOCKER_QUAD = THIN_FIRST_WIRE_QUAD + WIRE_FACE_COUNT;
 constexpr usize THIN_EMITTER_QUAD_COUNT = THIN_BLOCKER_QUAD + 1;
 using ThinEmitterQuads = StaticArray<ThinEmitterQuad, THIN_EMITTER_QUAD_COUNT>;
 
-/// The wire's outward face `face`, with its cross-section and length multiplied by `scale`.
-[[nodiscard]] inline ThinEmitterQuad MakeWireFace(usize face, float32 scale) noexcept
+/// The outward face `face` of the wire that `variant` uses.
+[[nodiscard]] inline ThinEmitterQuad MakeWireFace(usize face, ThinEmitterVariant variant) noexcept
 {
+    const float32 scale = variant == ThinEmitterVariant::Control ? WIRE_CONTROL_SCALE : 1;
     constexpr float32 QUARTER_TURN = math::kPiF / 2;
     const auto getCorner = [scale](float32 angleRadians) noexcept {
         return (WIRE_SIDE_WORLD * math::Sin(angleRadians) + WIRE_FRONT_WORLD * math::Cos(angleRadians)) *
@@ -106,10 +107,9 @@ using ThinEmitterQuads = StaticArray<ThinEmitterQuad, THIN_EMITTER_QUAD_COUNT>;
 {
     ThinEmitterQuads quads{};
     quads[THIN_RECEIVER_QUAD] = MakeFacingSquare(THIN_RECEIVER_HALF_EXTENT_WORLD, THIN_RECEIVER_DISTANCE_WORLD);
-    const float32 scale = variant == ThinEmitterVariant::Control ? WIRE_CONTROL_SCALE : 1;
     for (usize face = 0; face < WIRE_FACE_COUNT; ++face)
     {
-        quads[THIN_FIRST_WIRE_QUAD + face] = MakeWireFace(face, scale);
+        quads[THIN_FIRST_WIRE_QUAD + face] = MakeWireFace(face, variant);
     }
     quads[THIN_BLOCKER_QUAD] = MakeThinBlocker(THIN_BLOCKER_DISTANCE_WORLD);
     return quads;

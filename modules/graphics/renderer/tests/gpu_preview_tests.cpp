@@ -1995,17 +1995,22 @@ rr::Mesh CreateQuadMesh(rr::Renderer& inoutRenderer, const Array<thin::ThinEmitt
     REQUIRE(status == S::Ready);
     return mesh;
 }
+/// Grey reflectance and one-sided emitted radiance of one item.
+struct QuadMaterial final
+{
+    float32 Albedo = 0;
+    float32 Radiance = 0;
+};
 /// A Diffuse item with one-sided emission.
 rr::SceneItem CreateQuadItem(rr::Renderer& inoutRenderer,
                              rr::MaterialProgram program,
                              const Array<thin::ThinEmitterQuad>& quads,
-                             float32 albedo,
-                             float32 radiance)
+                             const QuadMaterial& quadMaterial)
 {
     rr::LitMaterialDescription material;
-    material.Surface.Tint = {albedo, albedo, albedo, 1};
+    material.Surface.Tint = {quadMaterial.Albedo, quadMaterial.Albedo, quadMaterial.Albedo, 1};
     material.Scattering.Model = ludus::content::scene_format::MaterialModel::Diffuse;
-    material.Emission = {radiance, radiance, radiance};
+    material.Emission = {quadMaterial.Radiance, quadMaterial.Radiance, quadMaterial.Radiance};
     material.IsEmissionTwoSided = false;
     rr::LightSelection selection;
     rr::SceneItem item;
@@ -2027,21 +2032,21 @@ rr::Snapshot CreateThinPreviewSnapshot(rr::Renderer& inoutRenderer,
     Array<thin::ThinEmitterQuad> quads;
     REQUIRE(quads.TryAdd(thin::MakeFacingSquare(thin::THIN_RECEIVER_HALF_EXTENT_WORLD,
                                                 thin::THIN_RECEIVER_DISTANCE_WORLD)) == true);
-    items[count++] = CreateQuadItem(inoutRenderer, program, quads, 1, 0);
+    items[count++] = CreateQuadItem(inoutRenderer, program, quads, { .Albedo = 1 });
     if (hasWires == true)
     {
         quads.Clear();
         for (usize wire = 0; wire < PREVIEW_WIRE_COUNT; ++wire)
         {
-            const float32 column = static_cast<float32>(wire % PREVIEW_WIRES_PER_AXIS);
-            const float32 row = static_cast<float32>(wire / PREVIEW_WIRES_PER_AXIS);
+            const usize column = wire % PREVIEW_WIRES_PER_AXIS;
+            const usize row = wire / PREVIEW_WIRES_PER_AXIS;
             constexpr float32 CENTER = (static_cast<float32>(PREVIEW_WIRES_PER_AXIS) - 1) / 2;
-            const math::Vector3 centerWorld{(column - CENTER) * PREVIEW_WIRE_SPACING_WORLD,
-                                            (row - CENTER) * PREVIEW_WIRE_SPACING_WORLD,
+            const math::Vector3 centerWorld{(static_cast<float32>(column) - CENTER) * PREVIEW_WIRE_SPACING_WORLD,
+                                            (static_cast<float32>(row) - CENTER) * PREVIEW_WIRE_SPACING_WORLD,
                                             0};
             for (usize face = 0; face < thin::WIRE_FACE_COUNT; ++face)
             {
-                thin::ThinEmitterQuad quad = thin::MakeWireFace(face, 1);
+                thin::ThinEmitterQuad quad = thin::MakeWireFace(face, thin::ThinEmitterVariant::Thin);
                 for (math::Vector3& cornerWorld : quad)
                 {
                     cornerWorld = cornerWorld + centerWorld;
@@ -2049,13 +2054,13 @@ rr::Snapshot CreateThinPreviewSnapshot(rr::Renderer& inoutRenderer,
                 REQUIRE(quads.TryAdd(quad) == true);
             }
         }
-        items[count++] = CreateQuadItem(inoutRenderer, program, quads, 0, PREVIEW_WIRE_RADIANCE);
+        items[count++] = CreateQuadItem(inoutRenderer, program, quads, { .Radiance = PREVIEW_WIRE_RADIANCE });
     }
     if (blockerDepthWorld > 0)
     {
         quads.Clear();
         REQUIRE(quads.TryAdd(thin::MakeThinBlocker(blockerDepthWorld)) == true);
-        items[count++] = CreateQuadItem(inoutRenderer, program, quads, 0, 0);
+        items[count++] = CreateQuadItem(inoutRenderer, program, quads, {});
     }
     for (usize index = 0; index < count; ++index)
     {
