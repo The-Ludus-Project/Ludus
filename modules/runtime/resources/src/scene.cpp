@@ -337,17 +337,17 @@ Status ReadFoliageSet(Reader& inoutReader,
     }
     return outSet.Pages.TryAddRange(bytes) == true ? Status::Ok : Status::OutOfMemory;
 }
-/// Whether a page set lists the species with the variant.
-[[nodiscard]] bool
-HasFoliageVariant(const content::foliage_pages::FoliagePageSetView& pages, uint64 speciesKey, uint32 variant) noexcept
+/// Whether a page set lists the species and variant a part draws.
+[[nodiscard]] bool HasFoliageVariant(const content::foliage_pages::FoliagePageSetView& pages,
+                                     const SceneFoliagePart& part) noexcept
 {
     for (usize index = 0; index < pages.GetSpeciesCount(); ++index)
     {
         content::foliage_pages::FoliageSpecies species;
         if (pages.TryGetSpecies(index, species) == content::foliage_pages::FoliagePageStatus::Ok &&
-            species.Key == speciesKey)
+            species.Key == part.SpeciesKey)
         {
-            return variant < species.VariantCount;
+            return part.Variant < species.VariantCount;
         }
     }
     return false;
@@ -407,7 +407,7 @@ Status ReadFoliage(Reader& inoutReader, SceneDefinition& inoutScene) noexcept
     for (SceneFoliagePart& part : inoutScene.FoliageParts)
     {
         if (ReadFoliagePart(inoutReader, inoutScene.Meshes.GetSize(), inoutScene.Materials.GetSize(), part) == false ||
-            part.Set >= setCount || HasFoliageVariant(pageSets[part.Set], part.SpeciesKey, part.Variant) == false)
+            part.Set >= setCount || HasFoliageVariant(pageSets[part.Set], part) == false)
         {
             return Status::Failed;
         }

@@ -260,7 +260,7 @@ void RemoveUntexturedSurfaces(RenderScene& inoutScene)
 /// Cook a terrain's foliage at its World scale. A terrain without layers leaves an empty build.
 [[nodiscard]] bool CookTerrainFoliage(const QJsonObject& recipe,
                                       const math::TransformTRS& localToParent,
-                                      const math::TransformTRS& parentToWorld,
+                                      const math::Affine3& parentToWorld,
                                       const TerrainBuild& terrain,
                                       WorldFoliageBuild& inoutBuild,
                                       QString& outError)
@@ -279,7 +279,7 @@ void RemoveUntexturedSurfaces(RenderScene& inoutScene)
             outError = QStringLiteral("Enter a finite terrain transform with nonzero scales.");
             return false;
         }
-        terrainToWorld = math::Compose(math::ToAffine3(parentToWorld), terrainToWorld);
+        terrainToWorld = math::Compose(parentToWorld, terrainToWorld);
         if (TryGetWorldFoliageScale(terrainToWorld, scale, outError) == false)
         {
             return false;
@@ -2082,8 +2082,8 @@ bool RenderScene::Load(const QString& root,
                     foliage = previousFoliage.value(id);
                     if (CookTerrainFoliage(terrain,
                                            trs,
-                                           parent.isEmpty() == true ? math::TransformTRS{}
-                                                                    : world.GetHingeToWorld(parent),
+                                           math::ToAffine3(parent.isEmpty() == true ? math::TransformTRS{}
+                                                                                    : world.GetHingeToWorld(parent)),
                                            build,
                                            foliage,
                                            outError) == false)
