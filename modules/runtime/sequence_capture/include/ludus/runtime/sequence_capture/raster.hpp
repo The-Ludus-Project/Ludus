@@ -4,7 +4,9 @@
 
 #include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/math/transform.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
+#include <ludus/gameplay/sequencer/scene_extraction.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
 #include <ludus/graphics/renderer/viewport.hpp>
@@ -58,7 +60,22 @@ struct RasterSequenceSettings final
     foundation::uint32 ReadbackDelayPolls = 0;
 };
 
-/// Independent raster images of one fixed scene for SequenceCaptureRunner.
+/// Which scene item follows which catalog target.
+struct RasterSequenceBinding final
+{
+    /// Index in the items passed to Initialize.
+    foundation::usize ItemIndex = gameplay::sequencer::SEQUENCE_NO_INDEX;
+    /// Index of the followed target in the catalog the plan was prepared against.
+    foundation::usize TargetIndex = gameplay::sequencer::SEQUENCE_NO_INDEX;
+    /// Item mesh space to target local space, for example a mesh offset or its half extents.
+    foundation::math::Affine3 ItemToTarget{};
+};
+
+/// Independent raster images of one scene for SequenceCaptureRunner.
+///
+/// Bound items follow the frame's object overrides: each frame draws a new snapshot whose bound items take
+/// the target's sampled local-to-world composed with ItemToTarget, and omits those of a hidden target. The
+/// base items stay unchanged, so no frame inherits another's pose.
 ///
 /// Each frame builds a fresh view from the sampled camera, waits until that exact candidate is the
 /// viewport's drawable view (never drawing the previous one), draws it once, waits for its submission,
@@ -86,19 +103,28 @@ public:
     /// @param device The Renderer's device.
     /// @param surface Headless (or windowed) surface of device; its frame target follows each image extent.
     /// @param items Opaque scene items with Ready meshes; copied, so the caller may release them.
+    /// @param bindings Items that follow catalog targets; copied. Empty for a scene whose objects never animate.
+    /// List every item of a target that a sequence can bind and of its descendants, including items whose target
+    /// is hidden in the base scene.
     /// @param settings Display transform and fault injection.
-    /// @return Ready, InvalidState when already initialized, or the Renderer's snapshot rejection.
+    /// @return Ready, InvalidState when already initialized, InvalidDescription for a binding outside the items or
+    /// without a target, CapacityExceeded when a copy cannot be allocated, or the Renderer's snapshot rejection.
     [[nodiscard]] graphics::rhi::RasterStatus
     Initialize(graphics::renderer::Renderer& inoutRenderer,
                graphics::rhi::DeviceHandle device,
                graphics::rhi::SurfaceHandle surface,
                foundation::BorrowedView<const graphics::renderer::SceneItem> items,
+               foundation::BorrowedView<const RasterSequenceBinding> bindings,
                const RasterSequenceSettings& settings) noexcept;
     /// Start a frame; prepares new targets when the extent changes.
     /// @return Success, InvalidState before Initialize or with a frame in flight, InvalidArgument for a
-    /// camera the view cannot represent, or RenderFailed when the viewport rejects its targets.
+    /// camera the view cannot represent, UnsupportedAnimation for an override whose target no binding names,
+    /// or RenderFailed when the Renderer rejects the posed scene or the viewport its targets.
     [[nodiscard]] SequenceCaptureStatus
-    Begin(const SequenceCaptureFrame& frame, foundation::uint32 width, foundation::uint32 height) noexcept override;
+    Begin(const SequenceCaptureFrame& frame,
+          foundation::BorrowedView<const gameplay::sequencer::SequenceTargetOverride> overrides,
+          foundation::uint32 width,
+          foundation::uint32 height) noexcept override;
     /// Advance preparation, drawing and readback by at most one step; see SequenceFrameRenderer::Poll.
     [[nodiscard]] SequenceCaptureStatus Poll(SequenceFrameImage& outImage) noexcept override;
     /// Drop the frame in flight: release any readback ticket and display lease. Submitted GPU work and
@@ -120,6 +146,8 @@ private:
         ReadingBack,
         Complete,
     };
+    [[nodiscard]] SequenceCaptureStatus
+    poseScene(foundation::BorrowedView<const gameplay::sequencer::SequenceTargetOverride> overrides) noexcept;
     [[nodiscard]] SequenceCaptureStatus pollReadback() noexcept;
     [[nodiscard]] SequenceCaptureStatus requestBand() noexcept;
     void releaseFrameResources() noexcept;
@@ -134,6 +162,13 @@ private:
     graphics::rhi::SurfaceHandle mSurface{};
     graphics::rhi::SubmissionToken mCompletion{};
     graphics::rhi::ReadbackTicket mTicket{};
+    foundation::Array<graphics::renderer::SceneItem> mItems;
+    foundation::Array<graphics::renderer::SceneItem> mPosedItems;
+    foundation::Array<RasterSequenceBinding> mBindings;
+    /// Per item: index of the binding it follows, or SEQUENCE_NO_INDEX.
+    foundation::Array<foundation::usize> mItemBindings;
+    /// Per catalog target up to the largest bound one: this frame's override, or SEQUENCE_NO_INDEX.
+    foundation::Array<foundation::usize> mTargetOverrides;
     foundation::Array<foundation::uint8> mPixels;
     RasterSequenceSettings mSettings{};
     foundation::usize mRowsPerBand = 0;

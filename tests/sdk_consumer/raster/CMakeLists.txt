@@ -215,7 +215,7 @@ endif()
 
 if(NOT EMSCRIPTEN)
     enable_testing()
-    find_package(Ludus CONFIG REQUIRED COMPONENTS FoundationThreading)
+    find_package(Ludus CONFIG REQUIRED COMPONENTS FoundationThreading FoundationContainers Resources Content)
     include(../mip_streaming.cmake)
     ludus_add_mip_streaming_consumer(ludus_sdk_mip_streaming_consumer)
     target_compile_options(ludus_sdk_mip_streaming_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
@@ -232,6 +232,13 @@ if(NOT EMSCRIPTEN)
         target_compile_options(ludus_sdk_upload_ring_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
 endif()
+
+# World Data published across frames in flight, with a compute reader on two views.
+find_package(Ludus CONFIG REQUIRED COMPONENTS WorldDataPublication FoundationLogging FoundationParsing FoundationParsingJson
+    FoundationThreading)
+include(../world_data_publication.cmake)
+ludus_add_world_data_publication_consumer(ludus_sdk_world_data_publication_consumer)
+target_compile_options(ludus_sdk_world_data_publication_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
 
 if(EMSCRIPTEN)
     add_subdirectory(../terrain_readback terrain_readback)

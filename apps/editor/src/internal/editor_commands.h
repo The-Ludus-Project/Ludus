@@ -199,6 +199,10 @@ inline constexpr const char* TAB_MOVES_FOCUS_SHORTCUT = "Meta+Shift+M";
 #else
 inline constexpr const char* TAB_MOVES_FOCUS_SHORTCUT = "Ctrl+M";
 #endif
+/// Code editor formatting commands; the keymap owns their shortcuts in both profiles.
+inline constexpr const char* FORMAT_DOCUMENT_COMMAND_ID = "codeEditorFormat";
+inline constexpr const char* FORMAT_SELECTION_COMMAND_ID = "codeEditorFormatSelection";
+
 inline constexpr EditorCommand EDITOR_TAB_MOVES_FOCUS_COMMAND
 {
     .Id = "editor.tabMovesFocus",

@@ -32,6 +32,8 @@ from play_session import (GenerationLease, GenerationStoreLease, PublishError, r
 
 MAX_QUEUE = 1024*1024
 MAX_LINE = 256*1024
+# Characters of a result message: room for a source path, the validator's reason and the closing repair step.
+MAX_RESULT_MESSAGE = 1024
 
 
 def hex_id(value):
@@ -131,7 +133,7 @@ class PlaySupervisor:
 
     def result(self, request, status, message="", *, retain=True, **extra):
         value = {"type":"result", "epoch":self.epoch, "request":request,
-                 "status":status, "message":message[:256], **extra}
+                 "status":status, "message":message[:MAX_RESULT_MESSAGE], **extra}
         pending = self.pending.get(request)
         if pending is not None and retain:
             pending["result"] = value

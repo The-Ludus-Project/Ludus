@@ -124,6 +124,11 @@ struct TerrainRenderStatistics final
     TerrainLodStatistics Lod{};
 };
 
+namespace testing
+{
+struct TerrainCutReplay;
+}
+
 /// Owner of the GPU resources that draw one static terrain revision. Owner-thread only, like the RHI.
 /// Destroy before the device; the destructor asserts that no resources remain.
 class TerrainStaticRenderer final
@@ -211,6 +216,9 @@ public:
     }
 
 private:
+    /// Allow the SDK acceptance fixture to replay a published cut without exposing device handles to callers.
+    friend struct testing::TerrainCutReplay;
+
     /// One distinct palette: its material table entries and binding resources.
     struct Palette final
     {

@@ -526,14 +526,66 @@ WorldLightingFrame RenderPreview::GetPendingWorldLightingFrame() const
     return mHasPendingFrame == true ? mPendingWorldLighting : WorldLightingFrame{};
 }
 
-void RenderPreview::SetSequencePreviewTransforms(const QHash<QString, foundation::math::Affine3>& transforms)
+void RenderPreview::SetSequencePreview(const SequencePreviewSample& sample)
 {
-    if (mSequencePreviewTransforms != transforms)
+    if (mSequencePreview == sample)
     {
-        mSequencePreviewTransforms = transforms;
-        ++mSequencePreviewRevision;
-        Q_EMIT SequencePreviewChanged();
+        return;
     }
+    const bool hasMovedCamera = mSequencePreview.HasCamera != sample.HasCamera ||
+                                (sample.HasCamera == true && mSequencePreview.Camera != sample.Camera);
+    mSequencePreview = sample;
+    ++mSequencePreviewRevision;
+    if (hasMovedCamera == true)
+    {
+        ++mCameraRevision;
+        Q_EMIT NavigationChanged();
+    }
+    ViewDirty_ = true;
+    if (Running() == true && mFramePump.IsActive() == false)
+    {
+        mFramePump.Start();
+    }
+    Q_EMIT SequencePreviewChanged();
+}
+
+bool RenderPreview::IsHiddenBySequence(const QString& id) const
+{
+    return mSequencePreview.HiddenObjects.contains(id);
+}
+
+bool RenderPreview::IsShowingSequenceCamera() const noexcept
+{
+    return mSequencePreview.HasCamera == true && mIsExploringFirstPerson == false &&
+           mHasCameraCompositionPreview == false && mIsViewHeld == false;
+}
+
+RenderPreview::NavigationView RenderPreview::GetNavigationView() const
+{
+    return { .Controller = mCameraController, .Camera = Camera_, .CameraId = CameraId_ };
+}
+
+void RenderPreview::RestoreNavigationView(const NavigationView& view)
+{
+    mCameraController = view.Controller;
+    CameraId_ = view.CameraId;
+    // The scene may have changed under the temporary view, so trust the index only while it names the same camera.
+    const bool isSameCamera =
+        view.Camera >= 0 && view.Camera < Scene_.Cameras.size() && Scene_.Cameras.at(view.Camera).Id == view.CameraId;
+    Camera_ = isSameCamera == true ? view.Camera : -1;
+    navigationChanged();
+}
+
+bool RenderPreview::TryAdoptView(const gameplay::camera::CameraSample& sample)
+{
+    if (mCameraController.TryAdopt(sample, GetFocusDistance()) == false)
+    {
+        return false;
+    }
+    Camera_ = -1;
+    CameraId_.clear();
+    navigationChanged();
+    return true;
 }
 
 uint64 RenderPreview::GetSequencePreviewRevision() const noexcept
@@ -544,11 +596,12 @@ uint64 RenderPreview::GetSequencePreviewRevision() const noexcept
 RenderScene RenderPreview::MakeSequencePreviewScene() const
 {
     RenderScene scene = makeShownScene();
-    if (mSequencePreviewTransforms.isEmpty() == false)
+    if (mSequencePreview.Transforms.isEmpty() == false || mSequencePreview.HiddenObjects.isEmpty() == false)
     {
         for (PreviewObject& object : scene.Objects)
         {
             object.Transform = GetObjectPreviewTransform(object);
+            object.IsSequenceHidden = IsHiddenBySequence(object.Id);
         }
     }
     return scene;
@@ -620,8 +673,8 @@ void RenderPreview::ReleaseView()
 
 foundation::math::Affine3 RenderPreview::GetObjectPreviewTransform(const PreviewObject& object) const
 {
-    const QHash<QString, math::Affine3>::const_iterator transform = mSequencePreviewTransforms.constFind(object.Id);
-    return transform != mSequencePreviewTransforms.cend() ? *transform : object.Transform;
+    const QHash<QString, math::Affine3>::const_iterator transform = mSequencePreview.Transforms.constFind(object.Id);
+    return transform != mSequencePreview.Transforms.cend() ? *transform : object.Transform;
 }
 
 bool RenderPreview::SetScene(const RenderScene& scene)
@@ -1439,7 +1492,7 @@ void RenderPreview::SetShading(PreviewShading shading)
 }
 bool RenderPreview::beginNavigation()
 {
-    if (mIsViewHeld == true)
+    if (mIsViewHeld == true || IsShowingSequenceCamera() == true)
     {
         return false;
     }
@@ -1553,7 +1606,7 @@ bool RenderPreview::TryDescribeStartView(PreviewStartView& outView) const noexce
 }
 void RenderPreview::Navigate(int32 camera, math::Vector2 orbitDegrees, float32 zoom, bool isReference)
 {
-    if (camera < -1 || camera >= Scene_.Cameras.size() || mIsViewHeld == true)
+    if (camera < -1 || camera >= Scene_.Cameras.size() || mIsViewHeld == true || IsShowingSequenceCamera() == true)
     {
         return;
     }
@@ -2093,6 +2146,10 @@ const gameplay::camera::CameraSample& RenderPreview::GetVisibleCameraSample() co
     {
         return mHeldViewSample;
     }
+    if (mSequencePreview.HasCamera == true)
+    {
+        return mSequencePreview.Camera;
+    }
     if (Camera_ >= 0 && Camera_ < Scene_.Cameras.size())
     {
         return Scene_.Cameras[Camera_].Sample;
@@ -2160,8 +2217,8 @@ QJsonObject RenderPreview::Navigation() const
 PreviewViewOptions RenderPreview::makeViewOptions(uint32 width, uint32 height) const noexcept
 {
     PreviewViewOptions options;
-    const bool hasTemporaryCamera =
-        mIsExploringFirstPerson == true || mHasCameraCompositionPreview == true || mIsViewHeld == true;
+    const bool hasTemporaryCamera = mIsExploringFirstPerson == true || mHasCameraCompositionPreview == true ||
+                                    mIsViewHeld == true || mSequencePreview.HasCamera == true;
     options.Camera = hasTemporaryCamera == true ? -1 : Camera_;
     options.OrbitDegrees = {Yaw_, Pitch_};
     options.Distance = OrbitRadius_ * Zoom_;
@@ -2464,6 +2521,18 @@ bool RenderPreview::prepare()
     }
     if (ViewDirty_ == true)
     {
+        const rhi::RasterStatus posed = mResources->PoseObjects(mSequencePreviewRevision,
+                                                                mSequencePreview.Transforms,
+                                                                mSequencePreview.HiddenObjects);
+        if (posed == rhi::RasterStatus::Pending)
+        {
+            return true;
+        }
+        if (posed != rhi::RasterStatus::Ready)
+        {
+            mPreparationFailure = QStringLiteral("GPU upload of the sequence pose failed.");
+            return false;
+        }
         rr::ViewDescription description;
         if (DescribeView(Width_, Height_, description, mPreparationFailure) == false)
         {
@@ -2503,6 +2572,7 @@ bool RenderPreview::prepare()
             .BakeMode = bakeOrNull != nullptr ? bakeOrNull->Mode : WorldSurfaceBakeMode{},
             .ProbeReceiverDraws = mResources->GetPublishedProbeReceiverDraws(),
             .HasProbeLightingOutput = IsPreviewRasterComparison(mShading),
+            .SequenceRevision = mSequencePreviewRevision,
         };
 #    endif
         ViewDirty_ = false;

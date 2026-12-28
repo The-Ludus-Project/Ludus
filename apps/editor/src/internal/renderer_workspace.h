@@ -41,6 +41,7 @@
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QJsonObject>
+#include <QPoint>
 #include <QPointF>
 #include <QPointer>
 #include <QScopedPointer>
@@ -1058,6 +1059,8 @@ private:
     [[nodiscard]] QJsonObject getDiagnosticLocation(foundation::int32 row) const;
     [[nodiscard]] QJsonObject selectedConfiguration() const;
     [[nodiscard]] QJsonObject selectedNode() const;
+    /// The selected node's stored canvas position, or the origin when its graph stores none.
+    [[nodiscard]] QPoint getSelectedNodePosition() const;
     [[nodiscard]] QString buildDirectory() const;
     [[nodiscard]] QString captureBuildDirectory() const;
     [[nodiscard]] QString manifestFile() const;

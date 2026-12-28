@@ -42,6 +42,22 @@ Status CreateGpuFailureSummary(rhi::DeviceHandle device, rhi::BufferHandle& outB
                              {ZEROS.GetData(), ZEROS.GetSize()},
                              outBuffer);
 }
+void WriteGpuPreviewCaptureUniform(const ReferenceCaptureDescription& description,
+                                   const math::Matrix4& clipToEye,
+                                   GpuPreviewUniform& inoutUniform) noexcept
+{
+    constexpr usize TARGET_SAMPLES_COMPONENT = 3;
+    inoutUniform.ClipToEye = clipToEye;
+    inoutUniform.CameraPositionWorld = {description.CameraPosition.X,
+                                        description.CameraPosition.Y,
+                                        description.CameraPosition.Z,
+                                        description.OrthographicCamera == true ? 1.0F : 0.0F};
+    inoutUniform.Dimensions[0] = description.Width;
+    inoutUniform.Dimensions[1] = description.Height;
+    // The dispatched band covers the whole extent until a tiled capture selects another.
+    SetGpuPreviewTile(inoutUniform, GpuPreviewTileRegion{});
+    inoutUniform.Sampling[TARGET_SAMPLES_COMPONENT] = description.TargetSamples;
+}
 GpuPreviewCameraUpdate::GpuPreviewCameraUpdate() noexcept = default;
 GpuPreviewCameraUpdate::~GpuPreviewCameraUpdate() noexcept = default;
 Status GpuPreviewCameraUpdate::Prepare(rhi::DeviceHandle device,
