@@ -1,11 +1,13 @@
 #include "internal/world_data_declaration.h"
 #include "internal/world_data_document.h"
+#include "internal/world_data_live_set.h"
 #include "internal/world_data_mapping.h"
 #include "internal/world_data_preview.h"
 #include "world_data_fixture.h"
 
 #include <QDir>
 #include <QFile>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -407,4 +409,58 @@ TEST_CASE("A variable-length operation compacts elements and names the owner of 
     CHECK(snapshot.Place == WorldDataProblemPlace::Extraction);
     CHECK(snapshot.ProblemEntity == fixture.World.Left);
     CHECK(snapshot.Version == version);
+}
+
+TEST_CASE("Opening another World replaces the records of the open graph", "[editor][world-data]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    WorldDataTestWorld room;
+    WorldDataTestWorld yard;
+    constexpr double YARD_X = 7;
+    yard.SetProperty(yard.Left, QStringLiteral("transform"), QStringLiteral("x"), YARD_X);
+    WorldDataTestHost host(room);
+    WorldDataDocument document;
+    document.SetProject(QDir(directory.path()).canonicalPath());
+    const WorldDataEntry entry = MakeSurfaceEntry();
+    QString error;
+    REQUIRE(document.Edit({ .Entries = {entry} }, "Add World Data", error) == true);
+    WorldDataLiveSet live(document, host);
+    live.Flush();
+    const WorldDataSnapshot* snapshotOrNull = live.FindSnapshotOrNull(entry.Id);
+    REQUIRE(snapshotOrNull != nullptr);
+    REQUIRE(snapshotOrNull->HasRecords == true);
+    const QByteArray roomRecords = snapshotOrNull->Bytes;
+    const uint64 roomVersion = snapshotOrNull->Version;
+
+    SECTION("Both Worlds pack their first version")
+    {
+        QSignalSpy changed(&live, &WorldDataLiveSet::Changed);
+        host.OpenWorld(yard, QStringLiteral("yard"));
+        live.Flush();
+        snapshotOrNull = live.FindSnapshotOrNull(entry.Id);
+        REQUIRE(snapshotOrNull != nullptr);
+        CHECK(snapshotOrNull->Bytes != roomRecords);
+        CHECK(snapshotOrNull->Version > roomVersion);
+        CHECK(changed.count() == 1);
+    }
+    SECTION("Both Worlds have the same problem")
+    {
+        host.Inputs[0].Capacity = 1;
+        host.NotifyWorld();
+        live.Flush();
+        snapshotOrNull = live.FindSnapshotOrNull(entry.Id);
+        REQUIRE(snapshotOrNull != nullptr);
+        REQUIRE(snapshotOrNull->HasRecords == true);
+        const QString problem = snapshotOrNull->Problem;
+        REQUIRE(problem.isEmpty() == false);
+        QSignalSpy changed(&live, &WorldDataLiveSet::Changed);
+        host.OpenWorld(yard, QStringLiteral("yard"));
+        live.Flush();
+        snapshotOrNull = live.FindSnapshotOrNull(entry.Id);
+        REQUIRE(snapshotOrNull != nullptr);
+        CHECK(snapshotOrNull->Problem == problem);
+        CHECK(snapshotOrNull->HasRecords == false);
+        CHECK(changed.count() == 1);
+    }
 }

@@ -84,6 +84,7 @@ void WorldDataLiveSet::refresh()
         WorldDataPreview& preview = *publication.Preview;
         const foundation::uint64 version = preview.GetSnapshot().Version;
         const QString problem = preview.GetSnapshot().Problem;
+        const bool hadRecords = preview.GetSnapshot().HasRecords;
         const WorldDataInput* inputOrNull = nullptr;
         for (const WorldDataInput& input : inputs)
         {
@@ -118,8 +119,10 @@ void WorldDataLiveSet::refresh()
                 .Poses = poses,
             }));
         }
-        isChanged =
-            isChanged == true || preview.GetSnapshot().Version != version || preview.GetSnapshot().Problem != problem;
+        // Another World drops the records of the previous one, even when both fail alike.
+        const WorldDataSnapshot& snapshot = preview.GetSnapshot();
+        isChanged = isChanged == true || snapshot.Version != version || snapshot.Problem != problem ||
+                    snapshot.HasRecords != hadRecords;
         next.append(publication);
     }
     isChanged = isChanged == true || next.size() != mPublications.size();

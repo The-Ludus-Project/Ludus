@@ -535,7 +535,10 @@ bool WorldDataPreview::Refresh(const WorldDataPreviewInput& input)
 {
     if (mState->WorldKey != input.WorldKey)
     {
+        // A repeated version number would make another World's records look like the ones already published.
+        const uint64 version = mSnapshot.Version;
         Reset();
+        mSnapshot.Version = version;
         mState->WorldKey = input.WorldKey;
     }
     State& state = *mState;

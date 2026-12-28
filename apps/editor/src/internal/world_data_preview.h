@@ -64,7 +64,7 @@ struct WorldDataSnapshot final
 {
     /// Whether any version was packed. A failure keeps the last one.
     bool HasRecords = false;
-    /// Rises with every changed version of this preview, across declaration edits.
+    /// Rises with every changed version of this preview, across declaration edits and Worlds.
     foundation::uint64 Version = 0;
     foundation::int64 MatchedCount = 0;
     foundation::int64 ExtractedCount = 0;

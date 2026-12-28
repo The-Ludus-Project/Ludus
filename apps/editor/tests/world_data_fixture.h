@@ -56,6 +56,8 @@ public:
 
     /// Report an edit of the World draft.
     void NotifyWorld();
+    /// Open another World, which outlives this host. The graph stays open.
+    void OpenWorld(WorldDataTestWorld& inoutWorld, const QString& key);
     /// Replace the reflected struct, as a shader edit does.
     void SetLayout(const WorldDataLayout& layout);
     void SetRenderState(const WorldDataRenderState& state);
@@ -86,7 +88,8 @@ public:
     foundation::int32 RebuildCount = 0;
 
 private:
-    WorldDataTestWorld& mWorld;
+    WorldDataTestWorld* mWorld;
+    QString mWorldKey = QStringLiteral("room");
     WorldDataLayout mLayout;
     WorldDataRenderState mRender;
     QList<WorldDataProvider> mProviders;

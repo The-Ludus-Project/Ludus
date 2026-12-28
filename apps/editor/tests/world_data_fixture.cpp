@@ -162,13 +162,20 @@ WorldDataProvider MakeFenceProvider(runtime::world_data::tests::FenceWorld& inou
 }
 
 WorldDataTestHost::WorldDataTestHost(WorldDataTestWorld& inoutWorld)
-    : mWorld(inoutWorld), mLayout(MakeEdgeLayout(EDGE_CAPACITY))
+    : mWorld(&inoutWorld), mLayout(MakeEdgeLayout(EDGE_CAPACITY))
 {
     Inputs.append({ .Name = INPUT, .Source = SOURCE, .Type = TYPE, .Capacity = EDGE_CAPACITY });
 }
 
 void WorldDataTestHost::NotifyWorld()
 {
+    Q_EMIT WorldChanged();
+}
+
+void WorldDataTestHost::OpenWorld(WorldDataTestWorld& inoutWorld, const QString& key)
+{
+    mWorld = &inoutWorld;
+    mWorldKey = key;
     Q_EMIT WorldChanged();
 }
 
@@ -192,12 +199,12 @@ void WorldDataTestHost::SetProviders(const QList<WorldDataProvider>& providers)
 
 const WorldDataWorld* WorldDataTestHost::GetWorldOrNull() const
 {
-    return mWorld.Document.Loaded() == true ? &mWorld.Data : nullptr;
+    return mWorld->Document.Loaded() == true ? &mWorld->Data : nullptr;
 }
 
 QString WorldDataTestHost::GetWorldKey() const
 {
-    return QStringLiteral("room");
+    return mWorldKey;
 }
 
 WorldDataPoses WorldDataTestHost::GetPoses() const
@@ -215,7 +222,7 @@ bool WorldDataTestHost::SelectEntities(const QStringList& entities)
     QStringList existing;
     for (const QString& entity : entities)
     {
-        if (mWorld.Document.Entity(entity).isEmpty() == false)
+        if (mWorld->Document.Entity(entity).isEmpty() == false)
         {
             existing.append(entity);
         }
