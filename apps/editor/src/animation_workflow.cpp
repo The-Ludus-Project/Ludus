@@ -37,6 +37,7 @@ constexpr float64 MILLIMETRES_PER_METRE = 1000;
 constexpr int END_TIME = static_cast<int>(CLIP_SECONDS * MILLIS);
 constexpr int FRAME_MS = 16;
 constexpr int PRECISION = 4;
+constexpr int TIMELINE_DECIMALS = 3;
 constexpr int HALF_TURN = 180;
 constexpr int INITIAL_ORBIT = 55;
 constexpr int HANDLE_RADIUS = 18;
@@ -180,6 +181,9 @@ void AnimationDialog::buildPanel(QVBoxLayout& inoutPanel)
     QFormLayout* form = new QFormLayout(reach);
     mPeakOrNull = AddField(*form, QStringLiteral("Pose time (s)"), QStringLiteral("peak"), 0, CLIP_SECONDS);
     mWindowOrNull = AddField(*form, QStringLiteral("Half-window (s)"), QStringLiteral("window"), MIN_HALF_WINDOW, 1);
+    // The slider seeks in whole milliseconds. Every authored pose time must be reachable.
+    mPeakOrNull->setDecimals(TIMELINE_DECIMALS);
+    mWindowOrNull->setDecimals(TIMELINE_DECIMALS);
     constexpr float64 LIMIT = static_cast<float64>(MAX_OFFSET_METRES);
     mXOrNull = AddField(*form, QStringLiteral("World ΔX (m)"), QStringLiteral("worldX"), -LIMIT, LIMIT);
     mYOrNull = AddField(*form, QStringLiteral("World ΔY (m)"), QStringLiteral("worldY"), -LIMIT, LIMIT);
@@ -205,6 +209,8 @@ void AnimationDialog::buildPanel(QVBoxLayout& inoutPanel)
     QWidget* walk = new QWidget;
     QFormLayout* layer = new QFormLayout(walk);
     mWeightOrNull = AddField(*layer, QStringLiteral("Carry weight"), QStringLiteral("carry"), 0, 1, WEIGHT_STEP);
+    mTurn.setObjectName(QStringLiteral("turn"));
+    mAlign.setObjectName(QStringLiteral("align"));
     mTurn.setText(QStringLiteral("Turn at 1.25× cadence"));
     mAlign.setText(QStringLiteral("Align to foot strikes"));
     layer->addRow(&mTurn);
@@ -376,14 +382,26 @@ void AnimationDialog::change()
     }
     AnimationEdit edit = mEdit;
     edit.IsWalking = mMode.currentIndex() == 1;
-    edit.CarryWeight = mWeightOrNull->value();
     edit.ShouldTurn = mTurn.isChecked();
     edit.ShouldAlign = mAlign.isChecked();
     edit.ShouldPin = mPin.isChecked();
-    edit.PeakSeconds = mPeakOrNull->value();
-    edit.HalfWindowSeconds = mWindowOrNull->value();
-    edit.BendRadians = mBendOrNull->value();
-    // Reflecting a drag rounds the displayed digits. Preserve untouched coordinates exactly.
+    // The displayed fields can round saved values. Preserve every untouched value exactly.
+    if (sender() == mPeakOrNull)
+    {
+        edit.PeakSeconds = mPeakOrNull->value();
+    }
+    if (sender() == mWindowOrNull)
+    {
+        edit.HalfWindowSeconds = mWindowOrNull->value();
+    }
+    if (sender() == mWeightOrNull)
+    {
+        edit.CarryWeight = mWeightOrNull->value();
+    }
+    if (sender() == mBendOrNull)
+    {
+        edit.BendRadians = mBendOrNull->value();
+    }
     if (sender() == mXOrNull)
     {
         edit.OffsetWorld.X = static_cast<float32>(mXOrNull->value());

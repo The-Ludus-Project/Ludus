@@ -276,7 +276,7 @@ EditResult EditSampler::Configure(const CharacterAssets& assets, const Animation
             result.ErrorOrNull = "Left wrist unreachable. Drag closer to the shoulder.";
             return result;
         }
-        const foundation::StaticArray<uint32, 2> chain{{mShoulder, mElbow}};
+        const foundation::StaticArray<uint32, CORRECTION_JOINT_COUNT> chain{{mShoulder, mElbow}};
         for (usize i = 0; i < chain.GetSize(); ++i)
         {
             const uint32 index = chain[i];
@@ -336,7 +336,7 @@ bool EditSampler::TrySample(const CharacterAssets& assets, float64 seconds, Edit
         {
             return false;
         }
-        const foundation::StaticArray<uint32, 2> chain{{mShoulder, mElbow}};
+        const foundation::StaticArray<uint32, CORRECTION_JOINT_COUNT> chain{{mShoulder, mElbow}};
         for (usize i = 0; i < chain.GetSize(); ++i)
         {
             math::TransformTRS value = mLocal.GetJoints()[chain[i]];

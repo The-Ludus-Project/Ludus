@@ -209,6 +209,47 @@ TEST_CASE("Trail, framing and numeric editing stay on one project and one pose",
     REQUIRE(QFile::exists(separate.Directory.filePath(QStringLiteral("character-animation.json"))) == false);
 }
 
+TEST_CASE("Saved bend and aligned carry reopen on the authored timeline sample", "[editor][animation]")
+{
+    Project project;
+    QDialog& dialog = project.Open();
+    AnimationPreview& preview = GetPreview(dialog);
+    Find<QDoubleSpinBox>(dialog, "peak").setValue(0.9234);
+    Find<QDoubleSpinBox>(dialog, "bend").setValue(0.08);
+    REQUIRE(preview.GetFrame().Seconds == preview.GetFrame().Edit.PeakSeconds);
+    REQUIRE(preview.GetFrame().Seconds == 0.923);
+    const EditSample bent = preview.GetFrame().Sample;
+    Find<QPushButton>(dialog, "saveAnimation").click();
+    REQUIRE(dialog.isWindowModified() == false);
+    dialog.close();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QDialog& walk = project.Open();
+    AnimationPreview& layer = GetPreview(walk);
+    REQUIRE(layer.GetFrame().Sample.WristWorld == bent.WristWorld);
+    REQUIRE(layer.GetFrame().Sample.AxisWorld == bent.AxisWorld);
+    Find<QComboBox>(walk, "clip").setCurrentIndex(1);
+    Find<QCheckBox>(walk, "turn").click();
+    const EditSample base = layer.GetFrame().Sample;
+    Find<QDoubleSpinBox>(walk, "carry").setValue(1);
+    const EditSample aligned = layer.GetFrame().Sample;
+    REQUIRE(aligned.WristWorld != base.WristWorld);
+    REQUIRE(aligned.SoleWorld == base.SoleWorld);
+    Find<QCheckBox>(walk, "align").click();
+    REQUIRE(layer.GetFrame().Sample.ActionSeconds != aligned.ActionSeconds);
+    Find<QPushButton>(walk, "undoAnimation").click();
+    REQUIRE(layer.GetFrame().Sample.WristWorld == aligned.WristWorld);
+    Find<QPushButton>(walk, "saveAnimation").click();
+    REQUIRE(walk.isWindowModified() == false);
+    walk.close();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    const AnimationPreview& reopened = GetPreview(project.Open());
+    REQUIRE(reopened.GetFrame().Edit.ShouldTurn == true);
+    REQUIRE(reopened.GetFrame().Edit.ShouldAlign == true);
+    REQUIRE(reopened.GetFrame().Sample.WristWorld == aligned.WristWorld);
+    REQUIRE(reopened.GetFrame().Sample.SoleWorld == base.SoleWorld);
+    REQUIRE(reopened.GetFrame().Sample.ToolToWorld == aligned.ToolToWorld);
+}
+
 TEST_CASE("Malformed project motion is never replaced with a default take", "[editor][animation]")
 {
     Project project;

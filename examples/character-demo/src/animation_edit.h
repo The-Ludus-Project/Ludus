@@ -70,12 +70,13 @@ public:
 private:
     [[nodiscard]] bool sampleSource(const CharacterAssets& assets, float64 seconds, EditSample& outSample) noexcept;
     [[nodiscard]] bool evaluate(const CharacterAssets& assets, EditSample& inoutSample) noexcept;
+    static constexpr usize CORRECTION_JOINT_COUNT = 2;
     animation::ModifierPipeline mArm;
     animation::LocalPose mLocal;
     animation::LocalPose mCarry;
     animation::ComponentPose mPose;
     AnimationEdit mEdit;
-    foundation::StaticArray<foundation::math::Quaternion, 2> mCorrection{};
+    foundation::StaticArray<foundation::math::Quaternion, CORRECTION_JOINT_COUNT> mCorrection{};
     foundation::math::Vector3 mSoleLocal{};
     foundation::math::Vector3 mAnchorWorld{};
     uint32 mElbow = 0;
