@@ -28,6 +28,7 @@
 #include "internal/startup_sound.h"
 #include "internal/state_view.h"
 #include "internal/world_coverage.h"
+#include "internal/world_data_document.h"
 #include "internal/world_workspace.h"
 
 #if !defined(Q_OS_WASM)
@@ -541,7 +542,8 @@ void MainWindow::renderDocumentTitles()
     render(ProjectSettings_,
            QStringLiteral("Project Settings"),
            Controller_->State().Dirty() == true || Renderer_->IsDirty() == true ||
-               (mGraphBindingsOrNull != nullptr && mGraphBindingsOrNull->IsDirty() == true));
+               (mGraphBindingsOrNull != nullptr && mGraphBindingsOrNull->IsDirty() == true) ||
+               (mWorldDataOrNull != nullptr && mWorldDataOrNull->IsDirty() == true));
     render(Configuration_, QStringLiteral("Configuration"), Configuration_->Dirty());
 }
 

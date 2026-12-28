@@ -2219,9 +2219,8 @@ To get several rows from one entity, [expand entities into elements](#expand-ent
 
 `modules/runtime/world_data/tests` drives the session from a fixed-tick host
 loop and compares each settled version with a full extraction. The installed
-fixture is `tests/sdk_consumer/world_data.cpp`. Editor declarations have a
-[separate delivery step](../architecture/render-graph-authoring.md#world-data-delivery),
-so no Editor preview uses the session yet.
+fixture is `tests/sdk_consumer/world_data.cpp`. The Editor packs its previews with
+the same session. See [Map World fields in the Editor](#map-world-fields-in-the-editor).
 
 ### Expand entities into elements
 
@@ -2548,12 +2547,94 @@ input in one pass and more than eight in one configuration.
 A pass can read two external inputs and two graph-owned Buffers. WebGPU
 guarantees eight storage buffers per stage, so a `wgsl` build admits one external
 input per pass and reports the limit for a second one. CPU graph execution
-rejects external inputs. The Editor has no control for `external_input`: add it
-to the graph file as shown. **Edit buffer sizing** keeps it.
+rejects external inputs. [Map World fields in the Editor](#map-world-fields-in-the-editor)
+adds the Buffer for you. **Edit buffer sizing** keeps its `external_input`.
 
 `tests/sdk_consumer/external_inputs` is a complete host. One graph paints each
 active edge's direction as a color, a second stores what every accessor returned,
 and both read one publication with 0, 2 and 4 of 4 records active.
+
+### Map World fields in the Editor
+
+The **World Data** window fills a named graph input from entities of the open
+World, without host code. It saves `ludus.world-data.json` beside
+`ludus.project.json`. The graph package keeps the shader struct and capacity,
+so it stays free of World IDs and project tags.
+
+Before you start, save the record struct in a
+[shared `.luslh` file](#create-a-shared-shader-file) of the package and open a
+project graph named `main.lurender.json`. Open a World too.
+
+1. Right-click the empty canvas and choose **World Data → New World Data…**, or
+   use **Tools → World Data**. For a Buffer that is already an external input,
+   right-click its node and choose **Map World Data…**.
+2. In **Selection**, choose a **Component** and optionally a **Required tag**,
+   **Kind or shape** and **State**. **Listed entities** with **Use World
+   Selection** binds exact entities of this World instead. **Locate** selects
+   one match in the World and **Highlight All** selects every match.
+3. In **Extraction**, keep **Read Component** for one record per entity. An
+   operation of a registered provider yields several elements per entity. Set
+   its target space, coverage, limit and conditions before mapping.
+4. In **Output Layout**, name the **Graph input**, choose the struct and set the
+   **Capacity**. The table lists each field's type and byte offset.
+5. In **Mapping**, drag a **World source** onto a **Shader field**. With the
+   keyboard, select both and press Return. The field's context menu lists the
+   compatible sources, **Constant…** and **Clear**. **Auto Map…** proposes
+   sources and gives the reason for each one. It maps only the rows you accept.
+6. Check the records at the bottom of the window. Select a row and choose
+   **Locate** to find the entity, and the element, that it came from.
+7. Choose **Apply** (Ctrl+Return, or Command+Return on a Mac). Connect a new
+   Buffer to a scene compute pass, then **Build & Preview**. **Save** writes the
+   declaration. Saving the project writes it as well.
+
+![The World Data window with a drag from World sources to shader fields: OriginWorld reads the position, both directions read pose axes, and two packed records are listed below](images/world-data-mapping.png)
+
+Three lines above the records tell the states apart:
+
+| Line | What it describes |
+| --- | --- |
+| **Draft** | Whether your edits are applied and saved |
+| **Packed preview** | The version, active count, bytes and reason for the last pack of the draft |
+| **Admitted render** | The version, active count and upload size that the drawn graph reads |
+
+The counts read **Matched sources → Extracted elements → Active records →
+Capacity**. Too many records are an error, never a truncated array. After a
+failure the window and the drawn graph keep the last valid version.
+
+![The graph canvas with Properties hidden and the World Data window on its Extraction tab: a test provider's operation, target space, coverage and one element condition, with the counts of sources, elements, records and capacity](images/world-data-extraction.png)
+
+#### Repair a mapping
+
+A schema or shader edit can leave a mapping that no longer fits. The field names
+the cause and offers a repair when one is known, such as **Remove Mapping** for a
+field that the struct no longer has. The confirmation lists what changes and
+**Cancel** is its default. The repair is one Undo step.
+
+![The Mapping tab after a shader edit: one field reports its changed type, and the repair button names the change](images/world-data-repair.png)
+
+| Message | Next step |
+| --- | --- |
+| The drawn graph was built with another capacity or record layout | **Build & Preview Graph** in **Output Layout**. The previous image stays until then. |
+| More records than the capacity | Raise **Capacity**, or narrow the selection. |
+| The file changed on disk or cannot be read | **Reload** to use the file, or **Replace File** to keep the declarations open here. |
+
+#### Know the limits
+
+- Every declaration has **World** scope and follows **Inputs Changed**. The
+  Editor packs after an edit has resolved parents and poses. Poses of a playing
+  Sequence are not included.
+- **Apply** can change the graph's Buffer and the declaration. Each document
+  keeps its own Undo step, and the window says when both changed.
+- The window selects by component or by listed entities. Named collections and
+  sources on a second entity need [host packing](#pack-world-data-from-typed-host-values).
+- A vector field needs a vector source. The window does not combine three number
+  properties into one vector.
+- No production provider ships yet, so projects see only **Read Component**. The
+  first provider is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
+- An installed player does not read `ludus.world-data.json`. The host publishes
+  its own records until [#4209](https://github.com/The-Ludus-Project/Ludus/issues/4209).
+- The browser Editor opens and edits declarations. It cannot reflect a struct,
+  so it neither packs nor draws records.
 
 ### Access an ordered Buffer by port name
 

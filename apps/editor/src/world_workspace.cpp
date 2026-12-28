@@ -7605,13 +7605,28 @@ void WorldWorkspace::RestoreSession(const QJsonObject& state)
 }
 bool WorldWorkspace::SelectEntity(const QString& id)
 {
-    if (Document_.Entity(id).isEmpty() == true)
+    return SelectEntities({id});
+}
+bool WorldWorkspace::SelectEntities(const QStringList& ids)
+{
+    QStringList existing;
+    for (const QString& id : ids)
+    {
+        if (Document_.Entity(id).isEmpty() == false && existing.contains(id) == false)
+        {
+            existing.append(id);
+        }
+    }
+    if (existing.isEmpty() == true)
     {
         return false;
     }
-    mEntitySearch->RevealEntity(id);
-    mSelectedEntities = {id};
-    Selected_ = id;
+    for (const QString& id : existing)
+    {
+        mEntitySearch->RevealEntity(id);
+    }
+    mSelectedEntities = existing;
+    Selected_ = existing.first();
     Render();
     QTreeWidgetItem* currentOrNull = mEntities->currentItem();
     if (currentOrNull != nullptr)

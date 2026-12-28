@@ -21,6 +21,7 @@
 #include "internal/rendering_layouts.h"
 #include "internal/target_platforms.h"
 
+#include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/base/types.h>
 
 #include <QByteArray>
@@ -86,6 +87,8 @@ class RendererWorkspace;
 class ProjectRenderingSettings;
 class RenderCallbackPanel;
 class GraphBindingsDocument;
+class WorldDataDocument;
+class WorldDocumentData;
 class GraphBindingsSettings;
 struct GraphBindingScope;
 enum class WorldGraphBindingCommand : foundation::uint8;
@@ -328,6 +331,11 @@ private:
     [[nodiscard]] QString getGraphBindingRemovalBlock(const QStringList& paths) const;
     /// Show Project Settings' Render graph bindings with scope selected and the choices focused.
     void showGraphBindings(const GraphBindingScope& scope);
+    /// Create the World Data declarations, and let them follow the World.
+    void setupWorldData();
+    void addWorldDataMenu(QMenu& inoutToolsMenu);
+    /// Save edited declarations. False after telling the author why the file was not written.
+    [[nodiscard]] bool saveWorldData();
     /// The World route: show the open World's graph choices, give it its own, or return it to the shared ones.
     void editWorldGraphBindings(WorldGraphBindingCommand command);
     /// The canvas route: bind a project root (project-relative main.lurender.json) to Worlds and scenes.
@@ -444,6 +452,10 @@ private:
     /// The project's World and scene graph bindings draft, shared by Project Settings, the World and the canvas.
     GraphBindingsDocument* mGraphBindingsOrNull = nullptr;
     GraphBindingsSettings* mGraphBindingsSettingsOrNull = nullptr;
+    /// The project's World Data declarations, shared by the graph canvas and the World Data window.
+    WorldDataDocument* mWorldDataOrNull = nullptr;
+    /// The World document as those declarations read it.
+    foundation::UniquePtr<WorldDocumentData> mWorldDocumentData;
     QWidget* ProjectSettings_ = nullptr;
     AudioWorkspace* Audio_ = nullptr;
     ContentWorkspace* Content_ = nullptr;

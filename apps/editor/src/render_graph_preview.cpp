@@ -31,6 +31,7 @@
 #include "internal/render_graph_resources.h"
 #include "internal/render_graph_world_members.h"
 #include "internal/render_target_reader.h"
+#include "internal/world_data_render_feed.h"
 
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -490,8 +491,9 @@ QString DescribeEmptyExternalInputs(const renderer::RenderGraph& graph)
     {
         return {};
     }
-    return QStringLiteral("No World Data is published here for %1, so the graph reads 0 active records. Run the "
-                          "project's host to publish them with RenderGraphActivation::SetExternalInput.")
+    return QStringLiteral("No World Data is published here for %1, so the graph reads 0 active records. Right-click "
+                          "the graph canvas and choose World Data to map its records. A game host publishes them with "
+                          "RenderGraphActivation::SetExternalInput.")
         .arg(names.join(QStringLiteral(", ")));
 }
 
@@ -805,6 +807,7 @@ struct RenderGraphPreview::State final
     rhi::RasterShaderDescription CompositeVertex{};
     rhi::RasterShaderDescription CompositeFragment{};
     renderer::RenderGraphActivation Activation;
+    WorldDataRenderFeed WorldData;
     RenderTargetReader Reader;
     GraphDisplayFrames Display;
     bool ShouldPresentDirectly = false;
@@ -1157,6 +1160,7 @@ RenderGraphPreview::~RenderGraphPreview()
     mState->Reader.Release();
     mState->Pixels.Reset();
     mState->Inspector.Release();
+    mState->WorldData.Release();
     mState->Activation.Reset();
 }
 
@@ -1207,7 +1211,7 @@ bool RenderGraphPreview::initializeActivation(rhi::DeviceHandle device)
                       .arg(DescribeRasterStatus(initialized)));
         return false;
     }
-    // The preview has no producer for World Data yet. An empty set keeps the graph drawable; GetDisplayStatus says so.
+    // An input without World Data reads an empty set, which keeps the graph drawable; GetDisplayStatus says so.
     state.Activation.SetMissingExternalInput(renderer::RenderGraphMissingExternalInput::UseEmpty);
     // Later generations adopt the requested recording mode when they activate.
     static_cast<void>(state.Activation.SetExecution(state.Execution));
@@ -1359,6 +1363,7 @@ void RenderGraphPreview::Detach() noexcept
     state.ReadbackTimer.invalidate();
     state.Inspector.Release();
     state.InspectionTimer.invalidate();
+    state.WorldData.Release();
     state.Activation.Reset();
     state.Device = {};
     state.Surface = {};
@@ -2050,6 +2055,25 @@ void RenderGraphPreview::SetCamera(const renderer::ViewDescription& view, uint64
     state.Extraction.View = view;
     state.Extraction.Revision = revision;
 }
+void RenderGraphPreview::SetWorldData(const QVector<WorldDataRecordSet>& records)
+{
+    State& state = *mState;
+    state.WorldData.SetRecords(records);
+    const renderer::RenderGraphActivationReport report = state.Activation.GetReport();
+    if (report.Candidate == renderer::RenderGraphCandidateState::Failed &&
+        report.CandidateFailureStage == renderer::RenderGraphFailureStage::ExternalInputs &&
+        state.RequestedPath.isEmpty() == false)
+    {
+        // The replacement was refused for its records alone, so new ones can make it drawable without another build.
+        static_cast<void>(Load(state.RequestedPath, state.RasterFallbackPath, state.RequestedSource));
+    }
+}
+
+WorldDataRenderState RenderGraphPreview::GetWorldDataState(const QString& input) const
+{
+    return mState->WorldData.GetState(input);
+}
+
 void RenderGraphPreview::SetPassValues(const QVector<RenderGraphPassValue>& values)
 {
     mState->PassValues = values;
@@ -2369,7 +2393,9 @@ bool RenderGraphPreview::HasPendingWork() const noexcept
            state.Capture.HasPendingWork() == true || state.Results.IsBusy() == true ||
            state.DetectorCells.IsBusy() == true ||
            (canPrepare == true &&
-            (state.HasPendingPreparation == true || candidate == renderer::RenderGraphCandidateState::Preparing ||
+            (state.HasPendingPreparation == true ||
+             (state.IsAttached == true && state.WorldData.HasPendingWork() == true) ||
+             candidate == renderer::RenderGraphCandidateState::Preparing ||
              (candidate == renderer::RenderGraphCandidateState::NeedsUpdate && state.HasExtraction == true)));
 }
 bool RenderGraphPreview::HasGpuFrame() const noexcept
@@ -2621,6 +2647,7 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
         state.Inspector.Release();
         dropResults();
         state.ValuedPasses.clear();
+        state.WorldData.Release();
         state.Activation.Reset();
         state.Active = {};
         state.Candidate = {};
@@ -2772,6 +2799,7 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
     }
     mPresentedGeneration = state.RenderedGeneration;
     mPresentedRevision = state.RenderedRevision;
+    state.WorldData.Present(mPresentedRevision);
     mPresentedView = state.RenderedView;
     mHasPresentedView = state.HasRenderedView;
     mPresentedSession = state.Session;
@@ -2961,6 +2989,15 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
     {
         Q_EMIT Changed();
     }
+    if (const renderer::RenderGraph* activatedOrNull = state.Activation.GetActiveOrNull();
+        hasActivated == true && activatedOrNull != nullptr)
+    {
+        state.WorldData.AcceptUpdate(*activatedOrNull, state.UpdatedRevision);
+    }
+    if (state.WorldData.Advance(state.Device, state.Activation) == true)
+    {
+        Q_EMIT WorldDataReady();
+    }
     const bool hasCandidateRefused = state.Extraction.Revision == state.UpdatedRevision &&
                                      state.RefusingCandidateSerial != 0 &&
                                      state.RefusingCandidateSerial == state.Candidate.Serial;
@@ -3039,6 +3076,10 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         if (IsAccepted(updated) == true)
         {
             state.RecordSubmittedView(state.Extraction, view);
+            if (activeOrNull != nullptr)
+            {
+                state.WorldData.AcceptUpdate(*activeOrNull, state.Extraction.Revision);
+            }
             state.MaterialStatusRevision = state.Extraction.Revision;
             state.MaterialStatus =
                 graphReport.SceneDiagnostics.ErrorBindings == 0

@@ -56,6 +56,8 @@
 #include "internal/theme_colour.h"
 #include "internal/timing_panel.h"
 #include "internal/workspace_style.h"
+#include "internal/world_data_document.h"
+#include "internal/world_document_data.h"
 #include "internal/world_json_references.h"
 #include "internal/world_workspace.h"
 #include <ludus/foundation/profiling/profiling.hpp>
@@ -1123,6 +1125,7 @@ void MainWindow::BuildMenus()
     });
 #endif
     toolsMenu->setObjectName(QStringLiteral("toolsMenu"));
+    addWorldDataMenu(*toolsMenu);
     // The Configuration document works without a project, so it stays reachable when the Explorer hides it.
     toolsMenu->addAction(QStringLiteral("&Configuration"), this, [this]() {
         static_cast<void>(mDocuments->OpenDocument(Configuration_));
@@ -1533,6 +1536,11 @@ bool MainWindow::SaveProjectSettings()
     {
         static_cast<void>(mGraphBindingsOrNull->Save());
     }
+    if (saveWorldData() == false)
+    {
+        StatusLabel_->setText(QStringLiteral("The World Data was not saved. Its edits remain in the draft."));
+        return false;
+    }
     const ResultCode result = Controller_->Save();
     if (result == ResultCode::Conflict)
     {
@@ -1684,6 +1692,7 @@ void MainWindow::OnStateChanged()
             // The bindings file sits beside ludus.project.json; a reload restarts its draft from disk.
             mGraphBindingsOrNull->SetProject(
                 QFileInfo(QFileInfo(state.DescriptorPath).absolutePath()).canonicalFilePath());
+            mWorldDataOrNull->SetProject(QFileInfo(QFileInfo(state.DescriptorPath).absolutePath()).canonicalFilePath());
             SetProjectWorkspace(root, true);
             // After the saved tab layout is restored, reopen any unsaved buffer
             // the journal held and re-anchor its draft to the current baseline.
@@ -1706,6 +1715,7 @@ void MainWindow::OnStateChanged()
     {
         SetProjectWorkspace({}, false);
         mGraphBindingsOrNull->SetProject({});
+        mWorldDataOrNull->SetProject({});
         World_->SetProject({}, state.ProjectEpoch);
         Scripts_->SetProject({}, {}, {});
         Renderer_->SetProject({}, state.ProjectEpoch);
@@ -2185,8 +2195,10 @@ void MainWindow::RenderCapabilities()
     mUseEditorEngineButtonOrNull->setEnabled(shouldOfferEditorEngine && SetupProjectAction_->isEnabled());
     const bool canSaveRendering = caps.CanEdit == true && Renderer_->IsDirty() == true && Renderer_->CanSave() == true;
     const bool canSaveBindings = caps.CanEdit == true && mGraphBindingsOrNull->IsDirty() == true;
-    ProjectSaveButton_->setEnabled((caps.CanSave == true || canSaveRendering == true || canSaveBindings == true) &&
-                                   Content_->Importing() == false);
+    const bool canSaveWorldData = caps.CanEdit == true && mWorldDataOrNull->IsDirty() == true;
+    ProjectSaveButton_->setEnabled(
+        (caps.CanSave == true || canSaveRendering == true || canSaveBindings == true || canSaveWorldData == true) &&
+        Content_->Importing() == false);
     mRenderingSettingsOrNull->SetProjectEditable(caps.CanEdit);
     mGraphBindingsSettingsOrNull->SetProjectEditable(caps.CanEdit);
 #if defined(Q_OS_WASM)
@@ -2825,8 +2837,12 @@ bool MainWindow::ConfirmProjectChange(const QString& action)
 {
     CommitProjectFields();
     const bool areBindingsDirty = mGraphBindingsOrNull->IsDirty() == true;
+    if (Renderer_->ConfirmLeaveWorldData() == false)
+    {
+        return false;
+    }
     if (Controller_->State().Document != DocumentState::ProjectLoaded ||
-        (Controller_->State().Dirty() == false && areBindingsDirty == false))
+        (Controller_->State().Dirty() == false && areBindingsDirty == false && mWorldDataOrNull->IsDirty() == false))
     {
         return true;
     }
@@ -2848,6 +2864,10 @@ bool MainWindow::ConfirmProjectChange(const QString& action)
                                      ? QStringLiteral("The graph bindings could not be saved. Repair them in Project "
                                                       "Settings, then try again.")
                                      : mGraphBindingsOrNull->GetMessage());
+            return false;
+        }
+        if (saveWorldData() == false)
+        {
             return false;
         }
         return Controller_->State().Dirty() == false || SaveProjectSettings();

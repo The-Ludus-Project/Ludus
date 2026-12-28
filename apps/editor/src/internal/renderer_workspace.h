@@ -110,6 +110,11 @@ class RenderScriptActions;
 class RenderScriptController;
 class RenderScriptPanel;
 class RenderScriptPreview;
+class WorldDataDocument;
+class WorldDataEditor;
+class WorldDataGraphHost;
+class WorldDataLiveSet;
+class WorldDataWorld;
 // RG3 Renderer workspace: edits one render-graph package through the typed
 // RenderGraphDocument, and runs validation, builds and runtime cooking through
 // the shared `ludus render-graph` backend on explicit immutable draft snapshots.
@@ -531,6 +536,32 @@ public:
     /// The project's graph bindings draft, borrowed for the window's lifetime: configuration renames and
     /// deletions it names as a starting choice are refused here with their repair. Null disables the check.
     void SetGraphBindings(const GraphBindingsDocument* bindingsOrNull);
+    /// Connect the project's World Data declarations, borrowed for the window's lifetime. The canvas then edits them,
+    /// and the graph preview draws their packed records. Call once.
+    void SetWorldData(WorldDataDocument& inoutDocument);
+    /// Follow the World draft and selection that World Data reads, after every change. The document is borrowed until
+    /// the next call; null closes the World.
+    void SetWorldDataWorld(const WorldDataWorld* worldOrNull, const QString& key, const QStringList& selection);
+    /// Services behind the World Data window, or null before SetWorldData. Element providers connect here.
+    [[nodiscard]] LUDUS_INLINE WorldDataGraphHost* GetWorldDataHostOrNull() const noexcept
+    {
+        return mWorldDataHostOrNull;
+    }
+    /// The World Data window, or null before it first opens.
+    [[nodiscard]] LUDUS_INLINE WorldDataEditor* GetWorldDataEditorOrNull() const noexcept
+    {
+        return mWorldDataEditorOrNull;
+    }
+    /// Open the World Data window on a new declaration, for an existing input or, when input is empty, for a new one.
+    /// @return False, with the reason in the status line, when the open graph cannot hold World Data.
+    bool NewWorldData(const QString& input = {});
+    /// Open the World Data window on a saved or draft declaration. False when it does not exist or the author keeps
+    /// the edits the window holds.
+    bool EditWorldData(const QString& entry);
+    /// Ask about edits that the World Data window has not applied. False keeps them.
+    [[nodiscard]] bool ConfirmLeaveWorldData();
+    /// Add New World Data and the declarations of the open graph.
+    void PopulateWorldDataMenu(QMenu& inoutMenu);
     /// The open graph's project-relative main.lurender.json when it is a project package root; empty for the
     /// built-in graph, a library file or a graph outside the project.
     [[nodiscard]] QString GetProjectRootGraphPath() const;
@@ -769,6 +800,8 @@ Q_SIGNALS:
     void NodeFieldsChanged(QWidget* editOriginOrNull);
     /// A node edit or shader navigation failed; includes the cause and repair instruction.
     void NodeOperationFailed(const QString& message);
+    /// Select World entities that a World Data input reads.
+    void WorldEntitiesRequested(const QStringList& entities);
     void JobFinished();
     /// What CanBuild, CanCreateGraph, IsJobActive or IsDirty report may have changed.
     void CommandsChanged();
@@ -845,6 +878,15 @@ private:
     bool applySceneIntent(foundation::uint32 intent, RenderGraphSceneDomainsEditor* editOriginOrNull);
     void populateSceneDomains(const QJsonObject& node, QFormLayout& outFields, QWidget& inoutParent);
     void addSceneDomainActions(QMenu& inoutMenu, const QJsonObject& node);
+    void refreshWorldDataContext();
+    [[nodiscard]] WorldDataEditor& getWorldDataEditor();
+    /// Canvas actions for the background when node is empty, or for an external Buffer node.
+    void addWorldDataActions(QMenu& inoutMenu, const QJsonObject& node);
+    void addWorldDataEntryAction(QMenu& inoutMenu, const QString& entry, const QString& text);
+    /// Mark the canvas nodes whose input starts with prefix.
+    void addWorldDataNotes(const QString& prefix, QMap<QString, RenderGraphScriptNote>& inoutNotes) const;
+    void publishWorldData();
+    void refreshWorldDataStates();
     void setupSceneParticipation();
     /// Select the Scene node that feeds the drawing graph; false with the reason in the panel.
     [[nodiscard]] bool revealDrawingScene();
@@ -1114,6 +1156,11 @@ private:
     RenderScriptPanel* mScriptPanelOrNull = nullptr;
     RenderLogicActions* mLogicActionsOrNull = nullptr;
     RenderLogicPanel* mLogicPanelOrNull = nullptr;
+    /// Borrowed project declarations and the owned children that read them; null before SetWorldData.
+    WorldDataDocument* mWorldDataOrNull = nullptr;
+    WorldDataGraphHost* mWorldDataHostOrNull = nullptr;
+    WorldDataLiveSet* mWorldDataLiveOrNull = nullptr;
+    WorldDataEditor* mWorldDataEditorOrNull = nullptr;
     QJsonObject mScriptWorld;
     GraphBindingScope mScriptTarget;
     /// Document revision the scripts were last checked for.
@@ -1316,6 +1363,8 @@ private:
     foundation::uint64 mProfiledDeviceSerial = 0;
     foundation::uint64 mPreviewRevision = 0;
     bool mArePreviewInputsDirty = true;
+    /// Uploaded World Data waits for a view revision that binds it.
+    bool mHasNewWorldData = false;
     QSize mPreviewTargetSize;
     QByteArray mPreviewSceneIdentity;
     /// World revision whose extraction reported mExtractionProblem.

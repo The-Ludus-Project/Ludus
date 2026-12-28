@@ -1369,8 +1369,12 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
     return snapshot, value, schemas, programs, techniques, counts, plans, library, graph_path, named_resources
 
 
-def inspect_buffer_stride(manifest, source, type_name, *, root, helper, compiler, cancel=None):
-    """Reflect one candidate record from a captured draft, without building or publishing the graph."""
+def inspect_buffer_layout(manifest, source, type_name, *, root, helper, compiler, cancel=None):
+    """Reflect one candidate record from a captured draft, without building or publishing the graph.
+
+    Returns its stride. A shared .luslh declaration also returns 'world_data': the fields and per-target keys of an
+    external World Data input, or the reason why the struct cannot be one.
+    """
     snapshot = Snapshot(root)
     require(type(type_name) is str and NAME.fullmatch(type_name), 'Schema', 'Buffer struct type',
             'Select a shader struct identifier.')
@@ -1394,16 +1398,37 @@ def inspect_buffer_stride(manifest, source, type_name, *, root, helper, compiler
             snapshot, _, schemas, programs, _, _, closures, _, _, _, _ = prepare_sources(
                 manifest, helper, root=root, compiler=compiler, cancel=cancel, allow_resource_upgrades=True,
                 inline_layout_source=source)
-            stride, _ = buffers.reflect_inline_record(
+            stride, shape = buffers.reflect_inline_record(
                 source, type_name, snapshot, stage, compiler, cancel, sys.modules[__name__],
                 programs, closures, schemas)
         else:
             language.lower_buffer_headers(snapshot, {source}, helper, sys.modules[__name__], cancel=cancel)
-            stride, _ = buffers.reflect_record(source, type_name, snapshot, stage, compiler, cancel,
-                                               sys.modules[__name__])
+            stride, shape = buffers.reflect_record(source, type_name, snapshot, stage, compiler, cancel,
+                                                   sys.modules[__name__])
         snapshot.verify()
         checkpoint(cancel)
-    return stride
+    layout = {'stride': stride}
+    if source.endswith(language.HEADER_SUFFIX):
+        layout['world_data'] = describe_world_record(shape, stride, f'{source}::{type_name}', type_name)
+    return layout
+
+
+def describe_world_record(shape, stride, where, type_name):
+    """Describe a reflected struct as an external World Data input, with the digests that its producer publishes."""
+    from .render_graph_execution import TARGET_CODES
+    this = sys.modules[__name__]
+    try:
+        fields = buffers.world_record_fields(shape, stride, this, where)
+    except ToolingError as error:
+        return {'problem': error.message}
+    declaration = {'version': buffers.EXTERNAL_INPUT_VERSION}
+    return {'fields': fields, 'keys': {target: buffers.external_record_key(declaration, type_name, stride, fields,
+                                                                           target, this) for target in TARGET_CODES}}
+
+
+def inspect_buffer_stride(manifest, source, type_name, **options):
+    """Return only the stride of inspect_buffer_layout."""
+    return inspect_buffer_layout(manifest, source, type_name, **options)['stride']
 
 
 def select_graph_programs(plans, techniques, *, reachable_only=False):

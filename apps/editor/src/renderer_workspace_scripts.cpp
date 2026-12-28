@@ -90,6 +90,7 @@ void RendererWorkspace::refreshScriptContext()
     }
     mScriptsOrNull->SetContext(context);
     refreshLogicSources();
+    refreshWorldDataContext();
     if (mHasUncheckedScripts == true || mScriptRevision != mDocument.GetRevision())
     {
         mHasUncheckedScripts = false;
@@ -155,6 +156,7 @@ void RendererWorkspace::refreshScriptNotes()
             note.IsProblem = note.IsProblem == true || isProblem == true;
         }
     }
+    addWorldDataNotes(prefix, notes);
     mCanvas->SetScriptNotes(notes);
 }
 
