@@ -105,6 +105,8 @@ struct WorldDataSession::State final : variables::Evaluator
     WorldDataSource* SourceOrNull = nullptr;
     WorldDataJobRunner* RunnerOrNull = nullptr;
     WorldDataCounters Counters;
+    foundation::Array<uint8> Snapshot;
+    foundation::Array<uint8> Outputs;
     uint64 Activation = 0;
     uint64 Revision = 0;
     /// Whether Present is reading the source.
@@ -189,6 +191,50 @@ struct WorldDataSession::State final : variables::Evaluator
         inoutDeclaration.Work.Staged.Swap(inoutJob.Bytes);
     }
 
+    [[nodiscard]] variables::Ticket FindProducer(uint64 run) const noexcept
+    {
+        for (usize i = 0; run != 0 && i < Declarations.GetSize(); ++i)
+        {
+            if (Declarations[i].ProducerRun == run)
+            {
+                return {static_cast<uint32>(i), run};
+            }
+        }
+        return {};
+    }
+
+    [[nodiscard]] WorldDataStatus StartProducer(Declaration& inoutDeclaration,
+                                                const variables::Invocation& invocation) noexcept
+    {
+        const WorldDataStatus status = inoutDeclaration.EncodeSnapshot(Snapshot);
+        if (status != WorldDataStatus::Ready)
+        {
+            return status;
+        }
+        const usize bytes = inoutDeclaration.GetDefinition().Producer.OutputBytes;
+        if (Outputs.TryResize(bytes) == false)
+        {
+            return internal::Fail(inoutDeclaration.Error,
+                                  WorldDataStatus::OutOfMemory,
+                                  "Free memory and retry project extraction");
+        }
+        const render_callbacks::Request request
+        {
+            .Context = { .Why = invocation.Why, .Run = invocation.Run },
+            .Inputs = Snapshot,
+            .OutputBytes = static_cast<uint32>(bytes),
+        };
+        render_callbacks::Status result;
+        LUDUS_REQUIRE(inoutDeclaration.ExecutorOrNull != nullptr);
+        if (inoutDeclaration.ExecutorOrNull->Start(request, Outputs, result) == true)
+        {
+            return inoutDeclaration.FinishProducer(result, Outputs);
+        }
+        inoutDeclaration.IsRunning = true;
+        inoutDeclaration.ProducerRun = invocation.Run;
+        return WorldDataStatus::Ready;
+    }
+
     [[nodiscard]] variables::Outcome Evaluate(const variables::Invocation& invocation) noexcept override
     {
         if (IsPresenting == false || SourceOrNull == nullptr)
@@ -196,11 +242,28 @@ struct WorldDataSession::State final : variables::Evaluator
             return variables::Outcome::Busy;
         }
         Declaration& declaration = Declarations[invocation.Operation];
+        if (declaration.ExecutorOrNull != nullptr && invocation.CanDefer == false)
+        {
+            return variables::Outcome::Busy;
+        }
         declaration.Pending.IsAnnounced = true;
         declaration.Pending.ShouldRun = false;
         const variables::Ticket ticket{ .Operation = invocation.Operation, .Run = invocation.Run };
         WorldDataStatus status = declaration.Gather(*SourceOrNull, Revision, Counters);
-        if (status == WorldDataStatus::Ready)
+        if (status == WorldDataStatus::Ready && declaration.ExecutorOrNull != nullptr)
+        {
+            status = StartProducer(declaration, invocation);
+            if (declaration.IsRunning == true)
+            {
+                ++Counters.Jobs;
+                return variables::Outcome::Deferred;
+            }
+            if (status == WorldDataStatus::Ready)
+            {
+                Counters.PackedBytes += declaration.Work.Staged.GetSize();
+            }
+        }
+        else if (status == WorldDataStatus::Ready)
         {
             Counters.PackedBytes += declaration.Work.Staged.GetSize();
             if (invocation.CanDefer == true && TryStartJob(declaration, ticket) == true)
@@ -236,6 +299,12 @@ struct WorldDataSession::State final : variables::Evaluator
             jobOrNull->State = PackingJob::Phase::Abandoned;
         }
         Declaration& declaration = Declarations[ticket.Operation];
+        if (declaration.ProducerRun != 0)
+        {
+            LUDUS_REQUIRE(declaration.ExecutorOrNull != nullptr);
+            declaration.ProducerRun = 0;
+            declaration.ExecutorOrNull->Stop(ticket.Run);
+        }
         declaration.Restore();
         declaration.IsRunning = false;
         ++Counters.Failures;
@@ -376,6 +445,10 @@ WorldDataSession::WorldDataSession() noexcept = default;
 
 WorldDataSession::~WorldDataSession() noexcept
 {
+    if (mState.Get() != nullptr)
+    {
+        mState->Schedule.Retire();
+    }
     LUDUS_REQUIRE(HasJobs() == false, "Report every accepted World Data job before destroying its session.");
 }
 
@@ -407,6 +480,16 @@ WorldDataStatus WorldDataSession::Activate(BorrowedView<const WorldDataDeclarati
     for (usize i = 0; i < count; ++i)
     {
         outError = { .Declaration = i };
+        for (usize j = 0; j < i; ++j)
+        {
+            if (declarations[i].ExecutorOrNull != nullptr &&
+                declarations[i].ExecutorOrNull == declarations[j].ExecutorOrNull)
+            {
+                return internal::Fail(outError,
+                                      WorldDataStatus::InvalidPlan,
+                                      "Give each project producer its own executor");
+            }
+        }
         const WorldDataStatus status = compiled[i].Compile(declarations[i], FIRST_REVISION, outError);
         if (status != WorldDataStatus::Ready)
         {
@@ -435,6 +518,16 @@ WorldDataSession::Replace(usize declaration, const WorldDataDeclaration& replace
     {
         return internal::Fail(outError, WorldDataStatus::InvalidPlan, "Replace an active World Data declaration");
     }
+    for (usize i = 0; i < mState->Declarations.GetSize(); ++i)
+    {
+        if (i != declaration && replacement.ExecutorOrNull != nullptr &&
+            replacement.ExecutorOrNull == mState->Declarations[i].ExecutorOrNull)
+        {
+            return internal::Fail(outError,
+                                  WorldDataStatus::InvalidPlan,
+                                  "Give each project producer its own executor");
+        }
+    }
     internal::Definition definition;
     const WorldDataStatus status = internal::CompileDefinition(replacement, definition, outError);
     if (status != WorldDataStatus::Ready)
@@ -447,6 +540,7 @@ WorldDataSession::Replace(usize declaration, const WorldDataDeclaration& replace
     {
         LUDUS_REQUIRE(state.Schedule.Cancel(static_cast<uint32>(declaration)) == Progress::Ready);
     }
+    target.ExecutorOrNull = replacement.ExecutorOrNull;
     target.SetDefinition(foundation::Move(definition), ++state.Revision);
     target.Error = {};
     outError = {};
@@ -576,6 +670,52 @@ Progress WorldDataSession::Complete(WorldDataJob& inoutJob) noexcept
         return state.Schedule.Complete(job.Ticket, isPacked);
     }
     return Progress::Stale;
+}
+
+Progress WorldDataSession::CompleteProducer(uint64 run,
+                                            const render_callbacks::Status& status,
+                                            BorrowedView<const uint8> outputs) noexcept
+{
+    if (mState.Get() == nullptr || mState->Check() != Progress::Ready)
+    {
+        return mState.Get() == nullptr ? Progress::Stale : mState->Check();
+    }
+    State& state = *mState;
+    const variables::Ticket ticket = state.FindProducer(run);
+    if (ticket.Run == 0)
+    {
+        return Progress::Stale;
+    }
+    Declaration& declaration = state.Declarations[ticket.Operation];
+    declaration.ProducerRun = 0;
+    const bool isReady = declaration.FinishProducer(status, outputs) == WorldDataStatus::Ready;
+    if (isReady == true)
+    {
+        state.Counters.PackedBytes += declaration.Work.Staged.GetSize();
+    }
+    else
+    {
+        declaration.Error.Declaration = ticket.Operation;
+    }
+    return state.Schedule.Complete(ticket, isReady);
+}
+
+Progress WorldDataSession::CancelProducer(usize declaration) noexcept
+{
+    if (mState.Get() == nullptr || mState->Check() != Progress::Ready)
+    {
+        return mState.Get() == nullptr ? Progress::Stale : mState->Check();
+    }
+    if (declaration >= mState->Declarations.GetSize() || mState->Declarations[declaration].ProducerRun == 0)
+    {
+        return Progress::Stale;
+    }
+    const Progress status = mState->Schedule.Cancel(static_cast<uint32>(declaration));
+    if (status == Progress::Ready)
+    {
+        mState->Declarations[declaration].Pending.ShouldRun = true;
+    }
+    return status;
 }
 
 uint64 WorldDataSession::GetRevision() const noexcept

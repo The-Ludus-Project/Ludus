@@ -13,8 +13,10 @@ import struct
 
 from compile_raster import (DuplicateRasterBinding, glsl_interface, glsl_varyings, raster_interface,
                             share_glsl_fetch_samplers, uniform_shape, wgsl_contract)
-from compile_shader import (compact_metal_indentation, dxil_shader_hash, entry, explain_unsupported_float64, reject_metal_float64,
-                            reject_metal_raster_double_float, relative_line_directives, restore_metal_noinline, run)
+from compile_shader import (SPIRV_HEADER_WORDS, SPIRV_ID_BOUND, SPIRV_WORD_BYTES, SPIRV_WORD_COUNT_SHIFT, compact_metal_indentation,
+                            dxil_shader_hash, entry, explain_unsupported_float64, reject_metal_float64,
+                            reject_metal_raster_double_float, relative_line_directives, restore_metal_noinline,
+                            reverse_vertical_derivatives, run, spirv_binary)
 
 
 def varying_interface(point, stage):
@@ -250,11 +252,6 @@ SPIRV_INSTRUCTION = re.compile(r'^(?:%[\w.]+\s*=\s*)?(Op\w+)\b')
 SPIRV_NUMBERED_ID = re.compile(r'%\d+\b')
 # A `;` comment outside string literals, which may contain `;` and escaped quotes.
 SPIRV_COMMENT = re.compile(r'^((?:[^";]|"(?:[^"\\]|\\.)*")*);.*$')
-SPIRV_HEADER_WORDS = 5
-SPIRV_ID_BOUND = 3
-SPIRV_OPCODE_MASK = 0xFFFF
-SPIRV_WORD_COUNT_SHIFT = 16
-SPIRV_WORD_BYTES = 4
 
 
 def spirv_instructions(text):
@@ -276,20 +273,6 @@ def spirv_instructions(text):
             continue
         result.append(SPIRV_NUMBERED_ID.sub(canonical_id, ' '.join(code.split())))
     return result
-
-
-def spirv_binary(module):
-    """Yield the opcode and original words of each instruction in a bounded module."""
-    if len(module) % SPIRV_WORD_BYTES != 0 or len(module) < SPIRV_HEADER_WORDS * SPIRV_WORD_BYTES:
-        raise RuntimeError('RG1 SPIR-V module is truncated')
-    words = struct.unpack('<%dI' % (len(module) // SPIRV_WORD_BYTES), module)
-    index = SPIRV_HEADER_WORDS
-    while index < len(words):
-        length = words[index] >> SPIRV_WORD_COUNT_SHIFT
-        if length == 0 or index + length > len(words):
-            raise RuntimeError('RG1 SPIR-V instruction length is invalid')
-        yield words[index] & SPIRV_OPCODE_MASK, words[index:index + length]
-        index += length
 
 
 def count_spirv_instructions(module):
@@ -363,9 +346,11 @@ GLSL_LINE_EXTENSION = '#extension GL_GOOGLE_cpp_style_line_directive : require'
 def translate_glsl(translator, module, destination, stage, *, with_lines=False):
     """Use the build's ES translation and interface rewrites for both copies."""
     options = ['--emit-line-directives'] if with_lines else []
-    run([translator, str(module), '--version', '300', '--es', '--fixup-clipspace', *options,
+    binary = destination.with_suffix('.glsl-es.spv')
+    binary.write_bytes(reverse_vertical_derivatives(module.read_bytes()))
+    run([translator, str(binary), '--version', '300', '--es', '--fixup-clipspace', *options,
          '--output', str(destination)])
-    cross = json.loads(run([translator, str(module), '--reflect']))
+    cross = json.loads(run([translator, str(binary), '--reflect']))
     code, varyings = glsl_varyings(destination.read_text(), cross, stage)
     return share_glsl_fetch_samplers(code, cross), cross, varyings
 

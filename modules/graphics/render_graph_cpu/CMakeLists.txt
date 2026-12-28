@@ -10,15 +10,23 @@ target_sources(
         src/resource_store.cpp
         src/texture.cpp
         src/internal/dispatch.cpp
+        src/internal/kernel_bindings.cpp
+        src/internal/kernel_call.cpp
+        src/internal/parallel.cpp
+        src/internal/raster_pass.cpp
+        src/internal/raster_plan.cpp
         src/internal/texel_codec.cpp
         src/internal/texture_view.cpp
+        src/internal/triangle_setup.cpp
     PUBLIC
         FILE_SET public_headers
         TYPE HEADERS
         BASE_DIRS include
         FILES
+            include/ludus/graphics/render_graph_cpu/binding.hpp
             include/ludus/graphics/render_graph_cpu/executor.hpp
             include/ludus/graphics/render_graph_cpu/kernel.hpp
+            include/ludus/graphics/render_graph_cpu/raster.hpp
             include/ludus/graphics/render_graph_cpu/resource_store.hpp
             include/ludus/graphics/render_graph_cpu/status.hpp
             include/ludus/graphics/render_graph_cpu/texture.hpp
@@ -50,6 +58,7 @@ if(LUDUS_BUILD_TESTS)
         PRIVATE
             tests/executor_tests.cpp
             tests/kernel_tests.cpp
+            tests/raster_tests.cpp
             tests/resource_store_tests.cpp
             tests/texture_tests.cpp
     )

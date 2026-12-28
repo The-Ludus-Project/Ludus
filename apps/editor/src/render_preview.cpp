@@ -2312,6 +2312,8 @@ bool RenderPreview::describeFiniteView(uint32 width,
     }
     view.WorldGrid = MakeViewportGrid(view, GetFocusDistance(), options);
     view.Atmosphere = makeShownAtmosphere();
+    view.Rain = mHasEnvironmentPreview == true && mEnvironmentPreview.HasWeather == true ? mEnvironmentPreview.Rain
+                                                                                         : Scene_.Rain;
     outView = view;
     return true;
 }

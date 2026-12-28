@@ -84,10 +84,10 @@ records source evidence and explicit departures.
 [Roadmap #3947](https://github.com/The-Ludus-Project/Ludus/issues/3947) covers ordinary rendering,
 headless jobs and debugging. This section is the execution contract. The offline package
 builder and [`Ludus::RenderGraphCpu`](../modules/graphics/render-graph-cpu.md), which runs
-ordered compute passes over host memory, are available today. So are
+ordered compute and raster passes over host memory, are available today. So are
 [scene compute passes](../modules/graphics/render-graph-cpu.md#run-scene-compute-passes) with
-ComputeBvh or TriangleLoop queries. Rasterization and whole configurations are not, and there
-is no CPU device selector in the shipping player, CLI or Editor yet.
+ComputeBvh or TriangleLoop queries. Whole configurations are not, and there is no CPU device
+selector in the shipping player, CLI or Editor yet.
 
 ### One graph across devices
 
@@ -198,8 +198,12 @@ rasterizer nor the graph scheduler.
 [CPU2](https://github.com/The-Ludus-Project/Ludus/issues/4171) owns admission and artifacts.
 [CPU3](https://github.com/The-Ludus-Project/Ludus/issues/4172) supplies
 [dispatch and resources](../modules/graphics/render-graph-cpu.md), with its
-[baseline gaps](../modules/graphics/render-graph-cpu.md#baseline-gaps), for [raster](https://github.com/The-Ludus-Project/Ludus/issues/4173) and
-[scene queries](https://github.com/The-Ludus-Project/Ludus/issues/4174).
+[baseline gaps](../modules/graphics/render-graph-cpu.md#baseline-gaps).
+[CPU4](https://github.com/The-Ludus-Project/Ludus/issues/4173) adds
+[raster passes](../modules/graphics/render-graph-cpu.md#rasterize-authored-stages) and their
+[comparison with a GPU](../modules/graphics/render-graph-cpu.md#compare-with-a-gpu), which rejects derivatives
+instead of evaluating quads. [CPU5](https://github.com/The-Ludus-Project/Ludus/issues/4174) adds
+[scene compute passes](../modules/graphics/render-graph-cpu.md#run-scene-compute-passes).
 [CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) joins them in the CLI and
 installed SDK. [Editor capture and stepping](https://github.com/The-Ludus-Project/Ludus/issues/4176)
 and [host and device qualification](https://github.com/The-Ludus-Project/Ludus/issues/4177)
@@ -946,12 +950,15 @@ combining revisions or waiting for all streams to settle.
 
 ### Extend the producer
 
-A custom CPU function receives only declared typed snapshot fields and
-bounded output writers. Support one record per match first, then a collection
-operation for variable output counts, reductions or related buffers. Keep
-one writer per version and commit related outputs together. Reuse the
-isolated C++ worker and installed host boundary. Luau and visual transforms
-can later implement that same contract. Reject hidden reads and cycles.
+WD9 supplies [native project C++ extraction](../development/render-graph-authoring.md#compute-world-data-in-project-c).
+The generated adapter runs in the preview worker or through the player's static
+registry. The plan copies column metadata and the producer digest. A host owns
+the executor separately. A record producer keeps incremental row selection.
+A collection producer reads the whole affected selection and writes keyed
+elements. Its source dependency index stays separate from the published element
+keys so a removed output cannot hide a later source change. Both use the usual
+checked packing plan and publish atomically. Only World columns can be inputs.
+Luau, visual producers and related multi-buffer writes remain future work.
 
 For expensive dynamic data, compare CPU packing with a GPU preparation
 subgraph that reads static local geometry and changing transforms. Schedule

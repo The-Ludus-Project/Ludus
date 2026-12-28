@@ -5,10 +5,14 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
+#include <ludus/runtime/render_callbacks/session.hpp>
+#include <ludus/runtime/render_callbacks/value_codec.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 using namespace ludus::runtime::world_data;
 using namespace ludus::runtime::world_data::tests;
+namespace callbacks = ludus::runtime::render_callbacks;
 using ludus::content::Digest;
 using ludus::content::identity_records::WorldQueryCardinality;
 using ludus::foundation::math::kHalfPi;
@@ -40,6 +44,56 @@ constexpr WorldElementPredicate RIGHT_SIDE{ .Field = "Edge.Side", .Value = 1 };
     }
     return status;
 }
+
+constexpr usize ROWS_PER_MATCH = 2;
+
+/// A producer collection of two rows per entity: its X position and the opposite.
+class PairExecutor final : public callbacks::Executor
+{
+public:
+    bool Start(const callbacks::Request& request,
+               BorrowedView<uint8> outOutputs,
+               callbacks::Status& outStatus) noexcept override
+    {
+        callbacks::ValueReader reader({request.Inputs.GetDataOrNull() + callbacks::DIGEST_BYTES,
+                                       request.Inputs.GetSize() - callbacks::DIGEST_BYTES});
+        callbacks::ValueWriter writer(outOutputs);
+        uint32 count = 0;
+        bool isValid = reader.Transfer(count) == true && writer.Transfer(count * uint32{ROWS_PER_MATCH}) == true;
+        for (uint32 match = 0; isValid == true && match < count; ++match)
+        {
+            StaticArray<float32, FLOAT3_LANES> positionWorld{};
+            isValid = reader.Transfer(positionWorld) == true && writer.Transfer(match) == true &&
+                      writer.Transfer(uint32{0}) == true && writer.Transfer(positionWorld[0]) == true &&
+                      writer.Transfer(match) == true && writer.Transfer(uint32{1}) == true &&
+                      writer.Transfer(-positionWorld[0]) == true;
+        }
+        outStatus = isValid == true ? callbacks::Succeed()
+                                    : callbacks::Fail(callbacks::Outcome::Failed, "Repair the test producer");
+        return true;
+    }
+
+    void Stop(uint64) noexcept override {}
+};
+
+constexpr WorldDataColumn PAIR_READ
+{
+    .Input = {"OriginWorld", HostType::Float32, FLOAT3_LANES, "m", "World"},
+    .Kind = WorldDataColumnKind::PositionWorld,
+};
+constexpr ludus::runtime::render_script_staging::WorldRecordInput PAIR_OUTPUT{"Offset", HostType::Float32, 1, "m"};
+constexpr WorldRecordField PAIR_FIELD{"Offset", ValueType::Float32, 1, 0};
+constexpr WorldRecordMapping PAIR_MAPPING{ .Destination = "Offset", .Unit = "m" };
+constexpr WorldRecordKey PAIR_KEY{ludus::content::render_graph_format::ShaderTarget::Metal, {{3}}};
+constexpr WorldDataProducer PAIR_PRODUCER
+{
+    .Digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    .Mode = ExtractionMode::Collection,
+    .InputCapacity = KNIFE_CAPACITY,
+    .OutputCapacity = EDGE_CAPACITY,
+    .Columns = {&PAIR_READ, 1},
+    .Outputs = {&PAIR_OUTPUT, 1},
+};
 } // namespace
 
 TEST_CASE("A declaration accepts only element operations, domains and types that the provider supports")
@@ -748,4 +802,60 @@ TEST_CASE("A declaration can switch between one row per entity and expanded elem
     REQUIRE(records.IsExpanded == true);
     REQUIRE(records.IsRemapped == true);
     REQUIRE(records.GetActiveCount() == 0);
+}
+
+TEST_CASE("A declaration can switch between expanded elements and a producer collection but not combine them")
+{
+    FenceFixture fixture;
+    fixture.World.Add("a", 1).Position.X = 1;
+    fixture.World.Add("b", 2).Position.X = 2;
+    fixture.Activate();
+    REQUIRE(fixture.Present().GetActiveCount() == 6);
+    const WorldDataDeclaration expanded = fixture.Declaration;
+
+    PairExecutor executor;
+    WorldDataDeclaration combined = expanded;
+    combined.Columns = {};
+    combined.ProducerOrNull = &PAIR_PRODUCER;
+    combined.ExecutorOrNull = &executor;
+    WorldDataError error;
+    REQUIRE(fixture.Session.Replace(0, combined, error) == WorldDataStatus::InvalidPlan);
+    REQUIRE(error.Message.View().find("element operation") != std::string_view::npos);
+
+    fixture.Declaration = combined;
+    fixture.Declaration.Elements = {};
+    fixture.Declaration.Layout = {"Main/pairs", PAIR_KEY, sizeof(float32), EDGE_CAPACITY, {&PAIR_FIELD, 1}};
+    fixture.Declaration.Mappings = {&PAIR_MAPPING, 1};
+    fixture.Replace();
+    WorldDataRecords records = fixture.Present();
+    REQUIRE(records.IsExpanded == false);
+    REQUIRE(records.IsRemapped == true);
+    REQUIRE(records.Elements.IsEmpty() == true);
+    REQUIRE(records.ExtractedCount == 0);
+    REQUIRE(records.GetActiveCount() == 2 * ROWS_PER_MATCH);
+    REQUIRE(records.Members[1].Key.View() == "a#00000001");
+    REQUIRE(ReadFloat(records, 1, 0) == -1);
+    REQUIRE(records.Removed.GetSize() == 2);
+    REQUIRE(records.Removed[0].View() == "a");
+
+    // The next version has entity keys again, so every collection key is gone.
+    fixture.World.Remove("b");
+    fixture.Declaration = expanded;
+    fixture.Replace();
+    records = fixture.Present();
+    REQUIRE(records.IsExpanded == true);
+    REQUIRE(records.IsRemapped == true);
+    REQUIRE(records.Members.GetSize() == 1);
+    REQUIRE(records.Members[0].Key.View() == "a");
+    REQUIRE(records.GetActiveCount() == EDGES_PER_POST);
+    REQUIRE(records.RemovedElements.IsEmpty() == true);
+    REQUIRE(records.Removed.GetSize() == 2 * ROWS_PER_MATCH);
+    REQUIRE(records.Removed[3].View() == "b#00000001");
+
+    // Later versions compare entities with entities.
+    fixture.World.Remove("a");
+    fixture.Commit({ .Entity = "a", .Kind = WorldChangeKind::Structure });
+    records = fixture.Present();
+    REQUIRE(records.Removed.GetSize() == 1);
+    REQUIRE(records.Removed[0].View() == "a");
 }

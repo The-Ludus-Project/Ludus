@@ -1,3 +1,4 @@
+#include <ludus/graphics/renderer/rain.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
@@ -471,6 +472,7 @@ ViewDescription MakeRasterPassView(const ViewDescription& source,
         pass.Selection == format::DrawSelection::Transparent)
     {
         view.WorldGrid.IsVisible = false;
+        view.Rain = {};
     }
     return view;
 }
@@ -4580,6 +4582,19 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     {
         ViewDescription& admittedCamera = state.AdmittedCameras[cameraIndex];
         admittedCamera = cameras[cameraIndex];
+        if (IsValidRain(admittedCamera.Rain) == false)
+        {
+            return Status::InvalidDescription;
+        }
+        if (state.Programs.HasClusteredDeferred == false)
+        {
+            if (admittedCamera.Rain.Intensity > 0 || admittedCamera.Rain.Wetness > 0 ||
+                admittedCamera.Rain.ReceiverWetness > 0)
+            {
+                unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::Rain);
+            }
+            admittedCamera.Rain = {};
+        }
         if (admittedCamera.Atmosphere.IsEnabled == true)
         {
             if (renderer::GetWorldFeatureSupport(state.Programs, WorldFeature::AtmosphereSky) ==

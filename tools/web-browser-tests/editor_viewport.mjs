@@ -146,6 +146,13 @@ function isNeutral(pixel) {
 function isWarm(pixel) {
   return pixel[0] > pixel[1] + 30 && pixel[0] > pixel[2] + 30;
 }
+// Nothing blocks the fixture's directional light, so every row of its flat triangle has one color. A shadow map
+// that stores its depth slope in the wrong direction shadows the triangle in horizontal bands (#4407).
+function assertEvenlyLit(image, reference, api) {
+  assert.ok(image.rowSpread <= 2, `${api} Lit must not shadow itself: rows differ by ${image.rowSpread} of 255`);
+  assert.ok(image.geometry.every((value, index) => Math.abs(value - reference.geometry[index]) <= 2),
+    `${api} Lit color ${image.geometry} must match WebGPU's ${reference.geometry}`);
+}
 async function shot(page, name) {
   const box = await canvas(page).boundingBox();
   assert.ok(box && box.width > 1 && box.height > 1);
@@ -170,9 +177,20 @@ async function shot(page, name) {
   }
   const geometry = [0, 1, 2].map(channel => geometryPatch.map(pixel => pixel[channel])
     .sort((a, b) => a - b)[Math.floor(geometryPatch.length / 2)]);
+  // The largest channel difference down the triangle, in rows above the World axes and the viewport's status text.
+  const columnRows = Array.from({length: 40}, (_, row) => {
+    const offset = ((Math.floor(image.height / 2) - 50 + row) * image.width + sampleX) * 4;
+    return image.data.subarray(offset, offset + 3);
+  });
+  const rowSpread = Math.max(...[0, 1, 2].map(channel => {
+    const values = columnRows.map(pixel => pixel[channel]);
+    return Math.max(...values) - Math.min(...values);
+  }));
   report.geometrySamples ??= {};
   report.geometrySamples[name] = geometry;
-  return {bytes, lit, warm, geometry, center: [...image.data.subarray(center, center + 3)],
+  report.rowSpreads ??= {};
+  report.rowSpreads[name] = rowSpread;
+  return {bytes, lit, warm, geometry, rowSpread, center: [...image.data.subarray(center, center + 3)],
     width: image.width, height: image.height};
 }
 async function waitForPixels(page, name, predicate) {
@@ -282,6 +300,7 @@ async function qualifyViewport() {
   await rendered(page, beforeRecovery, true);
   const recovered = await waitForPixels(page, 'recovered-lit', image => image.warm > 50 && isWarm(image.geometry));
   assert.ok(recovered.warm > 50 && isWarm(recovered.geometry));
+  assertEvenlyLit(recovered, recovered, 'WebGPU');
   report.cases.push('Synthetic delayed/rejected preparation retains prior pixels, then successfully publishes recovery');
   await click(page, PROJECT_SETTINGS_TAB.x, PROJECT_SETTINGS_TAB.y);
   await page.waitForTimeout(200);
@@ -319,7 +338,9 @@ async function qualifyViewport() {
   await rendered(fallback, beforeFallbackLit);
   const fallbackLit = await waitForPixels(fallback, 'webgl2-lit', image => image.warm > 50 && isWarm(image.geometry));
   assert.ok(fallbackLit.warm > 50 && isWarm(fallbackLit.geometry), 'WebGL 2 Lit must shade the authored material');
+  assertEvenlyLit(fallbackLit, recovered, 'WebGL 2');
   report.cases.push('Missing WebGPU falls back to WebGL 2 with Solid and shadowed Lit pixels');
+  report.cases.push('A flat surface facing a directional light has no self-shadowing on WebGL 2 and matches WebGPU');
   await fallback.close();
   // WebGPU without an adapter fails asynchronously, after the device was admitted; the import must keep
   // waiting for the WebGL 2 retry rather than read the stopped WebGPU device as a stopped viewport.

@@ -1487,6 +1487,41 @@ TEST_CASE("default deferred mesh area lights illuminate a receiver with CPU chec
         {
             ordinary = fixture.Pixels;
         }
+        // Isolate the dielectric highlight on a black receiver. At half film the wet ramp takes 0.94
+        // roughness to 0.625, matching the dry control. Only F0 changes, from 0.04 to 0.02.
+        if (shouldUsePrepass == false)
+        {
+            renderer::ViewDescription& camera = fixture.Cameras[0];
+            const renderer::SceneShaderMaterial dryReceiver = materials[0];
+            const math::Vector3 originalEmission = materials[1].Emission;
+            materials[0].BaseColor = {};
+            for (const bool shouldUseWorkLight : {false, true})
+            {
+                camera.ShouldShowWorkLight = shouldUseWorkLight;
+                // With reverse depth the orthographic work light starts at Z = 1 and points toward the receiver.
+                camera.Depth = renderer::DepthConvention::ReverseZ;
+                materials[1].Emission = shouldUseWorkLight == true ? math::Vector3{} : math::Vector3{400, 0, 0};
+                materials[0].Roughness = 0.625F;
+                camera.Rain.Wetness = 0;
+                REQUIRE(update() == rhi::RasterStatus::Ready);
+                render();
+                const float32 dryRed = fixture.Pixels[center];
+                materials[0].Roughness = 0.94F;
+                camera.Rain.Wetness = 0.5F;
+                REQUIRE(update() == rhi::RasterStatus::Ready);
+                render();
+                const float32 wetRed = fixture.Pixels[center];
+                CAPTURE(shouldUseWorkLight, dryRed, wetRed);
+                CHECK(dryRed > 12);
+                CHECK(dryRed < 250);
+                CHECK(math::Abs(dryRed - 2 * wetRed) <= 4);
+            }
+            camera.Rain = {};
+            camera.Depth = renderer::DepthConvention::Conventional;
+            camera.ShouldShowWorkLight = false;
+            materials[0] = dryReceiver;
+            materials[1].Emission = originalEmission;
+        }
         // Keep the camera, exposure and geometry fixed. The lens is directly visible off to the right.
         const usize lens = GetPixel(WIDTH * 9 / 10, HEIGHT / 2);
         const math::Vector3 glow = materials[1].Emission;

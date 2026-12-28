@@ -58,6 +58,23 @@ contract's non-indexed, zero-base-vertex fullscreen triangle this is identical i
 value on every backend; it leaves the SPIR-V entry (`main`), reflection, WGSL
 entries and WGSL/std140 layout unchanged (verified).
 
+### Vertical derivatives keep one direction on every backend
+
+WebGL renders every pass bottom-up, and the RHI flips the rows of a finished
+color target for sampling. `dFdy` therefore differences rows in the opposite
+order from `ddy` on Vulkan, Metal, D3D12 and WebGPU. The row flip cannot correct
+a derivative that a shader stored in a texel: the shadow atlas stores depth
+slopes, and lit surfaces shadowed themselves in horizontal bands
+([issue 4407](https://github.com/The-Ludus-Project/Ludus/issues/4407)).
+
+The shader helper corrects this for every GLSL ES artifact, so authored shaders
+need no backend branch. Before translation, `reverse_vertical_derivatives`
+(`cmake/shaders/compile_shader.py`) negates the operand of each `OpDPdy` in the
+module given to SPIRV-Cross. The fullscreen, raster and render-graph paths write
+that module as `<artifact>.glsl-es.spv`; the emitted text is still not patched.
+The Vulkan module and the WGSL, Metal and DXIL artifacts are unchanged.
+`fwidth` and lengths of derivatives do not depend on the direction.
+
 ### Helper and generated descriptions
 
 `ludus_compile_shader` gains `LUDUS_SPIRV_CROSS` (required on web, optional natively);

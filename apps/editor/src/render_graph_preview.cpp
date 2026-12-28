@@ -407,9 +407,11 @@ QString DescribeUnrenderedWorldFeatures(const QString& configuration, renderer::
                                 : QStringLiteral(" Call %1 from a ray callback, as the World features table in "
                                                  "Render Preview shows.")
                                       .arg(functions.join(QStringLiteral(" and ")));
+    const bool isMissingRain = (features & renderer::GetWorldFeatureBit(renderer::WorldFeature::Rain)) != 0;
     const bool hasOnlyMissingFoliage = features == renderer::GetWorldFeatureBit(renderer::WorldFeature::Foliage);
     const QString disableHelp =
-        hasOnlyMissingAurora == true    ? QStringLiteral("turn off Northern lights in Atmosphere Properties")
+        isMissingRain == true           ? QStringLiteral("select a graph that supports these World features")
+        : hasOnlyMissingAurora == true  ? QStringLiteral("turn off Northern lights in Atmosphere Properties")
         : hasOnlyMissingFoliage == true ? QStringLiteral("turn off Dynamic GI if it is on")
                                         : QStringLiteral("disable the Atmosphere entity in the World");
     return QStringLiteral("World features not rendered: %1. %2 draws the World without them. %3%4 Turn on Force "

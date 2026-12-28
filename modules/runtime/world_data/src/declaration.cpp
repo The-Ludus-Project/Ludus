@@ -73,6 +73,7 @@ WorldDataStatus
 Declaration::Compile(const WorldDataDeclaration& declaration, uint64 revision, WorldDataError& outError) noexcept
 {
     const WorldDataStatus status = CompileDefinition(declaration, mDefinition, outError);
+    ExecutorOrNull = declaration.ExecutorOrNull;
     MarkFull(revision);
     return status;
 }
@@ -197,24 +198,13 @@ bool Declaration::markDirtyMembers(bool isEveryRowDirty) noexcept
     return true;
 }
 
+// The previous version may hold the rows of a producer collection, whose keys are not entity keys.
 bool Declaration::findRemovedMembers() noexcept
 {
-    const Array<WorldQueryMember>& previous = mIndex.Selection.Members;
-    usize old = 0;
-    for (const uint32 kept : Work.Elements.Previous)
+    const Array<WorldQueryMember>& next = getCandidateIndex().Selection.Members;
+    for (const WorldQueryMember& member : getPublishedMembers())
     {
-        for (; kept != NO_ROW && old < kept; ++old)
-        {
-            if (Work.Removed.TryAdd(previous[old].Key) == false)
-            {
-                return false;
-            }
-        }
-        old += kept == NO_ROW ? 0 : 1;
-    }
-    for (; old < previous.GetSize(); ++old)
-    {
-        if (Work.Removed.TryAdd(previous[old].Key) == false)
+        if (FindMember(next, member.Key.View()) == next.GetSize() && Work.Removed.TryAdd(member.Key) == false)
         {
             return false;
         }
@@ -262,7 +252,8 @@ Declaration::expand(WorldDataSource& inoutSource, bool isEveryRowDirty, WorldDat
     }
     Work.IsReplacing = Work.IsSelecting == true || Work.IsRemapped == true;
     const usize rowCount = Work.Elements.Next.Rows.GetSize();
-    if (findRemovedMembers() == false || Work.ChangedRows.TryEnsureCapacity(rowCount) == false ||
+    if ((Work.IsSelecting == true && findRemovedMembers() == false) ||
+        Work.ChangedRows.TryEnsureCapacity(rowCount) == false ||
         (Work.IsReplacing == true && Work.Bytes.TryResize(rowCount * mDefinition.Stride) == false))
     {
         return failMemory();
@@ -270,12 +261,18 @@ Declaration::expand(WorldDataSource& inoutSource, bool isEveryRowDirty, WorldDat
     return WorldDataStatus::Ready;
 }
 
+const Array<WorldQueryMember>& Declaration::getPublishedMembers() const noexcept
+{
+    return mPublished.IsCollection == true ? mPublished.Collected : mIndex.Selection.Members;
+}
+
 // Merge the published and selected members, both in ascending key order. A row is copied when its entity
 // kept its row data: no committed change marked it and its authored fields have the same revision.
 bool Declaration::planSelectedRows(bool isEveryRowDirty) noexcept
 {
-    const Array<WorldQueryMember>& previous = mIndex.Selection.Members;
-    const Array<WorldQueryMember>& next = Work.Next.Selection.Members;
+    const Array<WorldQueryMember>& previous = getPublishedMembers();
+    const Array<WorldQueryMember>& next =
+        mDefinition.Producer.IsCollection == true ? Work.Collected : Work.Next.Selection.Members;
     if (Work.Origins.TryResize(next.GetSize()) == false ||
         Work.Bytes.TryResize(next.GetSize() * mDefinition.Stride) == false)
     {
@@ -389,6 +386,7 @@ Declaration::Gather(WorldDataSource& inoutSource, uint64 revision, WorldDataCoun
         }
     }
     const bool isEveryRowDirty = Work.IsFull == true || (Work.IsReadingShared == true && isSharedChanged() == true);
+    const Index& index = getCandidateIndex();
     const bool isExpanded = mDefinition.Elements.IsActive();
     if (isExpanded == true)
     {
@@ -401,12 +399,25 @@ Declaration::Gather(WorldDataSource& inoutSource, uint64 revision, WorldDataCoun
     else
     {
         Work.Elements.Clear();
-        if ((Work.IsSelecting == true ? planSelectedRows(isEveryRowDirty) : planMarkedRows(isEveryRowDirty)) == false)
+        if (mDefinition.Producer.IsCollection == true)
+        {
+            // A collection may reduce or expand the selection. Plan output rows only after evaluation.
+            Work.IsReplacing = true;
+            if (Work.Rows.TryResize(index.Selection.Members.GetSize()) == false)
+            {
+                return failMemory();
+            }
+            for (usize row = 0; row < Work.Rows.GetSize(); ++row)
+            {
+                Work.Rows[row] = static_cast<uint32>(row);
+            }
+        }
+        else if ((Work.IsSelecting == true ? planSelectedRows(isEveryRowDirty) : planMarkedRows(isEveryRowDirty)) ==
+                 false)
         {
             return failMemory();
         }
     }
-    const Index& index = getCandidateIndex();
     const WorldDataStatus status = ReadRows(inoutSource,
                                             mDefinition,
                                             index.Selection.Members,
@@ -423,7 +434,8 @@ Declaration::Gather(WorldDataSource& inoutSource, uint64 revision, WorldDataCoun
         WriteElementLanes(mDefinition, mElements, Work.Elements, Work.Values);
     }
     inoutCounters.RowVisits += Work.Rows.GetSize();
-    if (Work.Staged.TryResize(Work.Rows.GetSize() * mDefinition.Stride) == false)
+    if (mDefinition.Producer.IsCollection == false &&
+        Work.Staged.TryResize(Work.Rows.GetSize() * mDefinition.Stride) == false)
     {
         return failMemory();
     }
@@ -445,7 +457,7 @@ WorldDataStatus Declaration::Pack() noexcept
 WorldDataStatus Declaration::FailPack(const render_script_staging::WorldRecordResult& result) noexcept
 {
     const BorrowedView<const uint32> members = getRowMembers();
-    const bool hasEntity = result.Row < members.GetSize();
+    const bool hasEntity = mDefinition.Producer.IsCollection == false && result.Row < members.GetSize();
     (void)Fail(Error,
                WorldDataStatus::InvalidValue,
                result.Repair,
@@ -522,6 +534,11 @@ bool Declaration::Publish(WorldDataCounters& inoutCounters) noexcept
         mElements.Publish();
     }
     mPublished.Elements.Swap(Work.Elements.Next);
+    mPublished.IsCollection = mDefinition.Producer.IsCollection;
+    if (mPublished.IsCollection == true)
+    {
+        mPublished.Collected.Swap(Work.Collected);
+    }
     if (Work.IsReadingShared == true)
     {
         mShared.Swap(Work.Shared);
@@ -595,7 +612,7 @@ WorldDataRecords Declaration::GetRecords(uint64 newestRevision) const noexcept
     records.Stride = mPublished.Stride;
     records.Capacity = mPublished.Capacity;
     records.Bytes = mPublished.Bytes;
-    records.Members = mIndex.Selection.Members;
+    records.Members = getPublishedMembers();
     records.ChangedRows = mPublished.ChangedRows;
     records.Removed = mPublished.Removed;
     records.IsExpanded = mPublished.IsExpanded;
