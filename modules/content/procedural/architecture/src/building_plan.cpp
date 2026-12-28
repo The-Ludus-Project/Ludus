@@ -41,12 +41,17 @@ bool IsNeighbor(PlanPoint a, PlanPoint b) noexcept
     return (a.X == b.X && (a.Z + 1 == b.Z || b.Z + 1 == a.Z)) || (a.Z == b.Z && (a.X + 1 == b.X || b.X + 1 == a.X));
 }
 
-GenerationStatus
-Reject(BuildingPlan& inoutPlan, PlanFailure failure, PlanPoint point, uint16 subject = 0, uint16 related = 0) noexcept
+struct DiagnosticIds final
+{
+    uint16 Subject = 0;
+    uint16 Related = 0;
+};
+
+GenerationStatus Reject(BuildingPlan& inoutPlan, PlanFailure failure, PlanPoint point, DiagnosticIds ids = {}) noexcept
 {
     inoutPlan.Failure = failure;
-    inoutPlan.Subject = subject;
-    inoutPlan.Related = related;
+    inoutPlan.Subject = ids.Subject;
+    inoutPlan.Related = ids.Related;
     inoutPlan.Conflict = point;
     return GenerationStatus::ConstraintFailed;
 }
@@ -150,7 +155,10 @@ GenerationStatus FillRooms(const BuildingInput& input, BuildingPlan& inoutPlan) 
                 PlanCell& cell = inoutPlan.Cells[Index({x, z}, input.Width)];
                 if (cell.Room != 0)
                 {
-                    return Reject(inoutPlan, PlanFailure::Occupancy, {x, z}, room.Room, cell.Room);
+                    return Reject(inoutPlan,
+                                  PlanFailure::Occupancy,
+                                  {x, z},
+                                  { .Subject = room.Room, .Related = cell.Room });
                 }
                 cell.Room = room.Room;
                 cell.Module = module;
@@ -173,7 +181,7 @@ GenerationStatus FillRooms(const BuildingInput& input, BuildingPlan& inoutPlan) 
                     PlanCell& cell = inoutPlan.Cells[Index({x, z}, input.Width)];
                     if (layer == 0 && cell.Room != 0)
                     {
-                        return Reject(inoutPlan, PlanFailure::Occupancy, {x, z}, cell.Room);
+                        return Reject(inoutPlan, PlanFailure::Occupancy, {x, z}, { .Subject = cell.Room });
                     }
                     cell.IsBlocked = true;
                 }
@@ -231,7 +239,7 @@ GenerationStatus CheckDoors(const BuildingInput& input, BuildingPlan& inoutPlan)
                     check = Clearance::Blocked;
                     if (inoutPlan.Failure == PlanFailure::None)
                     {
-                        Reject(inoutPlan, PlanFailure::Door, {x, z}, door.Id, cell.Room);
+                        Reject(inoutPlan, PlanFailure::Door, {x, z}, { .Subject = door.Id, .Related = cell.Room });
                     }
                 }
             }
@@ -264,7 +272,10 @@ GenerationStatus CheckDoors(const BuildingInput& input, BuildingPlan& inoutPlan)
         }
         if (hasOpening != relation.IsRequired)
         {
-            return Reject(inoutPlan, PlanFailure::Adjacency, {}, relation.First, relation.Second);
+            return Reject(inoutPlan,
+                          PlanFailure::Adjacency,
+                          {},
+                          { .Subject = relation.First, .Related = relation.Second });
         }
     }
     return GenerationStatus::Success;
@@ -356,7 +367,13 @@ GenerationStatus CheckRoute(const BuildingInput& input, BuildingPlan& inoutPlan)
     }
     if (hasOpened == false)
     {
-        return Reject(inoutPlan, PlanFailure::Action, action.At, action.Id, actionOrNull->Room);
+        return Reject(inoutPlan,
+                      PlanFailure::Action,
+                      action.At,
+                      {
+                          .Subject = action.Id,
+                          .Related = actionOrNull->Room,
+                      });
     }
     return Reject(inoutPlan, PlanFailure::Route, input.Goal);
 }
@@ -433,8 +450,7 @@ GenerationStatus Solve(const BuildingInput& input, GenerationCacheStore& inoutCa
             return Reject(inoutPlan,
                           PlanFailure::Action,
                           input.Action.At,
-                          input.Action.Id,
-                          inoutPlan.Find(input.Action.At)->Room);
+                          { .Subject = input.Action.Id, .Related = inoutPlan.Find(input.Action.At)->Room });
         }
     }
     return internal::TrySplitFacade(input, inoutCache, inoutPlan);

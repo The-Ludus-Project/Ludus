@@ -11,7 +11,7 @@ namespace ludus::content::procedural
 /// Maximum horizontal extent per axis of one bounded solve, in terrain cells.
 inline constexpr uint16 MAX_BUILDING_AXIS = 32;
 /// Most cells or route samples in a building.
-inline constexpr usize MAX_BUILDING_CELLS = MAX_BUILDING_AXIS * MAX_BUILDING_AXIS;
+inline constexpr usize MAX_BUILDING_CELLS = static_cast<usize>(MAX_BUILDING_AXIS) * MAX_BUILDING_AXIS;
 /// Maximum authored rectangles, openings or room relations per list.
 inline constexpr usize MAX_BUILDING_RULES = 64;
 

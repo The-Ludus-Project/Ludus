@@ -13,8 +13,8 @@ namespace ludus::world_demo::building
 using namespace content::procedural;
 namespace world = gameplay::world;
 
-inline constexpr usize MAX_INSTANCES = MAX_BUILDING_CELLS + MAX_BUILDING_AXIS * 2;
-inline constexpr usize MAX_PRODUCT_BYTES = 64 * 1024;
+inline constexpr usize MAX_INSTANCES = MAX_BUILDING_CELLS + static_cast<usize>(MAX_BUILDING_AXIS) * 2;
+inline constexpr usize MAX_PRODUCT_BYTES = usize{64} * 1024;
 inline constexpr GenerationCacheLimits CACHE_LIMITS{64, MAX_PRODUCT_BYTES};
 
 struct Placement final

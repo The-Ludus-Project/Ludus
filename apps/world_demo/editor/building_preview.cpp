@@ -32,7 +32,7 @@ constexpr uint64 ALTERNATE_SEED = 23;
 constexpr uint16 EDITED_WINDOW = 60;
 constexpr uint64 NS_PER_MS = 1000000;
 
-enum class Example
+enum class Example : foundation::uint8
 {
     Conflict,
     Repaired,

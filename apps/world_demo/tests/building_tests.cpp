@@ -345,7 +345,7 @@ TEST_CASE("Retiling the same sketch across distinct X and Z boundaries preserves
 {
     constexpr uint32 EDGE = 4;
     constexpr uint32 AXIS = EDGE + 1;
-    constexpr usize SAMPLES = AXIS * AXIS;
+    constexpr usize SAMPLES = static_cast<usize>(AXIS) * AXIS;
     constexpr usize PAGES = ROWS * COLUMNS / (EDGE * EDGE);
     Courtyard draft;
     BuildingSession session;
@@ -379,8 +379,8 @@ TEST_CASE("Retiling the same sketch across distinct X and Z boundaries preserves
 
         // The projection covers columns 0..4 across the -2/-1 seam. Shortening it
         // to 0..2 clears the second bay while leaving the two right branches intact.
-        constexpr PlanArea reduced{{0, 1}, 3, 1};
-        for (const PlanArea lot : {NEIGHBOR, reduced})
+        constexpr PlanArea REDUCED{{0, 1}, 3, 1};
+        for (const PlanArea lot : {NEIGHBOR, REDUCED})
         {
             draft.Input.Context = {&lot, 1};
             Accept(session, draft);
@@ -388,15 +388,15 @@ TEST_CASE("Retiling the same sketch across distinct X and Z boundaries preserves
             Accept(clean, draft);
             CHECK(ComputeGenerationDigest(session.GetProduct()) == ComputeGenerationDigest(clean.GetProduct()));
             CHECK(session.GetPreview().Reused == (order == 0 ? 2 : 4));
-            constexpr StaticArray<uint16, 8> expectedSlots{{0, 1, 32, 33, 64, 65, 96, 97}};
-            REQUIRE(session.GetPreview().Slots.GetSize() == expectedSlots.GetSize());
-            for (usize index = 0; index < expectedSlots.GetSize(); ++index)
+            constexpr StaticArray<uint16, 8> EXPECTED_SLOTS{{0, 1, 32, 33, 64, 65, 96, 97}};
+            REQUIRE(session.GetPreview().Slots.GetSize() == EXPECTED_SLOTS.GetSize());
+            for (usize index = 0; index < EXPECTED_SLOTS.GetSize(); ++index)
             {
                 const FacadeSlot& slot = session.GetPreview().Slots[index];
                 const uint16 expected =
                     slot.Start.X == 0 ? WALL : (slot.Start.X == 3 && lot.Width == 5 ? SCREEN : WINDOW);
                 CHECK(slot.Module == expected);
-                CHECK(slot.Identity.Slot == expectedSlots[index]);
+                CHECK(slot.Identity.Slot == EXPECTED_SLOTS[index]);
             }
         }
         draft.Input.Context = {};
@@ -569,8 +569,8 @@ TEST_CASE("Mixed terrain grid cuts retain every seam vertex supporting the court
     namespace graphics = ludus::graphics::terrain;
     using ludus::foundation::float32;
     constexpr uint32 AXIS = TILE_EDGE + 1;
-    constexpr usize SAMPLES = AXIS * AXIS;
-    constexpr usize LIMIT = TILE_EDGE * TILE_EDGE * 6;
+    constexpr usize SAMPLES = static_cast<usize>(AXIS) * AXIS;
+    constexpr usize LIMIT = static_cast<usize>(TILE_EDGE) * TILE_EDGE * 6;
     constexpr StaticArray<uint32, 2> STRIDES{{2, 4}};
     Courtyard draft;
     BuildingSession session;
