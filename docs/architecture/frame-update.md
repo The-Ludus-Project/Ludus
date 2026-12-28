@@ -422,6 +422,11 @@ bounded frame delta; gameplay collision or attack timing remains in fixed ticks.
 At pause, render current transforms without interpolation so the visible world
 matches the inspected tick exactly.
 
+The World demo's sprite clips are such an animation. After extraction, the
+application gives `SpriteAnimator` the time since the last presented frame, or
+zero while it is paused or hidden. The animator reads the `RenderFrame` and never
+writes to the World. See [Actor sprites](../examples/world-demo.md#actor-sprites).
+
 For normal interpolation, alpha is accumulator / tick duration. Interpolate
 previous-to-current transforms into `RenderFrame` without writing the result back
 to gameplay. This introduces roughly one simulation tick of visual delay, a
@@ -444,9 +449,8 @@ is single-threaded, and the renderer consumes the frame before its storage is
 reused. Reserve normal scene capacity during loading; required draw overflow is
 reported rather than quietly making entities disappear.
 
-The existing RHI only supports a bounded fullscreen rendering slice. A sprite or
-mesh adapter and its asset lifetime contract must be implemented separately;
-this design does not invent unavailable public draw calls. Required textures or
+The [sprite adapter](renderer-systems.md#atlas-backed-sprites) owns its atlas
+textures and their readiness. Required textures or
 meshes need loading readiness before level activation, or an explicit placeholder
 policy for optional visuals.
 

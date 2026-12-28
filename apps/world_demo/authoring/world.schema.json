@@ -534,6 +534,48 @@
           "unit": "metres"
         }
       ]
+    },
+    {
+      "id": "sprite_pose",
+      "label": "Sprite pose",
+      "help": "Holds an actor's sprite on one frame instead of playing its clip.",
+      "required": false,
+      "properties": [
+        {
+          "id": "frame",
+          "label": "Frame",
+          "type": "integer",
+          "default": 0,
+          "min": 0,
+          "max": 1023,
+          "help": "Zero-based slot: left to right, then top to bottom.",
+          "unit": ""
+        },
+        {
+          "id": "mirrored",
+          "label": "Mirrored",
+          "type": "boolean",
+          "default": false,
+          "help": "",
+          "unit": ""
+        }
+      ]
+    },
+    {
+      "id": "sprite_atlas",
+      "label": "Sprite atlas",
+      "help": "Replaces the built-in actor atlas. Add it to Level settings.",
+      "required": false,
+      "properties": [
+        {
+          "id": "file",
+          "label": "File",
+          "type": "string",
+          "default": "actors.luspr",
+          "help": "Atlas cooked by ludus-cook sprites, relative to the World file.",
+          "unit": ""
+        }
+      ]
     }
   ],
   "assets": []

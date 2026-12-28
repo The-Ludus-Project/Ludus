@@ -476,7 +476,11 @@ Status GameWorld::Spawn(const Recipe& recipe, EntityId& output) noexcept
     {
         return status;
     }
-    Visual visual{ .HalfExtent = extent };
+    Visual visual{ .HalfExtent = extent, .Pose = recipe.Pose };
+    if (recipe.Type != Kind::Exit)
+    {
+        visual.Sprite = recipe.Sprite.View() == "guard" ? ActorSprite::Guard : ActorSprite::Player;
+    }
     visual.Color[3] = 1;
     if (recipe.Type == Kind::Player)
     {
@@ -1714,7 +1718,16 @@ bool GameWorld::extractDraws(float32 alpha,
             outPlayerOrNull->Position = {static_cast<float64>(position.X), static_cast<float64>(position.Y), 0};
             outPlayerOrNull->BindingId = mRegistry.GetCreationSequence(mPlayer);
         }
-        Draw draw{ .Position = position, .HalfExtent = visual->HalfExtent, .Rotation = transform.Rotation };
+        Draw draw
+        {
+            .Position = position,
+            .HalfExtent = visual->HalfExtent,
+            .Rotation = transform.Rotation,
+            .Sprite = visual->Sprite,
+            .Pose = visual->Pose,
+            .Entity = entities[index],
+            .Step = {transform.Current.X - transform.Previous.X, transform.Current.Y - transform.Previous.Y},
+        };
         for (usize channel = 0; channel < DRAW_COLOR_CHANNELS; ++channel)
         {
             draw.Color[channel] = visual->Color[channel];

@@ -2232,6 +2232,7 @@ void WorldDocument::Clear()
     Loaded_ = false;
     mHistory.Reset();
     mPropertySession.clear();
+    mDirectory.clear();
 }
 bool WorldDocument::commit(const QJsonObject& candidate, QString& outError, const char* name)
 {

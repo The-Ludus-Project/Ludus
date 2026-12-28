@@ -57,10 +57,20 @@ struct Collider final
 {
     Vec2 HalfExtent{};
 };
+/// Sprite clip an actor draws. The clip has the name the World's `sprite` field uses.
+enum class ActorSprite : uint8
+{
+    /// A flat quad: the floor, collision, scatter, exits and dust.
+    None,
+    Player,
+    Guard
+};
 struct Visual final
 {
     Vec2 HalfExtent{};
     float32 Color[4] = {};
+    ActorSprite Sprite = ActorSprite::None;
+    SpritePose Pose{};
 };
 struct Health final
 {
@@ -112,6 +122,14 @@ struct Draw final
     Vec2 HalfExtent{};
     float32 Rotation = 0;
     float32 Color[4] = {};
+    /// Clip of an actor; None for every other draw.
+    ActorSprite Sprite = ActorSprite::None;
+    /// Authored still pose of an actor.
+    SpritePose Pose{};
+    /// Actor that presentation state such as an animation clock is keyed by.
+    EntityId Entity{};
+    /// Distance an actor moved in the last completed tick, in metres.
+    Vec2 Step{};
 };
 /// Most entities one world reserves.
 inline constexpr uint32 MAX_WORLD_ENTITIES = 48;

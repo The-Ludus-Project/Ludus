@@ -256,6 +256,61 @@ Use the [World workflow](../development/editor-workspace.md#s4-scene-authoring)
 for transforms, player/enemy/exit fields, collision boxes, camera/bounds and seed.
 The same saved World feeds both trusted preview and the sample player.
 
+### Actor sprites
+
+The player and guards play a six-frame walk from
+[actor.png](../../apps/world_demo/sprites/actor.png). They face the way they last
+moved and stand on the first frame when they stop. The art was drawn for Ludus and
+is covered by the repository's MIT licence. The two actors share its grey-scale
+frames and differ by tint.
+
+![The first room in the Editor's World viewport and in Play, with the same walk sprites at the same pixels](images/world-demo-sprites.png)
+
+To use your own art, draw a PNG grid and describe it in a recipe beside it:
+
+```json
+{
+  "schema": "ludus.sprite-sheet.v1",
+  "sheet": "actors.png",
+  "columns": 3,
+  "rows": 2,
+  "frames": 6,
+  "pivot": [16, 16],
+  "filter": "nearest",
+  "gutter": 1,
+  "trim": true,
+  "max_page_extent": 2048,
+  "clips": [
+    { "name": "player", "first": 0, "count": 6, "frame_milliseconds": 100, "loop": true },
+    { "name": "guard", "first": 0, "count": 6, "frame_milliseconds": 140, "loop": true }
+  ]
+}
+```
+
+Cook it into the World's folder. The command prints the page count, the occupancy
+including gutters and the file size.
+
+```bash
+out/build/linux-clang-development/modules/content/scene_cook/ludus-cook sprites my-worlds actors.sprites.json actors.luspr
+```
+
+Then add **Sprite atlas** to the World's Level settings and name the file. The path
+is relative to the World and cannot leave its folder. The atlas needs a `player`
+and a `guard` clip. **Sprite pose** on an actor holds one frame, mirrored or not,
+in place of its clip.
+
+A missing atlas, a page over the size limit or a frame outside the atlas stops the
+load. The Editor shows the reason in the World viewport and keeps the last image.
+The player prints it and exits with status 1. A session keeps the atlas it started
+with: use one atlas for all the rooms of a level pack.
+
+Clips advance on the presentation clock, after the ticks of a frame. They stop
+while the game is paused or its window is hidden. Gameplay cannot read them, so
+the replay hash is the same whichever frame shows. The
+[sprite contract](../architecture/renderer-systems.md#atlas-backed-sprites) covers
+filtering, layers and trimming. After changing the built-in art, regenerate its
+atlases with the `ludus_generate_world_demo_sprites` target.
+
 ### Scatter placements
 
 Each room may author a room-scoped scatter of static placements, the first
@@ -515,7 +570,8 @@ commit. Failure, cancellation and supersession release only the candidate.
 Later frames retire unused definitions. Shutdown releases the leases, cancels
 outstanding requests and drains the manager.
 
-The two procedural visual keys need no external asset loading or GPU leases.
+The two visual keys select clips of the session's sprite atlas, which stays on the GPU
+for the whole session.
 The old render frame is an owned value; the Renderer and its one quad mesh survive
 level changes. Browser loading returns between construction steps.
 
@@ -956,7 +1012,9 @@ RHI device; it keeps no shader of its own. `render_items` turns the extracted
 flat-material item over a shared unit quad, scaled by its half extent and rotated
 by its angle. The first draw is the room floor over the level bounds, in
 `ROOM_FLOOR_COLOR`. The draw's position in the frame becomes its depth key, so
-later draws cover earlier ones without blending. The gameplay camera sample
+later draws cover earlier ones without blending. Actors are drawn over that scene as
+[sprites](#actor-sprites) and leave out their quads. A live graph has no sprite
+stage and draws the quads. The gameplay camera sample
 becomes a reverse-Z orthographic view through the game's checked `camera_view`
 builder.
 

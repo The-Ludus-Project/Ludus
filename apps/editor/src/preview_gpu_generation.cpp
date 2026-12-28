@@ -268,6 +268,15 @@ PreviewGpuGeneration::~PreviewGpuGeneration() noexcept
     }
 }
 
+rhi::RasterStatus PreviewGpuGeneration::UpdateView(const renderer::ViewDescription& view,
+                                                   uint32 width,
+                                                   uint32 height,
+                                                   renderer::ViewReport& inoutReport) noexcept
+{
+    return ShouldDrawSprites() == true ? Sprites.UpdateView(Viewport, GetSnapshot(), view, width, height, inoutReport)
+                                       : Viewport.Update(GetSnapshot(), view, inoutReport);
+}
+
 PreviewPreparationStatus PreviewGpuGeneration::Prepare(rhi::SurfaceHandle surface, QString& outError) noexcept
 {
     if (mHasFailed == true)
@@ -807,15 +816,38 @@ bool PreviewGpuGeneration::prepareSnapshot(rhi::SurfaceHandle surface, QString& 
     {
         return prepareLighting(surface, outError);
     }
+    if (ShouldDrawSprites() == true)
+    {
+        const rhi::RasterStatus sprites = Sprites.Prepare(Device, Source.Sprites);
+        if (sprites == rhi::RasterStatus::Pending)
+        {
+            return true;
+        }
+        if (sprites == rhi::RasterStatus::Unsupported)
+        {
+            // This device's raster profile has no sprite pass; the objects keep their meshes.
+            CanDrawSprites = false;
+        }
+        else if (sprites != rhi::RasterStatus::Ready)
+        {
+            outError = QStringLiteral("The GPU could not upload the World's sprite atlas.");
+            return false;
+        }
+    }
     Array<renderer::SceneItem> items;
     if (items.TryResize(static_cast<usize>(Source.Objects.size())) == false)
     {
         return false;
     }
+    usize itemCount = 0;
     for (int32 i = 0; i < Source.Objects.size(); ++i)
     {
         const PreviewObject& object = Source.Objects[i];
-        renderer::SceneItem& item = items[i];
+        if (object.IsSprite == true && ShouldDrawSprites() == true)
+        {
+            continue;
+        }
+        renderer::SceneItem& item = items[itemCount++];
         item.Geometry = mMeshes[object.Mesh];
         item.Transform = object.Transform;
         item.Material.Color = Shading == PreviewShading::Solid ? math::Vector4{1, 1, 1, 1} : object.Tint;
@@ -841,8 +873,7 @@ bool PreviewGpuGeneration::prepareSnapshot(rhi::SurfaceHandle surface, QString& 
             }
         }
     }
-    if (IsAccepted(Renderer.CreateSnapshot(items.GetData(), static_cast<usize>(Source.Objects.size()), mSnapshot)) ==
-        false)
+    if (IsAccepted(Renderer.CreateSnapshot(items.GetData(), itemCount, mSnapshot)) == false)
     {
         return false;
     }

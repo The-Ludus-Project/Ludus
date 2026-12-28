@@ -42,11 +42,14 @@ add_executable(ludus_cook
     tool/environment_inputs.cpp
     tool/habitat_command.cpp
     tool/pack_command.cpp
+    tool/sprite_command.cpp
     tool/tool_output.cpp)
 set_target_properties(ludus_cook PROPERTIES OUTPUT_NAME ludus-cook)
 # The CLI supplies operating-system entropy for new UUIDs; the entropy target
 # avoids linking Platform's window backends into a command-line tool.
-target_link_libraries(ludus_cook PRIVATE Ludus::SceneCook Ludus::ContentIdentity Ludus::FoundationThreading Ludus::PlatformEntropy
+# `sprites` decodes its sheet with the importers' private image reader.
+target_include_directories(ludus_cook PRIVATE src)
+target_link_libraries(ludus_cook PRIVATE Ludus::SpriteAtlasWriter Ludus::SceneFormat Ludus::SceneCook Ludus::ContentIdentity Ludus::FoundationThreading Ludus::PlatformEntropy
     Ludus::EnvironmentPack Ludus::ProceduralBiome Ludus::ProceduralEnvironment Ludus::ContentTerrain Ludus::TerrainFormat Ludus::WeatherFormat
     Ludus::FoundationMath Ludus::FoundationParsingJson Ludus::FoundationStrings)
 if(WIN32)
@@ -54,6 +57,25 @@ if(WIN32)
     target_link_libraries(ludus_cook PRIVATE shell32)
 endif()
 ludus_apply_project_defaults(ludus_cook)
+
+# The World demo's atlases are checked in, so an installed-SDK build of the sample needs no cook step. Regenerate them
+# after changing a sheet, a recipe or the LUSPR writer; the checks below reject a stale one.
+if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
+    set(ludus_sprite_sheet_root "${PROJECT_SOURCE_DIR}/apps/world_demo")
+    add_custom_target(ludus_generate_world_demo_sprites
+        COMMAND ludus_cook sprites "${ludus_sprite_sheet_root}" sprites/actor.sprites.json sprites/actor.luspr
+        COMMAND ludus_cook sprites "${ludus_sprite_sheet_root}"
+            tests/sprites/marker.sprites.json tests/sprites/marker.luspr
+        COMMENT "Cooking the World demo's sprite atlases"
+        VERBATIM)
+    add_test(NAME ludus_world_demo_actor_sprites_current
+        COMMAND ludus_cook sprites "${ludus_sprite_sheet_root}" sprites/actor.sprites.json sprites/actor.luspr --check)
+    add_test(NAME ludus_world_demo_marker_sprites_current
+        COMMAND ludus_cook sprites "${ludus_sprite_sheet_root}"
+            tests/sprites/marker.sprites.json tests/sprites/marker.luspr --check)
+    set_tests_properties(ludus_world_demo_actor_sprites_current ludus_world_demo_marker_sprites_current PROPERTIES
+        LABELS "unit;content;generated-source" TIMEOUT 30)
+endif()
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)

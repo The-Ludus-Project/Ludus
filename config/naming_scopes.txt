@@ -33,6 +33,8 @@ tools/web-edge-parity-probe
 tools/web-render-variables-probe
 modules/content/string_dictionary
 modules/content/string_dictionary_format
+modules/content/sprite_format
+modules/content/sprite_atlas
 modules/content/sequence_format
 modules/content/sequence_content
 modules/content/foliage_format
@@ -168,6 +170,7 @@ apps/editor/src/geometry_document.cpp
 apps/editor/tests/geometry_document_tests.cpp
 apps/editor/tests/geometry_preview_tests.cpp
 modules/graphics/ui_render
+modules/graphics/sprites
 modules/graphics/ui_text
 modules/ui/include/ludus/ui/virtual_list.hpp
 modules/ui/src/virtual_list.cpp

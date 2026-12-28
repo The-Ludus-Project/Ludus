@@ -52,7 +52,14 @@ bool IsValidOverlayCoverage(math::Vector4 coverage) noexcept
         return true;
     }
     return coverage.X >= 0 && coverage.X <= 1 && coverage.Y >= 0 && coverage.Y <= 1 &&
-           (coverage.Z == 0 || coverage.Z == 1);
+           (coverage.Z == OVERLAY_SOLID_TAG || coverage.Z == OVERLAY_COVERAGE_TAG ||
+            (coverage.Z == OVERLAY_COLOR_ATLAS_TAG && (coverage.W == 0 || coverage.W == OVERLAY_ADDITIVE_TAG)));
+}
+/// Additive blending is a colour-atlas vertex tag, so the tag and the run's style must agree.
+bool HasMatchingBlend(math::Vector4 coverage, OverlayBlend blend) noexcept
+{
+    const bool isAdditive = coverage.Z == OVERLAY_COLOR_ATLAS_TAG && coverage.W == OVERLAY_ADDITIVE_TAG;
+    return isAdditive == (blend == OverlayBlend::Additive);
 }
 
 struct ProjectedStroke final
@@ -222,7 +229,8 @@ uint64 OverlayList::DroppedCommands() const noexcept
 }
 bool CanMergeOverlayStyles(const OverlayStyle& previous, const OverlayStyle& next) noexcept
 {
-    return previous.Depth == next.Depth && previous.Clip == next.Clip &&
+    return previous.Depth == next.Depth && previous.Blend == next.Blend && previous.Page == next.Page &&
+           previous.Layer == next.Layer && previous.Clip == next.Clip &&
            (previous.Clip == false ||
             (previous.Scissor.X == next.Scissor.X && previous.Scissor.Y == next.Scissor.Y &&
              previous.Scissor.Width == next.Scissor.Width && previous.Scissor.Height == next.Scissor.Height));
@@ -239,7 +247,8 @@ Status OverlayList::Append(const OverlayVertex* vertices, usize count, const Ove
         return Status::NotReady;
     }
     if ((count != 0 && vertices == nullptr) || count % 3 != 0 ||
-        static_cast<uint8>(style.Depth) > static_cast<uint8>(OverlayDepth::ReverseZ))
+        static_cast<uint8>(style.Depth) > static_cast<uint8>(OverlayDepth::ReverseZ) ||
+        static_cast<uint8>(style.Blend) > static_cast<uint8>(OverlayBlend::Additive) || style.Page >= MAX_PAGES)
     {
         return Status::InvalidDescription;
     }
@@ -257,7 +266,8 @@ Status OverlayList::Append(const OverlayVertex* vertices, usize count, const Ove
     {
         const auto& v = vertices[i];
         if (math::IsFinite(v.Clip) == false || v.Clip.W <= 0 || v.Clip.Z < 0 || v.Clip.Z > v.Clip.W ||
-            IsValidOverlayCoverage(v.Coverage) == false || Color(v.Color) == false)
+            IsValidOverlayCoverage(v.Coverage) == false || HasMatchingBlend(v.Coverage, style.Blend) == false ||
+            Color(v.Color) == false)
         {
             return Status::InvalidDescription;
         }
@@ -456,14 +466,23 @@ struct OverlayAccess final
 } // namespace internal
 struct OverlayRenderer::State final
 {
+    /// One sampled atlas page of a version; its binding is built once the view is Ready.
+    struct PageBinding final
+    {
+        rhi::TextureViewHandle Atlas;
+        rhi::BindingSetHandle Bindings;
+        rhi::RasterFilter Filter = rhi::RasterFilter::Linear;
+        bool IsBindingCreated = false;
+    };
     struct Version final
     {
         uint64 Generation = 1;
-        bool Used = false, UploadOwned = false, BindingCreated = false;
+        bool IsUsed = false;
+        bool IsUploadOwned = false;
         rhi::UploadTicket Upload;
         rhi::BufferHandle Vertices;
-        rhi::TextureViewHandle Atlas;
-        rhi::BindingSetHandle Bindings;
+        PageBinding Pages[OverlayList::MAX_PAGES];
+        usize PageCount = 0;
         Status Setup = Status::Pending;
         OverlayCommand Commands[OverlayList::MAX_COMMANDS];
         usize Count = 0;
@@ -473,10 +492,12 @@ struct OverlayRenderer::State final
     rhi::RasterShaderHandle Vertex, Fragment;
     rhi::BindingLayoutHandle Layout;
     rhi::SamplerHandle Sampler;
+    rhi::SamplerHandle NearestSampler;
     rhi::BufferHandle Indices;
     rhi::TextureHandle White;
     rhi::RasterPipelineHandle Pipelines[6];
-    Version Versions[4];
+    static constexpr usize MAX_VERSIONS = 4;
+    Version Versions[MAX_VERSIONS];
     Status Setup = Status::Pending;
     uint32 Phase = 0;
     Version* Resolve(PreparedOverlay value) noexcept
@@ -487,16 +508,20 @@ struct OverlayRenderer::State final
             return nullptr;
         }
         auto& version = Versions[index];
-        return version.Used && version.Generation == internal::OverlayAccess::Generation(value) ? &version : nullptr;
+        return version.IsUsed == true && version.Generation == internal::OverlayAccess::Generation(value) ? &version
+                                                                                                          : nullptr;
     }
     void Drop(Version& v) noexcept
     {
-        if (v.UploadOwned)
+        if (v.IsUploadOwned)
         {
             static_cast<void>(rhi::Release(Device, v.Upload));
         }
-        static_cast<void>(rhi::Destroy(Device, v.Bindings));
-        static_cast<void>(rhi::Destroy(Device, v.Atlas));
+        for (PageBinding& page : v.Pages)
+        {
+            static_cast<void>(rhi::Destroy(Device, page.Bindings));
+            static_cast<void>(rhi::Destroy(Device, page.Atlas));
+        }
         static_cast<void>(rhi::Destroy(Device, v.Vertices));
         const auto generation = v.Generation;
         v = {};
@@ -506,7 +531,7 @@ struct OverlayRenderer::State final
     {
         for (auto& v : Versions)
         {
-            if (v.Used)
+            if (v.IsUsed == true)
             {
                 Drop(v);
             }
@@ -517,6 +542,7 @@ struct OverlayRenderer::State final
         }
         static_cast<void>(rhi::Destroy(Device, White));
         static_cast<void>(rhi::Destroy(Device, Indices));
+        static_cast<void>(rhi::Destroy(Device, NearestSampler));
         static_cast<void>(rhi::Destroy(Device, Sampler));
         static_cast<void>(rhi::Destroy(Device, Layout));
         static_cast<void>(rhi::Destroy(Device, Fragment));
@@ -588,6 +614,10 @@ Status OverlayRenderer::Initialize(rhi::DeviceHandle device,
     {
         status = rhi::CreateSampler(device, {rhi::RasterFilter::Linear}, s.Sampler);
     }
+    if (Accepted(status))
+    {
+        status = rhi::CreateSampler(device, {rhi::RasterFilter::Nearest}, s.NearestSampler);
+    }
     const uint8 white[4]{255, 0, 0, 0};
     if (Accepted(status))
     {
@@ -650,6 +680,7 @@ Status OverlayRenderer::Poll() noexcept
                                          rhi::GetStatus(s.Device, s.Fragment),
                                          rhi::GetStatus(s.Device, s.Layout),
                                          rhi::GetStatus(s.Device, s.Sampler),
+                                         rhi::GetStatus(s.Device, s.NearestSampler),
                                          rhi::GetStatus(s.Device, s.White)};
             for (auto ready : prerequisites)
             {
@@ -689,39 +720,80 @@ Status OverlayRenderer::Poll() noexcept
 }
 Status OverlayRenderer::Prepare(const OverlayList& list, rhi::TextureHandle atlas, PreparedOverlay& output) noexcept
 {
+    if (rhi::IsNull(atlas) == true)
+    {
+        return PreparePages(list, BorrowedView<const OverlayPage>{}, output);
+    }
     if (mState.Get() == nullptr || mState->Setup != Status::Ready)
     {
         return Status::NotReady;
     }
-    if (internal::OverlayAccess::Owner(output) != 0)
-    {
-        return Status::InvalidState;
-    }
-    auto& s = *mState;
-    const bool solid = rhi::IsNull(atlas);
-    if (solid)
-    {
-        for (usize i = 0; i < list.VertexCount(); ++i)
-        {
-            if (list.Vertices()[i].Coverage.Z == 1)
-            {
-                return Status::InvalidDescription;
-            }
-        }
-        atlas = s.White;
-    }
+    // This overload samples one coverage atlas; colour pages state their filter through the page list.
     rhi::TextureDescription texture;
-    auto status = rhi::GetTextureDescription(s.Device, atlas, texture);
+    const Status status = rhi::GetTextureDescription(mState->Device, atlas, texture);
     if (status != Status::Ready)
     {
         return status;
     }
-    if (texture.Attachment || texture.Format != rhi::RasterFormat::R8Unorm)
+    if (texture.Format != rhi::RasterFormat::R8Unorm)
     {
         return Status::InvalidDescription;
     }
+    const OverlayPage page{ .Texture = atlas };
+    return PreparePages(list, BorrowedView<const OverlayPage>{&page, 1}, output);
+}
+Status OverlayRenderer::PreparePages(const OverlayList& list,
+                                     BorrowedView<const OverlayPage> pages,
+                                     PreparedOverlay& outOverlay) noexcept
+{
+    if (mState.Get() == nullptr || mState->Setup != Status::Ready)
+    {
+        return Status::NotReady;
+    }
+    if (internal::OverlayAccess::Owner(outOverlay) != 0)
+    {
+        return Status::InvalidState;
+    }
+    if (pages.IsValid() == false || pages.GetSize() > OverlayList::MAX_PAGES)
+    {
+        return Status::InvalidDescription;
+    }
+    auto& s = *mState;
+    StaticArray<bool, OverlayList::MAX_PAGES> isColorPage{};
+    Status status = Status::Ready;
+    for (usize i = 0; i < pages.GetSize(); ++i)
+    {
+        rhi::TextureDescription texture;
+        status = rhi::GetTextureDescription(s.Device, pages[i].Texture, texture);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        isColorPage[i] =
+            texture.Format == rhi::RasterFormat::Rgba8Unorm || texture.Format == rhi::RasterFormat::Rgba8Srgb;
+        if (texture.Attachment == true || (texture.Format != rhi::RasterFormat::R8Unorm && isColorPage[i] == false) ||
+            (pages[i].Filter != rhi::RasterFilter::Linear && pages[i].Filter != rhi::RasterFilter::Nearest))
+        {
+            return Status::InvalidDescription;
+        }
+    }
+    for (usize i = 0; i < list.CommandCount(); ++i)
+    {
+        const OverlayCommand& command = list.Commands()[i];
+        for (usize vertex = command.First; vertex < usize{command.First} + command.Count; ++vertex)
+        {
+            const float32 tag = list.Vertices()[vertex].Coverage.Z;
+            if ((tag == OVERLAY_COVERAGE_TAG || tag == OVERLAY_COLOR_ATLAS_TAG) &&
+                (command.Style.Page >= pages.GetSize() ||
+                 isColorPage[command.Style.Page] != (tag == OVERLAY_COLOR_ATLAS_TAG)))
+            {
+                return Status::InvalidDescription;
+            }
+        }
+    }
     usize index = 0;
-    while (index < 4 && (s.Versions[index].Used || s.Versions[index].Generation == ~uint64{0}))
+    while (index < OverlayRenderer::State::MAX_VERSIONS &&
+           (s.Versions[index].IsUsed == true || s.Versions[index].Generation == ~uint64{0}))
     {
         ++index;
     }
@@ -730,14 +802,21 @@ Status OverlayRenderer::Prepare(const OverlayList& list, rhi::TextureHandle atla
         return Status::CapacityExceeded;
     }
     auto& v = s.Versions[index];
-    v.Used = true;
+    v.IsUsed = true;
     v.Count = list.CommandCount();
 
     for (usize i = 0; i < v.Count; ++i)
     {
         v.Commands[i] = list.Commands()[i];
     }
-    status = rhi::CreateTextureView(s.Device, atlas, v.Atlas);
+    // Solids and strokes bind the white fallback, so every version has at least one page.
+    v.PageCount = math::Max(pages.GetSize(), usize{1});
+    for (usize i = 0; i < v.PageCount && Accepted(status) == true; ++i)
+    {
+        const OverlayPage page = i < pages.GetSize() ? pages[i] : OverlayPage{ .Texture = s.White };
+        v.Pages[i].Filter = page.Filter;
+        status = rhi::CreateTextureView(s.Device, page.Texture, v.Pages[i].Atlas);
+    }
     if (Accepted(status) && list.VertexCount() != 0)
     {
         const auto bytes = list.VertexCount() * sizeof(OverlayVertex);
@@ -746,7 +825,7 @@ Status OverlayRenderer::Prepare(const OverlayList& list, rhi::TextureHandle atla
                                           reinterpret_cast<const uint8*>(list.Vertices()),
                                           bytes,
                                           v.Upload);
-        v.UploadOwned = status == Status::Pending;
+        v.IsUploadOwned = status == Status::Pending;
     }
     if (Accepted(status) == false)
     {
@@ -760,7 +839,7 @@ Status OverlayRenderer::Prepare(const OverlayList& list, rhi::TextureHandle atla
         s.Drop(v);
         return status;
     }
-    output = prepared;
+    outOverlay = prepared;
     return status;
 }
 Status OverlayRenderer::GetStatus(PreparedOverlay overlay) noexcept
@@ -786,7 +865,7 @@ Status OverlayRenderer::GetStatus(PreparedOverlay overlay) noexcept
     {
         return v->Setup;
     }
-    if (v->UploadOwned)
+    if (v->IsUploadOwned)
     {
         auto status = rhi::GetStatus(s.Device, v->Upload);
         if (status != Status::Ready)
@@ -798,12 +877,12 @@ Status OverlayRenderer::GetStatus(PreparedOverlay overlay) noexcept
         {
             return status;
         }
-        v->UploadOwned = false;
+        v->IsUploadOwned = false;
     }
-    auto status = rhi::GetStatus(s.Device, v->Atlas);
-    if (status == Status::Ready && v->Count != 0)
+    Status status = v->Count != 0 ? rhi::GetStatus(s.Device, v->Vertices) : Status::Ready;
+    for (usize i = 0; i < v->PageCount && status == Status::Ready; ++i)
     {
-        status = rhi::GetStatus(s.Device, v->Vertices);
+        status = rhi::GetStatus(s.Device, v->Pages[i].Atlas);
     }
     if (status != Status::Ready)
     {
@@ -813,18 +892,28 @@ Status OverlayRenderer::GetStatus(PreparedOverlay overlay) noexcept
     {
         return v->Setup = Status::Ready;
     }
-    if (v->BindingCreated == false)
+    for (usize i = 0; i < v->PageCount; ++i)
     {
-        const rhi::RasterBindingResource values[]{{ .Binding = overlay_slots::COVERAGE_ATLAS, .Texture = v->Atlas },
-                                                  { .Binding = overlay_slots::COVERAGE_SAMPLER, .Sampler = s.Sampler }};
-        status = rhi::CreateBindingSet(s.Device, s.Layout, values, v->Bindings);
+        State::PageBinding& page = v->Pages[i];
+        if (page.IsBindingCreated == true)
+        {
+            continue;
+        }
+        const rhi::SamplerHandle sampler = page.Filter == rhi::RasterFilter::Nearest ? s.NearestSampler : s.Sampler;
+        const rhi::RasterBindingResource values[]{{ .Binding = overlay_slots::COVERAGE_ATLAS, .Texture = page.Atlas },
+                                                  { .Binding = overlay_slots::COVERAGE_SAMPLER, .Sampler = sampler }};
+        status = rhi::CreateBindingSet(s.Device, s.Layout, values, page.Bindings);
         if (Accepted(status) == false)
         {
             return v->Setup = status;
         }
-        v->BindingCreated = true;
+        page.IsBindingCreated = true;
     }
-    status = rhi::GetStatus(s.Device, v->Bindings);
+    status = Status::Ready;
+    for (usize i = 0; i < v->PageCount && status == Status::Ready; ++i)
+    {
+        status = rhi::GetStatus(s.Device, v->Pages[i].Bindings);
+    }
     if (status != Status::Pending)
     {
         v->Setup = status;
@@ -884,7 +973,7 @@ Status OverlayRenderer::Draw(PreparedOverlay overlay, const rhi::RasterPassDescr
             {v->Vertices, command.First * sizeof(OverlayVertex), command.Count * sizeof(OverlayVertex)}};
         status = rhi::DrawIndexed(s.Device,
                                   {s.Pipelines[(surface ? 0 : 3) + static_cast<usize>(command.Style.Depth)],
-                                   v->Bindings,
+                                   v->Pages[command.Style.Page < v->PageCount ? command.Style.Page : 0].Bindings,
                                    slice,
                                    s.Indices,
                                    0,

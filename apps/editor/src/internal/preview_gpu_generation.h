@@ -25,6 +25,7 @@
 #include "internal/preview_lighting.h"
 #include "internal/preview_shader_set.h"
 #include "internal/preview_shading.h"
+#include "internal/preview_sprites.h"
 #include "internal/render_scene.h"
 #include "internal/render_scene_limits.h"
 
@@ -101,6 +102,27 @@ public:
     {
         return mStage == PreparationStage::Ready && mHasFailed == false;
     }
+    /// Whether this generation draws the scene's sprites and omits the objects they replace: in the Albedo view of
+    /// an unlit scene, on a native device whose raster profile admits sprites.
+    [[nodiscard]] LUDUS_INLINE bool ShouldDrawSprites() const noexcept
+    {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        return CanDrawSprites == true && Source.Sprites.IsPresent() == true && Source.Lit == false &&
+               Shading == PreviewShading::Albedo;
+#else
+        return false;
+#endif
+    }
+    /// Replace the prepared scene's view, with its sprites when ShouldDrawSprites.
+    /// @param view Camera and render state.
+    /// @param width Viewport width in pixels.
+    /// @param height Viewport height in pixels.
+    /// @param inoutReport Replaced when the view is accepted.
+    /// @return RasterViewport::Update's status; failure keeps the last drawable view.
+    [[nodiscard]] graphics::rhi::RasterStatus UpdateView(const graphics::renderer::ViewDescription& view,
+                                                         foundation::uint32 width,
+                                                         foundation::uint32 height,
+                                                         graphics::renderer::ViewReport& inoutReport) noexcept;
     /// Lighting summary for a Lit frame or its pending replacement.
     [[nodiscard]] QString DescribeBake() const;
     /// Switch probe inputs while keeping the prepared realtime snapshot available for drawing.
@@ -125,6 +147,11 @@ public:
     // Generation-local handles used by viewport and shadow preparation.
     const graphics::rhi::DeviceHandle Device;
     graphics::renderer::Renderer Renderer;
+    /// Declared before Viewport, which releases its overlay version through it.
+    PreviewSpriteLayer Sprites;
+    /// False shows every object as its mesh, for a view that puts another overlay over the scene. Set before the
+    /// first Prepare.
+    bool CanDrawSprites = true;
     graphics::renderer::RasterViewport Viewport;
     foundation::StaticArray<graphics::rhi::TextureHandle, PREVIEW_TEXTURE_CAPACITY> Textures{};
     foundation::uint32 ExternalLeases = 0;

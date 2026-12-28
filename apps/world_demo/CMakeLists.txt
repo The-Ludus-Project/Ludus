@@ -26,9 +26,9 @@ include(model.cmake)
 ludus_add_world_demo_model()
 ludus_add_world_hitch_replay()
 # World-demo presentation and the RenderFrame adapter shared with the Editor's World viewport.
-add_library(ludus_world_render_items STATIC render_items.cpp spawn_dust.cpp)
-target_include_directories(ludus_world_render_items PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(ludus_world_render_items PUBLIC ludus_world_demo_model ludus_world_camera_view Ludus::GraphicsRenderer Ludus::FoundationContainers Ludus::FoundationMath
+add_library(ludus_world_render_items STATIC actor_sprites.cpp render_items.cpp spawn_dust.cpp)
+target_include_directories(ludus_world_render_items PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(ludus_world_render_items PUBLIC ludus_world_demo_model ludus_world_camera_view Ludus::GraphicsRenderer Ludus::GraphicsSprites Ludus::SpriteAtlas Ludus::FoundationContainers Ludus::FoundationMath
     PRIVATE Ludus::FoundationProfiling)
 ludus_apply_project_defaults(ludus_world_render_items)
 # Native --pacing-report measurements; observations use the RHI clock and submission identity.
@@ -84,8 +84,10 @@ if(LUDUS_BUILD_TESTS)
     ludus_enable_test_exceptions(ludus_world_harvest_tests)
     add_test(NAME ludus_world_harvest_tests COMMAND ludus_world_harvest_tests)
     set_tests_properties(ludus_world_harvest_tests PROPERTIES LABELS "unit;world-demo;procedural")
-    add_executable(ludus_world_render_items_tests tests/render_items_tests.cpp tests/spawn_dust_tests.cpp)
+    add_executable(ludus_world_render_items_tests tests/actor_sprites_tests.cpp tests/render_items_tests.cpp tests/spawn_dust_tests.cpp)
     target_link_libraries(ludus_world_render_items_tests PRIVATE ludus_world_render_items Catch2::Catch2WithMain)
+    target_compile_definitions(ludus_world_render_items_tests PRIVATE
+        LUDUS_WORLD_SPRITE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/sprites")
     ludus_apply_project_defaults(ludus_world_render_items_tests)
     ludus_enable_test_exceptions(ludus_world_render_items_tests)
     add_test(NAME ludus_world_render_items_tests COMMAND ludus_world_render_items_tests)
@@ -144,11 +146,13 @@ if(LUDUS_BUILD_WORLD_DEMO)
     target_link_libraries(ludus_world_frame_renderer PUBLIC ludus_world_render_items Ludus::GraphicsRenderer Ludus::GraphicsRhi)
     ludus_apply_project_defaults(ludus_world_frame_renderer)
     ludus_compile_renderer_shaders(TARGET ludus_world_frame_renderer SHADERS
-        renderer_flat renderer_composite renderer_output renderer_shadow)
+        renderer_flat renderer_composite renderer_output renderer_overlay renderer_shadow)
     if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # Draws a real extraction on a headless device and reads the pixels back.
-        add_executable(ludus_world_frame_renderer_tests tests/frame_renderer_tests.cpp)
-        target_link_libraries(ludus_world_frame_renderer_tests PRIVATE ludus_world_frame_renderer Ludus::FoundationTime Catch2::Catch2WithMain)
+        add_executable(ludus_world_frame_renderer_tests tests/frame_renderer_tests.cpp tests/sprite_frame_tests.cpp)
+        target_link_libraries(ludus_world_frame_renderer_tests PRIVATE ludus_world_frame_renderer Ludus::SpriteAtlasWriter Ludus::FoundationTime Catch2::Catch2WithMain)
+        target_compile_definitions(ludus_world_frame_renderer_tests PRIVATE
+            LUDUS_WORLD_SPRITE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/sprites")
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             # This app is also built by installed SDK consumers. Resolve the source-tree
             # RHI target at generation because the engine declares it after World Demo.
