@@ -432,7 +432,9 @@ construction active. Four independent opaque half-planes close the openings.
 
 ### Send the double slit from CSG to LUSL
 
-**Proposed with [World Data extraction](https://github.com/The-Ludus-Project/Ludus/issues/4221).**
+**Proposed.** [Element expansion](../development/render-graph-authoring.md#expand-entities-into-elements)
+works on host records. The evaluated screen adapter in this example is
+[#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
 Use two outputs of the same evaluated screen. The scene provider tests
 the opaque region. The named buffer supplies diffraction candidates.
 Never add the four lines as independent half-plane blockers.
