@@ -641,6 +641,8 @@ class WorkflowContractTests(unittest.TestCase):
             return develop_health.dispatch_command(suite, "codex/fix", job, self.ROOT)
         full = "gh workflow run ci.yml --ref codex/fix -f validation_tier=full"
         for job, job_id in (("ASan and UBSan (2/4)", "sanitizers"), ("Source formatting", "formatting"),
+                            ("Clang static analysis", "analysis"),
+                            # A batch on an earlier main names the two former shards.
                             ("Clang static analysis (1)", "analysis"), ("macOS ASan and UBSan", "macos-sanitizers"),
                             ("Assertion policy (linux-clang-debug)", "assertion-policy")):
             with self.subTest(job=job):

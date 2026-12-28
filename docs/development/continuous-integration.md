@@ -25,9 +25,9 @@ Editor and shader worker and warnings as errors, checks the
 [checked-in generated sources](#generated-sources) that build produces tools for,
 runs the [quick unit and Editor tests](#quick-pull-request-tests) and
 analyzes the Editor document sources. The remaining tests and journeys run in
-the batch. Both **Clang static analysis**
-shards analyze every translation unit, and shard 0 checks changed lines with the
-naming and magic-number rules. A change to an Objective-C++ (`.mm`) source also
+the batch. **Clang static analysis**
+[builds the generated sources](#analysis-and-timing), analyzes every translation unit
+and checks changed lines with the naming and magic-number rules. A change to an Objective-C++ (`.mm`) source also
 runs **macOS Objective-C++ analysis**, because the Linux compile database has no
 Cocoa or Metal sources ([platform-only sources](#platform-only-sources)). These jobs restore Conan and compiler caches
 without saving their own, so they cannot evict a shared baseline. The Editor job
@@ -1338,7 +1338,7 @@ Linux image and developer machines keep their APT configuration.
 
 ### Linux pull-request image
 
-The Editor job and both Clang analysis shards on integration PRs look up the
+The Editor and Clang analysis jobs on integration PRs look up the
 Ubuntu 24.04 image for the checked-out merge revision. Its key covers the
 Dockerfile, native package installer, LLVM source helper and signing key, tool
 versions, shader lock and shader bootstrap. An ordinary source edit keeps the
@@ -1733,6 +1733,17 @@ one Conan cache. The workflow validates nothing and reports no required check.
 
 ## Analysis and timing
 
+**Clang static analysis** starts with `./scripts/build --generated-sources <preset>`.
+That lists the build graph's custom commands with Ninja and builds each C or C++ file they
+write, with the tools that write them. Clang-tidy parses sources itself, so it needs no
+other object, library or executable. A generated file the command misses fails the
+analysis with a missing include. The Editor job compiles every default target of the same
+preset with warnings as errors, and the batch also builds it without the Editor.
+
+Until 2026-12-28 two shards each built the whole preset first. Over 24 hours of pull
+requests that build took a median 7.5 minutes per shard and the analysis 3 minutes, so
+each pull request compiled the engine two more times. One job now does both halves.
+
 `LUDUS_TIDY_JOBS` sets the maximum number of concurrent native clang-tidy
 processes. The local default is one; CI uses four on Linux and three on macOS. Diagnostics are saved per
 compile command and printed in source/variant order.
@@ -1764,7 +1775,7 @@ single-entry compile databases, original combined stdout/stderr byte prefixes
 and `results.json`. Each process has a 300-second deadline and a 1 MiB diagnostic
 limit; the invocation has a shared 100 MiB raw-log budget. A timeout, truncation,
 missing log, launch failure or omitted result fails even if the process returns
-zero. Independent commands still report findings. CI always uploads each shard's
+zero. Independent commands still report findings. CI always uploads the
 available evidence with 14-day retention; a missing artifact fails the upload.
 These are Q0 inventory/control records, not the proposed Q2 full run schema.
 
