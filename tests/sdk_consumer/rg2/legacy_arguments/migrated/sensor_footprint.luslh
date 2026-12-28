@@ -20,7 +20,7 @@ bool TryComputeSensorFootprint(in  RayLaunch launch,
     }
     lowerWorld = (lowerPixel / extentPixel - 0.5) * SENSOR_EXTENT_WORLD;
     upperWorld = (upperPixel / extentPixel - 0.5) * SENSOR_EXTENT_WORLD;
-    float32x2 outgoingWorld = upperWorld - lowerWorld; // not a prefix: this name stays
+    float32x2 outgoingWorld = upperWorld - lowerWorld;  // not a prefix: this name stays
     areaWorld = outgoingWorld.x * outgoingWorld.y;
     return true;
 }
