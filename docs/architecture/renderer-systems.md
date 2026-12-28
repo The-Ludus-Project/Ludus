@@ -1005,9 +1005,8 @@ work.
 (`rhi::RasterStorageCapabilities`), and creation returns `Unsupported` without
 them. Skinned items are opaque and use the lit programs. Baked charts,
 refraction, raster water, foliage, visibility programs and reference path
-tracing do not take deformed geometry;
-[RT3](https://github.com/The-Ludus-Project/Ludus/issues/1249) owns skinned ray
-scenes. The [character demo](../examples/character-demo.md) is the complete
+tracing do not take deformed geometry. For skinned ray queries, see
+[dynamic native ray queries](#dynamic-native-ray-queries). The [character demo](../examples/character-demo.md) is the complete
 consumer, and [A5](skeletal-animation.md#a5-skinned-character-and-demo) lists
 the acceptance evidence.
 
@@ -3739,7 +3738,7 @@ native ray stage/function-table execution on hardware-ray devices supporting fun
 pointers. The logical RT node selects this separately from inline-query compute or
 custom/software compute traversal; see [ray invocation authoring](../development/render-graph-authoring.md).
 The RHI exposes [R16b refits and compaction](../development/fullscreen-rendering.md#acceleration-structure-refit-and-compaction-r16b),
-but the RT0 node does not use them yet; refit and rebuild policy is RT3. Procedural
+but the RT0 node does not use them. See [dynamic native ray queries](#dynamic-native-ray-queries). Procedural
 primitives, motion and asynchronous compute remain unavailable.
 
 The installed `ludus_compile_ray_queries(TARGET ... NAME ...)` helper cooks the
@@ -5941,6 +5940,136 @@ BSDF/light PDFs, MIS weights, direct/indirect/emission AOVs and raw/filtered err
 Selected-pixel path logging is bounded and opt-in. Reference scene fixtures and
 statistical image tolerances matter more than reproducing one vendor's exact
 floating-point image. No synchronous shipping-frame readback is required.
+
+#### Dynamic native ray queries
+
+Use `DynamicRayScene` from `ludus/graphics/renderer/dynamic_ray_scene.hpp`
+between frames on a native inline-query device. This opt-in API takes local
+triangles and instance placements. The existing flattened preview and RT1
+transport paths keep their own preparation and material contracts.
+The replay submits one snapshot per edit in the
+[presentation phase](frame-update.md#presentation-and-rendering) after
+World extraction. Its step index selects the pose. Elapsed host time
+measures work and never drives animation.
+
+1. Give each compatible local geometry a stable ID. Point repeated rigid
+   placements at one table entry. Give independently posed actors separate
+   entries even when they share the bind mesh. Use the raster palette and
+   influences. Supply any morph as the summed, weighted displacement in bind
+   metres. The renderer normalizes weights as it does for raster, adds the
+   displacement and then calls `TrySkinVertex`.
+2. Set `RegionWorld` and `OriginWorld` in double precision. The translation
+   passed to the scene is their difference plus the local translation.
+   Rebase ray origins the same way. Each placement has a stable nonzero
+   `SourceId`. Masked geometry uses scalar instance opacity and cutoff.
+   Textured cutouts require the lower-level RHI opacity table.
+3. Queue the complete resident set with a strictly increasing generation
+   and a device-wide budget in bytes. The call consumes all borrowed inputs
+   and starts local builds. Poll once per frame until Ready. Submitting a
+   newer generation cancels publication of the previous request, even if
+   the new request fails. Earlier accepted output stays available throughout.
+4. Submit `GetScene()` to `SubmitRayQueries` and save the report generation.
+   Resolve closest hits with `GetSourceId(generation, hit.Instance)`.
+   A zero result means the mapping is stale or invalid. Primitive indices
+   refer to the original triangle list. Recreate the scene after device loss.
+
+The cache compares the index sequence, vertex count, opacity classification
+and final local positions. Unchanged geometry keeps its BLAS. Changed
+positions alone allow a native refit. Any new BLAS incarnation, changed
+instance count or changed per-slot BLAS binding forces a new TLAS.
+Transform, visibility mask or scalar coverage changes alone allow TLAS refit.
+Without update support changed structures rebuild. `ShouldRebuild` forces a
+fresh local tree or a full frame for measurement. Preparation still evaluates
+and compares all submitted vertices on the CPU.
+
+`GetReport()` counts unique BLAS operations and indicates the TLAS operation.
+Peaks include simultaneous native ray allocations across the device,
+including retained old generations. The estimate adds each new build's
+scratch requirement to the pending scratch sampled before submission.
+Do not add the two separate maxima to infer the simultaneous peak.
+These quantities exclude host copies, driver metadata and allocator padding.
+
+##### Replay the mixed motion sequence
+
+Build `ludus_dynamic_ray_tests` and `ludus_dynamic_bvh` with tests and the
+native shader tools enabled. Run CTest with
+`-V -R '^ludus_dynamic_(ray_scene|bvh)$'`. The deterministic RHI tests
+in `ludus_renderer_tests "[rt3]"` also inject pending work, failure and loss.
+
+For the saved World run, set `LUDUS_RT3_DIRECTORY` to an empty writable
+directory and run `ludus_editor_tests "[rt3-world]"`. The test reopens a
+saved four-cube World and writes its cooked `scene.luscn`. Two placements
+share a rigid mesh. The replay attaches independent two-joint surfaces to
+the other two placements at runtime. Configure a standalone copy of
+`tests/sdk_consumer/dynamic_ray` with the installed Ludus prefix and pinned
+shader tools, then pass that directory of captured data as the sole argument
+to `ludus_dynamic_ray_tests`. Both paths use the same cooked transforms and
+source IDs. This is a native query replay, separate from viewport drawing.
+
+Each `frame` line gives route, step, BLAS builds, refits and reuses, TLAS
+build and refit flags, preparation, trace and total nanoseconds, then
+resident, scratch and simultaneous peak bytes. Times are host elapsed,
+including polling, submission and readback. Each frame uses the same 2,048
+closest and 2,048 visibility rays. Compare identities and distances within
+0.1 mm against a full rebuild. Independent exhaustive triangle tests check
+the two actors. A failed replacement must leave the preceding query results
+intact. Replaying the insertion, teleport, return and removal probes checks
+both occupied and vacated regions.
+
+##### Compare the update policies
+
+Use a Development build with Info logging. Run the following from the
+repository root. The first executable is the installed consumer and the
+second is the source build's software control. Omit `--world` to use the
+in-memory triangle fixture.
+
+```bash
+python3 tests/sdk_consumer/dynamic_ray/measure.py \
+    "$consumer/ludus_dynamic_ray_tests" "$renderer/ludus_dynamic_bvh" \
+    out/rt3-results --world "$LUDUS_RT3_DIRECTORY" --runs 11
+```
+
+The script warms each executable once and writes every measured revision
+to `native.csv` and `software.csv`. It requires complete logs. The nearest-rank
+p95 covers every edit after the initial publication, including regrouping
+and waiting for the first valid query results. Parity checks and failure
+injection run outside the timed interval. The fixed route order and host
+scheduling affect short timings. Compare repeated runs on the same device.
+
+| Route | Work on a pose change |
+| --- | --- |
+| 0, full | Rebuild all local geometry and the scene for the parity control |
+| 1, refit | Refit the moving actor when legal and rebuild the scene over its new handle |
+| 2, threshold | Rebuild that actor when its joint moves at least 0.75 m from rest |
+| 3, grouped | Combine the two settled actors, then split before animation and topology changes. Keep the repeated rigid mesh instanced |
+| 4, actor | Always rebuild the moving actor and reuse the other geometry |
+
+The held-out fold adds a lateral morph to the outer rows. For each of the
+six pose edits, count a rebuild as worthwhile only if the actor-only rebuild
+reduces **both** median trace and median total by over 10% versus refit.
+Count other rebuilds as avoidable and skipped worthwhile rebuilds as misses.
+This diagnostic excludes compulsory topology and mask rebuilds. Require
+repeatable improvements in p95 and on the held-out fold before adopting a
+trigger. Native trace includes host submission and readback.
+
+The software control isolates the 128 triangles of the moving actor.
+It compares a fresh binned surface-area heuristic (SAH) build, bottom-up
+refit, and refit plus one postorder pass of at most 16 improving rotations.
+Each tree must cover every primitive once, contain its descendants and
+match exhaustive intersections. Each class uses 128 lanes in a fixed order.
+The `rays` rows report class (closest, visibility or scattered), node tests,
+primitive tests, leaf-count standard deviation and trace nanoseconds.
+The following `tree` row reports method, step, rotations, unit-cost SAH,
+endpoint overlap, preparation, repair, publication, trace and total
+nanoseconds, peak live array bytes and temporary index bytes. The live
+estimate covers old and new triangle, order and node arrays. It excludes
+stack and allocator overhead. The software timings exclude pose evaluation,
+quality inspection and the exhaustive oracle.
+
+The script compares the refitted tree's SAH, endpoint overlap and closest
+node tests with median native trace time across the same six poses. These
+are diagnostic correlations on a small sample. Native implementations
+choose their own hierarchies.
 
 ## Debug drawing, sprites, text and fonts
 

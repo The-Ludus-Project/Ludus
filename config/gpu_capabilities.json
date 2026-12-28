@@ -121,7 +121,7 @@
       ]
     },
     {
-      "pattern": "^ludus_rhi_ray_queries$",
+      "pattern": "^(ludus_rhi_ray_queries|ludus_dynamic_ray_scene)$",
       "capabilities": [
         "inline-ray-queries"
       ]

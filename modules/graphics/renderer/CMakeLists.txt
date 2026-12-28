@@ -66,7 +66,7 @@ target_sources(ludus_graphics_renderer PRIVATE src/external_input.cpp src/render
 target_sources(ludus_graphics_renderer PRIVATE src/world_optics.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
 # The renderer binds the LUSL recipes its callers compile by the recipes' generated slot tables
 # (LUSL L5d wave 2). Lowering needs only luslc, so builds without offline shader tools keep them.
@@ -131,6 +131,7 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/cpu_ray.hpp
     include/ludus/graphics/renderer/static_cluster_view.hpp
     include/ludus/graphics/renderer/foliage.hpp
+    include/ludus/graphics/renderer/dynamic_ray_scene.hpp
     include/ludus/graphics/renderer/skinning.hpp
     include/ludus/graphics/renderer/light_transformer_encoder.hpp
     include/ludus/graphics/renderer/light_transformer.hpp
@@ -551,6 +552,7 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_multiple_diffraction_tests.cpp
         tests/atmosphere_environment_tests.cpp
         tests/world_feature_tests.cpp
+        tests/dynamic_ray_scene_tests.cpp
         tests/skinning_tests.cpp
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>"
     )
@@ -1202,6 +1204,12 @@ endif()
 if(TARGET ludus_renderer_render_tests AND LUDUS_SPIRV_CROSS)
     target_compile_definitions(ludus_renderer_render_tests PRIVATE LUDUS_TEST_RAY=1)
     ludus_compile_ray_queries(TARGET ludus_renderer_render_tests NAME ray_query)
+    add_subdirectory("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/dynamic_ray" dynamic-ray)
+    add_executable(ludus_dynamic_bvh tests/dynamic_bvh.cpp)
+    target_link_libraries(ludus_dynamic_bvh PRIVATE ludus_dynamic_ray_replay)
+    ludus_apply_project_defaults(ludus_dynamic_bvh)
+    add_test(NAME ludus_dynamic_bvh COMMAND ludus_dynamic_bvh)
+    set_tests_properties(ludus_dynamic_bvh PROPERTIES LABELS "renderer;ray" TIMEOUT 60)
 endif()
 
 if(TARGET ludus_renderer_render_tests)
