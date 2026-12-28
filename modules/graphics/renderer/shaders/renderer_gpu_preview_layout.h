@@ -87,6 +87,13 @@
 #define LUDUS_REFERENCE_MAX_DEPTH 64
 #define LUDUS_GPU_PREVIEW_MAX_DEPTH 8
 
+// A visibility ray toward a point on a surface ends at this unitless fraction of its length, 1 - 2^-20. The remainder
+// is 16 units of binary32 roundoff (2^-24): a hit distance and the segment's length round about 13 times between them,
+// each relative to the length, so the surface that holds the endpoint does not occlude it. An occluder within that
+// remainder (2.9 micrometres at 3 m) is ignored with it. See renderer-systems.md, "Exclude a shadow ray's own
+// endpoint".
+#define LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION 0.99999904632568359375f
+
 // Shared triangle traversal and linked graph-kernel representation constants.
 #define LUDUS_GPU_PREVIEW_GEOMETRIC_NORMAL_WORD 8
 #define LUDUS_GPU_PREVIEW_POSITION_ERROR_WORD 9

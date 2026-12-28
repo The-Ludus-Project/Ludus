@@ -3937,11 +3937,20 @@ error. The ray therefore ends slightly early, by a bound on that error:
 | Case | Where the visibility ray ends |
 | --- | --- |
 | A light with a surface: triangles, panels and one-more-vertex connections | The bound above |
-| A point or spot light | One representable step before the light, which has no surface |
+| A point or spot light, or a free point such as a diffraction point | One representable step before the point, which has no surface |
 | A directional light or environment | The secondary range |
 
-The CPU oracle, both GPU kernels and native queries read the same fraction,
-`LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION`. Only the visibility test ends early.
+Every path below reads the same fraction,
+`LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION` in `renderer_gpu_preview_layout.h`:
+
+- RT1: the CPU oracle, both GPU kernels and native queries.
+- Render graphs: [`TestVisibility`](shared-scene-shader-contract.md) and
+  `TestInteractionVisibility`, for every light sample with a valid `TriangleIndex`.
+  The CPU edge-visibility oracle does the same.
+- The GPU preview's shadow rays toward emissive triangles.
+- The one-more-vertex test oracle, whose connections always join two surfaces.
+
+Only the visibility test ends early.
 Medium attenuation and optical connections keep the length to one representable
 step before the endpoint.
 
@@ -3954,6 +3963,23 @@ same place so that both paths estimate one integral.
 That is 2.9 µm at 3 m and 95 µm at 100 m, measured along the ray. An occluder
 farther from the light still casts its shadow. On the bare Flower filament, coil
 turns inside the remainder add back about 0.2% of the light that they should block.
+
+**What each path lost before.** Each regression lights a receiver 3 m away with a
+square wire 2 µm across. The GPU preview uses a grid of 1,024 such wires, because
+its output holds 8 bits per channel. The table gives the share of the light that
+each path kept while its ray ended one representable step early. All of them now
+stay within their test's tolerance.
+
+| Path | Light kept | Test tolerance |
+| --- | --- | --- |
+| Render graph, compute BVH, from LUSL or Slang | 70.9% | 0.2% |
+| GPU preview, software traversal | 88.6% | 1% |
+| One-more-vertex oracle, CPU | 97.2% | 0.2% |
+
+The GPU paths round more because they intersect in `float32`. The regressions also
+place a blocker 15 µm in front of the wire, which must hide all of its light. On the
+GPU paths, a blocker 2.2 µm in front of a point light must hide it too. That blocker
+is inside the remainder, so it shows that point lights keep the one-step rule.
 
 **Why not skip the sampled triangle.** On that filament a quarter of the wrongly
 blocked `float32` rays hit a neighbouring emitter triangle. Skipping only the

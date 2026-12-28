@@ -800,7 +800,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp)
     target_sources(ludus_renderer_render_tests PRIVATE tests/overlay_stroke_render_tests.cpp tests/overlay_page_render_tests.cpp tests/raster_clear_coat_tests.cpp
         tests/lit_diffuse_transmission_gpu_tests.cpp)
-    set_source_files_properties(tests/raster_clear_coat_tests.cpp tests/lit_diffuse_transmission_gpu_tests.cpp PROPERTIES COMPILE_DEFINITIONS
+    set_source_files_properties(tests/gpu_preview_tests.cpp tests/raster_clear_coat_tests.cpp tests/lit_diffuse_transmission_gpu_tests.cpp
+        PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
     target_sources(ludus_renderer_render_tests PRIVATE tests/render_graph_clear_glass_tests.cpp tests/wave_tracing_parity_tests.cpp
         tests/large_world_sky_tests.cpp tests/render_graph_cloud_validation_tests.cpp tests/render_graph_voxel_cloud_tests.cpp
@@ -1018,7 +1019,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang"
                 "${restir_di_oracle_shaders}/pairwise_weights.slang"
                 "${restir_di_oracle_shaders}/pairwise_distribution.slang")
-    ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_gpu_preview renderer_gpu_preview_visibility_full renderer_gpu_preview_hit_cached renderer_gpu_preview_group32 renderer_gpu_preview_group64 renderer_gpu_preview_group128 renderer_gpu_preview_group8x8)
+    ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_gpu_preview renderer_gpu_preview_software renderer_gpu_preview_visibility_full renderer_gpu_preview_hit_cached renderer_gpu_preview_group32 renderer_gpu_preview_group64 renderer_gpu_preview_group128 renderer_gpu_preview_group8x8)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_gpu_preview_image)
     # The GPU preview tests draw the image pass with renderer_gpu_preview_image.lusl and its Slang original.
     ludus_compile_renderer_slang_baselines(ludus_renderer_render_tests renderer_gpu_preview_image)
