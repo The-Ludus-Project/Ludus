@@ -128,6 +128,11 @@ endif()
 
 option(LUDUS_ENABLE_CCACHE "Use ccache when available" ${LUDUS_ENABLE_CCACHE_DEFAULT})
 
+# A directory where every render graph of this tree reads and publishes compiled shader stages, so
+# graphs that link the same stage compile it once. Empty by default; CI names one it caches between jobs
+# (docs/development/continuous-integration.md#shared-shader-stages).
+set(LUDUS_SHADER_STAGE_CACHE "$ENV{LUDUS_SHADER_STAGE_CACHE}" CACHE PATH "Directory of shader stages shared by render graph builds")
+
 # Opt-in reuse of ccache results between checkouts at different paths, such as
 # concurrent agent worktrees (LUDUS_CCACHE_SHARE_CHECKOUTS=1). Off by default:
 # it changes __FILE__ and debug-info paths; see docs/development/building.md.
@@ -1029,6 +1034,7 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_graph_quality.py
     scripts/python/ludus_tools/render_graph_diagnostics.py
     scripts/python/ludus_tools/render_graph_build.py scripts/python/ludus_tools/render_graph_build_inventory.py
+    scripts/python/ludus_tools/render_graph_stage_cache.py
     scripts/python/ludus_tools/render_graph_sampled_resources.py
     scripts/python/ludus_tools/render_graph_execution.py
     scripts/python/ludus_tools/render_graph_pipeline.py scripts/python/ludus_tools/render_graph_options.py scripts/python/ludus_tools/render_graph_ray.py

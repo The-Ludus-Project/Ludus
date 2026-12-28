@@ -18,6 +18,7 @@ import unittest
 from unittest.mock import patch
 
 import ci_checks
+import ctest_shard
 import engine
 import web_build
 
@@ -473,6 +474,7 @@ class NativePrerequisiteTests(unittest.TestCase):
             ("Linux", "development", "linux-clang-development", True),
             ("Linux", "vulkan-pixels", "linux-clang-development", True),
             ("Linux", "sanitizers", "linux-clang-asan-ubsan", True),
+            ("Linux", "nightly-sanitizers", "linux-clang-asan-ubsan", True),
             ("Linux", "editor", "linux-clang-development", True),
             ("Linux", "build-budget", "linux-clang-development", False),
             ("Linux", "performance", "linux-clang-development", False),
@@ -1778,6 +1780,26 @@ class MacosReferencePlanTests(unittest.TestCase):
         # Same configure as the native job, so both use one compiler cache.
         configure = native["build"].run.split("out/host-tools/venv/bin/cmake --build", 1)[0]
         self.assertTrue(reference["build"].run.startswith(configure))
+
+    def test_nightly_sanitizer_suites_run_without_sanitizers_in_every_batch(self):
+        suites = ctest_shard.read_suites(self.ROOT / "config/nightly_sanitizer_suites.txt")
+        self.assertEqual(suites, sorted(suites))
+        reference = {check.id: check for check in
+                     ci_checks.load_plan(self.ROOT / "scripts/ci/macos_reference.py")}["reference-tests"].run
+        cmake = (self.ROOT / "modules/graphics/renderer/CMakeLists.txt").read_text(encoding="utf-8")
+        nightly = {check.id: check for check in
+                   ci_checks.load_plan(self.ROOT / "scripts/ci/nightly_sanitizers.py")}
+        batch = re.search(r"--tests-regex '([^']+)'", reference).group(1)
+        for suite in suites:
+            with self.subTest(suite=suite):
+                # Without a batch run, moving the suite would remove it from promotion entirely.
+                self.assertRegex(f"{suite}: case", batch)
+                # A renamed suite would leave the nightly job nothing to select.
+                prefix = f'TEST_PREFIX "{suite}: "'
+                self.assertIn(prefix, cmake)
+                executable = re.findall(r"catch_discover_tests\((\w+)", cmake.split(prefix, 1)[0])[-1]
+                self.assertIn(f" {executable} ", nightly["build"].run)
+        self.assertEqual(nightly["tests"].needs, ("controls", "select"))
 
     def test_offline_tools_read_the_reference_captures_back(self):
         plan = {check.id: check for check in ci_checks.load_plan(self.ROOT / "scripts/ci/macos_reference.py")}
