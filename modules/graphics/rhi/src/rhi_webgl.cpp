@@ -275,8 +275,7 @@ FrameStatus Begin() noexcept
         internal::Fail(GetWebGl().Session, StartupError::RenderingUnavailable);
         return FrameStatus::Failed;
     }
-    // Platform's resize observer sizes its own canvas and the app mirrors that into the FrameTarget,
-    // so this only resizes a canvas outside Platform.
+    // Platform reports a new size without touching the canvas, and the app mirrors it into the FrameTarget.
     if (GetWebGl().Target.ShouldPresentToSurface == true && MatchCanvasToTarget() == false)
     {
         internal::Fail(GetWebGl().Session, StartupError::RenderingUnavailable);

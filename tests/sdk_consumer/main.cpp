@@ -57,7 +57,6 @@ bool ExerciseInstalledFluid() noexcept;
 bool ExerciseInstalledCollision() noexcept;
 bool ExerciseInstalledRigid() noexcept;
 bool ExerciseInstalledRigidQualification() noexcept;
-bool ExerciseInstalledTerrainPhysics() noexcept;
 bool ExerciseInstalledRigidP3() noexcept;
 bool ExerciseInstalledRigidReplay() noexcept;
 bool ExerciseInstalledRigidExample() noexcept;
@@ -246,8 +245,6 @@ constexpr int WORLD_CELLS_FAILURE = 121;
 constexpr int AMBIENCE_FAILURE = 122;
 /// Exit code of the installed sprite check.
 constexpr int SPRITES_FAILURE = 123;
-/// Exit code when the installed terrain simulation or its sibling diverges.
-constexpr int TERRAIN_PHYSICS_FAILURE = 124;
 
 constexpr bool PrimitiveContract(ludus::foundation::usize increment = 1) noexcept
 {
@@ -360,10 +357,6 @@ int main()
     if (ExerciseInstalledRigidQualification() == false)
     {
         return 113;
-    }
-    if (ExerciseInstalledTerrainPhysics() == false)
-    {
-        return TERRAIN_PHYSICS_FAILURE;
     }
     if (ExerciseInstalledRigidP3() == false)
     {

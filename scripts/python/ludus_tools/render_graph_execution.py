@@ -1089,14 +1089,12 @@ def _world_records(plan, recipes):
                       'Package', resource, 'Rebuild the World Data buffer with matching count and allocation.')
         layout = {'resource': resource, 'source': record['source'], 'type': record['type'],
                   'count': count, 'stride': stride, 'fields': value['world_fields']}
-        identified = layout
         if buffers.is_external_input(record):
-            # A publication serves every graph that reads this record, so its key names neither the graph's resource nor
-            # the package path of the declaration. The host compares capacity separately.
-            identified = {'external_input': record['external_input'], 'type': record['type'], 'stride': stride,
-                          'fields': value['world_fields']}
-        records.append({**layout, 'keys': {target: build.identity({'target': target, **identified})
-                                           for target in targets}})
+            keys = {target: buffers.external_record_key(record['external_input'], record['type'], stride,
+                                                        value['world_fields'], target, build) for target in targets}
+        else:
+            keys = {target: build.identity({'target': target, **layout}) for target in targets}
+        records.append({**layout, 'keys': keys})
     return records
 
 

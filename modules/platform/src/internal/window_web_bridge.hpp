@@ -32,6 +32,7 @@ EM_JS(ludus::foundation::int32, LudusBrowserAttach,
         // rebinds every listener, observer, focus and native size on the new node.
         entry.bind = () => {
         const canvas = entry.canvas;
+        entry.sized = false;
         if (entry.originalTabIndex == null) canvas.setAttribute('tabindex', '0');
         entry.refresh = () => {
             if (!entry.alive) return;
@@ -49,8 +50,13 @@ EM_JS(ludus::foundation::int32, LudusBrowserAttach,
             const current = [attached, visible, focused, width, height, ratio, pixelWidth, pixelHeight].join(',');
             if (current == entry.last) return;
             entry.last = current;
-            if (canvas.width != pixelWidth) canvas.width = pixelWidth;
-            if (canvas.height != pixelHeight) canvas.height = pixelHeight;
+            // Assigning a dimension clears the canvas. Size only one that has shown nothing yet: the graphics
+            // backend resizes it with the frame that redraws it, so the last image stays until then.
+            if (visible && entry.sized == false) {
+                entry.sized = true;
+                canvas.width = pixelWidth;
+                canvas.height = pixelHeight;
+            }
             signal(0, pixelWidth, pixelHeight, width, height, ratio, attached ? 1 : 0);
             signal(2, visible ? 1 : 0);
             signal(1, focused ? 1 : 0);
