@@ -22,6 +22,8 @@
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/runtime/render_script_staging/world_record.hpp>
+#include <ludus/runtime/world_data/authored_world_source.hpp>
+#include <ludus_world/EdgeProjection.hpp>
 
 #include <bit>
 #include <new>
@@ -92,6 +94,67 @@ math::Vector3 GetDirection(usize record, uint32 seed) noexcept
     const float32 offset = static_cast<float32>(record + seed) * STEP;
     return {offset, -offset, 1.0F - offset};
 }
+namespace data = ludus::runtime::world_data;
+namespace identity = ludus::content::identity_records;
+namespace projection = ludus_world::EdgeProjection;
+
+// Supply the very same sentinel values through the World adapter and the generated project callback.
+class EdgeSource final : public data::AuthoredWorldSource
+{
+public:
+    explicit EdgeSource(BorrowedView<const HostValue> values) noexcept : mValues(values) {}
+
+    identity::IdentityRecordStatus Select(const identity::WorldQuery&,
+                                          identity::WorldQueryResult& outResult,
+                                          identity::IdentityRecordError&) noexcept override
+    {
+        if (outResult.Members.TryResize(CAPACITY) == false)
+        {
+            return identity::IdentityRecordStatus::OutOfMemory;
+        }
+        for (usize row = 0; row < CAPACITY; ++row)
+        {
+            const char key = static_cast<char>('a' + row);
+            if (outResult.Members[row].Key.Set({&key, 1}) == false)
+            {
+                return identity::IdentityRecordStatus::Malformed;
+            }
+        }
+        return identity::IdentityRecordStatus::Success;
+    }
+
+    data::WorldDataStatus ReadPose(std::string_view, math::Affine3&) noexcept override
+    {
+        return data::WorldDataStatus::Unresolved;
+    }
+
+    data::WorldDataStatus
+    ReadProperty(const data::WorldPropertyPath& path, HostType type, BorrowedView<HostValue> outLanes) noexcept override
+    {
+        if (path.Entity.size() != 1 || path.Component != "edge" || type != HostType::Float32 ||
+            outLanes.GetSize() != VECTOR_WIDTH)
+        {
+            return data::WorldDataStatus::InvalidValue;
+        }
+        const usize row = static_cast<usize>(path.Entity[0] - 'a');
+        for (usize field = 0; row < CAPACITY && field < EDGE_FIELDS; ++field)
+        {
+            if (projection::COLUMNS[field].Property == path.Property)
+            {
+                for (usize lane = 0; lane < VECTOR_WIDTH; ++lane)
+                {
+                    outLanes[lane] = mValues[row * EDGE_VALUES + field * VECTOR_WIDTH + lane];
+                }
+                return data::WorldDataStatus::Ready;
+            }
+        }
+        return data::WorldDataStatus::Unresolved;
+    }
+
+private:
+    BorrowedView<const HostValue> mValues;
+};
+
 /// Pack CAPACITY records whose values differ in every lane, record and seed. Active or not, none is zero.
 bool PackEdges(const WorldRecordLayout& layout, uint32 seed, EdgeBytes& outBytes) noexcept
 {
@@ -118,9 +181,34 @@ bool PackEdges(const WorldRecordLayout& layout, uint32 seed, EdgeBytes& outBytes
         }
     }
     WorldRecordPlan plan;
-    return layout.Stride == EDGE_BYTES && layout.Capacity == CAPACITY &&
-           plan.Compile(layout, FIELDS).Code == Status::Ready &&
-           plan.Pack(layout.Key, CAPACITY, values, outBytes).Code == Status::Ready;
+    EdgeBytes direct{};
+    EdgeSource source(values);
+    ludus::runtime::render_callbacks::StaticExecutor executor(projection::GetRegistry());
+    data::WorldDataDeclaration declaration;
+    declaration.Query.Capacity = CAPACITY;
+    declaration.Layout = layout;
+    declaration.ProducerOrNull = &projection::PRODUCER;
+    declaration.ExecutorOrNull = &executor;
+    data::WorldDataSession session;
+    data::WorldDataError error;
+    if (layout.Stride != EDGE_BYTES || layout.Capacity != CAPACITY ||
+        plan.Compile(layout, FIELDS).Code != Status::Ready ||
+        plan.Pack(layout.Key, CAPACITY, values, direct).Code != Status::Ready ||
+        session.Activate({&declaration, 1}, source, nullptr, error) != data::WorldDataStatus::Ready ||
+        session.Present(1) != ludus::runtime::variables::Progress::Ready)
+    {
+        return false;
+    }
+    const data::WorldDataRecords custom = session.GetRecords(0);
+    if (custom.Bytes.GetSize() != direct.GetSize() || custom.LayoutKey != layout.Key)
+    {
+        return false;
+    }
+    for (usize i = 0; i < direct.GetSize(); ++i)
+    {
+        outBytes[i] = custom.Bytes[i];
+    }
+    return outBytes == direct;
 }
 /// Find the generated layout of one record type for the running backend. Strides differ between this example's types.
 const WorldRecordLayout*
