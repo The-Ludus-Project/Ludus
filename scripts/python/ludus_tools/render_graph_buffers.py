@@ -825,6 +825,16 @@ def validate_world_fields(fields, stride, build, where):
         end = offset + lanes * WORD_BYTES
 
 
+def external_record_key(declaration, type_name, stride, fields, target, build):
+    """Return the layout digest that a published snapshot and a graph compare for one shader target.
+
+    A publication serves every graph that reads the record, so the key names neither the graph's resource nor the
+    package path of the declaration. The host compares capacity separately.
+    """
+    return build.identity({'target': target, 'external_input': declaration, 'type': type_name, 'stride': stride,
+                           'fields': fields})
+
+
 def size_persistent_structs(plans, snapshot, stage, compiler, cancel, build, programs, closures, schemas):
     """Use the same SPIR-V storage layout that the ordered Metal/Vulkan shaders use."""
     records, layouts = dict(snapshot.buffer_record_layouts), []

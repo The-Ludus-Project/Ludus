@@ -294,6 +294,14 @@ public:
     {
         return Selected_;
     }
+    /// Entity keys of every selected hierarchy row, in hierarchy order.
+    [[nodiscard]] LUDUS_INLINE const QStringList& GetSelectedEntities() const noexcept
+    {
+        return mSelectedEntities;
+    }
+    /// Select several entities of the open World by ID. IDs that it lacks are left out.
+    /// @return False, keeping the selection, when the World has none of them.
+    [[nodiscard]] bool SelectEntities(const QStringList& ids);
     /// Select one entity of the open World by ID, as a hierarchy click does.
     /// @return False when the World has no such entity (for example an imported scene object).
     [[nodiscard]] bool SelectEntity(const QString& id);

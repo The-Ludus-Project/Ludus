@@ -6118,10 +6118,12 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         addSceneDomainActions(menu, node);
         addScriptActions(menu, node.value(QStringLiteral("id")).toString());
         addProviderActions(menu, node);
+        addWorldDataActions(menu, node);
     }
     else if (isNodeContext == false)
     {
         addScriptActions(menu, {});
+        addWorldDataActions(menu, {});
     }
     if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Subgraph"))
     {
@@ -7529,7 +7531,7 @@ void RendererWorkspace::ServicePreview()
             view.LightingView = lightingView;
             view.LightingViewSourceId = mPreviewSourceOrNull->GetLightingViewSourceId();
             if (hasView == true &&
-                (hasChangedScene == true || hasNewValidationRequest == true ||
+                (hasChangedScene == true || hasNewValidationRequest == true || mHasNewWorldData == true ||
                  AreMatricesEqual(view.WorldToClip, mPreviewWorldToClip) == false ||
                  view.LodWidth != mScriptView.LodWidth || view.LodHeight != mScriptView.LodHeight ||
                  view.RasterExposureStops != mPreviewExposureStops || view.Exposure != mPreviewExposureMode ||
@@ -7581,10 +7583,12 @@ void RendererWorkspace::ServicePreview()
                     mScriptView = view;
                     mScriptsOrNull->PrepareRender(mPreviewRevision,
                                                   mScriptGeneration,
-                                                  hasChangedScene == true  ? QStringLiteral("World changed")
-                                                  : hasMovedCamera == true ? QStringLiteral("Camera moved")
-                                                                           : QStringLiteral("View settings changed"),
+                                                  hasChangedScene == true    ? QStringLiteral("World changed")
+                                                  : hasMovedCamera == true   ? QStringLiteral("Camera moved")
+                                                  : mHasNewWorldData == true ? QStringLiteral("World Data changed")
+                                                                             : QStringLiteral("View settings changed"),
                                                   hasMovedCamera);
+                    mHasNewWorldData = false;
                     mPreviewSceneIdentity = scene.Identity;
                     mPreviewWorldRevision = worldRevision;
                     mExtractedWorldRevision = worldRevision;

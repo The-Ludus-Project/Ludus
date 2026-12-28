@@ -601,7 +601,8 @@ table. Record GPU evidence per backend and capability in the
 
 ## World Data inputs
 
-**Proposed in [#4201](https://github.com/The-Ludus-Project/Ludus/issues/4201).**
+**Designed in [#4201](https://github.com/The-Ludus-Project/Ludus/issues/4201).
+The [delivery table](#world-data-delivery) lists what is available.**
 A World Data declaration selects entities, maps fields to one typed value
 or a bounded array, and supplies a read-only version to named graph inputs.
 [Send tagged knife edges to LUSL](rendering-workflows.md#send-tagged-knife-edges-to-lusl)
@@ -617,7 +618,8 @@ WD3 [refreshes host records](../development/render-graph-authoring.md#refresh-wo
 from committed changes. WD11 [expands one entity into several elements](../development/render-graph-authoring.md#expand-entities-into-elements)
 before packing. WD4 [publishes the records to the GPU](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
 across frames in flight. WD5 [binds published records to named inputs](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input).
-Binding a WD4 snapshot to a named input and Editor authoring remain planned.
+WD6 [maps World fields and inspects live records in the Editor](../development/render-graph-authoring.md#map-world-fields-in-the-editor).
+Binding a WD4 snapshot to a named input remains planned.
 A resource grant authorizes access. A variable can name a revision, but it
 cannot carry an RHI handle into project code.
 
