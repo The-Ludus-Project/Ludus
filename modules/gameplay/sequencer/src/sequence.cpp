@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
 #include <new>
@@ -25,6 +26,7 @@ struct SequenceStorage final
     foundation::Array<SequencePositionKey> Positions;
     foundation::Array<SequenceVisibilityKey> Visibility;
     foundation::Array<SequenceLensKey> Lenses;
+    foundation::Array<SequenceOpticsKey> Optics;
     usize PreparedBytes = 0;
 };
 } // namespace detail
@@ -38,6 +40,7 @@ struct StorageCounts final
     usize Positions = 0;
     usize Visibility = 0;
     usize Lenses = 0;
+    usize Optics = 0;
     usize Keys = 0;
     usize Bytes = sizeof(detail::SequenceStorage);
 };
@@ -83,6 +86,13 @@ bool IsKeyValid(const SequenceLensKey& key) noexcept
     camera::CameraSample sample;
     sample.Lens = key.Value;
     return camera::ValidateCameraSample(sample) == camera::CameraStatus::Success &&
+           IsInterpolationValid(key.Interpolation) == true;
+}
+
+bool IsKeyValid(const SequenceOpticsKey& key) noexcept
+{
+    // The setting's own range is checked against the base settings, where the diagnostic names it.
+    return (key.IsInfinite == true || (math::IsFinite(key.Value) == true && key.Value > 0)) &&
            IsInterpolationValid(key.Interpolation) == true;
 }
 
@@ -164,6 +174,128 @@ ValidateObject(const SequenceObjectTrack& track, const SequenceLimits& limits, S
     return CountKeys(track.VisibilityKeys, limits, inoutCounts.Visibility, inoutCounts);
 }
 
+/// The physical setting that one optics channel replaces.
+enum class OpticsChannel : foundation::uint8
+{
+    FocalLength,
+    FNumber,
+    ExposureTime,
+    Iso,
+    FocusDistance,
+};
+
+/// One optics channel of a camera track.
+struct OpticsChannelKeys final
+{
+    OpticsChannel Channel = OpticsChannel::FocalLength;
+    foundation::BorrowedView<const SequenceOpticsKey> Keys{nullptr, 0};
+};
+
+constexpr usize OPTICS_CHANNEL_COUNT = 5;
+
+foundation::StaticArray<OpticsChannelKeys, OPTICS_CHANNEL_COUNT>
+GetOpticsChannels(const SequenceCameraTrack& track) noexcept
+{
+    return {{
+        {OpticsChannel::FocalLength, track.FocalLengthKeys},
+        {OpticsChannel::FNumber, track.FNumberKeys},
+        {OpticsChannel::ExposureTime, track.ExposureTimeKeys},
+        {OpticsChannel::Iso, track.IsoKeys},
+        {OpticsChannel::FocusDistance, track.FocusDistanceKeys},
+    }};
+}
+
+/// A sampled channel value: a reciprocal distance for focus, which is zero at infinity, and the setting otherwise.
+float64 GetOpticsValue(OpticsChannel channel, const SequenceOpticsKey& key) noexcept
+{
+    if (channel != OpticsChannel::FocusDistance)
+    {
+        return static_cast<float64>(key.Value);
+    }
+    return key.IsInfinite == true ? 0.0 : 1.0 / static_cast<float64>(key.Value);
+}
+
+/// Replace the setting that a channel animates.
+void ApplyOpticsValue(OpticsChannel channel, float64 value, camera::PhysicalCameraSettings& inoutSettings) noexcept
+{
+    switch (channel)
+    {
+        case OpticsChannel::FocalLength:
+            inoutSettings.Lens.FocalLengthMillimetres = static_cast<float32>(value);
+            break;
+        case OpticsChannel::FNumber:
+            inoutSettings.Lens.FNumber = static_cast<float32>(value);
+            break;
+        case OpticsChannel::ExposureTime:
+            inoutSettings.Shutter.ExposureTimeSeconds = static_cast<float32>(value);
+            break;
+        case OpticsChannel::Iso:
+            inoutSettings.Sensitivity.Iso = static_cast<float32>(value);
+            break;
+        case OpticsChannel::FocusDistance:
+            // A pull that ends at infinity passes the largest admitted distance shortly before its key.
+            inoutSettings.Lens.IsFocusedAtInfinity = value * static_cast<float64>(camera::MAX_FOCUS_DISTANCE) < 1.0;
+            inoutSettings.Lens.FocusDistance =
+                inoutSettings.Lens.IsFocusedAtInfinity == true ? 0.0F : static_cast<float32>(1.0 / value);
+            break;
+    }
+}
+
+/// Validate a physical camera and each of its keys as if the key replaced the base setting.
+SequenceStatus ValidatePhysicalTrack(const SequenceCameraTrack& track) noexcept
+{
+    const foundation::StaticArray<OpticsChannelKeys, OPTICS_CHANNEL_COUNT> channels = GetOpticsChannels(track);
+    if (track.HasPhysicalSettings == false)
+    {
+        for (const OpticsChannelKeys& channel : channels)
+        {
+            if (channel.Keys.IsEmpty() == false)
+            {
+                return SequenceStatus::InvalidArgument;
+            }
+        }
+        return SequenceStatus::Success;
+    }
+    camera::PhysicalCameraResolution resolution;
+    camera::PhysicalCameraDiagnostic diagnostic;
+    if (track.LensKeys.IsEmpty() == false ||
+        (track.FocalLengthKeys.IsEmpty() == false &&
+         track.Physical.Lens.Authority != camera::CameraFieldOfViewAuthority::FocalLength) ||
+        (track.ExposureTimeKeys.IsEmpty() == false &&
+         track.Physical.Shutter.Authority != camera::CameraShutterAuthority::ExposureTime) ||
+        camera::TryResolvePhysicalCamera(track.Physical, track.BaseSample.Lens, {}, resolution, diagnostic) !=
+            camera::CameraStatus::Success)
+    {
+        return SequenceStatus::InvalidArgument;
+    }
+    for (const OpticsChannelKeys& channel : channels)
+    {
+        for (usize index = 0; index < channel.Keys.GetSize(); ++index)
+        {
+            const SequenceOpticsKey& key = channel.Keys[index];
+            camera::PhysicalCameraSettings settings = track.Physical;
+            if (channel.Channel == OpticsChannel::FocusDistance)
+            {
+                settings.Lens.IsFocusedAtInfinity = key.IsInfinite;
+                settings.Lens.FocusDistance = key.IsInfinite == true ? 0.0F : key.Value;
+            }
+            else if (key.IsInfinite == true)
+            {
+                return SequenceStatus::InvalidKeys;
+            }
+            else
+            {
+                ApplyOpticsValue(channel.Channel, static_cast<float64>(key.Value), settings);
+            }
+            if (camera::ValidatePhysicalCameraSettings(settings, diagnostic) != camera::CameraStatus::Success)
+            {
+                return SequenceStatus::InvalidKeys;
+            }
+        }
+    }
+    return SequenceStatus::Success;
+}
+
 SequenceStatus
 ValidateCamera(const SequenceCameraTrack& track, const SequenceLimits& limits, StorageCounts& inoutCounts) noexcept
 {
@@ -196,7 +328,15 @@ ValidateCamera(const SequenceCameraTrack& track, const SequenceLimits& limits, S
             return SequenceStatus::InvalidKeys;
         }
     }
-    return SequenceStatus::Success;
+    for (const OpticsChannelKeys& channel : GetOpticsChannels(track))
+    {
+        const SequenceStatus optics = CountKeys(channel.Keys, limits, inoutCounts.Optics, inoutCounts);
+        if (optics != SequenceStatus::Success)
+        {
+            return optics;
+        }
+    }
+    return ValidatePhysicalTrack(track);
 }
 
 bool HasDuplicateBinding(const SequenceSource& source) noexcept
@@ -299,6 +439,11 @@ void CopyTracks(const SequenceSource& source, detail::SequenceStorage& outStorag
         copied.PositionKeys = CopyKeys(track.PositionKeys, outStorage.Positions, offsets.Positions);
         copied.RotationKeys = CopyKeys(track.RotationKeys, outStorage.Rotations, offsets.Rotations);
         copied.LensKeys = CopyKeys(track.LensKeys, outStorage.Lenses, offsets.Lenses);
+        copied.FocalLengthKeys = CopyKeys(track.FocalLengthKeys, outStorage.Optics, offsets.Optics);
+        copied.FNumberKeys = CopyKeys(track.FNumberKeys, outStorage.Optics, offsets.Optics);
+        copied.ExposureTimeKeys = CopyKeys(track.ExposureTimeKeys, outStorage.Optics, offsets.Optics);
+        copied.IsoKeys = CopyKeys(track.IsoKeys, outStorage.Optics, offsets.Optics);
+        copied.FocusDistanceKeys = CopyKeys(track.FocusDistanceKeys, outStorage.Optics, offsets.Optics);
     }
     for (SequenceRotationKey& key : outStorage.Rotations)
     {
@@ -421,6 +566,35 @@ camera::CameraLens BlendLens(camera::CameraLens left, camera::CameraLens right, 
     }
     return result;
 }
+
+/// Sample every optics channel into a copy of the base settings.
+camera::PhysicalCameraSettings EvaluateSettings(const SequenceCameraTrack& track, SequenceTime time) noexcept
+{
+    camera::PhysicalCameraSettings settings = track.Physical;
+    for (const OpticsChannelKeys& channel : GetOpticsChannels(track))
+    {
+        if (channel.Keys.IsEmpty() == true)
+        {
+            continue;
+        }
+        const usize index = FindKey(channel.Keys, time);
+        const SequenceOpticsKey& left = channel.Keys[index];
+        float64 value = GetOpticsValue(channel.Channel, left);
+        if (index + 1 < channel.Keys.GetSize() && time.Tick >= left.Tick &&
+            left.Interpolation == SequenceInterpolation::Linear)
+        {
+            const SequenceOpticsKey& right = channel.Keys[index + 1];
+            const float64 fraction = static_cast<float64>(time.Numerator) / time.Denominator;
+            const float64 alpha =
+                (static_cast<float64>(time.Tick - left.Tick) + fraction) / static_cast<float64>(right.Tick - left.Tick);
+            const float64 next = GetOpticsValue(channel.Channel, right);
+            value = channel.Channel == OpticsChannel::FocusDistance ? camera::InterpolateDioptres(value, next, alpha)
+                                                                    : camera::InterpolateStops(value, next, alpha);
+        }
+        ApplyOpticsValue(channel.Channel, value, settings);
+    }
+    return settings;
+}
 } // namespace
 
 PreparedSequence::PreparedSequence() noexcept = default;
@@ -518,7 +692,8 @@ TryPrepareSequence(const SequenceSource& source, const SequenceLimits& limits, P
         TryAllocateArray(counts.Rotations, candidate->Rotations) == false ||
         TryAllocateArray(counts.Positions, candidate->Positions) == false ||
         TryAllocateArray(counts.Visibility, candidate->Visibility) == false ||
-        TryAllocateArray(counts.Lenses, candidate->Lenses) == false)
+        TryAllocateArray(counts.Lenses, candidate->Lenses) == false ||
+        TryAllocateArray(counts.Optics, candidate->Optics) == false)
     {
         return SequenceStatus::OutOfMemory;
     }
@@ -572,6 +747,15 @@ SequenceStatus TryEvaluateSequenceCamera(const PreparedSequence& sequence,
                                          SequenceTime time,
                                          camera::CameraSample& outSample) noexcept
 {
+    return TryEvaluateSequenceCamera(sequence, bindingId, time, {}, outSample);
+}
+
+SequenceStatus TryEvaluateSequenceCamera(const PreparedSequence& sequence,
+                                         uint64 bindingId,
+                                         SequenceTime time,
+                                         const camera::PhysicalCameraView& view,
+                                         camera::CameraSample& outSample) noexcept
+{
     if (IsTimeValid(time) == false || bindingId == 0)
     {
         return SequenceStatus::InvalidArgument;
@@ -591,6 +775,21 @@ SequenceStatus TryEvaluateSequenceCamera(const PreparedSequence& sequence,
         candidate.Pose.Orientation =
             EvaluateKeys(track.RotationKeys, time, track.BaseSample.Pose.Orientation, BlendRotation);
         candidate.Lens = EvaluateKeys(track.LensKeys, time, track.BaseSample.Lens, BlendLens);
+        if (track.HasPhysicalSettings == true)
+        {
+            camera::PhysicalCameraResolution resolution;
+            camera::PhysicalCameraDiagnostic diagnostic;
+            if (camera::TryResolvePhysicalCamera(EvaluateSettings(track, time),
+                                                 track.BaseSample.Lens,
+                                                 view,
+                                                 resolution,
+                                                 diagnostic) != camera::CameraStatus::Success)
+            {
+                return SequenceStatus::OutOfRange;
+            }
+            candidate.Lens = resolution.Lens;
+            candidate.Optics = resolution.Optics;
+        }
         if (camera::ValidateCameraSample(candidate) != camera::CameraStatus::Success)
         {
             return SequenceStatus::OutOfRange;

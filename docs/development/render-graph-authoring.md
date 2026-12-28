@@ -7857,6 +7857,10 @@ clamp or support floor in your estimator. For example, ReSTIR DI applies
 `max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA)`
 so a sample can retain support at a different receiver.
 
+To sample a camera aperture in a Slang shader, add `#include "aperture.slang"` and call
+[`SampleUnitAperture`](../modules/foundation/math.md#aperture-sampling). The scene
+interface does not include it, and the Shader API panel lists its declaration.
+
 A LUSL shader can include `spatial_antialiasing.luslh` for the FXAA 3.11 edge
 search that the [Antialias node](#antialias-raster-output) and the viewport share.
 Implement `AntialiasingSource::LoadLuma` for your image, clamping the pixel with

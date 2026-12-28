@@ -622,6 +622,27 @@ and on the pinned Emscripten toolchain (`ludus_web_math_corpus`). They are not a
 general interval library: there is no division, transcendental function or
 dependency tracking.
 
+## Aperture sampling
+
+`SampleUnitAperture(bladeCount, sample)` in `aperture.hpp` maps two uniform samples to a
+uniformly distributed point of a unit camera aperture. Fewer than three blades is the
+unit disk. More is the regular polygon inscribed in the unit circle with a vertex at +X.
+Scale the point by the aperture's radius and rotate it by the blade rotation.
+
+```cpp
+#include <ludus/foundation/math/aperture.hpp>
+
+const Vector2 lensPoint = SampleUnitAperture(6, sample) * apertureRadius;
+```
+
+The shader port `shaders/aperture.lusl`, with a generated `aperture.slang`, evaluates the
+same operations. `aperture_tests.cpp` checks the second moments of the disk and of several
+polygons, and `aperture_gpu_tests.cpp` compares the port with the CPU values. The
+[thin-lens reference camera](../../architecture/renderer-systems.md#thin-lens-camera-rays)
+uses both. The circular mapping follows Matt Pharr, Wenzel Jakob and Greg Humphreys,
+[*Physically Based Rendering*, fourth edition, §5.2.3](https://pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models#TheThinLensModelandDepthofField);
+thanks to them.
+
 ## Projected solid angle sampling
 
 `projected_solid_angle.hpp` samples a convex polygonal light uniformly in

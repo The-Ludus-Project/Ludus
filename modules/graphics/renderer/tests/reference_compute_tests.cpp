@@ -61,6 +61,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
+#include <limits>
 #include <string>
 
 // CPU oracle / GPU-compute parity for the RT1 reference integral. Both paths read
@@ -741,6 +743,8 @@ struct ReferenceRawAovCase final
     /// the others keep them, and that path may trace one closest query more or fewer: a discrete operator decision
     /// that binary32 and float64 resolve differently on one path.
     bool HasBoundaryOutlier = false;
+    /// Perspective cases only: the thin lens, a pinhole by default.
+    rr::ReferenceThinLens Lens{};
 };
 
 bool AreBitsEqual(math::Vector3 left, math::Vector3 right) noexcept
@@ -950,6 +954,7 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
     capture.Seed = test.Seed;
     capture.LightSampling = test.LightSampling;
     capture.Environment = test.HasAtmosphereSky == true ? math::Vector3{} : math::Vector3{.3F, .4F, .5F};
+    capture.Lens = test.Lens;
     capture.EnvironmentTextureOrNull =
         test.HasEnvironmentMap == true || test.HasAtmosphereSky == true ? &environment : nullptr;
     capture.Lights = lights.GetData();
@@ -1123,6 +1128,43 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: orthographic emitter and e
         .HasEnvironmentMap = false,
         .OpticalWavelengthWorld = 0,
         .IsFarConventional = false,
+    });
+}
+
+// Issue #2939: the thin lens draws the same aperture points and bends the same rays in both implementations.
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: thin lens focused in front of the scene",
+          "[renderer][gpu][reference-compute][thin-lens]")
+{
+    CheckReferenceRawAovs(
+    {
+        .Name = "thin lens focused in front of the scene",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2939,
+        .LightCount = 4,
+        .HasEnvironmentMap = false,
+        .OpticalWavelengthWorld = 0,
+        .IsFarConventional = false,
+        .Lens = { .ApertureDiameterWorld = 0.3F, .IsFocusedAtInfinity = false, .FocusDistanceWorld = 1.25F },
+    });
+}
+
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: rotated five-blade lens focused at infinity",
+          "[renderer][gpu][reference-compute][thin-lens]")
+{
+    CheckReferenceRawAovs(
+    {
+        .Name = "rotated five-blade lens focused at infinity",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2940,
+        .LightCount = 4,
+        .HasEnvironmentMap = true,
+        .OpticalWavelengthWorld = 0,
+        .IsFarConventional = false,
+        .Lens = { .ApertureDiameterWorld = 0.2F, .BladeCount = 5, .BladeRotationRadians = 0.4F },
     });
 }
 
@@ -3495,6 +3537,315 @@ TEST_CASE("Resampled light sampling ignores emitters behind every receiver in bo
             }
         }
     }
+}
+
+namespace
+{
+constexpr uint32 LENS_IMAGE_PIXELS = 33;
+constexpr float32 LENS_EMITTER_DEPTH_WORLD = 4;
+
+// One small emissive square facing a camera at the origin's -Z side, on its axis, in an otherwise black scene.
+S BuildLensEmitterSnapshot(Session& inoutSession)
+{
+    constexpr float32 HALF_EXTENT_WORLD = 0.1F;
+    constexpr float32 EMITTED_RADIANCE = 10;
+    const math::Vector3 positions[]{{-HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, 0},
+                                    {HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, 0},
+                                    {HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, 0},
+                                    {-HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, 0}};
+    const math::Vector3 normals[]{{0, 0, -1}, {0, 0, -1}, {0, 0, -1}, {0, 0, -1}};
+    const math::Vector2 texcoords[]{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    const uint32 indices[]{0, 2, 1, 0, 3, 2};
+    rr::MeshDescription description;
+    description.Positions = positions;
+    description.VertexCount = std::size(positions);
+    description.Indices = indices;
+    description.IndexCount = std::size(indices);
+    description.Normals = normals;
+    description.Texcoords = texcoords;
+    rr::Renderer& renderer = inoutSession.Renderer;
+    rr::Mesh mesh;
+    S status = renderer.CreateMesh(description, mesh);
+    uint64 startedTicks = time::NowTicks();
+    while (status == S::Pending && time::NowTicks() - startedTicks < TIMEOUT)
+    {
+        status = renderer.GetStatus(mesh);
+    }
+    REQUIRE(status == S::Ready);
+    rr::LitMaterialDescription material;
+    material.Surface.Tint = {0, 0, 0, 1};
+    material.Emission = {EMITTED_RADIANCE, EMITTED_RADIANCE, EMITTED_RADIANCE};
+    rr::MaterialVersion surface;
+    rr::LightSelection selection;
+    status = renderer.CreateLitMaterial(inoutSession.Program, material, surface, selection);
+    startedTicks = time::NowTicks();
+    while (status == S::Pending && time::NowTicks() - startedTicks < TIMEOUT)
+    {
+        status = renderer.GetStatus(surface);
+    }
+    REQUIRE(status == S::Ready);
+    rr::SceneItem item;
+    item.Geometry = mesh;
+    item.Surface = surface;
+    item.SourceId = 1;
+    static_cast<void>(renderer.Release(inoutSession.Snapshot));
+    const S created = renderer.CreateSnapshot(&item, 1, inoutSession.Snapshot);
+    static_cast<void>(renderer.Release(surface));
+    static_cast<void>(renderer.Release(mesh));
+    return created;
+}
+/// A pair along image right and up.
+struct SpotVector final
+{
+    float64 X = 0;
+    float64 Y = 0;
+};
+struct SpotMoments final
+{
+    float64 Energy = 0;
+    /// Second central moments and third central moments of the spot along image right and up, in clip units.
+    SpotVector Variance{};
+    SpotVector Skewness{};
+};
+SpotMoments ComputeSpotMoments(const Array<rr::ReferencePixel>& pixels)
+{
+    SpotMoments result;
+    SpotVector mean;
+    const auto getPosition = [](usize pixel) -> SpotVector {
+        const float64 column = static_cast<float64>(pixel % LENS_IMAGE_PIXELS) + 0.5;
+        const float64 row = static_cast<float64>(pixel / LENS_IMAGE_PIXELS) + 0.5;
+        return {2 * column / LENS_IMAGE_PIXELS - 1, 1 - 2 * row / LENS_IMAGE_PIXELS};
+    };
+    for (usize pixel = 0; pixel < pixels.GetSize(); ++pixel)
+    {
+        const float64 radiance = float64{pixels[pixel].Radiance.X};
+        const SpotVector position = getPosition(pixel);
+        result.Energy += radiance;
+        mean.X += radiance * position.X;
+        mean.Y += radiance * position.Y;
+    }
+    REQUIRE(result.Energy > 0);
+    mean.X /= result.Energy;
+    mean.Y /= result.Energy;
+    for (usize pixel = 0; pixel < pixels.GetSize(); ++pixel)
+    {
+        const float64 weight = float64{pixels[pixel].Radiance.X} / result.Energy;
+        const SpotVector position = getPosition(pixel);
+        const float64 x = position.X - mean.X;
+        const float64 y = position.Y - mean.Y;
+        result.Variance.X += weight * x * x;
+        result.Variance.Y += weight * y * y;
+        result.Skewness.X += weight * x * x * x;
+        result.Skewness.Y += weight * y * y * y;
+    }
+    return result;
+}
+} // namespace
+
+// Issue #2939. A point at depth d images through an aperture point L displaced by L (1 / F - 1 / d) in slope from its
+// pinhole position, so the defocused spot's variance is the pinhole spot's plus the aperture's second moment scaled by
+// that factor and the projection. The spot keeps its energy, because the lens averages radiance over the aperture.
+TEST_CASE("Reference thin lens spreads a defocused emitter over the predicted circle of confusion on CPU and GPU",
+          "[renderer][gpu][reference-compute][thin-lens]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    constexpr float32 APERTURE_DIAMETER_WORLD = 1;
+    constexpr float32 APERTURE_RADIUS_WORLD = 0.5F * APERTURE_DIAMETER_WORLD;
+    constexpr float32 NEAR_FOCUS_WORLD = 2;
+    constexpr uint32 SAMPLE_COUNT = 1024;
+    // About 2,300 of an image's 1.1 million camera rays reach the emitter, whose sample variance then has a relative
+    // standard deviation near two percent.
+    constexpr float64 VARIANCE_TOLERANCE = 0.1;
+    constexpr float64 ENERGY_TOLERANCE = 0.1;
+    rr::ReferenceCaptureDescription capture =
+        MakePerspectiveCapture({0, 0, -LENS_EMITTER_DEPTH_WORLD}, LENS_IMAGE_PIXELS, LENS_IMAGE_PIXELS);
+    capture.TargetSamples = SAMPLE_COUNT;
+    capture.MaxDepth = 1;
+    capture.RouletteDepth = 1;
+    capture.Seed = 2939;
+    const float64 projectionScale = 1 / std::tan(0.5); // MakePerspectiveCapture's one-radian vertical field of view.
+    for (const rr::ReferenceTraversal traversal :
+         {rr::ReferenceTraversal::CpuOracle, rr::ReferenceTraversal::GpuCompute})
+    {
+        CAPTURE(static_cast<uint32>(traversal));
+        Session session;
+        const S enabled = Prepare(device, traversal, session);
+        if (enabled == S::Unsupported)
+        {
+            SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
+        }
+        REQUIRE(enabled == S::Ready);
+        REQUIRE(BuildLensEmitterSnapshot(session) == S::Ready);
+        const auto captureSpot = [&](const rr::ReferenceThinLens& lens) {
+            capture.Lens = lens;
+            Array<rr::ReferencePixel> pixels;
+            rr::ReferenceCaptureInfo info;
+            Capture(session, capture, surface, pixels, info);
+            CHECK(info.InvalidContributions == 0);
+            return ComputeSpotMoments(pixels);
+        };
+        const SpotMoments pinhole = captureSpot({});
+        const auto checkSpot = [&](const rr::ReferenceThinLens& lens, float64 apertureMoment) {
+            CAPTURE(lens.IsFocusedAtInfinity, lens.FocusDistanceWorld, lens.BladeCount);
+            const SpotMoments spot = captureSpot(lens);
+            const float64 inverseFocus = lens.IsFocusedAtInfinity == true ? 0 : 1 / float64{lens.FocusDistanceWorld};
+            const float64 radius = projectionScale * float64{APERTURE_RADIUS_WORLD} *
+                                   (inverseFocus - 1.0 / float64{LENS_EMITTER_DEPTH_WORLD});
+            const float64 expected = radius * radius * apertureMoment;
+            CAPTURE(expected, pinhole.Variance.X, spot.Variance.X, spot.Variance.Y);
+            const float64 tolerance = VARIANCE_TOLERANCE * (expected + pinhole.Variance.X);
+            CHECK(math::Abs(spot.Variance.X - pinhole.Variance.X - expected) <= tolerance);
+            CHECK(math::Abs(spot.Variance.Y - pinhole.Variance.Y - expected) <= tolerance);
+            CHECK(math::Abs(spot.Energy - pinhole.Energy) <= ENERGY_TOLERANCE * pinhole.Energy);
+            return spot;
+        };
+        constexpr float64 DISK_MOMENT = 0.25;
+        constexpr float64 TRIANGLE_MOMENT = 0.125;
+        constexpr uint32 TRIANGLE_BLADES = 3;
+        // In focus, only the emitter's own extent remains.
+        static_cast<void>(checkSpot(
+            {
+                .ApertureDiameterWorld = APERTURE_DIAMETER_WORLD,
+                .IsFocusedAtInfinity = false,
+                .FocusDistanceWorld = LENS_EMITTER_DEPTH_WORLD,
+            },
+            DISK_MOMENT));
+        static_cast<void>(checkSpot(
+            {
+                .ApertureDiameterWorld = APERTURE_DIAMETER_WORLD,
+                .IsFocusedAtInfinity = false,
+                .FocusDistanceWorld = NEAR_FOCUS_WORLD,
+            },
+            DISK_MOMENT));
+        static_cast<void>(checkSpot({ .ApertureDiameterWorld = APERTURE_DIAMETER_WORLD }, DISK_MOMENT));
+        // Behind the plane of focus the spot has the aperture's orientation, in front of it the opposite one. A
+        // triangle's third moment points at its first vertex, which the rotation turns from right to up.
+        rr::ReferenceThinLens triangle
+        {
+            .ApertureDiameterWorld = APERTURE_DIAMETER_WORLD,
+            .IsFocusedAtInfinity = false,
+            .FocusDistanceWorld = NEAR_FOCUS_WORLD,
+            .BladeCount = TRIANGLE_BLADES,
+        };
+        const SpotMoments right = checkSpot(triangle, TRIANGLE_MOMENT);
+        CHECK(right.Skewness.X > 0);
+        CHECK(math::Abs(right.Skewness.Y) < 0.25 * right.Skewness.X);
+        triangle.BladeRotationRadians = 0.5F * math::kPiF;
+        const SpotMoments up = checkSpot(triangle, TRIANGLE_MOMENT);
+        CHECK(up.Skewness.Y > 0);
+        CHECK(math::Abs(up.Skewness.X) < 0.25 * up.Skewness.Y);
+        triangle.IsFocusedAtInfinity = true;
+        CHECK(checkSpot(triangle, TRIANGLE_MOMENT).Skewness.Y < 0);
+    }
+}
+
+TEST_CASE("Reference thin lens settings are validated and recorded in the raw capture",
+          "[renderer][gpu][reference-compute][thin-lens]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    Session session;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, session) == S::Ready);
+    rr::ReferenceCaptureDescription capture = MakePerspectiveCapture({.1F, -.2F, -2.5F}, 5, 3);
+    capture.TargetSamples = 2;
+    capture.Lens =
+    {
+        .ApertureDiameterWorld = 0.25F,
+        .IsFocusedAtInfinity = false,
+        .FocusDistanceWorld = 1.5F,
+        .BladeCount = 7,
+        .BladeRotationRadians = 0.125F,
+    };
+    const auto requireRejected = [&](const rr::ReferenceCaptureDescription& description) {
+        rr::ReferenceCapture rejected;
+        CHECK(session.Renderer.BeginReferenceCapture(session.Snapshot, description, rejected) == S::InvalidDescription);
+    };
+    rr::ReferenceCaptureDescription invalid = capture;
+    invalid.Lens.ApertureDiameterWorld = -1;
+    requireRejected(invalid);
+    invalid.Lens.ApertureDiameterWorld = std::numeric_limits<float32>::infinity();
+    requireRejected(invalid);
+    invalid = capture;
+    invalid.Lens.FocusDistanceWorld = 0;
+    requireRejected(invalid);
+    invalid.Lens.FocusDistanceWorld = std::numeric_limits<float32>::quiet_NaN();
+    requireRejected(invalid);
+    invalid = capture;
+    invalid.Lens.BladeCount = rr::MIN_REFERENCE_APERTURE_BLADES - 1;
+    requireRejected(invalid);
+    invalid.Lens.BladeCount = rr::MAX_REFERENCE_APERTURE_BLADES + 1;
+    requireRejected(invalid);
+    invalid = capture;
+    invalid.Lens.BladeRotationRadians = std::numeric_limits<float32>::quiet_NaN();
+    requireRejected(invalid);
+    // A parallel projection has no pupil.
+    invalid = capture;
+    invalid.OrthographicCamera = true;
+    invalid.WorldToClip = math::Matrix4::Identity();
+    requireRejected(invalid);
+
+    rr::ReferenceCapture handle;
+    const S begun = session.Renderer.BeginReferenceCapture(session.Snapshot, capture, handle);
+    REQUIRE((begun == S::Ready || begun == S::Pending));
+    REQUIRE(Run(session.Renderer, handle, surface) == S::Ready);
+    constexpr usize HEADER_BYTES = 256;
+    constexpr usize PIXEL_BYTES = 16;
+    constexpr usize FLAGS_OFFSET = 44;
+    constexpr usize LENS_OFFSET = 216;
+    constexpr uint32 THIN_LENS_FLAG = 1048576;
+    Array<uint8> bytes;
+    REQUIRE(bytes.TryResize(HEADER_BYTES + usize(capture.Width) * capture.Height * PIXEL_BYTES) == true);
+    usize written = 0;
+    REQUIRE(session.Renderer.EncodeReferenceHdr(handle, bytes.GetData(), bytes.GetSize(), written) == S::Ready);
+    struct LensHeader final
+    {
+        float32 ApertureDiameterWorld = 0;
+        float32 FocusDistanceWorld = 0;
+        uint32 BladeCount = 0;
+        float32 BladeRotationRadians = 0;
+    } header;
+    uint32 flags = 0;
+    std::memcpy(&flags, bytes.GetData() + FLAGS_OFFSET, sizeof(flags));
+    std::memcpy(&header, bytes.GetData() + LENS_OFFSET, sizeof(header));
+    CHECK((flags & THIN_LENS_FLAG) != 0);
+    CHECK(header.ApertureDiameterWorld == capture.Lens.ApertureDiameterWorld);
+    CHECK(header.FocusDistanceWorld == capture.Lens.FocusDistanceWorld);
+    CHECK(header.BladeCount == capture.Lens.BladeCount);
+    CHECK(header.BladeRotationRadians == capture.Lens.BladeRotationRadians);
+    // Refocusing declares another integral: accumulation restarts under a new revision.
+    capture.Lens.FocusDistanceWorld = 2;
+    const S updated = session.Renderer.UpdateReferenceCapture(handle, session.Snapshot, capture);
+    REQUIRE((updated == S::Ready || updated == S::Pending));
+    rr::ReferenceCaptureInfo info;
+    REQUIRE(session.Renderer.GetReferenceCaptureInfo(handle, info) == S::Ready);
+    CHECK(info.Revision == 2);
+    CHECK(info.CommittedSamples == 0);
+    REQUIRE(session.Renderer.Release(handle) == S::Ready);
 }
 
 TEST_CASE("GPU-compute light-sampling mode is part of the integral and the raw capture",

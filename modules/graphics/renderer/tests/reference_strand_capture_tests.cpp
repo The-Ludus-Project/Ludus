@@ -3,6 +3,7 @@
 #include "renderer_reference_strand.h"
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/projection.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
@@ -315,4 +316,114 @@ TEST_CASE("Compact curved strands render through CPU and GPU reference capture",
             }
         }
     }
+}
+
+// Issue #2939. The strand kernel advances its depth and tile words between dispatches, so a lens must reach every
+// segment and tile unchanged. The strands are dark enough that the sharp and defocused images differ.
+TEST_CASE("Thin-lens camera rays reach strands alike on CPU and GPU",
+          "[renderer][gpu][reference-compute][strand-capture][thin-lens]")
+{
+    rhi::Shutdown();
+    struct ShutdownDevice final
+    {
+        ~ShutdownDevice()
+        {
+            rhi::Shutdown();
+        }
+    } shutdownDevice;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    rhi::DeviceDescription deviceDescription;
+    deviceDescription.Required.PortableRaster = true;
+    deviceDescription.Required.Compute = true;
+    const rhi::DeviceStatus started =
+        rhi::CreateDevice({}, { .Width = 8, .Height = 8 }, deviceDescription, device, surface);
+    if (started != rhi::DeviceStatus::Ready && rhi::GetStartup().Error == rhi::StartupError::AdapterUnavailable)
+    {
+        SKIP("[capability-unavailable:compute-storage] No native compute adapter for strand capture.");
+    }
+    REQUIRE(started == rhi::DeviceStatus::Ready);
+    CaptureFixture cpu;
+    CaptureFixture gpu;
+    PrepareCapture(device, rr::ReferenceTraversal::CpuOracle, cpu);
+    PrepareCapture(device, rr::ReferenceTraversal::GpuCompute, gpu);
+    // Three dispatch tiles, with the last group partially occupied.
+    constexpr uint32 WIDE = 43;
+    constexpr uint32 ROWS = 6;
+    constexpr uint32 TILES = 3;
+    constexpr usize IMAGE_PIXELS = usize{WIDE} * ROWS;
+    using Image = StaticArray<rr::ReferencePixel, IMAGE_PIXELS>;
+    constexpr float32 STRAND_DEPTH_WORLD = 2;
+    const rr::ReferenceStrandSpan span
+    {
+        .CurveWorld = {{{-0.75F, 0, -STRAND_DEPTH_WORLD},
+                        {-0.25F, 0.04F, -STRAND_DEPTH_WORLD},
+                        {0.25F, -0.04F, -STRAND_DEPTH_WORLD},
+                        {0.75F, 0, -STRAND_DEPTH_WORLD}}},
+        .StartRadiusWorld = 0.1F,
+        .EndRadiusWorld = 0.1F,
+        .Strand = 0,
+        .Caps = rr::REFERENCE_STRAND_START_CAP | rr::REFERENCE_STRAND_END_CAP,
+    };
+    const rr::ReferenceStrandCaptureDescription material
+    {
+        .Spans = {&span, 1},
+        .Absorption = {0.9F, 1.3F, 1.8F},
+    };
+    rr::ReferenceCaptureDescription description;
+    description.CameraPosition = {};
+    REQUIRE(math::TryPerspectiveReverseZ(0.5F, 1, 0.1F, 20, description.WorldToClip) == math::MathStatus::Success);
+    description.ReverseZ = true;
+    description.Width = WIDE;
+    description.Height = ROWS;
+    description.MaxDepth = MAX_DEPTH;
+    description.RouletteDepth = MAX_DEPTH;
+    description.TargetSamples = SAMPLE_COUNT;
+    description.SecondaryDistance = 8;
+    description.Environment = {1, 0.75F, 0.5F};
+    description.Seed = 2939;
+    description.StrandsOrNull = &material;
+    const auto captureBoth = [&](const rr::ReferenceThinLens& lens, Image& outScalar) {
+        description.Lens = lens;
+        Image compute;
+        CaptureAndRejectReplacement(cpu, description, surface, outScalar);
+        CaptureAndRejectReplacement(gpu, description, surface, compute, TILES);
+        for (usize pixel = 0; pixel < IMAGE_PIXELS; ++pixel)
+        {
+            CAPTURE(pixel, outScalar[pixel].Radiance.X, compute[pixel].Radiance.X);
+            CHECK(math::Length(outScalar[pixel].Radiance - compute[pixel].Radiance) <= LINEAR_TOLERANCE);
+        }
+    };
+    Image sharp;
+    Image focused;
+    Image defocused;
+    captureBoth({}, sharp);
+    captureBoth(
+        {
+            .ApertureDiameterWorld = 0.4F,
+            .IsFocusedAtInfinity = false,
+            .FocusDistanceWorld = STRAND_DEPTH_WORLD,
+        },
+        focused);
+    captureBoth(
+        {
+            .ApertureDiameterWorld = 0.4F,
+            .IsFocusedAtInfinity = false,
+            .FocusDistanceWorld = 0.5F,
+            .BladeCount = 6,
+        },
+        defocused);
+    const auto computeDifference = [&](const Image& image) {
+        float32 difference = 0;
+        for (usize pixel = 0; pixel < IMAGE_PIXELS; ++pixel)
+        {
+            difference += math::Length(image[pixel].Radiance - sharp[pixel].Radiance);
+        }
+        return difference / static_cast<float32>(IMAGE_PIXELS);
+    };
+    const float32 focusedDifference = computeDifference(focused);
+    const float32 defocusedDifference = computeDifference(defocused);
+    CAPTURE(focusedDifference, defocusedDifference);
+    // Focusing on the strand keeps it nearly sharp; focusing far in front of it does not.
+    CHECK(defocusedDifference > 2 * focusedDifference);
 }

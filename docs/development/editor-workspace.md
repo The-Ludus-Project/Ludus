@@ -2552,7 +2552,7 @@ results from reopening or publishing into another document. Failed GPU setup
 stops the surface with feedback and preserves World edits; resuming retries.
 
 Reopening a project restores its last World, selection, editor camera pose/lens
-and focus distance, authored camera selection, splitter sizes, active tab and dock
+and orbit distance, authored camera selection, splitter sizes, active tab and dock
 layout.
 These preferences live beside the editor's local `workspace.json`, in `projects/`
 files keyed by the canonical project root. They do not alter World camera entities
@@ -2887,7 +2887,7 @@ plane across the viewed axis: XZ in Top and Bottom, XY in Front and Back, YZ in 
 and Left. The camera and its orbit pivot keep their coordinate along that axis. Choosing
 **Perspective** again restores the field of view and the same framing at the pivot.
 **FOV**, near the bottom of the same menu, sets the perspective vertical field of view
-from 10° to 120°; it is disabled in orthographic views. Like other navigation, these detach an authored camera,
+from 1° to 120°; it is disabled in orthographic views. Like other navigation, these detach an authored camera,
 never edit it, and are saved with viewport navigation.
 
 The **Look** multiplier, below **FOV** in the **View** menu, controls mouse sensitivity for right-drag
@@ -2948,7 +2948,7 @@ that preview. Zero-motion input leaves the selected camera unchanged.
 Plain left-drag is reserved for selection/tools. Double-clicking empty space
 leaves the camera in place. An absent, hidden or non-renderable selection makes
 **F** a no-op. Framing uses transformed mesh bounds, fits both viewport axes, and
-preserves orientation. Pan uses the current lens, focus distance and drawable
+preserves orientation. Pan uses the current lens, orbit distance and drawable
 height, so resizing and display scaling do not change the intended displacement.
 Fractional pointer/scroll input is retained rather than rounded to mouse notches.
 The controls hint stays visible above the image. On a Mac trackpad, hold Option
@@ -2961,11 +2961,13 @@ position on release. Wayland forbids pointer warping through this Qt API, so it
 uses the delivered drag motion; continuous look at the screen edge still needs a
 compositor-supported relative-pointer integration.
 
-Focus distance is independent of the scene radius. The numerical safety range
+Orbit distance, from the camera to the point it turns around, is independent of the
+scene radius. The numerical safety range
 is `0.000001`–`10000000` world units, with origin-zero camera coordinates bounded
 to `10000000` units per component; rejected updates preserve the accepted camera.
 Framing/dollying adapts the perspective near plane for close inspection. The
-**Camera and diagnostics** controls expose absolute focus distance, and project
+**Camera and diagnostics** controls expose it as **Orbit distance**. It does not focus
+the lens; that is the [World camera's focus distance](#edit-the-worlds-camera). Project
 preferences retain the owning camera pose/lens and pivot distance. Existing
 orbit-only preferences are migrated on load.
 
@@ -3041,7 +3043,7 @@ input. It also checks:
 Set `LUDUS_EDITOR_NAVIGATION_RECORD` to a folder to write each device's
 measurements (`orbit-fly-mouse.json`, `orbit-fly-trackpad.json`): input events,
 reframes, turnarounds, recovery gestures, unintended mode switches, the doorway
-crossing point, roll and focus distance for each leg.
+crossing point, roll and orbit distance for each leg.
 
 **Observations (2026-12-06, macOS, synthesized input).**
 
@@ -3996,17 +3998,54 @@ view with that scene's camera.
   editor keeps per World on this machine, still takes precedence on later opens.
 - **View → Go to start view** (Shift+Home with the viewport focused) moves the free
   editor camera there at any time. The target becomes the orbit pivot and its
-  distance the focus distance; the field of view is clamped to the editor's
-  10°–120° range. It detaches a selected authored camera like other navigation.
+  distance the orbit distance; the field of view is clamped to the editor's
+  1°–120° range. It detaches a selected authored camera like other navigation.
 - **View → Set start view from this view** stores the current perspective view as
-  the level `camera`: the eye, a target at the focus distance, the camera's up
+  the level `camera`: the eye, a target at the orbit distance, the camera's up
   direction and its field of view. It is one World edit: Undo restores the previous
   start view and **Save World** keeps it. Orthographic views have no field of view
   and are refused.
 
 The viewport keeps its own aspect ratio, so a start view can show more or less of
-the scene than the source renderer's film. Thin-lens depth of field is not
-imported.
+the scene than the source renderer's film. A pbrt camera's thin lens is not
+imported. A Ludus scene source's
+[`physical` block](../architecture/scene-source-format.md#physical-camera) is.
+
+#### Edit the World's camera
+
+The **Camera** tab beside **Lights** and **Materials** edits the lens, sensor, shutter,
+exposure, white balance and effect settings of that same camera. A World without an
+imported scene has no such camera, and the tab says how to add one.
+
+![World workspace with the Camera tab in Simple mode after a focus pick. The tab reports the new focus distance and lists the derived values above the lens fields](../assets/editor/world-camera-tab.png)
+
+- **Mode** chooses the authored value of the view. **Simple** sets the vertical field of
+  view and derives the focal length. **Physical** sets the focal length and derives the
+  field of view. Switching keeps the image.
+- **Preset** copies a built-in set of settings, such as **Game default**. The focus
+  distance and world scale stay. So does the field of view, unless the preset has its own
+  focal length.
+- **Derived values** shows the field of view, focal length, aperture diameter, EV100,
+  shutter time and angle, hyperfocal distance and the range in acceptable focus. They are
+  read-only.
+- Times accept a fraction such as `1/60`. A value outside its range stays in its field,
+  and the tab names the setting and the range it accepts.
+- **Pick focus in viewport**, or **View → Focus camera on a surface…**, waits for a click
+  on a surface and sets the focus distance to its depth from the current view. Esc cancels.
+  The view and its orbit point stay where they are.
+
+![Every group of the Camera tab in Physical mode: derived values, lens, sensor, shutter, exposure, white balance and effects](../assets/editor/world-camera-physical.png)
+
+Every edit is one World edit: Undo restores the previous settings and **Save World** keeps
+them. A new focal length or field of view also changes the viewport's, so you see it, and so
+does its Undo. When a resize changes the part of the sensor that **Gate fit** images, the
+viewport keeps the focal length, including that of a view you zoomed. The first edit adds
+the `physical` block to the level `camera`. **Set start view from this view** keeps the
+settings and changes the focal length only if you zoomed the viewport.
+
+Reference captures trace the aperture and focus. The viewport does not draw depth of
+field, motion blur, camera exposure or white balance yet. See the
+[physical camera model](../architecture/camera-systems.md#physical-camera-model).
 
 The optional World root `scene` contains the level's `version`, persistent `id`,
 `name`, `profile`, `camera` and `imports`, with no second object list. A root
@@ -5573,6 +5612,22 @@ running, before choosing **Stop**. The HDR records the requested target and mark
 the file partial with the exact per-pixel sample counts in the saved image.
 Convert the HDR file with
 [`scripts/reference-hdr`](../architecture/renderer-systems.md#reference-workflow-and-frozen-profile).
+
+##### Capture through the World's camera
+
+When the World's [camera has physical settings](#edit-the-worlds-camera), an RT1 capture
+looks through its lens. Set **Depth of field** to **Physical** or **Override** to trace the
+aperture; **Off** keeps a pinhole. The status line names the aperture and focus distance.
+**Save…** then also writes `<base>.camera.json` with the settings (`physical`, including
+`metres_per_world_unit`), the values resolved from them (`resolved`) and `lens_applied`.
+If you zoomed the viewport away from the camera's field of view, the focal length follows
+the view and the f-number stays, as on a zoom lens.
+
+An orthographic view or an authored camera entity has no physical settings, so its capture
+is a pinhole. So are render graph captures, rendering experiments and time lapses.
+
+##### Display of the capture
+
 The PNG and the window show the reference the way the viewport displays its
 output when the capture starts. When a ToneMap draws that output, they use its
 curve and the viewport's **Exposure** choice: **Automatic**, **Physical camera**

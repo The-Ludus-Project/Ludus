@@ -30,6 +30,9 @@ namespace ludus::content::sequence_content
 inline constexpr std::string_view SOURCE_FORMAT = "ludus.sequence";
 /// Source document version 1.
 inline constexpr uint64 SOURCE_VERSION_1 = 1;
+/// Source document version 2: version 1 plus the physical settings and channels of sequence cameras. The writer uses it
+/// only for a document that has them, so other saved sequences keep their bytes.
+inline constexpr uint64 SOURCE_VERSION_2 = 2;
 /// Largest admitted source document, in bytes.
 inline constexpr usize MAX_SOURCE_BYTES = usize{16} * 1024 * 1024;
 /// Largest binding or track label, in bytes of UTF-8.
@@ -60,6 +63,8 @@ struct SequenceContentError final
     SequenceContentStatus Status = SequenceContentStatus::Success;
     /// The member or record that failed, such as `tracks[2].keys[1].tick`; empty when unknown.
     MessageText Field{};
+    /// What is wrong with Field and how to repair it, when the failure has more to say than its status; else empty.
+    MessageText Reason{};
     /// Byte offset of a JSON syntax failure, or foundation::parsing::UNKNOWN_BYTE_OFFSET.
     usize Offset = ~usize{0};
     /// The sequence validation diagnostic when Status is InvalidSequence.
@@ -84,6 +89,11 @@ struct SequenceBindingRecord final
     /// SequenceCamera: base camera. Only pose, lens, OutputId and DefinitionRevision are saved;
     /// the remaining CameraSample fields keep their defaults.
     gameplay::camera::CameraSample Camera{};
+    /// SequenceCamera: whether Physical and its channels define the lens.
+    bool HasPhysicalSettings = false;
+    /// SequenceCamera: valid settings when HasPhysicalSettings; the defaults otherwise. Settings that author a vertical
+    /// field of view repeat Camera.Lens.VerticalFov, which is the saved value.
+    gameplay::camera::PhysicalCameraSettings Physical{};
 };
 
 /// One authored track. Its keys are KeyCount consecutive entries, starting at
@@ -137,6 +147,8 @@ struct SequenceDocument final
     foundation::Array<gameplay::sequencer::SequenceVisibilityKey> VisibilityKeys;
     /// Lens keys.
     foundation::Array<gameplay::sequencer::SequenceLensKey> LensKeys;
+    /// Keys of the physical camera channels.
+    foundation::Array<gameplay::sequencer::SequenceOpticsKey> OpticsKeys;
 };
 
 /// Borrowed GameplaySequencer view of a document.
@@ -283,6 +295,9 @@ TryCookSequence(const SequenceDocument& document, Bytes& outBytes, SequenceConte
 /// InvalidSequence, Limit or OutOfMemory. Cold path; allocates.
 [[nodiscard]] SequenceContentStatus
 TryDecodeSequence(std::span<const uint8> bytes, SequenceDocument& outDocument, SequenceContentError& outError) noexcept;
+
+/// Whether a document uses physical cameras, which source and cooked version 2 store.
+[[nodiscard]] bool HasPhysicalCameras(const SequenceDocument& document) noexcept;
 
 /// Stable lowercase name of a status, for diagnostics and command output.
 [[nodiscard]] std::string_view GetSequenceContentStatusName(SequenceContentStatus status) noexcept;

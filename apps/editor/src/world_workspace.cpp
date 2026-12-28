@@ -58,6 +58,7 @@
 #if !defined(Q_OS_WASM)
 #    include "internal/world_cells_dialog.h"
 #endif
+#include "internal/world_camera_panel.h"
 #include "internal/world_climate.h"
 #include "internal/world_climate_generation.h"
 #include "internal/world_climate_terrain.h"
@@ -1548,6 +1549,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mMaterialsPanel = new WorldMaterialsPanel(mWorldLists);
     mWorldLists->addTab(mLightsPanel, QStringLiteral("Lights"));
     mWorldLists->addTab(mMaterialsPanel, QStringLiteral("Materials"));
+    mCameraPanel = new WorldCameraPanel(mWorldLists);
+    mWorldLists->addTab(mCameraPanel, QStringLiteral("Camera"));
     mEnvironmentPanel = new WorldEnvironmentPanel(mWorldLists);
     mWorldLists->addTab(mEnvironmentPanel, QStringLiteral("Environment"));
     mComparisonPanel = new WorldEnvironmentComparisonPanel(mWorldLists);
@@ -3122,6 +3125,7 @@ void WorldWorkspace::Render()
     renderLights();
     mMaterialsPanel->SetRows(
         CollectWorldMaterialRows(Document_, Scene_->GetPresentedLevel(), Scene_->GetPresentedScene()));
+    renderCamera();
     mEnvironmentPanel->SetTerrains(ListClimateTerrains(Document_));
     mEnvironmentPanel->SetRainSettings(Document_.Draft().value(WORLD_RAIN));
     mEnvironmentPanel->SetCommittedClimate(Document_.Draft().value(WORLD_CLIMATE),
@@ -6629,6 +6633,7 @@ void WorldWorkspace::Changed(const QString& message)
     mEntitySearch->setEnabled(mEntities->isEnabled());
     mLightsPanel->setEnabled(Pending_ == false && isBusy == false);
     mMaterialsPanel->setEnabled(Pending_ == false && isBusy == false);
+    mCameraPanel->setEnabled(Pending_ == false && isBusy == false);
     mEnvironmentPanel->setEnabled(Pending_ == false && isBusy == false);
     mComparisonPanel->setEnabled(Pending_ == false && isBusy == false);
     const bool isWorkerActive = isSceneWorkerActive();

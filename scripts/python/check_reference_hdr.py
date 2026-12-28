@@ -74,8 +74,16 @@ def check_settings(name, metadata, expected):
     medium = metadata['medium']
     reported = dict(metadata, has_medium=medium is not None,
                     **{f'medium_{key}': value for key, value in (medium or {}).items()})
+    lens = metadata['thin_lens']
+    reported['has_lens'] = lens is not None
     for scalar in ('optical_wavelength_world', 'secondary_distance'):
         reported[scalar] = [reported[scalar]]
+    if lens is not None:
+        # The request writes an infinite focus as zero, as the file does.
+        reported.update(lens_blade_count=lens['blade_count'],
+                        lens_aperture_diameter_world=[lens['aperture_diameter_world']],
+                        lens_focus_distance_world=[lens['focus_distance_world'] or 0.0],
+                        lens_blade_rotation_radians=[lens['blade_rotation_radians']])
     different = {key: (value, reported[key]) for key, value in expected.items() if reported[key] != value}
     require(not different, f'{name}: requested and reported settings differ: {different}')
     is_polarimetric = expected['optical_polarization'] == 'polarimetric'

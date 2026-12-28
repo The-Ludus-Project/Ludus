@@ -2,6 +2,7 @@
 
 #include "internal/material_program_compiler.h"
 
+#include <ludus/content/camera_source/physical_camera_source.h>
 #include <ludus/content/scene_format/luscn.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
@@ -297,14 +298,69 @@ ReadText(JsonValue value, bool canBeEmpty, const JsonPath& path, Failure& inoutF
     return SceneSourceStatus::Success;
 }
 
+/// Read the camera's `vertical_fov_degrees` and optional `physical` block; one of them supplies the field of view.
+[[nodiscard]] SceneSourceStatus
+ReadFieldOfView(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceCamera& inoutCamera) noexcept
+{
+    const JsonPath fovPath(path, "vertical_fov_degrees");
+    const JsonValue fov = value.Get("vertical_fov_degrees");
+    const JsonValue physical = value.Get(camera_source::PHYSICAL_CAMERA_MEMBER);
+    camera_source::CameraVerticalFov verticalFov;
+    if (fov.Valid() == true)
+    {
+        float64 degrees = 0.0;
+        const SceneSourceStatus status = ReadNumber(fov, fovPath, inoutFailure, degrees);
+        if (status != SceneSourceStatus::Success)
+        {
+            return status;
+        }
+        if (degrees <= 0.0 || degrees >= MAX_VERTICAL_FOV_DEGREES)
+        {
+            return inoutFailure.Fail(SceneSourceStatus::InvalidValue, "must be in (0, 180)", fovPath);
+        }
+        inoutCamera.VerticalFovRadians = math::DegreesToRadians(degrees);
+        verticalFov =
+        {
+            .Role = camera_source::VerticalFovRole::Authored,
+            .Radians = static_cast<float32>(inoutCamera.VerticalFovRadians),
+        };
+    }
+    if (physical.Valid() == false)
+    {
+        return fov.Valid() == true ? SceneSourceStatus::Success
+                                   : inoutFailure.Fail(SceneSourceStatus::Malformed, "missing member", fovPath);
+    }
+    camera_source::PhysicalCameraSourceError error;
+    const camera_source::PhysicalCameraSourceStatus status =
+        camera_source::ReadPhysicalCamera(physical, verticalFov, inoutCamera.Physical, error);
+    if (status != camera_source::PhysicalCameraSourceStatus::Success)
+    {
+        const JsonPath physicalPath(path, camera_source::PHYSICAL_CAMERA_MEMBER);
+        return inoutFailure.Fail(
+            status == camera_source::PhysicalCameraSourceStatus::Malformed ? SceneSourceStatus::Malformed
+                                                                           : SceneSourceStatus::InvalidValue,
+            error.Message.GetView(),
+            error.Member.IsEmpty() == true ? physicalPath : JsonPath(physicalPath, error.Member.GetView()));
+    }
+    inoutCamera.HasPhysicalSettings = true;
+    if (fov.Valid() == false)
+    {
+        inoutCamera.VerticalFovRadians =
+            static_cast<float64>(camera_source::ComputeStoredVerticalFov(inoutCamera.Physical));
+    }
+    return SceneSourceStatus::Success;
+}
+
 [[nodiscard]] SceneSourceStatus
 ReadCamera(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceCamera& outCamera) noexcept
 {
-    SceneSourceStatus status =
-        CheckMembers(value, {"eye", "target", "up", "vertical_fov_degrees"}, {}, path, inoutFailure);
+    SceneSourceStatus status = CheckMembers(value,
+                                            {"eye", "target", "up"},
+                                            {"vertical_fov_degrees", camera_source::PHYSICAL_CAMERA_MEMBER},
+                                            path,
+                                            inoutFailure);
     SourceCamera camera;
     camera.IsPresent = true;
-    float64 fovDegrees = 0.0;
     const float64 limit = MAX_SCENE_SOURCE_COORDINATE_METRES;
     if (status == SceneSourceStatus::Success)
     {
@@ -321,20 +377,11 @@ ReadCamera(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceC
     }
     if (status == SceneSourceStatus::Success)
     {
-        status = ReadNumber(value.Get("vertical_fov_degrees"),
-                            JsonPath(path, "vertical_fov_degrees"),
-                            inoutFailure,
-                            fovDegrees);
+        status = ReadFieldOfView(value, path, inoutFailure, camera);
     }
     if (status != SceneSourceStatus::Success)
     {
         return status;
-    }
-    if (fovDegrees <= 0.0 || fovDegrees >= MAX_VERTICAL_FOV_DEGREES)
-    {
-        return inoutFailure.Fail(SceneSourceStatus::InvalidValue,
-                                 "must be in (0, 180)",
-                                 JsonPath(path, "vertical_fov_degrees"));
     }
     const math::Vector3d viewWorld = camera.TargetWorld - camera.EyeWorld;
     const float64 viewLength = math::Length(viewWorld);
@@ -350,7 +397,6 @@ ReadCamera(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceC
                                  "must not be parallel to the view direction",
                                  JsonPath(path, "up"));
     }
-    camera.VerticalFovRadians = math::DegreesToRadians(fovDegrees);
     outCamera = camera;
     return SceneSourceStatus::Success;
 }

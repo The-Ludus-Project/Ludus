@@ -6,6 +6,7 @@
 #include "internal/voxel_edit_session.h"
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_aperture.h"
+#include "internal/world_camera.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
 #include "internal/world_demo_support.h"
@@ -2840,8 +2841,11 @@ bool RenderScene::DescribeSavedView(uint32 width,
 {
     EditorCameraController camera;
     if (HasStartView == false ||
-        camera.TrySetLookAt(StartView.EyeWorld, StartView.TargetWorld, StartView.UpWorld, StartView.VerticalFov) ==
-            false)
+        camera.TrySetLookAt(
+            StartView.EyeWorld,
+            StartView.TargetWorld,
+            StartView.UpWorld,
+            ComputeStartViewFov(StartView, static_cast<float32>(width) / static_cast<float32>(height))) == false)
     {
         return Fail(
             outError,
@@ -4068,7 +4072,7 @@ bool TryParseStartView(const QJsonObject& camera, PreviewStartView& outView)
     {
         return false;
     }
-    outView =
+    PreviewStartView view
     {
         .EyeWorld = vectors[0],
         .TargetWorld = vectors[1],
@@ -4077,16 +4081,28 @@ bool TryParseStartView(const QJsonObject& camera, PreviewStartView& outView)
                     static_cast<float32>(vectors[2].Z)},
         .VerticalFov = static_cast<float32>(fov.toDouble()),
     };
+    QString error;
+    if (TryReadPhysicalCamera(camera, view, error) == false)
+    {
+        return false;
+    }
+    outView = view;
     return true;
 }
 QJsonObject MakeStartViewJson(const PreviewStartView& view)
 {
-    return {{QStringLiteral("eye"), QJsonArray{view.EyeWorld.X, view.EyeWorld.Y, view.EyeWorld.Z}},
-            {QStringLiteral("target"), QJsonArray{view.TargetWorld.X, view.TargetWorld.Y, view.TargetWorld.Z}},
-            {QStringLiteral("up"),
-             QJsonArray{static_cast<float64>(view.UpWorld.X),
-                        static_cast<float64>(view.UpWorld.Y),
-                        static_cast<float64>(view.UpWorld.Z)}},
-            {QStringLiteral("fov"), static_cast<float64>(view.VerticalFov)}};
+    QJsonObject camera{
+        {QStringLiteral("eye"), QJsonArray{view.EyeWorld.X, view.EyeWorld.Y, view.EyeWorld.Z}},
+        {QStringLiteral("target"), QJsonArray{view.TargetWorld.X, view.TargetWorld.Y, view.TargetWorld.Z}},
+        {QStringLiteral("up"),
+         QJsonArray{static_cast<float64>(view.UpWorld.X),
+                    static_cast<float64>(view.UpWorld.Y),
+                    static_cast<float64>(view.UpWorld.Z)}},
+        {QStringLiteral("fov"), static_cast<float64>(view.VerticalFov)}};
+    if (view.HasPhysicalSettings == true)
+    {
+        camera.insert(QStringLiteral("physical"), MakePhysicalCameraJson(view.Physical));
+    }
+    return camera;
 }
 } // namespace ludus::editor

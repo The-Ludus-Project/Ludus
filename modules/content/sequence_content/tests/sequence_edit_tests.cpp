@@ -45,7 +45,8 @@ identity::Uuid ParseUuid(std::string_view text)
 /// Whether an operation succeeded; its field path is reported when it did not.
 void RequireSuccess(SequenceContentStatus status, const SequenceContentError& error)
 {
-    INFO(error.Field.View());
+    INFO(error.Field.View() << ", sequence status " << static_cast<int>(error.Sequence.Status) << ", track "
+                            << error.Sequence.TrackId);
     REQUIRE(status == SequenceContentStatus::Success);
 }
 
@@ -380,4 +381,53 @@ TEST_CASE("The flick timebase holds exact frame keys and converts without roundi
     RequireSuccess(TryConvertSequenceTimebase(AUDIO_TIMEBASE, document, conflict, error), error);
     CHECK(Write(document) == audio);
     CHECK(TryConvertSequenceTimebase(0, document, conflict, error) == SequenceContentStatus::Malformed);
+}
+
+TEST_CASE("Lens tracks survive edits to any track and keep focus keys at infinity", "[sequence_edit][physical]")
+{
+    constexpr uint64 FOCUS_TRACK = 20;
+    constexpr uint64 STOP_TRACK = 21;
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    SequenceBindingRecord physical = MakeCamera(WIDE_CAMERA);
+    physical.HasPhysicalSettings = true;
+    physical.Camera.Lens.Projection = ludus::gameplay::camera::CameraProjection::PerspectiveFinite;
+    physical.Physical.Lens.VerticalFov = physical.Camera.Lens.VerticalFov;
+    physical.Physical.Lens.FNumber = 2.8F;
+    physical.Physical.Effects.DepthOfField = ludus::gameplay::camera::CameraEffectPolicy::Physical;
+    RequireSuccess(TryAddSequenceBinding(physical, document, error), error);
+    const auto makeKey = [](uint64 tick, sequencer::SequenceChannel channel, float32 value) {
+        return SequenceKey{ .Tick = tick, .Channel = channel, .Optics = value };
+    };
+    constexpr sequencer::SequenceChannel FOCUS = sequencer::SequenceChannel::CameraFocusDistance;
+    constexpr sequencer::SequenceChannel STOP = sequencer::SequenceChannel::CameraFNumber;
+    RequireSuccess(
+        TryAddSequenceTrack(MakeTrack(FOCUS_TRACK, WIDE_CAMERA, FOCUS), makeKey(0, FOCUS, 2), document, error),
+        error);
+    RequireSuccess(TryAddSequenceTrack(MakeTrack(STOP_TRACK, WIDE_CAMERA, STOP), makeKey(0, STOP, 4), document, error),
+                   error);
+    // Both tracks share one array, so growing the first shifts the second.
+    SequenceKey infinity = makeKey(SECOND, FOCUS, 1);
+    infinity.IsInfinite = true;
+    RequireSuccess(TrySetSequenceKey(FOCUS_TRACK, infinity, document, error), error);
+    RequireSuccess(TryMoveSequenceKey({CRATE_TRACK, SECOND}, 2 * SECOND, document, error), error);
+    RequireSuccess(TryMoveSequenceKey({FOCUS_TRACK, SECOND}, 3 * SECOND, document, error), error);
+
+    SequenceDocument reopened;
+    RequireSuccess(TryReadSequenceSource(Write(document), reopened, error), error);
+    CHECK(reopened.Bindings[FindSequenceBinding(reopened, WIDE_CAMERA)].Physical == physical.Physical);
+    SequenceKey key;
+    REQUIRE(TryGetSequenceKey(reopened, FindSequenceTrack(reopened, FOCUS_TRACK), 1, key) == true);
+    CHECK(key.Tick == 3 * SECOND);
+    CHECK(key.IsInfinite == true);
+    REQUIRE(TryGetSequenceKey(reopened, FindSequenceTrack(reopened, STOP_TRACK), 0, key) == true);
+    CHECK(key.Optics == 4.0F);
+
+    // A complete lens track would write the same lens as the settings.
+    const std::string before = Write(document);
+    SequenceKey lens{ .Channel = sequencer::SequenceChannel::CameraLens };
+    lens.Lens = physical.Camera.Lens;
+    CHECK(TryAddSequenceTrack(MakeTrack(SPIN_TRACK, WIDE_CAMERA, lens.Channel), lens, document, error) !=
+          SequenceContentStatus::Success);
+    CHECK(Write(document) == before);
 }

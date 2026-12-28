@@ -10,6 +10,7 @@
 
 #include <bit>
 
+#include "internal/physical_camera_record.h"
 #include "internal/sequence_content_common.h"
 
 namespace ludus::content::sequence_content
@@ -83,6 +84,16 @@ uint32 GetChannelTag(sequencer::SequenceChannel channel) noexcept
             return format::CHANNEL_CAMERA_ROTATION;
         case sequencer::SequenceChannel::CameraLens:
             return format::CHANNEL_CAMERA_LENS;
+        case sequencer::SequenceChannel::CameraFocalLength:
+            return format::CHANNEL_CAMERA_FOCAL_LENGTH;
+        case sequencer::SequenceChannel::CameraFNumber:
+            return format::CHANNEL_CAMERA_F_NUMBER;
+        case sequencer::SequenceChannel::CameraExposureTime:
+            return format::CHANNEL_CAMERA_EXPOSURE_TIME;
+        case sequencer::SequenceChannel::CameraIso:
+            return format::CHANNEL_CAMERA_ISO;
+        case sequencer::SequenceChannel::CameraFocusDistance:
+            return format::CHANNEL_CAMERA_FOCUS_DISTANCE;
     }
     return 0;
 }
@@ -112,6 +123,21 @@ bool TryGetChannel(uint32 tag, sequencer::SequenceChannel& outChannel) noexcept
         case format::CHANNEL_CAMERA_LENS:
             outChannel = sequencer::SequenceChannel::CameraLens;
             return true;
+        case format::CHANNEL_CAMERA_FOCAL_LENGTH:
+            outChannel = sequencer::SequenceChannel::CameraFocalLength;
+            return true;
+        case format::CHANNEL_CAMERA_F_NUMBER:
+            outChannel = sequencer::SequenceChannel::CameraFNumber;
+            return true;
+        case format::CHANNEL_CAMERA_EXPOSURE_TIME:
+            outChannel = sequencer::SequenceChannel::CameraExposureTime;
+            return true;
+        case format::CHANNEL_CAMERA_ISO:
+            outChannel = sequencer::SequenceChannel::CameraIso;
+            return true;
+        case format::CHANNEL_CAMERA_FOCUS_DISTANCE:
+            outChannel = sequencer::SequenceChannel::CameraFocusDistance;
+            return true;
         default:
             return false;
     }
@@ -133,6 +159,12 @@ usize GetKeyRecordBytes(sequencer::SequenceChannel channel) noexcept
             return format::VISIBILITY_KEY_BYTES;
         case sequencer::SequenceChannel::CameraLens:
             return format::LENS_KEY_BYTES;
+        case sequencer::SequenceChannel::CameraFocalLength:
+        case sequencer::SequenceChannel::CameraFNumber:
+        case sequencer::SequenceChannel::CameraExposureTime:
+        case sequencer::SequenceChannel::CameraIso:
+        case sequencer::SequenceChannel::CameraFocusDistance:
+            return format::OPTICS_KEY_BYTES;
     }
     return 0;
 }
@@ -346,12 +378,23 @@ private:
 // Cooking
 // ---------------------------------------------------------------------------
 
+usize CountPhysicalCameras(const SequenceDocument& document) noexcept
+{
+    usize count = 0;
+    for (const SequenceBindingRecord& binding : document.Bindings)
+    {
+        count += binding.HasPhysicalSettings == true ? 1 : 0;
+    }
+    return count;
+}
+
 /// Total cooked size; the document has been validated, so every count is admitted.
 usize GetCookedBytes(const SequenceDocument& document) noexcept
 {
     usize bytes = format::HEADER_BYTES + (document.Bindings.GetSize() * format::BINDING_RECORD_BYTES) +
                   (document.Tracks.GetSize() * format::TRACK_RECORD_BYTES) +
                   (document.CameraSelection.GetSize() * format::INTERVAL_RECORD_BYTES);
+    bytes += CountPhysicalCameras(document) * format::PHYSICAL_CAMERA_RECORD_BYTES;
     for (const SequenceTrackRecord& track : document.Tracks)
     {
         bytes += track.KeyCount * GetKeyRecordBytes(track.Channel);
@@ -420,6 +463,22 @@ void WriteKey(RecordWriter writer,
             writer.Uint32(format::KEY_MODE_FIELD, GetInterpolationTag(document.LensKeys[index].Interpolation));
             writer.Lens(format::KEY_VALUE_FIELD, document.LensKeys[index].Value);
             break;
+        case sequencer::SequenceChannel::CameraFocalLength:
+        case sequencer::SequenceChannel::CameraFNumber:
+        case sequencer::SequenceChannel::CameraExposureTime:
+        case sequencer::SequenceChannel::CameraIso:
+        case sequencer::SequenceChannel::CameraFocusDistance:
+            writer.Uint64(format::KEY_TICK_FIELD, document.OpticsKeys[index].Tick);
+            writer.Uint32(format::KEY_MODE_FIELD, GetInterpolationTag(document.OpticsKeys[index].Interpolation));
+            if (document.OpticsKeys[index].IsInfinite == true)
+            {
+                writer.Uint32(format::OPTICS_KEY_FLAGS_FIELD, format::OPTICS_FLAG_INFINITE);
+            }
+            else
+            {
+                writer.Float32(format::OPTICS_KEY_VALUE_FIELD, document.OpticsKeys[index].Value);
+            }
+            break;
     }
 }
 
@@ -428,7 +487,9 @@ void WriteSequence(const SequenceDocument& document, std::span<foundation::uint8
     RecordWriter header(bytes.first(format::HEADER_BYTES));
     header.Bytes(format::MAGIC_OFFSET,
                  {reinterpret_cast<const foundation::uint8*>(format::MAGIC.data()), format::MAGIC.size()});
-    header.Uint32(format::VERSION_OFFSET, format::CURRENT_VERSION);
+    const usize physicalCameras = CountPhysicalCameras(document);
+    header.Uint32(format::VERSION_OFFSET, physicalCameras == 0 ? format::VERSION_1 : format::VERSION_2);
+    header.Uint32(format::PHYSICAL_CAMERA_COUNT_OFFSET, static_cast<uint32>(physicalCameras));
     header.Bytes(format::SEQUENCE_ID_OFFSET, document.Sequence.Value.Bytes);
     header.Bytes(format::WORLD_DOCUMENT_OFFSET, document.World.Document.Value.Bytes);
     if (document.World.HasContentDigest == true)
@@ -475,6 +536,16 @@ void WriteSequence(const SequenceDocument& document, std::span<foundation::uint8
         record.Uint64(format::INTERVAL_CAMERA_FIELD, interval.CameraBindingId);
         offset += format::INTERVAL_RECORD_BYTES;
     }
+    for (const SequenceBindingRecord& binding : document.Bindings)
+    {
+        if (binding.HasPhysicalSettings == true)
+        {
+            internal::WritePhysicalCameraRecord(binding.BindingId,
+                                                binding.Physical,
+                                                bytes.subspan(offset, format::PHYSICAL_CAMERA_RECORD_BYTES));
+            offset += format::PHYSICAL_CAMERA_RECORD_BYTES;
+        }
+    }
     for (const SequenceTrackRecord& track : document.Tracks)
     {
         const usize width = GetKeyRecordBytes(track.Channel);
@@ -512,6 +583,7 @@ private:
         return false;
     }
     bool decodeHeader(uint32& outBindings, uint32& outTracks, uint32& outIntervals, uint32& outKeys) noexcept;
+    bool decodePhysicalCameras(usize& inoutOffset) noexcept;
     bool decodeBinding(RecordReader record, usize index) noexcept;
     bool decodeTrack(RecordReader record, usize index, usize& inoutKeyBytes) noexcept;
     bool decodeKey(RecordReader record, const SequenceTrackRecord& track, const FieldPath& path) noexcept;
@@ -520,7 +592,47 @@ private:
     std::span<const foundation::uint8> mBytes;
     SequenceDocument& mDocument;
     SequenceContentError& mError;
+    uint32 mVersion = format::VERSION_1;
+    usize mPhysicalCameraCount = 0;
 };
+
+/// Decode the version 2 records that follow the camera intervals; the caller has checked their extent.
+bool SequenceDecoder::decodePhysicalCameras(usize& inoutOffset) noexcept
+{
+    // Records follow binding order, so one pass over the bindings both resolves and orders them.
+    usize bindingIndex = 0;
+    for (usize index = 0; index < mPhysicalCameraCount; ++index)
+    {
+        const FieldPath path = FieldPath("physical_cameras").Element(index);
+        uint64 bindingId = 0;
+        camera::PhysicalCameraSettings settings;
+        if (internal::TryReadPhysicalCameraRecord(mBytes.subspan(inoutOffset, format::PHYSICAL_CAMERA_RECORD_BYTES),
+                                                  bindingId,
+                                                  settings) == false)
+        {
+            return malformed(path);
+        }
+        while (bindingIndex < mDocument.Bindings.GetSize() && mDocument.Bindings[bindingIndex].BindingId != bindingId)
+        {
+            ++bindingIndex;
+        }
+        if (bindingIndex == mDocument.Bindings.GetSize() ||
+            mDocument.Bindings[bindingIndex].Kind != sequencer::SequenceBindingKind::SequenceCamera)
+        {
+            return malformed(path.Member("binding"));
+        }
+        SequenceBindingRecord& binding = mDocument.Bindings[bindingIndex];
+        if (settings.Lens.Authority == camera::CameraFieldOfViewAuthority::VerticalFov)
+        {
+            settings.Lens.VerticalFov = binding.Camera.Lens.VerticalFov;
+        }
+        binding.HasPhysicalSettings = true;
+        binding.Physical = settings;
+        ++bindingIndex;
+        inoutOffset += format::PHYSICAL_CAMERA_RECORD_BYTES;
+    }
+    return true;
+}
 
 bool SequenceDecoder::decodeHeader(uint32& outBindings,
                                    uint32& outTracks,
@@ -541,13 +653,20 @@ bool SequenceDecoder::decodeHeader(uint32& outBindings,
             return malformed(path.Member("magic"));
         }
     }
-    if (header.Uint32(format::VERSION_OFFSET) != format::CURRENT_VERSION)
+    mVersion = header.Uint32(format::VERSION_OFFSET);
+    if (mVersion != format::VERSION_1 && mVersion != format::VERSION_2)
     {
         Fail(mError, SequenceContentStatus::UnsupportedVersion, "header.version");
         return false;
     }
     const uint32 flags = header.Uint32(format::WORLD_FLAGS_OFFSET);
-    if (header.Uint32(format::RESERVED_OFFSET) != 0 || (flags & ~format::WORLD_FLAGS_V1) != 0)
+    mPhysicalCameraCount = header.Uint32(format::PHYSICAL_CAMERA_COUNT_OFFSET);
+    if ((mPhysicalCameraCount != 0) != (mVersion == format::VERSION_2))
+    {
+        // Version 1 reserves the word; a version 2 file without physical cameras is not canonical.
+        return malformed(path.Member("physical_camera_count"));
+    }
+    if ((flags & ~format::WORLD_FLAGS_V1) != 0)
     {
         return malformed(path.Member("flags"));
     }
@@ -571,7 +690,7 @@ bool SequenceDecoder::decodeHeader(uint32& outBindings,
     outIntervals = header.Uint32(format::INTERVAL_COUNT_OFFSET);
     outKeys = header.Uint32(format::KEY_COUNT_OFFSET);
     if (outBindings > format::MAX_BINDINGS || outTracks > format::MAX_TRACKS || outIntervals > format::MAX_INTERVALS ||
-        outKeys > format::MAX_KEYS)
+        outKeys > format::MAX_KEYS || mPhysicalCameraCount > outBindings)
     {
         Fail(mError, SequenceContentStatus::Limit, "header.counts");
         return false;
@@ -646,6 +765,7 @@ bool SequenceDecoder::decodeTrack(RecordReader record, usize index, usize& inout
     track.BindingId = record.Uint64(format::TRACK_BINDING_FIELD);
     const uint32 flags = record.Uint32(format::TRACK_FLAGS_FIELD);
     if (TryGetChannel(record.Uint32(format::TRACK_CHANNEL_FIELD), track.Channel) == false ||
+        (mVersion == format::VERSION_1 && GetChannelTag(track.Channel) > format::CHANNEL_CAMERA_LENS) ||
         (flags & ~format::TRACK_FLAGS_V1) != 0 || record.Uint32(format::TRACK_RESERVED_FIELD) != 0)
     {
         return malformed(path);
@@ -672,6 +792,7 @@ bool SequenceDecoder::reserveKeys(const FieldPath& path) noexcept
     usize positions = 0;
     usize visibility = 0;
     usize lenses = 0;
+    usize optics = 0;
     for (const SequenceTrackRecord& track : mDocument.Tracks)
     {
         switch (track.Channel)
@@ -693,13 +814,21 @@ bool SequenceDecoder::reserveKeys(const FieldPath& path) noexcept
             case sequencer::SequenceChannel::CameraLens:
                 lenses += track.KeyCount;
                 break;
+            case sequencer::SequenceChannel::CameraFocalLength:
+            case sequencer::SequenceChannel::CameraFNumber:
+            case sequencer::SequenceChannel::CameraExposureTime:
+            case sequencer::SequenceChannel::CameraIso:
+            case sequencer::SequenceChannel::CameraFocusDistance:
+                optics += track.KeyCount;
+                break;
         }
     }
     if (mDocument.VectorKeys.TryEnsureCapacity(vectors) == false ||
         mDocument.RotationKeys.TryEnsureCapacity(rotations) == false ||
         mDocument.PositionKeys.TryEnsureCapacity(positions) == false ||
         mDocument.VisibilityKeys.TryEnsureCapacity(visibility) == false ||
-        mDocument.LensKeys.TryEnsureCapacity(lenses) == false)
+        mDocument.LensKeys.TryEnsureCapacity(lenses) == false ||
+        mDocument.OpticsKeys.TryEnsureCapacity(optics) == false)
     {
         Fail(mError, SequenceContentStatus::OutOfMemory, path.GetView());
         return false;
@@ -757,6 +886,23 @@ bool SequenceDecoder::decodeKey(RecordReader record, const SequenceTrackRecord& 
             isAdded = mDocument.LensKeys.TryAdd(key);
             break;
         }
+        case sequencer::SequenceChannel::CameraFocalLength:
+        case sequencer::SequenceChannel::CameraFNumber:
+        case sequencer::SequenceChannel::CameraExposureTime:
+        case sequencer::SequenceChannel::CameraIso:
+        case sequencer::SequenceChannel::CameraFocusDistance: {
+            const uint32 flags = record.Uint32(format::OPTICS_KEY_FLAGS_FIELD);
+            const bool isInfinite = flags == format::OPTICS_FLAG_INFINITE;
+            if ((flags != 0 && isInfinite == false) ||
+                (isInfinite == true && record.Uint32(format::OPTICS_KEY_VALUE_FIELD) != 0))
+            {
+                return malformed(path);
+            }
+            sequencer::SequenceOpticsKey key{ .Tick = tick, .IsInfinite = isInfinite, .Interpolation = interpolation };
+            key.Value = isInfinite == true ? key.Value : record.Float32(format::OPTICS_KEY_VALUE_FIELD);
+            isAdded = mDocument.OpticsKeys.TryAdd(key);
+            break;
+        }
         case sequencer::SequenceChannel::Visibility:
             break;
     }
@@ -777,7 +923,8 @@ SequenceContentStatus SequenceDecoder::Decode() noexcept
     // Every count is bounded by the format limits, so the record extents cannot overflow.
     const usize recordBytes = format::HEADER_BYTES + (usize{bindingCount} * format::BINDING_RECORD_BYTES) +
                               (usize{trackCount} * format::TRACK_RECORD_BYTES) +
-                              (usize{intervalCount} * format::INTERVAL_RECORD_BYTES);
+                              (usize{intervalCount} * format::INTERVAL_RECORD_BYTES) +
+                              (mPhysicalCameraCount * format::PHYSICAL_CAMERA_RECORD_BYTES);
     if (mBytes.size() < recordBytes)
     {
         return Fail(mError, SequenceContentStatus::Malformed, "records");
@@ -825,6 +972,10 @@ SequenceContentStatus SequenceDecoder::Decode() noexcept
         LUDUS_ASSERT(isAdded == true);
         offset += format::INTERVAL_RECORD_BYTES;
     }
+    if (decodePhysicalCameras(offset) == false)
+    {
+        return mError.Status;
+    }
     usize expectedBytes = 0;
     if (foundation::TryAdd(recordBytes, keyBytes, expectedBytes) == false || mBytes.size() != expectedBytes)
     {
@@ -859,6 +1010,13 @@ SequenceContentStatus SequenceDecoder::Decode() noexcept
                 break;
             case sequencer::SequenceChannel::CameraLens:
                 track.KeyOffset = mDocument.LensKeys.GetSize();
+                break;
+            case sequencer::SequenceChannel::CameraFocalLength:
+            case sequencer::SequenceChannel::CameraFNumber:
+            case sequencer::SequenceChannel::CameraExposureTime:
+            case sequencer::SequenceChannel::CameraIso:
+            case sequencer::SequenceChannel::CameraFocusDistance:
+                track.KeyOffset = mDocument.OpticsKeys.GetSize();
                 break;
         }
         for (usize key = 0; key < track.KeyCount; ++key)

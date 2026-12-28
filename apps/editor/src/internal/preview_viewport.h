@@ -172,6 +172,9 @@ public:
     /// start view shows it and handles triggered, describing the view with
     /// RenderPreview::TryDescribeStartView. Owned by this viewport; GUI thread only.
     [[nodiscard]] QAction& GetStartViewSaveAction() noexcept;
+    /// View menu action that focuses the World's camera on a clicked surface. Hidden until an owner that can store the
+    /// distance shows it and handles triggered with BeginFocusPick. Owned by this viewport; GUI thread only.
+    [[nodiscard]] QAction& GetFocusPickAction() noexcept;
     /// Install World terrain actions in the viewport toolbar and right-click menu. Call once.
     void SetTerrainActions();
     [[nodiscard]] QAction& GetAddTerrainAction() noexcept;
@@ -237,6 +240,9 @@ public:
     [[nodiscard]] bool BeginReceiverPick(QString& outError);
     /// Wait for a click on one mask mesh instance. Escape cancels without selecting a mask.
     [[nodiscard]] bool BeginMaskPick(QString& outError);
+    /// Wait for a click on a surface to focus the World's camera on. Escape cancels without a distance. Needs a
+    /// perspective view.
+    [[nodiscard]] bool BeginFocusPick(QString& outError);
     /// Time the fly speed readout stays in the status overlay after the last wheel change, in milliseconds.
     static constexpr foundation::int32 FLY_SPEED_STATUS_MILLISECONDS = 1500;
     /// Live shader controller behind the toolbar's "Live shaders" toggle; null in the browser
@@ -265,6 +271,9 @@ Q_SIGNALS:
                           const QString& name,
                           const QByteArray& worldIdentity,
                           const QString& error);
+    /// Ends a focus pick. The distance, in world units from the visible camera along its view axis to the clicked
+    /// surface, is positive and meaningful when error is empty.
+    void FocusPickFinished(foundation::float32 focusDistance, const QString& error);
     /// Right click on the edit surface or a keyboard context request. Entity ID is empty on the background.
     void WorldContextMenuRequested(const QPoint& positionGlobal, const QString& entityId);
     /// @brief A new image reached this viewport's own presentation and PresentedFrames() advanced by one.
@@ -324,13 +333,16 @@ private:
     enum class PowerPickTarget : foundation::uint8
     {
         Receiver,
-        Mask
+        Mask,
+        Focus,
     };
     [[nodiscard]] bool beginPowerPick(PowerPickTarget target, QString& outError);
     [[nodiscard]] bool tryPickPowerInput(QPointF globalPosition);
+    /// Finish a focus pick on the surface under position, or keep waiting when there is none.
+    void pickFocus(QPointF position, const QRectF& frame);
     [[nodiscard]] bool isPickingPowerInput() const noexcept;
-    void
-    finishPowerPick(foundation::float32 zWorld, const QString& objectId, const QString& name, const QString& error);
+    /// @param value World Z of a picked receiver, or the focus distance of a focus pick.
+    void finishPowerPick(foundation::float32 value, const QString& objectId, const QString& name, const QString& error);
     /// Snap the camera to the axis view of the orientation handle under globalPosition. False when the
     /// widget is hidden or the point misses every handle.
     [[nodiscard]] bool tryPickOrientationWidget(QPointF globalPosition);

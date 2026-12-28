@@ -474,6 +474,10 @@
       "reason": "Renderer GPU test input for metropolis parity, kept independent of LUSL lowering."
     },
     {
+      "path": "modules/graphics/renderer/tests/aperture_gpu.slang",
+      "reason": "Renderer GPU test input for aperture samples, kept independent of LUSL lowering."
+    },
+    {
       "path": "modules/graphics/renderer/tests/orthonormal_basis_gpu.slang",
       "reason": "Renderer GPU test input for orthonormal basis gpu, kept independent of LUSL lowering."
     },
@@ -620,6 +624,7 @@
   ],
   "generated": [
     "modules/foundation/geometry/shaders/point_search.slang",
+    "modules/foundation/math/shaders/aperture.slang",
     "modules/foundation/math/shaders/complex.slang",
     "modules/foundation/math/shaders/double_float.slang",
     "modules/foundation/math/shaders/elliptical_cone.slang",
