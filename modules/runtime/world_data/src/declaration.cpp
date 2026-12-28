@@ -388,7 +388,7 @@ bool Declaration::Publish(WorldDataCounters& inoutCounters) noexcept
     mPublished.Removed.Swap(Work.Removed);
     for (const WorldDataRange& range : mPublished.ChangedRows)
     {
-        inoutCounters.ChangedBytes += static_cast<uint64>(range.Count) * mPublished.Stride;
+        inoutCounters.ChangedBytes += uint64{range.Count} * mPublished.Stride;
     }
     ++inoutCounters.Publications;
     return true;
