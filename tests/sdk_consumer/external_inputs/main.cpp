@@ -14,6 +14,7 @@
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/external_input.hpp>
@@ -23,9 +24,11 @@
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/runtime/render_script_staging/world_record.hpp>
 #include <ludus/runtime/world_data/authored_world_source.hpp>
+#include <ludus/runtime/world_data_publication/publisher.hpp>
 #include <ludus_world/EdgeProjection.hpp>
 
 #include <bit>
+#include <initializer_list>
 #include <new>
 #include <string_view>
 
@@ -104,15 +107,17 @@ class EdgeSource final : public data::AuthoredWorldSource
 public:
     explicit EdgeSource(BorrowedView<const HostValue> values) noexcept : mValues(values) {}
 
+    usize Count = CAPACITY;
+
     identity::IdentityRecordStatus Select(const identity::WorldQuery&,
                                           identity::WorldQueryResult& outResult,
                                           identity::IdentityRecordError&) noexcept override
     {
-        if (outResult.Members.TryResize(CAPACITY) == false)
+        if (outResult.Members.TryResize(Count) == false)
         {
             return identity::IdentityRecordStatus::OutOfMemory;
         }
-        for (usize row = 0; row < CAPACITY; ++row)
+        for (usize row = 0; row < Count; ++row)
         {
             const char key = static_cast<char>('a' + row);
             if (outResult.Members[row].Key.Set({&key, 1}) == false)
@@ -155,18 +160,13 @@ private:
     BorrowedView<const HostValue> mValues;
 };
 
-/// Pack CAPACITY records whose values differ in every lane, record and seed. Active or not, none is zero.
-bool PackEdges(const WorldRecordLayout& layout, uint32 seed, EdgeBytes& outBytes) noexcept
+using EdgeValues = StaticArray<HostValue, CAPACITY * EDGE_VALUES>;
+
+void SetEdges(EdgeValues& inoutValues, usize count, uint32 seed) noexcept
 {
-    constexpr StaticArray<WorldRecordInput, EDGE_FIELDS> FIELDS{{
-        {"OriginWorld", HostType::Float32, VECTOR_WIDTH},
-        {"DirectionWorld", HostType::Float32, VECTOR_WIDTH},
-        {"CoveredDirectionWorld", HostType::Float32, VECTOR_WIDTH},
-    }};
     constexpr float64 ORIGIN = 1000.25;
     constexpr float64 COVERED = -70000.5;
-    StaticArray<HostValue, CAPACITY * EDGE_VALUES> values{};
-    for (usize record = 0; record < CAPACITY; ++record)
+    for (usize record = 0; record < count; ++record)
     {
         const math::Vector3 direction = GetDirection(record, seed);
         const StaticArray<float32, VECTOR_WIDTH> lanes{{direction.X, direction.Y, direction.Z}};
@@ -175,11 +175,23 @@ bool PackEdges(const WorldRecordLayout& layout, uint32 seed, EdgeBytes& outBytes
             const float64 identity =
                 static_cast<float64>(seed * CAPACITY * VECTOR_WIDTH + record * VECTOR_WIDTH + lane);
             const usize first = record * EDGE_VALUES + lane;
-            values[first] = {HostType::Float32, ORIGIN + identity};
-            values[first + VECTOR_WIDTH] = {HostType::Float32, static_cast<float64>(lanes[lane])};
-            values[first + 2 * VECTOR_WIDTH] = {HostType::Float32, COVERED - identity};
+            inoutValues[first] = {HostType::Float32, ORIGIN + identity};
+            inoutValues[first + VECTOR_WIDTH] = {HostType::Float32, static_cast<float64>(lanes[lane])};
+            inoutValues[first + 2 * VECTOR_WIDTH] = {HostType::Float32, COVERED - identity};
         }
     }
+}
+
+/// Pack CAPACITY records whose values differ in every lane, record and seed. Active or not, none is zero.
+bool PackEdges(const WorldRecordLayout& layout, uint32 seed, EdgeBytes& outBytes) noexcept
+{
+    constexpr StaticArray<WorldRecordInput, EDGE_FIELDS> FIELDS{{
+        {"OriginWorld", HostType::Float32, VECTOR_WIDTH},
+        {"DirectionWorld", HostType::Float32, VECTOR_WIDTH},
+        {"CoveredDirectionWorld", HostType::Float32, VECTOR_WIDTH},
+    }};
+    EdgeValues values{};
+    SetEdges(values, CAPACITY, seed);
     WorldRecordPlan plan;
     EdgeBytes direct{};
     EdgeSource source(values);
@@ -423,7 +435,7 @@ math::Vector3 GetDirectionColor(usize column, ExpectedEdges expected) noexcept
                : math::Vector3{};
 }
 /// Every word the probe stored: declared capacity and stride, then the active records and zeros after them.
-bool CheckProbe(Consumer& inoutProbe, const EdgeBytes& records, usize activeCount) noexcept
+bool CheckProbe(Consumer& inoutProbe, BorrowedView<const uint8> records, usize activeCount) noexcept
 {
     rhi::BufferHandle buffer;
     usize bytes = 0;
@@ -442,13 +454,17 @@ bool CheckProbe(Consumer& inoutProbe, const EdgeBytes& records, usize activeCoun
     {
         return false;
     }
+    if (records.GetSize() < activeCount * EDGE_BYTES)
+    {
+        return false;
+    }
     ProbeWords expected{};
     expected[0] = CAPACITY;
     expected[1] = static_cast<uint32>(activeCount);
     expected[2] = EDGE_BYTES;
     for (usize index = 0; index < activeCount * EDGE_WORDS; ++index)
     {
-        if (core::TryReadLittleEndian({records.GetData() + index * sizeof(uint32), sizeof(uint32)},
+        if (core::TryReadLittleEndian({records.GetDataOrNull() + index * sizeof(uint32), sizeof(uint32)},
                                       expected[ROW_WORDS + index]) == false)
         {
             return false;
@@ -610,6 +626,178 @@ struct GraphPaths final
     std::string_view Pair;
 };
 
+using Progress = ludus::runtime::variables::Progress;
+
+bool AdvancePublisher(data::WorldDataPublisher& inoutPublisher, const data::WorldDataSubmission& submission) noexcept
+{
+    Progress progress = inoutPublisher.Submit(submission);
+    const uint64 start = time::NowTicks();
+    while (progress == Progress::Pending && time::NowTicks() - start < TIMEOUT)
+    {
+        progress = inoutPublisher.Advance();
+        threading::YieldThread();
+    }
+    return Expect(progress == Progress::Ready, "publishing without exhausting the buffer pool");
+}
+
+// Both graphs keep their bindings after the host drops the input. The probe has a camera-free work-item pass.
+bool DrawSnapshot(Consumer& inoutDirections,
+                  Consumer& inoutProbe,
+                  const WorldRecordLayout& layout,
+                  const renderer::RenderGraphExternalInput& input,
+                  const data::WorldDataRecords& records,
+                  uint32 seed) noexcept
+{
+    const usize count = records.GetActiveCount();
+    if (Expect(input.GetRevision() == records.Version && input.GetActivation() == records.Activation &&
+                   input.GetCapacity() == CAPACITY && input.GetActiveCount() == count,
+               "snapshot identity") == false)
+    {
+        return false;
+    }
+    for (Consumer* consumer : {&inoutDirections, &inoutProbe})
+    {
+        renderer::RenderGraphExternalInputState bound;
+        if (Expect(consumer->Activation.SetExternalInput(layout.Resource, input, records.Version) ==
+                           RasterStatus::Ready &&
+                       consumer->Activation.SetExternalInput(layout.Resource, input, records.Version + 1) ==
+                           RasterStatus::InvalidDescription,
+                   "binding the snapshot and refusing a stale revision") == false ||
+            consumer->Draw(1) == false ||
+            Expect(consumer->Activation.GetActiveOrNull()->GetExternalInputState(0, bound) == true &&
+                       bound.Activation == records.Activation && bound.Revision == records.Version,
+                   "the graph accepted this activation and record version") == false)
+        {
+            return false;
+        }
+    }
+    return CheckProbe(inoutProbe, records.Bytes, count) == true && inoutDirections.CheckPixels([&](usize column) {
+        // Only the first edge moves.
+        return GetDirectionColor(column, { .ActiveCount = count, .Seed = column * CAPACITY / WIDTH == 0 ? seed : 0 });
+    });
+}
+
+bool RunSnapshots(Consumer& inoutDirections, Consumer& inoutProbe, const WorldRecordLayout& layout) noexcept
+{
+    EdgeValues values{};
+    SetEdges(values, CAPACITY, 0);
+    EdgeSource source(values);
+    ludus::runtime::render_callbacks::StaticExecutor executor(projection::GetRegistry());
+    data::WorldDataDeclaration declaration;
+    declaration.Query.Capacity = CAPACITY;
+    declaration.Layout = layout;
+    declaration.ProducerOrNull = &projection::PRODUCER;
+    declaration.ExecutorOrNull = &executor;
+    data::WorldDataSession session;
+    data::WorldDataError error;
+    data::WorldDataPublisher publisher;
+    data::WorldDataPublisher full;
+    data::WorldDataPublisherDescription bounds{ .StreamCount = 1, .MergeBytes = 0, .IsSceneInputRequired = {} };
+    renderer::RenderGraphExternalInput input;
+    renderer::RenderGraphExternalInput capture;
+    data::WorldDataCapture capturedRecords;
+    constexpr uint32 FULL_FRAME = 2;
+    constexpr uint32 CAPTURE_FRAME = FULL_FRAME + 1;
+    constexpr uint32 FRAMES = 24;
+    for (uint32 frame = 0; frame < FRAMES; ++frame)
+    {
+        // Restart at version one with a different activation and data. Limit the first two allocations to exactly
+        // the active bytes, then run with one held capture, one drawable backing and one writable backing.
+        const uint32 seed = frame % CAPACITY;
+        SetEdges(values, 1, seed);
+        if (frame <= CAPTURE_FRAME)
+        {
+            source.Count = frame == 0 ? 0 : frame == 1 ? PARTIAL_COUNT : CAPACITY;
+            if (session.Activate({&declaration, 1}, source, nullptr, error) != data::WorldDataStatus::Ready)
+            {
+                return Expect(false, "activating the edge projection");
+            }
+            if (frame <= FULL_FRAME)
+            {
+                bounds.MaxBufferBytes = (data::WORLD_DATA_RECORDS_OFFSET + source.Count * EDGE_BYTES) *
+                                        (frame == FULL_FRAME ? bounds.BackingsPerStream : 1);
+                bounds.ShouldUploadInFull = false;
+                if (publisher.Initialize(inoutProbe.Device, bounds) != RasterStatus::Ready)
+                {
+                    return Expect(false, "initializing the publisher");
+                }
+                bounds.ShouldUploadInFull = true;
+                if (full.Initialize(inoutProbe.Device, bounds) != RasterStatus::Ready)
+                {
+                    return Expect(false, "initializing full publication");
+                }
+            }
+        }
+        else
+        {
+            const data::WorldChange move
+            {
+                .Entity = "a",
+                .Kind = data::WorldChangeKind::Component,
+                .Component = "edge",
+            };
+            if (session.Commit({&move, 1}) != Progress::Ready)
+            {
+                return false;
+            }
+        }
+        if (session.Present(frame + 1) != Progress::Ready)
+        {
+            return Expect(false, "extracting the moving edge");
+        }
+        const data::WorldDataRecords records = session.GetRecords(0);
+        const data::WorldDataSubmission submission{ .Revision = session.GetRevision(), .Records = {&records, 1} };
+        if (AdvancePublisher(publisher, submission) == false || AdvancePublisher(full, submission) == false)
+        {
+            return false;
+        }
+        const SharedPtr<const data::WorldDataSnapshot> snapshot = publisher.GetSnapshot();
+        if (snapshot.Get() == nullptr ||
+            (frame < FULL_FRAME && snapshot->GetStream(0).ByteSize != bounds.MaxBufferBytes) ||
+            input.Import(snapshot, 0) != RasterStatus::Ready ||
+            DrawSnapshot(inoutDirections, inoutProbe, layout, input, records, seed) == false)
+        {
+            return Expect(false, "drawing the published edge array");
+        }
+        if (frame == CAPTURE_FRAME)
+        {
+            capture = input;
+            // Re-import the same stream through a different owner. Its work-item binding is still current.
+            input.Reset();
+            if (capturedRecords.TryCopy(records) == false || input.Import(snapshot, 0) != RasterStatus::Ready ||
+                DrawSnapshot(inoutDirections, inoutProbe, layout, input, records, seed) == false)
+            {
+                return false;
+            }
+        }
+    }
+    const data::WorldDataPublicationCounters patches = publisher.GetCounters();
+    const data::WorldDataPublicationCounters uploads = full.GetCounters();
+    LUDUS_LOG_INFO(LOG_INPUTS,
+                   "Moving edge: {} bytes vs {} in full, {} buffers, {} patches",
+                   patches.UploadBytes,
+                   uploads.UploadBytes,
+                   patches.CreatedBuffers,
+                   patches.PatchUploads);
+    // Release all producer and request owners. The committed frames alone must still pin the last snapshot.
+    const WeakPtr<const data::WorldDataSnapshot> last = publisher.GetSnapshot();
+    input.Reset();
+    inoutDirections.Activation.ClearExternalInputs();
+    inoutProbe.Activation.ClearExternalInputs();
+    return Expect(publisher.Initialize(inoutProbe.Device, bounds) == RasterStatus::Ready && last.IsExpired() == false,
+                  "committed graphs keep their snapshot") == true &&
+           Expect(patches.CreatedBuffers == bounds.BackingsPerStream && patches.PatchUploads > 0 &&
+                      patches.UploadBytes < uploads.UploadBytes && patches.FullBytes == uploads.FullBytes,
+                  "bounded incremental uploads") == true &&
+           DrawSnapshot(inoutDirections,
+                        inoutProbe,
+                        layout,
+                        capture,
+                        capturedRecords.GetRecords(),
+                        CAPTURE_FRAME % CAPACITY) == true &&
+           Expect(last.IsExpired() == true, "replaying a capture released both previous bindings") == true;
+}
+
 /// Two graphs read the same publications, from an empty set to a full one.
 bool RunSharedPublications(rhi::DeviceHandle device,
                            rhi::SurfaceHandle surface,
@@ -680,7 +868,8 @@ bool RunSharedPublications(rhi::DeviceHandle device,
         }
         LUDUS_LOG_INFO(LOG_INPUTS, "Two graphs read {} of {} records", activeCount, CAPACITY);
     }
-    if (CheckRejections(device, directions, *layoutOrNull, records) == false)
+    if (CheckRejections(device, directions, *layoutOrNull, records) == false ||
+        RunSnapshots(directions, probe, *layoutOrNull) == false)
     {
         return false;
     }

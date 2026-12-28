@@ -2886,6 +2886,10 @@ Status RenderGraphActivation::SetExternalInput(BorrowedView<const char> name,
     {
         return Status::InvalidDescription;
     }
+    if (publication.mPublication->Device != state.Device)
+    {
+        return Status::InvalidHandle;
+    }
     State::NamedExternalInput* selectedOrNull = nullptr;
     State::NamedExternalInput* freeOrNull = nullptr;
     State::NamedExternalInput* unusedOrNull = nullptr;

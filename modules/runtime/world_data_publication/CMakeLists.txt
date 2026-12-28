@@ -8,7 +8,7 @@ target_sources(ludus_world_data_publication PUBLIC FILE_SET public_headers TYPE 
     FILES include/ludus/runtime/world_data_publication/publisher.hpp
           include/ludus/runtime/world_data_publication/snapshot.hpp)
 target_link_libraries(ludus_world_data_publication
-    PUBLIC Ludus::FoundationContainers Ludus::FoundationMemory Ludus::GraphicsRhi Ludus::WorldData
+    PUBLIC Ludus::FoundationContainers Ludus::FoundationMemory Ludus::GraphicsRhi Ludus::GraphicsRenderer Ludus::WorldData
     PRIVATE Ludus::FoundationTime)
 ludus_apply_project_defaults(ludus_world_data_publication)
 install(TARGETS ludus_world_data_publication EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"

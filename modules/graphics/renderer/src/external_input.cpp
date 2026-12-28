@@ -31,24 +31,37 @@ void WriteHeader(const format::ExternalInputHeader& header, BorrowedView<uint8> 
         LUDUS_REQUIRE(isWritten == true);
     }
 }
+[[nodiscard]] Status
+ValidateLayout(format::ShaderTarget target, usize stride, usize capacity, usize activeCount, uint64 revision) noexcept
+{
+    if (static_cast<usize>(target) >= format::SHADER_TARGET_COUNT || revision == 0 || stride == 0 ||
+        stride % sizeof(uint32) != 0 || stride > format::MAX_EXTERNAL_INPUT_STRIDE || capacity == 0)
+    {
+        return Status::InvalidDescription;
+    }
+    // Dividing first keeps every later product within MAX_RAY_BUFFER_BYTES, so none can overflow.
+    constexpr usize MAX_RECORD_BYTES = format::MAX_RAY_BUFFER_BYTES - sizeof(format::ExternalInputHeader);
+    return capacity > MAX_RECORD_BYTES / stride || activeCount > capacity ? Status::CapacityExceeded : Status::Ready;
+}
 } // namespace
 
 Status RenderGraphExternalInput::Publish(rhi::DeviceHandle device,
                                          const RenderGraphExternalInputDescription& description) noexcept
 {
     const usize stride = description.Stride;
-    if (static_cast<usize>(description.Target) >= format::SHADER_TARGET_COUNT ||
-        description.LayoutDigest.IsValid() == false || description.LayoutDigest.GetSize() != format::IDENTITY_BYTES ||
-        description.Records.IsValid() == false || description.Revision == 0 || stride == 0 ||
-        stride % sizeof(uint32) != 0 || stride > format::MAX_EXTERNAL_INPUT_STRIDE || description.Capacity == 0)
+    if (description.LayoutDigest.IsValid() == false || description.LayoutDigest.GetSize() != format::IDENTITY_BYTES ||
+        description.Records.IsValid() == false)
     {
         return Status::InvalidDescription;
     }
-    // Dividing first keeps every later product within MAX_RAY_BUFFER_BYTES, so none can overflow.
-    constexpr usize MAX_RECORD_BYTES = format::MAX_RAY_BUFFER_BYTES - sizeof(format::ExternalInputHeader);
+    const Status layout =
+        ValidateLayout(description.Target, stride, description.Capacity, description.ActiveCount, description.Revision);
+    if (layout != Status::Ready)
+    {
+        return layout;
+    }
     const usize recordBytes = description.Records.GetSize();
-    if (description.Capacity > MAX_RECORD_BYTES / stride || description.ActiveCount > description.Capacity ||
-        recordBytes > description.Capacity * stride)
+    if (recordBytes > description.Capacity * stride)
     {
         return Status::CapacityExceeded;
     }
@@ -101,7 +114,7 @@ Status RenderGraphExternalInput::Publish(rhi::DeviceHandle device,
         return created;
     }
     candidate->Device = device;
-    candidate->Bytes = bytes;
+    candidate->ByteSize = bytes;
     candidate->Target = description.Target;
     for (usize i = 0; i < format::IDENTITY_BYTES; ++i)
     {
@@ -113,6 +126,52 @@ Status RenderGraphExternalInput::Publish(rhi::DeviceHandle device,
     candidate->Revision = description.Revision;
     mPublication = Move(candidate);
     return created;
+}
+Status RenderGraphExternalInput::Import(const SharedPtr<const RenderGraphExternalInputSnapshot>& snapshot,
+                                        usize stream) noexcept
+{
+    if (snapshot.Get() == nullptr)
+    {
+        return Status::InvalidDescription;
+    }
+    const RenderGraphExternalInputView view = snapshot->GetExternalInput(stream);
+    const Status layout = ValidateLayout(view.Target, view.Stride, view.Capacity, view.ActiveCount, view.Revision);
+    if (layout != Status::Ready)
+    {
+        return layout;
+    }
+    if (view.Activation == 0 || view.ByteSize % format::RAY_BUFFER_WORD_BYTES != 0 ||
+        view.ByteSize < sizeof(format::ExternalInputHeader) + view.ActiveCount * view.Stride)
+    {
+        return Status::InvalidDescription;
+    }
+    rhi::ComputeCapabilities capabilities;
+    const Status admitted = rhi::GetComputeCapabilities(view.Device, capabilities);
+    if (admitted != Status::Ready)
+    {
+        return admitted;
+    }
+    if (view.ByteSize > capabilities.MaxStorageRange || view.ByteSize > format::MAX_RAY_BUFFER_BYTES)
+    {
+        return Status::CapacityExceeded;
+    }
+    const Status ready = rhi::GetStatus(view.Device, view.Buffer);
+    if (ready != Status::Ready)
+    {
+        return ready == Status::Pending ? Status::NotReady : ready;
+    }
+    if (mPublication.Get() != nullptr && mPublication->Snapshot.Get() == snapshot.Get() &&
+        mPublication->Buffer == view.Buffer)
+    {
+        return Status::Ready;
+    }
+    SharedPtr<internal::ExternalInputPublication> candidate;
+    if (TryMakeShared(GetSystemAllocationDomain(), candidate, view, snapshot) != OwnershipStatus::Ok)
+    {
+        return Status::OutOfMemory;
+    }
+    mPublication = Move(candidate);
+    return Status::Ready;
 }
 Status RenderGraphExternalInput::GetStatus() const noexcept
 {
@@ -134,6 +193,10 @@ usize RenderGraphExternalInput::GetCapacity() const noexcept
 uint64 RenderGraphExternalInput::GetRevision() const noexcept
 {
     return mPublication.Get() == nullptr ? 0 : mPublication->Revision;
+}
+uint64 RenderGraphExternalInput::GetActivation() const noexcept
+{
+    return mPublication.Get() == nullptr ? 0 : mPublication->Activation;
 }
 void RenderGraphExternalInput::Reset() noexcept
 {
