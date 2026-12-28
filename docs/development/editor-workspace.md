@@ -118,6 +118,44 @@ Applying to a session does not save a file; copying a live value to a tuning dra
 requires a separate save. See [configuration](../wiki/guides/configuration.md)
 and [native live editing](project-live-reload.md).
 
+## Edit a character animation
+
+Open a project in the native editor and choose **Tools > Character Animation**.
+The dialog owns one derived take on the [A5 neutral character](../examples/character-demo.md).
+**Save** writes `character-animation.json` beside the selected project descriptor.
+The rig and source clips stay in the engine checkout or SDK. This tool previews
+the character independently of the World camera and does not add a World entity.
+
+![The blue wrist handle and sampled path on the neutral rig, with an orange elbow axis and a green planted sole](images/animation-reach.png)
+
+*At 1 s the blue dot marks the evaluated left wrist. The path covers 0.6–1.4 s.
+The orange line follows the elbow’s local X axis. The green square marks the
+right sole through the two-second reach.*
+
+1. Choose **Reach**, pause and use **Go to pose**. Drag the wrist in the plane
+   parallel to the view. Use **Orbit** to change the viewing angle or type
+   world displacements in metres. For a small test, set ΔZ to −0.04 m.
+   The target is relative to the source wrist at **Pose time**.
+2. Set the half-window in seconds. The correction falls smoothly to zero
+   at both ends. The whole window must fit inside 0–2 s. Toggle **Show wrist
+   path while paused** to compare the same seek with and without the trail.
+   **Frame elbow** changes only the preview framing.
+3. Keep **Pin right sole** on to check the planted interval. An unreachable
+   wrist or a conflicting bend leaves the accepted take intact. Move the wrist
+   closer or **Clear correction** before trying a separate **Elbow X** bend in
+   radians. Escape during a drag restores the accepted take.
+4. For locomotion, choose **Walk**, then raise **Carry weight** from zero to
+   one. Only the chest subtree blends towards the action. Enable **Turn** and
+   toggle **Align to foot strikes** to compare the two timing modes.
+5. Use **Undo** or **Redo**, then **Save**. Reopen the tool to read the saved
+   take or [replay it in the native demo](../examples/character-demo.md#replay-an-editor-take).
+   If another writer changes the file, the editor preserves both the disk
+   version and your open draft. Reconcile the changes before replacing either.
+
+The timeline runs on elapsed time. It samples absolute clip times, so scrubbing
+does not need to rebuild the previous simulation ticks. See the
+[editing limits and checks](../architecture/skeletal-animation.md#editing-the-a5-take).
+
 ## Selection and keyboard shortcuts
 
 Selectable lists, tables and trees support the host platform's usual gestures:

@@ -561,8 +561,59 @@ bool CharacterMotion::publish() noexcept
     return true;
 }
 
+bool CharacterMotion::TryPlayEdit(const AnimationEdit& edit) noexcept
+{
+    if (mSampler.TryPrepare(mAssets) == false)
+    {
+        return false;
+    }
+    const EditResult result = mSampler.Configure(mAssets, edit);
+    if (result.ErrorOrNull != nullptr)
+    {
+        LUDUS_LOG_ERROR(MOTION_LOG, "{} Wrist residual {} m.", result.ErrorOrNull, result.HandError);
+        return false;
+    }
+    mHasProp = edit.IsWalking == true && edit.CarryWeight > 0;
+    mEditTick = 0;
+    EditSample sample;
+    mIsEditing = TrySeekEdit(0, sample);
+    return mIsEditing;
+}
+
+bool CharacterMotion::TrySeekEdit(float64 seconds, EditSample& outSample) noexcept
+{
+    EditSample sample;
+    if (mSampler.TrySample(mAssets, seconds, sample) == false)
+    {
+        return false;
+    }
+    for (usize level = 0; level < mAssets.Rig.Levels.GetSize(); ++level)
+    {
+        if (animation::TryComputeSkinningPalette(mAssets.Rig.Levels[level].Binding,
+                                                 mSampler.GetPose(),
+                                                 mPalettes[level]) != AnimationStatus::Success)
+        {
+            return false;
+        }
+    }
+    mMeshToWorld = sample.MeshToWorld;
+    // The scene has a fixed draw list. Park the tool below the floor on takes without a prop.
+    constexpr float32 BELOW_FLOOR = -2;
+    mToolToWorld = mHasProp == true ? sample.ToolToWorld : math::Affine3{ .Translation = {0, BELOW_FLOOR, 0} };
+    ++mReport.Tick;
+    outSample = sample;
+    return true;
+}
+
 bool CharacterMotion::TryTick(const CharacterInput& input) noexcept
 {
+    if (mIsEditing == true)
+    {
+        constexpr uint64 PERIOD = static_cast<uint64>(CLIP_SECONDS * TICK_RATE_HERTZ);
+        mEditTick = (mEditTick + 1) % PERIOD;
+        EditSample sample;
+        return TrySeekEdit(static_cast<float64>(mEditTick) * TICK_SECONDS, sample);
+    }
     StaticArray<bool, STATE_COUNT> requests{};
     CharacterState target = mReport.State;
     if (selectTarget(input, target) == true)
@@ -595,7 +646,7 @@ BorrowedView<const math::Affine3> CharacterMotion::GetPalette(usize level) const
 }
 BorrowedView<const math::Affine3> CharacterMotion::GetJoints() const noexcept
 {
-    return mPosed.GetJoints();
+    return mIsEditing == true ? mSampler.GetPose().GetJoints() : mPosed.GetJoints();
 }
 const math::Affine3& CharacterMotion::GetMeshToWorld() const noexcept
 {
