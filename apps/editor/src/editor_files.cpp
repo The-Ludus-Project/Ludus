@@ -119,15 +119,15 @@ void OpenEditorDocument(QWidget* owner,
     state->IsAudioSource = dialog.IsAudioSource;
     state->Completed = loaded;
     const QWeakPointer<BrowserImport> weak(state);
-    // Thanks to Qt Group, qstdweb::EventCallback/FileReader (Qt 6.10.3): these
+    // Thanks to Qt Group, qstdweb::EventCallback/FileReader (Qt 6.11.3): these
     // callbacks participate in Qt's suspend/resume dispatcher. A raw Wasm call
     // from a JavaScript promise cannot safely re-enter modal editor workflows.
     // Thanks also to MDN contributors, "<input type=file>" and "cancel event":
     // check size before reading, and release selection on cancellation.
     // https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/input/file
     // https://developer.mozilla.org/en-US/docs/Web/API/HTMLInputElement/cancel_event
-    // Only this private adapter depends on the exact pinned Qt implementation.
-    // https://code.qt.io/cgit/qt/qtbase.git/tree/src/corelib/platform/wasm/qstdweb.cpp?h=v6.10.3
+    // This adapter and browser_host_folder.cpp share the pinned QtCore private API.
+    // https://code.qt.io/cgit/qt/qtbase.git/tree/src/corelib/platform/wasm/qstdweb.cpp?h=v6.11.3
     state->Input = emscripten::val::global("document").call<emscripten::val>("createElement", emscripten::val("input"));
     state->Input.set("type", emscripten::val("file"));
     state->Input.set("accept", emscripten::val(state->IsAudioSource == true ? ".wav,.flac" : ".json,application/json"));

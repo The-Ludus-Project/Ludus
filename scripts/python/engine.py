@@ -2710,6 +2710,7 @@ def verify_sdk_install(root: Path, prefix: Path, build_dir: Path) -> None:
         prefix / "lib" / "cmake" / "Ludus" / "LudusRendererShaders.cmake",
         prefix / "lib" / "cmake" / "Ludus" / "shaders" / "compile_shader.py",
         prefix / "lib" / "cmake" / "Ludus" / "shaders" / "shader_toolchain.json",
+        prefix / "lib" / "cmake" / "Ludus" / "render_graph" / "ludus_tools" / "slang_format.py",
         prefix / "lib" / "cmake" / "Ludus" / "shaders" / "spirv_cross_toolchain.json",
         prefix / "share" / "Ludus" / "licenses" / "LICENSE",
         prefix / "share" / "Ludus" / "licenses" / "THIRD_PARTY_NOTICES.md",
@@ -2947,6 +2948,8 @@ def command_install_sdk(args: argparse.Namespace) -> int:
     bundle_sdk_dependencies(root, preset, prefix)
 
     verify_sdk_install(root, prefix, build_dir)
+    run([sys.executable, root / "tests/sdk_consumer/verify_slang_format.py", "--prefix", prefix, "--clang-format",
+         find_system_tool(root, "clang-format", load_tool_versions(root))], cwd=root, env=tool_env(root))
 
     consumer_source = root / "tests" / "sdk_consumer"
     consumer_build = root / "out" / "build" / "sdk-consumer" / preset

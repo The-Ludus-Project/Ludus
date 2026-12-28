@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "schema": "ludus.world.default.v1",
+  "entities": [
+    {
+      "id": "24e882c6-80dc-55fe-8794-4b292ef9ebc2",
+      "name": "Left screen",
+      "components": {
+        "transform": {
+          "x": -0.025,
+          "y": 0,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 180,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "analyticSurface": {
+          "shape": "halfPlane",
+          "enabled": true,
+          "r": 0.8,
+          "g": 0.8,
+          "b": 0.8,
+          "metallic": 0,
+          "roughness": 0.5
+        }
+      }
+    },
+    {
+      "id": "29a1f6fd-9ab4-5d10-b607-f995c706dae6",
+      "name": "Right screen",
+      "components": {
+        "transform": {
+          "x": 0.025,
+          "y": 0,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "analyticSurface": {
+          "shape": "halfPlane",
+          "enabled": true,
+          "r": 0.8,
+          "g": 0.8,
+          "b": 0.8,
+          "metallic": 0,
+          "roughness": 0.5
+        }
+      }
+    },
+    {
+      "id": "564e7ffa-3423-56ee-a91c-58e430e35252",
+      "name": "Point source",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 0,
+          "z": 0.5,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "light": {
+          "kind": "point",
+          "enabled": true,
+          "r": 1,
+          "g": 1,
+          "b": 1,
+          "intensity": 100,
+          "startsOffInPlay": false,
+          "range": 10,
+          "innerAngle": 25,
+          "outerAngle": 30
+        }
+      }
+    },
+    {
+      "id": "cd787369-baf4-54a9-83e3-0ac1f5ab53e6",
+      "name": "Virtual Detector",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 0,
+          "z": -1,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "virtualDetector": {
+          "enabled": true,
+          "width": 0.8,
+          "height": 0.8,
+          "columns": 121,
+          "rows": 121,
+          "footprint": 1,
+          "wavelength": 0.005,
+          "geometry": "reject"
+        }
+      }
+    }
+  ]
+}
