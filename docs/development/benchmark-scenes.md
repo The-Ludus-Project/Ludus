@@ -590,8 +590,10 @@ Both intersectors project the cubic into a ray-aligned view. They bound position
 and derivative using the Bernstein control hulls to reject each signed
 half-chord against the disc plane and finite ray interval. A simple retained
 root is refined on the degree-ten equation before recovering distance from the
-plane. The perpendicular and grazing controls also check a half-chord recovery
-against the original disc equation. An axial continuum or exhausted traversal
+plane. For a nearly perpendicular ray, division by the small axial speed can
+amplify rounding enough to violate the radius check. Both paths then recover
+the signed half-chord and check it against the original disc plane. The
+regression includes a ray from the black lock at strand 7754. An axial continuum or exhausted traversal
 limit reports an unresolved query. The binary32 control tolerances are 0.000025
 fixture units in distance and 0.002 in normal, tangent and signed offset.
 
@@ -616,6 +618,122 @@ direct and indirect outputs for four probe rays, 64 paths per ray, two
 seeds and a six-event limit. Each channel group uses an absolute RGB vector
 tolerance of 0.008. A rigid rotation of the single-strand geometry and
 all its rays preserves the raw RGB in both traversals.
+
+### Reproduce the saved groom comparison
+
+Use the complete black lock from the [checked archive](#check-the-hair-curls-strand-proxy-budget).
+Build a native development preset with tests and Editor render preview,
+including `ludus_editor_tests` and the installable libraries and tools.
+These Linux commands use the preset's pinned shader tools. Run them from
+the checkout with a fresh output directory and the archive at `out/hair-curl.zip`.
+The external build finds Ludus only after the install prefix moves.
+
+```bash
+build=out/build/linux-clang-development
+study="$PWD/out/groom-study"
+mkdir -p "$study/data"
+echo 'a0b130cc70b5032282740964afeb85da04e70f66ecd7f374f9bed714b9bdc102  out/hair-curl.zip' | sha256sum -c -
+unzip -p out/hair-curl.zip hair-curl/models/black_hair.pbrt > "$study/data/black_hair.pbrt"
+cp -r tests/sdk_consumer/static_groom "$study/consumer"
+cp "$study/consumer/lock.world.json" "$study/data/"
+cmake --install "$build" --prefix "$study/stage"
+python3 scripts/python/engine.py bundle-sdk-dependencies linux-clang-development --prefix "$study/stage"
+mv "$study/stage" "$study/relocated"
+cmake -S "$study/consumer" -B "$study/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++-23 \
+    -DCMAKE_PREFIX_PATH="$study/relocated" \
+    -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+    -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val"
+cmake --build "$study/build"
+(cd "$study/data" && ../build/groom_capture)
+QT_QPA_PLATFORM=offscreen LUDUS_GROOM_STUDY="$study/data" \
+    "$build/apps/editor/ludus_editor_tests" '[.hair-curls-study]'
+(cd "$study/data" && python3 ../consumer/verify.py)
+```
+
+The [fixture](https://github.com/The-Ludus-Project/Ludus/tree/develop/tests/sdk_consumer/static_groom)
+uses a [groom-only World](editor-workspace.md#capture-a-static-groom).
+The Editor saves it, reopens it and compares every strand ID, radius, cap
+and control point before tracing. Both drivers read the same source, look
+down −Z from (−4, 3.125, 2) m and capture a 1.2 × 0.15 m strip at 32 × 4
+pixels. Each uses RGB absorption (0.04, 0.07, 0.11) per radius, the default
+fiber optics and a unit white cosine-squared backlight peaking along −Z.
+Depth 8 includes an escape query after the eighth event. Roulette is off.
+
+Each `{editor,sdk}-{cpu,gpu}-{7,31,73,103}.raw` stores one seed's mean
+over samples 0–63. Read top-left first in row order, 12 native binary32
+values per pixel. The four scene-linear RGB triples are total, primary
+escape, one distinct strand and multiple distinct strands. Repeated hits
+on one ID remain in the single-strand term. No reconstruction, display
+transform, denoising or temporal reuse enters the comparison.
+
+Require identical Editor and SDK means per seed on the same backend.
+Check the component sum to 0.000002. For each triple averaged over the four
+seeds, require a CPU/GPU mean absolute component difference at most 0.005
+and a maximum at most 0.05. Also bound each single- and multiple-strand
+regional mean component difference by 0.005. The pixel test allows paths
+to diverge near silhouettes while the regional test checks energy.
+
+Average the red multiple-strand contribution down each column. Use zero-based
+columns 12–19 for the core, 3–11 and 20–28 for the two rims. Exclude the
+outside background. For each region measure the equivalent rectangular
+highlight width as 0.0375 m times the sum of the profile divided by its
+peak. This preserves separated peaks and measures width within the crop.
+The red share divides multiple-strand radiance by all strand radiance,
+excluding primary escape. Standard errors use the four independent seed
+means. Successive estimates accumulate the first one, two and four seeds.
+
+#### Hair Curls results on physical Vulkan
+
+The [raw comparison archive](fixtures/static-groom.zip) contains both World
+files, all sixteen little-endian captures and the verifier from
+[`17e565ff4`](https://github.com/The-Ludus-Project/Ludus/commit/17e565ff4cdd1ee21c9b5f5c41e5f214d8799f0f).
+Extract it on a little-endian host and run `python3 -O verify.py` in that
+directory to repeat the measurements without a GPU. Each Editor file was
+byte-identical to the corresponding relocated SDK file. The Editor test
+also compared the reopened geometry against all 640,000 original spans.
+
+On Intel UHD Graphics 620 with Mesa 26.2.4 the four-seed total RGB
+difference averaged 0.003203 and peaked at 0.017868. Primary escape
+matched exactly. The single-strand differences averaged 0.000034
+(maximum 0.002415) and multiple-strand differences averaged 0.003210
+(maximum 0.017867). These tolerances apply to the four-seed comparison.
+Individual paths can visit different strands after a small numerical change.
+
+![CPU and Vulkan crops with the same dark core between two bright rims. The multiple-strand red profiles peak around columns 6 and 25.](images/static-groom.png)
+
+The strips show the captured means with nearest-pixel enlargement and
+sRGB display encoding. The lower pair uses a fixed 4× gain to show
+multiple-strand light. The plot uses the unscaled linear data.
+
+| Region | Traversal | Single-strand RGB | Multiple-strand RGB | Multiple-strand red share | Red standard error |
+| --- | --- | --- | --- | ---: | ---: |
+| Core | CPU | (0.00304, 0.00288, 0.00267) | (0.01386, 0.01079, 0.00794) | 82.0% | 0.00106 |
+| Core | Vulkan | (0.00309, 0.00292, 0.00272) | (0.01579, 0.01217, 0.00885) | 83.6% | 0.00077 |
+| Left rim | CPU | (0.06875, 0.06478, 0.05995) | (0.07226, 0.05942, 0.04658) | 51.2% | 0.00156 |
+| Left rim | Vulkan | (0.06877, 0.06479, 0.05996) | (0.07188, 0.05910, 0.04631) | 51.1% | 0.00127 |
+| Right rim | CPU | (0.06000, 0.05636, 0.05195) | (0.08422, 0.06765, 0.05162) | 58.4% | 0.00206 |
+| Right rim | Vulkan | (0.05993, 0.05630, 0.05190) | (0.08447, 0.06775, 0.05165) | 58.5% | 0.00135 |
+
+Each entry below pairs the mean multiple-strand red radiance with its
+equivalent width in metres.
+
+| Region | Traversal | 64 samples | 128 samples | 256 samples |
+| --- | --- | ---: | ---: | ---: |
+| Core | CPU | 0.01311 / 0.120 | 0.01406 / 0.121 | 0.01386 / 0.138 |
+| Core | Vulkan | 0.01732 / 0.133 | 0.01712 / 0.124 | 0.01579 / 0.134 |
+| Left rim | CPU | 0.06828 / 0.167 | 0.06976 / 0.180 | 0.07226 / 0.180 |
+| Left rim | Vulkan | 0.06866 / 0.176 | 0.06985 / 0.185 | 0.07188 / 0.189 |
+| Right rim | CPU | 0.08396 / 0.168 | 0.08699 / 0.167 | 0.08422 / 0.168 |
+| Right rim | Vulkan | 0.08626 / 0.172 | 0.08585 / 0.176 | 0.08447 / 0.176 |
+
+Multiple-strand paths carry most of the dim core and at least half the
+red strand signal at either rim. Dropping them would visibly change this
+backlit lock. The core is still noisy. Its CPU width moved by 0.016 m
+between 128 and 256 samples, and the pixel pitch is 0.0375 m. Retain
+this comparison for higher-sample and varied-light studies before choosing
+a fast approximation. This strip alone cannot establish a general model
+for other densities, materials, depths or camera angles.
 
 ## Measure raster hair on the character bust
 
@@ -1915,7 +2033,7 @@ fallback to ordinary BDPT.
 | Time and pacing | Pause, single-step, slow motion and injected stalls | Fixed-tick accumulation, interpolation, timers, catch-up and dropped-time policy. |
 | Platform and input | Resize, focus changes, fullscreen and device reconnects | Window lifecycle, DPI, input cancellation, device state and presentation recovery. |
 | Editor and content | Import, edit, undo, save, reload, build and run | Document state, dependencies, persistence, setup repair and SDK integration. |
-| Sequence capture | Corridor camera traversal, 96 frames at 24 fps with an exact-frame cut, delayed preparation and readback | Rational frame times, analytic camera poses, committed-frame manifest, landmark projection across the cut and subset/full parity. [Run a sequence capture](../architecture/sequencer-cinematics.md#run-a-sequence-capture). |
+| Sequence capture | Corridor camera traversal, 96 frames at 24 fps with an exact-frame cut, delayed preparation and readback | Rational frame times, analytic camera poses, committed-frame manifest, landmark projection across the cut and subset/full parity. `corridor_objects` adds a moving, rotating and hidden object with per-frame override digests. [Run a sequence capture](../architecture/sequencer-cinematics.md#run-a-sequence-capture). |
 
 ## Adding and running a case
 

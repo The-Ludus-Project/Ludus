@@ -45,6 +45,23 @@ struct StyleProperty final
     StyleText Repair; ///< Explanation and action for a nontrivial translation or rejection.
 };
 
+/// Bytes that a property row needs beyond its fields: the line number, punctuation and disposition.
+inline constexpr foundation::usize MAX_STYLE_ROW_PUNCTUATION_BYTES = 64;
+/// Largest text of one property row: an origin, a key, a value, a disposition and a repair.
+inline constexpr foundation::usize MAX_STYLE_ROW_BYTES = foundation::filesystem::MAX_PATH_BYTES + MAX_STYLE_KEY_BYTES +
+                                                         MAX_STYLE_VALUE_BYTES * 2 + MAX_STYLE_ROW_PUNCTUATION_BYTES;
+/// Bounded text of one property row, without a line ending.
+using StyleRowText = foundation::StaticString<MAX_STYLE_ROW_BYTES>;
+
+/// Describe a property as `path:line: key = value`. A disposition other than Compatible follows in brackets
+/// with the repair, as in `.clang-format:3: SortIncludes = true [protected] Preserve ...`.
+///
+/// `luslc format --show-style` prints these rows. The editor sends the same rows to the shared Slang adapter
+/// (`ludus_tools/slang_format.py`), so both routes translate one resolution.
+/// @param property Any property or diagnostic of a FormatStyle.
+/// @return The complete row. Every field is bounded, so a row is never clipped.
+[[nodiscard]] StyleRowText DescribeStyleProperty(const StyleProperty& property) noexcept;
+
 /// Language of the authored source, independent of the name of a virtual buffer.
 enum class ShaderDialect : foundation::uint8
 {

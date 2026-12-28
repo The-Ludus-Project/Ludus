@@ -1,0 +1,383 @@
+#include <ludus/content/sequence_content/sequence_edit.h>
+
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
+#include <ludus/gameplay/sequencer/time.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <limits>
+#include <string>
+#include <string_view>
+
+using namespace ludus::content::sequence_content;
+using ludus::content::Bytes;
+using ludus::foundation::float32;
+using ludus::foundation::uint32;
+using ludus::foundation::uint64;
+using ludus::foundation::usize;
+namespace foundation = ludus::foundation;
+namespace sequencer = ludus::gameplay::sequencer;
+namespace identity = foundation::identity;
+namespace math = foundation::math;
+
+namespace
+{
+constexpr uint64 CAMERA = 1;
+constexpr uint64 WIDE_CAMERA = 2;
+constexpr uint64 CRATE = 3;
+constexpr uint64 LAMP = 4;
+constexpr uint64 CAMERA_TRACK = 10;
+constexpr uint64 CRATE_TRACK = 11;
+constexpr uint64 LAMP_TRACK = 12;
+constexpr uint64 SPIN_TRACK = 13;
+constexpr uint64 SECOND = sequencer::FLICKS_PER_SECOND;
+constexpr uint64 END = 4 * SECOND;
+
+identity::Uuid ParseUuid(std::string_view text)
+{
+    identity::Uuid value{};
+    REQUIRE(identity::TryParseUuid(text.data(), text.size(), identity::UuidPolicy::RequireVersion4, value) ==
+            identity::UuidStatus::Success);
+    return value;
+}
+
+/// Whether an operation succeeded; its field path is reported when it did not.
+void RequireSuccess(SequenceContentStatus status, const SequenceContentError& error)
+{
+    INFO(error.Field.View());
+    REQUIRE(status == SequenceContentStatus::Success);
+}
+
+SequenceKey MakeTranslation(uint64 tick, math::Vector3 value)
+{
+    return { .Tick = tick, .Channel = sequencer::SequenceChannel::Translation, .Vector = value };
+}
+
+SequenceKey MakeCameraPosition(uint64 tick, math::Vector3d value)
+{
+    return { .Tick = tick, .Channel = sequencer::SequenceChannel::CameraPosition, .PositionWorld = value };
+}
+
+SequenceBindingRecord MakeCamera(uint64 bindingId)
+{
+    SequenceBindingRecord binding;
+    binding.BindingId = bindingId;
+    binding.Camera.Lens = { .VerticalFov = 1, .NearPlane = 0.1F, .FarPlane = 100 };
+    return binding;
+}
+
+SequenceBindingRecord MakeObject(uint64 bindingId, std::string_view object)
+{
+    SequenceBindingRecord binding;
+    binding.BindingId = bindingId;
+    binding.Kind = sequencer::SequenceBindingKind::WorldObject;
+    binding.Object = identity::SourceObjectId{ParseUuid(object)};
+    // Both objects deliberately share one display name: a label is never an identity.
+    REQUIRE(binding.Label.Set("Crate") == true);
+    return binding;
+}
+
+SequenceTrackRecord MakeTrack(uint64 trackId, uint64 bindingId, sequencer::SequenceChannel channel)
+{
+    return { .TrackId = trackId, .BindingId = bindingId, .Channel = channel };
+}
+
+/// One sequence camera and two same-named objects, each with its own moving track.
+SequenceDocument MakeDocument()
+{
+    SequenceDocument document;
+    document.Sequence = identity::AssetId{ParseUuid("8a2b4c6d-1e3f-4a5b-9c7d-2e4f6a8b0c1d")};
+    document.World.Document = identity::AssetId{ParseUuid("0b7e8c1d-2f43-4a96-9d51-6c2e4f8a1b3d")};
+    document.TicksPerSecond = sequencer::FLICKS_PER_SECOND;
+    document.PlaybackEndTick = END;
+    SequenceContentError error;
+    RequireSuccess(TryAddSequenceBinding(MakeCamera(CAMERA), document, error), error);
+    RequireSuccess(TryAddSequenceBinding(MakeObject(CRATE, "5d1f0e7a-93c2-4b8e-a4f6-1e2d3c4b5a69"), document, error),
+                   error);
+    RequireSuccess(TryAddSequenceBinding(MakeObject(LAMP, "6e2f1a8b-a4d3-4c9f-b5a7-2f3e4d5c6b7a"), document, error),
+                   error);
+    RequireSuccess(TryAddSequenceTrack(MakeTrack(CAMERA_TRACK, CAMERA, sequencer::SequenceChannel::CameraPosition),
+                                       MakeCameraPosition(0, {0, 1, 10}),
+                                       document,
+                                       error),
+                   error);
+    RequireSuccess(TrySetSequenceKey(CAMERA_TRACK, MakeCameraPosition(END, {0, 1, -10}), document, error), error);
+    RequireSuccess(TryAddSequenceTrack(MakeTrack(CRATE_TRACK, CRATE, sequencer::SequenceChannel::Translation),
+                                       MakeTranslation(0, {0, 0, 0}),
+                                       document,
+                                       error),
+                   error);
+    RequireSuccess(TryAddSequenceTrack(MakeTrack(LAMP_TRACK, LAMP, sequencer::SequenceChannel::Translation),
+                                       MakeTranslation(0, {5, 0, 0}),
+                                       document,
+                                       error),
+                   error);
+    // Interleaved insertion checks that growing one track shifts the other tracks of its storage.
+    RequireSuccess(TrySetSequenceKey(CRATE_TRACK, MakeTranslation(END, {4, 0, 0}), document, error), error);
+    RequireSuccess(TrySetSequenceKey(LAMP_TRACK, MakeTranslation(END, {5, 4, 0}), document, error), error);
+    RequireSuccess(TrySetSequenceKey(CRATE_TRACK, MakeTranslation(SECOND, {2, 0, 0}), document, error), error);
+    return document;
+}
+
+std::string Write(const SequenceDocument& document)
+{
+    Bytes bytes;
+    SequenceContentError error;
+    RequireSuccess(TryWriteSequenceSource(document, bytes, error), error);
+    return std::string(bytes.String());
+}
+
+/// Canonical text of one track's keys, independent of its storage offset.
+std::string DescribeTrack(const SequenceDocument& document, uint64 trackId)
+{
+    const usize index = FindSequenceTrack(document, trackId);
+    REQUIRE(index != sequencer::SEQUENCE_NO_INDEX);
+    std::string text = std::to_string(document.Tracks[index].BindingId);
+    SequenceKey key;
+    for (usize keyIndex = 0; TryGetSequenceKey(document, index, keyIndex, key) == true; ++keyIndex)
+    {
+        text += " " + std::to_string(key.Tick) + ":" + std::to_string(key.Vector.X) + "," +
+                std::to_string(key.Vector.Y) + "," + std::to_string(key.PositionWorld.Z) + "," +
+                std::to_string(key.Rotation.W);
+    }
+    return text;
+}
+} // namespace
+
+TEST_CASE("Editing or muting one of several concurrent tracks leaves the others equal", "[sequence_edit]")
+{
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    const std::string camera = DescribeTrack(document, CAMERA_TRACK);
+    const std::string lamp = DescribeTrack(document, LAMP_TRACK);
+
+    RequireSuccess(TryMoveSequenceKey({CRATE_TRACK, SECOND}, 2 * SECOND, document, error), error);
+    RequireSuccess(TrySetSequenceKey(CRATE_TRACK, MakeTranslation(3 * SECOND, {3, 0, 0}), document, error), error);
+    RequireSuccess(TryRemoveSequenceKey({CRATE_TRACK, 0}, document, error), error);
+    RequireSuccess(TrySetSequenceTrackEnabled(CRATE_TRACK, false, document, error), error);
+    CHECK(DescribeTrack(document, CAMERA_TRACK) == camera);
+    CHECK(DescribeTrack(document, LAMP_TRACK) == lamp);
+    CHECK(document.Tracks[FindSequenceTrack(document, CRATE_TRACK)].IsEnabled == false);
+
+    SequenceDocument reopened;
+    const std::string source = Write(document);
+    RequireSuccess(TryReadSequenceSource(source, reopened, error), error);
+    CHECK(Write(reopened) == source);
+    CHECK(DescribeTrack(reopened, CRATE_TRACK) == DescribeTrack(document, CRATE_TRACK));
+
+    RequireSuccess(TryRemoveSequenceTrack(CRATE_TRACK, document, error), error);
+    CHECK(DescribeTrack(document, CAMERA_TRACK) == camera);
+    CHECK(DescribeTrack(document, LAMP_TRACK) == lamp);
+}
+
+TEST_CASE("A second enabled writer names both tracks and preserves the sequence", "[sequence_edit]")
+{
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    const std::string before = Write(document);
+    const SequenceTrackRecord* savedTracks = document.Tracks.GetData();
+    const SequenceTrackRecord second = MakeTrack(SPIN_TRACK, CRATE, sequencer::SequenceChannel::Translation);
+    CHECK(TryAddSequenceTrack(second, MakeTranslation(0, {9, 0, 0}), document, error) ==
+          SequenceContentStatus::InvalidSequence);
+    CHECK(error.Sequence.Status == sequencer::SequenceStatus::ConflictingWriter);
+    CHECK(error.Sequence.TrackId + error.Sequence.OtherTrackId == CRATE_TRACK + SPIN_TRACK);
+    CHECK(document.Tracks.GetData() == savedTracks);
+    CHECK(Write(document) == before);
+
+    // The repair an editor offers: mute the first writer, then add the replacement.
+    RequireSuccess(TrySetSequenceTrackEnabled(CRATE_TRACK, false, document, error), error);
+    RequireSuccess(TryAddSequenceTrack(second, MakeTranslation(0, {9, 0, 0}), document, error), error);
+    CHECK(TrySetSequenceTrackEnabled(CRATE_TRACK, true, document, error) == SequenceContentStatus::InvalidSequence);
+}
+
+TEST_CASE("Retiming one channel shifts only its selected keys and refuses a collision", "[sequence_edit]")
+{
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    const std::string camera = DescribeTrack(document, CAMERA_TRACK);
+    const std::string lamp = DescribeTrack(document, LAMP_TRACK);
+    constexpr ludus::foundation::int64 HALF_SECOND = SECOND / 2;
+
+    RequireSuccess(TryShiftSequenceKeys(CRATE_TRACK, 1, END - 1, HALF_SECOND, document, error), error);
+    SequenceKey key;
+    const usize crate = FindSequenceTrack(document, CRATE_TRACK);
+    REQUIRE(TryGetSequenceKey(document, crate, 1, key) == true);
+    CHECK(key.Tick == SECOND + HALF_SECOND);
+    CHECK(key.Vector == math::Vector3{2, 0, 0});
+    CHECK(DescribeTrack(document, CAMERA_TRACK) == camera);
+    CHECK(DescribeTrack(document, LAMP_TRACK) == lamp);
+
+    const std::string before = Write(document);
+    constexpr ludus::foundation::int64 PAST_END = 3 * SECOND;
+    CHECK(TryShiftSequenceKeys(CRATE_TRACK, 1, END - 1, PAST_END, document, error) ==
+          SequenceContentStatus::InvalidSequence);
+    CHECK(error.Field.View() == "tracks[1].keys[2].tick");
+    CHECK(TryShiftSequenceKeys(CRATE_TRACK, 1, END - 1, -2 * HALF_SECOND - HALF_SECOND, document, error) ==
+          SequenceContentStatus::InvalidSequence);
+    CHECK(error.Field.View() == "tracks[1].keys[0].tick");
+    CHECK(TryShiftSequenceKeys(CRATE_TRACK, 0, END, -1, document, error) == SequenceContentStatus::Limit);
+    CHECK(TryShiftSequenceKeys(CRATE_TRACK, 1, 2, 1, document, error) == SequenceContentStatus::Malformed);
+    CHECK(TryMoveSequenceKey({CRATE_TRACK, 0}, END, document, error) == SequenceContentStatus::InvalidSequence);
+    CHECK(error.Field.View() == "tracks[1].keys[2].tick");
+    CHECK(error.Sequence.TrackId == CRATE_TRACK);
+    CHECK(Write(document) == before);
+}
+
+TEST_CASE("Reordering rows keeps track and binding identities with equal names", "[sequence_edit]")
+{
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    const std::string crate = DescribeTrack(document, CRATE_TRACK);
+    const std::string lamp = DescribeTrack(document, LAMP_TRACK);
+    const std::string camera = DescribeTrack(document, CAMERA_TRACK);
+    RequireSuccess(TryReorderSequenceTrack(LAMP_TRACK, 0, document, error), error);
+    CHECK(document.Tracks[0].TrackId == LAMP_TRACK);
+    CHECK(DescribeTrack(document, CRATE_TRACK) == crate);
+    CHECK(DescribeTrack(document, LAMP_TRACK) == lamp);
+    CHECK(DescribeTrack(document, CAMERA_TRACK) == camera);
+    // An edit after the reorder still reaches the named track, not its former row.
+    RequireSuccess(TrySetSequenceKey(CRATE_TRACK, MakeTranslation(SECOND, {7, 0, 0}), document, error), error);
+    CHECK(DescribeTrack(document, LAMP_TRACK) == lamp);
+    CHECK(TryReorderSequenceTrack(LAMP_TRACK, document.Tracks.GetSize(), document, error) ==
+          SequenceContentStatus::Malformed);
+}
+
+TEST_CASE("Retargeting a binding keeps its identity, tracks and keys", "[sequence_edit]")
+{
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    const std::string crate = DescribeTrack(document, CRATE_TRACK);
+    const std::string lamp = DescribeTrack(document, LAMP_TRACK);
+    const SequenceBindingRecord replacement = MakeObject(LAMP, "7f3a2b9c-b5e4-4d0a-86b8-3a4f5e6d7c8b");
+    RequireSuccess(TryRetargetSequenceBinding(CRATE, replacement, document, error), error);
+    const SequenceBindingRecord& binding = document.Bindings[FindSequenceBinding(document, CRATE)];
+    CHECK(binding.BindingId == CRATE);
+    CHECK(binding.Object == replacement.Object);
+    CHECK(DescribeTrack(document, CRATE_TRACK) == crate);
+    CHECK(DescribeTrack(document, LAMP_TRACK) == lamp);
+    const std::string before = Write(document);
+    CHECK(TryRetargetSequenceBinding(CAMERA, replacement, document, error) == SequenceContentStatus::Malformed);
+    CHECK(TryRetargetSequenceBinding(CRATE, MakeCamera(CRATE), document, error) == SequenceContentStatus::Malformed);
+    CHECK(Write(document) == before);
+}
+
+TEST_CASE("Camera cuts split, replace, merge and follow the playback range", "[sequence_edit]")
+{
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    REQUIRE(document.CameraSelection.GetSize() == 1);
+    CHECK(document.CameraSelection[0].EndTick == END);
+    RequireSuccess(TryAddSequenceBinding(MakeCamera(WIDE_CAMERA), document, error), error);
+    CHECK(document.CameraSelection.GetSize() == 1);
+    RequireSuccess(TrySetSequenceCameraCut(2 * SECOND, WIDE_CAMERA, document, error), error);
+    REQUIRE(document.CameraSelection.GetSize() == 2);
+    CHECK(document.CameraSelection[0].EndTick == 2 * SECOND);
+    CHECK(document.CameraSelection[1].CameraBindingId == WIDE_CAMERA);
+
+    const std::string before = Write(document);
+    CHECK(TryRemoveSequenceBinding(WIDE_CAMERA, document, error) == SequenceContentStatus::InvalidSequence);
+    CHECK(error.Sequence.Status == sequencer::SequenceStatus::InvalidSelection);
+    CHECK(TrySetSequencePlaybackRange(0, SECOND, document, error) == SequenceContentStatus::InvalidSequence);
+    CHECK(error.Field.View() == "camera_selection[1].start");
+    CHECK(TrySetSequencePlaybackRange(3 * SECOND, END, document, error) == SequenceContentStatus::InvalidSequence);
+    CHECK(error.Field.View() == "camera_selection[0].end");
+    CHECK(TrySetSequencePlaybackRange(SECOND, SECOND, document, error) == SequenceContentStatus::InvalidSequence);
+    CHECK(TrySetSequenceCameraCut(END, CAMERA, document, error) == SequenceContentStatus::Malformed);
+    CHECK(TrySetSequenceCameraCut(SECOND, CRATE, document, error) == SequenceContentStatus::InvalidSequence);
+    CHECK(TryRemoveSequenceCameraCut(0, document, error) == SequenceContentStatus::Malformed);
+    CHECK(Write(document) == before);
+
+    RequireSuccess(TrySetSequencePlaybackRange(SECOND, 2 * END, document, error), error);
+    CHECK(document.CameraSelection[0].StartTick == SECOND);
+    CHECK(document.CameraSelection[1].EndTick == 2 * END);
+    RequireSuccess(TryRemoveSequenceCameraCut(2 * SECOND, document, error), error);
+    REQUIRE(document.CameraSelection.GetSize() == 1);
+    RequireSuccess(TryRemoveSequenceBinding(WIDE_CAMERA, document, error), error);
+    RequireSuccess(TryRemoveSequenceBinding(CAMERA, document, error), error);
+    CHECK(document.CameraSelection.IsEmpty() == true);
+    CHECK(FindSequenceTrack(document, CAMERA_TRACK) == sequencer::SEQUENCE_NO_INDEX);
+    CHECK(GetNextSequenceId(document) == LAMP_TRACK + 1);
+}
+
+TEST_CASE("Rejected generic edits name their cause and keep the accepted sequence", "[sequence_edit]")
+{
+    constexpr uint64 UNKNOWN_ID = 99;
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    const std::string before = Write(document);
+    CHECK(TrySetSequenceKey(UNKNOWN_ID, MakeTranslation(1, {}), document, error) == SequenceContentStatus::Malformed);
+    CHECK(error.Field.View() == "track id");
+    CHECK(TrySetSequenceKey(CAMERA_TRACK, MakeTranslation(1, {}), document, error) == SequenceContentStatus::Malformed);
+    CHECK(error.Field.View() == "tracks[0].channel");
+    CHECK(TryRemoveSequenceBinding(UNKNOWN_ID, document, error) == SequenceContentStatus::Malformed);
+    CHECK(TryRemoveSequenceKey({CRATE_TRACK, 1}, document, error) == SequenceContentStatus::Malformed);
+    const float32 notFinite = std::numeric_limits<float32>::infinity();
+    CHECK(TrySetSequenceKey(CRATE_TRACK, MakeTranslation(1, {notFinite, 0, 0}), document, error) ==
+          SequenceContentStatus::InvalidSequence);
+    CHECK(TryAddSequenceTrack(MakeTrack(CRATE_TRACK, LAMP, sequencer::SequenceChannel::Scale),
+                              { .Channel = sequencer::SequenceChannel::Scale, .Vector = {1, 1, 1} },
+                              document,
+                              error) == SequenceContentStatus::InvalidSequence);
+    CHECK(Write(document) == before);
+
+    const SequenceKey shown{ .Channel = sequencer::SequenceChannel::Visibility };
+    RequireSuccess(TryAddSequenceTrack(MakeTrack(SPIN_TRACK, LAMP, sequencer::SequenceChannel::Visibility),
+                                       shown,
+                                       document,
+                                       error),
+                   error);
+    CHECK(TryRemoveSequenceKey({SPIN_TRACK, 0}, document, error) == SequenceContentStatus::InvalidSequence);
+}
+
+TEST_CASE("The flick timebase holds exact frame keys and converts without rounding", "[sequence_edit]")
+{
+    constexpr uint32 AUDIO_TIMEBASE = 48000;
+    constexpr uint64 FRAME = 7;
+    const foundation::StaticArray<sequencer::SequenceFrameRate, 4> rates{{
+        {24, 1},
+        {30000, 1001},
+        {60, 1},
+        {90, 1},
+    }};
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    for (const sequencer::SequenceFrameRate& rate : rates)
+    {
+        sequencer::SequenceTime time;
+        REQUIRE(sequencer::TryGetSequenceFrameTime({ .Rate = rate, .TicksPerSecond = document.TicksPerSecond },
+                                                   FRAME,
+                                                   time) == sequencer::SequenceStatus::Success);
+        CHECK(time.Numerator == 0);
+        RequireSuccess(TrySetSequenceKey(LAMP_TRACK, MakeTranslation(time.Tick, {5, 1, 0}), document, error), error);
+    }
+
+    // Frame 7 at 24 Hz is 14000 ticks of 48000 Hz; the 30000/1001 Hz key is between two of them.
+    const std::string before = Write(document);
+    SequenceTimebaseConflict conflict;
+    CHECK(TryConvertSequenceTimebase(AUDIO_TIMEBASE, document, conflict, error) ==
+          SequenceContentStatus::InvalidSequence);
+    CHECK(conflict.TrackId == LAMP_TRACK);
+    CHECK(conflict.Tick != conflict.NearestTick);
+    CHECK(Write(document) == before);
+
+    // Applying each offered repair, and nothing else, makes the conversion exact.
+    usize repairs = 0;
+    while (TryConvertSequenceTimebase(AUDIO_TIMEBASE, document, conflict, error) != SequenceContentStatus::Success)
+    {
+        REQUIRE(conflict.TrackId == LAMP_TRACK);
+        RequireSuccess(TryMoveSequenceKey({conflict.TrackId, conflict.Tick}, conflict.NearestTick, document, error),
+                       error);
+        ++repairs;
+        REQUIRE(repairs <= rates.GetSize());
+    }
+    CHECK(conflict.TrackId == 0);
+    CHECK(document.TicksPerSecond == AUDIO_TIMEBASE);
+    CHECK(document.PlaybackEndTick == uint64{4} * AUDIO_TIMEBASE);
+    CHECK(document.CameraSelection[0].EndTick == document.PlaybackEndTick);
+    const std::string audio = Write(document);
+    RequireSuccess(TryConvertSequenceTimebase(sequencer::FLICKS_PER_SECOND, document, conflict, error), error);
+    RequireSuccess(TryConvertSequenceTimebase(AUDIO_TIMEBASE, document, conflict, error), error);
+    CHECK(Write(document) == audio);
+    CHECK(TryConvertSequenceTimebase(0, document, conflict, error) == SequenceContentStatus::Malformed);
+}

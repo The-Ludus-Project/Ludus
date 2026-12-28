@@ -102,9 +102,14 @@ ELF libraries must be explicitly installed under loader search paths using
 `$ORIGIN`; symlinks are rejected. Install libraries under the names actually
 required by `DT_NEEDED`, including a regular copy for a versioned SONAME.
 
-The initial external runtime policy allows only the Linux C/C++ ABI libraries:
+The external runtime policy allows the Linux C/C++ ABI libraries
 libc, libm, libdl, libpthread, librt, libstdc++, libgcc_s, libc++, libc++abi and
-libunwind, with specific SONAMEs recorded in `package_native.py`. Unknown native
+libunwind, with specific SONAMEs recorded in `package_native.py`. The entry
+point can also depend on the host Wayland client (`libwayland-client.so.0`).
+Only a sibling `ludus_crash_handler` can use system `libcurl.so.4` and
+`libz.so.1` for [player crash reporting](diagnostics.md#linux-release-world-demo-crash-reporting).
+This keeps HTTP, TLS and compression updates with the distribution.
+Unknown native
 dependencies fail until bundled or supported by a reviewed policy revision.
 The manifest records the libraries actually required and the SDK's distro and
 system prerequisites. SDK headers/static archives, debug sidecars, debug sections

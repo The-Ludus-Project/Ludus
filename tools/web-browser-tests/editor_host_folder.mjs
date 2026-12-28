@@ -13,6 +13,7 @@ import {createServer} from 'node:http';
 import {mkdir, readFile, readdir, writeFile} from 'node:fs/promises';
 import {join, relative, resolve, sep} from 'node:path';
 import {chromium} from 'playwright';
+import {exposeEditor} from './editor_world_edit.mjs';
 
 const root = resolve(process.argv[2] || '../../out/editor-pages');
 const output = resolve(process.argv[3] || '../../out/editor-host-folder-qa');
@@ -64,6 +65,7 @@ try {
   const page = await browser.newPage({viewport: {width: 1280, height: 800}});
   page.on('pageerror', error => report.errors.push(error.message));
   page.on('console', message => report.console.push(message.text()));
+  await exposeEditor(page);
   // The picker returns an origin-private folder; Chromium handles have the same API as disk folders.
   await page.addInitScript(() => {
     // Count the file bytes the editor reads, to show that opening reads only what it needs.
@@ -71,6 +73,12 @@ try {
     const arrayBuffer = Blob.prototype.arrayBuffer;
     Blob.prototype.arrayBuffer = function() {
       globalThis.qaBytesRead += this.size;
+      // Keep the first descriptor read pending inside the real Asyncify open() call.
+      if (this.name === 'ludus.project.json' && !globalThis.qaResumeRead) {
+        return new Promise(resolve => {
+          globalThis.qaResumeRead = () => resolve(arrayBuffer.call(this));
+        });
+      }
       return arrayBuffer.call(this);
     };
     globalThis.showDirectoryPicker = async () => {
@@ -118,6 +126,23 @@ try {
 
   // File → Open Project... (the Open toolbar button) uses showDirectoryPicker and mounts the folder in place.
   await click(page, 54, 157);
+  await page.waitForFunction(() => typeof globalThis.qaResumeRead === 'function');
+  // Thanks to The Qt Company, qtbase QWasmSuspendResumeControl::sendPendingEvents
+  // and Event::isTargetedForElement. Observe the batch before releasing the read.
+  // Chromium ends each dispatch before Qt can inspect the original event's path.
+  await page.mouse.move(90, 157, {steps: 6});
+  report.queuedInput = await page.evaluate(() => {
+    const queue = globalThis.qaEditor.qtSuspendResumeControl.pendingEvents;
+    const moves = queue.filter(event => event.arg?.type === 'pointermove');
+    const emptyPaths = moves.filter(event => event.arg.composedPath().length === 0).length;
+    globalThis.qaResumeRead();
+    return {moves: moves.length, emptyPaths};
+  });
+  assert.ok(report.queuedInput.moves >= 2, 'Qt must have a batch of pointer events to drain');
+  assert.equal(report.queuedInput.emptyPaths, report.queuedInput.moves, 'Queued events must have ended dispatch');
+  await page.waitForFunction(() => !globalThis.qaEditor.qtSuspendResumeControl.pendingEvents.some(
+    event => event.arg?.type === 'pointermove'));
+  report.cases.push('Qt drains a batch of queued pointer events with empty composedPath() after a folder read');
   await page.waitForFunction(() => document.title.includes('ludus.project.json') ||
     [...document.querySelectorAll('*')].some(node => node.textContent === 'Browser folders'), null, {timeout: 30000})
     .catch(() => {});

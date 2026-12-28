@@ -109,7 +109,9 @@ void PlayCapturePanel::refreshButtons()
 {
     const bool isIdle = mStep == Step::Idle || mStep == Step::AwaitResume;
     mCapture->setEnabled(mContext.IsReady == true && isIdle == true && mContext.Root.isEmpty() == false);
-    mReplay->setEnabled(mCapture->isEnabled() == true);
+    // Reading the trace works on a suspended script under Editor Pause. A replay restarts the behavior, and the
+    // host takes no further debugger command until Play resumes.
+    mReplay->setEnabled(mCapture->isEnabled() == true && mController.PlayState().Phase == PlayPhase::Running);
     mSummarize->setEnabled(mCapture->isEnabled() == true);
 }
 
@@ -216,9 +218,11 @@ void PlayCapturePanel::advance()
         return;
     }
     const PlaySnapshot& play = mController.PlayState();
-    if (play.Phase != PlayPhase::Running)
+    if (play.CanDebugScripts() == false)
     {
-        fail(QStringLiteral("Play stopped before the replay finished; start Play and replay again."));
+        fail(play.Phase == PlayPhase::Paused
+                 ? QStringLiteral("Play was paused before the replay finished; resume Play and replay again.")
+                 : QStringLiteral("Play stopped before the replay finished; start Play and replay again."));
         return;
     }
     if (mStep == Step::AwaitResume)

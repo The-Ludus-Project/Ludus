@@ -42,7 +42,7 @@
 #include "internal/world_play_sequence.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
-#include "internal/world_rotation_timeline.h"
+#include "internal/world_sequence_timeline.h"
 #include "internal/world_surface_bake.h"
 #include "internal/world_workspace.h"
 #include "mouse_fixture.h"
@@ -3121,7 +3121,7 @@ TEST_CASE("A project sequence opens its World and enters preview", "[editor][wor
     author.SetProject(directory.path(), 1);
     REQUIRE(author.Open(worldPath) == true);
     author.CreateProjectSequence();
-    WorldRotationTimeline* authorTimelineOrNull = author.findChild<WorldRotationTimeline*>();
+    WorldSequenceTimeline* authorTimelineOrNull = author.findChild<WorldSequenceTimeline*>();
     REQUIRE(authorTimelineOrNull != nullptr);
     REQUIRE(authorTimelineOrNull->SaveSequence(sequencePath) == true);
 
@@ -3130,7 +3130,7 @@ TEST_CASE("A project sequence opens its World and enters preview", "[editor][wor
     CHECK(reopened.Path().isEmpty() == true);
     reopened.OpenProjectSequence(sequencePath);
     REQUIRE(reopened.Path() == worldPath);
-    WorldRotationTimeline* reopenedTimelineOrNull = reopened.findChild<WorldRotationTimeline*>();
+    WorldSequenceTimeline* reopenedTimelineOrNull = reopened.findChild<WorldSequenceTimeline*>();
     REQUIRE(reopenedTimelineOrNull != nullptr);
     CHECK(reopenedTimelineOrNull->isHidden() == false);
     CHECK(reopenedTimelineOrNull->IsPreviewing() == true);
@@ -3184,7 +3184,7 @@ TEST_CASE("Sequencer repairs only a stale saved legacy rotation binding", "[edit
     PreviewViewport viewport(&preview, nullptr, false);
     ViewportObjectInteraction& interaction = viewport.GetObjectInteraction();
     interaction.SetWorld(world, target, true);
-    WorldRotationTimeline timeline(nullptr);
+    WorldSequenceTimeline timeline(nullptr);
     timeline.SetWorld(world, worldPath, root, viewport, preview, target, true);
     timeline.CreateSequence();
     QPushButton* keyOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceKey"));
@@ -3194,7 +3194,9 @@ TEST_CASE("Sequencer repairs only a stale saved legacy rotation binding", "[edit
     REQUIRE(keyOrNull->isEnabled() == true);
     keyOrNull->click();
     scrubberOrNull->setValue(60);
-    interaction.SetSequenceRotation({0, 90, 0});
+    QJsonObject quarterTurn = interaction.GetCurrentPlacement();
+    quarterTurn.insert("rotation"_L1, QJsonArray{0, 90, 0});
+    interaction.SetSequencePose(quarterTurn, {});
     keyOrNull->click();
     scrubberOrNull->setValue(30);
     const ludus::foundation::math::Affine3 halfOpen = preview.MakeSequencePreviewScene().Objects[0].Transform;
@@ -3202,7 +3204,7 @@ TEST_CASE("Sequencer repairs only a stale saved legacy rotation binding", "[edit
     REQUIRE(timeline.SaveSequence(clipPath) == true);
     timeline.StopPreview();
     EditorSequenceSource original;
-    REQUIRE(WorldRotationTimeline::ReadProjectSequence(root, clipPath, original, error) == true);
+    REQUIRE(WorldSequenceTimeline::ReadProjectSequence(root, clipPath, original, error) == true);
     REQUIRE(original.Document.RotationKeys.GetSize() == 2);
     REQUIRE(timeline.IsForCurrentWorld(original) == true);
 
@@ -3213,7 +3215,7 @@ TEST_CASE("Sequencer repairs only a stale saved legacy rotation binding", "[edit
     world.AcknowledgeSave();
     interaction.SetWorld(world, other, true);
     timeline.SetWorld(world, worldPath, root, viewport, preview, other, true);
-    QSignalSpy saves(&timeline, &WorldRotationTimeline::SequenceSaved);
+    QSignalSpy saves(&timeline, &WorldSequenceTimeline::SequenceSaved);
     if (hasUuidBinding == true)
     {
         REQUIRE(original.Document.Bindings[0].Kind == sequencer::SequenceBindingKind::WorldObject);
@@ -3369,16 +3371,16 @@ TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly 
     interaction.SetActive(true);
     interaction.SetTool(ViewportObjectInteraction::Tool::Rotate);
 
-    WorldRotationTimeline timeline(nullptr);
+    WorldSequenceTimeline timeline(nullptr);
     timeline.SetWorld(document, worldPath, root, viewport, preview, hinge, true);
     QObject::connect(&interaction,
                      &ViewportObjectInteraction::PlacementCommitted,
                      &timeline,
-                     &WorldRotationTimeline::StageRotation);
+                     &WorldSequenceTimeline::StagePlacement);
     QObject::connect(&interaction,
-                     &ViewportObjectInteraction::RotationGestureChanged,
+                     &ViewportObjectInteraction::PlacementGestureChanged,
                      &timeline,
-                     &WorldRotationTimeline::UpdateGesture);
+                     &WorldSequenceTimeline::UpdateGesture);
     QPushButton* createOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceNew"));
     QPushButton* keyOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceKey"));
     QSlider* scrubberOrNull = timeline.findChild<QSlider*>(QStringLiteral("worldSequenceScrubber"));
@@ -3432,11 +3434,11 @@ TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly 
     CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == halfOpen.Objects[1].Transform);
 
     const QString path = QDir(root).filePath(QStringLiteral("door.luseq.json"));
-    QSignalSpy saves(&timeline, &WorldRotationTimeline::SequenceSaved);
+    QSignalSpy saves(&timeline, &WorldSequenceTimeline::SequenceSaved);
     REQUIRE(timeline.SaveSequence(path) == true);
     REQUIRE(saves.size() == 1);
     EditorSequenceSource saved;
-    REQUIRE(WorldRotationTimeline::ReadProjectSequence(root, path, saved, error) == true);
+    REQUIRE(WorldSequenceTimeline::ReadProjectSequence(root, path, saved, error) == true);
     CHECK(timeline.IsForCurrentWorld(saved) == true);
     CHECK(saved.Document.WorldPath.View() == "room.world.json");
     timeline.StopPreview();
@@ -4016,16 +4018,16 @@ TEST_CASE("One meshless hinge keys two existing World primitives and preserves t
     interaction.SetWorld(document, hinge, true);
     interaction.SetActive(true);
     interaction.SetTool(ViewportObjectInteraction::Tool::Rotate);
-    WorldRotationTimeline timeline(nullptr);
+    WorldSequenceTimeline timeline(nullptr);
     timeline.SetWorld(document, worldPath, root, viewport, preview, hinge, true);
     QObject::connect(&interaction,
                      &ViewportObjectInteraction::PlacementCommitted,
                      &timeline,
-                     &WorldRotationTimeline::StageRotation);
+                     &WorldSequenceTimeline::StagePlacement);
     QObject::connect(&interaction,
-                     &ViewportObjectInteraction::RotationGestureChanged,
+                     &ViewportObjectInteraction::PlacementGestureChanged,
                      &timeline,
-                     &WorldRotationTimeline::UpdateGesture);
+                     &WorldSequenceTimeline::UpdateGesture);
     timeline.CreateSequence();
     QPushButton* keyOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceKey"));
     QSlider* scrubberOrNull = timeline.findChild<QSlider*>(QStringLiteral("worldSequenceScrubber"));
@@ -4045,7 +4047,7 @@ TEST_CASE("One meshless hinge keys two existing World primitives and preserves t
     REQUIRE(timeline.SaveSequence(path) == true);
     timeline.StopPreview();
     EditorSequenceSource saved;
-    REQUIRE(WorldRotationTimeline::ReadProjectSequence(root, path, saved, error) == true);
+    REQUIRE(WorldSequenceTimeline::ReadProjectSequence(root, path, saved, error) == true);
     REQUIRE(saved.Document.Tracks.GetSize() == 1);
     REQUIRE(saved.Document.RotationKeys.GetSize() == 2);
     REQUIRE(timeline.OpenSequence(path, saved) == true);

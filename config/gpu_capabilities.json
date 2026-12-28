@@ -136,6 +136,12 @@
       ]
     },
     {
+      "pattern": "^ludus_sdk_diffraction_(knife_edge|single_slit)$",
+      "capabilities": [
+        "compute-storage"
+      ]
+    },
+    {
       "pattern": "^ludus_graph_workgroup_pixels$",
       "capabilities": [
         "inline-ray-queries"

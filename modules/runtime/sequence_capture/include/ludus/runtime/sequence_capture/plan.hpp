@@ -2,14 +2,16 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
 #include <ludus/gameplay/sequencer/binding.hpp>
+#include <ludus/gameplay/sequencer/scene_extraction.hpp>
 #include <ludus/gameplay/sequencer/time.hpp>
 
 /// @file
-/// Ludus::RuntimeSequenceCapture preflight: admit a camera-only sequence for
+/// Ludus::RuntimeSequenceCapture preflight: admit a sequence for
 /// independent raster images and map each absolute output ordinal to its exact
-/// rational action time and camera. See docs/architecture/sequencer-cinematics.md,
+/// rational action time, camera and object overrides. See docs/architecture/sequencer-cinematics.md,
 /// "Capture execution".
 ///
 /// Thanks to Charles Csuri, "Computer Animation", SIGGRAPH '75, pp. 95-96
@@ -35,7 +37,7 @@ enum class SequenceCaptureStatus : foundation::uint8
     Pending,              ///< Work continues; call again later.
     InvalidArgument,      ///< Settings, a view, an extent or a run description is invalid.
     InvalidSequence,      ///< The sequence fails validation or binding resolution; see the sequence diagnostic.
-    UnsupportedAnimation, ///< An enabled object track needs the SQ2 scene adapter; camera-only runs reject it.
+    UnsupportedAnimation, ///< The captured scene cannot apply an enabled object track; TrackId names it.
     OutOfRange,           ///< A frame range, ordinal, time or sampled camera is not representable or admitted.
     LimitExceeded,        ///< A frame count, image size or manifest exceeds its named limit.
     OutOfMemory,          ///< A fallible allocation failed.
@@ -71,7 +73,7 @@ struct SequenceCaptureDiagnostic final
     SequenceCaptureStatus Status = SequenceCaptureStatus::Success;
     /// Sequencer validation or resolution diagnostic when Status is InvalidSequence.
     gameplay::sequencer::SequenceDiagnostic Sequence{};
-    /// The unsupported enabled track when Status is UnsupportedAnimation; otherwise zero.
+    /// The enabled track the scene cannot apply when Status is UnsupportedAnimation; otherwise zero.
     foundation::uint64 TrackId = 0;
     /// Whether Ordinal names the output frame whose time or camera failed.
     bool HasOrdinal = false;
@@ -79,7 +81,8 @@ struct SequenceCaptureDiagnostic final
     foundation::uint64 Ordinal = 0;
 };
 
-/// Everything one output image samples, derived only from its absolute ordinal.
+/// The time and camera one output image samples, derived only from its absolute ordinal. Its object
+/// overrides come from TryExtractSequenceCaptureOverrides at the same time.
 struct SequenceCaptureFrame final
 {
     /// Absolute output ordinal, counted from the playback start tick.
@@ -95,7 +98,7 @@ struct SequenceCaptureFrame final
     gameplay::camera::CameraSample Camera{};
 };
 
-/// An admitted camera-only capture: the prepared sequence plan, its frame range and extent.
+/// An admitted capture: the prepared sequence and hierarchy, its frame range and extent.
 /// Move-only; borrowed frames and runners must not outlive it. Immutable after preparation,
 /// so const reads may run on several threads.
 class SequenceCapturePlan final
@@ -117,12 +120,17 @@ public:
     /// Whether TryPrepareSequenceCapture accepted this plan.
     [[nodiscard]] LUDUS_INLINE bool IsPrepared() const noexcept
     {
-        return mSequence.IsPrepared();
+        return mScene.IsPrepared();
     }
     /// The resolved sequence plan; unprepared when IsPrepared is false.
     [[nodiscard]] LUDUS_INLINE const gameplay::sequencer::PreparedSequencePlan& GetSequencePlan() const noexcept
     {
-        return mSequence;
+        return mScene.GetPlan();
+    }
+    /// The prepared scene that samples object overrides; unprepared when IsPrepared is false.
+    [[nodiscard]] LUDUS_INLINE const gameplay::sequencer::PreparedSequenceScene& GetScene() const noexcept
+    {
+        return mScene;
     }
     /// Output frame rate.
     [[nodiscard]] LUDUS_INLINE gameplay::sequencer::SequenceFrameRate GetRate() const noexcept
@@ -166,7 +174,7 @@ private:
                                                            const SequenceCaptureSettings& settings,
                                                            SequenceCapturePlan& outPlan,
                                                            SequenceCaptureDiagnostic& outDiagnostic) noexcept;
-    gameplay::sequencer::PreparedSequencePlan mSequence;
+    gameplay::sequencer::PreparedSequenceScene mScene;
     gameplay::sequencer::SequenceFrameRate mRate{};
     foundation::uint64 mFirstOrdinal = 0;
     foundation::uint64 mEndOrdinal = 0;
@@ -175,11 +183,11 @@ private:
     foundation::uint32 mHeight = 0;
 };
 
-/// Preflight a camera-only independent-image capture.
+/// Preflight an independent-image capture.
 ///
-/// Validates the definition, rejects every enabled object track (Translation, Rotation,
-/// Scale or Visibility) as UnsupportedAnimation rather than ignoring it, resolves the
-/// bindings against the catalog (which pins the World identity and digest), checks the
+/// Validates the definition and resolves its bindings against the catalog (which pins the
+/// World identity and digest). An enabled object track whose target does not accept its
+/// channel is UnsupportedAnimation rather than ignored. The preflight then checks the
 /// rate, extent, encoded image size and frame range with checked arithmetic, then samples
 /// every requested ordinal's time, camera selection and camera so a lens that collapses
 /// between keys fails here, naming its ordinal, instead of partway through a run.
@@ -189,7 +197,9 @@ private:
 /// @param outPlan Replaced only on Success.
 /// @param outDiagnostic Replaced on every call.
 /// @return Success, InvalidArgument, InvalidSequence, UnsupportedAnimation, OutOfRange,
-/// LimitExceeded or OutOfMemory. Allocates only the prepared plan; no thread affinity.
+/// LimitExceeded or OutOfMemory. An object that float32 positions cannot represent finely enough is
+/// InvalidSequence with the InsufficientPrecision sequence diagnostic. Allocates only the prepared
+/// plan; no thread affinity.
 [[nodiscard]] SequenceCaptureStatus TryPrepareSequenceCapture(const gameplay::sequencer::SequenceDefinition& definition,
                                                               const gameplay::sequencer::SequenceSceneCatalog& catalog,
                                                               const SequenceCaptureSettings& settings,
@@ -206,6 +216,18 @@ private:
 [[nodiscard]] SequenceCaptureStatus TryGetSequenceCaptureFrame(const SequenceCapturePlan& plan,
                                                                foundation::uint64 ordinal,
                                                                SequenceCaptureFrame& outFrame) noexcept;
+
+/// Sample the object overrides of one requested ordinal, at exactly the time its frame samples.
+/// @param plan Prepared plan.
+/// @param ordinal Absolute ordinal in [GetFirstOrdinal, GetEndOrdinal).
+/// @param outOverrides Exactly plan.GetScene().GetOverrideCount() caller-owned entries, written only on
+/// Success. Parents precede their children.
+/// @return Success, InvalidState for an unprepared plan, OutOfRange for an ordinal outside the plan, or
+/// InvalidArgument for a view of another size. Allocation-free.
+[[nodiscard]] SequenceCaptureStatus TryExtractSequenceCaptureOverrides(
+    const SequenceCapturePlan& plan,
+    foundation::uint64 ordinal,
+    foundation::BorrowedView<gameplay::sequencer::SequenceTargetOverride> outOverrides) noexcept;
 
 /// Encoded size of one RGBA8 image in the PNG layout the runner writes (stored deflate blocks).
 /// @param width Positive width in pixels.
