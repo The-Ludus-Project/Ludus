@@ -6071,6 +6071,19 @@ node tests with median native trace time across the same six poses. These
 are diagnostic correlations on a small sample. Native implementations
 choose their own hierarchies.
 
+In the [Apple M5 World replay](https://github.com/The-Ludus-Project/Ludus/issues/1249#issuecomment-8162089610),
+legal refit reduced peak simultaneous native bytes from 114,080 to 85,024.
+The timing order changed between runs. The threshold rebuilt unnecessarily
+on both folds and missed an opportunity on return to rest. The held-out
+rotation reduced closest node visits but nearly doubled visibility visits.
+Keep legal refit as the default and leave these alternatives in the replay.
+
+The saved World exposed missed opaque hits beside masked geometry on Metal.
+For scenes with masked instances, Metal requests explicit candidate filtering
+throughout the inline query dispatch. Opaque instances and opaque triangle
+prefixes pass that filter directly. Run `ludus_editor_dynamic_ray_world`
+to repeat the regression with the cooked cube mesh.
+
 ## Debug drawing, sprites, text and fonts
 
 Debug submissions contain explicit view mask, space, depth mode, color domain,
