@@ -594,6 +594,13 @@ conductor's complex index. Every field keeps the shared bounds of
 `IsMaterialScatteringValid`. See the
 [coated conductor layer](renderer-systems.md#coated-conductor-layer).
 
+LUSCN v24 admits planar masks (`ANALYTIC_PLANAR_MASK`). After the analytic surface
+records, one 24-byte `PlanarMaskRecord` follows for each mask, in surface order: the
+opening count, the flags for an opening without an end, and two pairs of ends. Ends that
+the mask does not use are zero. World assembly selects v24 only when a mask is enabled, so
+other bundles keep their version and bytes. Openings that are out of order, touch or are
+not finite are rejected.
+
 LUSCN v23 keeps the v22 layout and admits `ANALYTIC_HALF_PLANE` as a third kind of
 analytic surface. World assembly selects it only
 when an enabled Analytic Surface is a half-plane. An earlier version with that kind is

@@ -536,8 +536,9 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
                              QStringLiteral("Measure signed wave flux on a closed surface around a PEC screen."));
     mDetectorView = CreateDetectorView(preview, workflows);
     const int32 detectorIndex = workflows->addTab(mDetectorView, QStringLiteral("Detector"));
-    workflows->setTabToolTip(detectorIndex,
-                             QStringLiteral("Measure the field behind half-planes on the World's Virtual Detector."));
+    workflows->setTabToolTip(
+        detectorIndex,
+        QStringLiteral("Measure the field behind half-planes and planar masks on the World's Virtual Detector."));
     // Its controls column and three image columns need more width than the floating window has; scroll them
     // there rather than widening every tab of the window.
     QScrollArea* reconstructionScroll = new QScrollArea(workflows);

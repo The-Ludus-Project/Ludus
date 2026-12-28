@@ -2415,18 +2415,21 @@ TEST_CASE("RG3 version 38 packages append the World-feature tables in slot order
         CHECK(programs.RayCompute.Bindings[count - 1].Kind == rhi::RasterBindingKind::StorageRead);
         CHECK(programs.RayCompute.Bindings[count - 1].MinSize == LUDUS_GPU_PREVIEW_VECTOR_BYTES);
     }
-    // A provider cooked before half-planes keeps serving spheres and planes, and says that it cannot serve them.
-    for (const bool hasHalfPlanes : {false, true})
+    // A provider cooked before half-planes or planar masks keeps serving the earlier shapes, and says that it cannot
+    // serve the later ones.
+    for (const uint32 added : {0U,
+                               format::SCENE_RESOURCE_HALF_PLANE_QUERIES,
+                               format::SCENE_RESOURCE_HALF_PLANE_QUERIES | format::SCENE_RESOURCE_PLANAR_MASK_QUERIES})
     {
-        const uint32 bits = format::SCENE_RESOURCE_ANALYTIC_QUERIES |
-                            (hasHalfPlanes == true ? format::SCENE_RESOURCE_HALF_PLANE_QUERIES : 0U);
+        const uint32 bits = format::SCENE_RESOURCE_ANALYTIC_QUERIES | added;
         renderer::RenderGraphPackage analytic;
         const Array<uint8> analyticBytes = MakeRayPackageBytes(format::StageRole::SceneRayCompute, bits);
         REQUIRE(analytic.Decode({analyticBytes.GetData(), analyticBytes.GetSize()}) ==
                 renderer::RenderGraphPackageStatus::Ready);
         const renderer::RenderGraphPrograms programs = analytic.GetPrograms({}, {});
         CHECK(programs.HasAnalyticQueries == true);
-        CHECK(programs.HasHalfPlaneQueries == hasHalfPlanes);
+        CHECK(programs.HasHalfPlaneQueries == ((added & format::SCENE_RESOURCE_HALF_PLANE_QUERIES) != 0));
+        CHECK(programs.HasPlanarMaskQueries == ((added & format::SCENE_RESOURCE_PLANAR_MASK_QUERIES) != 0));
     }
     // Earlier generations never carry the World-feature bits.
     PackageOptions earlier;

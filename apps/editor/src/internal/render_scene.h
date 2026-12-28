@@ -168,7 +168,7 @@ struct PreviewViewOptions final
     const gameplay::camera::CameraSample* EditorCameraOrNull = nullptr;
     /// Replace an infinite perspective lens by a finite one whose far plane encloses the World's
     /// geometry from the camera, keeping the viewport's reverse-Z depth. A loaded sky-only World
-    /// (no objects, an Atmosphere request) or one of only analytic planes and half-planes uses the minimum far
+    /// (no objects, an Atmosphere request) or one of only unbounded analytic surfaces uses the minimum far
     /// distance; any other scene without geometry bounds, including an unloaded one, fails.
     bool ShouldUseFiniteFar = false;
     /// Produce DepthConvention::Conventional (near 0, far 1, Less) instead of the viewport's
@@ -245,13 +245,15 @@ struct PreviewVirtualDetector final
         return Id.isEmpty() == false;
     }
 };
-/// One enabled analytic sphere, unbounded plane or half-plane of the World, drawn by the Analytic provider.
+/// One enabled analytic sphere, unbounded plane, half-plane or planar mask of the World, drawn by the Analytic
+/// provider.
 struct PreviewAnalyticSurface final
 {
     QString Id;                      ///< Entity key.
     QString Name;                    ///< Entity name, for messages.
     foundation::uint64 SourceId = 0; ///< ComputeRenderSceneSourceId of Id; kept across save and reopen.
     graphics::renderer::AnalyticSurfaceKind Kind = graphics::renderer::AnalyticSurfaceKind::Sphere;
+    graphics::renderer::PlanarMask Mask{};        ///< Valid openings of a PlanarMask.
     foundation::math::Affine3 ShapeToWorld{};     ///< A sphere's radius is its scale.
     foundation::math::Vector3 BaseColor{1, 1, 1}; ///< Linear reflectance in [0,1].
     foundation::float32 Metallic = 0;             ///< [0,1].

@@ -249,12 +249,23 @@ void PackGpuAnalyticSurface(const internal::ReferenceAnalyticSurface& analytic, 
 {
     const AnalyticSurface& surface = analytic.Surface;
     const math::Affine3& map = surface.ShapeToWorld;
+    content::scene_format::PlanarMaskBoundaries mask;
+    if (surface.Kind == AnalyticSurfaceKind::PlanarMask)
+    {
+        mask = content::scene_format::GetPlanarMaskBoundaries(surface.Mask);
+    }
+    static_assert(content::scene_format::MAX_PLANAR_MASK_BOUNDARIES == LUDUS_GPU_PREVIEW_ANALYTIC_ROW_BOUNDARIES + 1);
     // The inverse transpose's columns are the inverse's rows.
     outWords[0] = GpuVector(analytic.NormalWorldMatrix.Columns[0]);
     outWords[1] = GpuVector(analytic.NormalWorldMatrix.Columns[1]);
     outWords[2] = GpuVector(analytic.NormalWorldMatrix.Columns[2]);
+    for (uint32 index = 0; index < LUDUS_GPU_PREVIEW_ANALYTIC_ROW_BOUNDARIES; ++index)
+    {
+        outWords[index].W = mask.ValuesLocal[index];
+    }
     outWords[LUDUS_GPU_PREVIEW_ANALYTIC_IDENTITY_WORD] = {
-        GpuBits(static_cast<uint32>(surface.Kind)),
+        GpuBits(static_cast<uint32>(surface.Kind) | (mask.Count << LUDUS_GPU_PREVIEW_ANALYTIC_BOUNDARY_SHIFT) |
+                (mask.IsOpenBelow == true ? LUDUS_GPU_PREVIEW_ANALYTIC_OPEN_BELOW : 0U)),
         GpuBits(analytic.Instance),
         GpuBits(static_cast<uint32>(surface.SourceId)),
         GpuBits(static_cast<uint32>(surface.SourceId >> LUDUS_GRAPH_SOURCE_HIGH_SHIFT))};
@@ -265,7 +276,7 @@ void PackGpuAnalyticSurface(const internal::ReferenceAnalyticSurface& analytic, 
     outWords[LUDUS_GPU_PREVIEW_ANALYTIC_MATERIAL_WORD] = {GpuBits(analytic.SurfaceIndex),
                                                           GpuBits(surface.MaterialIndex),
                                                           GpuBits(analytic.MaterialKind),
-                                                          0};
+                                                          mask.ValuesLocal[LUDUS_GPU_PREVIEW_ANALYTIC_ROW_BOUNDARIES]};
 }
 Status PackGpuScene(const ReferenceJob& job,
                     bool shouldPackVisibility,

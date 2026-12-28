@@ -5,6 +5,7 @@
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/runtime/resources/scene.h>
 
+#include <bit>
 #include <cstring>
 #include <limits>
 
@@ -858,6 +859,8 @@ struct AnalyticTrailerFixture final
     uint32 SphereMaterial = 0;
     float32 SphereRadius = 2;
     float32 PlaneHeight = -1;
+    sceneFormat::PlanarMask Mask{}; ///< Written after the surfaces when HasMask is set.
+    bool HasMask = false;
 };
 constexpr uint64 PLANE_SOURCE_ID = 72;
 Array<uint8> MakeAnalyticFixture(const AnalyticTrailerFixture& fixture = {})
@@ -890,6 +893,16 @@ Array<uint8> MakeAnalyticFixture(const AnalyticTrailerFixture& fixture = {})
     writeInteger(fixture.Count);
     writeSurface(fixture.SphereSourceId, fixture.SphereKind, fixture.SphereMaterial, fixture.SphereRadius, 0);
     writeSurface(PLANE_SOURCE_ID, sceneFormat::ANALYTIC_PLANE, 0, 1, fixture.PlaneHeight);
+    if (fixture.HasMask == true)
+    {
+        writeInteger(fixture.Mask.OpeningCount);
+        writeInteger(fixture.Mask.Flags);
+        for (const sceneFormat::PlanarMaskOpening& opening : fixture.Mask.Openings)
+        {
+            writeInteger(std::bit_cast<uint32>(opening.BeginLocal));
+            writeInteger(std::bit_cast<uint32>(opening.EndLocal));
+        }
+    }
     return bytes;
 }
 } // namespace
@@ -957,4 +970,66 @@ TEST_CASE("Cooked v21 to v23 carry analytic surfaces and reject invalid ones ato
     // A mirrored transform is invertible, so it is valid.
     const Array<uint8> mirrored = MakeAnalyticFixture({ .SphereRadius = -2 });
     CHECK(r::SceneDefinition::Decode(mirrored.GetData(), mirrored.GetSize(), scene) == r::Status::Ok);
+}
+
+TEST_CASE("Cooked v24 carries planar mask openings and rejects invalid ones atomically",
+          "[resources][scene][analytic-surface][planar-mask]")
+{
+    const AnalyticTrailerFixture valid
+    {
+        .Version = sceneFormat::VERSION_24,
+        .SphereKind = sceneFormat::ANALYTIC_PLANAR_MASK,
+        .Mask = { .OpeningCount = 2, .Openings = {{-3, -1}, {1, 3}} },
+        .HasMask = true,
+    };
+    const Array<uint8> bytes = MakeAnalyticFixture(valid);
+    r::SceneDefinition scene;
+    REQUIRE(r::SceneDefinition::Decode(bytes.GetData(), bytes.GetSize(), scene) == r::Status::Ok);
+    REQUIRE(scene.AnalyticSurfaces.GetSize() == 2);
+    r::SceneDefinition copy;
+    REQUIRE(scene.TryCopyTo(copy) == r::Status::Ok);
+    const r::SceneAnalyticSurface& surface = copy.AnalyticSurfaces[0];
+    CHECK(surface.Kind == r::SceneAnalyticSurfaceKind::PlanarMask);
+    CHECK(surface.Mask.OpeningCount == 2);
+    CHECK(surface.Mask.Openings[0].BeginLocal == -3);
+    CHECK(surface.Mask.Openings[1].EndLocal == 3);
+    CHECK(copy.AnalyticSurfaces[1].Kind == r::SceneAnalyticSurfaceKind::Plane);
+    CHECK(copy.AnalyticSurfaces[1].Mask.OpeningCount == 0);
+    for (usize count = 0; count < bytes.GetSize(); ++count)
+    {
+        REQUIRE(r::SceneDefinition::Decode(bytes.GetData(), count, scene) == r::Status::Failed);
+    }
+
+    const auto reject = [&scene](const AnalyticTrailerFixture& fixture) {
+        const Array<uint8> malformed = MakeAnalyticFixture(fixture);
+        CHECK(r::SceneDefinition::Decode(malformed.GetData(), malformed.GetSize(), scene) == r::Status::Failed);
+        CHECK(scene.AnalyticSurfaces[0].Mask.OpeningCount == 2);
+    };
+    // An older version, a mask record that no surface claims, and a claimed record that is missing.
+    AnalyticTrailerFixture invalid = valid;
+    invalid.Version = sceneFormat::VERSION_23;
+    reject(invalid);
+    invalid = valid;
+    invalid.SphereKind = sceneFormat::ANALYTIC_HALF_PLANE;
+    reject(invalid);
+    invalid = valid;
+    invalid.HasMask = false;
+    reject(invalid);
+    // Overlap, contact, and stored values that the mask does not use.
+    invalid = valid;
+    invalid.Mask.Openings[1].BeginLocal = -2;
+    reject(invalid);
+    invalid.Mask.Openings[1].BeginLocal = -1;
+    reject(invalid);
+    invalid = valid;
+    invalid.Mask.OpeningCount = 1;
+    reject(invalid);
+    invalid = valid;
+    invalid.Mask.Flags = sceneFormat::PLANAR_MASK_OPEN_BELOW;
+    reject(invalid);
+
+    AnalyticTrailerFixture knife = valid;
+    knife.Mask = { .OpeningCount = 1, .Flags = sceneFormat::PLANAR_MASK_OPEN_BELOW, .Openings = {{0, 0.5F}} };
+    const Array<uint8> knifeBytes = MakeAnalyticFixture(knife);
+    CHECK(r::SceneDefinition::Decode(knifeBytes.GetData(), knifeBytes.GetSize(), scene) == r::Status::Ok);
 }

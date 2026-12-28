@@ -10,6 +10,7 @@
 #include "internal/world_climate.h"
 #include "internal/world_demo_support.h"
 #include "internal/world_document.h"
+#include "internal/world_planar_mask.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
@@ -915,7 +916,7 @@ bool LoadVoxel(const QString& root,
     return true;
 }
 
-/// Preview descriptor binding of an analytic sphere, plane or half-plane.
+/// Preview descriptor binding of an analytic sphere, plane, half-plane or planar mask.
 const QString ANALYTIC_SURFACE = QStringLiteral("analyticSurface");
 
 /// Read the constant base colour, Metallic and Roughness that a surface without a mesh carries in its component.
@@ -997,9 +998,19 @@ bool ReadAnalyticSurface(const QJsonObject& values,
     {
         surface.Kind = rr::AnalyticSurfaceKind::HalfPlane;
     }
+    else if (IsWorldPlanarMask(values) == true)
+    {
+        surface.Kind = rr::AnalyticSurfaceKind::PlanarMask;
+        if (ReadWorldPlanarMask(values, surface.Mask, outError) == false)
+        {
+            return false;
+        }
+    }
     else
     {
-        return Fail(outError, QStringLiteral("choose the Sphere, Plane or Half Plane shape for the Analytic Surface."));
+        return Fail(outError,
+                    QStringLiteral("choose the Sphere, Plane, Half Plane or Planar Mask shape for the Analytic "
+                                   "Surface."));
     }
     if (ReadConstantMaterial(values, surface) == false)
     {
@@ -1024,6 +1035,8 @@ uint32 EncodeAnalyticKind(rr::AnalyticSurfaceKind kind) noexcept
             return format::ANALYTIC_PLANE;
         case rr::AnalyticSurfaceKind::HalfPlane:
             return format::ANALYTIC_HALF_PLANE;
+        case rr::AnalyticSurfaceKind::PlanarMask:
+            return format::ANALYTIC_PLANAR_MASK;
         case rr::AnalyticSurfaceKind::Sphere:
             break;
     }
@@ -1569,21 +1582,33 @@ bool RenderScene::Load(const QString& root,
     {
         return false;
     }
+    // A project descriptor written before planar masks maps no openings; only a World with a mask then needs them.
+    QStringList analyticNames{QStringLiteral("shape"),
+                              QStringLiteral("enabled"),
+                              QStringLiteral("r"),
+                              QStringLiteral("g"),
+                              QStringLiteral("b"),
+                              QStringLiteral("metallic"),
+                              QStringLiteral("roughness")};
+    QStringList
+        analyticTypes{QStringLiteral("enum"), QStringLiteral("boolean"), number, number, number, number, number};
+    const QJsonObject analyticProperties =
+        descriptor.value(ANALYTIC_SURFACE).toObject().value(QStringLiteral("properties")).toObject();
+    const bool hasMaskBinding = analyticProperties.contains(QStringLiteral("maskOpenings"));
+    if (hasMaskBinding == true)
+    {
+        analyticNames.append(GetWorldPlanarMaskProperties());
+        analyticTypes.append({QStringLiteral("integer"),
+                              number,
+                              number,
+                              number,
+                              number,
+                              QStringLiteral("boolean"),
+                              QStringLiteral("boolean")});
+    }
     QJsonObject analyticBinding;
     if (descriptor.contains(ANALYTIC_SURFACE) == true && descriptor.value(ANALYTIC_SURFACE).isNull() == false &&
-        Binding(world,
-                descriptor,
-                ANALYTIC_SURFACE,
-                {QStringLiteral("shape"),
-                 QStringLiteral("enabled"),
-                 QStringLiteral("r"),
-                 QStringLiteral("g"),
-                 QStringLiteral("b"),
-                 QStringLiteral("metallic"),
-                 QStringLiteral("roughness")},
-                {QStringLiteral("enum"), QStringLiteral("boolean"), number, number, number, number, number},
-                analyticBinding,
-                outError) == false)
+        Binding(world, descriptor, ANALYTIC_SURFACE, analyticNames, analyticTypes, analyticBinding, outError) == false)
     {
         return false;
     }
@@ -1976,6 +2001,14 @@ bool RenderScene::Load(const QString& root,
                     return Fail(outError,
                                 name + QStringLiteral(": an Analytic Surface needs its own entity. Move it to one "
                                                       "without a mesh."));
+                }
+                if (hasMaskBinding == false && IsWorldPlanarMask(values) == true)
+                {
+                    return Fail(outError,
+                                name + QStringLiteral(": the project's authoring/render.preview.json maps no planar "
+                                                      "mask openings. Add %1 to analyticSurface.properties, or "
+                                                      "choose another Shape.")
+                                           .arg(GetWorldPlanarMaskProperties().join(QStringLiteral(", "))));
                 }
                 if (ReadAnalyticSurface(values, trs, surface, outError) == false)
                 {
@@ -3233,6 +3266,10 @@ bool ComposeWorldScene(const RenderScene& authored,
         {
             version = math::Max(version, format::VERSION_23);
         }
+        if (surface.Kind == rr::AnalyticSurfaceKind::PlanarMask)
+        {
+            version = math::Max(version, format::VERSION_24);
+        }
     }
     stream << version << static_cast<uint32>(meshCount) << static_cast<uint32>(materialCount)
            << static_cast<uint32>(textureCount) << static_cast<uint32>(objectCount);
@@ -3504,6 +3541,23 @@ bool ComposeWorldScene(const RenderScene& authored,
             }
             const math::Vector3 translation = surface.ShapeToWorld.Translation;
             stream << translation.X << translation.Y << translation.Z;
+        }
+        for (const PreviewAnalyticSurface& surface : authored.AnalyticSurfaces)
+        {
+            if (surface.Kind != rr::AnalyticSurfaceKind::PlanarMask)
+            {
+                continue;
+            }
+            // format::PlanarMaskRecord; an end that the mask does not have is zero.
+            stream << surface.Mask.OpeningCount << surface.Mask.Flags;
+            for (uint32 opening = 0; opening < format::MAX_PLANAR_MASK_OPENINGS; ++opening)
+            {
+                const bool isUsed = opening < surface.Mask.OpeningCount;
+                const rr::PlanarMaskOpening& ends = surface.Mask.Openings[opening];
+                const bool hasBegin = isUsed == true && format::HasPlanarMaskBegin(surface.Mask, opening) == true;
+                const bool hasEnd = isUsed == true && format::HasPlanarMaskEnd(surface.Mask, opening) == true;
+                stream << (hasBegin == true ? ends.BeginLocal : 0.0F) << (hasEnd == true ? ends.EndLocal : 0.0F);
+            }
         }
     }
     mergedLevel.insert(QStringLiteral("objects"), objects);

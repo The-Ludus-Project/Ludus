@@ -5,6 +5,7 @@
 #include <ludus/content/scene_format/limits.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
+#include <ludus/content/scene_format/planar_mask.h>
 
 #include <cstddef>
 #include <string_view>
@@ -113,6 +114,9 @@ inline constexpr uint32 VERSION_22 = 22;
 inline constexpr usize TERRAIN_LAYER_MAP_COUNT = 3;
 /// Version 23 admits analytic half-planes (ANALYTIC_HALF_PLANE) in the version 21 trailer.
 inline constexpr uint32 VERSION_23 = 23;
+/// Version 24 admits planar masks (ANALYTIC_PLANAR_MASK) in the version 21 trailer and ends with a PlanarMaskRecord for
+/// each of them, in surface order.
+inline constexpr uint32 VERSION_24 = 24;
 /// Earliest typed bundle version that can store a validated material model.
 [[nodiscard]] constexpr uint32 GetMaterialModelBundleVersion(MaterialModel model) noexcept
 {
@@ -237,7 +241,7 @@ inline constexpr float32 MAX_EMISSION = 10000.0F;
 struct Header final
 {
     char Magic[8];        ///< MAGIC.
-    uint32 Version;       ///< VERSION_1 through VERSION_23.
+    uint32 Version;       ///< VERSION_1 through VERSION_24.
     uint32 MeshCount;     ///< 1..BundleLimits::Meshes of the version.
     uint32 MaterialCount; ///< 1..BundleLimits::Materials of the version.
     uint32 TextureCount;  ///< 0..BundleLimits::Textures of the version.
@@ -436,11 +440,13 @@ inline constexpr uint32 ANALYTIC_SPHERE = 2;
 inline constexpr uint32 ANALYTIC_PLANE = 3;
 /// AnalyticSurfaceRecord::Kind of the half x >= 0 of that plane, whose one edge is the local Y axis. Version 23.
 inline constexpr uint32 ANALYTIC_HALF_PLANE = 5;
+/// AnalyticSurfaceRecord::Kind of that plane outside the openings of its PlanarMaskRecord. Version 24.
+inline constexpr uint32 ANALYTIC_PLANAR_MASK = 7;
 /// Number of float32 components in AnalyticSurfaceRecord::Linear, three columns of three.
 inline constexpr usize ANALYTIC_LINEAR_COMPONENTS = 9;
 /// Number of float32 components in AnalyticSurfaceRecord::Translation.
 inline constexpr usize ANALYTIC_TRANSLATION_COMPONENTS = 3;
-/// Version 21 trailer, followed by Count AnalyticSurfaceRecords.
+/// Version 21 trailer, followed by Count AnalyticSurfaceRecords and, from version 24, their PlanarMaskRecords.
 struct AnalyticSurfaceTableRecord final
 {
     uint32 Count; ///< 0..MAX_ANALYTIC_SURFACES.
@@ -449,11 +455,19 @@ struct AnalyticSurfaceTableRecord final
 struct AnalyticSurfaceRecord final
 {
     uint64 SourceId; ///< Stable nonzero identity unique among analytic surfaces and placed objects.
-    uint32 Kind;     ///< ANALYTIC_SPHERE, ANALYTIC_PLANE or, from version 23, ANALYTIC_HALF_PLANE.
+    uint32 Kind;     ///< An ANALYTIC_* kind that the version admits (IsAnalyticSurfaceKind).
     uint32 Material; ///< Index into the materials.
     /// Invertible local-to-world linear columns; a sphere's radius is its scale.
     float32 Linear[ANALYTIC_LINEAR_COMPONENTS];
     float32 Translation[ANALYTIC_TRANSLATION_COMPONENTS]; ///< World translation in metres.
+};
+/// Version 24 openings of one planar mask. The decoded PlanarMask must be valid (FindPlanarMaskProblem).
+struct PlanarMaskRecord final
+{
+    uint32 OpeningCount; ///< PlanarMask::OpeningCount.
+    uint32 Flags;        ///< PlanarMask::Flags.
+    /// Lower and upper end of each opening in local units; zero for an unbounded end and an unused opening.
+    float32 Ends[MAX_PLANAR_MASK_BOUNDARIES];
 };
 
 /// Fixed triangle chart tile width: a two-texel interior and one-texel gutter.
@@ -572,12 +586,14 @@ static_assert(offsetof(AnalyticSurfaceRecord, Kind) == sizeof(uint64) &&
                   offsetof(AnalyticSurfaceRecord, Linear) + sizeof(AnalyticSurfaceRecord::Linear) &&
               sizeof(AnalyticSurfaceRecord) ==
                   offsetof(AnalyticSurfaceRecord, Translation) + sizeof(AnalyticSurfaceRecord::Translation));
+static_assert(offsetof(PlanarMaskRecord, Ends) == 2 * sizeof(uint32) &&
+              sizeof(PlanarMaskRecord) == offsetof(PlanarMaskRecord, Ends) + sizeof(PlanarMaskRecord::Ends));
 static_assert(MAGIC.size() == sizeof(Header::Magic));
 
 /// True for a version this header describes.
 [[nodiscard]] constexpr bool IsSupportedVersion(uint32 version) noexcept
 {
-    return version >= VERSION_1 && version <= VERSION_23;
+    return version >= VERSION_1 && version <= VERSION_24;
 }
 /// True when the version carries version 3 material emission terms, object source
 /// IDs and the lighting trailer (versions 3 through 15).
@@ -622,7 +638,8 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 [[nodiscard]] constexpr bool IsAnalyticSurfaceKind(uint32 version, uint32 kind) noexcept
 {
     return (HasAnalyticSurfaces(version) == true && (kind == ANALYTIC_SPHERE || kind == ANALYTIC_PLANE)) ||
-           (version >= VERSION_23 && kind == ANALYTIC_HALF_PLANE);
+           (version >= VERSION_23 && kind == ANALYTIC_HALF_PLANE) ||
+           (version >= VERSION_24 && kind == ANALYTIC_PLANAR_MASK);
 }
 /// Decode and assembly ceilings for a supported version. Versions 5-11 admit
 /// combined World bundles. A single-source best-effort cook uses IMPORT_LIMITS.

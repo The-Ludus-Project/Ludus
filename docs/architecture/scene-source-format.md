@@ -347,8 +347,8 @@ interference terms. Compare any finite mesh approximation only after
 matching source, material, units and detector support.
 
 The [first pair](https://github.com/The-Ludus-Project/Ludus/issues/4165)
-uses one and two half-planes. The [planar mask provider](https://github.com/The-Ludus-Project/Ludus/issues/4166)
-adds an opaque central strip for the [third World](https://github.com/The-Ludus-Project/Ludus/issues/4167).
+uses one and two half-planes. A [planar mask](../development/render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+supplies the opaque central strip for the [third World](https://github.com/The-Ludus-Project/Ludus/issues/4167).
 The [detector response test](https://github.com/The-Ludus-Project/Ludus/issues/4168)
 can start with the first pair.
 

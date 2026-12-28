@@ -233,6 +233,7 @@ struct RenderGraphPackage::State final
     bool HasFieldQueries = false;
     bool HasAnalyticQueries = false;
     bool HasHalfPlaneQueries = false;
+    bool HasPlanarMaskQueries = false;
     /// Version 28 and later ray kernels dispatch the uniform's tile region.
     bool HasRayTiles = false;
     bool HasSceneWorkItems = false;
@@ -1507,7 +1508,8 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
                (version >= format::WORLD_FEATURE_PACKAGE_VERSION
                     ? format::SCENE_RESOURCE_ATMOSPHERE_SKY | format::SCENE_RESOURCE_AERIAL_PERSPECTIVE |
                           format::SCENE_RESOURCE_ANALYTIC_QUERIES | format::SCENE_RESOURCE_VOXEL_QUERIES |
-                          format::SCENE_RESOURCE_HALF_PLANE_QUERIES | format::SCENE_RESOURCE_FIELD_QUERIES
+                          format::SCENE_RESOURCE_HALF_PLANE_QUERIES | format::SCENE_RESOURCE_FIELD_QUERIES |
+                          format::SCENE_RESOURCE_PLANAR_MASK_QUERIES
                     : 0))) != 0)
         {
             return RenderGraphPackageStatus::Malformed;
@@ -1519,6 +1521,7 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
         candidate->HasVoxelQueries = (sceneResources & format::SCENE_RESOURCE_VOXEL_QUERIES) != 0;
         candidate->HasAnalyticQueries = (sceneResources & format::SCENE_RESOURCE_ANALYTIC_QUERIES) != 0;
         candidate->HasHalfPlaneQueries = (sceneResources & format::SCENE_RESOURCE_HALF_PLANE_QUERIES) != 0;
+        candidate->HasPlanarMaskQueries = (sceneResources & format::SCENE_RESOURCE_PLANAR_MASK_QUERIES) != 0;
         candidate->HasLtcTable = (sceneResources & format::SCENE_RESOURCE_LTC_TABLE) != 0;
         candidate->HasFailureSummary = (sceneResources & format::SCENE_RESOURCE_FAILURE_SUMMARY) != 0;
     }
@@ -1942,6 +1945,7 @@ RenderGraphPrograms RenderGraphPackage::GetPrograms(const rhi::RasterShaderDescr
     result.HasFieldQueries = state.HasFieldQueries;
     result.HasAnalyticQueries = state.HasAnalyticQueries;
     result.HasHalfPlaneQueries = state.HasHalfPlaneQueries;
+    result.HasPlanarMaskQueries = state.HasPlanarMaskQueries;
     result.HasLightTransformer = state.HasLightTransformer;
     result.HasRayTiles = state.HasRayTiles;
     for (const State::StageView& view : state.Stages[format::CLUSTERED_FORWARD_FRAGMENT_ROLE])

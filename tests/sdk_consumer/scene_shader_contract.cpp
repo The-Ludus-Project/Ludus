@@ -3,6 +3,7 @@
 #include "rg2_line_visibility_loop.h"
 #include "rg2_mixed_query_bvh.h"
 #include "rg2_mixed_query_scan.h"
+#include "rg2_planar_mask.h"
 #include "rg2_salesin_jarosz_lines.h"
 #include "rg2_scene_compute.h"
 #include "rg2_scene_query_v2.h"
@@ -129,6 +130,45 @@ bool CanMeasureVirtualDetector() noexcept
            programs.RayCompute.Artifact.Stage == rhi::ShaderStage::Compute;
 }
 
+/// Read a double slit's four edges and blocked centre through the installed CPU reference, and find the passes of a
+/// graph that reads the same mask on the GPU without the detector's estimator.
+bool CanReadPlanarMask() noexcept
+{
+    constexpr uint32 EDGE_COUNT = 4;
+    constexpr float64 POSITION_TOLERANCE = 1e-6;
+    constexpr float32 OUTER_WORLD = 0.12F;
+    constexpr float32 INNER_WORLD = 0.08F;
+    constexpr float64 POSITIONS[EDGE_COUNT]{-0.12, -0.08, 0.08, 0.12};
+    constexpr float64 OPAQUE_SIDES[EDGE_COUNT]{-1, 1, -1, 1};
+    renderer::AnalyticSurface surface;
+    surface.SourceId = 1;
+    surface.Kind = renderer::AnalyticSurfaceKind::PlanarMask;
+    surface.Mask.OpeningCount = 2;
+    surface.Mask.Openings[0] = {-OUTER_WORLD, -INNER_WORLD};
+    surface.Mask.Openings[1] = {INNER_WORLD, OUTER_WORLD};
+    if (renderer::GetAnalyticEdgeCount(surface) != EDGE_COUNT)
+    {
+        return false;
+    }
+    for (uint32 index = 0; index < EDGE_COUNT; ++index)
+    {
+        renderer::AnalyticEdge edge;
+        if (renderer::TryGetAnalyticEdge({&surface, 1}, 0, index, edge) == false || edge.BoundaryId != index ||
+            edge.OpaqueSideWorld.X != OPAQUE_SIDES[index] ||
+            edge.PointWorld.X - POSITIONS[index] > POSITION_TOLERANCE ||
+            edge.PointWorld.X - POSITIONS[index] < -POSITION_TOLERANCE)
+        {
+            return false;
+        }
+    }
+    const renderer::RenderGraphPrograms programs = ludus::render_graph_packages::rg2_planar_mask::MakePrograms({}, {});
+    // Down the middle, through the opaque strip.
+    const renderer::AnalyticScreenSegment segment{{0, 0, 1}, {0, 0, -1}, 0, 2};
+    return renderer::IsAnalyticScreenSegmentBlocked({&surface, 1}, segment, nullptr) == true &&
+           programs.HasPlanarMaskQueries == true && programs.HasPersistentRayBuffers == true &&
+           programs.RayCompute.Artifact.Stage == rhi::ShaderStage::Compute;
+}
+
 /// Select the nearer of a ball and an unbounded floor through the installed CPU intersection.
 bool CanPickAnalyticSurfaces() noexcept
 {
@@ -241,7 +281,7 @@ int main()
                    isPointLineValid == true && isSceneQueryValid == true && isEdgeHitValid == true &&
                    HaveAnalyticProviders(sceneQuery) == true && CanPickAnalyticSurfaces() == true &&
                    CanMarchBoundedFields() == true && CanMeasureVirtualDetector() == true &&
-                   isEdgeVisibilityValid == true && isSingleSlitValid == true
+                   CanReadPlanarMask() == true && isEdgeVisibilityValid == true && isSingleSlitValid == true
                ? 0
                : 1;
 }

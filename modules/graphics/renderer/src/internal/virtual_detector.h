@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/virtual_detector.hpp>
 
 #include "wave_edge_diffraction.h"
@@ -15,6 +16,6 @@ using VirtualDetectorWords = StaticArray<math::Vector4, LUDUS_DETECTOR_SCENE_WOR
 /// Encode a valid detector and its resolved source for the shader.
 [[nodiscard]] VirtualDetectorWords PackVirtualDetector(const VirtualDetector& detector,
                                                        const VirtualDetectorSource& source) noexcept;
-/// The unbounded edge of a valid analytic half-plane, in binary64: its local Y axis, facing local +X.
-[[nodiscard]] UtdEdge MakeHalfPlaneEdge(const AnalyticSurface& surface) noexcept;
+/// The thin, unbounded UTD edge of an analytic screen's edge, whose one face lies on the opaque side.
+[[nodiscard]] UtdEdge MakeScreenEdge(const AnalyticEdge& edge) noexcept;
 } // namespace ludus::graphics::renderer::internal

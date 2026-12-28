@@ -127,15 +127,18 @@ enum class SceneAnalyticSurfaceKind : uint32
 {
     Sphere = content::scene_format::ANALYTIC_SPHERE, ///< Unit sphere around the local origin; its outside is the front.
     Plane = content::scene_format::ANALYTIC_PLANE,   ///< Unbounded local plane z = 0; its +Z side is the front.
-    HalfPlane = content::scene_format::ANALYTIC_HALF_PLANE, ///< The half x >= 0 of that plane (LUSCN v23).
+    HalfPlane = content::scene_format::ANALYTIC_HALF_PLANE,   ///< The half x >= 0 of that plane (LUSCN v23).
+    PlanarMask = content::scene_format::ANALYTIC_PLANAR_MASK, ///< That plane outside Mask's openings (LUSCN v24).
 };
-/// Exact sphere, unbounded plane or half-plane (LUSCN v21 and later). It has no mesh, and planes have no bounds.
+/// Exact sphere, unbounded plane, half-plane or planar mask (LUSCN v21 and later). It has no mesh, and planes have no
+/// bounds.
 struct SceneAnalyticSurface final
 {
     uint64 SourceId = 0; ///< Stable nonzero identity unique among AnalyticSurfaces and Objects.
     SceneAnalyticSurfaceKind Kind = SceneAnalyticSurfaceKind::Sphere; ///< Local shape.
     uint32 Material = 0;                                              ///< Index into SceneDefinition::Materials.
-    foundation::math::Affine3 Transform{}; ///< Invertible local-to-world map; a sphere's radius is its scale.
+    foundation::math::Affine3 Transform{};    ///< Invertible local-to-world map; a sphere's radius is its scale.
+    content::scene_format::PlanarMask Mask{}; ///< Valid openings of a PlanarMask; empty for every other kind.
 };
 /// Fully resident initial reference profile. Independent of Qt, source formats and GPU handles.
 /// Decode on a worker, then publish immutable storage on the Manager control owner.

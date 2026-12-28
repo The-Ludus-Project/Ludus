@@ -1096,7 +1096,11 @@ void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverl
             continue;
         }
         mOutlineSegments.Clear();
-        if (AppendAnalyticSurfaceOutline(surface.Kind, placementToWorld, mWorldToClip, mOutlineSegments) == false)
+        const bool isAppended =
+            surface.Kind == graphics::renderer::AnalyticSurfaceKind::PlanarMask
+                ? AppendPlanarMaskOutline(surface.Mask, placementToWorld, mWorldToClip, mOutlineSegments)
+                : AppendAnalyticSurfaceOutline(surface.Kind, placementToWorld, mWorldToClip, mOutlineSegments);
+        if (isAppended == false)
         {
             return;
         }

@@ -10,8 +10,8 @@
 #define LUDUS_DETECTOR_MAX_SAMPLES 65536U
 // Most midpoint samples per axis of a cell's footprint. One samples the cell's centre only.
 #define LUDUS_DETECTOR_MAX_FOOTPRINT_SAMPLES 4U
-// Most half-planes whose edges one measurement adds, and the visibility queries that one sample then spends: the
-// direct path and two legs per edge.
+// Most edges of half-planes and planar masks that one measurement adds, and the visibility queries that one sample then
+// spends: the direct path and two legs per edge.
 #define LUDUS_DETECTOR_MAX_EDGES 4U
 #define LUDUS_DETECTOR_VISIBILITY_QUERIES 9U
 

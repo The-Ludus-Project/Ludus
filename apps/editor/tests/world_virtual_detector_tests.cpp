@@ -11,6 +11,7 @@
 #include "viewport_project_graph.h"
 
 #include <ludus/content/scene_format/luscn.h>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/virtual_detector.hpp>
 
@@ -160,7 +161,78 @@ void ShowScene(RenderPreview& inoutPreview, RenderScene scene, float32 cameraZ)
     REQUIRE(inoutPreview.SetScene(scene) == true);
     inoutPreview.Navigate(0, {0, 0}, 1, false);
 }
+/// Height of the double slit bench's light in front of the mask, which is at z = 0; its x is zero.
+constexpr float64 BENCH_LIGHT_Z = 0.5;
+/// Where the line from a detector cell to that light meets the mask, in world x.
+float64 FindMaskPierce(math::Vector3d cellWorld)
+{
+    return cellWorld.X * BENCH_LIGHT_Z / (BENCH_LIGHT_Z - cellWorld.Z);
+}
+bool IsInDoubleSlit(float64 x)
+{
+    return math::Abs(x) > 0.08 && math::Abs(x) < 0.12;
+}
+/// The planar mask preset as a double slit 200 mm apart in the origin's plane, a point light and one row of cells.
+Bench MakeDoubleSlitBench(foundation::int32 columns)
+{
+    Bench bench;
+    bench.EdgeId = AddPreset(bench.World, QStringLiteral("Analytic Planar Mask"));
+    bench.LightId = AddPreset(bench.World, QStringLiteral("Point Light"));
+    bench.DetectorId = AddPreset(bench.World, QStringLiteral("Virtual Detector"));
+    QString error;
+    REQUIRE(EditComponent(bench.World,
+                          bench.EdgeId,
+                          GetAnalyticSurfaceComponentId(),
+                          {{QStringLiteral("maskOpenings"), 2},
+                           {QStringLiteral("opening1Begin"), -0.12},
+                           {QStringLiteral("opening1End"), -0.08}},
+                          error) == true);
+    REQUIRE(EditComponent(bench.World,
+                          bench.LightId,
+                          QStringLiteral("transform"),
+                          {{QStringLiteral("x"), 0}, {QStringLiteral("y"), 0}, {QStringLiteral("z"), BENCH_LIGHT_Z}},
+                          error) == true);
+    const bool isEdited = EditComponent(bench.World,
+                                        bench.DetectorId,
+                                        GetVirtualDetectorComponentId(),
+                                        {{QStringLiteral("columns"), columns}, {QStringLiteral("rows"), 1}},
+                                        error);
+    INFO(error.toStdString());
+    REQUIRE(isEdited == true);
+    return bench;
+}
 } // namespace
+
+TEST_CASE("A saved double slit lights two bands of the detector and shades its centre",
+          "[editor][world][virtual-detector][planar-mask]")
+{
+    constexpr foundation::int32 COLUMNS = 81;
+    const Bench bench = MakeDoubleSlitBench(COLUMNS);
+    const RenderScene scene = LoadScene(Reopen(bench.World));
+    const DetectorMeasurement measurement = Measure(scene);
+    REQUIRE(measurement.Cells.size() == COLUMNS);
+    foundation::uint32 litCells = 0;
+    for (const renderer::VirtualDetectorCell& cell : measurement.Cells)
+    {
+        const float64 pierce = FindMaskPierce(cell.PositionWorld);
+        CAPTURE(pierce, cell.Status);
+        REQUIRE(cell.Status == VirtualDetectorStatus::Measured);
+        CHECK(cell.IsDirectVisible == IsInDoubleSlit(pierce));
+        litCells += cell.IsDirectVisible == true ? 1 : 0;
+    }
+    CHECK(litCells > 0);
+    CHECK(measurement.Cells[COLUMNS / 2].IsDirectVisible == false);
+
+    // The outline draws each of the four edges, the two sides of each of the three opaque strips and the normal.
+    RenderPreview preview;
+    ShowScene(preview, scene, 2);
+    ViewportObjectInteraction interaction(preview, nullptr);
+    interaction.SetAnalyticSurfacesShown(true);
+    ViewportObjectOverlay outline;
+    interaction.SetWorld(bench.World, bench.EdgeId, true);
+    interaction.BuildOverlay(FRAME_PIXEL, outline);
+    CHECK(outline.OutlineLinesPixel.GetSize() == 11);
+}
 
 TEST_CASE("Three World presets make a bench with one-quarter power on the shadow boundary",
           "[editor][world][virtual-detector]")
@@ -506,6 +578,123 @@ TEST_CASE("The Virtual detector graph's cells match the CPU reference in the Det
               ->toPlainText()
               .contains(QStringLiteral("4096 cells compared")) == true);
     SetDetectorViewGraph(*view, nullptr);
+}
+
+TEST_CASE("A graph of its own reads a saved World's double slit in the Editor",
+          "[editor][render-graph][world][virtual-detector][planar-mask][gpu][reference-compute]")
+{
+    constexpr foundation::int32 TIMEOUT_MILLISECONDS = 120000;
+    constexpr foundation::int32 VIEW_PIXELS = 128;
+    // planar_mask_records.luslh: 64 cells of nine float4 words and eight edges of four.
+    constexpr foundation::int32 WORDS = 4;
+    constexpr foundation::int32 VECTOR_BYTES = 16;
+    constexpr foundation::int32 CELL_BYTES = 144;
+    constexpr foundation::int32 EDGE_BYTES = 64;
+    constexpr foundation::int32 CELL_COUNT = 64;
+    constexpr foundation::int32 ROW_RECORDS = 8;
+    const Bench bench = MakeDoubleSlitBench(CELL_COUNT);
+    const RenderScene scene = LoadScene(Reopen(bench.World));
+    RenderPreview preview;
+    ShowScene(preview, scene, -4);
+    REQUIRE(preview.Start() == true);
+    if (preview.AdmitOffscreenDevice() == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] No offscreen viewport GPU adapter");
+    }
+    tests::ViewportProjectGraph project;
+    QString error;
+    const bool hasPresented = project.Present(preview,
+                                              QStringLiteral(LUDUS_EDITOR_PLANAR_MASK_FIXTURE),
+                                              false,
+                                              QSize(VIEW_PIXELS, VIEW_PIXELS),
+                                              TIMEOUT_MILLISECONDS,
+                                              error);
+    INFO(error.toStdString());
+    REQUIRE(hasPresented == true);
+    RenderGraphPreview& graph = *project.GetWorkspace().GetPreviewOrNull();
+    foundation::uint64 serial = 0;
+    // One float4 word of up to eight records per read: the reader delivers at most 32 separate values.
+    const auto read =
+        [&](const QString& resource, foundation::int32 offset, foundation::int32 stride, const QString& type) {
+            QJsonArray fields;
+            for (foundation::int32 word = 0; word < WORDS; ++word)
+            {
+                fields.append(QJsonObject{{QStringLiteral("type"), type}});
+            }
+            const QJsonArray ports{QJsonObject{
+                {QStringLiteral("kind"), QStringLiteral("Buffer")},
+                {QStringLiteral("resource"), resource},
+                {QStringLiteral("count"), ROW_RECORDS},
+                {QStringLiteral("offset"), offset},
+                {QStringLiteral("layout"),
+                 QJsonObject{{QStringLiteral("stride"), stride}, {QStringLiteral("fields"), fields}}},
+            }};
+            RenderGraphResultValues result;
+            bool isOrdered = false;
+            QString problem;
+            const foundation::uint64 request = ++serial;
+            QObject context;
+            QObject::connect(&graph, &RenderGraphPreview::ResultsReadable, &context, [&]() {
+                if (isOrdered == false)
+                {
+                    isOrdered = graph.RequestResults(request, ports, problem);
+                }
+            });
+            QObject::connect(&graph,
+                             &RenderGraphPreview::ResultsRead,
+                             &context,
+                             [&](const RenderGraphResultValues& values) {
+                                 if (values.Request == request)
+                                 {
+                                     result = values;
+                                 }
+                             });
+            const bool hasRead = QTest::qWaitFor(
+                [&]() {
+                    graph.Tick();
+                    return result.Request == request;
+                },
+                TIMEOUT_MILLISECONDS);
+            INFO(problem.toStdString());
+            REQUIRE(hasRead == true);
+            INFO(result.Problem.toStdString());
+            REQUIRE(result.Values.size() == qsizetype{ROW_RECORDS} * WORDS);
+            return result.Values;
+        };
+    const QString unsignedWord = QStringLiteral("UInt32");
+    // Four edges of the only surface, in boundary order, then four empty slots.
+    const QVector<foundation::float64> identities = read(QStringLiteral("edges"), 0, EDGE_BYTES, unsignedWord);
+    const QVector<foundation::float64> points =
+        read(QStringLiteral("edges"), VECTOR_BYTES, EDGE_BYTES, QStringLiteral("Float32"));
+    const foundation::StaticArray<float64, WORDS> positions{{-0.12, -0.08, 0.08, 0.12}};
+    for (qsizetype edge = 0; edge < ROW_RECORDS; ++edge)
+    {
+        CAPTURE(edge);
+        CHECK(identities[edge * WORDS + 3] == (edge < WORDS ? 1 : 0));
+        if (edge < WORDS)
+        {
+            CHECK(identities[edge * WORDS + 1] == edge);
+            CHECK(points[edge * WORDS] == Catch::Approx(positions[static_cast<foundation::usize>(edge)]));
+        }
+    }
+    // Every cell's line of sight to the light, against the openings written out by hand.
+    const DetectorMeasurement reference = Measure(scene);
+    foundation::uint32 openCells = 0;
+    for (foundation::int32 first = 0; first < CELL_COUNT; first += ROW_RECORDS)
+    {
+        const QVector<foundation::float64> blocked =
+            read(QStringLiteral("cells"), first * CELL_BYTES + VECTOR_BYTES, CELL_BYTES, unsignedWord);
+        for (foundation::int32 index = 0; index < ROW_RECORDS; ++index)
+        {
+            const float64 pierce = FindMaskPierce(reference.Cells[first + index].PositionWorld);
+            const bool isOpen = IsInDoubleSlit(pierce);
+            CAPTURE(first + index, pierce);
+            CHECK(blocked[index * WORDS + 1] == (isOpen == true ? 0 : 1));
+            openCells += isOpen == true ? 1 : 0;
+        }
+    }
+    CHECK(openCells > 0);
+    CHECK(openCells < CELL_COUNT);
 }
 #endif
 } // namespace ludus::editor
