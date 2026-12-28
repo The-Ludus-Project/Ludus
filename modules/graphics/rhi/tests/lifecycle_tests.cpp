@@ -26,7 +26,7 @@ FrameStatus NextFrame = FrameStatus::Ready;
 /// Result of the next frame submission.
 FrameStatus NextFrameEnd = FrameStatus::Ready;
 Backend ActiveKind = Backend::WebGPU;
-bool SelectionSupported = true;
+bool IsSelectionSupported = true;
 Backend Kind() noexcept
 {
     return ActiveKind;
@@ -59,7 +59,7 @@ bool GetSelectedAdapter(AdapterInfo& outAdapter) noexcept
 }
 bool Supports(BackendSelection) noexcept
 {
-    return SelectionSupported;
+    return IsSelectionSupported;
 }
 StartupError Start(const ApplicationInfo&, const WindowInfo&, uint32 token, BackendSelection) noexcept
 {
@@ -242,7 +242,7 @@ ResourceStatus NextResource = ResourceStatus::Ready;
 uint32 LastResource = 0;
 uint32 Released = 0;
 uint32 Draws = 0;
-bool LoseDuringCreation = false;
+bool ShouldLoseDuringCreation = false;
 ResourceStatus CreateShader(usize, const ShaderDescription&, uint32 id) noexcept
 {
     LastResource = id;
@@ -251,9 +251,9 @@ ResourceStatus CreateShader(usize, const ShaderDescription&, uint32 id) noexcept
 ResourceStatus CreateUniform(usize, const UniformDescription&, uint32 id) noexcept
 {
     LastResource = id;
-    if (LoseDuringCreation)
+    if (ShouldLoseDuringCreation == true)
     {
-        LoseDuringCreation = false;
+        ShouldLoseDuringCreation = false;
         internal::Fail(PendingToken, StartupError::DeviceLost);
     }
     return NextResource;
@@ -424,7 +424,7 @@ TEST_CASE("Public resource failure releases partial backend allocations and capa
     REQUIRE(CreateUniform(16, overflow) == ResourceStatus::Ready);
     CHECK(GetStatus(handles[0]) == ResourceStatus::InvalidHandle);
     backend::NextResource = ResourceStatus::Pending;
-    backend::LoseDuringCreation = true;
+    backend::ShouldLoseDuringCreation = true;
     UniformHandle interrupted;
     CHECK(CreateUniform(16, interrupted) == ResourceStatus::Failed);
     CHECK(GetStartup().State == StartupState::DeviceLost);
@@ -696,10 +696,10 @@ TEST_CASE("Invalid device limits and unavailable backends fail explicitly", "[rh
         CHECK(GetStartup().UnmetRequirement == RequirementFailure::None);
     }
     Shutdown();
-    backend::SelectionSupported = false;
+    backend::IsSelectionSupported = false;
     CHECK(Start({}, {}, BackendSelection::WebGL2) == StartStatus::Failed);
     CHECK(GetStartup().Error == StartupError::BackendUnavailable);
-    backend::SelectionSupported = true;
+    backend::IsSelectionSupported = true;
     Shutdown();
 }
 
