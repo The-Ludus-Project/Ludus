@@ -215,7 +215,7 @@ endif()
 
 if(NOT EMSCRIPTEN)
     enable_testing()
-    find_package(Ludus CONFIG REQUIRED COMPONENTS FoundationThreading)
+    find_package(Ludus CONFIG REQUIRED COMPONENTS FoundationThreading FoundationContainers Resources Content)
     include(../mip_streaming.cmake)
     ludus_add_mip_streaming_consumer(ludus_sdk_mip_streaming_consumer)
     target_compile_options(ludus_sdk_mip_streaming_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
