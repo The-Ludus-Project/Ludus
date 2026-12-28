@@ -45,6 +45,30 @@ float32 GetLargestCoordinate(const math::Aabb3& bounds) noexcept
 }
 } // namespace
 
+bool TryNormalizeInfluence(const SkinInfluence& influence, uint32 paletteSize, SkinInfluence& outNormalized) noexcept
+{
+    float32 sum = 0;
+    for (usize i = 0; i < MAX_SKIN_INFLUENCES; ++i)
+    {
+        if (influence.Palette[i] >= paletteSize || math::IsFinite(influence.Weights[i]) == false ||
+            influence.Weights[i] < 0)
+        {
+            return false;
+        }
+        sum += influence.Weights[i];
+    }
+    if (math::Abs(sum - 1) > SKIN_WEIGHT_SUM_TOLERANCE)
+    {
+        return false;
+    }
+    outNormalized = influence;
+    for (float32& weight : outNormalized.Weights)
+    {
+        weight /= sum;
+    }
+    return true;
+}
+
 Status EncodeSkinInfluences(BorrowedView<const SkinInfluence> influences,
                             BorrowedView<const math::Vector3> positionsBind,
                             uint32 paletteSize,
@@ -68,17 +92,8 @@ Status EncodeSkinInfluences(BorrowedView<const SkinInfluence> influences,
     for (usize vertex = 0; vertex < influences.GetSize(); ++vertex)
     {
         const SkinInfluence& influence = influences[vertex];
-        float32 sum = 0;
-        for (usize i = 0; i < MAX_SKIN_INFLUENCES; ++i)
-        {
-            if (influence.Palette[i] >= paletteSize || math::IsFinite(influence.Weights[i]) == false ||
-                influence.Weights[i] < 0)
-            {
-                return Status::InvalidDescription;
-            }
-            sum += influence.Weights[i];
-        }
-        if (math::Abs(sum - 1) > SKIN_WEIGHT_SUM_TOLERANCE)
+        SkinInfluence normalized;
+        if (TryNormalizeInfluence(influence, paletteSize, normalized) == false)
         {
             return Status::InvalidDescription;
         }
@@ -86,7 +101,7 @@ Status EncodeSkinInfluences(BorrowedView<const SkinInfluence> influences,
         for (usize i = 0; i < MAX_SKIN_INFLUENCES; ++i)
         {
             record.Entries[i] = influence.Palette[i];
-            record.Weights[i] = influence.Weights[i] / sum;
+            record.Weights[i] = normalized.Weights[i];
             if (influence.Weights[i] > 0)
             {
                 math::Aabb3& bounds = outBounds[influence.Palette[i]];

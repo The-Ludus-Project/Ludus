@@ -2393,6 +2393,15 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
                 LUDUS_EDITOR_MODEL_ENCODER="$<TARGET_PROPERTY:ludus_light_transformer_preview_fixture,ENCODER_ASSET>"
                 LUDUS_EDITOR_MODEL_DECODER="$<TARGET_PROPERTY:ludus_light_transformer_preview_fixture,DECODER_ASSET>")
         endif()
+        if(TARGET ludus_dynamic_ray_replay)
+            target_sources(ludus_editor_tests PRIVATE tests/dynamic_ray_world_tests.cpp)
+            target_link_libraries(ludus_editor_tests PRIVATE ludus_dynamic_ray_replay)
+            get_target_property(replay_timeout ludus_dynamic_ray_replay LUDUS_REPLAY_TIMEOUT)
+            add_test(NAME ludus_editor_dynamic_ray_world COMMAND ludus_editor_tests "[rt3-world]")
+            set_tests_properties(ludus_editor_dynamic_ray_world PROPERTIES LABELS "editor;renderer;gpu;ray"
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT "${replay_timeout}"
+                SKIP_REGULAR_EXPRESSION [=[\[capability-unavailable:inline-ray-queries\]]=])
+        endif()
         set(editor_ray_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/raytracing")
         set(editor_ray_staged "${CMAKE_CURRENT_BINARY_DIR}/render-graph-host/raytracing")
         ludus_stage_render_graph_inputs("${editor_ray_source}" "${editor_ray_staged}")
