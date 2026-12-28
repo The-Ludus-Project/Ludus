@@ -2801,10 +2801,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
 endif()
 
 if(EMSCRIPTEN)
-    find_package(Qt6 6.10.3 EXACT REQUIRED COMPONENTS CorePrivate GuiPrivate)
-    # editor_files.cpp compiles in this object library, before the final editor's usage requirements apply.
+    file(READ "${PROJECT_SOURCE_DIR}/config/editor_web_toolchain.json" editor_web_toolchain)
+    string(JSON editor_qt_version GET "${editor_web_toolchain}" qt)
+    find_package(Qt6 ${editor_qt_version} EXACT REQUIRED COMPONENTS CorePrivate)
+    # Both editor_files.cpp and browser_host_folder.cpp use QtCore/private/qstdweb_p.h here.
     target_link_libraries(ludus_editor_content PRIVATE Qt6::CorePrivate)
-    target_link_libraries(ludus_editor PRIVATE Qt6::GuiPrivate)
     set_property(TARGET ludus_editor APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/browser/files.js"
         "${CMAKE_CURRENT_SOURCE_DIR}/browser/suspended_input.js" "${CMAKE_CURRENT_SOURCE_DIR}/browser/host_folder.js")
     set_target_properties(ludus_editor PROPERTIES QT_WASM_INITIAL_MEMORY 33554432

@@ -257,7 +257,7 @@ async function readMarker(page, surface, predicate) {
 }
 
 // Where a failed step stopped: the latest published and drawn extractions, the
-// viewport canvases, and whether Qt's event loop still runs. Qt 6.10's private
+// viewport canvases, and whether Qt's event loop still runs. Qt 6.11's private
 // suspend/resume control holds the browser events that Qt has not sent yet; a
 // control with neither a waiting event loop nor sent events no longer runs.
 async function describeStall(page) {
