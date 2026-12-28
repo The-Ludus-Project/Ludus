@@ -6,6 +6,7 @@
 // Referencing DSL for Computer-Aided Design", PLDI 2023, sections 1-2
 // (https://dcascaval.github.io/lineage-based-cad-referencing-pldi23.pdf).
 
+#include "internal/building_preview.h"
 #include "internal/world.h"
 #include "internal/world_demo_adapter.h"
 #include "internal/world_demo_support.h"
@@ -16,16 +17,20 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -971,4 +976,35 @@ TEST_CASE("Scatter tab sets each layer's decision counts beside the candidate's 
     RequireSameManifest(accepted, session.GetAccepted());
     REQUIRE(view.Save());
     RequireGameMatches(PlaceInGame(ReadFile(path)), GetRoomPlacements(accepted, FIRST_ROOM));
+}
+
+TEST_CASE("Courtyard links checks to clearance and forgets the old revision on repair",
+          "[editor][world][world-demo][scatter]")
+{
+    QWidget owner;
+    QDialog* preview = CreateBuildingPreview(owner);
+    preview->show();
+    QApplication::processEvents();
+    QListWidget* checks = Find<QListWidget>(*preview, QStringLiteral("buildingChecks"));
+    QTableWidget* grid = Find<QTableWidget>(*preview, QStringLiteral("buildingCandidate"));
+    QLabel* selection = Find<QLabel>(*preview, QStringLiteral("buildingSelection"));
+    QPushButton* publish = Find<QPushButton>(*preview, QStringLiteral("buildingPublish"));
+    QComboBox* example = Find<QComboBox>(*preview, QStringLiteral("buildingExample"));
+    REQUIRE(checks->count() == 6);
+    CHECK(publish->isEnabled() == false);
+    checks->setCurrentRow(0);
+    CHECK(selection->text().contains(QStringLiteral("Blocked")) == true);
+    CHECK(selection->text().contains(QStringLiteral("pages -1 to 0")) == true);
+    QTest::mouseClick(grid->viewport(),
+                      Qt::LeftButton,
+                      Qt::NoModifier,
+                      grid->visualRect(grid->model()->index(2, 5)).center());
+    CHECK(checks->currentRow() == 1);
+    CHECK(selection->text().contains(QStringLiteral("Pending")) == true);
+    example->setCurrentIndex(1);
+    CHECK(checks->currentRow() == -1);
+    CHECK(selection->text().isEmpty() == true);
+    REQUIRE(publish->isEnabled() == true);
+    publish->click();
+    CHECK(publish->isEnabled() == false);
 }
