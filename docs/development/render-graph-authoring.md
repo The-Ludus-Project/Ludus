@@ -14095,15 +14095,16 @@ shortcut. It requires the pinned `clang-format` version in
 `config/tool_versions.json` (currently 23.1.3). Ludus tries the build toolchain,
 then `clang-format-23`/`clang-format` on PATH; **Choose Formatter...** selects an
 executable explicitly. The process verifies its version before formatting.
-Project `.clang-format` is resolved from the source path; without a style file,
-clang-format's default style applies. Include sorting and qualifier rewriting
-are disabled. Slang uses a C++-syntax profile, so validate/compile the result;
-not every Slang extension is qualified. This command is shader-only and
-unavailable in the browser host.
+The project's `.lusl-format` or `.clang-format` sets the style, and the Ludus
+preset applies without either. Formatting changes only the space between tokens.
+See [Format Slang](../modules/tooling/shader-language.md#format-slang) for the
+style order, protected regions and the same command in the SDK. This command is
+shader-only and unavailable in the browser host.
 
 Formatting runs asynchronously, preserves selection/scroll and is one undoable
 draft edit. Continuing to type makes the result stale; switching source/project
-cancels it. Failure, timeout, incomplete parse or output beyond document limits
+cancels it. Repeating the command during a run formats the newest text once that
+run ends. Failure, timeout, incomplete parse or output beyond document limits
 preserves the source. Formatting never saves a file or runs automatically on
 Save. The shared document/controller and formatter boundary can be reused by
 scripting without a dependency on shader compilation or graph schemas.

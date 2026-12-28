@@ -1,0 +1,113 @@
+{
+  "issue": 3150,
+  "backend": "Vulkan",
+  "adapter": "Intel(R) UHD Graphics 620 (WHL GT2)",
+  "driver": "Mesa 26.2.4-1ubuntu1~26.04.1",
+  "os": "Ubuntu 26.04.1 LTS",
+  "commit": "38e49961c7cc579a9aee7d19ab21991dfd6ffa64",
+  "kernelVersion": 24,
+  "date": "2026-12-27",
+  "width": 96,
+  "height": 96,
+  "samplesPerPixel": 1024,
+  "maxDepth": 3,
+  "seed": 1373,
+  "earRegion": {
+    "xBegin": 38,
+    "yBegin": 34,
+    "xEndExclusive": 46,
+    "yEndExclusive": 45
+  },
+  "linearMeasurements": {
+    "front-skin-cpu": {
+      "fullImage": {
+        "rgbSum": [
+          974.6499768484955,
+          553.1231157381571,
+          427.9209631980466
+        ],
+        "luminanceSum": 633.7001309968191
+      },
+      "rawCaptureSha256": "32aaaf86fafcf042fdaaa52db68d1d4680f13b33e3f01e0aec7c2ea7feddd402"
+    },
+    "front-skin-gpu": {
+      "fullImage": {
+        "rgbSum": [
+          974.6550643764131,
+          553.1263037336048,
+          427.92392126024424
+        ],
+        "luminanceSum": 633.7037062316891
+      },
+      "rawCaptureSha256": "dc59f384cc222174dbe86771217599d04832b26985b1b4db9c024bef50c7ac33"
+    },
+    "front-control-gpu": {
+      "fullImage": {
+        "rgbSum": [
+          977.7344485026551,
+          553.4960566925147,
+          427.21573371723935
+        ],
+        "luminanceSum": 634.5716994725357
+      },
+      "rawCaptureSha256": "e533b73c446aa620fab541bc99122aab297afb1485d67e252c009a9b1f3f45ff"
+    },
+    "back-skin-cpu": {
+      "fullImage": {
+        "rgbSum": [
+          47.61940706216501,
+          30.291813516434175,
+          27.946704039793982
+        ],
+        "luminanceSum": 33.80634300004313
+      },
+      "rawCaptureSha256": "9fad65df14438d055e38c471adf150d852b04e731cbf6f7e98f4e2532fe98d37",
+      "earRegion": {
+        "rgbSum": [
+          12.317035809159279,
+          7.832930838689208,
+          7.354629249777645
+        ],
+        "luminanceSum": 8.75171818069173
+      }
+    },
+    "back-skin-gpu": {
+      "fullImage": {
+        "rgbSum": [
+          47.62002944699252,
+          30.29190848696731,
+          27.946736827204393
+        ],
+        "luminanceSum": 33.80654560923379
+      },
+      "rawCaptureSha256": "d2a82cdacd09b3d37bef2d8ac2d3fbbbf007c175d85a544f9bffea079a002543",
+      "earRegion": {
+        "rgbSum": [
+          12.317047916352749,
+          7.832935821264982,
+          7.354636491276324
+        ],
+        "luminanceSum": 8.75172484105546
+      }
+    },
+    "back-control-gpu": {
+      "fullImage": {
+        "rgbSum": [
+          45.33072879535939,
+          29.747876449773116,
+          27.790710647421406
+        ],
+        "luminanceSum": 32.91948348751497
+      },
+      "rawCaptureSha256": "784afb8a508c82eac2d0651476039a4360cce80aa8810c41b285b0220a2fa052",
+      "earRegion": {
+        "rgbSum": [
+          11.215957717970014,
+          7.552378736669198,
+          7.244619344826788
+        ],
+        "luminanceSum": 8.30903540000273
+      }
+    }
+  }
+}

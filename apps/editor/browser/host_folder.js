@@ -739,6 +739,7 @@ addToLibrary({
         return {{{ cDefs.EIO }}};
       }).then(value => {
         try {
+          LudusSuspendedInput.restoreMouseTargets(Module.qtSuspendResumeControl?.pendingEvents);
           resume(value);
         } finally {
           LudusSuspendedInput.end();

@@ -38,6 +38,8 @@ rhi::RasterStatus
 TraceReferenceStrandPath(const ReferenceJob& job, ReferenceCaptureInfo& inoutInfo, ReferencePath& inoutPath) noexcept
 {
     ReferencePath& path = inoutPath;
+    uint32 firstStrand = 0;
+    bool hasDistinctStrands = false;
     uint32 excluded = LUDUS_REFERENCE_STRAND_NO_PRIMITIVE;
     for (; path.Depth <= job.Description.MaxDepth; ++path.Depth)
     {
@@ -52,7 +54,10 @@ TraceReferenceStrandPath(const ReferenceJob& job, ReferenceCaptureInfo& inoutInf
             const math::Vector3 environment = job.EnvironmentOrNull == nullptr
                                                   ? job.Description.Environment
                                                   : EvaluateEnvironment(*job.EnvironmentOrNull, directionWorld);
-            const math::Vector3 radiance = math::Hadamard(path.Throughput, environment);
+            const math::Vector3 axisWorld = job.StrandBacklightDirectionWorld;
+            const float32 cosine =
+                axisWorld == math::Vector3{} ? 1 : math::Max(0.0F, math::Dot(axisWorld, directionWorld));
+            const math::Vector3 radiance = math::Hadamard(path.Throughput, environment) * (cosine * cosine);
             if (IsValidStrandContribution(radiance) == false)
             {
                 return FailStrandPath(inoutInfo, path, ReferenceFailure::InvalidRadiance);
@@ -61,7 +66,7 @@ TraceReferenceStrandPath(const ReferenceJob& job, ReferenceCaptureInfo& inoutInf
             {
                 path.Emission = radiance;
             }
-            else if (path.Depth == 1)
+            else if (path.Depth == 1 || (job.ShouldGroupByStrand == true && hasDistinctStrands == false))
             {
                 path.Direct = radiance;
             }
@@ -79,6 +84,11 @@ TraceReferenceStrandPath(const ReferenceJob& job, ReferenceCaptureInfo& inoutInf
         {
             return rhi::RasterStatus::Ready;
         }
+        if (path.Depth == 0)
+        {
+            firstStrand = hit.Strand;
+        }
+        hasDistinctStrands = hasDistinctStrands == true || hit.Strand != firstStrand;
         const math::Vector3 viewWorld = -directionWorld;
         const math::Vector3 facingWorld = GetStrandFacingWorld(viewWorld, hit);
         const math::Vector3 bitangentWorld = math::Cross(hit.TangentWorld, facingWorld);
