@@ -836,7 +836,7 @@ strokes**, **Steepest ground** and **Seed** are drafts, shown in the viewport un
 layers keeps each layer's draft. Adding or removing a layer, removing a plant and
 painting commit at once, so finish or cancel a settings draft first.
 
-![The Paint Foliage dock with a broadleaf and a grass layer. The last erase stroke's outline surrounds the clearing it left in the grass](../assets/foliage/paint-dock.png)
+![The Paint Foliage dock on macOS with a broadleaf and a grass layer. The label above the viewport names the tool and layer. The last erase stroke's outline surrounds the clearing it left in the grass. The panels and the Metal frame were captured separately at the same moment and joined](../assets/foliage/paint-dock.png)
 
 ![The same World after the view turned and changed size. The black shapes are shadows: this World has a sun and no sky light](../assets/foliage/paint-world.png)
 
