@@ -27,10 +27,12 @@ enum class WorldDataStatus : uint8
 {
     Ready,        ///< Accepted.
     InvalidPlan,  ///< Repair the declaration, mapping or shader layout.
-    Unresolved,   ///< An entity, component or parent is missing. Rebind it.
+    Unresolved,   ///< An entity, component, parent or saved element is missing. Rebind it.
     InvalidValue, ///< Supply a finite value of the declared type.
     Limit,        ///< Narrow the selection or raise the declared bound.
     OutOfMemory,  ///< Free memory and retry.
+    Unsupported,  ///< The provider or an entity lacks the element operation. Choose another one.
+    Incomplete,   ///< Part of a source has no element. Repair it or accept partial coverage.
 };
 
 /// Names one component property of one entity.

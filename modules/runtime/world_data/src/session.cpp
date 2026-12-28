@@ -337,12 +337,65 @@ struct WorldDataSession::State final : variables::Evaluator
 bool WorldDataRecords::FindRow(std::string_view key, usize& outRow) const noexcept
 {
     const usize row = internal::FindMember(Members, key);
-    if (row == Members.GetSize())
+    if (IsExpanded == true || row == Members.GetSize())
     {
         return false;
     }
     outRow = row;
     return true;
+}
+
+bool WorldDataRecords::FindRows(std::string_view key, WorldDataRange& outRows) const noexcept
+{
+    const usize member = internal::FindMember(Members, key);
+    if (member == Members.GetSize())
+    {
+        return false;
+    }
+    if (IsExpanded == false)
+    {
+        outRows = { .First = member, .Count = 1 };
+        return true;
+    }
+    usize first = 0;
+    usize last = Elements.GetSize();
+    while (first < last)
+    {
+        const usize middle = first + (last - first) / 2;
+        if (Elements[middle].Member < member)
+        {
+            first = middle + 1;
+        }
+        else
+        {
+            last = middle;
+        }
+    }
+    last = first;
+    while (last < Elements.GetSize() && Elements[last].Member == member)
+    {
+        ++last;
+    }
+    outRows = { .First = first, .Count = last - first };
+    return true;
+}
+
+bool WorldDataRecords::FindElement(const WorldElementId& element, usize& outRow) const noexcept
+{
+    WorldDataRange rows;
+    if (IsExpanded == false || FindRows(element.Entity, rows) == false)
+    {
+        return false;
+    }
+    for (usize row = rows.First; row < rows.First + rows.Count; ++row)
+    {
+        if (Elements[row].Key == element.Key)
+        {
+            outRow = row;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool WorldDataCapture::TryCopy(const WorldDataRecords& records) noexcept
@@ -351,8 +404,12 @@ bool WorldDataCapture::TryCopy(const WorldDataRecords& records) noexcept
     foundation::Array<content::identity_records::WorldQueryMember> members;
     foundation::Array<WorldDataRange> changedRows;
     foundation::Array<content::ResourceId> removed;
+    foundation::Array<WorldElementRow> elements;
+    foundation::Array<WorldRemovedElement> removedElements;
     if (bytes.TryAddRange(records.Bytes) == false || members.TryAddRange(records.Members) == false ||
-        changedRows.TryAddRange(records.ChangedRows) == false || removed.TryAddRange(records.Removed) == false)
+        changedRows.TryAddRange(records.ChangedRows) == false || removed.TryAddRange(records.Removed) == false ||
+        elements.TryAddRange(records.Elements) == false ||
+        removedElements.TryAddRange(records.RemovedElements) == false)
     {
         return false;
     }
@@ -361,10 +418,14 @@ bool WorldDataCapture::TryCopy(const WorldDataRecords& records) noexcept
     mMembers.Swap(members);
     mChangedRows.Swap(changedRows);
     mRemoved.Swap(removed);
+    mElements.Swap(elements);
+    mRemovedElements.Swap(removedElements);
     mRecords.Bytes = {};
     mRecords.Members = {};
     mRecords.ChangedRows = {};
     mRecords.Removed = {};
+    mRecords.Elements = {};
+    mRecords.RemovedElements = {};
     return true;
 }
 
@@ -375,6 +436,8 @@ WorldDataRecords WorldDataCapture::GetRecords() const noexcept
     records.Members = mMembers;
     records.ChangedRows = mChangedRows;
     records.Removed = mRemoved;
+    records.Elements = mElements;
+    records.RemovedElements = mRemovedElements;
     return records;
 }
 
@@ -478,7 +541,7 @@ WorldDataSession::Replace(usize declaration, const WorldDataDeclaration& replace
         LUDUS_REQUIRE(state.Schedule.Cancel(static_cast<uint32>(declaration)) == Progress::Ready);
     }
     target.ExecutorOrNull = replacement.ExecutorOrNull;
-    target.SetDefinition(definition, ++state.Revision);
+    target.SetDefinition(foundation::Move(definition), ++state.Revision);
     target.Error = {};
     outError = {};
     return WorldDataStatus::Ready;

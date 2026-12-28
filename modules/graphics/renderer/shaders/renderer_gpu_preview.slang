@@ -1451,11 +1451,11 @@ float3 Integrate(uint pixel, uint sample)
                 float distance = range;
                 if (emitter != 4294967295u)
                 {
+#line 1017 "renderer_gpu_preview.lusl"
                     float3 shadowEndWorld = OffsetPositionWorld(lightPositionWorld, emitter, -lightDirectionWorld);
                     float3 offsetWorld = shadowEndWorld - shadowOriginWorld;
-                    distance = length(offsetWorld);
+                    distance = length(offsetWorld) * 0.99999904632568359375f;
                     shadowDirectionWorld = NormalizeOrZero(offsetWorld);
-                    distance = asfloat(asuint(distance) - 1u);
                 }
                 else
                 {

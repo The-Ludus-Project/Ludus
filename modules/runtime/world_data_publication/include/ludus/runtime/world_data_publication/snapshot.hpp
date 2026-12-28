@@ -95,8 +95,12 @@ struct WorldDataBufferView final
     uint64 Version = 0;
     /// World activation that published the version.
     uint64 Activation = 0;
-    /// Identity of each active row, in ascending key order.
+    /// Matched entities in ascending key order. Without expansion these are the active rows.
     BorrowedView<const content::identity_records::WorldQueryMember> Members;
+    /// Whether the active rows are Elements instead of Members, as in WorldDataRecords::IsExpanded.
+    bool IsExpanded = false;
+    /// Identity of each active row of an expanded version. Member indexes Members.
+    BorrowedView<const WorldElementRow> Elements;
 };
 
 /// Record arrays and scene inputs that represent one World revision. Nothing in it ever changes.
@@ -127,12 +131,24 @@ public:
     /// One scene input. Version zero means the publisher does not require it and the host supplied none.
     /// @param input Input to read.
     [[nodiscard]] const WorldSceneInputVersion& GetSceneInput(WorldSceneInput input) const noexcept;
-    /// Find the row of an entity in one record array.
+    /// Find the row of an entity in one record array without expansion.
     /// @param stream Declaration index in the session.
     /// @param key Stable key.
     /// @param outRow Row index, unchanged when the entity has no row.
-    /// @return Whether the entity has a row.
+    /// @return Whether the entity has a row. Always false for an expanded version, so use FindRows there.
     [[nodiscard]] bool FindRow(usize stream, std::string_view key, usize& outRow) const noexcept;
+    /// Find the consecutive rows of an entity in one record array.
+    /// @param stream Declaration index in the session.
+    /// @param key Stable key.
+    /// @param outRows Rows of the entity, possibly none. Unchanged when the entity does not match.
+    /// @return Whether the entity matches the query.
+    [[nodiscard]] bool FindRows(usize stream, std::string_view key, WorldDataRange& outRows) const noexcept;
+    /// Find the row of one element in an expanded record array.
+    /// @param stream Declaration index in the session.
+    /// @param element Source entity and element key.
+    /// @param outRow Row index, unchanged when the element has no row.
+    /// @return Whether the element has a row.
+    [[nodiscard]] bool FindElement(usize stream, const WorldElementId& element, usize& outRow) const noexcept;
 
 private:
     /// @cond INTERNAL

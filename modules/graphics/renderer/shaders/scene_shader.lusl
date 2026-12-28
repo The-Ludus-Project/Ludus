@@ -1514,9 +1514,11 @@ static const uint32 SCENE_BOUNDS_CORNER_COUNT = 8;
 /// Relative margin, unitless, past the farthest bounds corner of an infinite light's shadow range; one more metre
 /// follows it.
 static const float32 SCENE_SHADOW_RANGE_MARGIN = 1.000001;
-/// The shadow segment from originWorld to a sampled light: toward a finite endpoint, offset against the sample's
-/// direction when a triangle carries it and shortened by one ulp; or, for an infinite light, along its direction past
-/// the scene bounds. Its interval starts at zero. The caller validates it with IsSceneRayValid.
+/// The shadow segment from originWorld to a sampled light. Toward an endpoint that a triangle carries, the endpoint is
+/// offset against the sample's direction and the segment ends at LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION of its
+/// length, so rounding of the hit distance cannot make that surface block it. Toward any other finite endpoint, such as
+/// a point light, the segment ends one ulp early. For an infinite light it runs along the sample's direction past the
+/// scene bounds. Its interval starts at zero. The caller validates it with IsSceneRayValid.
 Ray MakeSceneShadowRay(in float32x3 originWorld, in IncidentLightSample light)
 {
     Ray shadow = void;
@@ -1537,7 +1539,11 @@ Ray MakeSceneShadowRay(in float32x3 originWorld, in IncidentLightSample light)
         float32x3 offsetWorld = endpointWorld - shadow.OriginWorld;
         shadow.DirectionWorld = NormalizeOrZero(offsetWorld);
         shadow.MaxDistanceWorld = length(offsetWorld);
-        if (shadow.MaxDistanceWorld > 0)
+        if (light.TriangleIndex != SCENE_INVALID_INDEX)
+        {
+            shadow.MaxDistanceWorld *= LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION;
+        }
+        else if (shadow.MaxDistanceWorld > 0)
         {
             shadow.MaxDistanceWorld = asfloat(asuint(shadow.MaxDistanceWorld) - 1);
         }

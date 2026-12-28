@@ -16,8 +16,11 @@ constexpr uint32 BOUNDS_Y_BIT = 2;
 constexpr uint32 BOUNDS_Z_BIT = 4;
 /// MakeSceneShadowRay's infinite range: a relative margin past the farthest corner, then one metre.
 constexpr float64 SHADOW_RANGE_MARGIN = 1.000001;
-/// Fraction of a finite length that MakeSceneShadowRay drops to exclude the endpoint: one binary32 ulp at most.
-constexpr float64 ENDPOINT_EXCLUSION = 2 * LUDUS_SCENE_EDGE_HIT_UNIT_ROUNDOFF;
+/// Fraction of the length at which MakeSceneShadowRay ends a segment toward a free point, which no triangle carries:
+/// one binary32 ulp early at most.
+constexpr float64 POINT_ENDPOINT_FRACTION = 1 - 2 * LUDUS_SCENE_EDGE_HIT_UNIT_ROUNDOFF;
+/// The same fraction toward a point on a triangle.
+constexpr float64 SURFACE_ENDPOINT_FRACTION = static_cast<float64>(LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION);
 /// Squared unit-direction tolerance of the scene ray interface (SCENE_UNIT_TOLERANCE).
 constexpr float64 UNIT_TOLERANCE = 1e-5;
 /// 0 + 1 + 2: subtracting two corner indices from it gives the third.
@@ -48,9 +51,9 @@ bool TryOffsetPosition(math::Vector3 positionWorld,
     return math::TryOffsetRayOrigin({positionWorld, triangle.Error, triangle.GeometricNormal, direction},
                                     outPositionWorld) == math::MathStatus::Success;
 }
-/// Aim outSegment from its origin at a finite endpoint and exclude the endpoint itself. False for coincident or
-/// nonfinite endpoints.
-bool TryAimSegment(math::Vector3 endpointWorld, EdgeVisibilitySegment& inoutSegment) noexcept
+/// Aim inoutSegment from its origin at a finite endpoint and end it at endpointFraction of the length, which excludes
+/// the endpoint itself. False for coincident or nonfinite endpoints.
+bool TryAimSegment(math::Vector3 endpointWorld, float64 endpointFraction, EdgeVisibilitySegment& inoutSegment) noexcept
 {
     const math::Vector3d offsetWorld = Widen(endpointWorld) - Widen(inoutSegment.OriginWorld);
     const float64 distanceWorld = math::Length(offsetWorld);
@@ -59,7 +62,7 @@ bool TryAimSegment(math::Vector3 endpointWorld, EdgeVisibilitySegment& inoutSegm
         return false;
     }
     inoutSegment.DirectionWorld = offsetWorld * (1 / distanceWorld);
-    inoutSegment.MaximumDistanceWorld = distanceWorld * (1 - ENDPOINT_EXCLUSION);
+    inoutSegment.MaximumDistanceWorld = distanceWorld * endpointFraction;
     return true;
 }
 /// The shadow range of an infinite light from originWorld, as MakeSceneShadowRay's.
@@ -215,7 +218,9 @@ EdgeVisibilityStatus MakeEdgeLightSegment(const ReferenceSceneData& scene,
                 return EdgeVisibilityStatus::InvalidRay;
             }
         }
-        if (TryAimSegment(endpointWorld, segment) == false)
+        const float64 endpointFraction =
+            light.TriangleIndex != EDGE_HIT_NO_TRIANGLE ? SURFACE_ENDPOINT_FRACTION : POINT_ENDPOINT_FRACTION;
+        if (TryAimSegment(endpointWorld, endpointFraction, segment) == false)
         {
             return EdgeVisibilityStatus::InvalidRay;
         }
@@ -267,7 +272,7 @@ EdgeVisibilityStatus MakeEdgeReceiverSegment(const ReferenceSceneData& scene,
                           triangle,
                           towardEdgeWorld * (1 / towardEdgeLength),
                           segment.OriginWorld) == false ||
-        TryAimSegment(edge.PositionWorld, segment) == false)
+        TryAimSegment(edge.PositionWorld, POINT_ENDPOINT_FRACTION, segment) == false)
     {
         return EdgeVisibilityStatus::InvalidRay;
     }

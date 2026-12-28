@@ -7,6 +7,8 @@
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
+#include "internal/schema_text.hpp"
+
 #include <string_view>
 
 namespace ludus::runtime::world_data::internal
@@ -25,18 +27,9 @@ using foundation::math::Vector3;
 
 constexpr usize POSE_LANES = 3;
 
-/// View schema text without its optional terminator.
-/// @pre The view is valid.
-[[nodiscard]] std::string_view GetText(BorrowedView<const char> text) noexcept
-{
-    const usize size = text.GetSize();
-    const usize length = size != 0 && text[size - 1] == '\0' ? size - 1 : size;
-    return {text.GetDataOrNull(), length};
-}
-
 [[nodiscard]] bool IsPose(const Column& column) noexcept
 {
-    return column.Kind != WorldDataColumnKind::Property;
+    return column.Kind != WorldDataColumnKind::Property && column.Kind != WorldDataColumnKind::Element;
 }
 
 [[nodiscard]] WorldDataStatus GetStatus(IdentityRecordStatus status) noexcept
@@ -54,8 +47,10 @@ constexpr usize POSE_LANES = 3;
     }
 }
 
-[[nodiscard]] WorldDataStatus
-CompileColumn(const WorldDataColumn& column, Column& outColumn, WorldDataError& outError) noexcept
+[[nodiscard]] WorldDataStatus CompileColumn(const WorldDataColumn& column,
+                                            const ElementDefinition& elements,
+                                            Column& outColumn,
+                                            WorldDataError& outError) noexcept
 {
     outColumn.Kind = column.Kind;
     outColumn.Type = column.Input.Type;
@@ -74,6 +69,10 @@ CompileColumn(const WorldDataColumn& column, Column& outColumn, WorldDataError& 
                    : Fail(outError,
                           WorldDataStatus::InvalidPlan,
                           "Name the component and property of the World Data column");
+    }
+    if (column.Kind == WorldDataColumnKind::Element)
+    {
+        return CompileElementColumn(column, elements, outColumn.ElementLane, outError);
     }
     const std::string_view unit = column.Kind == WorldDataColumnKind::PositionWorld ? "m" : "";
     if (column.Kind > WorldDataColumnKind::AxisZWorld || column.Component.empty() == false ||
@@ -138,7 +137,7 @@ CompileColumn(const WorldDataColumn& column, Column& outColumn, WorldDataError& 
     for (usize i = 0; i < definition.ColumnCount; ++i)
     {
         const Column& column = definition.Columns[i];
-        if ((column.Entity.Length != 0) != isShared)
+        if (column.Kind == WorldDataColumnKind::Element || (column.Entity.Length != 0) != isShared)
         {
             continue;
         }
@@ -206,7 +205,7 @@ template <typename Visitor>
         }
         if (visit(HashKey(parent.View())) == false)
         {
-            return Fail(outError, WorldDataStatus::OutOfMemory, "Free memory and retry the World Data extraction");
+            return FailMemory(outError);
         }
         current = parent;
     }
@@ -259,21 +258,6 @@ void Index::Swap(Index& inoutOther) noexcept
     SharedPoses.Swap(inoutOther.SharedPoses);
 }
 
-// A cause always precedes its subject.
-// NOLINTBEGIN(bugprone-easily-swappable-parameters)
-WorldDataStatus
-Fail(WorldDataError& outError, WorldDataStatus status, std::string_view message, std::string_view entity) noexcept
-// NOLINTEND(bugprone-easily-swappable-parameters)
-{
-    outError.Status = status;
-    outError.Entity = {};
-    outError.Message = {};
-    // A cause that does not fit is dropped. The status still names the category.
-    (void)outError.Entity.Set(entity);
-    (void)outError.Message.Set(message);
-    return status;
-}
-
 WorldDataStatus
 CompileDefinition(const WorldDataDeclaration& declaration, Definition& outDefinition, WorldDataError& outError) noexcept
 {
@@ -285,24 +269,37 @@ CompileDefinition(const WorldDataDeclaration& declaration, Definition& outDefini
     {
         return Fail(outError, WorldDataStatus::InvalidPlan, "Declare 1 to 32 World Data columns");
     }
+    Definition& definition = outDefinition;
+    definition = {};
+    const WorldDataStatus expanded = CompileElements(declaration.Elements, definition.Elements, outError);
+    if (expanded != WorldDataStatus::Ready)
+    {
+        return expanded;
+    }
     const usize selected =
         declaration.Query.Cardinality == WorldQueryCardinality::ExactlyOne ? 1 : declaration.Query.Capacity;
-    if (selected == 0 || (selected > declaration.Layout.Capacity &&
-                          (producerOrNull == nullptr || producerOrNull->Mode != ExtractionMode::Collection)))
+    const bool isExpanded = definition.Elements.IsActive();
+    const bool isCollection = producerOrNull != nullptr && producerOrNull->Mode == ExtractionMode::Collection;
+    if (selected == 0 || (isExpanded == false && isCollection == false && selected > declaration.Layout.Capacity))
     {
         return Fail(outError,
                     WorldDataStatus::InvalidPlan,
-                    "Set a positive query capacity within the record layout's capacity");
+                    isExpanded == true ? "Set a positive query capacity"
+                                       : "Set a positive query capacity within the record layout's capacity");
     }
     StaticArray<render_script_staging::WorldRecordInput, MAX_COLUMNS> inputs{};
-    Definition& definition = outDefinition;
-    definition = {};
     if ((producerOrNull == nullptr) != (declaration.ExecutorOrNull == nullptr) ||
         (producerOrNull != nullptr && declaration.Columns.IsEmpty() == false))
     {
         return Fail(outError,
                     WorldDataStatus::InvalidPlan,
                     "Use either direct columns or a generated World Data producer with its own executor");
+    }
+    if (producerOrNull != nullptr && isExpanded == true)
+    {
+        return Fail(outError,
+                    WorldDataStatus::InvalidPlan,
+                    "Use either an element operation or a generated World Data producer in one declaration");
     }
     if (producerOrNull != nullptr)
     {
@@ -313,10 +310,11 @@ CompileDefinition(const WorldDataDeclaration& declaration, Definition& outDefini
             return status;
         }
     }
+    definition.HasRowPose = definition.Elements.HasPose;
     for (usize i = 0; i < columnCount; ++i)
     {
         Column& column = definition.Columns[i];
-        const WorldDataStatus status = CompileColumn(columns[i], column, outError);
+        const WorldDataStatus status = CompileColumn(columns[i], definition.Elements, column, outError);
         if (status != WorldDataStatus::Ready)
         {
             return status;
@@ -340,6 +338,7 @@ CompileDefinition(const WorldDataDeclaration& declaration, Definition& outDefini
     definition.LayoutKey = declaration.Layout.Key;
     definition.Stride = declaration.Layout.Stride;
     definition.Capacity = declaration.Layout.Capacity;
+    definition.MaxMembers = selected;
     definition.DeferredRows = declaration.DeferredRows;
     definition.ColumnCount = columnCount;
     return WorldDataStatus::Ready;
@@ -383,11 +382,9 @@ WorldDataStatus BuildIndex(WorldDataSource& inoutSource,
     outIndex.Ancestors.Clear();
     outIndex.SharedPoses.Clear();
     const Array<WorldQueryMember>& members = outIndex.Selection.Members;
-    const usize limit =
-        definition.Query.Cardinality == WorldQueryCardinality::ExactlyOne ? 1 : definition.Query.Capacity;
-    if (members.GetSize() > limit)
+    if (members.GetSize() > definition.MaxMembers)
     {
-        return Fail(outError, WorldDataStatus::Limit, "Narrow the selection or raise the record capacity");
+        return Fail(outError, WorldDataStatus::Limit, "Narrow the selection or raise the query capacity");
     }
     for (usize row = 1; row < members.GetSize(); ++row)
     {
@@ -425,7 +422,7 @@ WorldDataStatus BuildIndex(WorldDataSource& inoutSource,
         const auto addPose = [&outIndex](uint64 entity) noexcept { return outIndex.SharedPoses.TryAdd(entity); };
         if (addPose(HashKey(column.Entity.View())) == false)
         {
-            return Fail(outError, WorldDataStatus::OutOfMemory, "Free memory and retry the World Data extraction");
+            return FailMemory(outError);
         }
         const WorldDataStatus status = VisitAncestors(inoutSource, column.Entity.View(), addPose, outError);
         if (status != WorldDataStatus::Ready)
@@ -444,7 +441,7 @@ WorldDataStatus ReadShared(WorldDataSource& inoutSource,
     outLanes.Clear();
     if (outLanes.TryResize(definition.RowWidth) == false)
     {
-        return Fail(outError, WorldDataStatus::OutOfMemory, "Free memory and retry the World Data extraction");
+        return FailMemory(outError);
     }
     return ReadColumns(inoutSource, definition, {}, outLanes.GetData(), outError);
 }
@@ -452,25 +449,31 @@ WorldDataStatus ReadShared(WorldDataSource& inoutSource,
 WorldDataStatus ReadRows(WorldDataSource& inoutSource,
                          const Definition& definition,
                          BorrowedView<const WorldQueryMember> members,
-                         BorrowedView<const uint32> rows,
+                         BorrowedView<const uint32> rowMembers,
                          BorrowedView<const HostValue> shared,
                          Array<HostValue>& outValues,
                          WorldDataError& outError) noexcept
 {
     outValues.Clear();
-    if (outValues.TryResize(rows.GetSize() * definition.RowWidth) == false)
+    if (outValues.TryResize(rowMembers.GetSize() * definition.RowWidth) == false)
     {
-        return Fail(outError, WorldDataStatus::OutOfMemory, "Free memory and retry the World Data extraction");
+        return FailMemory(outError);
     }
-    for (usize i = 0; i < rows.GetSize(); ++i)
+    for (usize i = 0; i < rowMembers.GetSize(); ++i)
     {
         HostValue* lanes = outValues.GetData() + i * definition.RowWidth;
+        const bool isRepeated = i != 0 && rowMembers[i] == rowMembers[i - 1];
+        const HostValue* initial = isRepeated == true ? lanes - definition.RowWidth : shared.GetDataOrNull();
         for (usize lane = 0; lane < definition.RowWidth; ++lane)
         {
-            lanes[lane] = shared[lane];
+            lanes[lane] = initial[lane];
+        }
+        if (isRepeated == true)
+        {
+            continue;
         }
         const WorldDataStatus status =
-            ReadColumns(inoutSource, definition, members[rows[i]].Key.View(), lanes, outError);
+            ReadColumns(inoutSource, definition, members[rowMembers[i]].Key.View(), lanes, outError);
         if (status != WorldDataStatus::Ready)
         {
             return status;
@@ -512,7 +515,8 @@ Impact ClassifyChange(const Definition& definition, const Index& index, const Wo
     for (usize i = 0; i < definition.ColumnCount; ++i)
     {
         const Column& column = definition.Columns[i];
-        if (IsPose(column) == true || (isUnnamed == false && change.Component != column.Component.View()))
+        if (column.Kind != WorldDataColumnKind::Property ||
+            (isUnnamed == false && change.Component != column.Component.View()))
         {
             continue;
         }

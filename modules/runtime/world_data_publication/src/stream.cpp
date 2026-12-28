@@ -51,6 +51,24 @@ void WriteHeader(const RecordsIdentity& identity, uint8* bytes) noexcept
     }
 }
 
+/// Whether an expanded version matches the entities of an earlier one. An entity without elements can join or
+/// leave without a remap, because no row changes its owner.
+[[nodiscard]] bool HasSameMembers(const WorldDataRecords& records, const RowMembers& members) noexcept
+{
+    if (records.Members.GetSize() != members.Members.GetSize())
+    {
+        return false;
+    }
+    for (usize i = 0; i < members.Members.GetSize(); ++i)
+    {
+        if (records.Members[i].Key.View() != members.Members[i].Key.View())
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 [[nodiscard]] StreamOutcome Wait(WorldDataPublicationWait wait) noexcept
 {
     return { .Wait = wait };
@@ -72,7 +90,7 @@ RecordsIdentity GetIdentity(const WorldDataRecords& records) noexcept
         .LayoutKey = records.LayoutKey,
         .Stride = records.Stride,
         .Capacity = records.Capacity,
-        .ActiveCount = records.Members.GetSize(),
+        .ActiveCount = records.GetActiveCount(),
     };
 }
 
@@ -104,18 +122,22 @@ bool PublicationStream::Observe(const WorldDataRecords& records) noexcept
     }
     const bool isNext =
         mObserved.Version != 0 && identity.HasSameRows(mObserved) == true && identity.Version == mObserved.Version + 1;
-    if (isNext == false || records.IsRemapped == true)
+    const bool isRegrouped =
+        isNext == true && records.IsExpanded == true && HasSameMembers(records, *mMembers) == false;
+    if (isNext == false || records.IsRemapped == true || isRegrouped == true)
     {
         foundation::SharedPtr<RowMembers> members;
         if (foundation::TryMakeShared(foundation::GetSystemAllocationDomain(), members) !=
                 foundation::OwnershipStatus::Ok ||
-            members->Members.TryAddRange(records.Members) == false)
+            members->Members.TryAddRange(records.Members) == false ||
+            members->Elements.TryAddRange(records.Elements) == false)
         {
             // Nothing tracks this version, so the next one must count as skipped.
             mObserved = {};
             markAll();
             return false;
         }
+        members->IsExpanded = records.IsExpanded;
         mMembers = members;
     }
     if (isNext == false)
