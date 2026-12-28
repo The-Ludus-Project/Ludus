@@ -1736,6 +1736,36 @@ on `develop`, with the same rules and `actions: write` scope as the batch's
 pruning job, so `develop` holds about one Editor compiler cache (about 830 MB) and
 one Conan cache. The workflow validates nothing and reports no required check.
 
+### Shared shader stages
+
+Each render graph build keeps its compiled shader stages in its own output directory. An
+entry's identity covers the program, its generated wrapper, every captured source, the target
+and the hash of each tool and helper, and a hit checks the hash of every file. CI discarded
+those directories, so each job compiled every stage again: on 2026-12-27 generated shaders and
+render graphs took 15 to 26 minutes of a pull request's Editor build, also when nearly every
+C++ object came from ccache.
+
+The CMake cache variable `LUDUS_SHADER_STAGE_CACHE` (initialized from the environment variable of the same
+name, empty by default) names one directory that all render graphs of a build tree read and
+publish to (`scripts/python/ludus_tools/render_graph_stage_cache.py`). Graphs that link the same stage then
+compile it once: a clean macOS Debug build had 3,276 stages in 284 graphs, 1,517 of them distinct. A shared
+entry leaves out only the hash of the `luslc` binary, which embeds the commit; the text it
+lowered is one of the captured sources. A missing, damaged or unwritable entry compiles normally, and the
+package is byte-identical with and without the store.
+
+`native-setup` and `macos-setup` restore the directory for every preset and keep its most recently used
+400 MB. A build adds stages without evicting any, so each job that saves the directory prunes it to
+that size again after its last build. On Linux the Editor job of a batch (on `main`) and the develop compiler cache (on
+`develop`) save it; on macOS the native job does. Pull requests only restore it. Jobs with
+`compiler-cache: 'false'` measure compile time and do not use it. `build-report.json` records
+`shared_cache_hits` beside `cache_misses`. A build of your own can use a store too:
+
+```bash
+cmake --preset macos-clang-debug -DLUDUS_SHADER_STAGE_CACHE="$HOME/.cache/ludus-shader-stages"
+```
+
+Remove the directory to compile everything again.
+
 ## Analysis and timing
 
 **Clang static analysis** starts with `./scripts/build --generated-sources <preset>`.

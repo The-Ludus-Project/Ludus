@@ -600,6 +600,8 @@ class RequiredGateTests(unittest.TestCase):
         # Reads the batch suite's JUnit report even after a failure; never a test or a gate
         # (docs/development/continuous-integration.md#ctest-timeout-headroom).
         headroom = "Report CTest timeout headroom"
+        # Only the batch saves the shader stages; see test_shader_stages_have_one_writer_and_every_compile_job_reads_them.
+        bound_stages = "Bound the shader stages before they are saved"
         titles = [title for title, _ in steps]
         self.assertIn(quick_tests, titles)
         self.assertIn(camera_pilot, titles)
@@ -621,6 +623,9 @@ class RequiredGateTests(unittest.TestCase):
                 elif title == headroom:
                     self.assertIn("        if: always() && needs.changes.outputs.validation_tier != 'integration'\n", body)
                     self.assertIn("scripts/python/ctest_headroom.py", body)
+                elif title == bound_stages:
+                    self.assertIn(guard, body)
+                    self.assertIn("ludus_tools.render_graph_stage_cache", body)
                 elif title == generated_sources:
                     self.assertNotIn(guard, body)
                     self.assertIn("--label-regex '^generated-source$'", body)
@@ -1112,6 +1117,41 @@ class DevelopCompilerCacheTests(unittest.TestCase):
             value = re.search(rf'(?m)^  {name}: (.*)$', ci)
             self.assertIsNotNone(value, name)
             self.assertIn(f"  {name}: {value.group(1)}\n", warm)
+
+    def test_shader_stages_have_one_writer_and_every_compile_job_reads_them(self):
+        setup = (self.ROOT / ".github/actions/native-setup/action.yml").read_text()
+        steps = {step.split("\n", 1)[0]: step for step in setup.split("\n    - name: ")[1:]}
+        save, restore = steps["Cache shader stages"], steps["Restore shader stages without saving"]
+        # The two conditions are complementary, so exactly one of the steps runs.
+        writer = "inputs.compiler-cache-writer == 'true' && inputs.cache-variant == 'editor'"
+        reads = "inputs.prerequisites-only != 'true' && inputs.compiler-cache == 'true'"
+        self.assertIn(f"if: {reads} && {writer}\n", save)
+        self.assertIn(f"if: {reads} && !({writer})\n", restore)
+        self.assertIn("uses: actions/cache@v4\n", save)
+        self.assertIn("uses: actions/cache/restore@v4\n", restore)
+        self.assertEqual(save.split("      with:\n", 1)[1], restore.split("      with:\n", 1)[1])
+        # The store is bounded and named before setup configures or builds anything.
+        order = list(steps)
+        self.assertLess(order.index("Restore shader stages without saving"), order.index("Configure shared shader stages"))
+        self.assertLess(order.index("Configure shared shader stages"), order.index("Prepare selected locked preset"))
+        prune = "-m ludus_tools.render_graph_stage_cache "
+        self.assertIn(prune, steps["Configure shared shader stages"])
+        ci = (self.ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertEqual(ci.count("path: out/shader-stages\n"), 1)
+        self.assertIn("path: out/shader-stages\n", self.job(ci, "macos-compile"))
+        # A build adds stages after setup bounded the store, so every job that saves it bounds it
+        # again after its last build.
+        warm = (self.ROOT / ".github/workflows/develop-cache.yml").read_text()
+        # The macOS check plan runs before the save step and owns its prune.
+        plan = (self.ROOT / "scripts/ci/macos_native.py").read_text()
+        for name, job in (("editor", self.job(ci, "editor")), ("develop cache", self.job(warm, "editor")),
+                          ("macos plan", plan)):
+            with self.subTest(job=name):
+                self.assertEqual(job.count(f'{prune}"$LUDUS_SHADER_STAGE_CACHE"\n'), 1)
+                self.assertLess(job.rfind("cmake --build"), job.index(prune))
+        self.assertNotIn("\n    Check(", plan[plan.index(prune):])
+        macos = self.job(ci, "macos-compile")
+        self.assertLess(macos.index("scripts/ci/macos_native.py"), macos.index("path: out/shader-stages\n"))
 
     def test_warm_runs_one_at_a_time_on_develop_and_prunes_only_with_cache_privilege(self):
         warm = (self.ROOT / ".github/workflows/develop-cache.yml").read_text()
