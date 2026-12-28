@@ -57,8 +57,8 @@ float32x4 FogMain(in FogVarying input)
     float32x3 radiance = 0;
     float32x3 transmission = float32x3(1);
     ComposeFog(transmittanceTable = blank, multipleTable = blank, skyTable = blank, cloud = cloud,
-                directionWorld = float32x3(0, 0, -1), upWorld = float32x3(0, 1, 0), sunWorld = float32x3(0, 1, 0),
-                solarIlluminance = float32x3(0), height = 0.002, limit = positionPixel.x >= 5 ? 5 : 11,
-                radiance <=> radiance, transmittance <=> transmission);
+               directionWorld     = float32x3(0, 0, -1), upWorld = float32x3(0, 1, 0), sunWorld = float32x3(0, 1, 0),
+               solarIlluminance   = float32x3(0), height = 0.002, limit = positionPixel.x >= 5 ? 5 : 11,
+               radiance          <=> radiance, transmittance <=> transmission);
     return float32x4(radiance.y, transmission.y, 0, 1);
 }

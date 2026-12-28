@@ -11767,7 +11767,9 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
         int32 first = 0;
         for (const float32 stride : {7.0F, 1.0F, 2.0F})
         {
-            const QString path = QStringLiteral("partition-%1-%2.png").arg(extinction).arg(stride);
+            const QString path = QStringLiteral("partition-%1-%2.png")
+                                     .arg(static_cast<float64>(extinction))
+                                     .arg(static_cast<float64>(stride));
             const QImage image = capture(path, 0, QStringLiteral("720p"), 720, extinction, stride);
             const int32 green = image.pixelColor(image.width() / 2, image.height() / 2).green();
             if (stride == 7)
