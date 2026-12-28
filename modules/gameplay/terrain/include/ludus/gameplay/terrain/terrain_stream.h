@@ -31,6 +31,7 @@ struct TerrainPageRequest final
     foundation::usize Index = 0;       ///< Row-major manifest index.
     foundation::uint64 Offset = 0;     ///< First byte in that revision's page pack.
     foundation::uint32 Bytes = 0;      ///< Exact read length including header and halo.
+    /// Compare the generation, page index and exact byte range.
     friend constexpr bool operator==(TerrainPageRequest, TerrainPageRequest) noexcept = default;
 };
 
@@ -67,7 +68,9 @@ public:
     TerrainStream() noexcept = default;
     /// All retained coverage must have been released.
     ~TerrainStream() noexcept;
+    /// The stream owns stable addresses and cannot be copied.
     TerrainStream(const TerrainStream&) = delete;
+    /// Assignment would invalidate outstanding pins.
     TerrainStream& operator=(const TerrainStream&) = delete;
 
     /// Reserve stable slots for active, replacement, cached and retired pages combined. The axis limit
@@ -110,22 +113,24 @@ public:
 
 private:
     friend class TerrainCoverage;
+    /// Stable storage for a decoded page and its optional collision shape.
     struct Slot final
     {
-        content::terrain::TerrainPage Page;
-        physics::collision::TriangleMesh Mesh;
-        foundation::Fingerprint128 Manifest{};
-        foundation::usize Index = 0;
-        foundation::usize Pins = 0;
-        foundation::uint64 LastUse = 0;
-        bool IsActive = false;
-        bool IsPhysical = false;
+        content::terrain::TerrainPage Page;    ///< Canonical samples and halo, empty until supplied.
+        physics::collision::TriangleMesh Mesh; ///< Local shape cooked on first physical demand.
+        foundation::Fingerprint128 Manifest{}; ///< Identity of the full manifest that owns this range.
+        foundation::usize Index = 0;           ///< Row-major page index within the manifest.
+        foundation::usize Pins = 0;            ///< Outstanding collision leases preventing eviction.
+        foundation::uint64 LastUse = 0;        ///< Last committed generation that selected the slot.
+        bool IsActive = false;                 ///< Included in the current committed union.
+        bool IsPhysical = false;               ///< Required for collision coverage.
     };
+    /// One entry in the union of visual and physical demand.
     struct Selection final
     {
-        foundation::usize Index = 0;
-        Slot* StorageOrNull = nullptr;
-        bool IsPhysical = false;
+        foundation::usize Index = 0;   ///< Row-major page index within the manifest.
+        Slot* StorageOrNull = nullptr; ///< Assigned on a cache hit or after victim selection.
+        bool IsPhysical = false;       ///< Required for collision coverage.
     };
     using Visual = foundation::Array<const content::terrain::TerrainPage*>;
     foundation::Array<Slot> mSlots;
@@ -152,7 +157,9 @@ public:
     TerrainCoverage() noexcept = default;
     /// Release every page on the stream owner thread.
     ~TerrainCoverage() noexcept;
+    /// Acquire an independent pin through TerrainStream::TryPin instead of copying.
     TerrainCoverage(const TerrainCoverage&) = delete;
+    /// Release the current pin before acquiring another.
     TerrainCoverage& operator=(const TerrainCoverage&) = delete;
     /// Drop this lease after all readers finish. Previously returned pointers expire.
     void Release() noexcept;
