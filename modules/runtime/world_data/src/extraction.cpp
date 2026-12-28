@@ -284,9 +284,8 @@ CompileDefinition(const WorldDataDeclaration& declaration, Definition& outDefini
     {
         return Fail(outError,
                     WorldDataStatus::InvalidPlan,
-                    isExpanded == true || isCollection == true
-                        ? "Set a positive query capacity"
-                        : "Set a positive query capacity within the record layout's capacity");
+                    isExpanded == true ? "Set a positive query capacity"
+                                       : "Set a positive query capacity within the record layout's capacity");
     }
     StaticArray<render_script_staging::WorldRecordInput, MAX_COLUMNS> inputs{};
     if ((producerOrNull == nullptr) != (declaration.ExecutorOrNull == nullptr) ||
@@ -300,9 +299,8 @@ CompileDefinition(const WorldDataDeclaration& declaration, Definition& outDefini
     {
         return Fail(outError,
                     WorldDataStatus::InvalidPlan,
-                    "Use either an element expansion or a generated World Data producer");
+                    "Use either an element operation or a generated World Data producer in one declaration");
     }
-    definition.HasRowPose = definition.Elements.HasPose;
     if (producerOrNull != nullptr)
     {
         const WorldDataStatus status =
@@ -312,6 +310,7 @@ CompileDefinition(const WorldDataDeclaration& declaration, Definition& outDefini
             return status;
         }
     }
+    definition.HasRowPose = definition.Elements.HasPose;
     for (usize i = 0; i < columnCount; ++i)
     {
         Column& column = definition.Columns[i];
@@ -385,11 +384,7 @@ WorldDataStatus BuildIndex(WorldDataSource& inoutSource,
     const Array<WorldQueryMember>& members = outIndex.Selection.Members;
     if (members.GetSize() > definition.MaxMembers)
     {
-        return Fail(outError,
-                    WorldDataStatus::Limit,
-                    definition.Elements.IsActive() == true || definition.Producer.IsCollection == true
-                        ? "Narrow the selection or raise the query capacity"
-                        : "Narrow the selection or raise the record capacity");
+        return Fail(outError, WorldDataStatus::Limit, "Narrow the selection or raise the query capacity");
     }
     for (usize row = 1; row < members.GetSize(); ++row)
     {

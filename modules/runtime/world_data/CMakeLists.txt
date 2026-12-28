@@ -3,8 +3,7 @@
 # typed elements (WD11). Host bytes only. No RHI.
 add_library(ludus_world_data STATIC src/authored_world_source.cpp src/declaration.cpp src/element_cache.cpp
     src/element_definition.cpp src/element_placement.cpp src/element_rows.cpp src/extraction.cpp src/failure.cpp
-    src/producer.cpp
-    src/session.cpp)
+    src/producer.cpp src/session.cpp)
 add_library(Ludus::WorldData ALIAS ludus_world_data)
 set_target_properties(ludus_world_data PROPERTIES EXPORT_NAME WorldData)
 target_sources(ludus_world_data PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include

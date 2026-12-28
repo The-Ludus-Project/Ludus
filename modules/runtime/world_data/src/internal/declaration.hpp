@@ -21,9 +21,9 @@ struct Publication final
     usize Stride = 0;
     usize Capacity = 0;
     Array<uint8> Bytes;
-    /// Whether a producer named its own rows. CollectionMembers then replaces the selection as their identity.
+    /// Whether a producer collection made the rows. Their identities are then Collected.
     bool IsCollection = false;
-    Array<content::identity_records::WorldQueryMember> CollectionMembers;
+    Array<content::identity_records::WorldQueryMember> Collected;
     Array<WorldDataRange> ChangedRows;
     Array<ResourceId> Removed;
     bool IsRemapped = false;
@@ -68,8 +68,8 @@ struct Candidate final
     /// Members taken from the pending work, as members of the index that marked them.
     Array<uint32> Taken;
     Index Next;
-    /// Rows that a collection producer emitted, in ascending key order.
-    Array<content::identity_records::WorldQueryMember> CollectionMembers;
+    /// Keyed rows that a producer collection emitted, ascending.
+    Array<content::identity_records::WorldQueryMember> Collected;
     Array<HostValue> Shared;
     /// Rows to read, ascending, in the candidate's version.
     Array<uint32> Rows;
@@ -135,6 +135,7 @@ public:
     bool IsRunning = false;
 
 private:
+    /// Entities, or collection rows, whose keys the published version reports.
     [[nodiscard]] const Array<content::identity_records::WorldQueryMember>& getPublishedMembers() const noexcept;
     [[nodiscard]] const Index& getNewestIndex() const noexcept;
     [[nodiscard]] uint64 getLastRevision(uint64 newestRevision) const noexcept;

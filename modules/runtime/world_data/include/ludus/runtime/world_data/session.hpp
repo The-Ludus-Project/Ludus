@@ -85,8 +85,8 @@ struct WorldDataDeclaration final
 {
     /// Selection. Keep the document behind Bindings alive and unchanged until Replace, Activate or destruction.
     content::identity_records::WorldQuery Query;
-    /// Generated layout. Its capacity must hold the query's for direct mappings. For a collection producer or an
-    /// expansion it bounds the output instead.
+    /// Generated layout. Its capacity must hold the query's, the filtered elements of an expansion, or the bounded
+    /// output of a producer collection.
     render_script_staging::WorldRecordLayout Layout;
     /// Source columns in mapping order.
     BorrowedView<const WorldDataColumn> Columns;
@@ -94,15 +94,15 @@ struct WorldDataDeclaration final
     BorrowedView<const render_script_staging::WorldRecordMapping> Mappings;
     /// Rows from which packing may move to a WorldDataJobRunner. Zero always packs on the owner thread.
     usize DeferredRows = 0;
-    /// Optional expansion of each selected entity into elements. By default each entity is one row.
-    /// Leave it empty when ProducerOrNull is set.
-    WorldElementPlan Elements{};
     /// Optional generated producer. Leave Columns empty when this supplies the reads. Custom packing
     /// completes on the owner thread after evaluation, independently of DeferredRows.
     const WorldDataProducer* ProducerOrNull = nullptr;
     /// Dedicated host executor for ProducerOrNull. Keep it alive until replacement, reactivation or
     /// destruction. A preview forwards deferred results to CompleteProducer on the owner thread.
     render_callbacks::Executor* ExecutorOrNull = nullptr;
+    /// Optional expansion of each selected entity into elements. By default each entity is one row. Do not combine
+    /// it with ProducerOrNull.
+    WorldElementPlan Elements{};
 };
 
 /// What the host committed for one entity.
@@ -176,9 +176,9 @@ struct WorldDataRecords final
     /// Packed rows. Its size is the active count times Stride.
     BorrowedView<const uint8> Bytes;
     /// Matched entities in ascending key order. Without expansion these are the rows, and its size is the active
-    /// count. A collection producer's rows append '#' and eight lowercase hex digits for the local ID, and SourceId
-    /// still names the entity. A FieldRevision dates from the last selection, so compare Version or ChangedRows to
-    /// detect later value changes.
+    /// count. The rows of a producer collection append '#' and eight lowercase hex digits for the local ID to the
+    /// entity key, and SourceId still names the entity. A FieldRevision dates from the last selection, so compare
+    /// Version or ChangedRows to detect later value changes.
     BorrowedView<const content::identity_records::WorldQueryMember> Members;
     /// Whether the version expands entities into elements. Its rows are then Elements instead of Members.
     bool IsExpanded = false;

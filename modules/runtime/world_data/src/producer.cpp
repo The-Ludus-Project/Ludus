@@ -233,7 +233,7 @@ WorldDataStatus Declaration::FinishProducer(const render_callbacks::Status& stat
     Array<Element> elements;
     if (plan.IsCollection == true)
     {
-        if (elements.TryResize(count) == false || Work.CollectionMembers.TryResize(count) == false ||
+        if (elements.TryResize(count) == false || Work.Collected.TryResize(count) == false ||
             Work.Staged.TryResize(count * mDefinition.Stride) == false)
         {
             return failMemory();
@@ -256,13 +256,13 @@ WorldDataStatus Declaration::FinishProducer(const render_callbacks::Status& stat
         });
         for (usize i = 0; i < count; ++i)
         {
-            Work.CollectionMembers[i] = elements[i].Member;
-            if (i != 0 && Work.CollectionMembers[i].Key.View() == Work.CollectionMembers[i - 1].Key.View())
+            Work.Collected[i] = elements[i].Member;
+            if (i != 0 && Work.Collected[i].Key.View() == Work.Collected[i - 1].Key.View())
             {
                 return Fail(Error,
                             WorldDataStatus::InvalidValue,
                             "Emit a unique local ID per source",
-                            Work.CollectionMembers[i].Key.View());
+                            Work.Collected[i].Key.View());
             }
         }
         Work.Rows.Clear();

@@ -2388,6 +2388,10 @@ rows, such as the edges of every slot in a rack. A provider supplies the
 elements. The session places, filters and packs them. Without a plan each
 entity stays one row, and existing declarations need no change.
 
+Use a [producer collection](#compute-world-data-in-project-c) instead when
+project C++ computes the rows. One declaration uses either an element plan or
+a producer, not both. `Replace` can switch between them.
+
 The engine does not include a provider yet. The adapter for evaluated CSG
 screens is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
 A host can implement `WorldElementProvider` from

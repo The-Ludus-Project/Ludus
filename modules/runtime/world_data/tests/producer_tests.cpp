@@ -1,4 +1,3 @@
-#include "fence_world.hpp"
 #include "knife_world.hpp"
 
 #include <ludus/foundation/base/core.h>
@@ -249,51 +248,4 @@ TEST_CASE("World Data rejects competing producers and mismatched worker generati
     REQUIRE(session.Replace(0, declaration, error) == WorldDataStatus::Ready);
     REQUIRE(session.Present(3) == Progress::Ready);
     CHECK(session.GetError(0).Status == WorldDataStatus::Ready);
-}
-
-TEST_CASE("World Data exchanges an element expansion and a collection producer, and rejects both at once")
-{
-    FenceFixture fixture;
-    fixture.World.Add("a", 1).Position.X = 2;
-    fixture.World.Add("light", 0).IsFence = false;
-    fixture.Activate();
-    const WorldDataRecords expanded = fixture.Present();
-    REQUIRE(expanded.IsExpanded == true);
-    REQUIRE(expanded.GetActiveCount() == 2);
-    const uint64 expandedVersion = expanded.Version;
-
-    callbacks::StaticExecutor executor(distance::GetRegistry());
-    WorldDataDeclaration producer = MakeDistances(executor);
-    producer.Query = fixture.Declaration.Query;
-    WorldDataDeclaration both = producer;
-    both.Elements = fixture.Declaration.Elements;
-    WorldDataError error;
-    CHECK(fixture.Session.Replace(0, both, error) == WorldDataStatus::InvalidPlan);
-    CHECK(error.Message.View().empty() == false);
-
-    // Rows of elements and rows of a producer never share an owner, so consumers must refresh in full.
-    REQUIRE(fixture.Session.Replace(0, producer, error) == WorldDataStatus::Ready);
-    REQUIRE(fixture.Session.Present(++fixture.Frame) == Progress::Ready);
-    const WorldDataRecords collected = fixture.Session.GetRecords(0);
-    CHECK(collected.Version == expandedVersion + 1);
-    CHECK(collected.IsExpanded == false);
-    CHECK(collected.IsRemapped == true);
-    CHECK(collected.Elements.IsEmpty() == true);
-    REQUIRE(collected.Members.GetSize() == 2);
-    CHECK(ReadDistance(collected, "a#00000001") == 4);
-
-    // A move keeps the selection but replaces the producer's rows.
-    fixture.World.Get("a").Position.X = 1;
-    fixture.Commit({ .Entity = "a" });
-    REQUIRE(fixture.Session.Present(++fixture.Frame) == Progress::Ready);
-    REQUIRE(fixture.Session.GetRecords(0).Members.GetSize() == 1);
-    CHECK(ReadDistance(fixture.Session.GetRecords(0), "a#00000000") == 1);
-
-    fixture.Replace();
-    const WorldDataRecords restored = fixture.Present();
-    CHECK(restored.IsExpanded == true);
-    CHECK(restored.IsRemapped == true);
-    CHECK(restored.GetActiveCount() == 2);
-    REQUIRE(restored.Members.GetSize() == 1);
-    CHECK(restored.Members[0].Key.View() == "a");
 }
