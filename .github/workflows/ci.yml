@@ -1369,11 +1369,8 @@ jobs:
     # batch blocks promotion of every change merged with it.
     # A night on a batch-validated commit runs only the advisory analyzer step.
     if: (needs.changes.outputs.native_required == 'true' || needs.changes.outputs.advisory_only == 'true') && ((inputs.evidence_job || 'all') == 'all' || inputs.evidence_job == 'analysis')
-    name: Clang static analysis (${{ matrix.shard }})
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1]
+    # One job: two shards each repeated the setup and generated inputs to split six minutes of analysis.
+    name: Clang static analysis
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1391,8 +1388,6 @@ jobs:
     timeout-minutes: 60
     env:
       LUDUS_TIDY_JOBS: "4"
-      LUDUS_TIDY_SHARD_COUNT: "2"
-      LUDUS_TIDY_SHARD_INDEX: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1404,19 +1399,20 @@ jobs:
           preset: linux-clang-development
           conan-cache-writer: 'false'
           compiler-cache-writer: 'false'
-      # Generated headers/sources must exist before analyzing the compile database.
-      - name: Build analysis inputs
-        run: ./scripts/build linux-clang-development
+      # Clang-tidy parses every source itself, so it needs generated headers and sources but no
+      # objects or libraries. The Editor job compiles every default target with warnings as errors.
+      - name: Build generated analysis inputs
+        id: inputs
+        run: ./scripts/build --generated-sources linux-clang-development
       - name: Analyze every project translation unit
         if: needs.changes.outputs.advisory_only != 'true'
         run: ./scripts/check linux-clang-development --tidy
       # Naming, magic-number and implicit-bool rules apply to changed lines only
-      # (AGENTS.md "Naming enforcement"); one shard analyzes the whole change.
+      # (AGENTS.md "Naming enforcement"). They run after a failed full analysis too, so one run
+      # reports both.
       - name: Analyze changed lines with naming and magic-number rules
-        if: matrix.shard == 0 && needs.changes.outputs.advisory_only != 'true'
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' && needs.changes.outputs.advisory_only != 'true' }}
         env:
-          LUDUS_TIDY_SHARD_COUNT: "1"
-          LUDUS_TIDY_SHARD_INDEX: "0"
           CHANGED_LINES_BASE: ${{ inputs.batch_base_sha || github.event.pull_request.base.sha || 'origin/main' }}
         run: ./scripts/check linux-clang-development --tidy-changed --base "$CHANGED_LINES_BASE"
       - name: Review complete stable analyzer baseline
@@ -1427,7 +1423,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: analysis-${{ matrix.shard }}
+          name: analysis
           path: out/quality/analysis/
           if-no-files-found: error
           retention-days: 14

@@ -88,7 +88,8 @@ constexpr float32 HOLLOW_RADIUS = 2.5F;
     const float32 b = elevation[corner + 1];
     const float32 c = elevation[corner + grid.Columns];
     const float32 d = elevation[corner + grid.Columns + 1];
-    return u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
+    // The (0,0)-(1,1) diagonal of docs/architecture/terrain.md.
+    return u >= v ? a + (b - a) * u + (d - b) * v : a + (d - c) * u + (c - a) * v;
 }
 
 /// Overlapping waves with many pits and divides.

@@ -29,6 +29,10 @@ inline constexpr usize MAX_TOTAL_TEXTURE_BYTES = usize{32} * 1024 * 1024;
 /// Most analytic surfaces (spheres, unbounded planes and half-planes) in a version 21 or later bundle and in one
 /// rendered scene. Every ray query tests each of them.
 inline constexpr uint32 MAX_ANALYTIC_SURFACES = 256;
+/// Most cooked foliage sets, one per terrain, in a version 24 bundle.
+inline constexpr uint32 MAX_FOLIAGE_SETS = 64;
+/// Most mesh parts drawn from the foliage sets of a version 24 bundle.
+inline constexpr uint32 MAX_FOLIAGE_PARTS = 256;
 /// Most vertices per mesh and combined across all meshes.
 inline constexpr uint32 MAX_VERTICES = 500000;
 /// Most indices per mesh.

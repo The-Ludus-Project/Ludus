@@ -11,11 +11,12 @@ RenderLoadJob::RenderLoadJob(const QString& root,
                              foundation::uint64 generation,
                              bool launch,
                              QObject* parent,
-                             const TerrainMaterialCache& previousMaterials)
+                             const TerrainMaterialCache& previousMaterials,
+                             const WorldFoliageCache& previousFoliage)
     : QObject(parent), Root_(root), World_(world), Generation_(generation), Launch_(launch)
 {
-    const auto load = [this, previousMaterials]() {
-        Success_ = RenderScene::Load(Root_, World_, Scene_, Error_, true, previousMaterials);
+    const auto load = [this, previousMaterials, previousFoliage]() {
+        Success_ = RenderScene::Load(Root_, World_, Scene_, Error_, true, previousMaterials, previousFoliage);
     };
 #if defined(Q_OS_WASM)
     QTimer::singleShot(0, this, [this, load]() {
