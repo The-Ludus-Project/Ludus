@@ -19,12 +19,16 @@ import subprocess
 import tempfile
 
 
-def hdr_decoder():
+def hdr_module():
     path = Path(__file__).resolve().parents[3] / "scripts/reference-hdr"
     loader = importlib.machinery.SourceFileLoader("acceptance_hdr", str(path))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
-    return module.decode
+    return module
+
+
+def hdr_decoder():
+    return hdr_module().decode
 
 
 def digest(data):

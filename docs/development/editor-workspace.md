@@ -5521,6 +5521,14 @@ shortens tracing time but does not reduce the memory needed to prepare the scene
 If RT1 fails, the editor cancels any unfinished comparison and re-enables capture
 settings. Any reference samples already taken remain available.
 
+A thin pane, such as flat window glass, lets the Sun, point, spot and analytic
+area lights pass straight through, dimmed by the pane. Solid glass and water still
+block those lights. When that happens the status says **Light is missing behind
+solid glass** and gives the share of samples it affected, and the comparison JSON
+records the count as `glassBlockedLightSamples`. For a flat pane, use a thin
+dielectric material (pbrt `thindielectric`) instead of a closed glass box. See
+[Delta lights through clear panes](../architecture/renderer-systems.md#delta-lights-through-clear-panes).
+
 The scene's authored analytic lights and its environment (map or constant) are
 supplied to the integrator. Emissive surfaces light the scene as true area
 emitters. The raster viewport's area-light proxies are not built or passed, which would

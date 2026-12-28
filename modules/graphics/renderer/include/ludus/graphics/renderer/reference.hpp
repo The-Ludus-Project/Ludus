@@ -786,7 +786,7 @@ struct ReferenceCaptureInfo final
     ludus::foundation::uint64 CommittedSamples = 0;
     /// Accepted primary/continuation queries, excluding visibility queries.
     ludus::foundation::uint64 ClosestQueries = 0;
-    /// Accepted opacity-filtered visibility queries.
+    /// Accepted opacity-filtered visibility queries. A shadow segment that crosses panes counts once.
     ludus::foundation::uint64 VisibilityQueries = 0;
     /// Zero-area world triangles retained for stable source primitive identity but omitted from transport.
     /// Their presence does not reject an otherwise valid scene. Matches across CPU and GPU reference paths.
@@ -795,6 +795,11 @@ struct ReferenceCaptureInfo final
     ludus::foundation::uint64 NullBsdfSamples = 0;
     /// Paths ended by compensated roulette.
     ludus::foundation::uint64 RouletteTerminations = 0;
+    /// Path samples in which solid glass blocked a directional, point, spot or analytic area light that no opaque
+    /// surface blocks. The capture misses that light: shadow rays cross thin panes, but refraction at solid glass bends
+    /// the path to the light. A segment that crosses more than 64 dielectric triangles counts too. Zero for optical and
+    /// strand captures, whose connections do not cross panes.
+    ludus::foundation::uint64 GlassBlockedLightSamples = 0;
     /// Invalid PDF/nonfinite contributions; any such event fails the uncommitted tile.
     ludus::foundation::uint64 InvalidContributions = 0;
     /// Pixel index of the last invalid contribution, meaningful only after failure.

@@ -36,6 +36,7 @@ namespace format = ludus::content::scene_format;
 
 inline constexpr uint32 SPIRV_VERSION_1_3 = 0x00010300U;
 inline constexpr usize MAX_CAPTURE_STEPS = 10000;
+inline constexpr float32 GLASS_INDEX = 1.5F;
 
 inline rhi::ShaderDescription
 MakeShaderArtifact(rhi::ShaderStage stage, std::string_view source, std::string_view entry) noexcept
@@ -236,6 +237,19 @@ struct Rt1TraceSession final
         description.Scattering.K[2] = 3.0F;
         description.Scattering.AlphaU = 0.05F;
         description.Scattering.AlphaV = 0.05F;
+        MaterialVersion version{};
+        LightSelection selection{};
+        REQUIRE(Renderer.CreateLitMaterial(LitProgram, description, version, selection) == rhi::RasterStatus::Ready);
+        return version;
+    }
+
+    MaterialVersion CreateGlassMaterial(format::MaterialModel model)
+    {
+        LitMaterialDescription description{};
+        description.Surface.Tint = {1.0F, 1.0F, 1.0F, 1.0F};
+        description.Scattering = format::MakeDielectricScattering(model, { .IndexD = GLASS_INDEX });
+        description.Scattering.AlphaU = format::MIN_MATERIAL_ALPHA;
+        description.Scattering.AlphaV = format::MIN_MATERIAL_ALPHA;
         MaterialVersion version{};
         LightSelection selection{};
         REQUIRE(Renderer.CreateLitMaterial(LitProgram, description, version, selection) == rhi::RasterStatus::Ready);

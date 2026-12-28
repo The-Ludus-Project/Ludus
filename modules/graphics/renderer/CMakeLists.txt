@@ -189,6 +189,7 @@ target_link_libraries(ludus_graphics_renderer PUBLIC Ludus::WorldCells Ludus::Co
     PUBLIC Ludus::FoundationMemory
     PRIVATE Ludus::GraphicsTerrain Ludus::FoundationContainers Ludus::FoundationProfiling Ludus::FoundationThreadingProfiling Ludus::FoundationTime Ludus::Resources)
 # CPU reference paths and their test oracles use the same non-contracted arithmetic.
+target_sources(ludus_graphics_renderer PRIVATE src/reference_pane_shadow.cpp)
 target_compile_options(ludus_graphics_renderer PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
 ludus_apply_project_defaults(ludus_graphics_renderer)
 if(EMSCRIPTEN)
