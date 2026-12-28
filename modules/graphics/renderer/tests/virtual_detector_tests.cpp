@@ -513,7 +513,23 @@ TEST_CASE("A distance field leaves a detector unmeasured instead of being ignore
     inputs.Fields = {&field, 1};
     const renderer::VirtualDetectorSource source = renderer::ResolveVirtualDetectorSource(inputs);
     CHECK(source.Status == VirtualDetectorStatus::FieldGeometry);
-    CHECK(source.LightId == 0);
+    CHECK(source.LightId == testing::BENCH_LIGHT_ID);
+}
+
+TEST_CASE("A scene with too many edges for the detector keeps its light for other estimators",
+          "[renderer][virtual-detector][planar-mask]")
+{
+    DetectorBench bench;
+    bench.Light.Kind = renderer::LightKind::Point;
+    bench.Light.Position = {0, 0, 2};
+    bench.AddMask(testing::BENCH_DOUBLE_SLIT, {});
+    CHECK(renderer::ResolveVirtualDetectorSource(bench.MakeInputs()).Status == VirtualDetectorStatus::Measured);
+    bench.AddSurface(AnalyticSurfaceKind::HalfPlane, {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, -0.5F}});
+    const renderer::VirtualDetectorSource source = renderer::ResolveVirtualDetectorSource(bench.MakeInputs());
+    CHECK(source.Status == VirtualDetectorStatus::EdgeCapacity);
+    CHECK(source.LightId == testing::BENCH_LIGHT_ID);
+    CHECK(source.IsPlaneWave == false);
+    CHECK(source.PositionOrDirectionWorld == bench.Light.Position);
 }
 
 TEST_CASE("Two lit lights leave a detector without a coherence group", "[renderer][virtual-detector]")

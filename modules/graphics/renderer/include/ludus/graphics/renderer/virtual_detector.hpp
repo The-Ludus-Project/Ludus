@@ -96,7 +96,8 @@ struct VirtualDetectorSource final
     /// Measured, or the reason that leaves every cell unresolved: SourceCount, SourceKind, SourceExtent, EdgeCapacity,
     /// VoxelGeometry or FieldGeometry.
     VirtualDetectorStatus Status = VirtualDetectorStatus::SourceCount;
-    /// Identity of the light, and so of the coherence group that all cells share. Zero unless Status is Measured.
+    /// Identity of the light, and so of the coherence group that all cells share. Zero for SourceCount, SourceKind and
+    /// SourceExtent. The geometry reasons keep the light, which a graph with an estimator of its own can still use.
     foundation::uint64 LightId = 0;
     bool IsPlaneWave = false; ///< The light is directional: a unit plane wave.
     /// Position of a point light in metres, or the unit propagation direction of a directional light.

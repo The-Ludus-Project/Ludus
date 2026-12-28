@@ -493,6 +493,17 @@ VirtualDetectorSource ResolveVirtualDetectorSource(const SceneShaderInputs& inpu
         source.Status = VirtualDetectorStatus::SourceExtent;
         return source;
     }
+    source.IsPlaneWave = light.Kind == LightKind::Directional;
+    source.PositionOrDirectionWorld = light.Position;
+    if (source.IsPlaneWave == true &&
+        math::TryNormalize(light.Direction, source.PositionOrDirectionWorld) != math::MathStatus::Success)
+    {
+        source = {};
+        source.Status = VirtualDetectorStatus::SourceKind;
+        return source;
+    }
+    source.LightId = light.SourceId;
+    // The remaining limits belong to this estimator. The light stays resolved for a graph with an estimator of its own.
     if (inputs.Voxels.IsEmpty() == false)
     {
         source.Status = VirtualDetectorStatus::VoxelGeometry;
@@ -513,17 +524,7 @@ VirtualDetectorSource ResolveVirtualDetectorSource(const SceneShaderInputs& inpu
         source.Status = VirtualDetectorStatus::EdgeCapacity;
         return source;
     }
-    source.IsPlaneWave = light.Kind == LightKind::Directional;
-    source.PositionOrDirectionWorld = light.Position;
-    if (source.IsPlaneWave == true &&
-        math::TryNormalize(light.Direction, source.PositionOrDirectionWorld) != math::MathStatus::Success)
-    {
-        source = {};
-        source.Status = VirtualDetectorStatus::SourceKind;
-        return source;
-    }
     source.Status = VirtualDetectorStatus::Measured;
-    source.LightId = light.SourceId;
     return source;
 }
 Status MeasureVirtualDetector(const RenderGraphSceneDescription& scene,
