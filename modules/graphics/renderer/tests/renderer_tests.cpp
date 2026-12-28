@@ -44,7 +44,7 @@ extern uint32 PendingToken;
 extern StartupError ImmediateError;
 extern FrameStatus NextFrame;
 extern Backend ActiveKind;
-extern bool SelectionSupported;
+extern bool IsSelectionSupported;
 } // namespace ludus::graphics::rhi::backend
 namespace
 {
@@ -89,7 +89,7 @@ struct Session
         rhi::backend::ImmediateError = rhi::StartupError::None;
         rhi::backend::NextFrame = rhi::FrameStatus::Ready;
         rhi::backend::ActiveKind = backend;
-        rhi::backend::SelectionSupported = true;
+        rhi::backend::IsSelectionSupported = true;
         rhi::DeviceDescription deviceDescription;
         deviceDescription.Storage = storage;
         REQUIRE(rhi::CreateDevice({}, {}, deviceDescription, Device, Surface) == rhi::DeviceStatus::Pending);
@@ -1863,6 +1863,8 @@ TEST_CASE("Terrain LOD follows camera motion on a retained snapshot", "[renderer
             }
         }
     }
+    // This off-grid peak disappears from both reduced index ranges.
+    positions[15 * EDGE + 15].Y = 0.001F;
     rr::SceneItem item;
     item.SourceId = 1;
     const rr::MeshDescription grid{positions.GetData(),
@@ -1886,6 +1888,10 @@ TEST_CASE("Terrain LOD follows camera motion on a retained snapshot", "[renderer
         REQUIRE(session.Renderer.PrepareView(snapshot, description, view, report) == rhi::RasterStatus::Ready);
         CHECK(report.Visible == 1);
         CHECK(report.LodObjects == expected);
+        CHECK(report.TerrainErrorMetres <= description.MaximumTerrainErrorMetres);
+        CHECK(report.TerrainErrorPixels <= 2);
+        CHECK((report.TerrainErrorMetres >= 0.001) == (expected != 0));
+        CHECK((report.TerrainErrorPixels > 0) == (expected != 0));
         rhi::SubmissionToken completion;
         REQUIRE(session.Renderer.Submit(view, session.Surface, completion) == rhi::RasterStatus::Ready);
         REQUIRE(session.Renderer.Release(view) == rhi::RasterStatus::Ready);
@@ -1896,6 +1902,14 @@ TEST_CASE("Terrain LOD follows camera motion on a retained snapshot", "[renderer
     checkView(6, 1);
     checkView(12, 1);
     checkView(1, 0);
+    description.MaximumTerrainErrorMetres = -1;
+    rr::PreparedView rejected;
+    rr::ViewReport ignored;
+    CHECK(session.Renderer.PrepareView(snapshot, description, rejected, ignored) ==
+          rhi::RasterStatus::InvalidDescription);
+    description.MaximumTerrainErrorMetres = 0;
+    checkView(12, 0);
+    description.MaximumTerrainErrorMetres = rr::ViewDescription::DEFAULT_TERRAIN_ERROR_METRES;
     description.ShadowCasters = true;
     checkView(12, 0);
     description.ShadowCasters = false;

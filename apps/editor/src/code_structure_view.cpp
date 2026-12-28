@@ -4,6 +4,7 @@
 #include "internal/code_keymap.h"
 #include "internal/code_navigation.h"
 #include "internal/code_text.h"
+#include "internal/code_whitespace_map.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -36,6 +37,37 @@ constexpr int32 MAXIMUM_STORED_FOLDS = 12000;
 QString HashFoldHeader(const QTextBlock& block)
 {
     return QString::fromLatin1(QCryptographicHash::hash(block.text().toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+/// The first character of `line` that is not a space, or 0 on a blank line.
+[[nodiscard]] int32 FindFirstToken(const QString& line)
+{
+    for (int32 index = 0; index < line.size(); ++index)
+    {
+        if (line.at(index).isSpace() == false)
+        {
+            return index;
+        }
+    }
+    return 0;
+}
+
+/// The last opening bracket of a fold's first line, or its last character that is not a space.
+[[nodiscard]] int32 FindFoldOpening(const QString& line)
+{
+    int32 last = 0;
+    for (int32 index = static_cast<int32>(line.size()) - 1; index >= 0; --index)
+    {
+        const QChar character = line.at(index);
+        if (character == QLatin1Char('{') || character == QLatin1Char('(') || character == QLatin1Char('['))
+        {
+            return index;
+        }
+        if (last == 0 && character.isSpace() == false)
+        {
+            last = index;
+        }
+    }
+    return last;
 }
 } // namespace
 
@@ -1086,6 +1118,56 @@ void CodeStructureView::RestoreMappedFolds(const QList<CodeFoldEditRange>& folds
         addCollapsed({endpoints.value(fold.OpeningByte), endpoints.value(fold.ClosingByte), fold.Kind, fold.Label});
     }
     refreshVisibility();
+}
+
+QList<CodeFoldPosition> CodeStructureView::MapFolds(const CodeWhitespaceMap& map) const
+{
+    QList<CodeFoldPosition> mapped;
+    mapped.reserve(mCollapsed.size());
+    for (const CollapsedFold& fold : mCollapsed)
+    {
+        const QTextBlock first = fold.First.block();
+        const QTextBlock last = fold.Last.block();
+        const int32 opening = first.position() + FindFoldOpening(first.text());
+        const int32 closing = last.position() + FindFirstToken(last.text());
+        // A position inside a token, or just before one, never moves off its line.
+        const int32 mappedOpening = map.MapSelection({ .Anchor = opening, .Caret = opening + 1 }).Anchor;
+        const int32 mappedClosing = map.MapSelection({ .Anchor = closing, .Caret = closing + 1 }).Anchor;
+        mapped.append(
+        {
+            .Opening = mappedOpening,
+            .Closing = mappedClosing,
+            .Kind = fold.Kind,
+            .Label = fold.Label,
+        });
+    }
+    return mapped;
+}
+
+void CodeStructureView::RestoreFoldPositions(const QList<CodeFoldPosition>& folds)
+{
+    if (folds.isEmpty() == true)
+    {
+        return;
+    }
+    const QTextDocument* document = mEditor->document();
+    mCollapsed.clear();
+    for (const CodeFoldPosition& fold : folds)
+    {
+        addCollapsed({document->findBlock(fold.Opening).blockNumber(),
+                      document->findBlock(fold.Closing).blockNumber(),
+                      fold.Kind,
+                      fold.Label});
+    }
+    // Lines moved since the last refresh, so its extent no longer covers every line it hid.
+    mPreviousFirstHiddenLine = 0;
+    mPreviousLastHiddenLine = document->blockCount();
+    refreshVisibility();
+}
+
+QTextCursor CodeStructureView::GetFirstVisibleLine() const
+{
+    return QTextCursor(mEditor->firstVisibleBlock());
 }
 
 void CodeStructureView::RestoreFolds(const QJsonArray& records)

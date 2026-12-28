@@ -1,6 +1,7 @@
 #include "internal/render_graph_pipeline.h"
 #include "design_tokens.h"
 #include "internal/property_panel_fit.h"
+#include "internal/window_teardown.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -586,6 +587,11 @@ void RenderGraphPipelineEditor::AddOptionsEditor(QWidget* editor)
 void RenderGraphPipelineEditor::ShowParts()
 {
     constexpr int32 SHADER_TAB = 2;
+    // A field that commits while its window is destroyed refreshes the assigned shaders, which rebuilds the parts.
+    if (IsWindowBeingDestroyed(*this) == true)
+    {
+        return;
+    }
     if (mPartsOrNull != nullptr)
     {
         mPartsOrNull->hide();

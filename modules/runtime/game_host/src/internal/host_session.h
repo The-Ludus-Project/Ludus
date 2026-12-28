@@ -187,6 +187,9 @@ private:
     // Present one frame: the World path for a WorldFrame module with prepared content, otherwise the clear colour.
     [[nodiscard]] RunResult presentFrame(FramePresenter& inoutPresenter) noexcept;
     [[nodiscard]] bool updateGame(bool shouldAdvance) noexcept;
+    // Running only: account for an interrupted tick that the script debugger has finished, before a command
+    // pauses or replaces the module. Returns false when that Update suspended again or failed.
+    [[nodiscard]] bool settleInterruptedTick() noexcept;
     [[nodiscard]] bool createInitial(game_api::ByteView authored) noexcept;
 
     // Whether the active module advertises the Reload capability (gates calls to
@@ -209,6 +212,8 @@ private:
     bool mIsQuiesced = false;
     bool mIsStepRequested = false;
     bool mIsScriptPaused = false;
+    // An advancing Update suspended, and no later Update has accounted for its tick.
+    bool mHasInterruptedTick = false;
     bool mIsFastForwarding = false;
     bool ReadyEmitted_ = false;
     bool mHasReceivedHello = false;
