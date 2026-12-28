@@ -233,6 +233,213 @@ extension must provide matched frozen inputs and the same declared integral
 under the [paired CPU/GPU contract](renderer-systems.md#cpu-and-gpu-reference-implementation-requirement).
 Use raw scene-linear comparisons before temporal or display filtering.
 
+### Height fog and one local volume
+
+In **World**, add an **Atmosphere**, bind a directional **Sun** and choose
+**Engine Raster** with a perspective camera. The following fields are optional.
+Existing Worlds start clear.
+
+- **Height extinction** adds extinction at ground level in inverse metres.
+  **Fog scale height** is the vertical distance in metres over which that
+  value falls by a factor of e. **Climate fog** takes both numbers from the
+  same reference weather sample as the cloud base while a climate is mounted.
+  A zero climate scale selects 100 m. Manual values remain in the World.
+- Set **Fog volume** to a Transform entity and **Local extinction** to a
+  positive value in inverse metres. Inside the box the two extinctions add.
+  **Fog albedo** in [0, 1] applies to both. A **Fog shelter** cuts a dry
+  interval out of both media on the view and light rays. Looking through
+  a window still shows the exterior segment.
+- **Fog light** selects one static point light for the local box. Its RGB
+  intensity in candela, range and position come from the saved light.
+  Assign **Fog blocker** and **Second fog blocker** to opaque boxes to cast
+  light shafts. Each box uses the referenced Transform position for its
+  centre and positive XYZ scales for its full dimensions in World metres.
+  These axis-aligned proxies ignore rotation and mesh shape. A unit cube
+  with no rotation matches the proxy. Arbitrary geometry still terminates
+  the view at opaque depth.
+- The World feature **Height and local fog** reports an omission on other
+  graphs, orthographic views, an Atmosphere without scene lighting or the
+  experimental voxel cloud. The saved World keeps the inputs. No blended,
+  reflected or reference path is qualified by these raster checks.
+
+The camera and Play use the same packed camera-relative boxes. The
+scene-linear sky and deferred surface resolve share the march. Its end is
+the earlier of the ray boundary and the farthest fog contribution. Height
+fog has a 2048 m range and the local box has its own extent. The march
+uses 16 steps over the prefix outside the box and 32 over the clipped
+local chord, cutting steps at the shelter, height limit and cloud faces.
+The renderer API's `MinimumLocalStepMetres` can enlarge the stride for
+convergence tests. The default is zero. Every frame rebuilds the ray from
+the current view without jitter or history.
+
+A local-only chord ending within 64 m with no shelter or cloud and the
+point inside the box uses a shorter calculation. It holds the air at
+midpoint altitude, samples the Sun four times and samples the point
+light 32 times. A stride override uses the general march. Within four
+strides of the point light both paths integrate the clamped inverse-square
+factor along the step, including its one-centimetre core. The range window,
+light visibility and other attenuation still use the midpoint.
+
+Each step sums air, cloud and fog optical depths and source terms before
+applying the exponential weight above. The clear-air prefix is subtracted
+from the existing background before applying the excess transmission to
+the remainder. A cloud piece crossing the end of the prefix resumes there.
+The point source uses isotropic single scattering, the raster range window
+and inverse-square falloff. The light chord includes both fog components
+and air at the sample altitude. A sample in either blocker shadow is dark
+to the point light. The Sun uses the atmosphere table and the fog optical
+depth toward it. This profile does not update surface lighting, resolve
+general mesh shadows on fog or model multiple scattering in fog.
+
+#### Replay the window
+
+Open [the saved World](https://github.com/The-Ludus-Project/Ludus/blob/develop/tests/fixtures/first_play/fog-window.world.json).
+Look along negative Z from (0, 2, 0) m through the opening. Move to
+(0, 2, −5) m and return. Inspect the two screens beside the warm shaft
+and the distant receiver. The `[fog]` Editor test captures these views
+at 720p and 1080p and prepares the same World for Play. Set
+`LUDUS_EDITOR_FOG_CAPTURE` to an output directory to retain the PNGs and
+`window.luplay`. Configure the installed SDK consumer in
+`tests/sdk_consumer/world_features` with `-DLUDUS_FOG_SNAPSHOT=<absolute
+path to window.luplay>` to replay the cooked geometry after a cut and
+resize. The return pixel must match the initial pixel and differ from
+the clear control. With the capture directory set, the Editor also
+replays 20 diagnostic views of the cooked scene's geometry. The SDK
+consumer runs the same camera and medium changes with tone mapping
+and antialiasing disabled for the linear checks.
+
+Run `ludus_renderer_render_tests "[fog]"` for linear RGBA8 probes and
+`ludus_renderer_render_tests "[fog-cost]"` for alternating 1080p timing.
+The light test projects each blocker's four XZ corners onto the view line
+and independently integrates the visible intervals with 32,768 midpoints.
+The maximum absolute error limit is 0.025, with a one-code limit for
+shadow and empty controls and 3% for signed aggregate energy error.
+Absorption and homogeneous scattering allow two readback codes, and
+changing the step partition allows one. The grazing test uses the clear
+sky or opaque measurement at that endpoint and checks the common
+foreground contribution against solar quadrature.
+
+#### Fog measurements
+
+These captures show the same saved World on an eight-core Apple M5 GPU,
+macOS 26.6 (25G72), in the native Editor on 2026-12-28. The darker regions
+are the two point-light shadows. The steps visible near the blockers are
+a limitation of binary visibility at 32 midpoints.
+
+| From shelter at 720p | After the cut at 1080p |
+| --- | --- |
+| ![Warm exterior shaft through a dry window](../assets/renderer/fog-window.png) | ![View inside the local fog with two screens on the right](../assets/renderer/fog-exterior.png) |
+
+The 720p return PNG matched byte for byte. The relocated SDK consumer
+read RGB (86, 71, 37) at 640 × 360, (83, 70, 38) after the cut at
+320 × 180 and (86, 71, 37) on return. Disabling fog gave (129, 118, 87).
+These are display checks. The following errors use the linear renderer
+probes.
+
+- The maximum shaft error was 0.00684 and the signed energy error was
+  +0.20%. A 16-sample trial lost 0.03417 on the narrow opening and was
+  rejected. At 32 samples the fully shadowed control stayed within one
+  code. The overlap test also splits a red and green emitting cloud
+  inside a step and checks each source with the combined extinction.
+- For a seven-metre chord the one-step, seven equal steps and 2 + 2 + 2 + 1 m
+  partitions agreed within one code. With extinction 0, 0.00001, 0.15
+  and 2 per metre, respectively, the installed replay's green channel
+  read 122, 122, 146 and 43 for **every** partition. The Editor repeated
+  the controls within one code. The renderer separately checked radiance
+  on black and transmission from the difference against a 0.25 backdrop.
+- Two parallel rays 4 cm apart cross a moving side face of a 4 m box
+  before the saved receiver. At extinction 0.5 per metre the split pair
+  should transmit 1 and 0.135335, averaging 0.567668. Averaging optical
+  depths would transmit 0.367879 on both. The installed SDK read 56/56
+  and 8/57 in linear green. Clipping the chord at 2 m gave 21/57 on
+  the dense side. With optical depth 1 on both rays it read 21/56 and
+  21/57. Only the two uniform positions of the three-position sweep
+  admit a common value. The production march evaluates both rays
+  separately. No homogeneous-cell shortcut was adopted.
+- The grazing test swept slopes −0.002, 0 and +0.002 at solar elevation
+  sine 0.05. The common foreground contribution agreed within two codes
+  for the sky and the 500 m silhouette. A ray aimed at the point source
+  with 0.5 cd also matched 131,072-sample quadrature within two codes
+  on both integration paths.
+
+The table shows two runs of 20 alternating, warmed samples per case,
+1920 × 1080, full-screen opaque receiver at 12 m. Times are milliseconds.
+Concurrent workloads on the host varied. The 2.5 ms incremental target
+was missed in both runs. Solar fog alone accounts for much of the cost.
+Adding the two blocker tests did not dominate the march. Every case used
+110,471,176 live resource bytes after completion. The shared device
+high-water mark was 110,473,512 bytes, including the clear control.
+There is no history allocation.
+
+| Case | Median resolve, run 1 / 2 | p95 resolve, run 1 / 2 | p95 whole frame, run 1 / 2 |
+| --- | ---: | ---: | ---: |
+| Clear | 9.29 / 9.40 | 29.72 / 21.95 | 30.01 / 22.01 |
+| Local, Sun only | 25.27 / 24.57 | 53.91 / 72.55 | 54.22 / 72.61 |
+| Point light, no blockers | 30.84 / 30.34 | 62.86 / 87.10 | 63.34 / 87.17 |
+| Narrow shaft | 33.81 / 33.51 | 60.20 / 72.68 | 60.58 / 72.75 |
+| Overlapping shadows | 33.98 / 34.12 | 50.38 / 59.44 | 50.67 / 59.51 |
+| Height and narrow shaft | 140.36 / 139.74 | 161.13 / 175.29 | 161.49 / 175.36 |
+
+#### Fog sampling comparison
+
+Run `ludus_renderer_render_tests "[fog-resampling]"` on a GPU with
+compute storage and timestamps. This isolated 1080p comparison charges
+both construction and resolution of a full green radiance and transmission
+image. It excludes the rest of the deferred frame. Each variant starts
+with the same point and fog as the shaft probe, symmetric blocker offsets
+of 0.625 m and a one-centimetre light core. It uses a wider view to include
+the projected light. The fixed control here uses ordinary midpoints to
+show the error that led to the near-light correction in the renderer.
+
+The radial candidate uses 1,024 epipolar lines with 8-pixel spacing along
+each line. It marches directly at depth jumps, within the first radial
+cell, outside the sample domain or when projection fails. The frustum
+candidates store cumulative radiance and transmission in 8 × 8 pixel
+columns and interpolate in depth at each pixel's own endpoint. The wall
+and the rear surface at pixels 960 and 961 share a column. Reference
+radiances were 0.06003 and 0.09343. At pixel 1203 on the same rear plane
+the reference was 0.30779.
+
+| Sampling | p95 ms, run 1 / 2 | Live and peak bytes | Wall / rear | Same-depth shaft | Light centre |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32 midpoints | 9.67 / 12.57 | 33,177,648 | 0.05983 / 0.09296 | 0.30325 | 36.37 |
+| Radial | 1.73 / 2.15 | 41,041,968 | 0.05983 / 0.09296 | 0.30329 | 36.37 |
+| 16 slices | 1.03 / 1.15 | 41,472,048 | 0.05251 / 0.06105 | 0.31190 | 7.99 |
+| 32 slices | 1.56 / 1.30 | 49,766,448 | 0.06276 / 0.09812 | 0.33047 | 14.47 |
+
+At 384 × 216, crossing a slice face from −2.99 to −3.01 m gave
+absolute shaft errors up to 0.02072 for 16 slices and 0.00702 for
+32. The constant-source control stayed within 0.0011. Through the
+window the four results were 0.09430, 0.09430, 0.09781 and 0.10420
+against 0.09582. The projection at the eye plane used the direct
+fallback. The centre reference of 222.6 exposes the severe loss of all
+four midpoint variants. Keep the corrected direct path in World and
+Play. Neither interpolation candidate is enabled.
+
+#### Reduced WebGPU fog probe
+
+Use the build's `luslc` and pinned `slangc`, Node 22 or newer and
+`CHROME` pointing to a WebGPU-capable Chromium. From the repository root
+run the following commands with an existing `out` directory.
+
+```sh
+luslc lower --include-directory modules/graphics/renderer/shaders --style strict \
+  --output out/fog-window.slang tests/sdk_consumer/world_features/fog_window.lusl
+slangc out/fog-window.slang -DLUDUS_ATMOSPHERE_SURFACE=0 \
+  -I tests/sdk_consumer/world_features -I modules/graphics/renderer/shaders \
+  -I modules/foundation/math/shaders -I modules/graphics/rhi/shaders \
+  -entry FogMain -stage fragment -target wgsl -o out/fog-window.wgsl
+node tests/sdk_consumer/world_features/fog_window.mjs out/fog-window.wgsl
+```
+
+Chromium 140 on the same Mac reported Apple metal-3 with fallback false.
+Six RGBA32Float pixels exercised the renderer's fog function with a dark
+Sun. Green radiance was 0.26082 unblocked, 0.10886 through the gap,
+0.17714 with coincident blockers and 0 fully blocked. All four excess
+transmissions were 0.30119. The dry interval gave 0.21630 at 11 m and
+0.57100 at 5 m. This probe covers the shader only. Browser Editor,
+packaged browser Play and browser performance remain unqualified.
+
 ### Controlled cloud layer
 
 The first cloud profile ([#1319](https://github.com/The-Ludus-Project/Ludus/issues/1319))

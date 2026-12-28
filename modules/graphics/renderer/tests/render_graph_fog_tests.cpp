@@ -384,7 +384,28 @@ TEST_CASE("A low Sun and a distant silhouette keep the same foreground fog on sk
             const usize index = GetPixel(WIDTH / 2, HEIGHT / 2) + 1;
             const float64 observed = scene.Draw({})[index] * READBACK_STEP;
             const float64 boundary = clear[index] * READBACK_STEP;
-            CAPTURE(slope, isSky, boundary, observed, expected);
+            const float64 altitude = EYE_HEIGHT / CLOUD_METRES_PER_KILOMETRE;
+            const math::Vector3d sunWorld = ToDouble(camera.Atmosphere.DirectionToSunWorld);
+            const EarthSkyIntegral air =
+                isSky == true ? IntegrateEarthSky(altitude, ToDouble(directionWorld), sunWorld, 1)
+                              : IntegrateEarthSkySegment({0, EARTH_GROUND_RADIUS_KILOMETRES + altitude, 0},
+                                                         ToDouble(directionWorld),
+                                                         sunWorld,
+                                                         1,
+                                                         DISTANCE / CLOUD_METRES_PER_KILOMETRE);
+            const float64 expectedL = expected + transmission * 2 * air.Radiance;
+            const float64 expectedT = transmission * air.Transmittance;
+            const float64 combined = expectedL + (isSky == true ? 0 : 0.4 * expectedT);
+            CAPTURE(slope, isSky, boundary, observed, expected, expectedL, expectedT, combined);
+            CHECK(math::Abs(observed - combined) <= 2 * READBACK_STEP);
+            if (isSky == false)
+            {
+                scene.SetBackdrop(directionWorld, DISTANCE, {});
+                const float64 radiance = scene.Draw({})[index] * READBACK_STEP;
+                CHECK(math::Abs(radiance - expectedL) <= 2 * READBACK_STEP);
+                CHECK(math::Abs(observed - radiance - 0.4 * expectedT) <= 2 * READBACK_STEP);
+                scene.SetBackdrop(directionWorld, DISTANCE, {0.4F, 0.4F, 0.4F});
+            }
             REQUIRE(boundary < 1);
             CHECK(math::Abs(observed - boundary * transmission - expected) <= 2 * READBACK_STEP);
             camera.Atmosphere.Fog = {};

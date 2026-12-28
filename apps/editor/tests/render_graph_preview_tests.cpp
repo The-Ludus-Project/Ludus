@@ -11693,14 +11693,22 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
                              const QString& size,
                              int32 height,
                              float32 extinction = 0,
-                             float32 stride = 0) {
+                             float32 stride = 0,
+                             const ludus::testing::FogProbe* probeOrNull = nullptr) {
         const int32 index = sizeOrNull->findText(size);
         REQUIRE(index >= 0);
         const uint64 revision = graphOrNull->GetPresentedRevision();
-        if (stride > 0)
+        if (stride > 0 || probeOrNull != nullptr)
         {
             RenderScene control = source.MakeSequencePreviewScene();
-            ludus::testing::SetFogPartition(control.Atmosphere, extinction, stride);
+            if (probeOrNull != nullptr)
+            {
+                probeOrNull->Apply(control.Atmosphere);
+            }
+            else
+            {
+                ludus::testing::SetFogPartition(control.Atmosphere, extinction, stride);
+            }
             // A saved edit normally changes the scene identity. These synthetic controls share its assets.
             control.Identity = name.toUtf8();
             REQUIRE(source.SetScene(control) == true);
@@ -11708,22 +11716,24 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
         sizeOrNull->setCurrentIndex(index);
         QJsonObject navigation = source.Navigation();
         navigation.insert(QStringLiteral("camera"), QString{});
-        navigation.insert(QStringLiteral("eyeX"), 0);
+        const float32 x = probeOrNull == nullptr ? 0 : probeOrNull->EyeX;
+        const float32 halfAngle = probeOrNull == nullptr ? 0 : std::asin(probeOrNull->Sine) * 0.5F;
+        navigation.insert(QStringLiteral("eyeX"), x);
         navigation.insert(QStringLiteral("eyeY"), 2);
         navigation.insert(QStringLiteral("eyeZ"), eyeZ);
-        navigation.insert(QStringLiteral("rotationX"), 0);
+        navigation.insert(QStringLiteral("rotationX"), std::sin(halfAngle));
         navigation.insert(QStringLiteral("rotationY"), 0);
         navigation.insert(QStringLiteral("rotationZ"), 0);
-        navigation.insert(QStringLiteral("rotationW"), 1);
+        navigation.insert(QStringLiteral("rotationW"), std::cos(halfAngle));
         source.RestoreNavigation(navigation);
         renderer::ViewDescription view;
         const auto hasPresented = [&]() {
             workspace.ServicePreview();
             return graphOrNull->GetPresentedRevision() > revision && graphOrNull->TryGetPresentedView(view) == true &&
                    view.CameraPosition.Z == static_cast<float32>(eyeZ) && view.CameraPosition.Y == 2 &&
-                   view.Atmosphere.Fog.MinimumLocalStepMetres == stride &&
-                   (stride > 0 ? view.Atmosphere.Fog.LocalExtinctionPerMetre == extinction
-                               : view.Atmosphere.Fog.LocalExtinctionPerMetre > 0) &&
+                   view.Atmosphere.Fog.MinimumLocalStepMetres == stride && view.CameraPosition.X == x &&
+                   (stride > 0 || probeOrNull != nullptr ? view.Atmosphere.Fog.LocalExtinctionPerMetre == extinction
+                                                         : view.Atmosphere.Fog.LocalExtinctionPerMetre > 0) &&
                    (graphOrNull->HasGpuFrame() == true ? viewportOrNull->GetPresentedGraphFrameSerial() ==
                                                              graphOrNull->GetDisplayFrames().GetLatestSerial()
                                                        : graphOrNull->GetImage().height() == height);
@@ -11733,7 +11743,7 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
         INFO(graphOrNull->GetStatus().toStdString());
         INFO(workspace.GetRenderProblem().toStdString());
         REQUIRE(isPresented == true);
-        if (stride == 0)
+        if (stride == 0 && probeOrNull == nullptr)
         {
             CHECK(view.Atmosphere.Fog.LightRangeMetres == 16);
             CHECK(view.Atmosphere.Fog.SecondBlocker.HalfSizeWorld.Z > 0);
@@ -11767,6 +11777,16 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
             CAPTURE(extinction, stride, first, green);
             CHECK(std::abs(first - green) <= 1);
         }
+    }
+    if (qEnvironmentVariableIsSet("LUDUS_EDITOR_FOG_CAPTURE") == true)
+    {
+        int32 index = 0;
+        const auto captureProbe = [&](const ludus::testing::FogProbe& probe) {
+            const QString path = QStringLiteral("probe-%1.png").arg(++index);
+            const QImage image = capture(path, probe.EyeZ, QStringLiteral("720p"), 720, probe.Extinction, 0, &probe);
+            return image.isNull() == false;
+        };
+        REQUIRE(ludus::testing::CheckFogProbes(captureProbe) == true);
     }
     world.StopPreview();
     workspace.SetPreviewSource(nullptr);

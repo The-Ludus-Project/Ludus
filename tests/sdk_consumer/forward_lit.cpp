@@ -176,13 +176,18 @@ bool CheckWindow(const char* path,
                           bool hasFog,
                           Pixel& outPixel,
                           float32 extinction = 0,
-                          float32 stride = 0) noexcept {
+                          float32 stride = 0,
+                          const ludus::testing::FogProbe* probeOrNull = nullptr) noexcept {
         outPixel = {};
         renderer::ViewDescription view;
         view.Atmosphere = snapshot.Atmosphere;
         if (stride > 0)
         {
             ludus::testing::SetFogPartition(view.Atmosphere, extinction, stride);
+        }
+        if (probeOrNull != nullptr)
+        {
+            probeOrNull->Apply(view.Atmosphere);
         }
         if (hasFog == false)
         {
@@ -195,6 +200,12 @@ bool CheckWindow(const char* path,
         view.CameraPosition = {0, EYE_HEIGHT, eyeZ};
         view.OrthographicCamera = false;
         view.CameraForward = {0, 0, -1};
+        if (probeOrNull != nullptr)
+        {
+            const float32 sine = probeOrNull->Sine;
+            view.CameraForward = {0, sine, -std::sqrt(1 - sine * sine)};
+            view.CameraPosition.X = probeOrNull->EyeX;
+        }
         view.Depth = renderer::DepthConvention::ReverseZ;
         view.InfiniteFar = false;
         math::Matrix4 worldToView;
@@ -208,6 +219,11 @@ bool CheckWindow(const char* path,
                                          viewToClip) != math::MathStatus::Success)
         {
             return false;
+        }
+        if (probeOrNull != nullptr)
+        {
+            viewToClip.Columns[2].X = -1.0F / static_cast<float32>(width);
+            viewToClip.Columns[2].Y = 1.0F / static_cast<float32>(height);
         }
         view.WorldToClip = viewToClip * worldToView;
         const Status resize = graph.Resize(width, height);
@@ -318,7 +334,40 @@ bool CheckWindow(const char* path,
             }
         }
     }
-    return true;
+    namespace format = ludus::content::render_graph_format;
+    if (plan.Passes.GetSize() != 1)
+    {
+        return false;
+    }
+    graph.Reset();
+    format::Pass pass = plan.Passes[0];
+    pass.ToneMappingExposure = 0;
+    pass.ToneMappingCurve = format::DisplayCurve::Reinhard;
+    pass.Antialiasing = format::SpatialAntialiasing::Off;
+    renderer::RenderGraphPlan linear = plan;
+    linear.Passes = {&pass, 1};
+    if (WaitForGraph(graph, graph.Initialize(device, linear, programs, nullptr, WIDTH, HEIGHT)) == false)
+    {
+        return false;
+    }
+    return ludus::testing::CheckFogProbes([&](const ludus::testing::FogProbe& probe) {
+        Pixel background;
+        Pixel fogged;
+        const float32 z = static_cast<float32>(probe.EyeZ);
+        if (draw(++revision, z, WIDTH, HEIGHT, false, background, 0, 0, &probe) == false ||
+            draw(++revision, z, WIDTH, HEIGHT, true, fogged, 0, 0, &probe) == false)
+        {
+            return false;
+        }
+        if (probe.IsHorizon == true)
+        {
+            return fogged != background;
+        }
+        const float32 chord = probe.IsClipped == true ? 2.0F : 4.0F;
+        const float32 depth = probe.EyeX < probe.EdgeX ? 0 : probe.Extinction * chord;
+        const float32 expected = static_cast<float32>(background[1]) * std::exp(-depth);
+        return background[1] > 0 && background[1] < 255 && std::abs(static_cast<float32>(fogged[1]) - expected) <= 2;
+    });
 }
 
 int Run(const char* snapshotOrNull) noexcept
