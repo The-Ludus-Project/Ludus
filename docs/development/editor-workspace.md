@@ -5881,8 +5881,9 @@ To [compare detector responses](render-graph-authoring.md#calibrate-a-planar-det
 in the saved single slit, set **Columns** and **Rows** to 5 and **Footprint
 samples** to 4. Measure with `uniformV1`, save the result, then change only
 **Power response** to `linearXV1`. Apply, save and reopen the World and measure
-again. The 25 centres and complex fields stay fixed. Compare the relative
-power on opposite sides of the central peak. The Detector report separates
+again. Open the saved uniform measurement in the Detector tab to compare the
+two responses. The 25 centres and complex fields stay fixed. Compare the
+relative power on opposite sides of the central peak. The Detector report separates
 weighted mean from integrated relative power over measured cells. For a
 one-point footprint the cell powers stay equal and the window weights change.
 

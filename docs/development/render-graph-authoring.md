@@ -7280,6 +7280,26 @@ header retains the response bit even on failure. Rebuild an older graph if
 its records identify a different response. The shipped graph uses the same
 field solver and record sizes for both settings.
 
+**Measured on Apple M5 Metal, macOS 26.6, revision `f60e56e90`.** The
+[Editor and installed SDK](gpu-coverage-ledger.md) each measured the same
+25 cells behind the saved single slit with 4 × 4 midpoints per cell.
+The table gives maximum absolute differences from each program's binary64
+reference before display, rounded up. Limits are 0.0015 for the complex
+field difference, 0.004 for relative power and 1 µm for position.
+
+| Response and window centre X | Editor field | Editor power | SDK field | SDK power |
+| --- | ---: | ---: | ---: | ---: |
+| Uniform, 0 m | 5.36e-7 | 4.76e-7 | 5.69e-7 | 1.92e-7 |
+| Linear X, 0 m | 5.36e-7 | 3.79e-7 | 5.69e-7 | 3.37e-7 |
+| Linear X, 0.1 m | 1.36e-6 | 3.22e-7 | 1.01e-6 | 1.44e-7 |
+
+Every cell passed the position check. There were no status disagreements
+or phase-precision exclusions. Camera changes left values unchanged.
+The Editor refused linear records paired with uniform metadata and
+recommended rebuilding the graph. The separate blocked-footprint test
+rejected a missing path and measured 0.75 under **Block Only**, compared
+with 0.5 for the uniform response.
+
 #### Unresolved cells
 
 A cell outside the model stores its reason and zero values. The template draws it
