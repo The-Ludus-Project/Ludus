@@ -1,6 +1,7 @@
 // Hand-checked resolution, event and command rules of Ludus::GameplayWeather.
 #include <ludus/content/weather/climate_cook.h>
 #include <ludus/gameplay/weather/climate.h>
+#include <ludus/gameplay/weather/rain.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
@@ -373,6 +374,33 @@ TEST_CASE("An interruption continues from the current weight and values at every
     CHECK(Temperature(simulation, 0.0, 0.0) == 15000);
     (void)Advance(simulation, 5);
     CHECK(Temperature(simulation, 0.0, 0.0) == 10000);
+}
+
+TEST_CASE("A temperature-only blend partitions the resolved rate before the next tick", "[weather][snow]")
+{
+    ClimateBuilder builder;
+    cook::WeatherPresetSource cold = MakeTemperaturePreset(1, -4);
+    cold.PrecipitationMillimetresPerHour = 8;
+    builder.Presets.Add(cold);
+    builder.Presets.Add(MakeTemperaturePreset(2, 2));
+    builder.AddSchedule(1, {{ .PresetId = 1, .HoldTicks = 100 }});
+    WeatherSimulation simulation = Mount(builder.Build());
+    WeatherOverrideCommand warm = Begin(1, 1, 2, 4, 0, 0);
+    warm.ChannelGroups = static_cast<uint32>(format::WeatherChannelGroup::Temperature);
+    REQUIRE(simulation.TrySubmit(warm) == WeatherSimulationStatus::Success);
+    (void)Advance(simulation, 4);
+    // At +0.5 °C a quarter freezes. Splitting the presets before blending gives a different result.
+    RainSample mixed;
+    REQUIRE(TrySampleRain(simulation, {}, {}, mixed) == WeatherSimulationStatus::Success);
+    CHECK(mixed.Exposed.Snow == 2000);
+    CHECK(mixed.ExposedRate == 6000);
+    CHECK(simulation.GetState().Snow == 32000);
+    CHECK(simulation.GetState().Wetness == 0);
+    (void)Advance(simulation, 1);
+    CHECK(simulation.GetState().Snow == 34000);
+    CHECK(simulation.GetState().Wetness == AdvanceWetness(0, 6000, TICKS_PER_SECOND));
+    (void)Advance(simulation, 1);
+    CHECK(simulation.GetState().Snow == 24000);
 }
 
 TEST_CASE("Channel groups restrict what an override replaces", "[weather]")

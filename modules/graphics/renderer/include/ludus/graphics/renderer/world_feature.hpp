@@ -27,7 +27,7 @@ enum class WorldFeature : foundation::uint8
     VoxelGrids,     ///< Cooked grids drawn by v2 queries.
     DistanceFields, ///< Bounded signed-distance fields marched by v2 queries.
     Foliage,        ///< Rigid cooked placement pages using direct raster instancing.
-    Rain,           ///< Depth-tested rain and retained surface film.
+    Rain,           ///< Depth-tested precipitation, retained film and snow cover.
 };
 /// Number of WorldFeature values.
 inline constexpr foundation::usize WORLD_FEATURE_COUNT = 9;
@@ -149,9 +149,10 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
     };
     constexpr WorldFeatureDescription RAIN
     {
-        .Name = "Rain and wet surfaces",
+        .Name = "Rain, snow and surfaces",
         .Callback = "Use the clustered deferred raster graph and a World climate with precipitation.",
-        .Omission = "Surfaces look dry and drops are hidden. Gameplay still resolves rain and shelter.",
+        .Omission =
+            "Drops, flakes, wetness and snow cover are hidden. Gameplay still resolves precipitation and shelter.",
     };
     switch (feature)
     {

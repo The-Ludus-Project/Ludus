@@ -4589,7 +4589,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         if (state.Programs.HasClusteredDeferred == false)
         {
             if (admittedCamera.Rain.Intensity > 0 || admittedCamera.Rain.Wetness > 0 ||
-                admittedCamera.Rain.ReceiverWetness > 0)
+                admittedCamera.Rain.ReceiverWetness > 0 || admittedCamera.Rain.SnowCover > 0)
             {
                 unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::Rain);
             }

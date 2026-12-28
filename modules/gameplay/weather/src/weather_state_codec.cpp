@@ -3,7 +3,8 @@
 //   Magic[8] "LUWST01\0"; StateVersion; ClimateId; ClimateRevision; TicksPerSecond (uint32 each);
 //   ClimateFingerprint Low, High; Seed; Tick; NextEventOrdinal (uint64 each);
 //   CloudDisplacement X, Y, Z (int64 each from version 2); Wetness (uint32 from version 3);
-//   ActiveCount; PendingCount (uint32 each); ActiveCount override records; PendingCount command records.
+//   Snow (uint32 from version 4); ActiveCount; PendingCount (uint32 each); ActiveCount override records; PendingCount
+//   command records.
 //
 // The climate identity covers every preset revision, because the fingerprint is taken over the exact cooked
 // blob. A mismatch is IncompatibleClimate, whose repair is WeatherSimulation::ResetToAuthoredBaseline.
@@ -12,6 +13,7 @@
 #include "internal/weather_resolve.h"
 
 #include <ludus/foundation/base/checked_integer.hpp>
+#include <ludus/gameplay/weather/rain.h>
 
 #include <span>
 #include <string_view>
@@ -28,13 +30,15 @@ constexpr uint32 STATE_VERSION_1 = 1;
 /// Version 2: version 1 with the cloud displacement.
 constexpr uint32 STATE_VERSION_2 = 2;
 /// Version 3 adds the exposed surface film.
-constexpr uint32 STATE_VERSION = 3;
+constexpr uint32 STATE_VERSION_3 = 3;
+/// Version 4 adds retained snow water equivalent.
+constexpr uint32 STATE_VERSION = 4;
 constexpr uint32 GLOBAL_FOOTPRINT_FLAG = 1;
 
 constexpr usize BOUNDS_BYTES = 4 * sizeof(int64);
 constexpr usize CHANNELS_BYTES = format::WEATHER_CHANNEL_COUNT * sizeof(int32);
 constexpr usize STATE_HEADER_BYTES =
-    STATE_MAGIC.size() + 4 * sizeof(uint32) + 5 * sizeof(uint64) + 3 * sizeof(int64) + 3 * sizeof(uint32);
+    STATE_MAGIC.size() + 4 * sizeof(uint32) + 5 * sizeof(uint64) + 3 * sizeof(int64) + 4 * sizeof(uint32);
 constexpr usize OVERRIDE_RECORD_BYTES = 11 * sizeof(uint32) + sizeof(uint64) + BOUNDS_BYTES + 2 * CHANNELS_BYTES;
 constexpr usize COMMAND_RECORD_BYTES = 10 * sizeof(uint32) + sizeof(uint64) + BOUNDS_BYTES;
 static_assert(STATE_HEADER_BYTES + MAX_ACTIVE_WEATHER_OVERRIDES * OVERRIDE_RECORD_BYTES +
@@ -245,6 +249,7 @@ WeatherSimulationStatus WeatherSimulation::TrySaveState(foundation::Array<uint8>
     writer.WriteInt64(mState.CloudDisplacement.Y);
     writer.WriteInt64(mState.CloudDisplacement.Z);
     writer.WriteUnsigned(mState.Wetness);
+    writer.WriteUnsigned(mState.Snow);
     writer.WriteUnsigned(static_cast<uint32>(mState.ActiveOverrides.GetSize()));
     writer.WriteUnsigned(static_cast<uint32>(mState.PendingCommands.GetSize()));
     for (const WeatherOverrideState& state : mState.ActiveOverrides)
@@ -296,10 +301,18 @@ WeatherSimulationStatus WeatherSimulation::TryLoadState(foundation::BorrowedView
         state.CloudDisplacement.Y = reader.ReadInt64();
         state.CloudDisplacement.Z = reader.ReadInt64();
     }
-    if (stateVersion >= STATE_VERSION)
+    if (stateVersion >= STATE_VERSION_3)
     {
         state.Wetness = reader.ReadUnsigned<uint32>();
         if (state.Wetness > SATURATED_WETNESS || (state.Tick == 0 && state.Wetness != 0))
+        {
+            return WeatherSimulationStatus::InvalidState;
+        }
+    }
+    if (stateVersion >= STATE_VERSION)
+    {
+        state.Snow = reader.ReadUnsigned<uint32>();
+        if (state.Snow > GetSnowCapacity(mClimate.GetHeader().TicksPerSecond) || (state.Tick == 0 && state.Snow != 0))
         {
             return WeatherSimulationStatus::InvalidState;
         }

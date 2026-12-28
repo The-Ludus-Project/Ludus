@@ -16,8 +16,12 @@
 #include "world_climate_fixture.h"
 
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/gameplay/playable_world/playable_clouds.h>
 #include <ludus/gameplay/playable_world/playable_snapshot.h>
+#include <ludus/graphics/renderer/rain.hpp>
+#include <ludus/graphics/renderer/world_grid.hpp>
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -314,6 +318,83 @@ TEST_CASE("An environment session reaches a tick the same way by playing, steppi
     CHECK(jumped.GetTick() == 0);
     REQUIRE(played.TryReset(error) == true);
     CHECK(played.MakeEnvironment() == opened);
+}
+
+TEST_CASE("Compare separates mixed precipitation from retained snow with particles off", "[world][climate][snow]")
+{
+    const ComparisonWorld source;
+    WorldDocument world;
+    QString error;
+    REQUIRE(LoadSavedProjectWorld(source.Root, source.Relative, world, error) == true);
+    QJsonObject climate = world.Draft().value(WORLD_CLIMATE).toObject();
+    QJsonArray presets = climate.value("presets"_L1).toArray();
+    QJsonObject storm = presets[3].toObject();
+    storm.insert("temperature"_L1, 0);
+    presets[3] = storm;
+    climate.insert("presets"_L1, presets);
+    REQUIRE(world.SetClimate(climate, error) == true);
+    REQUIRE(
+        world.SetRain({{"groundY"_L1, 0}, {"particles"_L1, 0}, {"heightMap"_L1, false}, {"roof"_L1, QJsonValue::Null}},
+                      error) == true);
+    RenderScene scene;
+    REQUIRE(RenderScene::Load(source.Root, world, scene, error) == true);
+    WorldEnvironmentSession session;
+    REQUIRE(session.TryOpen(world.Draft(), MakeState(world.Draft(), STORM, 0), error) == true);
+    constexpr uint32 CHECKPOINT = 540;
+    session.Advance(CHECKPOINT);
+    const QList<EnvironmentChannel> channels = session.DescribeChannels(scene);
+    CHECK(FindChannel(channels, u"Rain"_s).Value == u"20.00 mm/h"_s);
+    CHECK(FindChannel(channels, u"Snowfall"_s).Value == u"20.00 mm/h"_s);
+    CHECK(FindChannel(channels, u"Snowfall"_s).Support == EnvironmentChannelSupport::SimulatedOnly);
+    CHECK(FindChannel(channels, u"Snow cover"_s).Value == u"5.00 %"_s);
+    CHECK(FindChannel(channels, u"Snow cover"_s).Support == EnvironmentChannelSupport::Shown);
+    const PreviewEnvironment played = session.MakeEnvironment();
+    CHECK(played.Rain.SnowFraction == 0.5F);
+    CHECK(played.Rain.SnowCover == Catch::Approx(0.05F));
+    REQUIRE(session.TryReset(error) == true);
+    CHECK(session.MakeEnvironment().Rain.SnowCover == 0);
+    REQUIRE(session.TryJumpTo(CHECKPOINT, error) == true);
+    CHECK(session.MakeEnvironment() == played);
+
+    // Compare the entire save against a replay that has no views, including the fractional accumulation.
+    namespace renderer = graphics::renderer;
+    using Status = weather::WeatherSimulationStatus;
+    weather::WeatherSimulation visible;
+    weather::WeatherSimulation headless;
+    REQUIRE(TryMountWorldWeather(world.Draft(), { .HeldPresetId = STORM }, visible, error) == true);
+    REQUIRE(TryMountWorldWeather(world.Draft(),
+                                 {
+                                     .Tick = CHECKPOINT,
+                                     .HeldPresetId = STORM,
+                                 },
+                                 headless,
+                                 error) == true);
+    foundation::StaticArray<weather::WeatherEvent, weather::MAX_WEATHER_EVENTS_PER_TICK> events;
+    foundation::StaticArray<renderer::WorldGridLine, renderer::MAX_RAIN_PARTICLES> lines;
+    first_person::PlayableRain settings;
+    settings.Shelter = {true, -2, -2, 0, 2, 3};
+    usize written = 0;
+    for (uint32 tick = 0; tick < CHECKPOINT; ++tick)
+    {
+        for (uint32 view = 0; view < tick % 3; ++view)
+        {
+            settings.ParticleBudget = view == 0 ? 64 : renderer::MAX_RAIN_PARTICLES;
+            settings.ShouldSampleHeightMap = view == 0;
+            const renderer::RainDescription rain = first_person::MakePlayableRain(settings, visible);
+            const foundation::math::Vector3 eyeWorld{view == 0 ? -1.0F : 1.0F,
+                                                     1,
+                                                     static_cast<foundation::float32>(tick) / 60};
+            written += renderer::BuildRainRibbons(rain, eyeWorld, {lines.GetData(), lines.GetSize()});
+        }
+        usize count = 0;
+        REQUIRE(visible.TryAdvance(1, {events.GetData(), events.GetSize()}, count) == Status::Success);
+    }
+    CHECK(written > 0);
+    foundation::Array<uint8> actual;
+    foundation::Array<uint8> expected;
+    REQUIRE(visible.TrySaveState(actual) == Status::Success);
+    REQUIRE(headless.TrySaveState(expected) == Status::Success);
+    CHECK(actual == expected);
 }
 
 TEST_CASE("A changed climate makes accumulated weather unavailable and names the repair",
