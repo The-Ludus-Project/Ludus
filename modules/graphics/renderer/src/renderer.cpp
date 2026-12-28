@@ -2,6 +2,7 @@
 #include "internal/reference_dielectric.h"
 #include <ludus/graphics/renderer/deferred_layout.h>
 #include <ludus/graphics/renderer/hair_card.hpp>
+#include <ludus/graphics/renderer/rain.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
 #include <ludus/graphics/renderer/views.hpp>
@@ -418,11 +419,14 @@ constexpr usize WORLD_GRID_UNORM_PIPELINE = 2;
 constexpr usize WORLD_GRID_HDR_PIPELINE = 4;
 constexpr usize WORLD_GRID_MATRIX_ROWS = 4;
 /// Owner-thread scratch, charged to the renderer's host budget instead of the browser stack.
-struct WorldGridScratch final
+template <usize Capacity>
+struct RibbonScratch final
 {
-    StaticArray<WorldGridLine, WORLD_GRID_LINE_CAPACITY> Lines{};
-    StaticArray<Instance, WORLD_GRID_LINE_CAPACITY> Instances{};
+    StaticArray<WorldGridLine, Capacity> Lines{};
+    StaticArray<Instance, Capacity> Instances{};
 };
+using WorldGridScratch = RibbonScratch<WORLD_GRID_LINE_CAPACITY>;
+using RainScratch = RibbonScratch<WORLD_GRID_LINE_CAPACITY + MAX_RAIN_PARTICLES>;
 constexpr usize WORLD_GRID_ANALYTIC_VERTEX_COUNT = 2 * WORLD_GRID_VERTEX_COUNT;
 /// Packs the plane into the instance fields renderer_grid.lusl reads; the ribbons precede it.
 Instance PackWorldGridPlane(const math::Matrix4& worldToClip, const WorldGridPlane& plane) noexcept
@@ -447,10 +451,11 @@ Instance PackWorldGridPlane(const math::Matrix4& worldToClip, const WorldGridPla
     instance.NormalRows[2] = {plane.VerticalAxisColor.X, plane.VerticalAxisColor.Y, plane.VerticalAxisColor.Z, 0};
     return instance;
 }
+template <usize Capacity>
 Status PrepareWorldGridBuffers(rhi::DeviceHandle device,
                                const ViewDescription& description,
                                bool isAnalytic,
-                               WorldGridScratch& inoutScratch,
+                               RibbonScratch<Capacity>& inoutScratch,
                                core::UniquePtr<WorldGridBuffers>& outBuffers) noexcept
 {
     usize count = 0;
@@ -460,10 +465,7 @@ Status PrepareWorldGridBuffers(rhi::DeviceHandle device,
     {
         return Status::InvalidDescription;
     }
-    if (count == 0)
-    {
-        return Status::Ready;
-    }
+    isAnalytic = isAnalytic == true && count != 0;
     WorldGridPlane plane;
     if (isAnalytic == true)
     {
@@ -475,6 +477,16 @@ Status PrepareWorldGridBuffers(rhi::DeviceHandle device,
         // The plane draws every line on it, axes included; only the axis off the plane stays a ribbon.
         inoutScratch.Lines[0] = inoutScratch.Lines[count - WORLD_GRID_AXIS_COUNT + plane.NormalAxisIndex];
         count = 1;
+    }
+    if constexpr (Capacity > WORLD_GRID_LINE_CAPACITY)
+    {
+        count += BuildRainRibbons(description.Rain,
+                                  description.CameraPosition,
+                                  {inoutScratch.Lines.GetData() + count, MAX_RAIN_PARTICLES});
+    }
+    if (count == 0)
+    {
+        return Status::Ready;
     }
     core::UniquePtr<WorldGridBuffers> candidate;
     candidate.Reset(new (std::nothrow) WorldGridBuffers);
@@ -928,6 +940,7 @@ struct Renderer::State final
     Array<Instance> Instances;
     Array<math::FrustumRelation> GroupRelations;
     core::UniquePtr<WorldGridScratch> GridScratch;
+    core::UniquePtr<RainScratch> RainRibbons;
     StaticArray<rhi::RasterPipelineHandle, WORLD_GRID_PIPELINE_COUNT> GridPipelines{};
     StaticArray<bool, WORLD_GRID_PIPELINE_COUNT> HasGridPipelines{};
     rhi::RasterShaderHandle AnalyticGridVertex{};
@@ -1954,6 +1967,8 @@ Status Renderer::State::PrepareGridPipelines() noexcept
             pipeline.Target = i < WORLD_GRID_UNORM_PIPELINE ? rhi::RasterTarget::Surface
                               : i < WORLD_GRID_HDR_PIPELINE ? rhi::RasterTarget::Rgba8Unorm
                                                             : rhi::RasterTarget::Rgba16Float;
+            // Grid ribbons have alpha one. Rain shares their depth test and blends premultiplied coverage.
+            pipeline.Blend = true;
             pipeline.DepthWrite = false;
             pipeline.DepthCompare =
                 i % WORLD_GRID_TARGET_VARIANTS == 0 ? rhi::RasterDepthCompare::Less : rhi::RasterDepthCompare::Greater;
@@ -4951,14 +4966,16 @@ Status Renderer::PrepareView(Snapshot handle,
     core::UniquePtr<WorldGridBuffers> gridBuffers;
     bool isAnalyticGrid = false;
     Status gridStatus = Status::Ready;
-    if (description.WorldGrid.IsVisible == true && description.ShadowCasters == false)
+    const bool hasRain = GetRainParticleCount(description.Rain) > 0 && description.ShouldEncodePicking == false &&
+                         description.Reference == false && description.LightingView == DeferredLightingView::Final;
+    if ((description.WorldGrid.IsVisible == true || hasRain == true) && description.ShadowCasters == false)
     {
         const Status analyticShaders = mState->GetAnalyticGridShaderStatus();
         if (analyticShaders == Status::Pending)
         {
             return Status::Pending;
         }
-        isAnalyticGrid = analyticShaders == Status::Ready;
+        isAnalyticGrid = description.WorldGrid.IsVisible == true && analyticShaders == Status::Ready;
         gridStatus = mState->PrepareGridPipelines();
         if (Accepted(gridStatus) == false)
         {
@@ -4973,28 +4990,27 @@ Status Renderer::PrepareView(Snapshot handle,
             }
             gridStatus = analyticStatus == Status::Pending ? Status::Pending : gridStatus;
         }
-        usize gridHostBytes = sizeof(WorldGridBuffers);
-        if (mState->GridScratch.Get() == nullptr)
-        {
-            gridHostBytes += sizeof(WorldGridScratch);
-        }
-        usize requiredHostBytes = 0;
-        if (TryAdd(mState->HostBytes, gridHostBytes, requiredHostBytes) == false ||
-            requiredHostBytes > mState->Capacities.HostBytes)
-        {
-            return Status::CapacityExceeded;
-        }
-        if (mState->GridScratch.Get() == nullptr)
-        {
-            mState->GridScratch.Reset(new (std::nothrow) WorldGridScratch);
-            if (mState->GridScratch.Get() == nullptr)
+        const auto prepareRibbons = [&]<typename Scratch>(core::UniquePtr<Scratch>& inoutScratch) noexcept {
+            const usize extraBytes = sizeof(WorldGridBuffers) + (inoutScratch.Get() == nullptr ? sizeof(Scratch) : 0);
+            usize requiredHostBytes = 0;
+            if (TryAdd(mState->HostBytes, extraBytes, requiredHostBytes) == false ||
+                requiredHostBytes > mState->Capacities.HostBytes)
             {
-                return Status::OutOfMemory;
+                return Status::CapacityExceeded;
             }
-            mState->HostBytes += sizeof(WorldGridScratch);
-        }
+            if (inoutScratch.Get() == nullptr)
+            {
+                inoutScratch.Reset(new (std::nothrow) Scratch);
+                if (inoutScratch.Get() == nullptr)
+                {
+                    return Status::OutOfMemory;
+                }
+                mState->HostBytes += sizeof(Scratch);
+            }
+            return PrepareWorldGridBuffers(mState->Device, description, isAnalyticGrid, *inoutScratch, gridBuffers);
+        };
         const Status buffers =
-            PrepareWorldGridBuffers(mState->Device, description, isAnalyticGrid, *mState->GridScratch, gridBuffers);
+            hasRain == true ? prepareRibbons(mState->RainRibbons) : prepareRibbons(mState->GridScratch);
         if (Accepted(buffers) == false)
         {
             return buffers;

@@ -4,6 +4,7 @@
 #include "internal/world_environment_comparison.h"
 
 #include <ludus/foundation/base/types.h>
+#include <ludus/gameplay/playable_world/playable_rain.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 
 #include <QJsonObject>
@@ -99,6 +100,7 @@ private:
     WorldEnvironmentState mState;
     /// The World's climate, kept to replay a jump; empty without a climate.
     gameplay::weather::WeatherSimulation mSimulation;
+    first_person::PlayableRain mRain;
     QString mClimateProblem;
     foundation::uint64 mTick = 0;
     /// Seconds of Play per Earth day; zero keeps the calendar fixed.

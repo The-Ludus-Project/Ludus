@@ -1,3 +1,4 @@
+#include "../rain_world/rain_route.h"
 #include "player_device.h"
 #include "player_renderer.h"
 #include "player_scene.h"
@@ -49,7 +50,26 @@ bool TryParseExtent(std::string_view text, uint32& outExtent) noexcept
     return true;
 }
 
+bool UseRainGraph(filesystem::Directory& inoutDirectory, PlayerRenderer& inoutPlayer) noexcept
+{
+    constexpr usize MAX_GRAPH_BYTES = 64 * 1024 * 1024;
+    filesystem::File file;
+    Array<uint8> bytes;
+    if (inoutDirectory.OpenRead("linear.lurgrt", file).Succeeded() == false || file.Size() == 0 ||
+        file.Size() > MAX_GRAPH_BYTES || bytes.TryResize(static_cast<usize>(file.Size())) == false)
+    {
+        return false;
+    }
+    const filesystem::ReadResult read = file.ReadAt(0, {bytes.GetData(), bytes.GetSize()});
+    core::UniquePtr<renderer::RenderGraphPackage> package;
+    package.Reset(new (std::nothrow) renderer::RenderGraphPackage);
+    return read.Outcome.Succeeded() == true && read.BytesRead == bytes.GetSize() && package.Get() != nullptr &&
+           package->Decode(bytes.AsView()) == renderer::RenderGraphPackageStatus::Ready &&
+           inoutPlayer.UseCookedGraph(Move(package)) == true;
+}
+
 bool Capture(const PlayableSnapshot& snapshot,
+             filesystem::Directory* rainPackageOrNull,
              rhi::DeviceHandle device,
              rhi::SurfaceHandle surface,
              const platform::NativeWindowInfo& native,
@@ -79,6 +99,23 @@ bool Capture(const PlayableSnapshot& snapshot,
     view.WorldToClip = viewToClip * worldToView;
     PlayerScene scene;
     PlayerRenderer player;
+    if (rainPackageOrNull != nullptr)
+    {
+        gameplay::weather::WeatherSimulation simulation;
+        if (native.Width != rain_testing::WIDTH || native.Height != rain_testing::HEIGHT ||
+            TryMountPlayableWeather(snapshot, simulation) != gameplay::weather::WeatherSimulationStatus::Success ||
+            UseRainGraph(*rainPackageOrNull, player) == false)
+        {
+            LUDUS_LOG_ERROR(LOG_CLIFF, "Use the 640 by 360 rain package with its linear.lurgrt and climate.");
+            return false;
+        }
+        view.Rain = MakePlayableRain(snapshot.Rain, simulation);
+        if (rain_testing::ApplyRoute(snapshot, view, destination) == false)
+        {
+            LUDUS_LOG_ERROR(LOG_CLIFF, "Replay a rain checkpoint into a fresh output directory.");
+            return false;
+        }
+    }
     if (scene.Build(snapshot) == false)
     {
         LUDUS_LOG_ERROR(LOG_CLIFF, "Check the packaged scene and sky.");
@@ -119,12 +156,14 @@ int main(int argc, char** argv)
     Array<uint8> bytes;
     uint32 width = 640;
     uint32 height = 480;
+    const bool isRain = argc == SIZED_ARGUMENTS && std::string_view(argv[2]) == "--rain-trial";
     if ((argc != ARGUMENTS && argc != SIZED_ARGUMENTS) ||
         (argc == SIZED_ARGUMENTS &&
          (TryParseExtent(argv[4], width) == false || TryParseExtent(argv[5], height) == false)) ||
-        std::string_view(argv[2]) != "--raster-trial" || directory.Open(argv[1]).Succeeded() == false ||
-        directory.OpenRead("world.luplay", file).Succeeded() == false || file.Size() == 0 ||
-        file.Size() > MAX_PLAYABLE_SNAPSHOT_BYTES || bytes.TryResize(static_cast<usize>(file.Size())) == false)
+        (isRain == false && std::string_view(argv[2]) != "--raster-trial") ||
+        directory.Open(argv[1]).Succeeded() == false || directory.OpenRead("world.luplay", file).Succeeded() == false ||
+        file.Size() == 0 || file.Size() > MAX_PLAYABLE_SNAPSHOT_BYTES ||
+        bytes.TryResize(static_cast<usize>(file.Size())) == false)
     {
         return 1;
     }
@@ -156,7 +195,7 @@ int main(int argc, char** argv)
     config.EnableConsole = true;
     config.EnableFile = false;
     logging::LogSystem::Initialize(config);
-    const bool isCaptured = Capture(snapshot, device, surface, native, argv[3]);
+    const bool isCaptured = Capture(snapshot, isRain == true ? &directory : nullptr, device, surface, native, argv[3]);
     rhi::Shutdown();
     logging::LogSystem::Shutdown();
     return isCaptured == true ? 0 : 5;

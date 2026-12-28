@@ -1322,6 +1322,7 @@ target_link_libraries(ludus_editor_application
         # previews it with the weather runtime.
         Ludus::ContentWeather
         Ludus::GameplayWeather
+        Ludus::GameplayPlayableWorld
         Ludus::ProceduralClimate
         # Ambience zones: generated from biomes and water, and walked by the same mixer as the player's.
         Ludus::ContentAmbience

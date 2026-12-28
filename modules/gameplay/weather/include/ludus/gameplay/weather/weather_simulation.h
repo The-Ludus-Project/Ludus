@@ -301,6 +301,9 @@ struct CloudDisplacementState final
                                                    const CloudDisplacementState&) noexcept = default;
 };
 
+/// Full water film coverage in billionths. Zero means dry.
+inline constexpr uint32 SATURATED_WETNESS = 1000000000;
+
 /// Mutable simulation state: everything save and load carry besides the climate identity.
 struct WeatherSimulationState final
 {
@@ -310,6 +313,8 @@ struct WeatherSimulationState final
     uint64 NextEventOrdinal = 0;
     /// Accumulated cloud-layer displacement.
     CloudDisplacementState CloudDisplacement{};
+    /// Exposed surface film at the cloud deck sample position, in billionths. Static sheltered ground stays dry.
+    uint32 Wetness = 0;
     /// Active overrides in ascending override ID order.
     foundation::FixedArray<WeatherOverrideState, MAX_ACTIVE_WEATHER_OVERRIDES> ActiveOverrides;
     /// Accepted commands in ascending (ApplyTick, OverrideId, Action) order.
@@ -485,7 +490,7 @@ public:
     [[nodiscard]] WeatherSimulationStatus TrySaveState(foundation::Array<uint8>& outBytes) const noexcept;
 
     /// Restore state written by TrySaveState for the same climate blob. A version 1 state, written before the cloud
-    /// displacement was saved, restores with a zero displacement.
+    /// displacement was saved, restores with a zero displacement. Versions 1 and 2 start with dry surfaces.
     /// @param bytes Exact saved state, borrowed for the call only.
     /// @return IncompatibleClimate when the save names another climate, climate revision or preset
     ///         revision; the state is unchanged and ResetToAuthoredBaseline is the repair.

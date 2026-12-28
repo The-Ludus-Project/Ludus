@@ -305,6 +305,8 @@ public:
     /// @param shouldRemoveWeatherStart Also remove the starting weather in the same step, for a climate it does not fit
     /// (CanKeepWeatherStart).
     [[nodiscard]] bool SetClimate(const QJsonValue& climate, QString& outError, bool shouldRemoveWeatherStart = false);
+    /// Commit validated rain controls independently of the climate and starting weather.
+    [[nodiscard]] bool SetRain(const QJsonObject& settings, QString& outError);
     /// Whether the World's starting weather, if any, still names a preset and region of climate.
     [[nodiscard]] bool CanKeepWeatherStart(const QJsonValue& climate) const;
     /// Start Play in an environment, as one undoable "Set Starting Environment" step: its weather, and its date and

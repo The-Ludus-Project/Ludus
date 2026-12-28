@@ -418,7 +418,9 @@ float32x3 EvaluateClearCoat(in float32x3 substrate,
 }
 #endif
 
+static const float32 DRY_DIELECTRIC_F0 = 0.04;
 float32x3 EvaluateBrdf(float32x3 baseColor,
+                       float32 dielectricF0,
                        float32x3 normalWorld,
                        float32x3 viewDirectionWorld,
                        float32x3 lightDirectionWorld,
@@ -439,7 +441,7 @@ float32x3 EvaluateBrdf(float32x3 baseColor,
     float32 a2 = a * a;
     float32 distribution = ComputeGgxNormalDistribution(normalWorld, halfDirectionWorld, a2);
     float32 visibility = 0.5 / max(nl * sqrt(nv * nv * (1 - a2) + a2) + nv * sqrt(nl * nl * (1 - a2) + a2), 1e-6);
-    float32x3 f0 = lerp(float32x3(0.04), baseColor, metallic);
+    float32x3 f0 = lerp(float32x3(dielectricF0), baseColor, metallic);
     float32x3 fresnel = f0 + (1 - f0) * ComputeFifth(1 - lh);
     return nl * (distribution * visibility * fresnel +
                  baseColor * (1 - metallic) * (1 - fresnel) * (isBakedDiffuse == true ? 0 : 1) / PI);
@@ -447,6 +449,7 @@ float32x3 EvaluateBrdf(float32x3 baseColor,
 // EvaluateBrdf's two lobes apart: returns the specular lobe and writes the diffuse one, for a skin resolve that
 // spreads only diffuse lighting (renderer_deferred_lighting.lusl).
 float32x3 EvaluateBrdfLobes(float32x3 baseColor,
+                            float32 dielectricF0,
                             float32x3 normalWorld,
                             float32x3 viewDirectionWorld,
                             float32x3 lightDirectionWorld,
@@ -469,7 +472,7 @@ float32x3 EvaluateBrdfLobes(float32x3 baseColor,
     float32 a2 = a * a;
     float32 distribution = ComputeGgxNormalDistribution(normalWorld, halfDirectionWorld, a2);
     float32 visibility = 0.5 / max(nl * sqrt(nv * nv * (1 - a2) + a2) + nv * sqrt(nl * nl * (1 - a2) + a2), 1e-6);
-    float32x3 f0 = lerp(float32x3(0.04), baseColor, metallic);
+    float32x3 f0 = lerp(float32x3(dielectricF0), baseColor, metallic);
     float32x3 fresnel = f0 + (1 - f0) * ComputeFifth(1 - lh);
     diffuse = nl * baseColor * (1 - metallic) * (1 - fresnel) * (isBakedDiffuse == true ? 0 : 1) / PI;
     return nl * distribution * visibility * fresnel;
@@ -1967,6 +1970,7 @@ bool IsSkyVisibilityLightingView()
 }
 #endif
 float32x4 ShadeMaterialTerms(in SurfaceSample surface,
+                             float32 dielectricF0,
                              in Varying input,
                              int32 isolatedLight,
                              bool shouldSeparateDiffuse,
@@ -1979,7 +1983,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
     float32 metallic = surface.Metallic;
     float32 roughness = surface.Roughness;
     float32 nv = max(dot(normalWorld, viewDirectionWorld), 0);
-    float32x3 f0 = lerp(float32x3(0.04), baseColor.rgb, metallic);
+    float32x3 f0 = lerp(float32x3(dielectricF0), baseColor.rgb, metallic);
     float32x3 f = f0 + (1 - f0) * ComputeFifth(1 - nv);
 #if LUDUS_RASTER_CLEAR_COAT_TRIAL != 0
     float32x3 coat = material.SkinScattering.xyz;
@@ -2256,6 +2260,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
                 if (shouldSeparateDiffuse == true)
             {
                 reflectance = EvaluateBrdfLobes(baseColor           = baseColor.rgb,
+                                                dielectricF0        = dielectricF0,
                                                 normalWorld         = normalWorld,
                                                 viewDirectionWorld  = viewDirectionWorld,
                                                 lightDirectionWorld = lightDirectionWorld,
@@ -2274,7 +2279,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
                                                                       viewDirectionWorld,
                                                                       lightDirectionWorld,
                                                                       shouldReplaceDiffuse)
-                    : EvaluateBrdf(baseColor.rgb,
+                    : EvaluateBrdf(baseColor.rgb, dielectricF0,
                                    normalWorld,
                                    viewDirectionWorld,
                                    lightDirectionWorld,
@@ -2282,7 +2287,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
                                    roughness,
                                    shouldReplaceDiffuse);
 #else
-                reflectance = EvaluateBrdf(baseColor.rgb,
+                reflectance = EvaluateBrdf(baseColor.rgb, dielectricF0,
                                            normalWorld,
                                            viewDirectionWorld,
                                            lightDirectionWorld,
@@ -2333,6 +2338,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
     {
         LightingTerms terms;
         return ShadeMaterialTerms(surface               = surface,
+                                  dielectricF0          = DRY_DIELECTRIC_F0,
                                   input                 = input,
                                   isolatedLight         = -1,
                                   shouldSeparateDiffuse = false,

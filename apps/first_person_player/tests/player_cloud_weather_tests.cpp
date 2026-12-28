@@ -8,6 +8,7 @@
 #include <ludus/content/weather/climate_cook.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/gameplay/weather/climate.h>
+#include <ludus/gameplay/weather/rain.h>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -36,6 +37,7 @@ weather::Climate MakeReversingClimate(float64 domainMinimumMetres)
             .CloudCoverage = 0.3,
             .CloudType = 0,
             .CloudDensityScale = 1,
+            .PrecipitationMillimetresPerHour = 25,
         },
         {
             .Id = 2,
@@ -133,6 +135,7 @@ TEST_CASE("Play's cloud weather follows the climate's schedule and carries the m
     // One second of the first preset's wind, then the schedule reaches the second preset.
     advanceTo(0, 1000);
     CHECK(session.Weather.GetTick() == TICKS_PER_SECOND);
+    CHECK(session.Weather.GetState().Wetness == weather::SATURATED_WETNESS);
     clouds.Apply(atmosphere);
     CHECK(atmosphere.Clouds.Weather.DisplacementXMetres == Catch::Approx(WIND_METRES_PER_SECOND));
     CHECK(atmosphere.Clouds.Weather.DisplacementZMetres == 0);
@@ -151,6 +154,8 @@ TEST_CASE("Play's cloud weather follows the climate's schedule and carries the m
     clouds.Apply(atmosphere);
     CHECK(atmosphere.Clouds.Weather.DisplacementXMetres == Catch::Approx(WIND_METRES_PER_SECOND / 2));
     advanceTo(1500, 2000);
+    CHECK(session.Weather.GetState().Wetness ==
+          weather::AdvanceWetness(weather::SATURATED_WETNESS, 0, TICKS_PER_SECOND, TICKS_PER_SECOND));
     clouds.Apply(atmosphere);
     CHECK(atmosphere.Clouds.Weather.DisplacementXMetres == Catch::Approx(0).margin(1e-9));
 
@@ -179,9 +184,12 @@ TEST_CASE("Play runs a climate without clouds and excludes paused and hidden tim
     REQUIRE(session.Advance({}, true) == true);
     REQUIRE(session.Advance({time::Milliseconds(50).Nanoseconds}, true) == true);
     CHECK(session.Weather.GetTick() == 3);
+    const uint32 film = session.Weather.GetState().Wetness;
+    REQUIRE(film > 0);
     session.SetPaused(true);
     REQUIRE(session.Advance({time::Seconds(1).Nanoseconds}, true) == true);
     CHECK(session.Weather.GetTick() == 3);
+    CHECK(session.Weather.GetState().Wetness == film);
     CHECK(session.AdvanceScriptedTick() == false);
     REQUIRE(session.Step() == true);
     session.SetPaused(false);
@@ -189,6 +197,7 @@ TEST_CASE("Play runs a climate without clouds and excludes paused and hidden tim
     REQUIRE(session.Advance({time::Seconds(3).Nanoseconds}, false) == true);
     REQUIRE(session.Advance({time::Seconds(4).Nanoseconds}, true) == true);
     CHECK(session.Weather.GetTick() == 4);
+    CHECK(session.Weather.GetState().Wetness > film);
     REQUIRE(session.Advance({time::Milliseconds(4050).Nanoseconds}, true) == true);
     CHECK(session.Weather.GetTick() == 7);
     CHECK(session.GetTick() == session.Weather.GetTick());

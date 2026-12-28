@@ -51,6 +51,12 @@ public:
     /// @param shouldReplaceDraft Discard unapplied edits and show the committed climate.
     void SetCommittedClimate(const QJsonValue& climate, bool canAuthor, bool shouldReplaceDraft);
 
+    /// Refresh local exposure at the inspected position, leaving the climate draft intact.
+    void SetRainSettings(const QJsonValue& settings);
+
+    /// Edit a validated World rain member without changing the climate draft.
+    [[nodiscard]] bool TryEditRain(const QJsonObject& settings, QJsonObject& outSettings);
+
     /// Whether the draft differs from the committed climate.
     [[nodiscard]] bool HasPendingEdits() const noexcept;
 
@@ -79,6 +85,8 @@ public:
 Q_SIGNALS:
     /// Open the built-in World's looping music settings.
     void AmbienceRequested();
+    /// Open the rain receiver settings for the saved climate.
+    void RainRequested();
     /// The author asked for the Ambience Zones dialog.
     void AmbienceZonesRequested();
     /// Commit the climate (undefined removes it) in one undoable World edit.
@@ -91,6 +99,8 @@ Q_SIGNALS:
     void PreviewChanged();
 
 private:
+    QJsonValue mRainSettings{QJsonValue::Undefined};
+    QPushButton* mRainOrNull = nullptr;
     QPushButton* mAmbienceOrNull = nullptr;
     QPushButton* mAmbienceZonesOrNull = nullptr;
     void buildLayout();
