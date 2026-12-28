@@ -188,17 +188,19 @@ jobs:
     # a 5-minute build failure had already rejected the candidate, holding the
     # queue for the fix. Watch the suites from trusted main code; once one fails,
     # give the rest STOP_GRACE_SECONDS to report, then let the stop job cancel as
-    # soon as another batch waits. With none waiting, or a first failure after
-    # LATE_FAILURE_SECONDS, the batch finishes instead.
+    # soon as another batch waits and merged pull requests declare every failure
+    # fixed. Until then, or with a first failure after LATE_FAILURE_SECONDS, the
+    # batch goes on reporting instead.
     needs: snapshot
     if: needs.snapshot.outputs.should_run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
-    # Dispatch the health reader on changes from trusted main.
+    # Dispatch the health reader on changes from trusted main, and read declared fixes.
     permissions:
       contents: read
       actions: write
       checks: read
+      pull-requests: read
     outputs:
       should_stop: ${{ steps.watch.outputs.should_stop }}
     steps:

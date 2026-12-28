@@ -472,14 +472,25 @@ running get 30 minutes from that first failure to report (`STOP_GRACE_SECONDS` i
 `scripts/python/batch_ci.py`). The native **Ubuntu Clang** aggregate gate does not
 start that period by itself: every real failure it reports is a failed job of its
 own, and a job that only found no runner is [retried](#retry-jobs-that-found-no-runner). After that, **Cancel failed batch**
-cancels the run as soon as another batch run waits for its place and `develop` has
-changes that no batch attempted, so a candidate containing the fix does not wait for the
-longest sanitizer and macOS jobs. While none waits, the batch keeps running and reports
-those jobs. Batches used to stop even with nothing to follow them: from 2026-12-23 09:00
+cancels the run as soon as another batch run waits for its place, `develop` has
+changes that no batch attempted, and every failed job
+[has a declared fix](#start-the-next-batch). A candidate containing the fixes then does
+not wait for the longest sanitizer and macOS jobs. Until all three hold, the batch keeps
+running and reports those jobs. Batches used to stop even with nothing to follow them: from 2026-12-23 09:00
 to 2026-12-24 03:00 UTC none finished its Linux sanitizer or macOS native jobs.
 In measured batches, deterministic failures
 appeared within 3-13 minutes and every job except the sanitizers and macOS native
 backends ended within about 45, so most failures still appear in one run.
+
+The declared fixes became a condition because a scheduled run nearly always waits, so
+most red batches were stopped for one that failed the same way. From 2026-12-25 to
+2026-12-27 the watcher stopped seven batches. Five of them had failures without a
+declared fix, and stopping them cut off 25 suite jobs. One was batch 52074660303: the
+scheduled batch after it repeated four of its five failures and took hours to reach a
+race in the third sanitizer shard, which the stop had cut off. The cost is that a red
+batch without fixes holds the slot until it ends. If a fix was merged without a
+declaration, add the `Batch-Fix:` line to that merged PR's description, or cancel the
+batch by hand.
 
 A batch whose first failure comes 75 minutes or more after its suites started
 (`LATE_FAILURE_SECONDS`) is not stopped, even for a waiting batch. By then only the longest jobs are still

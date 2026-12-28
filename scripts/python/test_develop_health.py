@@ -399,8 +399,8 @@ class GateTests(unittest.TestCase):
     def test_declarations_are_line_anchored_unique_and_bounded(self):
         body = ("Batch-Fix: native / ASan and UBSan\n  Batch-Fix:  native / ASan and UBSan  \n"
                 "Not a Batch-Fix: native / Ubuntu Clang\nBatch-Fix:\n")
-        self.assertEqual(develop_health.parse_declarations(body), ["native / ASan and UBSan"])
-        self.assertEqual(develop_health.parse_declarations(None), [])
+        self.assertEqual(batch_ci.parse_declarations(body), ["native / ASan and UBSan"])
+        self.assertEqual(batch_ci.parse_declarations(None), [])
         many = "\n".join(f"Batch-Fix: native / job {i}" for i in range(develop_health.MAX_DECLARATIONS + 1))
         self.assertFalse(self.evaluate(body=many)[0])
 

@@ -651,7 +651,8 @@ class WatchTests(unittest.TestCase):
         real = [*gate, watched_job("native / Build-time budget", conclusion="failure", completed=START)]
         self.assertEqual(batch_ci.watch_decision(real, late), "stop")
 
-    def run_watch(self, listings, *, limit_seconds=batch_ci.WATCH_LIMIT_SECONDS, waiting=lambda now: True, attempt=None):
+    def run_watch(self, listings, *, limit_seconds=batch_ci.WATCH_LIMIT_SECONDS, waiting=lambda now: True, attempt=None,
+                  unfixed=lambda now: []):
         now = [START]
         sleeps = []
 
@@ -670,7 +671,8 @@ class WatchTests(unittest.TestCase):
             sleeps.append(seconds)
             now[0] += timedelta(seconds=seconds)
 
-        with mock.patch("batch_ci.has_waiting_batch", side_effect=lambda client, run_id: waiting(now[0])):
+        with mock.patch("batch_ci.has_waiting_batch", side_effect=lambda client, run_id: waiting(now[0])), \
+                mock.patch("batch_ci.unfixed_failures", side_effect=lambda client, jobs, failed: unfixed(now[0])):
             result = batch_ci.watch(client, 42, clock=lambda: now[0], sleep=sleep, limit_seconds=limit_seconds,
                                     attempt=attempt)
         return result, client.paths, sleeps
@@ -747,6 +749,51 @@ class WatchTests(unittest.TestCase):
         with mock.patch("sys.stderr"):
             (should_stop, _), _, _ = self.run_watch([failed] * (grace_polls + 3) + [done], waiting=unavailable)
         self.assertFalse(should_stop)
+
+    def test_a_waiting_batch_stops_only_one_whose_failures_are_all_declared_fixed(self):
+        # A scheduled run stopped batch 52074660303 with no fix merged, then failed the same way.
+        name = "native / Build-time budget"
+        failed = [watched_job("native / ASan and UBSan (3/4)", "in_progress"),
+                  watched_job(name, conclusion="failure", completed=START)]
+        done = [*failed, watched_job(batch_ci.COMPLETION_JOB, "queued")]
+        grace_polls = self.GRACE // batch_ci.WATCH_INTERVAL_SECONDS
+        with mock.patch("sys.stdout") as stdout:
+            (should_stop, names), _, _ = self.run_watch([failed] * (grace_polls + 60) + [done], unfixed=lambda now: [name])
+        self.assertEqual((should_stop, names), (False, [name]))
+        text = "".join(call.args[0] for call in stdout.write.call_args_list)
+        self.assertEqual(text.count(f"declares a Batch-Fix for: {name}."), 1)
+        # Merging the last fix stops it at the next poll.
+        merge = START + timedelta(seconds=2 * self.GRACE)
+        with mock.patch("sys.stdout"):
+            (should_stop, _), _, sleeps = self.run_watch([failed] * 100, unfixed=lambda now: [] if now >= merge else [name])
+        self.assertTrue(should_stop)
+        self.assertEqual(sum(sleeps), 2 * self.GRACE)
+
+    def test_the_stop_reads_declarations_merged_after_the_capture(self):
+        jobs = [watched_job(batch_ci.CAPTURE_JOB, completed=START),
+                watched_job("native / A", conclusion="failure", completed=START),
+                watched_job("windows / B", conclusion="failure", completed=START)]
+        after = (START + timedelta(hours=1)).isoformat()
+
+        def decide(*pulls, waits=True, listing=jobs):
+            client = mock.Mock()
+            client.request.return_value = [{"merged_at": merged_at, "updated_at": after, "body": body}
+                                           for merged_at, body in pulls]
+            with mock.patch("batch_ci.has_waiting_batch", return_value=waits):
+                result = batch_ci.should_free_slot(client, 42, listing, ["native / A", "windows / B"])
+            return result, client.request.call_count
+        first, second = (after, "Batch-Fix: native / A"), (after, "Text\r\nBatch-Fix: windows / B\r\n")
+        self.assertEqual(decide(first, second)[0], (True, ""))
+        (should_stop, reason), _ = decide(first)
+        self.assertFalse(should_stop)
+        self.assertTrue(reason.endswith("Batch-Fix for: windows / B."), reason)
+        before = (START - timedelta(minutes=1)).isoformat()
+        self.assertFalse(decide(first, (before, second[1]))[0][0])
+        self.assertFalse(decide(first, (None, second[1]))[0][0])
+        # Pull requests are read only when a batch waits, and an unknown capture time decides nothing.
+        self.assertEqual(decide(first, second, waits=False), ((False, ""), 0))
+        with self.assertRaises(batch_ci.BatchError):
+            decide(first, second, listing=jobs[1:])
 
     def test_only_a_newer_run_with_new_changes_counts_as_waiting(self):
         def waits(*runs, develop="d" * 40):
@@ -932,6 +979,7 @@ class WorkflowContractTests(unittest.TestCase):
         workflow = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
         watch = workflow.split("\n  watch:\n", 1)[1].split("\n\n  ", 1)[0]
         self.assertIn("checks: read", watch)
+        self.assertIn("pull-requests: read", watch)
         self.assertIn("actions: write", watch)
         self.assertIn("    needs: snapshot\n", watch)
         self.assertIn("    if: needs.snapshot.outputs.should_run == 'true'\n", watch)
