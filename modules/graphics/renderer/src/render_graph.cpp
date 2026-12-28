@@ -12,6 +12,7 @@
 #include "internal/light_transformer_graph.h"
 #include "internal/ltc_table_data.h"
 #include "internal/render_graph_deferred.h"
+#include "internal/render_graph_failure_words.h"
 #include "internal/render_graph_metalfx.h"
 #include "internal/render_graph_ordered.h"
 #include "internal/render_graph_pool.h"
@@ -3028,15 +3029,7 @@ Status RenderGraph::PollRayFailures(uint32 pass, RenderGraphRayFailures& outFail
         {
             return copied;
         }
-        RenderGraphRayFailures result;
-        result.LuslBoundsLine = words[LUDUS_GRAPH_FAILURE_BOUNDS_LINE_WORD];
-        for (uint32 reason = 0; reason < MAX_RENDER_GRAPH_FAILURE_REASONS; ++reason)
-        {
-            result.Pixels[reason] = words[reason];
-            result.TotalPixels += words[reason];
-            result.MainReason = words[reason] > words[result.MainReason] ? reason : result.MainReason;
-        }
-        outFailures = result;
+        outFailures = internal::DecodeGraphFailures(words);
         return Status::Ready;
     }
     // Read the counts after the frames that wrote them.

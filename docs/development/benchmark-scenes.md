@@ -1263,7 +1263,8 @@ reference that can judge a sampling technique. It ran on 23 December 2026 for
 | Flower, escaped light | **Use as an energy ledger** for this conversion at depth 64. It says nothing about an image. |
 | Flower, light on the floor and wall | **Unconfirmed.** Light tracing repeats within 0.6%. RT1 finds no light to compare. |
 | Flower, camera image | **Unresolved.** 134 million camera paths returned black. |
-| Flower, bare filament | **RT1 is wrong here.** Do not use it as a target until [#4069](https://github.com/The-Ludus-Project/Ludus/issues/4069) is fixed. |
+| Flower, bare filament, no light bouncing off the coil | **Use the floor and wall as a target**, since the 28 December fix. Both strategies agree within 0.02%. |
+| Flower, bare filament | **RT1 is incomplete here.** It misses the light that bounces off the coil first. |
 
 A target holds for the stated conversion, camera, box filter and depth. It
 does not describe the authors' renders or the light beyond the depth limit.
@@ -1289,7 +1290,7 @@ becomes a target when it passes both checks:
   standard errors.
 
 The second check matters. On the bare filament RT1 repeats within 0.1% and is
-still 23% too dark.
+still 22% too dark.
 
 Three analysis rules were added after the first results. No tolerance or seed
 changed.
@@ -1368,35 +1369,63 @@ values lowers the floor and wall by about 7%. Compare methods on the same
 conversion and state which one you used. Pass `emitter=0.85,0.75,0.6` to the
 study tool for the authored surface.
 
-### RT1 loses direct light from the bare filament
+### RT1 and the bare filament
 
 Removing the glass and metal leaves a filament that both strategies can sample.
-RT1 is still too dark, for three reasons:
+RT1 is still too dark there, for two reasons:
 
 | Difference | Cause |
 | --- | --- |
 | Pixels that see the wire: RT1 finds 0.2% of the light | Camera rays miss a wire this thin. |
-| Floor and wall: RT1 is 23% darker | Light that bounces off the coil first is never found. |
-| Black filament, so nothing bounces: RT1 is still 1.3% to 1.8% darker | Its shadow rays hit the triangle they aimed at. |
+| Floor and wall: RT1 is 22% darker | Light that bounces off the coil first is never found. |
 
-The last one is a defect, tracked in
-[#4069](https://github.com/The-Ludus-Project/Ludus/issues/4069). A `float64` check of
-100,018 point pairs against every triangle found that RT1's shadow rays keep 97.8% of the
-direct light. The light strategy keeps 100.001%.
+The study first found a third loss. With a black filament, where nothing bounces,
+RT1 was still 1.3% to 1.8% darker because its shadow rays hit the light they aimed
+at. [#4069](https://github.com/The-Ludus-Project/Ludus/issues/4069) fixed it on
+28 December 2026 by
+[ending shadow rays before their endpoint](../architecture/renderer-systems.md#exclude-a-shadow-rays-own-endpoint).
+The `bare-black-camera` and `bare-black-light` runs now agree, with the seeds and
+tolerances unchanged:
+
+| Region | RT1 compared with light tracing, before | After | Standard errors apart, after |
+| --- | --- | --- | --- |
+| Wall | −1.81% | −0.02% | 0.3 |
+| Floor | −1.34% | +0.02% | 0.2 |
+
+The study's evidence file keeps the original runs.
 
 ### CPU and GPU comparison
 
-Each pair uses 64 samples per pixel, seed 871, and RT1's GPU compute traversal on
-an Intel UHD Graphics 620. The bare filament uses 256 samples per pixel.
+Each pair uses seed 871 and 64 samples per pixel, or 256 for the bare filament.
+The original study ran RT1's GPU compute traversal on an Intel UHD Graphics 620.
 
-| Scene | GPU compared with CPU | Meaning |
+| Scene | GPU compared with CPU, before the fix | Meaning |
 | --- | --- | --- |
-| Exposed bulbs | −0.09% | The GPU is darker in 1,327 of the 1,335 pixels that differ by more than 0.5%. This fits the same shadow defect. |
+| Exposed bulbs | −0.09% | The GPU was darker in 1,327 of the 1,335 pixels that differed by more than 0.5%. |
 | Through glass | +0.6% ±0.5% | 47 of 12,288 pixels differ by more than 0.5%. A few diverging paths dominate. |
 | Flower with receivers | Identical | Both images are black, so the match proves nothing about the lighting. |
-| Bare filament | −26% | The GPU loses much more direct light than the CPU. |
+| Bare filament | −26% | The GPU lost much more direct light than the CPU. |
 
-Metal, D3D12, WebGPU and native ray queries were not run for this study. The
+The shadow fix was measured on llvmpipe, a software Vulkan device, with the
+same captures before and after. The bare filament here has a black coil.
+
+| Scene | Before | After |
+| --- | --- | --- |
+| Bare filament, wall | −21.9% | −0.02% |
+| Bare filament, floor | −21.0% | +0.002% |
+| Bare filament, pixels that differ by more than 0.5% | 4,096 of 4,096 | 787 of 4,096, darker in 406 |
+| Exposed bulbs, whole image | −0.09% | −0.03% |
+| Exposed bulbs, pixels that differ by more than 0.5% | 884 of 12,288, darker in 880 | 8 of 12,288, darker in 4 |
+
+![Bare filament pairs before and after the fix. Before, the GPU image is darker than the CPU image everywhere, shown as solid blue. After, the comparison is almost white.](../assets/renderer/bare-filament-shadow-endpoint.png)
+
+*Black Flower filament lighting a wall and floor, 64 × 64, 256 samples per pixel. The
+right column shows where the GPU is darker (blue) or brighter (red) than the CPU;
+full colour is 25%.*
+
+The remaining filament pixels differ in both directions, so the GPU is no longer
+darker overall. The Intel adapter has not rerun the fix. Metal, D3D12, WebGPU and
+native ray queries have not run these pairs. The
 [GPU coverage ledger](gpu-coverage-ledger.md#ledger) lists them.
 
 ### Which sampler the SMS slab needs
