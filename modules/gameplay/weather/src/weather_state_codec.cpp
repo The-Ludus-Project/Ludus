@@ -312,10 +312,6 @@ WeatherSimulationStatus WeatherSimulation::TryLoadState(foundation::BorrowedView
     if (stateVersion >= STATE_VERSION)
     {
         state.Snow = reader.ReadUnsigned<uint32>();
-        if (state.Snow > GetSnowCapacity(mClimate.GetHeader().TicksPerSecond) || (state.Tick == 0 && state.Snow != 0))
-        {
-            return WeatherSimulationStatus::InvalidState;
-        }
     }
     const uint32 activeCount = reader.ReadUnsigned<uint32>();
     const uint32 pendingCount = reader.ReadUnsigned<uint32>();
@@ -329,7 +325,9 @@ WeatherSimulationStatus WeatherSimulation::TryLoadState(foundation::BorrowedView
     {
         return WeatherSimulationStatus::IncompatibleClimate;
     }
-    if (IsCloudDisplacementReachable(state.CloudDisplacement, state.Tick) == false ||
+    // Snow storage is scaled by the saved clock. Only a compatible climate can validate its limit.
+    if (state.Snow > GetSnowCapacity(header.TicksPerSecond) || (state.Tick == 0 && state.Snow != 0) ||
+        IsCloudDisplacementReachable(state.CloudDisplacement, state.Tick) == false ||
         activeCount > MAX_ACTIVE_WEATHER_OVERRIDES || pendingCount > MAX_PENDING_WEATHER_COMMANDS ||
         reader.GetRemaining() != activeCount * OVERRIDE_RECORD_BYTES + pendingCount * COMMAND_RECORD_BYTES)
     {
