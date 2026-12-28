@@ -1450,6 +1450,8 @@ World's floor and facade components.
    between stone (50) and timber (51).
 4. Try moving the switch behind the gate, disabling its transition, removing
    a required door or adding a shortcut. Inspect the affected room IDs.
+   **Learn from disconnected rooms** removes the two links to the south.
+   **Skip a route step** keeps the doors and breaks the walk at the entrance.
    **Discard** clears the candidate and retains the last accepted World.
 5. Choose **Change shared windows**. Compare the two ground branches with
    the upper storey before accepting. The pairs in each bay give slot and
@@ -1513,8 +1515,8 @@ and modular placements. It does not generate render meshes.
 #### Reproduce the checks
 
 Run `ludus_building_tests` for the mask, seam, LOD, adjacency, action,
-facade and admission cases. The learned example and port search comparisons
-live in this test fixture. The authored catalog declares six directed pairs.
+facade and admission cases. The World demo filters its fixed ports using
+the directed neighbors observed in the example layout. The authored catalog declares six directed pairs.
 One complete example reproduces those six pairs. Omitting the two connections
 to the south room strands the switch even though every retained pair is
 allowed. For the final east wing, ordinary enumeration visits eleven offsets

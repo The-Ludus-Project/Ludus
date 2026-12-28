@@ -69,6 +69,8 @@ struct Courtyard final
     foundation::StaticArray<PlanDoor, DOOR_COUNT + 1> ShortcutDoors{};
     BuildingInput Input;
 
+    /// Keep only directed pairs seen in the complete or disconnected example.
+    void ApplyExample(bool hasSouthLinks) noexcept;
     void MoveLoopPorts() noexcept;
     void AddShortcut() noexcept;
 

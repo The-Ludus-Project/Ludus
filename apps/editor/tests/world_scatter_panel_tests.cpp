@@ -1007,4 +1007,12 @@ TEST_CASE("Courtyard links checks to clearance and forgets the old revision on r
     REQUIRE(publish->isEnabled() == true);
     publish->click();
     CHECK(publish->isEnabled() == false);
+    QLabel* status = Find<QLabel>(*preview, QStringLiteral("buildingStatus"));
+    example->setCurrentText(QStringLiteral("Misalign loop ports"));
+    CHECK(status->text().contains(QStringLiteral("Ports 13 and 15")) == true);
+    example->setCurrentText(QStringLiteral("Learn from disconnected rooms"));
+    CHECK(status->text().contains(QStringLiteral("room 5 is unreachable")) == true);
+    example->setCurrentText(QStringLiteral("Skip a route step"));
+    CHECK(status->text().contains(QStringLiteral("Invalid route step at (8, 1)")) == true);
+    CHECK(publish->isEnabled() == false);
 }

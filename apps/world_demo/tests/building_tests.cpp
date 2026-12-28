@@ -369,12 +369,37 @@ TEST_CASE("Retiling the same sketch across distinct X and Z boundaries preserves
             REQUIRE(terrain::TryCookTerrainTile(description, {AXIS, AXIS}, FLAT, 0, 0, tiles[i]) ==
                     terrain::TerrainTileStatus::Success);
         }
+        draft.Input.Context = {};
         draft.Input.Tiles = tiles;
         Accept(session, draft);
         CHECK(ComputeGenerationDigest(session.GetProduct()) == admitted);
         CHECK(session.GetPreview().Find(START)->Page.X == -1);
         CHECK(session.GetPreview().Find({10, 4})->Page.Z == 1);
         CHECK(session.GetPreview().Find(GOAL)->Page.X == 1);
+
+        // The projection covers columns 0..4 across the -2/-1 seam. Shortening it
+        // to 0..2 clears the second bay while leaving the two right branches intact.
+        constexpr PlanArea reduced{{0, 1}, 3, 1};
+        for (const PlanArea lot : {NEIGHBOR, reduced})
+        {
+            draft.Input.Context = {&lot, 1};
+            Accept(session, draft);
+            BuildingSession clean;
+            Accept(clean, draft);
+            CHECK(ComputeGenerationDigest(session.GetProduct()) == ComputeGenerationDigest(clean.GetProduct()));
+            CHECK(session.GetPreview().Reused == (order == 0 ? 2 : 4));
+            constexpr StaticArray<uint16, 8> expectedSlots{{0, 1, 32, 33, 64, 65, 96, 97}};
+            REQUIRE(session.GetPreview().Slots.GetSize() == expectedSlots.GetSize());
+            for (usize index = 0; index < expectedSlots.GetSize(); ++index)
+            {
+                const FacadeSlot& slot = session.GetPreview().Slots[index];
+                const uint16 expected =
+                    slot.Start.X == 0 ? WALL : (slot.Start.X == 3 && lot.Width == 5 ? SCREEN : WINDOW);
+                CHECK(slot.Module == expected);
+                CHECK(slot.Identity.Slot == expectedSlots[index]);
+            }
+        }
+        draft.Input.Context = {};
     }
 }
 
@@ -430,7 +455,12 @@ TEST_CASE("A locally admissible learned catalog can still strand the switch")
                 }
             }
         }
-        draft.Input.Doors = openings.AsView();
+        draft.ApplyExample(cut == 0);
+        REQUIRE(draft.Input.Doors.GetSize() == openings.GetSize());
+        for (usize i = 0; i < openings.GetSize(); ++i)
+        {
+            CHECK(draft.Input.Doors[i].Id == openings[i].Id);
+        }
         for (usize repeat = 0; repeat < 2; ++repeat)
         {
             if (cut == 0)

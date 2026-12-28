@@ -44,6 +44,8 @@ enum class Example
     Variation,
     Windows,
     Context,
+    Disconnected,
+    BrokenWalk,
     Ports,
 };
 
@@ -115,17 +117,19 @@ public:
         QVBoxLayout* layout = new QVBoxLayout(this);
         QHBoxLayout* controls = new QHBoxLayout;
         layout->addLayout(controls);
-        mExample->addItems({QStringLiteral("Obstruction and pending check"),
-                            QStringLiteral("Restore entrance"),
-                            QStringLiteral("Narrow the apron"),
-                            QStringLiteral("Switch behind lock"),
-                            QStringLiteral("Disable door rule"),
-                            QStringLiteral("Remove required door"),
-                            QStringLiteral("Add shortcut"),
-                            QStringLiteral("Seed 23"),
-                            QStringLiteral("Change shared windows"),
-                            QStringLiteral("Add neighboring lot"),
-                            QStringLiteral("Misalign loop ports")});
+        mExample->addItem(QStringLiteral("Obstruction and pending check"), static_cast<int>(Example::Conflict));
+        mExample->addItem(QStringLiteral("Restore entrance"), static_cast<int>(Example::Repaired));
+        mExample->addItem(QStringLiteral("Narrow the apron"), static_cast<int>(Example::Boundary));
+        mExample->addItem(QStringLiteral("Switch behind lock"), static_cast<int>(Example::Locked));
+        mExample->addItem(QStringLiteral("Disable door rule"), static_cast<int>(Example::Script));
+        mExample->addItem(QStringLiteral("Remove required door"), static_cast<int>(Example::Missing));
+        mExample->addItem(QStringLiteral("Add shortcut"), static_cast<int>(Example::Shortcut));
+        mExample->addItem(QStringLiteral("Seed 23"), static_cast<int>(Example::Variation));
+        mExample->addItem(QStringLiteral("Change shared windows"), static_cast<int>(Example::Windows));
+        mExample->addItem(QStringLiteral("Add neighboring lot"), static_cast<int>(Example::Context));
+        mExample->addItem(QStringLiteral("Misalign loop ports"), static_cast<int>(Example::Ports));
+        mExample->addItem(QStringLiteral("Learn from disconnected rooms"), static_cast<int>(Example::Disconnected));
+        mExample->addItem(QStringLiteral("Skip a route step"), static_cast<int>(Example::BrokenWalk));
         controls->addWidget(mExample, 1);
         controls->addWidget(mLinked);
         QPushButton* discard = new QPushButton(QStringLiteral("Discard"), this);
@@ -147,6 +151,7 @@ public:
         mLinked->setChecked(true);
         mPlan->setObjectName(QStringLiteral("buildingCandidate"));
         mChecks->setObjectName(QStringLiteral("buildingChecks"));
+        mStatus->setObjectName(QStringLiteral("buildingStatus"));
         mDetail->setObjectName(QStringLiteral("buildingSelection"));
         mPublish->setObjectName(QStringLiteral("buildingPublish"));
         mExample->setObjectName(QStringLiteral("buildingExample"));
@@ -229,7 +234,7 @@ private:
             return;
         }
         BuildingInput& input = mDraft.Input;
-        const Example example = static_cast<Example>(mExample->currentIndex());
+        const Example example = static_cast<Example>(mExample->currentData().toInt());
         switch (example)
         {
             case Example::Conflict:
@@ -264,6 +269,17 @@ private:
             case Example::Ports:
                 mDraft.MoveLoopPorts();
                 break;
+            case Example::Disconnected:
+                mDraft.ApplyExample(false);
+                break;
+            case Example::BrokenWalk:
+                // Remove the intermediate entrance step without changing the shell.
+                for (usize i = 0; i < input.Sketch.GetSize() - 1; ++i)
+                {
+                    mBrokenWalk[i] = input.Sketch[i == 0 ? 0 : i + 1];
+                }
+                input.Sketch = {mBrokenWalk.GetData(), input.Sketch.GetSize() - 1};
+                break;
             case Example::Context:
                 input.Context = {&NEIGHBOR, 1};
                 break;
@@ -287,6 +303,18 @@ private:
                 QStringLiteral("Action %1 in room %2 cannot open the gate. Restore the switch position and door rule.")
                     .arg(plan.Subject)
                     .arg(plan.Related);
+        }
+        if (example == Example::Disconnected && plan.Failure == PlanFailure::Action)
+        {
+            message = QStringLiteral("Action %1 in room %2 is unreachable. Restore a link to the south room.")
+                          .arg(plan.Subject)
+                          .arg(plan.Related);
+        }
+        if (plan.Failure == PlanFailure::Route)
+        {
+            message = QStringLiteral("Invalid route step at (%1, %2). Restore the step through the entrance.")
+                          .arg(plan.Conflict.X)
+                          .arg(plan.Conflict.Z);
         }
         if (plan.Failure == PlanFailure::Door)
         {
@@ -344,7 +372,7 @@ private:
                     .arg(first.Page.X)
                     .arg(last.Page.X));
         }
-        if (mExample->currentIndex() == 0 && mHasFinished == false)
+        if (static_cast<Example>(mExample->currentData().toInt()) == Example::Conflict && mHasFinished == false)
         {
             if (mHasFoundBlock == false && check == Clearance::Blocked)
             {
@@ -432,6 +460,7 @@ private:
     }
 
     Courtyard mDraft;
+    foundation::StaticArray<PlanPoint, MAX_BUILDING_CELLS> mBrokenWalk{};
     BuildingSession mSession;
     QComboBox* mExample = new QComboBox(this);
     QCheckBox* mLinked = new QCheckBox(QStringLiteral("Link plan and checks"), this);

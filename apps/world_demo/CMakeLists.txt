@@ -24,8 +24,10 @@ endif()
 
 include(model.cmake)
 ludus_add_world_demo_model()
-if(NOT EMSCRIPTEN AND (LUDUS_BUILD_TESTS OR LUDUS_BUILD_EDITOR))
+if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     ludus_add_building_replay()
+elseif(LUDUS_BUILD_EDITOR AND LUDUS_EDITOR_WORLD_DEMO)
+    ludus_add_building_world()
 endif()
 ludus_add_world_hitch_replay()
 # World-demo presentation and the RenderFrame adapter shared with the Editor's World viewport.

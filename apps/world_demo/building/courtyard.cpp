@@ -18,7 +18,49 @@ constexpr foundation::StaticArray<PlanPoint, WALK_LENGTH> WALK{{
 }};
 constexpr foundation::StaticArray<RoomRelation, 2> PROGRAM{{{HALL, WEST, true}, {HALL, SOUTH, false}}};
 constexpr PlanArea COURT{{6, 3}, 4, 3};
+
+uint16 FindRoom(const foundation::StaticArray<RoomEnvelope, ROOM_COUNT>& rooms, PlanPoint point) noexcept
+{
+    for (const RoomEnvelope& room : rooms)
+    {
+        const PlanArea area = room.Area;
+        if (point.X >= area.Start.X && point.X < area.Start.X + area.Width && point.Z >= area.Start.Z &&
+            point.Z < area.Start.Z + area.Depth)
+        {
+            return room.Room;
+        }
+    }
+    return 0;
+}
 } // namespace
+
+// Thanks to Paul Merrell, "Example-Based Model Synthesis", I3D 2007, pp. 105–112,
+// https://paulmerrell.org/wp-content/uploads/2021/06/model_synthesis.pdf.
+// Use observed directed neighbors as a filter on fixed ports. Global routes are checked separately.
+void Courtyard::ApplyExample(bool hasSouthLinks) noexcept
+{
+    usize count = 0;
+    for (const PlanDoor& port : DOORS)
+    {
+        const uint16 from = FindRoom(Rooms, port.From);
+        const uint16 to = FindRoom(Rooms, port.To);
+        for (const PlanDoor& example : DOORS)
+        {
+            const uint16 target = FindRoom(ROOMS, example.To);
+            if (hasSouthLinks == false && target == SOUTH)
+            {
+                continue;
+            }
+            if (from == FindRoom(ROOMS, example.From) && to == target &&
+                (port.From.X < port.To.X) == (example.From.X < example.To.X))
+            {
+                Doors[count++] = port;
+                break;
+            }
+        }
+    }
+    Input.Doors = {Doors.GetData(), count};
+}
 
 void Courtyard::MoveLoopPorts() noexcept
 {
