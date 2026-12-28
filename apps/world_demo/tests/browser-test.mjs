@@ -26,6 +26,19 @@ try {
   page.on('pageerror', error => report.errors.push(String(error)));
   page.on('console', message => {if (message.type() === 'error') report.errors.push(message.text());});
   if (process.env.LUDUS_WORLD_WEBGL === '1') await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', {value:undefined}));
+  // A slow GPU keeps a resized view pending. Withhold completion while ludusHoldGpu is set to test that on any adapter.
+  await page.addInitScript(() => {
+    window.ludusHoldGpu = false;
+    const webgl = globalThis.WebGL2RenderingContext?.prototype, clientWaitSync = webgl?.clientWaitSync;
+    if (webgl) webgl.clientWaitSync = function(...values) {
+      return window.ludusHoldGpu ? this.TIMEOUT_EXPIRED : clientWaitSync.apply(this, values);
+    };
+    const queue = globalThis.GPUQueue?.prototype, onSubmittedWorkDone = queue?.onSubmittedWorkDone;
+    if (queue) queue.onSubmittedWorkDone = async function() {
+      await onSubmittedWorkDone.call(this);
+      while (window.ludusHoldGpu) await new Promise(done => setTimeout(done, 10));
+    };
+  });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'playing', {}, {timeout:30000});
   report.backend = await page.locator('#status').getAttribute('data-backend');
@@ -33,6 +46,21 @@ try {
   const state = () => page.locator('#status').evaluate(node => ({...node.dataset}));
   // The app runs on requestAnimationFrame, so two page frames include at least one app frame.
   const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const readPlayer = async name => {
+    const clip = await page.locator('canvas').boundingBox();
+    const pixels = PNG.sync.read(await page.screenshot({timeout:60000,clip,path:resolve(output, name)}));
+    let count = 0, sumX = 0, sumY = 0;
+    for (let y=0; y<pixels.height; ++y) for (let x=0; x<pixels.width; ++x) {
+      const index=(y*pixels.width+x)*4, [r,g,b]=pixels.data.subarray(index,index+3);
+      if (isPlayer(r,g,b)) {++count; sumX+=x+0.5; sumY+=y+0.5;}
+    }
+    return {count, x:sumX/count, y:sumY/count, width:pixels.width, height:pixels.height};
+  };
+  // The game reports that it is playing before its first image is on the page.
+  const firstImage = async name => {
+    const deadline = Date.now() + 30000;
+    while ((await readPlayer(name)).count <= 40 && Date.now() < deadline) await page.waitForTimeout(50);
+  };
   // An input reset discards queued records (K05). Software-GPU frames can exceed a fixed sleep, so wait
   // for the published mode before blurring instead of assuming a key press has been consumed.
   const mode = expected => page.waitForFunction(value => document.querySelector('#status').dataset.mode === value, expected);
@@ -40,6 +68,7 @@ try {
   await page.keyboard.press('p');
   await page.waitForFunction(() => document.querySelector('#status').dataset.mode === 'paused');
   const paused = await state(); await page.waitForTimeout(150); assert.equal((await state()).tick, paused.tick);
+  await firstImage('scene.png');
   const canvas = await page.locator('canvas').boundingBox();
   const scene = await page.screenshot({timeout:60000,path:resolve(output, 'scene.png'), clip:canvas});
   const pixels = PNG.sync.read(scene);
@@ -80,19 +109,26 @@ try {
   await page.locator('canvas').evaluate(node => node.focus()); await page.waitForTimeout(100);
   await page.keyboard.press('p');
   await page.waitForFunction(() => document.querySelector('#status').dataset.mode === 'paused');
+  // The backend sizes the canvas with the frame that draws the new size, so equal sizes mean that frame has drawn.
+  const isDrawn = () => {
+    const node = document.querySelector('canvas');
+    return node.width === node.clientWidth && node.height === node.clientHeight;
+  };
+  await firstImage('follow-first.png');
   for (const viewport of [{width:640,height:480}, {width:480,height:740}]) {
+    await page.evaluate(() => {window.ludusHoldGpu = true;});
     await page.setViewportSize(viewport); await page.waitForTimeout(150);
-    const clip = await page.locator('canvas').boundingBox();
-    const pixels = PNG.sync.read(await page.screenshot({timeout:60000,clip,path:resolve(output, `follow-${viewport.width}.png`)}));
-    let count = 0, sumX = 0, sumY = 0;
-    for (let y=0; y<pixels.height; ++y) for (let x=0; x<pixels.width; ++x) {
-      const index=(y*pixels.width+x)*4, [r,g,b]=pixels.data.subarray(index,index+3);
-      if (isPlayer(r,g,b)) {++count; sumX+=x+0.5; sumY+=y+0.5;}
-    }
-    assert.ok(count>40, 'Follow frame must contain player pixels');
-    assert.ok(Math.abs(sumX/count-pixels.width/2)<2 && Math.abs(sumY/count-pixels.height/2)<2,
-      `Follow camera must center drawn player: ${sumX/count},${sumY/count} in ${pixels.width}x${pixels.height}`);
+    const held = await readPlayer(`resize-held-${viewport.width}.png`);
+    assert.ok(held.count>40, `The last image must stay while the resized view prepares: ${JSON.stringify(held)}`);
+    assert.equal(await page.evaluate(isDrawn), false, 'The resized view must still be pending while completion is withheld');
+    await page.evaluate(() => {window.ludusHoldGpu = false;});
+    await page.waitForFunction(isDrawn, {}, {timeout:60000}); await frames();
+    const follow = await readPlayer(`follow-${viewport.width}.png`);
+    assert.ok(follow.count>40, 'Follow frame must contain player pixels');
+    assert.ok(Math.abs(follow.x-follow.width/2)<2 && Math.abs(follow.y-follow.height/2)<2,
+      `Follow camera must center drawn player: ${JSON.stringify(follow)}`);
   }
+  check('a resize keeps the last image until the new view draws');
   check('opt-in follow centers the interpolated player on wide and narrow viewports');
   assert.equal(report.errors.length, 0); report.outcome = 'passed';
 } catch(error) {report.outcome='failed'; report.failure=String(error); process.exitCode=1;}
