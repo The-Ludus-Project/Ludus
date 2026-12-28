@@ -2286,15 +2286,6 @@ namespace ludus::graphics::renderer
 {
 namespace
 {
-// The queries that carry one shadow segment through panes belong to its visibility query, which was counted already.
-void CountReferenceQueries(ReferenceJob& inoutJob, uint64 closest, uint64 visibility) noexcept
-{
-    if (inoutJob.Stage != ReferenceStage::Panes)
-    {
-        inoutJob.Info.ClosestQueries += closest;
-        inoutJob.Info.VisibilityQueries += visibility;
-    }
-}
 Status
 ReferenceQuery(ReferenceJob& job, rhi::RayQueryProgram program, ReferenceTraversal traversal, usize rayBudget) noexcept
 {
@@ -2328,6 +2319,10 @@ ReferenceQuery(ReferenceJob& job, rhi::RayQueryProgram program, ReferenceTravers
             }
             return Status::Failed;
         }
+        if (job.Stage == ReferenceStage::Panes)
+        {
+            continue; // A segment's walk through panes belongs to its visibility query, which was counted already.
+        }
         if (job.Rays[i].VisibilityOnly != 0)
         {
             ++visibility;
@@ -2347,7 +2342,8 @@ ReferenceQuery(ReferenceJob& job, rhi::RayQueryProgram program, ReferenceTravers
                 return status;
             }
         }
-        CountReferenceQueries(job, closest, visibility);
+        job.Info.ClosestQueries += closest;
+        job.Info.VisibilityQueries += visibility;
         return Status::Ready;
     }
     rhi::RayResourceStats stats;
@@ -2366,7 +2362,8 @@ ReferenceQuery(ReferenceJob& job, rhi::RayQueryProgram program, ReferenceTravers
         rhi::SubmitRayQueries(job.Device, program, job.Scene.Native, job.Rays.GetData(), job.QueryCount, job.Batch);
     if (Accepted(status))
     {
-        CountReferenceQueries(job, closest, visibility);
+        job.Info.ClosestQueries += closest;
+        job.Info.VisibilityQueries += visibility;
     }
     return status;
 }
