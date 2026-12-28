@@ -396,6 +396,93 @@ dispatch fails, the job reports it without turning the batch red; dispatch the n
 workflow on `main` with the batch's run ID and, where it asks for one, the attempt. The
 job and the inputs work once this change reaches `main`.
 
+#### Capture reliability validation record
+
+This record closes the implementation and evidence gaps tracked in
+[#1356](https://github.com/The-Ludus-Project/Ludus/issues/1356) ahead of final
+batch validation. The per-merge `batch-wake.yml` retired on 2026-11-13 was
+replaced by [batch-start.yml](#start-the-next-batch), single-shot stale-tick
+replacement (`should_replace`) and [follow-up dispatches](#follow-up-workflows-of-an-automatic-batch).
+Live GitHub observations and local replay tests are listed separately.
+
+**Live wake, stale-handoff and no-op observations (measured wall time)**
+
+Compared against the baseline observation in batch
+[43199428395](https://github.com/The-Ludus-Project/Ludus/actions/runs/43199428395)
+(5h 18m 58s from candidate merge commit time to capture):
+
+| Path | Run | Created (UTC) | Capture step done (UTC) | Submission to capture | Tip age at capture step | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Bot-dispatched capture | [51655871011](https://github.com/The-Ludus-Project/Ludus/actions/runs/51655871011) | 2026-12-24 19:48:32 | 2026-12-24 19:49:01 | 29s | 39s | Captured `ff25c0e5b` above `3db8efa78` |
+| Bot-dispatched capture | [51769428058](https://github.com/The-Ludus-Project/Ludus/actions/runs/51769428058) | 2026-12-25 10:19:23 | 2026-12-25 10:21:42 | 2m 19s | 2m 37s | Captured `8de1a98f6` above `ff25c0e5b` |
+| Stale scheduled skip (pre-replacement) | [51704608966](https://github.com/The-Ludus-Project/Ludus/actions/runs/51704608966) | 2026-12-25 01:49:51 | 2026-12-25 02:39:51 | — | — | Logged `main advanced ... next tick will retry.` |
+| Stale scheduled replacement | [51998828481](https://github.com/The-Ludus-Project/Ludus/actions/runs/51998828481) | 2026-12-26 19:42:35 | 2026-12-26 19:51:29 | — | — | 25s after `51769428058` promoted `8de1a98f6`, dispatched replacement at 19:51:33 and cancelled itself at 19:51:36 |
+| Replacement capture | [51999880000](https://github.com/The-Ludus-Project/Ludus/actions/runs/51999880000) | 2026-12-26 19:51:35 | 2026-12-26 19:52:18 | 43s | 4m 48s | Captured `05da36b8b` above `8de1a98f6` ([outcome 52022439693](https://github.com/The-Ludus-Project/Ludus/actions/runs/52022439693)) |
+| No-op skip | [52044911801](https://github.com/The-Ludus-Project/Ludus/actions/runs/52044911801) | 2026-12-27 02:32:34 | 2026-12-27 02:32:54 | — | — | Logged `develop cd57ea871... was already attempted`; cancelled at 02:33:03 ([outcome 52044989819](https://github.com/The-Ludus-Project/Ludus/actions/runs/52044989819)) |
+| Starter deferral | [52174696415](https://github.com/The-Ludus-Project/Ludus/actions/runs/52174696415) | — | — | — | — | Refused duplicate batch behind red `52170809548` lacking `Batch-Fix:` for `windows / MSVC host and D3D12 / Ninja` |
+
+**Captured revision survival across a newer `develop` advance (IEEE Software 35(2))**
+
+- **Live evidence:** Batch [51769428058](https://github.com/The-Ludus-Project/Ludus/actions/runs/51769428058)
+  captured candidate A (`8de1a98f6f33a27d6e9094bf5b26a1c64da09f4f`) above `main`
+  (`ff25c0e5b13fea3e91a71adaae96fb1b7c800dc3`) at 2026-12-25 10:21:42 UTC. While A
+  validated and retried across two attempts, `develop` advanced to B
+  (`05da36b8b9bedb8de5b93dfea05c10f82ec3e4e1`). Representative attempt-2 jobs all
+  consumed exact SHA A:
+  [native / Development and SDK](https://github.com/The-Ludus-Project/Ludus/actions/runs/51769428058/job/160718750578)
+  (`LUDUS_CI_BATCH_SHA` and `Engine revision`),
+  [browser / compile-and-package](https://github.com/The-Ludus-Project/Ludus/actions/runs/51769428058/job/160718796395)
+  (`HEAD is now at 8de1a98`),
+  [sdk / Host tooling (ludus_tools) unit tests](https://github.com/The-Ludus-Project/Ludus/actions/runs/51769428058/job/160718787439)
+  (`HEAD is now at 8de1a98`), and
+  [Promote validated candidate](https://github.com/The-Ludus-Project/Ludus/actions/runs/51769428058/job/160776922225)
+  (`Promoted exactly 8de1a98f6f33a27d6e9094bf5b26a1c64da09f4f to main.` at
+  2026-12-26 19:51:04 UTC). Queued stale tick
+  [51998828481](https://github.com/The-Ludus-Project/Ludus/actions/runs/51998828481)
+  ([outcome 51999912412](https://github.com/The-Ludus-Project/Ludus/actions/runs/51999912412))
+  then handed off to
+  [51999880000](https://github.com/The-Ludus-Project/Ludus/actions/runs/51999880000),
+  which captured B.
+- **Local replay:** `CandidateSurvivalReplayTests` in
+  `scripts/python/test_batch_ci.py` replays both passing-A and failing-A cases
+  against a temporary bare Git repository (no real promotion or network calls).
+  Passing-A keeps validation and promotion bound to A, promotes exact SHA A even
+  with `develop` at B, triggers one `should_replace=true` handoff from a stale
+  scheduled tick, and captures B next. Failing-A rejects promotion, leaves `main`
+  at the base SHA, keeps `ci/last-batch-attempt` at A (skipping an unretried
+  re-run of A), and lets the next eligible capture consider B.
+
+**First-parent pull-request waits vs. candidate tip age (IEEE Software 29(5), advisory)**
+
+Batch [51769428058](https://github.com/The-Ludus-Project/Ludus/actions/runs/51769428058)
+promoted `ff25c0e5b..8de1a98f6` containing 27 first-parent pull requests
+([#4110](https://github.com/The-Ludus-Project/Ludus/pull/4110) through
+[#4151](https://github.com/The-Ludus-Project/Ludus/pull/4151)). All 27 had
+observable GitHub `mergedAt` timestamps (zero unknown merge times; no author
+dates substituted). Using attempt-1 capture job completion
+(2026-12-25 10:21:45 UTC) and attempt-2 promotion job completion
+(2026-12-26 19:51:05 UTC) from `scripts/python/fixtures/batch_outcome/comparison.json`,
+the shared capture-to-promotion interval was **33h 29m 20s** (120,560 s) and
+tip age at capture job completion was **2m 40s** (160 s; committer date
+2026-12-25 10:19:05 UTC).
+
+| Change | GitHub `mergedAt` (UTC) | Merge to capture | Merge to promotion | Prior rejected captures carrying change |
+| --- | --- | --- | --- | --- |
+| Oldest: [#4110](https://github.com/The-Ludus-Project/Ludus/pull/4110) (`d2216b4dc`) | 2026-12-24 20:52:34 | 13h 29m 11s | 46h 58m 31s | 4 (`51711099527`, `51715451114`, `51732549471`, `51759136919`) |
+| Newest / tip: [#4151](https://github.com/The-Ludus-Project/Ludus/pull/4151) (`8de1a98f6`) | 2026-12-25 10:19:06 | 2m 39s | 33h 31m 59s | 0 |
+
+Counting [#4110](https://github.com/The-Ludus-Project/Ludus/pull/4110) once as
+delivered across those 4 earlier rejected/cancelled captures plus attempt 1 and
+attempt 2 of `51769428058`, its reconstructed merge-to-capture wait
+(13h 29m 11s) is **303× larger** than the 2m 40s tip age. **This changes what
+the maintainer investigates:** tip age alone makes capture latency look
+negligible and points only at the 33h 29m 20s validation/retry interval, whereas
+first-parent waits show 13h 26m 31s of hidden pre-capture delay accumulated
+across repeated failed captures (29% of `#4110`'s 46h 58m 31s delivery time).
+For the broader 20-capture distribution (including 43 unpromoted merges and the
+offline deferral trial), see the
+[scheduled capture replay](../architecture/engineering-quality.md#scheduled-capture-replay).
+
 ### Read the batch outcome report
 
 From the coordinator's **Summary**, follow **Batch outcome reports** and open

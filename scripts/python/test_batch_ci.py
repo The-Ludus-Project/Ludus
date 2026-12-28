@@ -1867,5 +1867,189 @@ class RunnerRetryWorkflowTests(unittest.TestCase):
         self.assertEqual(batch_ci.AGGREGATE_JOBS, frozenset({"native / Ubuntu Clang"}))
 
 
+class CandidateSurvivalReplayTests(unittest.TestCase):
+    """Replay capture A, develop advance to B, promotion/failure of A, and handoff to B on local refs."""
+
+    def setUp(self):
+        import batch_start
+        self.batch_start = batch_start
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.checkout = self.root / "checkout"
+        self.checkout.mkdir()
+        self.remote = str(self.root / "remote.git")
+        self.run_git(self.root, "init", "--bare", self.remote)
+        self.run_git(self.checkout, "init", "-b", "main")
+        self.run_git(self.checkout, "config", "user.name", "Batch CI replay")
+        self.run_git(self.checkout, "config", "user.email", "batch@example.invalid")
+        self.base = self.commit("base")
+        self.run_git(self.checkout, "push", self.remote, "HEAD:refs/heads/main")
+        self.candidate_a = self.commit("candidate A")
+        self.run_git(self.checkout, "push", self.remote, f"{self.candidate_a}:refs/heads/develop")
+        self.candidate_b = self.commit("candidate B")
+        self.client = self.make_client()
+
+    @staticmethod
+    def run_git(root, *arguments):
+        return subprocess.run(["git", *arguments], cwd=root, capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def commit(self, content):
+        (self.checkout / "source").write_text(content, encoding="utf-8")
+        self.run_git(self.checkout, "add", "source")
+        self.run_git(self.checkout, "commit", "-m", content)
+        return self.run_git(self.checkout, "rev-parse", "HEAD")
+
+    def remote_ref(self, ref):
+        result = subprocess.run(["git", "--git-dir", self.remote, "rev-parse", "--verify", ref],
+                                capture_output=True, text=True)
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    def make_client(self):
+        test = self
+        runs = []
+
+        class LocalClient:
+            repository = "example/engine"
+            token = ""
+
+            def head(self, branch):
+                return test.remote_ref(f"refs/heads/{branch}")
+
+            def is_ancestor(self, ancestor, descendant):
+                result = subprocess.run(
+                    ["git", "--git-dir", test.remote, "merge-base", "--is-ancestor", ancestor, descendant],
+                    capture_output=True, text=True,
+                )
+                return result.returncode == 0
+
+            def request(self, path, method="GET", data=None):
+                if method == "POST" and path == "git/refs":
+                    test.run_git(test.root, "--git-dir", test.remote, "update-ref", data["ref"], data["sha"])
+                    return {"ref": data["ref"], "object": {"sha": data["sha"]}}
+                if method == "PATCH" and path == f"git/refs/heads/{batch_ci.ATTEMPT_BRANCH}":
+                    test.run_git(test.root, "--git-dir", test.remote, "update-ref",
+                                 f"refs/heads/{batch_ci.ATTEMPT_BRANCH}", data["sha"])
+                    return {"ref": f"refs/heads/{batch_ci.ATTEMPT_BRANCH}", "object": {"sha": data["sha"]}}
+                if path.startswith("actions/workflows/batch-ci.yml/runs?"):
+                    return {"workflow_runs": runs}
+                if match := re.match(r"actions/runs/(\d+)/(?:attempts/\d+/)?jobs", path):
+                    jobs = next(run["jobs"] for run in runs if run["id"] == int(match.group(1)))
+                    return {"total_count": len(jobs), "jobs": jobs}
+                raise AssertionError((method, path))
+
+            get = request
+
+        client = LocalClient()
+        client.runs = runs
+        return client
+
+    def snapshot_local(self, expected_main, *, is_scheduled=False, retry=False):
+        original_git = batch_ci.git
+
+        def local_git(root, arguments, token=""):
+            # Redirect HTTPS remote URLs to the local bare repo; never touch GitHub.
+            rewritten = [self.remote if arg.startswith("https://github.com/") else arg for arg in arguments]
+            return original_git(root, rewritten, "")
+
+        with mock.patch("batch_ci.git", side_effect=local_git):
+            return batch_ci.snapshot(self.client, self.checkout, expected_main,
+                                     is_scheduled=is_scheduled, retry=retry)
+
+    def promote_local(self, base, candidate, results):
+        original_git = batch_ci.git
+
+        def local_git(root, arguments, token=""):
+            rewritten = [self.remote if arg.startswith("https://github.com/") else arg for arg in arguments]
+            return original_git(root, rewritten, "")
+
+        with mock.patch("batch_ci.git", side_effect=local_git):
+            return batch_ci.promote(self.client, self.checkout, base, candidate, results)
+
+    def test_passing_candidate_survives_develop_advance_and_stale_handoff_captures_later_commit(self):
+        # 1. Capture candidate A above base.
+        captured_a = self.snapshot_local(self.base)
+        self.assertEqual((captured_a["should_run"], captured_a["base_sha"], captured_a["candidate_sha"]),
+                         ("true", self.base, self.candidate_a))
+        self.assertEqual(self.remote_ref(f"refs/heads/{batch_ci.ATTEMPT_BRANCH}"), self.candidate_a)
+
+        # 2. Protected develop advances to B while A is validating.
+        self.run_git(self.checkout, "push", self.remote, f"{self.candidate_b}:refs/heads/develop")
+        self.client.runs.append({
+            "id": 100, "status": "in_progress", "conclusion": None, "run_attempt": 1,
+            "jobs": [
+                {"id": 1, "name": batch_ci.CAPTURE_JOB, "status": "completed", "conclusion": "success"},
+                {"id": 2, "name": "native / Development and SDK", "status": "in_progress", "conclusion": None},
+                {"id": 3, "name": "browser / compile-and-package", "status": "in_progress", "conclusion": None},
+            ],
+        })
+        should_start, reason = self.batch_start.decide(self.client, current_run_id=101)
+        self.assertFalse(should_start)
+        self.assertIn("is validating", reason)
+
+        # 3. Validation and promotion inputs for A remain bound to A, never B.
+        results_a = {
+            "snapshot": {"result": "success", "outputs": {
+                "should_run": "true", "base_sha": self.base,
+                "candidate_sha": self.candidate_a, "recovery_required": "false",
+            }},
+            **{name: {"result": "success"} for name in batch_ci.VALIDATION_JOBS},
+            "recovery": {"result": "skipped"},
+        }
+        with self.assertRaises(batch_ci.BatchError):
+            self.promote_local(self.base, self.candidate_b, results_a)
+        self.assertEqual(self.remote_ref("refs/heads/main"), self.base)
+
+        # 4. Passing A promotes exact SHA A even with develop at B.
+        self.promote_local(self.base, self.candidate_a, results_a)
+        self.assertEqual(self.remote_ref("refs/heads/main"), self.candidate_a)
+        self.assertEqual(self.remote_ref("refs/heads/develop"), self.candidate_b)
+
+        # 5. Stale scheduled run created before promotion asks for one replacement without moving refs.
+        stale = self.snapshot_local(self.base, is_scheduled=True)
+        self.assertEqual((stale["should_run"], stale["should_replace"]), ("false", "true"))
+        self.assertEqual(self.remote_ref("refs/heads/main"), self.candidate_a)
+        self.assertEqual(self.remote_ref(f"refs/heads/{batch_ci.ATTEMPT_BRANCH}"), self.candidate_a)
+
+        # 6. Replacement run on current main captures B.
+        captured_b = self.snapshot_local(self.candidate_a)
+        self.assertEqual((captured_b["should_run"], captured_b["base_sha"], captured_b["candidate_sha"]),
+                         ("true", self.candidate_a, self.candidate_b))
+        self.assertEqual(self.remote_ref(f"refs/heads/{batch_ci.ATTEMPT_BRANCH}"), self.candidate_b)
+
+    def test_failing_candidate_leaves_main_unchanged_and_next_capture_considers_later_commit(self):
+        captured_a = self.snapshot_local(self.base)
+        self.assertEqual(captured_a["candidate_sha"], self.candidate_a)
+
+        # Fail A before develop advances.
+        failing_a = {
+            "snapshot": {"result": "success", "outputs": {
+                "should_run": "true", "base_sha": self.base,
+                "candidate_sha": self.candidate_a, "recovery_required": "false",
+            }},
+            **{name: {"result": "success"} for name in batch_ci.VALIDATION_JOBS},
+            "recovery": {"result": "skipped"},
+        }
+        failing_a["browser"]["result"] = "failure"
+        with self.assertRaises(batch_ci.BatchError):
+            self.promote_local(self.base, self.candidate_a, failing_a)
+        self.assertEqual(self.remote_ref("refs/heads/main"), self.base)
+        self.assertEqual(self.remote_ref(f"refs/heads/{batch_ci.ATTEMPT_BRANCH}"), self.candidate_a)
+
+        # Without a newer commit or explicit retry, A is not captured again.
+        skipped_a = self.snapshot_local(self.base, retry=False)
+        self.assertEqual(skipped_a["should_run"], "false")
+        self.assertIn("already attempted", skipped_a["reason"])
+
+        # Advance develop to B; the next eligible capture considers B above unchanged main base.
+        self.run_git(self.checkout, "push", self.remote, f"{self.candidate_b}:refs/heads/develop")
+        captured_b = self.snapshot_local(self.base)
+        self.assertEqual((captured_b["should_run"], captured_b["base_sha"], captured_b["candidate_sha"]),
+                         ("true", self.base, self.candidate_b))
+        self.assertEqual(self.remote_ref("refs/heads/main"), self.base)
+        self.assertEqual(self.remote_ref(f"refs/heads/{batch_ci.ATTEMPT_BRANCH}"), self.candidate_b)
+
+
 if __name__ == "__main__":
     unittest.main()

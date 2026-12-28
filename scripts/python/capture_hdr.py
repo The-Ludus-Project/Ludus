@@ -12,6 +12,55 @@ PIXEL = struct.Struct('<fffI')
 GRAPH_MAGIC = b'LURGCAP\0'
 REFERENCE_MAGIC = b'LUHDR01\0'
 
+# LUHDR01 flags and the combinations each one admits. The owner is REFERENCE_HDR_FLAG_RULES in
+# modules/graphics/renderer/src/internal/reference_hdr_format.h; test_ray_reference.py compares the two.
+REFERENCE_FLAGS = {
+    'cpu_oracle': 1, 'center_rays': 2, 'orthographic': 4, 'reverse_depth': 8, 'infinite_far': 16, 'partial': 32,
+    'gpu_compute': 64, 'resampled_light': 128, 'optical': 256, 'medium': 512, 'multiple_scattering': 1024,
+    'utd_connection': 2048, 'fraunhofer_connection': 4096, 'visible_spectrum': 8192, 'bidirectional': 16384,
+    'utd_multiple_edge_connection': 32768, 'wave_light_sampling': 65536, 'polarimetric': 131072,
+    'light_subpaths': 262144, 'conducting_edge': 524288, 'thin_lens': 1048576,
+}
+# Flag: (at least one of these is required, none of these is allowed). Each excluded pair is listed once.
+REFERENCE_FLAG_RULES = {
+    'cpu_oracle': ((), ('gpu_compute',)),
+    'infinite_far': (('reverse_depth',), ('orthographic',)),
+    'resampled_light': ((), ('optical',)),
+    'optical': (('cpu_oracle', 'gpu_compute'), ()),
+    'medium': (('cpu_oracle', 'gpu_compute'),
+               ('utd_connection', 'fraunhofer_connection', 'visible_spectrum', 'bidirectional',
+                'utd_multiple_edge_connection', 'wave_light_sampling', 'light_subpaths')),
+    'utd_connection': (('optical',), ('fraunhofer_connection', 'utd_multiple_edge_connection')),
+    'fraunhofer_connection': (('optical',), ('utd_multiple_edge_connection',)),
+    'visible_spectrum': (('optical',), ()),
+    'bidirectional': (('optical',), ('light_subpaths',)),
+    'utd_multiple_edge_connection': (('optical',), ()),
+    'wave_light_sampling': (('optical',), ()),
+    'polarimetric': (('optical',), ('light_subpaths',)),
+    'light_subpaths': (('optical',), ('conducting_edge',)),
+    'conducting_edge': (('utd_connection', 'utd_multiple_edge_connection'), ()),
+    'thin_lens': ((), ('orthographic',)),
+}
+# Reported optical setting: (value when every flag is clear, {flag: value}).
+OPTICAL_SETTINGS = {
+    'optical_connection': ('angular_spectrum', {'utd_connection': 'utd_edge_diffraction',
+                                                'fraunhofer_connection': 'fraunhofer_edge_diffraction',
+                                                'utd_multiple_edge_connection': 'utd_multiple_edge_diffraction'}),
+    'optical_spectrum': ('monochromatic', {'visible_spectrum': 'visible'}),
+    'optical_path_sampling': ('camera_subpaths', {'bidirectional': 'bidirectional',
+                                                  'light_subpaths': 'bidirectional_light_subpaths'}),
+    'optical_light_sampling': ('classical', {'wave_light_sampling': 'wave_terms'}),
+    'optical_polarization': ('scalar', {'polarimetric': 'polarimetric'}),
+    'optical_edge_boundary': ('absorbing', {'conducting_edge': 'conducting'}),
+}
+# Settings that change the integral a capture estimates. Traversal, light sampling, path sampling, seed and roulette
+# depth only select an estimator of it; the scene fingerprint and camera are compared separately.
+INTEGRAL_SETTINGS = ('optical_wavelength_world', 'optical_connection', 'optical_spectrum', 'optical_polarization',
+                     'optical_edge_boundary', 'medium', 'material_profile', 'max_depth', 'secondary_distance',
+                     'center_rays', 'texture_mip', 'thin_lens')
+# Polarimetric capture settings that change the image and have no header field.
+UNRECORDED_POLARIMETRIC_SETTINGS = ('optical_analyzer', 'optical_light_polarizer', 'optical_plate')
+
 
 def read_pixels(data, maximum_samples, keep_pixels):
     """Validate sample records and optionally retain the decoded tuples."""
@@ -19,9 +68,10 @@ def read_pixels(data, maximum_samples, keep_pixels):
     maximum = 0
     pixels = [] if keep_pixels else None
     for red, green, blue, samples in PIXEL.iter_unpack(memoryview(data)[HEADER_BYTES:]):
-        if not (0 <= red < math.inf and 0 <= green < math.inf and 0 <= blue < math.inf
-                and samples <= maximum_samples):
-            raise ValueError('Nonfinite/negative radiance or invalid count')
+        if not (0 <= red < math.inf and 0 <= green < math.inf and 0 <= blue < math.inf):
+            raise ValueError('Nonfinite or negative radiance')
+        if samples > maximum_samples:
+            raise ValueError(f'Pixel sample count {samples} exceeds the limit {maximum_samples}')
         minimum = min(minimum, samples)
         maximum = max(maximum, samples)
         if pixels is not None:
@@ -55,6 +105,24 @@ def decode_graph_capture(data, keep_pixels):
     return metadata, pixels
 
 
+def read_reference_flags(flags):
+    """Return the names of the set flags, or raise for an unknown bit or a combination the renderer never writes."""
+    unknown = flags & ~sum(REFERENCE_FLAGS.values())
+    if unknown:
+        raise ValueError(f'Unknown capture flags {unknown:#x}. Read this file with the tools of the Ludus version '
+                         'that wrote it')
+    names = {name for name, bit in REFERENCE_FLAGS.items() if flags & bit}
+    for name, (required, excluded) in REFERENCE_FLAG_RULES.items():
+        if name not in names:
+            continue
+        if required and names.isdisjoint(required):
+            raise ValueError(f'Capture flag {name} requires {" or ".join(required)}')
+        conflicts = [other for other in excluded if other in names]
+        if conflicts:
+            raise ValueError(f'Capture flag {name} cannot be combined with {" or ".join(conflicts)}')
+    return names
+
+
 def decode(data, *, keep_pixels=True):
     """Return capture metadata and, by default, row-major (R, G, B, count) tuples."""
     if len(data) >= HEADER_BYTES and data[:8] == GRAPH_MAGIC:
@@ -64,32 +132,24 @@ def decode(data, *, keep_pixels=True):
     schema, profile, sampler, header, width, height, target, depth, roulette, flags = struct.unpack_from('<10I', data, 8)
     # Sampler 1 is UniformArea light sampling; flag 128 marks the resampled samplers, 2 for
     # ResampledProjectedSolidAngle and 3 for ResampledFormFactor. Sampler 4 separates directional lights.
-    if (schema, header) != (1, HEADER_BYTES) or profile not in (1, 2, 3, 4, 5, 6, 7, 8) or not width or not height or flags & ~(32767 | 1048576) or (flags & 1 and flags & 64):
+    if (schema, header) != (1, HEADER_BYTES) or profile not in (1, 2, 3, 4, 5, 6, 7, 8) or not width or not height:
         raise ValueError('Unsupported capture profile/header')
-    if (sampler, bool(flags & 128)) not in ((1, False), (2, True), (3, True), (4, False)):
+    names = read_reference_flags(flags)
+    if (sampler, 'resampled_light' in names) not in ((1, False), (2, True), (3, True), (4, False)):
         raise ValueError('Unsupported sampler version or light-sampling flag')
-    if sampler == 4 and not flags & (1 | 64):
+    is_explicit_traversal = not names.isdisjoint(('cpu_oracle', 'gpu_compute'))
+    if sampler == 4 and not is_explicit_traversal:
         raise ValueError('Separate directional sampling requires CPU oracle or GPU compute')
-    if len(data) != HEADER_BYTES + width * height * PIXEL.size or not 1 <= target <= 16777215 or not 1 <= depth <= 64 or not 1 <= roulette <= 64:
-        raise ValueError('Invalid capture extent or sampling limits')
+    expected_bytes = HEADER_BYTES + width * height * PIXEL.size
+    if len(data) != expected_bytes:
+        raise ValueError(f'Capture is {len(data)} bytes, but {width}x{height} pixels need {expected_bytes}')
+    if not 1 <= target <= 16777215 or not 1 <= depth <= 64 or not 1 <= roulette <= 64:
+        raise ValueError('Invalid capture sampling limits')
     optical_wavelength = struct.unpack_from('<f', data, 92)[0]
-    if not math.isfinite(optical_wavelength) or optical_wavelength < 0 or bool(flags & 256) != (optical_wavelength > 0):
+    if not math.isfinite(optical_wavelength) or optical_wavelength < 0 or ('optical' in names) != (optical_wavelength > 0):
         raise ValueError('Invalid optical wavelength/flag')
-    if flags & 256 and (sampler != 1 or not flags & (1 | 64)):
-        raise ValueError('Optical captures require UniformArea and CPU oracle or GPU compute')
-    # Flags 2048, 4096 and 32768 mark ReferenceOpticalConnection::UtdEdgeDiffraction, FraunhoferEdgeDiffraction and
-    # UtdMultipleEdgeDiffraction, which only optical captures select, one at a time.
-    operators = flags & (2048 | 4096 | 32768)
-    if operators and not flags & 256:
-        raise ValueError('Edge diffraction requires an optical capture')
-    if operators & (operators - 1):
-        raise ValueError('Only one optical connection operator may be selected')
-    # Flag 8192 marks ReferenceOpticalSpectrum::Visible, which only optical captures select.
-    if flags & 8192 and not flags & 256:
-        raise ValueError('A spectral capture requires an optical capture')
-    # Flag 16384 marks ReferenceOpticalPathSampling::Bidirectional, which only optical captures select.
-    if flags & 16384 and not flags & 256:
-        raise ValueError('A bidirectional capture requires an optical capture')
+    if 'optical' in names and sampler != 1:
+        raise ValueError('Optical captures require UniformArea light sampling')
     # Flag 512 marks a bounded medium: RGB absorption per metre at byte 184, boundary triangles at 196, RGB single
     # scattering per metre at 200 and the phase function at 212 (0 isotropic, 1 Rayleigh), zero in absorbing-only and
     # earlier files.
@@ -97,53 +157,49 @@ def decode(data, *, keep_pixels=True):
     medium_triangles = struct.unpack_from('<I', data, 196)[0]
     scattering = list(struct.unpack_from('<3f', data, 200))
     phase = struct.unpack_from('<I', data, 212)[0]
-    # An optical medium capture uses the angular-spectrum operator, one wavelength, camera subpaths and classical light
-    # sampling: no edge-diffraction, visible-spectrum, bidirectional, wave-aware or light-subpath flag.
-    optical_medium_exclusions = 2048 | 4096 | 8192 | 16384 | 32768 | 65536 | 262144
-    if flags & 512:
+    if 'medium' in names:
         if not 1 <= medium_triangles <= 4096 or not all(math.isfinite(value) and 0 <= value <= 10000
                                                         for value in absorption + scattering) or phase > 1:
             raise ValueError('Invalid medium absorption, scattering, phase or boundary')
-        if not flags & (1 | 64) or flags & optical_medium_exclusions:
-            raise ValueError('Medium captures require CPU oracle or GPU compute and supported optical connections')
     elif medium_triangles != 0 or any(absorption) or any(scattering) or phase != 0:
         raise ValueError('Medium fields without the medium flag')
     # Flag 1048576 marks ReferenceThinLens: FP32 aperture diameter and focus distance at 216 and 220 in world units (zero
     # focus is infinity), the uint32 blade count at 224 and the FP32 blade rotation in radians at 228.
     aperture, focus = struct.unpack_from('<2f', data, 216)
     blades, rotation = struct.unpack_from('<If', data, 224)
-    if flags & 1048576:
+    if 'thin_lens' in names:
         if not (0 < aperture < math.inf and 0 <= focus < math.inf and math.isfinite(rotation)) \
-                or (blades != 0 and not 3 <= blades <= 32) or flags & 4:
-            raise ValueError('Invalid thin-lens aperture, focus, blades or projection')
+                or (blades != 0 and not 3 <= blades <= 32):
+            raise ValueError('Invalid thin-lens aperture, focus or blades')
     elif aperture != 0 or focus != 0 or blades != 0 or rotation != 0:
         raise ValueError('Lens fields without the thin-lens flag')
     minimum, maximum, pixels = read_pixels(data, 16777215, keep_pixels)
-    if not flags & 32 and minimum < target:
+    if 'partial' not in names and minimum < target:
         raise ValueError('Complete capture has uncommitted pixels')
     seed, revision, low, high = struct.unpack_from('<4Q', data, 48)
     metadata = dict(schema=schema, profile=profile, sampler=sampler, width=width, height=height,
                     optical_wavelength_world=optical_wavelength,
-                    optical_connection=('utd_edge_diffraction' if flags & 2048 else
-                                        'fraunhofer_edge_diffraction' if flags & 4096 else 'angular_spectrum')
-                    if flags & 256 else None,
-                    optical_spectrum=('visible' if flags & 8192 else 'monochromatic') if flags & 256 else None,
-                    optical_path_sampling=('bidirectional' if flags & 16384 else 'camera_subpaths')
-                    if flags & 256 else None,
+                    **{setting: next((value for name, value in values.items() if name in names), default)
+                       if 'optical' in names else None
+                       for setting, (default, values) in OPTICAL_SETTINGS.items()},
+                    unrecorded_settings=list(UNRECORDED_POLARIMETRIC_SETTINGS) if 'polarimetric' in names else [],
                     target_samples=target, max_depth=depth, roulette_depth=roulette, flags=flags,
                     seed=seed, revision=revision, scene_fingerprint=f'{high:016x}{low:016x}',
-                    traversal='cpu_oracle' if flags & 1 else 'gpu_compute' if flags & 64 else 'native_queries',
+                    traversal='cpu_oracle' if 'cpu_oracle' in names else 'gpu_compute' if 'gpu_compute' in names else
+                    'native_queries',
                     light_sampling={1: 'uniform_area', 2: 'resampled_projected_solid_angle',
                                     3: 'resampled_form_factor', 4: 'separate_directional'}[sampler],
-                    material_profile='multiple_scattering_ggx' if flags & 1024 else 'single_scattering',
+                    material_profile='multiple_scattering_ggx' if 'multiple_scattering' in names else 'single_scattering',
                     thin_lens=dict(aperture_diameter_world=aperture, focus_distance_world=focus or None,
-                                   blade_count=blades, blade_rotation_radians=rotation) if flags & 1048576 else None,
-                    center_rays=bool(flags & 2), partial=bool(flags & 32), minimum_samples=minimum, maximum_samples=maximum,
+                                   blade_count=blades, blade_rotation_radians=rotation) if 'thin_lens' in names else None,
+                    **{name: name in names for name in ('center_rays', 'orthographic', 'reverse_depth', 'infinite_far',
+                                                     'partial')},
+                    minimum_samples=minimum, maximum_samples=maximum,
                     secondary_distance=struct.unpack_from('<f', data, 80)[0], texture_mip=struct.unpack_from('<I', data, 84)[0],
                     light_count=struct.unpack_from('<I', data, 88)[0], world_to_clip=list(struct.unpack_from('<16f', data, 96)),
                     camera_position=list(struct.unpack_from('<3f', data, 160)), environment=list(struct.unpack_from('<3f', data, 172)),
                     medium=dict(absorption_per_world=absorption, scattering_per_world=scattering,
                                 phase=('isotropic', 'rayleigh')[phase],
-                                boundary_triangles=medium_triangles) if flags & 512 else None,
+                                boundary_triangles=medium_triangles) if 'medium' in names else None,
                     sha256=hashlib.sha256(data).hexdigest())
     return metadata, pixels

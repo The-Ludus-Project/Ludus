@@ -1,7 +1,9 @@
 """Independent regressions for fixed ray bindings and raw reference export boundaries."""
 import importlib.util
 from importlib.machinery import SourceFileLoader
+import json
 from pathlib import Path
+import re
 import struct
 import sys
 import tempfile
@@ -15,6 +17,10 @@ loader = SourceFileLoader('reference_hdr', str(ROOT / 'scripts/reference-hdr'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 hdr = importlib.util.module_from_spec(spec)
 loader.exec_module(hdr)
+import capture_hdr  # noqa: E402  (reference-hdr adds scripts/python to the path)
+import check_reference_hdr  # noqa: E402
+
+FORMAT_OWNER = ROOT / 'modules/graphics/renderer/src/internal/reference_hdr_format.h'
 
 
 class RayCookTests(unittest.TestCase):
@@ -33,6 +39,204 @@ class RayCookTests(unittest.TestCase):
             path.write_bytes(struct.pack('<6I',0x07230203,0x10500,0,1,0,17))
             with self.assertRaises(RuntimeError):
                 compile_ray.verify_spirv(path)
+
+
+def read_native_flags():
+    """Parse the writer's flag constants and REFERENCE_HDR_FLAG_RULES from their owner header."""
+    text = re.sub(r'//[^\n]*', '', FORMAT_OWNER.read_text(encoding='utf-8'))
+    flags = {name.lower(): int(value)
+             for name, value in re.findall(r'\bHDR_(\w+)_FLAG = (\d+);', text)}
+
+    def read_names(expression):
+        names = [] if expression.strip() == '0' else [term.strip() for term in expression.split('|')]
+        return {re.fullmatch(r'HDR_(\w+)_FLAG', name).group(1).lower() for name in names}
+
+    rules = {}
+    for flag, required, excluded in re.findall(r'ReferenceHdrFlagRule\{HDR_(\w+)_FLAG,([^,}]*),([^,}]*)\}', text):
+        rules[flag.lower()] = (read_names(required), read_names(excluded))
+    return flags, rules
+
+
+class ReferenceFlagTests(unittest.TestCase):
+    """The reader's flag table against the native owner, and each rejected combination beside an accepted one."""
+
+    CPU = 1 | 32
+    GPU = 64 | 32
+    WAVELENGTH = 550e-9
+
+    def make(self, flags, *, wavelength=None, medium=None, sampler=1):
+        data = bytearray(256)
+        data[:8] = b'LUHDR01\0'
+        struct.pack_into('<10I', data, 8, 1, 1, sampler, 256, 2, 1, 4, 3, 2, flags)
+        struct.pack_into('<f', data, 92, (self.WAVELENGTH if flags & 256 else 0) if wavelength is None else wavelength)
+        if flags & 512 if medium is None else medium:
+            struct.pack_into('<3fI', data, 184, 0.5, 1, 2, 12)
+        return data + struct.pack('<fffIfffI', 1, 2, 3, 4, 0, 0, 0, 0)
+
+    def reject(self, cause, flags, **fields):
+        with self.assertRaisesRegex(ValueError, cause):
+            hdr.decode(self.make(flags, **fields))
+
+    def test_flag_table_matches_the_native_writer(self):
+        flags, rules = read_native_flags()
+        self.assertEqual(capture_hdr.REFERENCE_FLAGS, flags)
+        self.assertEqual(sorted(flags.values()), [1 << bit for bit in range(len(flags))])
+        self.assertEqual(set(rules), set(flags))
+        reader = {name: tuple(set(names) for names in capture_hdr.REFERENCE_FLAG_RULES.get(name, ((), ())))
+                  for name in flags}
+        self.assertEqual(reader, rules)
+
+    def test_every_optical_flag_has_one_reported_value(self):
+        mapped = [name for _, values in capture_hdr.OPTICAL_SETTINGS.values() for name in values]
+        dependent = {name for name, (required, _) in capture_hdr.REFERENCE_FLAG_RULES.items()
+                     if 'optical' in required or name == 'conducting_edge'}
+        self.assertEqual(sorted(mapped), sorted(dependent))
+
+    def test_optical_flags_report_their_setting(self):
+        for extra, expected in (
+                (0, {}),
+                (2048, dict(optical_connection='utd_edge_diffraction')),
+                (4096, dict(optical_connection='fraunhofer_edge_diffraction')),
+                (32768, dict(optical_connection='utd_multiple_edge_diffraction')),
+                (8192, dict(optical_spectrum='visible')),
+                (16384, dict(optical_path_sampling='bidirectional')),
+                (262144, dict(optical_path_sampling='bidirectional_light_subpaths')),
+                (65536, dict(optical_light_sampling='wave_terms')),
+                (131072, dict(optical_polarization='polarimetric')),
+                (32768 | 524288, dict(optical_connection='utd_multiple_edge_diffraction',
+                                      optical_edge_boundary='conducting'))):
+            for traversal in (self.CPU, self.GPU):
+                with self.subTest(extra=extra, traversal=traversal):
+                    metadata, pixels = hdr.decode(self.make(traversal | 256 | extra))
+                    self.assertEqual({name: metadata[name] for name in capture_hdr.OPTICAL_SETTINGS},
+                                     dict(dict(optical_connection='angular_spectrum', optical_spectrum='monochromatic',
+                                               optical_path_sampling='camera_subpaths',
+                                               optical_light_sampling='classical', optical_polarization='scalar',
+                                               optical_edge_boundary='absorbing'), **expected))
+                    self.assertEqual(pixels, [(1, 2, 3, 4), (0, 0, 0, 0)])
+
+    def test_geometric_captures_report_no_optical_setting(self):
+        for flags in (32, self.CPU, self.GPU):
+            metadata, _ = hdr.decode(self.make(flags))
+            self.assertEqual({metadata[name] for name in capture_hdr.OPTICAL_SETTINGS}, {None})
+            self.assertEqual(metadata['unrecorded_settings'], [])
+
+    def test_polarimetric_captures_name_the_settings_the_file_omits(self):
+        metadata, _ = hdr.decode(self.make(self.GPU | 256 | 131072))
+        self.assertEqual(metadata['unrecorded_settings'],
+                         ['optical_analyzer', 'optical_light_polarizer', 'optical_plate'])
+
+    def test_medium_admits_polarimetric_angular_spectrum_only(self):
+        metadata, _ = hdr.decode(self.make(self.GPU | 256 | 512 | 131072))
+        self.assertEqual((metadata['optical_polarization'], metadata['medium']['boundary_triangles']),
+                         ('polarimetric', 12))
+        # The same operator, spectrum or sampling bit decodes in vacuum.
+        for name in ('utd_connection', 'fraunhofer_connection', 'utd_multiple_edge_connection', 'visible_spectrum',
+                     'bidirectional', 'light_subpaths', 'wave_light_sampling'):
+            with self.subTest(name=name):
+                flags = self.GPU | 256 | capture_hdr.REFERENCE_FLAGS[name]
+                hdr.decode(self.make(flags))
+                self.reject(f'medium cannot be combined with {name}$', flags | 512)
+
+    def test_optical_flags_need_an_optical_capture(self):
+        for name in ('utd_connection', 'fraunhofer_connection', 'utd_multiple_edge_connection', 'visible_spectrum',
+                     'bidirectional', 'light_subpaths', 'wave_light_sampling', 'polarimetric'):
+            with self.subTest(name=name):
+                bit = capture_hdr.REFERENCE_FLAGS[name]
+                hdr.decode(self.make(self.CPU | 256 | bit))
+                self.reject(f'{name} requires optical$', self.CPU | bit)
+
+    def test_incompatible_optical_flags_are_named(self):
+        for accepted, added, cause in (
+                (256 | 32768, 2048, 'utd_connection cannot be combined with utd_multiple_edge_connection'),
+                (256 | 32768, 4096, 'fraunhofer_connection cannot be combined with utd_multiple_edge_connection'),
+                (256 | 2048, 4096, 'utd_connection cannot be combined with fraunhofer_connection'),
+                (256 | 262144, 16384, 'bidirectional cannot be combined with light_subpaths'),
+                (256 | 262144, 131072, 'polarimetric cannot be combined with light_subpaths'),
+                (256 | 2048 | 524288, 262144, 'light_subpaths cannot be combined with conducting_edge')):
+            with self.subTest(accepted=accepted, added=added):
+                hdr.decode(self.make(self.GPU | accepted))
+                self.reject(cause, self.GPU | accepted | added)
+        for operator in (2048, 32768):
+            hdr.decode(self.make(self.CPU | 256 | operator | 524288))
+        for operator in (0, 4096):
+            self.reject('conducting_edge requires utd_connection or utd_multiple_edge_connection',
+                        self.CPU | 256 | operator | 524288)
+
+    def test_unknown_bits_are_named(self):
+        accepted = self.CPU | 256 | 32768 | capture_hdr.REFERENCE_FLAGS['conducting_edge']
+        hdr.decode(self.make(accepted))
+        self.reject('Unknown capture flags 0x200000', accepted | max(capture_hdr.REFERENCE_FLAGS.values()) << 1)
+        self.reject('Unknown capture flags 0x80000000', self.CPU | 1 << 31)
+
+    def test_malformed_length_and_counts_keep_their_cause(self):
+        flags = self.CPU | 256 | 32768
+        data = self.make(flags)
+        hdr.decode(data)
+        for malformed in (data[:-1], data + b'\0'):
+            with self.assertRaisesRegex(ValueError, f'Capture is {len(malformed)} bytes, but 2x1 pixels need 288'):
+                hdr.decode(malformed)
+        with self.assertRaisesRegex(ValueError, 'Complete capture has uncommitted pixels'):
+            hdr.decode(self.make(flags & ~32))
+        struct.pack_into('<I', data, 256 + 12, 1 << 24)
+        with self.assertRaisesRegex(ValueError, 'Pixel sample count 16777216 exceeds'):
+            hdr.decode(data)
+
+    def test_camera_and_sampler_flags(self):
+        metadata, _ = hdr.decode(self.make(self.CPU | 8 | 16))
+        self.assertEqual((metadata['orthographic'], metadata['reverse_depth'], metadata['infinite_far']),
+                         (False, True, True))
+        self.reject('infinite_far requires reverse_depth', self.CPU | 16)
+        self.reject('infinite_far cannot be combined with orthographic', self.CPU | 4 | 8 | 16)
+        self.reject('resampled_light cannot be combined with optical', self.CPU | 128 | 256, sampler=2)
+
+
+class ReferenceRoundTripCheckTests(unittest.TestCase):
+    """check_reference_hdr.py must fail on a lost setting and on a coverage gap, not only on a decoder error."""
+
+    def write_request(self, directory, **settings):
+        path = Path(directory) / 'request.json'
+        path.write_text(json.dumps(dict(settings, float32_bits=dict(optical_wavelength_world=[
+            struct.unpack('<I', struct.pack('<f', 550e-9))[0]]))), encoding='utf-8')
+        return path
+
+    def test_requested_settings_are_compared_exactly(self):
+        data = ReferenceFlagTests().make(64 | 32 | 256 | 32768)
+        metadata, _ = hdr.decode(data)
+        with tempfile.TemporaryDirectory() as directory:
+            accepted = dict(optical_polarization='scalar', seed=0, optical_connection='utd_multiple_edge_diffraction')
+            check_reference_hdr.check_settings(
+                'accepted', metadata, check_reference_hdr.read_request(self.write_request(directory, **accepted)))
+            for changed in (dict(seed=1), dict(optical_connection='angular_spectrum')):
+                expected = check_reference_hdr.read_request(self.write_request(directory, **dict(accepted, **changed)))
+                with self.assertRaisesRegex(RuntimeError, next(iter(changed))):
+                    check_reference_hdr.check_settings('changed', metadata, expected)
+        # The neighbouring float32 is another wavelength.
+        struct.pack_into('<I', data, 92, struct.unpack_from('<I', data, 92)[0] + 1)
+        with tempfile.TemporaryDirectory() as directory:
+            expected = check_reference_hdr.read_request(self.write_request(directory, **accepted))
+        with self.assertRaisesRegex(RuntimeError, 'optical_wavelength_world'):
+            check_reference_hdr.check_settings('nudged', hdr.decode(data)[0], expected)
+
+    def test_pairs_join_complete_files_of_one_request(self):
+        names = ('a.1.cpu_oracle', 'a.1.gpu_compute', 'a.1.partial.cpu_oracle', 'a.1.partial.gpu_compute',
+                 'a.2.cpu_oracle', 'b.1.cpu_oracle', 'b.1.gpu_compute')
+        captures = [Path(f'{name}.luhdr') for name in names]
+        pairs = check_reference_hdr.pair_traversals(captures, ['a*'])
+        self.assertEqual(pairs, [(captures[0], captures[1])])
+        self.assertEqual(len(check_reference_hdr.pair_traversals(captures, ['a*', 'b*'])), 2)
+
+    def test_missing_gpu_settings_are_named(self):
+        optical = 64 | 32 | 256
+        flags = [64 | 32, optical | 512, optical | 2048 | 524288, optical | 4096, optical | 32768 | 65536,
+                 optical | 8192 | 16384, optical | 262144, optical | 131072]
+        compared = [hdr.decode(ReferenceFlagTests().make(value))[0] for value in flags]
+        self.assertEqual(check_reference_hdr.find_missing_settings(compared), [])
+        self.assertEqual(check_reference_hdr.find_missing_settings(compared[1:]), ['optical_connection=None'])
+        self.assertEqual(check_reference_hdr.find_missing_settings(compared[:1] + compared[2:]),
+                         ['optical_medium=True'])
+        self.assertEqual(check_reference_hdr.find_missing_settings(compared[:-1]),
+                         ['optical_polarization=polarimetric'])
 
 
 class ReferenceExportTests(unittest.TestCase):

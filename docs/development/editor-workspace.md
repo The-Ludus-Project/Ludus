@@ -6341,6 +6341,9 @@ For HDR captures, metrics cover only pixels with a committed sample on both side
 The report flags partial or failed captures and differences in recorded cameras.
 For comparisons across capture formats, verify that both captures used the same
 World. The formats record different kinds of scene identity.
+For two reference captures, the report names each setting that changes the
+image and differs between them, such as the optical connection, and
+polarimetric settings that [the files do not record](../architecture/renderer-systems.md#raw-capture-and-installed-sdk).
 
 For a regression check, add `--max-rmse` with a finite, nonnegative tolerance
 chosen for the fixture. RMSE is measured in raw scene-linear RGB for captures
@@ -6354,7 +6357,8 @@ python scripts/compare-render expected.png actual.png --max-rmse 0.002 -o regres
 ```
 
 The command exits with 0 when every candidate meets the bound, and with 1 if
-any exceeds it or an HDR capture is partial or failed. Both outcomes write JSON
+any exceeds it, an HDR capture is partial or failed, or reference captures differ
+in or omit a setting that changes the image. Both outcomes write JSON
 and an HTML report with each candidate's verdict. Input and usage errors, including
 a pair with no jointly sampled pixels, exit with 2.
 
