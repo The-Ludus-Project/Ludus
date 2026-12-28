@@ -234,6 +234,8 @@ Authored raster shadows use the shared shadow atlas path. Shadow preparation
 records offscreen submissions without acquiring or clearing the visible
 canvas (WebGL 2 leaves the canvas drawing buffer untouched), so pending candidates retain the last presented view. The browser
 profile does not run the native worker-based static lighting bake. Emissive geometry does not imply real-time indirect lighting.
+Resizing the window or a panel also keeps the last view, stretched to the new
+rectangle, until the frame for the new size draws.
 Pending resource preparation retains the last presented view; rejected candidates
 report a failure without replacing it. A completed image is required before an
 import is published.

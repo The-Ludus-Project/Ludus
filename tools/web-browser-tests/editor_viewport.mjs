@@ -323,8 +323,9 @@ async function qualifyViewport() {
   assert.equal(await canvas(adapterless).getAttribute('data-api'), 'webgl2');
   report.cases.push('An asynchronous WebGPU adapter failure falls back to WebGL 2 and the import publishes');
   await adapterless.close();
-  // The page address can force WebGL 2 even where WebGPU works.
-  const forced = await browser.newPage({viewport: {width: 1440, height: 1000}});
+  // The page address can force WebGL 2 even where WebGPU works. Two device pixels per CSS pixel make the
+  // viewport larger than the 1024-pixel output limit: the bounded image must still fill the whole canvas.
+  const forced = await browser.newPage({viewport: {width: 1440, height: 1000}, deviceScaleFactor: 2});
   activePage = forced;
   await open(forced, '?viewport-backend=webgl2');
   await importScene(forced);
@@ -332,7 +333,9 @@ async function qualifyViewport() {
   assert.equal(await canvas(forced).getAttribute('data-api'), 'webgl2');
   assert.ok(isNeutral((await waitForPixels(forced, 'forced-webgl2-solid',
     image => image.lit > 100 && isNeutral(image.geometry))).geometry));
-  report.cases.push('viewport-backend=webgl2 forces the WebGL 2 viewport');
+  report.forcedDrawable = await canvas(forced).evaluate(({width, height}) => ({width, height}));
+  assert.equal(Math.max(report.forcedDrawable.width, report.forcedDrawable.height), 1024);
+  report.cases.push('viewport-backend=webgl2 forces the WebGL 2 viewport, filled at two device pixels per CSS pixel');
   await forced.close();
   // With neither API the viewport names both and the editor stays usable; no CPU rendering fallback.
   const unavailable = await browser.newPage({viewport: {width: 1440, height: 1000}});
