@@ -871,6 +871,12 @@ void RendererWorkspace::editBufferSizing(QWidget& inoutParent, const BufferSizin
                             return;
                         }
                         shaderStruct.insert(QStringLiteral("world_data"), true);
+                        if (previous.contains(QStringLiteral("external_input")) == true)
+                        {
+                            // Dropping the declaration would turn the host's records into an unwritten graph Buffer.
+                            shaderStruct.insert(QStringLiteral("external_input"),
+                                                previous.value(QStringLiteral("external_input")));
+                        }
                     }
                     candidate.insert(QStringLiteral("shader_struct"), shaderStruct);
                 }

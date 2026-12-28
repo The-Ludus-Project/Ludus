@@ -229,8 +229,8 @@ private:
         };
         const float64 u = x - column;
         const float64 v = z - row;
-        return u + v <= 1 ? (get(0, 0) * (1 - u - v)) + (get(1, 0) * u) + (get(0, 1) * v)
-                          : (get(1, 1) * (u + v - 1)) + (get(0, 1) * (1 - u)) + (get(1, 0) * (1 - v));
+        return u >= v ? (get(0, 0) * (1 - u)) + (get(1, 0) * (u - v)) + (get(1, 1) * v)
+                      : (get(0, 0) * (1 - v)) + (get(0, 1) * (v - u)) + (get(1, 1) * u);
     }
     [[nodiscard]] float64 getGround(Point point) const
     {

@@ -511,11 +511,6 @@ const WorldSurfaceBakeState& RenderPreview::GetSurfaceBakeState() const noexcept
     return mSurfaceBake;
 }
 
-uint64 RenderPreview::GetWorldRevision() const noexcept
-{
-    return mWorldRevision;
-}
-
 uint64 RenderPreview::GetCameraRevision() const noexcept
 {
     return mCameraRevision;
@@ -603,6 +598,10 @@ RenderScene RenderPreview::MakeSequencePreviewScene() const
             object.Transform = GetObjectPreviewTransform(object);
             object.IsSequenceHidden = IsHiddenBySequence(object.Id);
         }
+        for (PreviewFoliagePart& part : scene.FoliageParts)
+        {
+            part.Draw.IsSequenceHidden = IsHiddenBySequence(part.Draw.Id);
+        }
     }
     return scene;
 }
@@ -686,7 +685,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
                           static_cast<usize>(scene.Meshes.size()) <= MAX_PREVIEW_MESHES &&
                           static_cast<usize>(scene.Textures.size()) <= MAX_PREVIEW_TEXTURES &&
                           static_cast<usize>(scene.Surfaces.size()) <= MAX_PREVIEW_SURFACES &&
-                          static_cast<usize>(scene.Objects.size()) <= MAX_PREVIEW_OBJECTS &&
+                          static_cast<usize>(scene.Objects.size() + scene.FoliageParts.size()) <= MAX_PREVIEW_OBJECTS &&
                           static_cast<usize>(scene.Cameras.size()) <= MAX_PREVIEW_CAMERAS);
     for (const auto& surface : scene.Surfaces)
     {
@@ -698,6 +697,12 @@ bool RenderPreview::SetScene(const RenderScene& scene)
                   object.Texture < scene.Textures.size() &&
                   (scene.Lit || object.Texture >= 0 ? object.Surface >= 0 && object.Surface < scene.Surfaces.size()
                                                     : object.Surface == -1);
+    }
+    for (const PreviewFoliagePart& part : scene.FoliageParts)
+    {
+        isValid = isValid == true && part.Draw.Mesh >= 0 && part.Draw.Mesh < scene.Meshes.size() &&
+                  part.Draw.Surface >= 0 && part.Draw.Surface < scene.Surfaces.size() &&
+                  part.Draw.FoliageOrNull.Get() != nullptr;
     }
     if (isValid == false)
     {
@@ -2944,6 +2949,15 @@ void RenderPreview::Tick()
         mIsRasterSubmissionOpen =
             rhi::GetDeviceInfo(Device_, after) == rhi::DeviceStatus::Ready && after.FrameOpen == true;
         mFramePump.SetProducerPending(mIsRasterSubmissionOpen);
+        if (rendered == rhi::RasterStatus::NotReady && mIsRasterSubmissionOpen == false && mHasPendingFrame == true &&
+            HasCurrentSceneFrame() == false)
+        {
+            // Both images are leased, this one by a frame of an earlier scene that no viewport took, as while
+            // one holds its shown image. Return it, or the current scene never gets an image to draw into.
+            static_cast<void>(mResources->Viewport.Release(mPendingFrame));
+            mHasPendingFrame = false;
+            mFramePump.Wake();
+        }
         return;
     }
     if (rendered != rhi::RasterStatus::Ready)

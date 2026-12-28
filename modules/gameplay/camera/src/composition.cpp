@@ -226,6 +226,33 @@ CameraStatus ValidateFramingTargets(foundation::BorrowedView<const CameraFraming
     return CameraStatus::Success;
 }
 
+bool TryProjectCameraPoint(const CameraPose& pose,
+                           const CameraLens& lens,
+                           float32 aspect,
+                           math::Vector3d pointWorld,
+                           CameraImagePoint& outPoint) noexcept
+{
+    const math::Vector3d pointCamera =
+        GetCameraCoordinates(GetCameraAxes(pose.Orientation), pointWorld - pose.Position);
+    const bool isPerspective = lens.Projection != CameraProjection::OrthographicFinite;
+    if (isPerspective == true && pointCamera.Z <= 0)
+    {
+        return false;
+    }
+    const float64 scale = GetProjectionScale(isPerspective,
+                                             GetAuthoredExtent(lens),
+                                             lens.MinimumVisibleWidth,
+                                             static_cast<float64>(aspect)) /
+                          (isPerspective == true ? pointCamera.Z : 1.0);
+    const CameraImagePoint point{ .X = pointCamera.X * scale, .Y = pointCamera.Y * scale };
+    if (math::IsFinite(point.X) == false || math::IsFinite(point.Y) == false)
+    {
+        return false;
+    }
+    outPoint = point;
+    return true;
+}
+
 void FitCameraFraming(const CameraFramingParameters& parameters,
                       const CameraFrameInput& input,
                       CameraSample& inoutSample) noexcept

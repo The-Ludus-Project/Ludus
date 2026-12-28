@@ -363,6 +363,16 @@ float32 ComputeFifth(float32 x)
     float32 square = x * x;
     return square * square * x;
 }
+// A(n.v), the share of a uniform environment's irradiance that the Fresnel-weighted Lambert lobe reflects before F0 and
+// base colour. renderer_environment_layout.h owns the fit and its source.
+float32 ComputeLitDiffuseTransmission(float32 viewCosine)
+{
+    float32 cosine = saturate(viewCosine);
+    return LUDUS_LIT_DIFFUSE_TRANSMISSION_CONSTANT +
+        cosine *
+        (LUDUS_LIT_DIFFUSE_TRANSMISSION_LINEAR +
+         cosine * (LUDUS_LIT_DIFFUSE_TRANSMISSION_QUADRATIC + cosine * LUDUS_LIT_DIFFUSE_TRANSMISSION_CUBIC));
+}
 #if LUDUS_RASTER_CLEAR_COAT_TRIAL != 0
 extern slang "dielectric.slang"
 {
@@ -1981,6 +1991,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
     float32 nv = max(dot(normalWorld, viewDirectionWorld), 0);
     float32x3 f0 = lerp(float32x3(0.04), baseColor.rgb, metallic);
     float32x3 f = f0 + (1 - f0) * ComputeFifth(1 - nv);
+    float32x3 diffuseTransmission = (1 - f0) * ComputeLitDiffuseTransmission(nv);
 #if LUDUS_RASTER_CLEAR_COAT_TRIAL != 0
     float32x3 coat = material.SkinScattering.xyz;
     bool isClearCoated = coat.y >= 1 && material.SkinScattering.w == 0;
@@ -1993,7 +2004,8 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
         viewTransmission = ComputeClearCoatTransmission(nv, coat.y, coat.z) / (coat.y * coat.y);
         // A broad incident lobe uses the cosine-weighted mean cosine of a uniform hemisphere.
         static const float32 ENVIRONMENT_MEAN_COSINE = 2.0 / 3.0;
-        f = float32x3(1 - viewTransmission * ComputeClearCoatTransmission(ENVIRONMENT_MEAN_COSINE, coat.y, coat.z));
+        diffuseTransmission = float32x3(viewTransmission * ComputeClearCoatTransmission(ENVIRONMENT_MEAN_COSINE, coat.y, coat.z));
+        f = 1 - diffuseTransmission;
     }
 #endif
 #if LUDUS_DEFERRED_MESH_LIGHTS != 0
@@ -2113,7 +2125,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
     float32x3 result = surface.Emission;
     if (nv > 0)
     {
-        terms.SkyDiffuse = irradiance * baseColor.rgb * (1 - metallic) * (1 - f) / PI;
+        terms.SkyDiffuse = irradiance * baseColor.rgb * (1 - metallic) * diffuseTransmission / PI;
         terms.SkySpecular = specularEnvironment;
         if (shouldSeparateDiffuse == true)
         {

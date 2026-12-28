@@ -63,8 +63,8 @@ public:
     {
         return mScene;
     }
-    /// Ground height on the terrain's triangles, whose diagonals join column + 1 to row + 1. Positions clamp to the
-    /// grid.
+    /// Ground height on the terrain's triangles, whose diagonals join a cell's (0,0) to its (1,1) sample. Positions
+    /// clamp to the grid.
     [[nodiscard]] float64 GetHeight(foundation::math::Vector2 positionMetres) const noexcept;
     /// Water above the ground; at most WET_DEPTH_METRES counts as dry.
     [[nodiscard]] float64 GetDepth(foundation::math::Vector2 positionMetres) const noexcept;

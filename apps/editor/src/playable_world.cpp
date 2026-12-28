@@ -8,6 +8,7 @@
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
 #include "internal/world_document.h"
+#include "internal/world_foliage_cook.h"
 #include "internal/world_light_flicker.h"
 #include "internal/world_play_behavior.h"
 #include "internal/world_play_sequence.h"
@@ -953,6 +954,17 @@ bool ComposeCookedWorldScene(const QString& root,
     {
         dependencies.append(QJsonObject{{"id"_L1, entry.key()}, {"key"_L1, entry.value()}});
     }
+    // The placement identities and transforms of each terrain, so a player can prove it mounted the same stands.
+    QJsonArray foliage;
+    for (const PreviewFoliageSet& set : composed.FoliageSets)
+    {
+        // Identities use all 64 bits, which a JSON number cannot hold.
+        foliage.append(
+            QJsonObject{{"sourceId"_L1, QString::number(set.SourceId)},
+                        {"placements"_L1,
+                         static_cast<int32>(CountWorldFoliagePlacements(set.Pages, set.DomainId, set.TerrainRevision))},
+                        {"placementsSha256"_L1, ComputeWorldFoliageDigest(set.Pages)}});
+    }
     outManifest = QJsonObject{{"version"_L1, 1},
                               {"worldSha256"_L1, ComputeDigest(world.Encode())},
                               {"sceneSha256"_L1, ComputeDigest(bundle)},
@@ -962,6 +974,7 @@ bool ComposeCookedWorldScene(const QString& root,
                               {"meshes"_L1, static_cast<int>(composed.Definition->Meshes.GetSize())},
                               {"textures"_L1, static_cast<int>(composed.Definition->Textures.GetSize())},
                               {"lights"_L1, static_cast<int>(composed.Definition->Lights.GetSize())},
+                              {"foliage"_L1, foliage},
                               {"artifacts"_L1, dependencies}};
     // Merge can return a view of the composed scene's storage; the caller's copy must own its bytes.
     outBundle = QByteArray(bundle.constData(), bundle.size());

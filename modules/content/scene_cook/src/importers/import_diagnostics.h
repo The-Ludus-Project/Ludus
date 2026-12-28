@@ -93,6 +93,12 @@ inline constexpr std::string_view EMISSION_DROPPED = "EMISSION_DROPPED";
 inline constexpr std::string_view EMISSION_APPROXIMATED = "EMISSION_APPROXIMATED";
 /// MikkTSpace tangents were generated for normal-mapped meshes, or could not be.
 inline constexpr std::string_view TANGENTS_GENERATED = "TANGENTS_GENERATED";
+/// A Ludus property of glTF metadata is unknown, or sits where the importer does not apply it.
+inline constexpr std::string_view METADATA_IGNORED = "METADATA_IGNORED";
+/// A Ludus property of a glTF node has an unusable value.
+inline constexpr std::string_view METADATA_INVALID = "METADATA_INVALID";
+/// A glTF node with its own object has no identity that is certain to survive the next export.
+inline constexpr std::string_view NODE_IDENTITY_UNSTABLE = "NODE_IDENTITY_UNSTABLE";
 /// A light term was approximated or ignored.
 inline constexpr std::string_view LIGHT_APPROXIMATED = "LIGHT_APPROXIMATED";
 /// An authored light has zero intensity or colour and is cooked disabled; it keeps its position and direction.

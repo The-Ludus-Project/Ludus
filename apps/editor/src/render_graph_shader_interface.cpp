@@ -261,6 +261,12 @@ QString DescribeRayInterface(const QJsonObject& program,
                                  isLusl == true && type == QStringLiteral("uint4") ? QStringLiteral("uint32x4") : type,
                                  isWritable == true ? QStringLiteral("read/write") : QStringLiteral("read-only"),
                                  operations));
+                    if (field.value(QStringLiteral("external")).toBool() == true)
+                    {
+                        // The host decides how many records are active; the capacity never bounds a loop over them.
+                        lines.append(QStringLiteral("// External input published by the host. Bound loops with "
+                                                    "GetActiveCount(); GetCount() is the capacity."));
+                    }
                     if (field.value(QStringLiteral("byte_access")).toBool() == true)
                     {
                         lines.append(

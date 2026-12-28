@@ -5,6 +5,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {resolve, sep} from 'node:path';
 import {chromium} from 'playwright';
 import {PNG} from 'pngjs';
+import {qualifyImportFrames} from './editor_import_frames.mjs';
 import {measureWebGlState} from './editor_webgl_state.mjs';
 import {qualifyWorldEdits} from './editor_world_edit.mjs';
 import {qualifyAuthoredGraph} from './editor_authored_graph.mjs';
@@ -12,6 +13,7 @@ import {qualifyAuthoredGraph} from './editor_authored_graph.mjs';
 const commandLine = process.argv.slice(2);
 const shouldMeasureState = commandLine.includes('--webgl-state');
 const shouldTestAuthoredGraph = commandLine.includes('--authored-graph');
+const shouldTestOnlyImportFrames = commandLine.includes('--import-frames');
 const [editorPath, outputPath, sdkPath] = commandLine.filter(argument => !argument.startsWith('--'));
 assert.ok(!shouldTestAuthoredGraph || sdkPath, '--authored-graph needs the installed browser SDK prefix');
 const root = resolve(editorPath || '../../out/editor-pages');
@@ -95,18 +97,27 @@ async function open(page, query = '', {beforeNewWorld, shouldCreateWorld = true}
   await page.keyboard.press('Enter', {delay: 50});
   await worldPicker.waitFor({state: 'hidden', timeout: 10000});
 }
-async function importScene(page, scene = source) {
-  await click(page, WORLD_MENU.x, WORLD_MENU.y);
-  await click(page, 972, 378); // Import scene…, the World menu's third item, opens its sources to the right.
+// The Import report button appears after an import and moves the World menu, with its popups, to the left.
+const IMPORT_REPORT_WIDTH = 154;
+async function previewScene(page, scene, {hasImportReport = false} = {}) {
+  const shift = hasImportReport ? IMPORT_REPORT_WIDTH : 0;
+  await click(page, WORLD_MENU.x - shift, WORLD_MENU.y);
+  await click(page, 972 - shift, 378); // Import scene…, the World menu's third item, opens its sources to the right.
   await page.screenshot({path: resolve(output, 'import-menu.png')});
   const chooser = page.waitForEvent('filechooser', {timeout: 10000});
-  await click(page, 1188, 405); // Scene files or .zip…
+  await click(page, 1188 - shift, 405); // Scene files or .zip…
   await (await chooser).setFiles({name: 'scene.pbrt', mimeType: 'text/plain', buffer: scene});
   await page.waitForTimeout(500);
   await page.screenshot({path: resolve(output, 'import-preview.png')});
+}
+async function startPreviewedImport(page) {
   // Import previewed scene: actual SceneCook + MEMFS publication. The World header is one row again, so the import
   // plan's buttons sit directly under it; 432 would now press Discard preview.
   await click(page, 1020, 399);
+}
+async function importScene(page, scene = source) {
+  await previewScene(page, scene);
+  await startPreviewedImport(page);
 }
 async function selectShading(page, mode) {
   const rectangle = await canvas(page).boundingBox();
@@ -361,12 +372,17 @@ async function qualifyViewport() {
   assert.equal(await unavailable.locator('body').getAttribute('data-editor-state'), 'ready');
   await unavailable.screenshot({path: resolve(output, 'unavailable.png')});
   report.cases.push('Missing WebGPU and WebGL 2 report both causes, also in the import failure, without a CPU rendering fallback');
+  await qualifyImportFrames({browser, canvas, frames, importScene, open, output, previewScene, rendered,
+    startPreviewedImport, report});
   await qualifyWorldEdits({browser, canvas, click, importScene, open, rendered, output, report});
 }
 
 try {
   if (shouldTestAuthoredGraph) {
     await qualifyAuthoredGraph({browser, click, open, output, report, sdk: resolve(sdkPath)});
+  } else if (shouldTestOnlyImportFrames) {
+    await qualifyImportFrames({browser, canvas, frames, importScene, open, output, previewScene, rendered,
+      startPreviewedImport, report});
   } else if (shouldMeasureState) {
     await measureWebGlState({browser, base, canvas, click, importScene, open, rendered, root, output, report});
   } else {

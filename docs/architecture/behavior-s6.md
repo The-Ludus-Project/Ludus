@@ -27,7 +27,7 @@ that it has run on a device.
 | --- | --- | --- |
 | Linux x86_64 / arm64, Clang 23 | Qualification builds | Native production-provider suite, ASan/UBSan, relocated SDK and extracted player; CI currently exercises x86_64 |
 | macOS x86_64 / arm64, upstream Clang 23 | Qualification builds, one architecture per SDK | Native production-provider suite, ASan/UBSan, relocated SDK and extracted Mach-O player; macOS CI records its actual CPU |
-| Web wasm32, pinned Emscripten LLVM 22 | Qualification builds | Development/Release Node and headless Chromium execution of the same hashed Wasm; physical Safari 26.6 (WebKit) and Edge 159 (Chromium) on an Apple M5 Mac, Safari 27.2 on an iPad Pro (M4), and Chrome 159, Samsung Internet 31 and Firefox 162 (Gecko) on a Galaxy Z Flip5, [recorded below](#recorded-physical-browser-runs); iPhone not run |
+| Web wasm32, pinned Emscripten 7.0.5 (LLVM 24), or its rollback 4.0.23 (LLVM 22) | Qualification builds | Development/Release Node and headless Chromium execution of the same hashed Wasm; physical Safari 26.6 (WebKit) and Edge 159 (Chromium) on an Apple M5 Mac, Safari 27.2 on an iPad Pro (M4), and Chrome 159, Samsung Internet 31 and Firefox 162 (Gecko) on a Galaxy Z Flip5, [recorded below](#recorded-physical-browser-runs) with Emscripten 4.0.23; iPhone not run |
 | Windows x86_64, MSVC 19.44 (toolset 14.44) | Qualification builds | MSVC Ninja lane: production-provider suite, allocation sweeps, allocator contract, acceptance consumer and paired cooker on the Windows host. Installed SDK/player, debugger acceptance and physical hardware pending; MSVC has no ASan/UBSan profile here |
 | Windows arm64 | Rejected: engine backend pending | Native engine profile, SDK/player and device execution pending |
 | Android arm64 (API 29+), upstream Clang 23 over NDK r29 | Qualification builds | Production-provider suite, allocation sweeps, allocator contract, HWASan/UBSan, relocated SDK consumer with the debugger and extracted player on a [physical device](#mobile-device-qualification) |
@@ -35,7 +35,9 @@ that it has run on a device.
 
 A profile names a Clang major (`compiler_major`) or another compiler's ID and version
 prefix (`compiler` and `compiler_version`); Windows x86_64 accepts only MSVC 19.44,
-the D0 toolset. Other systems, compilers, compiler majors, architectures, 32-bit native targets,
+the D0 toolset. The Web profile lists two majors, for the pinned Emscripten and the
+release its [previous lock values](../decisions/0009-browser-webgpu-toolchain.md#rollback)
+restore. Other systems, compilers, compiler majors, architectures, 32-bit native targets,
 wasm64, and macOS universal SDKs are rejected. The pinned Web SDK remains separate
 from reference Clang 23. A policy update requires both implementation review and
 new execution evidence; adding a name to this table is insufficient.

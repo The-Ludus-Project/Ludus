@@ -16,6 +16,9 @@ is pending**. No browser engine backend or itch.io game has been released.
 
 ## Toolchain observed
 
+This table records the W0 toolchain. The current pin and its evidence are in
+[ADR 0009](../decisions/0009-browser-webgpu-toolchain.md#emscripten-705-qualification).
+
 | Component | Version / identity |
 | --- | --- |
 | Emscripten | 4.0.23; compiler driver revision `7a5d93b50f6a3a35e85a0d2fc9e667b8498e6aed` |
