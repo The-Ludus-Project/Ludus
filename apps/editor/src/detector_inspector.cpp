@@ -231,9 +231,11 @@ private:
 QString DescribeTrial(const DetectorTrial& trial)
 {
     const renderer::VirtualDetector& detector = trial.Measurement.Detector;
+    constexpr int32 LENGTH_DIGITS = 6;
     const QString width = trial.OpeningWorld == 0
                               ? QStringLiteral("No screens")
-                              : QStringLiteral("Slit %1 m").arg(FormatNumber(static_cast<float64>(trial.OpeningWorld)));
+                              : QStringLiteral("Slit %1 m")
+                                    .arg(QString::number(static_cast<float64>(trial.OpeningWorld), 'g', LENGTH_DIGITS));
     const VirtualDetectorCell& cell = trial.Measurement.Cells[trial.Cell];
     return QStringLiteral("%1   ·   %2 × %3   ·   %4   ·   %5")
         .arg(width)

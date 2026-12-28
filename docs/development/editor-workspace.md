@@ -5838,6 +5838,8 @@ keeps a snapshot. Use **Column** and **Row** to move the marker with the arrow k
 Columns increase along the displayed world X axis of the detector, rows along its Y
 axis. The selected coordinate is in world metres.
 
+![Single-slit inspector showing the centre of row 60 at the 50 mm opening, with the left edge selected and both legs clear](../assets/editor/detector-slit-sweep.png)
+
 Read the plots from top to bottom as real field, imaginary field, wrapped phase in
 degrees and relative power. The first three describe the centre. Power uses the
 reported footprint. Each plot has its own vertical scale. A zero complex field has
