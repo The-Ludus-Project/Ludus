@@ -35,7 +35,7 @@ class CpuKernel final
 {
 public:
     /// @brief Decode and validate `layout.bin` and bind its entry points.
-    /// @param layout Serialized CpuLayoutHeader and CpuParameterRecord entries. Not retained.
+    /// @param layout Serialized CpuLayoutHeader, CpuParameterRecord and CpuStageFieldRecord entries. Not retained.
     /// @param entryPoints Both functions are required, so a kernel compiled without the checked prelude is rejected.
     /// @return Success, InvalidArgument for a missing function or invalid view, or InvalidLayout. A failure keeps the
     /// previous state.
@@ -49,6 +49,10 @@ public:
     /// @brief Return the parameters in binding order. The view lasts as long as this kernel.
     [[nodiscard]] foundation::BorrowedView<const content::render_graph_format::CpuParameterRecord>
     GetParameters() const noexcept;
+    /// @brief Return the inputs, then the outputs, of a vertex or fragment kernel. Empty for a compute kernel. The view
+    /// lasts as long as this kernel.
+    [[nodiscard]] foundation::BorrowedView<const content::render_graph_format::CpuStageFieldRecord>
+    GetStageFields() const noexcept;
     /// @brief Find a parameter by its shader name.
     /// @param name Null-terminated name.
     /// @param outIndex Binding index; unchanged when absent.
@@ -60,9 +64,12 @@ public:
 private:
     using ParameterArray = foundation::StaticArray<content::render_graph_format::CpuParameterRecord,
                                                    content::render_graph_format::MAX_CPU_BINDINGS>;
+    using FieldArray = foundation::StaticArray<content::render_graph_format::CpuStageFieldRecord,
+                                               content::render_graph_format::MAX_CPU_STAGE_FIELDS>;
 
     content::render_graph_format::CpuLayoutHeader mHeader;
     ParameterArray mParameters{};
+    FieldArray mFields{};
     CpuKernelEntryPoints mEntryPoints;
 };
 } // namespace ludus::graphics::render_graph_cpu

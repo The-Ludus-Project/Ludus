@@ -48,8 +48,35 @@ inline uint32_t& GetFailures() noexcept
     return failures;
 }
 
+// Whether the fragment that the calling thread evaluates was discarded.
+inline bool& GetDiscard() noexcept
+{
+    static thread_local bool isDiscarded = false;
+    return isDiscarded;
+}
+
+// `discard` in a fragment kernel. The function keeps running, as a GPU helper lane does after a demotion.
+inline void Discard() noexcept
+{
+    GetDiscard() = true;
+}
+
+// Returns whether the fragment was discarded, as a shader word, and starts the next fragment.
+inline uint32_t TakeDiscard() noexcept
+{
+    const uint32_t isDiscarded = GetDiscard() == true ? 1u : 0u;
+    GetDiscard() = false;
+    return isDiscarded;
+}
+
 inline void RecordFailure() noexcept
 {
+    // A discarded fragment has no results. Its access already reads element zero, so `if (index >= count) discard;`
+    // guards the accesses after it, as on a GPU.
+    if (GetDiscard() == true)
+    {
+        return;
+    }
     uint32_t& failures = GetFailures();
     failures += failures == UINT32_MAX ? 0u : 1u;
 }

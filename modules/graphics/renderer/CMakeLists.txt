@@ -2005,6 +2005,46 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     add_test(NAME ludus_metropolis_graph_pixels COMMAND ludus_metropolis_graph_tests --durations yes)
     set_tests_properties(ludus_metropolis_graph_pixels PROPERTIES LABELS "renderer;gpu"
         TIMEOUT ${renderer_test_case_timeout_seconds})
+    # The unchanged visibility template, rasterized on the device and by the CPU executor from one set of sources.
+    # The CPU kernels are a CTest fixture, like those of ludus_render_graph_cpu_compiled_tests.
+    add_executable(ludus_render_graph_cpu_raster_parity_tests tests/render_graph_cpu_raster_parity_tests.cpp)
+    target_link_libraries(ludus_render_graph_cpu_raster_parity_tests PRIVATE Ludus::GraphicsRenderer
+        Ludus::RenderGraphCpu Ludus::FoundationFilesystem Ludus::FoundationThreading Ludus::FoundationTime
+        Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
+    target_include_directories(ludus_render_graph_cpu_raster_parity_tests PRIVATE ../rhi/src)
+    ludus_apply_project_defaults(ludus_render_graph_cpu_raster_parity_tests)
+    ludus_enable_test_exceptions(ludus_render_graph_cpu_raster_parity_tests)
+    ludus_add_software_vulkan_thread_stack(ludus_render_graph_cpu_raster_parity_tests)
+    ludus_compile_renderer_shaders(TARGET ludus_render_graph_cpu_raster_parity_tests SHADERS renderer_composite)
+    ludus_compile_shader(TARGET ludus_render_graph_cpu_raster_parity_tests NAME rg2_depth_display RASTER
+        SOURCE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/depth_display.slang" VERTEX VSMain FRAGMENT PSMain)
+    ludus_compile_shader(TARGET ludus_render_graph_cpu_raster_parity_tests NAME rg2_depth_bits RASTER
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/depth_bits.slang" VERTEX VSMain FRAGMENT PSMain)
+    set(cpu_parity_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/cpu_parity_visibility")
+    ludus_stage_render_graph_fixture("${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/visibility_buffer" "${cpu_parity_staged}")
+    ludus_compile_render_graph(TARGET ludus_render_graph_cpu_raster_parity_tests NAME cpu_parity_visibility
+        MANIFEST "${cpu_parity_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET cpu_parity_visibility_RUNTIME_PACKAGE PARENT_PATH cpu_parity_directory)
+    target_compile_definitions(ludus_render_graph_cpu_raster_parity_tests PRIVATE
+        LUDUS_CPU_PARITY_VISIBILITY_DIRECTORY="${cpu_parity_directory}")
+    set(cpu_parity_helper "${CMAKE_CURRENT_BINARY_DIR}/cpu-parity/render-graph-helper")
+    set(cpu_parity_kernels "${CMAKE_CURRENT_BINARY_DIR}/cpu-parity/kernels")
+    _ludus_stage_render_graph_helpers("${cpu_parity_helper}")
+    set(cpu_parity_luslc "${LUDUS_LUSLC}")
+    if(TARGET luslc)
+        set(cpu_parity_luslc "$<TARGET_FILE:luslc>")
+    endif()
+    add_test(NAME ludus_render_graph_cpu_raster_parity_kernels COMMAND
+        "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/modules/graphics/render_graph_cpu/tests/build_kernels.py"
+        --compiler "${LUDUS_SLANG_COMPILER}" --helper "${cpu_parity_helper}" --luslc "${cpu_parity_luslc}"
+        --package "${cpu_parity_staged}/main.lushader.json" --output "${cpu_parity_kernels}")
+    set_tests_properties(ludus_render_graph_cpu_raster_parity_kernels PROPERTIES
+        LABELS "unit;graphics;render-graph" TIMEOUT 180 FIXTURES_SETUP ludus_render_graph_cpu_raster_parity_kernels)
+    add_test(NAME ludus_render_graph_cpu_raster_parity_tests COMMAND ludus_render_graph_cpu_raster_parity_tests)
+    set_tests_properties(ludus_render_graph_cpu_raster_parity_tests PROPERTIES
+        LABELS "renderer;gpu;render-graph" TIMEOUT ${renderer_test_case_timeout_seconds} SKIP_RETURN_CODE 4
+        FIXTURES_REQUIRED ludus_render_graph_cpu_raster_parity_kernels
+        ENVIRONMENT "LUDUS_CPU_KERNEL_DIRECTORY=${cpu_parity_kernels}")
     add_executable(ludus_render_graph_ray_tests tests/render_graph_ray_tests.cpp tests/guided_fg_image_fixture.cpp)
     target_link_libraries(ludus_render_graph_ray_tests PRIVATE ludus_renderer_test_oracles Ludus::FoundationThreading Ludus::GraphicsRenderer
         Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::SceneSource Catch2::Catch2WithMain)

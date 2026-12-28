@@ -84,10 +84,10 @@ records source evidence and explicit departures.
 [Roadmap #3947](https://github.com/The-Ludus-Project/Ludus/issues/3947) covers ordinary rendering,
 headless jobs and debugging. This section is the execution contract. The offline package
 builder and [`Ludus::RenderGraphCpu`](../modules/graphics/render-graph-cpu.md), which runs
-ordered compute passes over host memory, are available today. So are
+ordered compute and raster passes over host memory, are available today. So are
 [scene compute passes](../modules/graphics/render-graph-cpu.md#run-scene-compute-passes) with
-ComputeBvh or TriangleLoop queries. Rasterization and whole configurations are not, and there
-is no CPU device selector in the shipping player, CLI or Editor yet.
+ComputeBvh or TriangleLoop queries. Whole configurations are not, and there is no CPU device
+selector in the shipping player, CLI or Editor yet.
 
 ### One graph across devices
 
@@ -198,8 +198,12 @@ rasterizer nor the graph scheduler.
 [CPU2](https://github.com/The-Ludus-Project/Ludus/issues/4171) owns admission and artifacts.
 [CPU3](https://github.com/The-Ludus-Project/Ludus/issues/4172) supplies
 [dispatch and resources](../modules/graphics/render-graph-cpu.md), with its
-[baseline gaps](../modules/graphics/render-graph-cpu.md#baseline-gaps), for [raster](https://github.com/The-Ludus-Project/Ludus/issues/4173) and
-[scene queries](https://github.com/The-Ludus-Project/Ludus/issues/4174).
+[baseline gaps](../modules/graphics/render-graph-cpu.md#baseline-gaps).
+[CPU4](https://github.com/The-Ludus-Project/Ludus/issues/4173) adds
+[raster passes](../modules/graphics/render-graph-cpu.md#rasterize-authored-stages) and their
+[comparison with a GPU](../modules/graphics/render-graph-cpu.md#compare-with-a-gpu), which rejects derivatives
+instead of evaluating quads. [CPU5](https://github.com/The-Ludus-Project/Ludus/issues/4174) adds
+[scene compute passes](../modules/graphics/render-graph-cpu.md#run-scene-compute-passes).
 [CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) joins them in the CLI and
 installed SDK. [Editor capture and stepping](https://github.com/The-Ludus-Project/Ludus/issues/4176)
 and [host and device qualification](https://github.com/The-Ludus-Project/Ludus/issues/4177)
