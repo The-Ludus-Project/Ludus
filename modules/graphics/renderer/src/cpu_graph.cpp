@@ -1,7 +1,9 @@
 #include "internal/cpu_geometry.hpp"
 
+#include <ludus/content/render_graph_format/scene_data.h>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/renderer/cpu_graph.hpp>
 
 #include <new>
@@ -10,6 +12,7 @@ namespace ludus::graphics::renderer
 {
 using namespace foundation;
 using namespace render_graph_cpu;
+namespace format = content::render_graph_format;
 namespace
 {
 struct Slot final
@@ -130,14 +133,16 @@ struct CpuRenderGraph::State final
 {
     CpuResourceStore Store;
     CpuGraphExecutor Executor;
-    CpuRayScene Scene;
+    // Passes with the same Scene connections share a frozen projection, including its visibility table.
+    static constexpr usize SCENE_SELECTION_COUNT = format::SCENE_DATA_ALL + 1;
+    StaticArray<CpuRayScene, SCENE_SELECTION_COUNT> Scenes;
     internal::CpuGeometry Geometry;
     Array<Slot> Slots;
     Array<core::UniquePtr<Operation>> Operations;
     Array<CpuPass> Passes;
     Array<CpuResourceVersion> Exports;
     uint64 Frames = 0;
-    bool HasVisibility = false;
+    StaticArray<bool, SCENE_SELECTION_COUNT> HasVisibility{};
 
     [[nodiscard]] CpuGraphStatus Add(const RenderGraphSceneDescription& scene,
                                      const ViewDescription& camera,
@@ -188,15 +193,19 @@ struct CpuRenderGraph::State final
         {
             return CpuGraphStatus::InvalidArgument;
         }
-        if (Scene.IsPublished() == false)
+        CpuRayScene& selected = Scenes[description.SceneData];
+        if (selected.IsPublished() == false)
         {
-            const rhi::RasterStatus prepared = Scene.Prepare(scene, budget, HasVisibility);
+            RenderGraphSceneDescription projection = scene;
+            projection.SceneData = description.SceneData;
+            const rhi::RasterStatus prepared =
+                selected.Prepare(projection, budget, HasVisibility[description.SceneData]);
             if (prepared != rhi::RasterStatus::Ready)
             {
                 return prepared == rhi::RasterStatus::CapacityExceeded ? CpuGraphStatus::BudgetExceeded
                                                                        : CpuGraphStatus::InvalidArgument;
             }
-            const CpuGraphStatus status = Scene.Publish(Store);
+            const CpuGraphStatus status = selected.Publish(Store);
             if (status != CpuGraphStatus::Success)
             {
                 return status;
@@ -226,7 +235,7 @@ struct CpuRenderGraph::State final
         {
             return CpuGraphStatus::OutOfMemory;
         }
-        return operation.Ray.Initialize(Store, Scene, *description.ComputeOrNull, launch);
+        return operation.Ray.Initialize(Store, selected, *description.ComputeOrNull, launch);
     }
 
     [[nodiscard]] CpuGraphStatus Encode(bool shouldReset) noexcept
@@ -367,12 +376,20 @@ CpuGraphStatus CpuRenderGraph::Prepare(const RenderGraphSceneDescription& scene,
     }
     for (const CpuGraphOperation& operation : operations)
     {
-        uint32 parameter = 0;
-        if (operation.ComputeOrNull != nullptr &&
-            operation.ComputeOrNull->FindParameter("GraphVisibility", parameter) == true)
+        if (operation.ComputeOrNull == nullptr)
         {
-            candidate->HasVisibility = true;
-            break;
+            continue;
+        }
+        if ((operation.SceneData & ~format::SCENE_DATA_ALL) != 0 ||
+            (operation.SceneData & format::SCENE_DATA_GEOMETRY) == 0 ||
+            (operation.SceneData & scene.SceneData) != operation.SceneData)
+        {
+            return CpuGraphStatus::InvalidArgument;
+        }
+        uint32 parameter = 0;
+        if (operation.ComputeOrNull->FindParameter("GraphVisibility", parameter) == true)
+        {
+            candidate->HasVisibility[operation.SceneData] = true;
         }
     }
     for (const CpuGraphOperation& operation : operations)

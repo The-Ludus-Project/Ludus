@@ -42,6 +42,8 @@ struct CpuGraphOperation final
     const render_graph_cpu::CpuKernel* FragmentOrNull = nullptr; ///< Matching fragment kernel for raster.
     render_graph_cpu::CpuRasterState Raster{};                   ///< Selected fixed-function recipe.
     const render_graph_cpu::CpuKernel* ComputeOrNull = nullptr;  ///< Scene kernel instead of a raster pair.
+    /// Scene groups requested by this dispatch. Geometry is mandatory. The host scene must supply every group.
+    content::render_graph_format::SceneDataValue SceneData = content::render_graph_format::SCENE_DATA_ALL;
     CpuRayPassDescription Launch{}; ///< Program, samples, curve and work items. Prepare sets image size and camera.
     foundation::BorrowedView<const CpuGraphBinding> Bindings; ///< Ordered graph inputs, copied by Prepare.
 };

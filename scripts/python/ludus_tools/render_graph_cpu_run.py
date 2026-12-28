@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from . import render_graph_cpu as cpu
+from . import render_graph_scene as scene_bundle
 from . import render_graph as graph
 from .errors import ToolingError
 
@@ -85,6 +86,10 @@ def select_frame(plan, width, height):
             continue
         if kind == 'RayTracing':
             ray = item['ray']
+            mask = ray['scene_data']
+            geometry = 1 << scene_bundle.PARTS.index('geometry')
+            _require(type(mask) is int and mask & geometry and not mask & ~scene_bundle.ALL_DATA,
+                     node, 'connect Geometry and only supported Scene members')
             operation.update(kernel=program_indices[ray['kernel']], ray=ray,
                              neutral=item.get('tone_mapping', {}).get('curve') == 'PbrNeutral')
             for key, symbol in (('visibility', 'GraphVisibility'), ('visibility_depth', 'GraphVisibilityDepth')):
@@ -192,6 +197,7 @@ def _emit(work, package, plan, admitted, selection, frames, reset_at):
         else:
             ray = op['ray']
             lines.extend([f'{prefix}.ComputeOrNull = &kernels[{op["kernel"]}];',
+                          f'{prefix}.SceneData = {ray["scene_data"]};',
                           f'{prefix}.Launch.Program = {ray["program"]};',
                           f'{prefix}.Launch.WorkItemCount = {ray["launch"].get("work_items", 0)};',
                           f'{prefix}.Launch.AccumulationSamples = {ray["accumulation_samples"]};',

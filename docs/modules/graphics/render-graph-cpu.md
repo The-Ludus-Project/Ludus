@@ -56,6 +56,8 @@ contains no executor setting.
    libraries and parameter names alive. Bind `CpuGraphResource` entries and ordered
    `CpuGraphOperation` records to the selected configuration, as the CLI does in
    `ludus_tools.render_graph_cpu_run`. Supply exact initial bytes for imported images.
+   Copy each dispatch's `scene_data` mask to `SceneData`. Passes share packed scene
+   records only when they request the same groups. Geometry is mandatory.
 2. Call `Prepare` with a frozen scene, camera, resources, operations and store limits.
    Preparation validates the full plan without invoking shaders. Repeat for a new
    extent or scene. A rejected replacement preserves the prior graph.

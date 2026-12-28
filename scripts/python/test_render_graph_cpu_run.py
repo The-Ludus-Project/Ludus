@@ -21,7 +21,7 @@ class SelectedFrameTests(unittest.TestCase):
     def test_serial_position_does_not_replace_semantic_edges(self):
         target = {'format': 'RGBA16Float', 'extent': [4, 4], 'samples': 1}
         producer = {'node': 'trace', 'dependencies': [], 'kind': 'RayTracing',
-                    'ray': {'kernel': 'main', 'buffers': []},
+                    'ray': {'kernel': 'main', 'buffers': [], 'scene_data': 1},
                     'attachments': {'color': {'resource': 'image', 'load': 'Clear',
                                               'input_version': 0, 'output_version': 1}}}
         export = {'node': 'save', 'kind': 'Export', 'resource': 'image', 'version': 1, 'dependencies': ['trace']}
@@ -31,6 +31,11 @@ class SelectedFrameTests(unittest.TestCase):
         self.assertEqual(outputs[0]['bytes'], 4 * 4 * 8)
         self.assertTrue(resources[0]['exported'])
         self.assertEqual(operations[0]['color'], 0)
+        self.assertEqual(operations[0]['ray']['scene_data'], 1)
+        for mask in (0, 2, 9):
+            invalid = dict(producer, ray=dict(producer['ray'], scene_data=mask))
+            with self.subTest(mask=mask), self.assertRaises(ToolingError):
+                select_frame(dict(plan, passes=[invalid, export]), 8, 8)
         for invalid in (dict(export, dependencies=[]), dict(export, version=0), dict(export, kind='Present')):
             with self.subTest(invalid=invalid), self.assertRaises(ToolingError):
                 select_frame(dict(plan, passes=[producer, invalid]), 8, 8)

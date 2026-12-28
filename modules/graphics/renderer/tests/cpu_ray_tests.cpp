@@ -899,4 +899,16 @@ TEST_CASE("A CPU graph publishes a single frame including Buffer records and acc
             CHECK(graph.GetStorage().PeakLiveBytes == steady.PeakLiveBytes);
         }
     }
+
+    // The primary uses the complete scene. The shade pass omits Lights, so the lit half becomes dark.
+    namespace format = ludus::content::render_graph_format;
+    CHECK(history[0].X > 0);
+    operations[1].SceneData = format::SCENE_DATA_GEOMETRY | format::SCENE_DATA_MATERIALS;
+    REQUIRE(graph.Prepare(source.Description, source.Camera, resources, operations) == CpuGraphStatus::Success);
+    REQUIRE(graph.Execute({}, report) == CpuGraphStatus::Success);
+    checkFrame(1);
+    CHECK(history[0].X == 0);
+    operations[1].SceneData = format::SCENE_DATA_LIGHTS;
+    CHECK(graph.Prepare(source.Description, source.Camera, resources, operations) == CpuGraphStatus::InvalidArgument);
+    checkFrame(1);
 }
