@@ -43,6 +43,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from ludus_tools.build_inputs import BuildInputs
+
 import editor_project
 from ludus_tools.descriptor import parse_descriptor_bytes
 from ludus_tools.target_platforms import PLATFORMS
@@ -619,6 +621,7 @@ class Plan:
     resolution: Any = None     # canonical installed SDK resolution for v2 projects
     compiler: Optional[Path] = None
     runtime_identity: Optional[str] = None
+    inputs: Optional[BuildInputs] = None
 
 
 def _resolve_managed_cmake(context: ToolContext) -> str:
@@ -724,23 +727,24 @@ def build_plan(context: ToolContext, descriptor: editor_project.Descriptor, proj
         resolution=resolution,
         compiler=compiler,
         runtime_identity=runtime_identity,
+        inputs=BuildInputs.select(source_dir, build_dir, descriptor.preset, resolution, compiler)
+        if resolution is not None else None,
     )
 
 
 def configure_argv(plan: Plan) -> list[str]:
     from ludus_tools.project_setup import preset_for
     argv = [*plan.cmake, "--preset", preset_for(plan.source_dir, plan.descriptor.preset), "-B", str(plan.build_dir)]
-    if plan.resolution is not None:
+    if plan.inputs is not None:
         from ludus_tools.operations import configure_argv as sdk_configure_argv
         argv = sdk_configure_argv(plan.cmake[0], plan.descriptor.preset, plan.source_dir, plan.build_dir)
-        # Resolution compared this exact compiler with the SDK. Do not let a
-        # preset silently choose a different system compiler during configure.
-        argv.append(f"-DCMAKE_CXX_COMPILER={plan.compiler}")
+        argv.extend(plan.inputs.configure_options())
     return argv
 
 
 def build_argv(plan: Plan) -> list[str]:
-    return [*plan.cmake, "--build", str(plan.build_dir), "--target", plan.descriptor.target]
+    options = plan.inputs.build_options() if plan.inputs else []
+    return [*plan.cmake, "--build", str(plan.build_dir), "--target", plan.descriptor.target, *options]
 
 
 # --------------------------------------------------------------------------- #
@@ -1462,6 +1466,12 @@ class Operation:
         self._writer.output(self._stage, "stdout", f"Package: {package}\nSHA256: {package.name}\n")
         return OperationResult("success", self._stage, "Ok", "release package verified; directory shown in Output")
 
+    def _configure_project(self, plan: Plan) -> None:
+        argv = configure_argv(plan)
+        self._run_stage("configuring", argv, plan.source_dir, plan.env, "ConfigureFailed")
+        if plan.inputs:
+            plan.inputs.configured(fresh="--fresh" in argv)
+
     def _execute_locked(self, descriptor: editor_project.Descriptor, plan: Plan) -> OperationResult:
         """Run the operation while holding the per-build-tree lock."""
         if self._operation == "cook_scripts":
@@ -1481,11 +1491,7 @@ class Operation:
         # successful configure.
         self._context.cmake_targets.query_codemodel(plan.build_dir, FILE_API_CLIENT)
         self._check_cancel()
-        self._run_stage("configuring", configure_argv(plan), plan.source_dir, plan.env, "ConfigureFailed")
-        if plan.resolution is not None:
-            from ludus_tools.resolve import assert_stamp_unchanged, write_stamp
-            assert_stamp_unchanged(plan.build_dir, plan.resolution)
-            write_stamp(plan.build_dir, plan.resolution)
+        self._configure_project(plan)
         # Discover executable targets; verify source/build identity.
         self._context.cmake_targets.verify_identity(plan.build_dir, plan.source_dir,
                                                     self._context.engine, client=FILE_API_CLIENT)
@@ -1499,12 +1505,11 @@ class Operation:
         # Resolve the selected executable target before building it.
         self._resolve_executable(plan)
         self._check_cancel()
-        if plan.resolution is not None:
-            from ludus_tools.resolve import assert_stamp_unchanged
-            assert_stamp_unchanged(plan.build_dir, plan.resolution)
+        if plan.inputs:
+            plan.inputs.verify()
         self._run_stage("building", build_argv(plan), plan.source_dir, plan.env, "BuildFailed")
-        if plan.resolution is not None:
-            assert_stamp_unchanged(plan.build_dir, plan.resolution)
+        if plan.inputs:
+            plan.inputs.built()
 
         # CMake may regenerate during build: reread the current codemodel and
         # re-resolve the artifact before Run.
@@ -1518,6 +1523,8 @@ class Operation:
         if self._operation == "build":
             return OperationResult("success", "building", "Ok", "build complete")
 
+        if plan.inputs:
+            plan.inputs.verify()
         # Cancellation wins if accepted before runtime spawn.
         self._check_cancel()
         if self._operation == "build_debug":
