@@ -35,7 +35,7 @@ namespace ludus::editor
                                             graphics::renderer::VirtualDetector& outDetector,
                                             QString& outError);
 
-/// Append the selection outline: the window's rectangle and a line from its centre along increasing columns.
+/// Append the selection outline: the window's rectangle, column axis, front normal and centre line.
 /// @param windowWidth Component width in metres, before windowToWorld's scale.
 /// @param windowHeight Component height in metres, before windowToWorld's scale.
 /// @return False when storage runs out.

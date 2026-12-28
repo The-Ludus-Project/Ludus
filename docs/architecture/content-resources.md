@@ -594,6 +594,19 @@ conductor's complex index. Every field keeps the shared bounds of
 `IsMaterialScatteringValid`. See the
 [coated conductor layer](renderer-systems.md#coated-conductor-layer).
 
+LUSCN v24 ends with the World's painted foliage, after the analytic surfaces: a
+`FoliageTableRecord` with the set and part counts, each `FoliageSetRecord` followed
+by its page bytes, then the `FoliagePartRecord`s. A set is one terrain's canonical
+LUFOL page set with the lattice domain and terrain revision it must carry, its
+sample spacing and its lattice origin in the World. A part names the mesh, material
+and coarse mesh drawn at every placement of one species variant, so a mesh is stored
+once for any number of plants. The decoder reads every page set in full and rejects
+a repeated identity, a page set of another domain or revision, and a part that names
+an absent set, species, variant, mesh or material. World assembly selects v24 only
+when a terrain carries plants, so other Worlds keep their version and bytes. Scene
+objects never include the plants. See
+[Paint foliage in World](foliage.md#paint-foliage-in-world).
+
 LUSCN v23 keeps the v22 layout and admits `ANALYTIC_HALF_PLANE` as a third kind of
 analytic surface. World assembly selects it only
 when an enabled Analytic Surface is a half-plane. An earlier version with that kind is

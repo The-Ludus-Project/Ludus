@@ -14,6 +14,9 @@ if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(../masked_prepass masked-prepass)
 endif()
 
+# A World's cooked scene with painted foliage, natively and in the browser.
+add_subdirectory(../cooked_foliage cooked-foliage)
+
 add_executable(ludus_sdk_renderer_consumer ../renderer.cpp)
 target_link_libraries(ludus_sdk_renderer_consumer PRIVATE Ludus::Resources Ludus::GraphicsRenderer Ludus::FoundationTime)
 target_compile_options(ludus_sdk_renderer_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
@@ -133,6 +136,12 @@ endif()
 # Build the real offline scene consumer through the same installed-SDK boundary.
 if(NOT EMSCRIPTEN AND LUDUS_SPIRV_CROSS)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../examples/reference-scene" reference-scene)
+endif()
+
+# Build the character demo from the copy and character documents the SDK installs.
+if(NOT EMSCRIPTEN)
+    get_filename_component(ludus_share "${Ludus_SDK_MANIFEST}" DIRECTORY)
+    add_subdirectory("${ludus_share}/examples/character-demo" character-demo)
 endif()
 
 if(APPLE AND NOT EMSCRIPTEN)
@@ -576,6 +585,7 @@ endif()
 
 if(NOT EMSCRIPTEN AND NOT WIN32)
     add_subdirectory(../world_records world-records)
+    add_subdirectory(../external_inputs external-inputs)
     # The shipped knife-edge and single-slit Worlds through the installed Virtual detector graph (issue 4165).
     add_subdirectory(../diffraction_worlds diffraction-worlds)
     add_executable(ludus_sdk_ray_storage_consumer ../ray_storage.cpp)

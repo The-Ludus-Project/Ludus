@@ -60,6 +60,9 @@
     },
     "async-compute-queue": {
       "gate": "DeviceFeatures::HasAsyncComputeQueue is enabled and an asynchronous ordered graph matches its serial control"
+    },
+    "vertex-storage-buffers": {
+      "gate": "RasterStorageCapabilities::MaxVertexStorageBuffers is at least three, for palette skinning in the vertex stage"
     }
   },
   "tests": [
@@ -94,7 +97,7 @@
       ]
     },
     {
-      "pattern": "^ludus_renderer_reference: (GPU directional GGX PDF|RT1 directional GGX|RT1 scalar glTF metal|RT1 scalar anisotropy) ",
+      "pattern": "^ludus_renderer_reference: (GPU directional GGX PDF|RT1 directional GGX|RT1 scalar glTF metal|RT1 scalar anisotropy|Anisotropic frame sampling|RT1 anisotropic (cylinder|patch|highlight)) ",
       "capabilities": [
         "compute-storage"
       ]
@@ -163,6 +166,13 @@
       "pattern": "^ludus_sdk_dedicated_ray_acceptance$",
       "capabilities": [
         "ray-pipelines"
+      ]
+    },
+    {
+      "pattern": "^ludus_skinning_render_tests$",
+      "capabilities": [
+        "portable-raster",
+        "vertex-storage-buffers"
       ]
     },
     {

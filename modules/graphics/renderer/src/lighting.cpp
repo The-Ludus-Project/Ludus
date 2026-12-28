@@ -8,6 +8,8 @@
 #include <ludus/foundation/math/status.hpp>
 #include <ludus/foundation/math/summation.hpp>
 
+#include "../shaders/renderer_environment_layout.h"
+
 namespace ludus::graphics::renderer
 {
 using namespace foundation;
@@ -704,6 +706,13 @@ rhi::RasterStatus EvaluateLitBrdf(math::Vector3 baseColor,
     }
     output = result;
     return rhi::RasterStatus::Ready;
+}
+float32 ComputeLitDiffuseTransmission(float32 viewCosine) noexcept
+{
+    const float32 cosine = math::Clamp(viewCosine, 0.0F, 1.0F);
+    return LUDUS_LIT_DIFFUSE_TRANSMISSION_CONSTANT +
+           cosine * (LUDUS_LIT_DIFFUSE_TRANSMISSION_LINEAR + cosine * (LUDUS_LIT_DIFFUSE_TRANSMISSION_QUADRATIC +
+                                                                       cosine * LUDUS_LIT_DIFFUSE_TRANSMISSION_CUBIC));
 }
 rhi::RasterStatus BuildDirectionalShadowMatrix(const math::Aabb3& bounds,
                                                math::Vector3 direction,

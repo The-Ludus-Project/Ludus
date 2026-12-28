@@ -13,6 +13,12 @@
 // Bagschik and Maurer, "Scenarios for Development, Test and Validation of Automated Vehicles", 2018
 // (https://arxiv.org/abs/1801.08598): one behavioral scenario, a small timing range around the corner tick, and
 // concrete replays at one tick before, at and after it.
+//
+// The visibility replay follows the occlusion measurement of Marc Christie and Patrick Olivier, "Camera Control in
+// Computer Graphics: Models, Techniques and Applications", SIGGRAPH Asia 2009 course, Part V, slides 107-110
+// (https://history.siggraph.org/wp-content/uploads/2025/07/2009-SA_Courses_Christie_Camera-Control-in-Computer-Graphics.pdf).
+// It compares one center ray with weighted region probes; a dense silhouette oracle built from the known boxes
+// judges both without using the collision backend.
 
 #include <ludus/foundation/base/core.h>
 
@@ -167,6 +173,11 @@ public:
             clearance = math::Min(clearance, GetSegmentBoxDistance(start, end, mBoxes[i]));
         }
         return clearance;
+    }
+
+    [[nodiscard]] usize GetCount() const
+    {
+        return mCount;
     }
 
     [[nodiscard]] const Box& Get(usize index) const
@@ -809,4 +820,352 @@ TEST_CASE("A clear corridor endpoint needs a reachable route", "[camera][collisi
             }
         }
     }
+}
+
+// --- Target visibility on the chase route -----------------------------------------------------------------------
+
+namespace
+{
+constexpr float64 VISIBILITY_PIVOT_HEIGHT = 1.4;
+constexpr float64 VISIBILITY_SHOULDER = 0.8;
+constexpr math::Vector3d HEAD_OFFSET{0, 1.8, 0};
+constexpr float32 HEAD_RADIUS = 0.13F;
+constexpr float32 HEAD_WEIGHT = 0.4F;
+constexpr math::Vector3d TORSO_OFFSET{0, 0.9, 0};
+constexpr float32 TORSO_RADIUS = 0.3F;
+constexpr float32 TORSO_WEIGHT = 0.6F;
+/// Middle of the head-to-hip silhouette: the point a single-ray test would use.
+constexpr math::Vector3d BODY_CENTER_OFFSET{0, 1.265, 0};
+constexpr float64 VISIBLE_TARGET = 0.75;
+
+/// The occluder keeps pace with the subject one unit behind it. It slides below the boom in front of the torso,
+/// rises through the boom until it covers the head instead, and leaves before the corner.
+constexpr uint64 OCCLUDER = 77;
+constexpr math::Vector3d OCCLUDER_HALF_EXTENTS{0.5, 0.35, 0.1};
+constexpr float64 OCCLUDER_COVER_X = 0.5;
+constexpr float64 OCCLUDER_OPEN_X = 1.6;
+constexpr float64 OCCLUDER_LOW_Y = 1.02;
+constexpr float64 OCCLUDER_HIGH_Y = 2.185;
+constexpr float64 OCCLUDER_BEHIND = 1.0;
+constexpr uint32 OCCLUDER_ENTER_TICK = 15;
+constexpr uint32 OCCLUDER_LOW_TICK = 25;
+constexpr uint32 OCCLUDER_RISE_TICK = 40;
+constexpr uint32 OCCLUDER_HIGH_TICK = 55;
+constexpr uint32 OCCLUDER_LEAVE_TICK = 75;
+constexpr uint32 OCCLUDER_GONE_TICK = 85;
+
+float64 Ramp(uint32 tick, uint32 first, uint32 last)
+{
+    return math::Clamp((static_cast<float64>(tick) - static_cast<float64>(first)) / static_cast<float64>(last - first),
+                       0.0,
+                       1.0);
+}
+
+math::Vector3d GetOccluderCenter(const RoutePath& path, uint32 tick)
+{
+    if (tick >= OCCLUDER_GONE_TICK)
+    {
+        return {0, 50, 0};
+    }
+    const float64 cover =
+        Ramp(tick, OCCLUDER_ENTER_TICK, OCCLUDER_LOW_TICK) - Ramp(tick, OCCLUDER_LEAVE_TICK, OCCLUDER_GONE_TICK);
+    const float64 rise = Ramp(tick, OCCLUDER_RISE_TICK, OCCLUDER_HIGH_TICK);
+    return path.Positions[tick] + math::Vector3d{OCCLUDER_OPEN_X + (OCCLUDER_COVER_X - OCCLUDER_OPEN_X) * cover,
+                                                 OCCLUDER_LOW_Y + (OCCLUDER_HIGH_Y - OCCLUDER_LOW_Y) * rise,
+                                                 OCCLUDER_BEHIND};
+}
+
+/// Slab test of a segment against a box, independent of the collision backend.
+bool HasSegmentHit(math::Vector3d start, math::Vector3d end, const Box& box)
+{
+    const math::Vector3d minimum = box.Center - box.HalfExtents;
+    const math::Vector3d maximum = box.Center + box.HalfExtents;
+    const math::Vector3d delta = end - start;
+    const float64 starts[] = {start.X, start.Y, start.Z};
+    const float64 deltas[] = {delta.X, delta.Y, delta.Z};
+    const float64 lows[] = {minimum.X, minimum.Y, minimum.Z};
+    const float64 highs[] = {maximum.X, maximum.Y, maximum.Z};
+    float64 entry = 0;
+    float64 exit = 1;
+    for (usize axis = 0; axis < 3; ++axis)
+    {
+        if (deltas[axis] == 0)
+        {
+            if (starts[axis] < lows[axis] || starts[axis] > highs[axis])
+            {
+                return false;
+            }
+            continue;
+        }
+        const float64 first = (lows[axis] - starts[axis]) / deltas[axis];
+        const float64 second = (highs[axis] - starts[axis]) / deltas[axis];
+        entry = math::Max(entry, math::Min(first, second));
+        exit = math::Min(exit, math::Max(first, second));
+    }
+    return entry <= exit;
+}
+
+bool IsSegmentClear(const Scene& scene, math::Vector3d start, math::Vector3d end)
+{
+    for (usize index = 0; index < scene.GetCount(); ++index)
+    {
+        if (HasSegmentHit(start, end, scene.Get(index)) == true)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Unoccluded area fraction of a sphere's silhouette seen from an eye. The silhouette is the exact tangent circle,
+/// sampled on a dense grid of cell centers.
+float64 MeasureSilhouette(const Scene& scene, math::Vector3d eye, math::Vector3d center, float64 radius)
+{
+    constexpr uint32 RESOLUTION = 64;
+    const math::Vector3d toEye = eye - center;
+    const float64 distance = math::Length(toEye);
+    const math::Vector3d normal = toEye * (1.0 / distance);
+    const math::Vector3d circleCenter = center + normal * (radius * radius / distance);
+    const float64 circleRadius = radius * math::Sqrt(1.0 - radius * radius / (distance * distance));
+    const math::Vector3d sideways = math::Cross({0, 1, 0}, normal);
+    const math::Vector3d right = sideways * (1.0 / math::Length(sideways));
+    const math::Vector3d up = math::Cross(normal, right);
+    uint32 covered = 0;
+    uint32 total = 0;
+    for (uint32 row = 0; row < RESOLUTION; ++row)
+    {
+        for (uint32 column = 0; column < RESOLUTION; ++column)
+        {
+            const float64 x = (2.0 * column + 1.0) / RESOLUTION - 1.0;
+            const float64 y = (2.0 * row + 1.0) / RESOLUTION - 1.0;
+            if (x * x + y * y > 1)
+            {
+                continue;
+            }
+            ++total;
+            const math::Vector3d point = circleCenter + right * (x * circleRadius) + up * (y * circleRadius);
+            covered += IsSegmentClear(scene, eye, point) == true ? 0U : 1U;
+        }
+    }
+    return 1.0 - static_cast<float64>(covered) / total;
+}
+
+/// Oracle visible area of the subject's regions from one eye.
+struct BodyCoverage final
+{
+    float64 Head = 0;
+    float64 Torso = 0;
+    float64 Weighted = 0;
+};
+
+BodyCoverage MeasureBody(const Scene& scene, math::Vector3d eye, math::Vector3d subject)
+{
+    BodyCoverage coverage
+    {
+        .Head = MeasureSilhouette(scene, eye, subject + HEAD_OFFSET, static_cast<float64>(HEAD_RADIUS)),
+        .Torso = MeasureSilhouette(scene, eye, subject + TORSO_OFFSET, static_cast<float64>(TORSO_RADIUS)),
+    };
+    coverage.Weighted =
+        coverage.Head * static_cast<float64>(HEAD_WEIGHT) + coverage.Torso * static_cast<float64>(TORSO_WEIGHT);
+    return coverage;
+}
+
+enum class ProbeKind : ludus::foundation::uint8
+{
+    CenterRay,
+    Regions,
+};
+
+/// Measurements of one visibility replay. Oracle values are judged at the accepted eye.
+struct VisibilityRecord final
+{
+    math::Vector3d Eyes[ROUTE_TICKS]{};
+    uint32 FalseVisible = 0;
+    uint32 FalseHidden = 0;
+    uint32 BelowTicks = 0;
+    uint32 LongestBelowTicks = 0;
+    uint32 Switches = 0;
+    uint32 Cuts = 0;
+    uint32 ExhaustedTicks = 0;
+    usize Casts = 0;
+    usize PeakCasts = 0;
+    usize Queries = 0;
+    usize PeakQueries = 0;
+    float64 LargestStep = 0;
+    float64 LargestError = 0;
+};
+
+CameraRigRequest MakeVisibilityChase(const CameraVisibilityParameters& visibility)
+{
+    CameraCollisionParameters parameters = MakeCollision();
+    parameters.Visibility = visibility;
+    CameraRigRequest request = MakeChase(parameters);
+    request.Definition.Orbit.PivotOffset = {0, static_cast<float32>(VISIBILITY_PIVOT_HEIGHT), 0};
+    request.Definition.Orbit.ShoulderOffset = {static_cast<float32>(VISIBILITY_SHOULDER), 0, 0};
+    return request;
+}
+
+VisibilityRecord ReplayVisibility(const RoutePath& path, ProbeKind kind, const CameraVisibilityParameters& parameters)
+{
+    Scene scene;
+    AddCorridor(scene, path);
+    const usize occluder = scene.Add(GetOccluderCenter(path, 0), OCCLUDER_HALF_EXTENTS, OCCLUDER);
+    CameraDirector director;
+    REQUIRE(director.SetBaseRig(MakeVisibilityChase(parameters)) == CameraStatus::Success);
+    VisibilityRecord record;
+    CameraCollisionCandidate previousCandidate = CameraCollisionCandidate::Desired;
+    uint32 belowRun = 0;
+    for (uint32 tick = 0; tick < ROUTE_TICKS; ++tick)
+    {
+        CAPTURE(tick, parameters.MaximumCasts, kind == ProbeKind::Regions);
+        scene.Move(occluder, GetOccluderCenter(path, tick));
+        const math::Vector3d subject = path.Positions[tick];
+        const CameraVisibilityTarget regions[] = {
+            { .CenterWorld = subject + HEAD_OFFSET, .Radius = HEAD_RADIUS, .Weight = HEAD_WEIGHT },
+            { .CenterWorld = subject + TORSO_OFFSET, .Radius = TORSO_RADIUS, .Weight = TORSO_WEIGHT },
+        };
+        const CameraVisibilityTarget center[] = {{ .CenterWorld = subject + BODY_CENTER_OFFSET }};
+        const CameraTargetSample targets[] = {{ .Position = subject, .BindingId = SUBJECT }};
+        CameraFrameInput frame
+        {
+            .PreviousTick = tick,
+            .CurrentTick = tick + 1U,
+            .PresentationSequence = tick,
+            .DeltaSeconds = TICK_SECONDS,
+            .Control = { .Yaw = path.Yaws[tick], .Pitch = CHASE_PITCH },
+            .Targets = targets,
+            .VisibilityTargets = center,
+        };
+        if (kind == ProbeKind::Regions)
+        {
+            frame.VisibilityTargets = regions;
+        }
+        CameraSample sample;
+        CameraDirectorTrace trace;
+        REQUIRE(scene.Update(director, frame, tick + 1U, sample, trace) == CameraStatus::Success);
+        const math::Vector3d eye = sample.Pose.Position;
+        // Clearance stays authoritative on every tick, including while the occluder crosses the boom.
+        CheckSafety(scene, sample, trace, tick == 0 ? nullptr : &record.Eyes[tick - 1]);
+
+        const CameraVisibilityTrace& visibility = trace.Collision.Visibility;
+        CHECK(visibility.CastCount <= parameters.MaximumCasts);
+        const float64 oracle = MeasureBody(scene, eye, subject).Weighted;
+        const bool isOracleMet = oracle >= VISIBLE_TARGET;
+        record.FalseVisible += visibility.IsTargetMet == true && isOracleMet == false ? 1U : 0U;
+        record.FalseHidden += visibility.IsTargetMet == false && isOracleMet == true ? 1U : 0U;
+        if (visibility.Status == CameraVisibilityStatus::Complete)
+        {
+            record.LargestError = math::Max(record.LargestError, math::Abs(visibility.VisibleWeight - oracle));
+        }
+        else
+        {
+            CHECK(visibility.Status == CameraVisibilityStatus::Exhausted);
+            ++record.ExhaustedTicks;
+        }
+        belowRun = isOracleMet == true ? 0U : belowRun + 1U;
+        record.BelowTicks += isOracleMet == true ? 0U : 1U;
+        record.LongestBelowTicks = math::Max(record.LongestBelowTicks, belowRun);
+        record.Switches += tick != 0 && trace.Collision.Candidate != previousCandidate ? 1U : 0U;
+        record.Cuts += trace.CutReason == CameraCutReason::CollisionCorrection ? 1U : 0U;
+        record.Casts += visibility.CastCount;
+        record.PeakCasts = math::Max(record.PeakCasts, visibility.CastCount);
+        record.Queries += trace.Collision.QueryCount;
+        record.PeakQueries = math::Max(record.PeakQueries, trace.Collision.QueryCount);
+        if (tick != 0)
+        {
+            record.LargestStep = math::Max(record.LargestStep, math::Distance(eye, record.Eyes[tick - 1]));
+        }
+        previousCandidate = trace.Collision.Candidate;
+        record.Eyes[tick] = eye;
+    }
+    return record;
+}
+
+/// Nominal eye of the visibility rig on the straight part of the route, with the shoulder on the given side.
+math::Vector3d GetShoulderEye(math::Vector3d subject, float64 shoulder)
+{
+    const math::Vector3d arm{shoulder,
+                             -4 * math::Sin(static_cast<float64>(CHASE_PITCH)),
+                             4 * math::Cos(static_cast<float64>(CHASE_PITCH))};
+    return subject + math::Vector3d{0, VISIBILITY_PIVOT_HEIGHT, 0} + arm;
+}
+} // namespace
+
+TEST_CASE("Two safe shoulders share a center-ray verdict but not a visible area", "[camera][visibility][physics]")
+{
+    const RoutePath path = MakeRoutePath();
+    Scene scene;
+    AddCorridor(scene, path);
+    const usize occluder = scene.Add(GetOccluderCenter(path, 0), OCCLUDER_HALF_EXTENTS, OCCLUDER);
+    constexpr float64 GUARD = 0.2;
+    for (const uint32 tick : {OCCLUDER_LOW_TICK, OCCLUDER_HIGH_TICK})
+    {
+        CAPTURE(tick);
+        scene.Move(occluder, GetOccluderCenter(path, tick));
+        const math::Vector3d subject = path.Positions[tick];
+        const math::Vector3d pivot = subject + math::Vector3d{0, VISIBILITY_PIVOT_HEIGHT, 0};
+        const math::Vector3d right = GetShoulderEye(subject, VISIBILITY_SHOULDER);
+        const math::Vector3d left = GetShoulderEye(subject, -VISIBILITY_SHOULDER);
+        CHECK(scene.GetSegmentClearance(pivot, right) >= GUARD);
+        CHECK(scene.GetSegmentClearance(pivot, left) >= GUARD);
+        CHECK(IsSegmentClear(scene, right, subject + BODY_CENTER_OFFSET) == true);
+        CHECK(IsSegmentClear(scene, left, subject + BODY_CENTER_OFFSET) == true);
+        const BodyCoverage hidden = MeasureBody(scene, right, subject);
+        const BodyCoverage open = MeasureBody(scene, left, subject);
+        CHECK(open.Weighted > 0.95);
+        CHECK(hidden.Weighted < VISIBLE_TARGET);
+        // Low hides the torso and leaves the head; high reverses the regions.
+        const bool isLow = tick == OCCLUDER_LOW_TICK;
+        CHECK((isLow == true ? hidden.Head : hidden.Torso) == 1);
+        CHECK((isLow == true ? hidden.Torso : hidden.Head) < 0.25);
+        SUCCEED("tick " << tick << " right head " << hidden.Head << " torso " << hidden.Torso << " weighted "
+                        << hidden.Weighted << " left weighted " << open.Weighted);
+    }
+}
+
+TEST_CASE("Weighted probes recover a body that a center ray reports visible", "[camera][visibility][physics][route]")
+{
+    const RoutePath path = MakeRoutePath();
+    // Enough for the base eye of the two regions but not for a second eye.
+    constexpr uint32 BASE_CASTS = 12;
+    const CameraVisibilityParameters complete{ .IsEnabled = true };
+    // Costs that hold the controlled shot while only the head is hidden.
+    const CameraVisibilityParameters reluctant
+    {
+        .IsEnabled = true,
+        .Costs = { .Composition = 0.5F, .ControlDeviation = 0.25F, .Travel = 0.25F },
+    };
+    const VisibilityRecord center = ReplayVisibility(path, ProbeKind::CenterRay, complete);
+    const VisibilityRecord regions = ReplayVisibility(path, ProbeKind::Regions, complete);
+    const VisibilityRecord limited =
+        ReplayVisibility(path, ProbeKind::Regions, { .IsEnabled = true, .MaximumCasts = BASE_CASTS });
+    const VisibilityRecord held = ReplayVisibility(path, ProbeKind::Regions, reluctant);
+    const VisibilityRecord repeated = ReplayVisibility(path, ProbeKind::Regions, complete);
+    const auto report = [](const char* name, const VisibilityRecord& record) {
+        SUCCEED(name << ": false visible " << record.FalseVisible << " false hidden " << record.FalseHidden
+                     << " below ticks " << record.BelowTicks << " longest " << record.LongestBelowTicks << " switches "
+                     << record.Switches << " cuts " << record.Cuts << " exhausted " << record.ExhaustedTicks
+                     << " casts " << record.Casts << " (" << record.PeakCasts << ") queries " << record.Queries << " ("
+                     << record.PeakQueries << ") largest step " << record.LargestStep << " largest error "
+                     << record.LargestError);
+    };
+    report("center ray", center);
+    report("regions", regions);
+    report("limited", limited);
+    report("reluctant", held);
+    for (uint32 tick = 0; tick < ROUTE_TICKS; ++tick)
+    {
+        CHECK(repeated.Eyes[tick] == regions.Eyes[tick]);
+    }
+    CHECK(regions.FalseVisible < center.FalseVisible);
+    CHECK(regions.BelowTicks < center.BelowTicks);
+    CHECK(regions.LongestBelowTicks < center.LongestBelowTicks);
+    // Region probes track the occluded area; the center ray does not notice either region.
+    CHECK(regions.LargestError < 0.25);
+    CHECK(center.FalseVisible == center.BelowTicks);
+    // Higher costs trade visible weight for the controlled shot without changing what is measured.
+    CHECK(held.FalseVisible < center.FalseVisible);
+    CHECK(held.BelowTicks > regions.BelowTicks);
+    CHECK(limited.ExhaustedTicks > 0);
+    CHECK(limited.PeakCasts <= BASE_CASTS);
 }

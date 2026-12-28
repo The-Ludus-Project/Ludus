@@ -152,6 +152,10 @@ CHECKS = [
             needs=('renderer-consumers',), run=f'{RENDERER_SDK}/ludus_sdk_{name}_consumer\n')
       for name in ('renderer', 'renderer_views', 'renderer_overlays', 'ui_render', 'ui_text',
                    'renderer_materials', 'renderer_lighting', 'renderer_scaling')),
+    Check('cooked-foliage-sdk', 'Mount a cooked World with painted foliage in the installed renderer consumer',
+          needs=('renderer-consumers',),
+          run=rf"""{CTEST} --test-dir {RENDERER_SDK} --output-on-failure --no-tests=error -R '^ludus_sdk_cooked_foliage_consumer$'
+"""),
     Check('encoder-sdk', 'Test the installed encoder', needs=('renderer-consumers',),
           run=rf"""{CTEST} --test-dir {RENDERER_SDK} -R '^installed_encoder$' --no-tests=error --output-on-failure
 """),
@@ -191,6 +195,10 @@ python3 scripts/reference-hdr out/reference.luhdr --pfm out/reference.pfm --mani
 """),
     Check('reference-scene-sdk', 'Test the installed reference scene', needs=('renderer-consumers',),
           run=rf"""{CTEST} --test-dir {RENDERER_SDK}/reference-scene --output-on-failure
+"""),
+    Check('character-demo-sdk', 'Capture the installed character demo under validation', needs=('renderer-consumers',),
+          env=dict(VALIDATION),
+          run=rf"""{CTEST} --test-dir {RENDERER_SDK}/character-demo --output-on-failure --no-tests=error
 """),
     Check('reference-scene-analysis', 'Analyze the reference scene source', needs=('renderer-consumers',),
           run=rf"""out/host-tools/bin/clang-tidy -p {RENDERER_SDK} --warnings-as-errors='*' examples/reference-scene/src/main.cpp

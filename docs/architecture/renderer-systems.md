@@ -542,6 +542,37 @@ a fixed dielectric F0 of 0.04 and Fresnel-weighted Lambert diffuse. Metallic rem
 diffuse. The baseline has no multiscatter compensation, normal-map/tangent profile, BRDF
 LUT or environment convolution. Constant specular radiance uses a declared Fresnel
 approximation; it is a deterministic fallback, not a full image-based-lighting bake.
+
+Environment, sky and baked irradiance arrive from the whole hemisphere, so their diffuse
+weight is that lobe's directional average rather than one minus the Fresnel term at the
+view angle, which lost 58% of the light at n·v = 0.1:
+
+```text
+diffuse = baseColor (1 - metallic) (1 - F0) A(n·v) E / π
+A(μ)    = (1/π) ∫ (1 - (1 - l·h)^5) max(n·l, 0) dω_l
+```
+
+`ComputeLitDiffuseTransmission` returns `A` from a cubic whose largest error against
+independent integration over n·v in [0, 1] is 7.2e-5; it falls only from 1.000 at normal
+view to 0.972 at grazing. `renderer_environment_layout.h` owns the coefficients for both
+shader languages, the deferred baked-lighting G-buffers and the Editor's isolated
+material preview. The clear-coat trial keeps its own coat transmission. Under a unit
+environment, the raster radiance of a white dielectric's diffuse lobe compares with
+`CpuOracle` as follows (lavapipe, RGBA8 linear target, tolerance 0.01):
+
+| n·v | View-angle Fresnel (before) | `(1 - F0) A(n·v)` | `CpuOracle` |
+| --- | --- | --- | --- |
+| 1 | 0.961 | 0.961 | 0.960 |
+| 0.5 | 0.929 | 0.957 | 0.956 |
+| 0.2 | 0.647 | 0.945 | 0.946 |
+| 0.1 | 0.392 | 0.941 | 0.940 |
+
+Thanks to Yoshiharu Gotanda (tri-Ace), [*Practical Physically Based Rendering in
+Real-time*](http://research.tri-ace.com/), GDC 2012, slides 34–36, for weighting ambient
+diffuse by a precomputed hemispherical term. That profile uses the complement of its
+tabulated specular albedo. Ludus integrates the diffuse lobe it declares instead, so that
+raster and the reference estimate the same integral.
+
 `EvaluateLitBrdf` is an allocation-free independent CPU reference returning BRDF ×
 max(N·L,0); degenerate/invalid inputs preserve its output.
 
@@ -935,6 +966,50 @@ stage new scene generations; camera-only revision promises reuse prepared conten
 This graph profile is opaque and unshadowed. Its admission, budgets, shader ABI and
 publication boundaries belong to the linked graph workflow and
 [scene contract](shared-scene-shader-contract.md#authored-forward-material-execution).
+
+### Skinned meshes and motion vectors
+
+A skinned mesh is an ordinary mesh whose vertex data is its bind pose, plus one
+`SkinInfluence` per vertex and a palette size. Draw it in this order:
+
+1. Create the mesh with `SkinInfluences` and `SkinPaletteSize`. Creation
+   validates the entries and renormalizes the weights.
+2. Between frames, call `CreateSkinPose` with that mesh's palette:
+   `skin[j] = component[j] * inverseBind[j]`, without the character's world
+   transform. The renderer uploads an immutable version. Poll it to Ready.
+3. Set the pose as `SceneItem::Skin`, with a skinned lit program's surface. The
+   renderer applies `Transform` once, after skinning.
+4. Release the pose. Snapshots and views that use it keep their version until
+   submitted GPU work retires.
+
+The vertex stage blends the affine palette entries, so linear blend skinning
+includes its usual volume loss at strong twists. Normals use the cofactor matrix
+of the blend, which stays correct for nonuniform scale and reflections. The
+shader and `TrySkinVertex` share this contract, and the tests compare them.
+Bounds follow the pose: the renderer expands each palette entry's bind box by
+its transform, for camera and shadow views alike.
+
+A coarse level has its own mesh, palette numbering and pose (`LodSkin`). Both
+levels must be skinned or both rigid.
+
+**Motion views.** `InitializeMotion` adds a pass that writes screen motion to an
+RGBA16F target. Prepare the view with `ShouldPrepareMotion` and call
+`DrawMotionView`. XY is the UV offset from a pixel to the same surface point in
+the previously presented frame. W is one only when the camera, transform and
+palette all have a previous value. `SkinMotionHistory` keeps the palettes of
+every level, so a level switch finds its previous pose. Reset it on a seek or
+teleport. No engine pass reads the result yet; temporal filters are separate
+work.
+
+**Limits.** Skinning needs three vertex-stage storage buffers
+(`rhi::RasterStorageCapabilities`), and creation returns `Unsupported` without
+them. Skinned items are opaque and use the lit programs. Baked charts,
+refraction, raster water, foliage, visibility programs and reference path
+tracing do not take deformed geometry;
+[RT3](https://github.com/The-Ludus-Project/Ludus/issues/1249) owns skinned ray
+scenes. The [character demo](../examples/character-demo.md) is the complete
+consumer, and [A5](skeletal-animation.md#a5-skinned-character-and-demo) lists
+the acceptance evidence.
 
 ## L5: opt-in portable scaling
 
@@ -7138,6 +7213,77 @@ Microfacet-Based BRDFs*, §§3.4 and 5.4](https://jcgt.org/published/0003/02/03/
 for tangent-frame Smith masking and the weak white furnace.
 See [Mehdi NS, *Introduction to the Jacobian and its use in graphics*, example 2](https://web.archive.org/web/20170911052112/https://mehdins.wordpress.com/2017/09/04/introduction-to-the-jacobian-and-its-use-in-graphics/)
 and [Walter et al., *Microfacet Models for Refraction through Rough Surfaces*, Eq. 14](https://www.graphics.cornell.edu/~bjw/microfacetbsdf.pdf).
+
+#### Controlled anisotropic surfaces
+
+The regression above fixes the shading frame and tests the lobe. Three more
+RT1 cases fix the surface and test the frame that reaches the lobe. Each uses a
+white pure metal with widths 0.4 along the brush and 0.15 across it, and
+compares the CPU oracle and the GPU path tracer with binary64 frames and
+quadrature that call no renderer code
+(`modules/graphics/renderer/tests/anisotropic_surface_oracle.h`).
+
+| Surface | Expected frame | Controls |
+| --- | --- | --- |
+| Smooth cylinder, no normal map | Radial normal, axial tangent, circumferential bitangent | A second mesh with the brush turned 90°, and the same two meshes under a turned, unequally stretched and mirrored texture chart |
+| Flat patch with a smooth tilt map | Authored tangent projected into the plane of the mapped normal, then turned by the material rotation | Orthogonal brushes side by side, both without the map, equal widths under the map, and a mirrored tangent frame |
+| Flat patches tilted 4° and 55° | Constant along the patch | Brushes at 0°, 30° and 90°, and equal widths |
+
+Fixed probe rays aim every pixel at a chosen surface point from a chosen view.
+On the cylinder those points lie where the radial line meets a facet, so the
+interpolated normal is exactly radial. On the patch they are texel centers,
+where bilinear filtering returns the stored normal. Two independent
+measurements follow from each probe:
+
+- **Evaluation.** Seven directional lights sweep the lobe with one
+  deterministic sample each. The brush angle that best explains the seven
+  responses is the evaluated tangent frame.
+- **Sampling.** Environments that hold a constant, two linear and three
+  second-order gradients return the energy, mean and second moment of the
+  sampled raw lobe. Every sampled direction is weighted by the evaluated
+  density, so a frame that sampling and evaluation did not share would bias
+  the moments. Each view places the mirror direction on +Z, which keeps the
+  mean small and the second moment well conditioned.
+
+A second moment is an ellipse. Its axis lengths are *moment widths* in units of
+projected direction, not GGX alpha, and its axis is defined modulo 180°. The
+tests therefore bound the moment widths, their ratio and the axis separately,
+and compare all of them with a 256 × 256 directional quadrature at the same
+view. At the 55° view an equal-width lobe is no longer round, so the
+equal-eigenvalue control applies only near the normal. One further case drives
+the sampling and evaluation helpers directly at eight cylinder azimuths, both
+handednesses and three brush angles. It recovers each frame from a ring of
+sixteen samples and sixteen densities.
+
+Largest errors on an Apple M5 with Metal. Each entry is the larger of the CPU
+and GPU errors, and the sampled errors of the two differ by at most 1%:
+
+| Surface | Evaluated response | Evaluated axis | Sampled energy | Moment width | Width² ratio | Sampled axis |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cylinder | 6.7e-5 | 0.003° | 0.59% | 0.62% | 2.0% | 0.37° |
+| Patch | 1.4e-6 | < 0.001° | 0.81% | 0.59% | 1.4% | 0.35° |
+| Tilted patches | 9.4e-7 | < 0.001° | 0.30% | 0.44% | 0.93% | 0.31° |
+
+The first two surfaces use 32,768 samples per probe and the third 131,072, so
+the last four columns are sampling noise. The tests allow 0.2% and 0.05° for
+evaluation. For sampling they allow 1% energy, 4% width, 8% ratio and 1.5° on
+the first two surfaces, and half to two thirds of that on the third. At the
+near-normal view, the 0.4 and 0.15 brush has moment widths 0.485 and 0.252,
+which is why the tests never compare a moment width with an authored alpha.
+
+The World and installed SDK receive the same surfaces through glTF. See
+[controlled brushed surfaces](../development/best-effort-scene-import.md#controlled-brushed-surfaces).
+
+Thanks to Song De Ma and Andre Gagalowicz,
+[*Determination of Local Coordinate Systems for Texture Synthesis on 3-D Surfaces*, §3(a), Eurographics '85](https://diglib.eg.org/items/559d548b-55bf-4474-a137-315a8029d61d),
+for separating a surface's parametric directions from its orthonormal frame;
+to Jan Kautz and Hans-Peter Seidel,
+[*Towards Interactive Bump Mapping with Anisotropic Shift-Variant BRDFs*, §§3 and 6, Graphics Hardware 2000](https://jankautz.com/publications/towardsHWWS00.pdf),
+for varying the frame and the normal per pixel; and to Abhijeet Ghosh,
+Tongbo Chen, Pieter Peers, Cyrus A. Wilson and Paul Debevec,
+[*Estimating Specular Roughness and Anisotropy from Second Order Spherical Gradient Illumination*, §§4 and 5, EGSR 2009](https://vgl.ict.usc.edu/Research/SpecularRoughness/egsr2009-final.pdf),
+for measuring a lobe's second moment from spherical gradients. Ludus measures
+its own evaluated lobe with them and fits no captured material.
 
 CPU/native-query reference transport evaluates the CPU implementation;
 GPU-compute reference transport evaluates the corresponding Slang implementation.

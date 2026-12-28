@@ -49,7 +49,9 @@ WATCH_INTERVAL_SECONDS = 60
 WATCH_LIMIT_SECONDS = 330 * 60
 # Starts only after every suite has completed, whatever their results.
 COMPLETION_JOB = "Prune superseded caches"
-# Runs only when the watcher stopped the batch; the runner retry reads its presence.
+# The watcher's last step runs only when it stops the batch; the runner retry reads its presence.
+# Until 2026-12-28 it was a job of the same name, which earlier runs still list.
+WATCH_JOB = "Watch for failed suites"
 STOP_JOB = "Cancel failed batch"
 # Skipped when a rejected batch ran to its end, cancelled when the run was cancelled.
 PROMOTION_JOB = "Promote validated candidate"
@@ -102,7 +104,8 @@ READ_RETRY_DELAY_SECONDS = 10
 # Repository-owned cache key families. Each key ends in input hashes and, for
 # compiler caches, the commit that saved it; older entries of a family on the
 # batch's ref can never be restored again once a newer one exists.
-PRUNED_CACHE_PREFIXES = ("ccache-", "conan-", "editor-pages-", "editor-tools-", "web-tools-", "icu-probe-", "pip-")
+PRUNED_CACHE_PREFIXES = ("ccache-", "conan-", "editor-pages-", "editor-tools-", "web-tools-", "icu-probe-", "pip-",
+                         "shader-stages-")
 # The batch prunes main; the develop compiler-cache workflow prunes develop.
 PRUNED_CACHE_REFS = ("refs/heads/main", "refs/heads/develop")
 CACHE_KEY_HASH = re.compile(r"-[0-9a-f]{40}(?:[0-9a-f]{24})?$")
@@ -762,6 +765,14 @@ def has_cancelled_step(job: dict) -> bool:
                for step in (job.get("steps") or ()) if isinstance(step, dict))
 
 
+def has_stopped_batch(job: dict) -> bool:
+    """Whether job is the watcher that cancelled its batch, or the separate job that used to."""
+    entries = [job] if job.get("name") == STOP_JOB else []
+    if job.get("name") == WATCH_JOB:
+        entries = [step for step in (job.get("steps") or ()) if isinstance(step, dict) and step.get("name") == STOP_JOB]
+    return any(entry.get("conclusion") not in {None, "skipped"} for entry in entries)
+
+
 def cancellation_reason(job: dict, annotations: list[dict], copied: str | None) -> str:
     messages = {entry.get("message") for entry in annotations if entry.get("annotation_level") == "failure"}
     acquisition = ACQUISITION_MESSAGE in messages or copied == "capacity"
@@ -784,7 +795,7 @@ def classify_evidence(jobs: list[dict], annotations: dict[int, list[dict]] | Non
     stop_job_active = False
     for job in jobs:
         name, result = job.get("name"), job.get("conclusion")
-        if name == STOP_JOB and result not in {None, "skipped"}:
+        if has_stopped_batch(job):
             stop_job_active = True
         suite = is_suite_job(name)
         if result == "cancelled":

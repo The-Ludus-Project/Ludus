@@ -1483,11 +1483,10 @@ ProbeReceiverMeasurement MeasureProbeReceiver(const QImage& image,
     const math::Vector3 viewWorld = eyeWorld - receiverWorld;
     const float32 cosineView = viewWorld.Z / math::Length(viewWorld);
     constexpr float32 DIELECTRIC_FRESNEL = .04F;
-    const float32 grazing = 1 - cosineView;
-    const float32 fresnel =
-        DIELECTRIC_FRESNEL + (1 - DIELECTRIC_FRESNEL) * grazing * grazing * grazing * grazing * grazing;
+    // Divide out the deferred baked weight: the lobe's hemispherical average at this view angle.
+    const float32 diffuseWeight = (1 - DIELECTRIC_FRESNEL) * rr::ComputeLitDiffuseTransmission(cosineView);
     measurement.Irradiance = static_cast<float32>(sum / static_cast<float64>(measurement.PixelsWorld.size())) *
-                             math::kPiF / (PROBE_RECEIVER_ALBEDO * (1 - fresnel));
+                             math::kPiF / (PROBE_RECEIVER_ALBEDO * diffuseWeight);
     return measurement;
 }
 float32 ReadProbeUnorm(const WorldProbeAtlas& atlas, uint32 probe, uint32 texel, usize channel)

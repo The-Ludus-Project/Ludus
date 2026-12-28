@@ -15,6 +15,7 @@
 // - LUDUS_DEFERRED_MESH_LIGHTS: the deferred resolve: mesh lights, the near directional cascades and sky visibility,
 //   shading a G-buffer sample. Its includer declares `deferredView` (renderer_deferred_lighting.lusl).
 // - LUDUS_ATMOSPHERE_SURFACE: the deferred resolve with an Atmosphere sky (renderer_atmosphere_surface.slang).
+// - LUDUS_SKINNED: matrix-palette skinning in the vertex stage (renderer_lit_skinned.lusl, renderer_skinning.luslh).
 // - LUDUS_DEFERRED_SKY_VISIBILITY_INPUT: set by the Atmosphere configurations only. 1 reads the direction table or
 //   the grid with its appended direction rows. 0 builds the direction table.
 #pragma once
@@ -24,6 +25,9 @@
 #include "probe_volume_layout.luslh"
 #include "renderer_environment_layout.luslh"
 #include "terrain_layer_layout.luslh"
+#if LUDUS_SKINNED != 0
+#    include "renderer_skinning.luslh"
+#endif
 #if LUDUS_DEFERRED_MESH_LIGHTS != 0
 // The mesh-light and sky visibility constants; the Slang libraries of the resolve read them from this module.
 #    include "deferred_layout.luslh"
@@ -297,11 +301,24 @@ struct Varying
 
 // The forward vertex entry; the deferred resolve draws a full-screen triangle (renderer_deferred_fullscreen.luslh).
 #if LUDUS_DEFERRED_MESH_LIGHTS == 0
+#    if LUDUS_SKINNED != 0
 [stage(vertex)]
-Varying VertexMain(in Input input)
+Varying VertexMain(in Input input, in uint32 vertexIndex : VertexIndex)
+#    else
+    [stage(vertex)]
+    Varying VertexMain(in Input input)
+#    endif
 {
     Varying output = void;
+#    if LUDUS_SKINNED != 0
+    // Skinning first: the instance rows then transform a posed vertex exactly as they do a rigid one.
+    SkinTransform skin = BlendSkin(LoadSkinInfluence(vertexIndex));
+    float32x4 p = float32x4(TransformSkinPoint(skin, input.PositionMesh), 1);
+    float32x3 normalMesh = TransformSkinNormal(skin, input.NormalMesh);
+#    else
     float32x4 p = float32x4(input.PositionMesh, 1);
+    float32x3 normalMesh = input.NormalMesh;
+#    endif
     output.PositionClip = float32x4(dot(input.MeshToClipRow0, p),
                                     dot(input.MeshToClipRow1, p),
                                     dot(input.MeshToClipRow2, p),
@@ -321,13 +338,20 @@ Varying VertexMain(in Input input)
     column1World /= magnitude;
     column2World /= magnitude;
     float32 determinant = dot(column0World, cross(column1World, column2World));
-    output.NormalWorld = NormalizeOrZero((cross(column1World, column2World) * input.NormalMesh.x +
-                                          cross(column2World, column0World) * input.NormalMesh.y +
-                                          cross(column0World, column1World) * input.NormalMesh.z) /
+    output.NormalWorld = NormalizeOrZero((cross(column1World, column2World) * normalMesh.x +
+                                          cross(column2World, column0World) * normalMesh.y +
+                                          cross(column0World, column1World) * normalMesh.z) /
                                          determinant);
+#        if LUDUS_SKINNED != 0
+    // A mirroring blend flips the handedness as a mirrored object transform does.
+    float32x4 tangentMesh = float32x4(TransformSkinVector(skin, input.TangentMesh.xyz),
+                                      input.TangentMesh.w * ComputeSkinOrientation(skin));
+#        else
+    float32x4 tangentMesh = input.TangentMesh;
+#        endif
     float32x3 tangentWorld =
-        column0World * input.TangentMesh.x + column1World * input.TangentMesh.y + column2World * input.TangentMesh.z;
-    output.TangentWorld = float32x4(tangentWorld, input.TangentMesh.w * (determinant < 0 ? -1 : 1));
+        column0World * tangentMesh.x + column1World * tangentMesh.y + column2World * tangentMesh.z;
+    output.TangentWorld = float32x4(tangentWorld, tangentMesh.w * (determinant < 0 ? -1 : 1));
     output.ColorVertex = input.ColorVertex;
     output.MaterialUv1 = input.MaterialUv1;
     // Rows of the world-to-mesh linear transform, ignoring its common positive scale.
@@ -337,10 +361,14 @@ Varying VertexMain(in Input input)
     output.ToCameraMesh = float32x3(dot(cross(column1World, column2World), toCameraWorld),
                                     dot(cross(column2World, column0World), toCameraWorld),
                                     dot(cross(column0World, column1World), toCameraWorld)) * orientation;
+#        if LUDUS_SKINNED != 0
+    // Eye projection reads the direction in the bind pose's axes, where its UVs were authored.
+    output.ToCameraMesh = TransformSkinVectorToBind(skin, output.ToCameraMesh);
+#        endif
 #    else
-    output.NormalWorld = NormalizeOrZero(float32x3(dot(input.NormalMeshToWorldRow0.xyz, input.NormalMesh),
-                                                   dot(input.NormalMeshToWorldRow1.xyz, input.NormalMesh),
-                                                   dot(input.NormalMeshToWorldRow2.xyz, input.NormalMesh)));
+    output.NormalWorld = NormalizeOrZero(float32x3(dot(input.NormalMeshToWorldRow0.xyz, normalMesh),
+                                                   dot(input.NormalMeshToWorldRow1.xyz, normalMesh),
+                                                   dot(input.NormalMeshToWorldRow2.xyz, normalMesh)));
 #    endif
     output.TexcoordUv = input.TexcoordUv;
     output.EyeWorld = input.EyeWorld;
@@ -362,6 +390,16 @@ float32 ComputeFifth(float32 x)
 {
     float32 square = x * x;
     return square * square * x;
+}
+// A(n.v), the share of a uniform environment's irradiance that the Fresnel-weighted Lambert lobe reflects before F0 and
+// base colour. renderer_environment_layout.h owns the fit and its source.
+float32 ComputeLitDiffuseTransmission(float32 viewCosine)
+{
+    float32 cosine = saturate(viewCosine);
+    return LUDUS_LIT_DIFFUSE_TRANSMISSION_CONSTANT +
+        cosine *
+        (LUDUS_LIT_DIFFUSE_TRANSMISSION_LINEAR +
+         cosine * (LUDUS_LIT_DIFFUSE_TRANSMISSION_QUADRATIC + cosine * LUDUS_LIT_DIFFUSE_TRANSMISSION_CUBIC));
 }
 #if LUDUS_RASTER_CLEAR_COAT_TRIAL != 0
 extern slang "dielectric.slang"
@@ -1981,6 +2019,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
     float32 nv = max(dot(normalWorld, viewDirectionWorld), 0);
     float32x3 f0 = lerp(float32x3(0.04), baseColor.rgb, metallic);
     float32x3 f = f0 + (1 - f0) * ComputeFifth(1 - nv);
+    float32x3 diffuseTransmission = (1 - f0) * ComputeLitDiffuseTransmission(nv);
 #if LUDUS_RASTER_CLEAR_COAT_TRIAL != 0
     float32x3 coat = material.SkinScattering.xyz;
     bool isClearCoated = coat.y >= 1 && material.SkinScattering.w == 0;
@@ -1993,7 +2032,8 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
         viewTransmission = ComputeClearCoatTransmission(nv, coat.y, coat.z) / (coat.y * coat.y);
         // A broad incident lobe uses the cosine-weighted mean cosine of a uniform hemisphere.
         static const float32 ENVIRONMENT_MEAN_COSINE = 2.0 / 3.0;
-        f = float32x3(1 - viewTransmission * ComputeClearCoatTransmission(ENVIRONMENT_MEAN_COSINE, coat.y, coat.z));
+        diffuseTransmission = float32x3(viewTransmission * ComputeClearCoatTransmission(ENVIRONMENT_MEAN_COSINE, coat.y, coat.z));
+        f = 1 - diffuseTransmission;
     }
 #endif
 #if LUDUS_DEFERRED_MESH_LIGHTS != 0
@@ -2113,7 +2153,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
     float32x3 result = surface.Emission;
     if (nv > 0)
     {
-        terms.SkyDiffuse = irradiance * baseColor.rgb * (1 - metallic) * (1 - f) / PI;
+        terms.SkyDiffuse = irradiance * baseColor.rgb * (1 - metallic) * diffuseTransmission / PI;
         terms.SkySpecular = specularEnvironment;
         if (shouldSeparateDiffuse == true)
         {

@@ -18,7 +18,7 @@ using foundation::BorrowedView;
 using foundation::StaticArray;
 
 constexpr uint32 TRIANGLE_CORNERS = 3;
-/// Edges owned by each sample: to the next column, to the next row, and the diagonal between those two samples.
+/// Edges owned by each sample: to the next column, to the next row, and the cell's diagonal from this sample.
 constexpr uint32 EDGES_PER_SAMPLE = 3;
 constexpr uint32 NO_EDGE = 0xffffffffU;
 
@@ -36,8 +36,8 @@ struct Edge final
     {
         return low * EDGES_PER_SAMPLE;
     }
-    // A diagonal joins column + 1 to row + 1 and belongs to the cell's first sample.
-    return high == low + grid.Columns ? low * EDGES_PER_SAMPLE + 1 : (low - 1) * EDGES_PER_SAMPLE + 2;
+    // A diagonal joins a cell's (0,0) to its (1,1) sample and belongs to the first.
+    return high == low + grid.Columns ? low * EDGES_PER_SAMPLE + 1 : low * EDGES_PER_SAMPLE + 2;
 }
 
 [[nodiscard]] Edge GetEdge(const TerrainFieldGrid& grid, uint32 edge) noexcept
@@ -50,7 +50,7 @@ struct Edge final
         case 1:
             return { .First = sample, .Second = sample + grid.Columns };
         default:
-            return { .First = sample + 1, .Second = sample + grid.Columns };
+            return { .First = sample, .Second = sample + grid.Columns + 1 };
     }
 }
 
@@ -78,8 +78,8 @@ public:
             for (uint32 x = 0; x + 1 < mGrid.Columns; ++x)
             {
                 const uint32 corner = z * mGrid.Columns + x;
-                linkTriangle({corner, corner + 1, corner + mGrid.Columns});
-                linkTriangle({corner + 1, corner + mGrid.Columns + 1, corner + mGrid.Columns});
+                linkTriangle({corner, corner + 1, corner + mGrid.Columns + 1});
+                linkTriangle({corner, corner + mGrid.Columns + 1, corner + mGrid.Columns});
             }
         }
         // Shores that end at the domain border start where nothing leads to them; the rest are closed.

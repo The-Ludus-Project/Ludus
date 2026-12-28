@@ -4,6 +4,7 @@
 #include <ludus/tooling/shader_language/limits.hpp>
 
 #include "formatter_test_support.hpp"
+#include "preprocessor_test_support.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -21,7 +22,10 @@ using namespace ludus::foundation;
 
 /// Check spellings, the edits a document client applies, and a second pass with no edits.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): input then expected, as in CHECK.
-void RequireFormatted(std::string_view input, std::string_view expected, std::string_view limit = {})
+void RequireFormatted(std::string_view input,
+                      std::string_view expected,
+                      std::string_view limit = {},
+                      bool shouldKeepComments = true)
 {
     filesystem::Directory root;
     FormatStyle style;
@@ -38,7 +42,7 @@ void RequireFormatted(std::string_view input, std::string_view expected, std::st
     const std::string formatted(result.Text.GetData(), result.Text.GetSize());
     INFO("input:\n" << input << "\nformatted:\n" << formatted);
     CHECK(formatted == expected);
-    CHECK(SpellTokens(formatted) == SpellTokens(input));
+    CHECK(SpellTokens(formatted, shouldKeepComments) == SpellTokens(input, shouldKeepComments));
     std::string applied(input);
     usize next = input.size();
     for (usize i = result.Edits.GetSize(); i > 0; --i)
@@ -98,7 +102,7 @@ constexpr std::string_view CANONICAL = R"(#pragma once
 #else
 #    define SCALE(x) (x)
 #endif
-static const uint32 COUNT = 4; // number of taps
+static const uint32 COUNT = 4;  // number of taps
 struct Tap
 {
     float32   Weight;
@@ -180,17 +184,17 @@ TEST_CASE("LUSL formatter keeps output initializers", "[shader-language][formatt
     RequireFormatted("bool TryAccept(in Ray candidate,in float32 scale=1.0, // input\n"
                      "out Ray outRay=0, /* fallback */ out uint32 outTriangle=NO_TRIANGLE,\n"
                      "out Ray outUnit={.Range=1.0})\n{\nreturn false;\n}\n",
-                     "bool TryAccept(in Ray candidate, in float32 scale = 1.0, // input\n"
+                     "bool TryAccept(in Ray candidate, in float32 scale = 1.0,  // input\n"
                      "               out Ray outRay = 0, /* fallback */ out uint32 outTriangle = NO_TRIANGLE,\n"
                      "               out Ray outUnit = { .Range = 1.0 })\n{\n    return false;\n}\n");
     RequireFormatted("bool TryAcceptSample(in float32 scale=1, // defaulted input\n"
                      "out Ray ray=0, /* entry value */ out float32 plain,\n"
                      "inout RayQueryContext queries)\n{\n"
                      "plain=scale; // body write\nreturn true;\n}\n",
-                     "bool TryAcceptSample(in float32 scale = 1, // defaulted input\n"
+                     "bool TryAcceptSample(in float32 scale = 1,  // defaulted input\n"
                      "                     out Ray ray = 0, /* entry value */ out float32 plain,\n"
                      "                     inout RayQueryContext queries)\n{\n"
-                     "    plain = scale; // body write\n    return true;\n}\n");
+                     "    plain = scale;  // body write\n    return true;\n}\n");
 }
 
 TEST_CASE("LUSL formatter spaces operators by role", "[shader-language][formatter]")
@@ -238,7 +242,8 @@ TEST_CASE("LUSL formatter aligns bindings around comments, wrapped values and ne
 {
     RequireAuthoredBreaks("Fail( // why\nqueries <=> queries, // state\n/* code */\nreason = INVALID, /* last */\n"
                           "area => sensorArea);\n",
-                          "Fail( // why\n     queries <=> queries, // state\n     /* code */\n     reason   = INVALID, "
+                          "Fail(                      // why\n     queries <=> queries,  // state\n     /* code */\n   "
+                          "  reason   = INVALID, "
                           "/* last */\n     area     => sensorArea);\n");
     // A nested call aligns on its own, and its continuation lines follow the padded value.
     RequireAuthoredBreaks(
@@ -288,7 +293,7 @@ TEST_CASE("LUSL formatter starts each enumerator on its own line", "[shader-lang
 
 TEST_CASE("LUSL formatter keeps comments, blank lines and directives", "[shader-language][formatter]")
 {
-    RequireFormatted("// header\n\n\n\nx = 1; /* a */ // b\n", "// header\n\nx = 1; /* a */ // b\n");
+    RequireFormatted("// header\n\n\n\nx = 1; /* a */ // b\n", "// header\n\nx = 1; /* a */  // b\n");
     RequireFormatted("#if A\n#if B\n#define X 1\n#endif\n#endif\n",
                      "#if A\n#    if B\n#        define X 1\n#    endif\n#endif\n");
     RequireFormatted("#define LONG(a) a + \\\n    a\nx = LONG(1);\n", "#define LONG(a) a + \\\n    a\nx = LONG(1);\n");
@@ -319,7 +324,7 @@ else
         return;
     }
     else if (distance > maximumDistance)
-    { // limit
+    {  // limit
         return;
     }
     else
@@ -427,7 +432,7 @@ legacy, input); // attached
         return RejectSensorSample(queries <=> queries, reason = SCENE_FAILURE_INVALID_ARGUMENT);
     }
 #else
-    Fallback(legacy, input); // attached
+    Fallback(legacy, input);  // attached
 #endif
 }
 )";
@@ -453,7 +458,7 @@ TEST_CASE("LUSL call packing wraps outside first and aligns only within the limi
     RequireFormatted("F(\"e\u0301\", \"漢\", \"🙂\", longArgument, otherArgument);",
                      "F(\"e\u0301\", \"漢\", \"🙂\", longArgument,\n  otherArgument);\n",
                      "32");
-    RequireFormatted("Call(a, // first\nb,c);", "Call(a, // first\n     b, c);\n");
+    RequireFormatted("Call(a, // first\nb,c);", "Call(a,  // first\n     b, c);\n");
     RequireFormatted("#if A\nF(\nx, y);\n#else\nG(x,\ny);\n#endif\n", "#if A\nF(x, y);\n#else\nG(x, y);\n#endif\n");
     RequireFormatted("F(a,\n#if A\nb,\n#endif\nc);", "F(a,\n#if A\n  b,\n#endif\n  c);\n");
 }
@@ -510,6 +515,170 @@ TEST_CASE("LUSL layout bounds indentation, tokens and depth", "[shader-language]
     CHECK(result.Edits.IsEmpty() == true);
 }
 
+TEST_CASE("LUSL controls protect complete declarations and statements in every scope", "[shader-language][formatter]")
+{
+    RequireFormatted("// lusl-format skip\nstruct T{ uint32  x; };\nvoid F(){\n"
+                     "// lusl-format skip\n  for(i=0;i<n;++i) if(x){ F( y ); }else x= 0;\n"
+                     "// lusl-format keep\nif(x){a=F(1,\n2);b=3;}\n"
+                     "// lusl-format skip\n do{x=0;}while(x);\nx=4;}",
+                     "// lusl-format skip\nstruct T{ uint32  x; };\nvoid F()\n{\n"
+                     "    // lusl-format skip\n  for(i=0;i<n;++i) if(x){ F( y ); }else x= 0;\n"
+                     "    // lusl-format keep\n    if (x) { a = F(1,\n                   2); b = 3; }\n"
+                     "    // lusl-format skip\n do{x=0;}while(x);\n    x = 4;\n}\n");
+    RequireFormatted("// lusl-format off\r\n \tX=  Y;  \r\n\r\n\r\n # define P(x) x\r\n// lusl-format on\nx=1;",
+                     "// lusl-format off\r\n \tX=  Y;  \r\n\r\n\r\n # define P(x) x\r\n// lusl-format on\nx = 1;\r\n");
+    RequireFormatted("F(\n// lusl-format off\na  ,   b,\n// lusl-format on\nc);",
+                     "F(\n    // lusl-format off\na  ,   b,\n// lusl-format on\n    c);\n");
+    RequireFormatted("F(\"// lusl-format off\");// lusl-format off\nx=1;",
+                     "F(\"// lusl-format off\");  // lusl-format off\nx = 1;\n");
+}
+
+TEST_CASE("LUSL skipped declarations cannot anchor alignment or matrix layout", "[shader-language][formatter]")
+{
+    RequireFormatted("// lusl-format skip\nuint32  a=1;\nuint32 longerName=2;\nuint32 b=3;",
+                     "// lusl-format skip\nuint32  a=1;\nuint32 longerName = 2;\nuint32 b          = 3;\n");
+    RequireFormatted("// lusl-format skip\nx=float32x2x2(1,2,3,4);\ny=float32x2x2(1,2,3,4);",
+                     "// lusl-format skip\nx=float32x2x2(1,2,3,4);\ny = float32x2x2(1, 2,\n                3, 4);\n");
+}
+
+TEST_CASE("LUSL rejects incomplete overrides at the marker before publishing", "[shader-language][formatter]")
+{
+    for (const std::string_view bad : {"// lusl-format on",
+                                       "// lusl-format off\nx=1;",
+                                       "// lusl-format keep",
+                                       "// lusl-format skip\nif(x){",
+                                       "// lusl-format keep\n}",
+                                       "// lusl-format skip\nuint32 a = {1, 2}"})
+    {
+        FormatResult result;
+        REQUIRE(FormatSource("x=0;\n" + std::string(bad), result) == Status::Failed);
+        REQUIRE(result.Diagnostics.IsEmpty() == false);
+        CHECK(result.Diagnostics[0].Location.Line == 2);
+        CHECK(result.Diagnostics[0].Message.GetView().contains("lusl-format") == true);
+        CHECK(result.Text.IsEmpty() == true);
+        CHECK(result.Edits.IsEmpty() == true);
+        CHECK(result.ProtectedSpans.IsEmpty() == true);
+    }
+    FormatResult nested;
+    REQUIRE(FormatSource("// lusl-format off\n// lusl-format off\n// lusl-format on", nested) == Status::Failed);
+    REQUIRE(nested.Diagnostics.IsEmpty() == false);
+    CHECK(nested.Diagnostics[0].Location.Line == 2);
+}
+
+TEST_CASE("LUSL comment alignment respects width and keeps arguments attached", "[shader-language][formatter]")
+{
+    RequireFormatted("x=1;// first\nlonger=0;// last\n", "x = 1;       // first\nlonger = 0;  // last\n");
+    RequireFormatted("x=1;// first\nlonger=0;// last\n", "x = 1;  // first\nlonger = 0;  // last\n", "20");
+    RequireFormatted("F(a,// first\nb);// second\n", "F(a,  // first\n  b);  // second\n", "14");
+    constexpr std::string_view OPAQUE = R"(// | X | Y | Z |
+// | a | b | c |
+
+// ```
+// sample code here
+// ```
+
+// ***********
+// Weight each sample
+// ***********
+
+// - one long list item
+// - two long list items
+
+// https://example.org/very/long/url
+// Follow this link.
+
+//   +----+
+//   |    |
+)";
+    RequireFormatted(OPAQUE, OPAQUE, "12");
+    RequireFormatted("// Please do not create a marker.\n// lusl-format\n// off\n",
+                     "// Please do not create a marker.\n// lusl-format\n// off\n",
+                     "33");
+    RequireFormatted("// This is a hard break.  \n// Here is more.\n",
+                     "// This is a hard break.  \n// Here is more.\n",
+                     "12");
+}
+
+TEST_CASE("LUSL reflows standalone prose and preserves parameter association across edits",
+          "[shader-language][formatter]")
+{
+    constexpr std::string_view SOURCE = "// This short paragraph\n// fits.\nx=2;\n"
+                                        "/// Trace a bright ray with a long sentence that should really wrap.\n"
+                                        "/// @param x a good value with several words to wrap.\n"
+                                        "/// @param longer a longer value.\n/// @return nothing.\nvoid F();";
+    constexpr std::string_view EXPECTED =
+        "// This short paragraph fits.\nx = 2;\n"
+        "/// Trace a bright ray with a long\n/// sentence that should really\n/// wrap.\n///\n"
+        "/// @param x      a good value with\n///               several words to\n///               wrap.\n"
+        "/// @param longer a longer value.\n///\n/// @return nothing.\nvoid F();\n";
+    RequireFormatted("// This short paragraph\r\n// fits.\r\nx=2;\r\n",
+                     "// This short paragraph fits.\r\nx = 2;\r\n",
+                     "35",
+                     false);
+    RequireFormatted("// Wrap these words across lines.\r\nx=2;\r\n",
+                     "// Wrap these words\r\n// across lines.\r\nx = 2;\r\n",
+                     "20",
+                     false);
+    RequireFormatted(SOURCE, EXPECTED, "35", false);
+}
+
+TEST_CASE("LUSL keeps branch expansions and macro boundaries while aligning simple definitions",
+          "[shader-language][formatter]")
+{
+    const std::string source = R"(#include "z.luslh"
+#include "a.luslh"
+#define STR(x) #x
+#define CAT(x,y) x ## y
+#define EMPTY \
+    // lusl-format off
+#if ACTIVE
+#define A 1
+#define LONG 22
+#define ADD(x) x + \
+    LONG
+#else
+#define A 2
+#define LONG 33
+#define ADD(x) x - LONG
+#endif
+CAT(v,ar)=ADD(A);
+STR(a+b)
+)";
+    const std::string expected = R"(#include "z.luslh"
+#include "a.luslh"
+#define STR(x) #x
+#define CAT(x,y) x ## y
+#define EMPTY \
+    // lusl-format off
+#if ACTIVE
+#    define A    1
+#    define LONG 22
+#    define ADD(x) x + \
+    LONG
+#else
+#    define A    2
+#    define LONG 33
+#    define ADD(x) x - LONG
+#endif
+CAT(v,ar) = ADD(A);
+STR(a+b)
+)";
+    RequireFormatted(source, expected);
+    for (const std::string_view active : {"0", "1"})
+    {
+        const auto expand = [&](const std::string& text) {
+            test::Snapshot snapshot;
+            snapshot.AddFile("main.lusl", text).AddFile("z.luslh", "first").AddFile("a.luslh", "second");
+            snapshot.AddConfiguration("ACTIVE", std::string(active));
+            REQUIRE(snapshot.Run() == Status::Ready);
+            return snapshot.GetText();
+        };
+        CHECK(expand(source) == expand(expected));
+        CHECK(expand(expected).starts_with("first second var = ") == true);
+        CHECK(expand(expected).ends_with("\"a+b\"") == true);
+    }
+}
+
 TEST_CASE("LUSL signatures align directions, types and names only when wrapping", "[shader-language][formatter]")
 {
     constexpr std::string_view SIGNATURE = "void Shade(float32 a, in uint32x3 position, out float32x4 color);\n";
@@ -521,7 +690,7 @@ TEST_CASE("LUSL signatures align directions, types and names only when wrapping"
     RequireFormatted(WRAPPED, SIGNATURE, "66");
     RequireAuthoredBreaks(SIGNATURE, SIGNATURE);
     RequireFormatted("void F(in float32 a, // direction\nout uint32 value);",
-                     "void F(in float32 a, // direction\n       out uint32 value);\n",
+                     "void F(in float32 a,  // direction\n       out uint32 value);\n",
                      "24");
 }
 
@@ -658,7 +827,7 @@ TEST_CASE("LUSL reflows only complete statements after comments", "[shader-langu
                      "    float32 y = firstContribution\n              + secondContribution;\n}\n",
                      "44");
     RequireFormatted("void F(){float32 x=1 // keep\n+ firstContribution+secondContribution+thirdContribution;}",
-                     "void F()\n{\n    float32 x = 1 // keep\n        + firstContribution + secondContribution + "
+                     "void F()\n{\n    float32 x = 1  // keep\n        + firstContribution + secondContribution + "
                      "thirdContribution;\n}\n",
                      "44");
 }

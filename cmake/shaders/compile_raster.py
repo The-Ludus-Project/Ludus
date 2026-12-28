@@ -16,7 +16,7 @@ from compile_shader import relative_line_directives, restore_metal_noinline, ver
 # fragment storage and write-only 2D storage textures (also in compute), with no GLSL ES fallback.
 # Must match rhi::RASTER_BINDING_COUNT in profile.h; regression-checked.
 RASTER_BINDING_COUNT = 16
-RASTER_COMPUTE_BINDING_COUNT = 18
+RASTER_COMPUTE_BINDING_COUNT = 20
 RUNTIME_BINDING_LENGTH_SLOT = RASTER_BINDING_COUNT - 2
 RUNTIME_BINDING_ARRAY_SLOT = RASTER_BINDING_COUNT - 1
 # Slang [format(...)] spellings of the R12b write-only storage texture formats (rhi::RasterFormat).
@@ -406,7 +406,7 @@ def raster_interface(document, stage, metal=False, native_arrays=False, runtime_
                          (('StorageReadWrite', 'StorageTexture2D') if raster_storage and stage == 'fragment' else ()))
             if count != 1 or is_runtime or kind not in supported:
                 raise RuntimeError(f'DXIL {stage} requires scalar bindings of kinds: {", ".join(supported)}')
-        if index >= RASTER_BINDING_COUNT and kind != 'Texture2D':
+        if index >= RASTER_BINDING_COUNT and kind not in ('Texture2D', 'StorageRead'):
             raise RuntimeError('Raster binding is duplicated or outside the bounded profile')
         value = {'binding': index, 'kind': kind, 'size': size, 'name': resource['name']}
         if kind in ('StorageTexture2D', 'StorageTexture2DReadWrite'):
@@ -695,7 +695,9 @@ def wgsl_contract(code, reflected, stage):
     """
     verify_wgsl_finite_constants(code)
     if stage == 'vertex' and reflected['inputs']:
-        match = re.search(r'@vertex\s+fn\s+\w+\s*\(\s*\w+\s*:\s*(\w+)\s*\)', code)
+        # A stage that also fetches storage by vertex, such as palette skinning, adds the vertex index parameter.
+        match = re.search(r'@vertex\s+fn\s+\w+\s*\(\s*\w+\s*:\s*(\w+)\s*'
+                          r'(?:,\s*@builtin\(vertex_index\)\s*\w+\s*:\s*u32\s*)?\)', code)
         if match is None:
             raise RuntimeError('WGSL vertex input requires one reflected flat struct')
         structure = re.search(r'struct\s+' + re.escape(match[1]) + r'\s*\{([^}]+)\}', code)

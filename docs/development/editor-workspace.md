@@ -3147,7 +3147,10 @@ the map keys below are semantic names; the map values are project property IDs.
 The `camera` role may be `null` when the project uses editor orbit only.
 An optional `light` role maps an authored photometric component, and an optional
 `luminaire` role maps a panel luminaire; absent or null keeps older descriptors
-valid.
+valid. An optional `analyticSurface` role maps an [analytic surface](#place-analytic-surfaces).
+The Editor adds that component to its built-in schema only, so a project that supplies
+its own schema, including a copy of the built-in one, either declares the component or
+leaves the role out.
 Unknown fields, duplicate keys, missing/duplicate mappings and wrong property
 types reject. The shipped descriptor is a complete example.
 
@@ -3158,6 +3161,7 @@ types reject. The shipped descriptor is a complete example.
 | camera | `projection`: enum with supported values `perspective`, `orthographic`, `infinite`; `fov`, `span`, `near`, `far`: number; `follow`: entity. Empty follow is fixed; nonempty follow resolves a transformed target through C0's immediate orthographic XY recipe with zero offset. |
 | light | `kind`: enum (`point`, `spot`, `directional`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear hue; `intensity`: number in [0,1000000], candela for point/spot or lux for directional; `range`: number in [0.01,1000000] metres; `innerAngle`, `outerAngle`: number in degrees, 0 ≤ inner < outer < 90. |
 | luminaire | `enabled`: boolean; `halfExtent`: number in [0.001,1000] metres; `radianceScale`: number in [0,1000000]; `beamWidth`: number in [0.001,1]; `beamSteering`, `beamSpread`, `beamTwist`: number in [0,2]. See the [slice-sampling-luminaire template](render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling) for their meaning. |
+| analyticSurface | `shape`: enum (`sphere`, `plane`, `halfPlane`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear base color; `metallic`: number in [0,1]; `roughness`: number in [0.045,1]. |
 
 Renderable/camera/light/luminaire entities must also have the mapped transform
 component. A luminaire, like a light, requires unit scale and emits along -Z; its
@@ -3763,9 +3767,9 @@ iris. A rejected value leaves the viewport at its last accepted material and
 shows the repair next to the eye controls. A valid edit clears that message.
 Assignment, editing and **Use Inherited Material** each support undo and redo.
 **Save World** retains the override on the original slot when reopening or
-reimporting. Reimport refreshes the original slot's logical resources and
-also adds fresh placements that inherit their source materials. See
-[What World saves on reimport](best-effort-scene-import.md#what-world-saves-on-reimport).
+reimporting. Reimport refreshes the original slot's resources and keeps the
+slot's overrides. See
+[Precedence of World edits](best-effort-scene-import.md#precedence-of-world-edits).
 
 Use an opaque spherical eyeball with the [front-projected UV layout](../architecture/renderer-systems.md#raster-eye).
 The eye keeps its imported texture and normal map. The separately rendered lids
@@ -5817,8 +5821,27 @@ Edit the detector in **Properties**, then **Apply Changes**:
 | **Wavelength** | Wavelength in metres; 5 mm by default |
 | **Other geometry** | **Reject** leaves a cell unresolved when a mesh, sphere or plane meets one of its paths. **Block Only** blocks that path and marks the cell |
 
-A World has one enabled detector. A selected detector shows its outline and a line
-along increasing columns. The settings are saved with the World.
+A World has one enabled detector. Its frame is passive and never blocks a ray.
+The rectangle bounds the sample grid on the plane. Its centre line follows rows,
+the short in-plane stroke points along increasing columns and the other stroke
+shows the front normal. The settings are saved with the World.
+
+Select **Analytic Half-Plane** in the World tree. The long line marks the unbounded
+edge. The arrow and hatch marks show which side blocks light. Enable **Flip
+Covered Side** in **Properties** to swap sides while preserving the front and
+edge direction. In a view showing analytic surfaces you can pick the line even
+edge-on. You can also pick the detector border or centre line. Use **Move** and
+**Rotate** in the viewport or enter the Transform values in **Properties**.
+Parent the knife, window and a point light without a fixture mesh to a **Hinge**
+to move them together. Keep the hinge and knife at unit scale for World optical
+queries.
+
+![Viewport selections of a tilted knife before and after Flip Covered Side, then a passive detector window](../assets/editor/world-optics.png)
+
+The three views show the Editor's selection overlays in isolation. Set the light's
+**Source wavelength** to the detector's **Wavelength** in metres, or leave it at
+zero to inherit the detector setting. If they differ, correct the values and
+measure again. A rejected measurement keeps the previous result.
 
 The report names the light, the sampling and every reason for unresolved cells with
 its repair. **Save…** writes a `.ludetector` file: JSON with the quantity, units,
@@ -6515,6 +6538,39 @@ label JSON and the heatmaps.
 The phases follow Mark and Proudfoot's distinction between the intermediate
 results of a raster fragment and the values stored at its screen address
 ([*The F-Buffer*, GH '01, sections 1 and 3](https://graphics.stanford.edu/projects/shading/pubs/hwws2001-fbuffer/fbuffer.pdf)).
+
+### Import frame evidence
+
+An import publishes its catalog only after the viewport completes a frame of the
+imported scene. [Which completion may accept an import](../architecture/editor-gui-systems.md#which-completion-may-accept-an-import)
+owns that rule. The images come from the regression that finishes a frame of the
+first scene after the second import was requested, on Linux with lavapipe Vulkan.
+
+![One square: the first scene, held while the second import waits](../assets/editor/import-held-first.png)
+
+*Held image. The first scene has one square. Its late frame has completed, and
+the document, catalog and image are unchanged.*
+
+![Two squares: the second scene, after its own frame completed](../assets/editor/import-committed-second.png)
+
+*Committed image. The second scene has two squares. Its own first frame published
+the catalog once.*
+
+| Producer | Evidence |
+| --- | --- |
+| Built-in raster view, native | lavapipe Vulkan: `preview_generation_tests.cpp` and `level_workspace_tests.cpp` cover a late frame with and without a resource restart, reopening the first scene, and release of the shown image's lease |
+| Project graph, native | lavapipe Vulkan: `render_graph_preview_tests.cpp` covers a late frame, reopening, an empty World and a late extraction failure |
+| Import transaction | `level_workspace_tests.cpp` drives cancel, failure, retry, identical content and a viewport that cannot present |
+| Built-in raster view, browser | SwiftShader WebGPU in Chromium: [`editor_viewport.mjs --import-frames`](tools/web-browser-tests.md#browser-editor-viewport) holds a frame of the first scene, starts a second import and releases only that frame |
+| Project graph, browser | SwiftShader WebGPU and WebGL 2: the authored-graph journey opens and edits a World through this producer; no run has held its frame past a later request |
+
+The browser draws straight to the page canvas, so the second scene can appear there
+before its frame completes. The World and its catalog still wait for that frame.
+
+Lavapipe and SwiftShader are software adapters. Physical Vulkan, Metal, D3D12 and
+WebGPU adapters have not run these cases; [#4414](https://github.com/The-Ludus-Project/Ludus/issues/4414)
+owns those runs and the browser project graph's late frame. To write the images again, set `LUDUS_EDITOR_IMPORT_FRAME_CAPTURE`
+to a directory and run `ludus_editor_tests "Import holds*"`.
 
 ## S4 scene authoring
 
