@@ -276,7 +276,8 @@ int RunCapture(CharacterMotion& inoutMotion, const RunOptions& options) noexcept
         {
             return 1;
         }
-        const CharacterReport& report = inoutMotion.GetReport();
+        // Release builds compile the log statement out.
+        [[maybe_unused]] const CharacterReport& report = inoutMotion.GetReport();
         const bool isShadowed = session.GetScene().GetShadowFallbacks() == 0;
         LUDUS_LOG_INFO(CAPTURE_LOG,
                        "{}: tick {}, state {} at {}, {} m/s, recoil {}, support hand {} m, level {}, shadows {}.",

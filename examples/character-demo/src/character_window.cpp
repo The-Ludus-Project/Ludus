@@ -290,7 +290,8 @@ bool WindowSession::TryRun(uint64 frameLimit) noexcept
         }
         (void)mPacer.Pace(platform::GetSystemPacingClock());
     }
-    const CharacterReport& report = mTick.Motion.GetReport();
+    // Release builds compile the log statement out.
+    [[maybe_unused]] const CharacterReport& report = mTick.Motion.GetReport();
     LUDUS_LOG_INFO(WINDOW_LOG,
                    "Presented {} frames of {} ticks; the last view shows tick {} at level {}.",
                    mPresentedFrames,
