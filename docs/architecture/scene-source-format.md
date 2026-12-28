@@ -413,6 +413,10 @@ eight corners and eight sides on one loop. The original right edge survives
 only above and below the new opening. The second cut's left side disappears.
 A saved selection of the original right side needs repair after the split.
 
+The [contour evaluator](../modules/foundation/geometry.md#evaluate-a-rectangular-opening)
+regressions check these crossings, reflections, contour counts, the rotated
+cutter and the split side. Projection from a saved World is still pending.
+
 ## Document layout
 
 ```json

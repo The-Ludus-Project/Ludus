@@ -24,6 +24,7 @@
 
 int ExerciseInstalledWorld() noexcept;
 bool ExerciseInstalledWorldQuery() noexcept;
+bool ExerciseInstalledWorldData() noexcept;
 int ExerciseInstalledWorldGraph() noexcept;
 int ExerciseInstalledNetwork() noexcept;
 int ExerciseInstalledUi() noexcept;
@@ -528,6 +529,11 @@ int main()
     {
         constexpr int WORLD_QUERY_FAILURE = 123;
         return WORLD_QUERY_FAILURE;
+    }
+    if (ExerciseInstalledWorldData() == false)
+    {
+        constexpr int WORLD_DATA_FAILURE = 124;
+        return WORLD_DATA_FAILURE;
     }
     if (const int graphResult = ExerciseInstalledWorldGraph(); graphResult != 0)
     {

@@ -1159,6 +1159,54 @@ justifies moving another journey ahead. Keep cold and warm runs distinct and
 time the point at which the user can act. Record the fixture, timing endpoints,
 and capability requirements before setting a budget.
 
+### Check for drift over four weeks or more
+
+Each week, compare the latest hosted measurements with a fixed monthly reference
+as well as the previous night. Five successive 3% increases compound to about
+16% even though each step falls below the nightly threshold.
+
+On scheduled `main` runs, the archive job copies the first successful, clean
+`report.json` for each hosted lane and UTC month to the
+`runtime-profile-history` GitHub prerelease. Assets such as
+`ubuntu-2026-11.report.json` keep their original bytes beyond the 90-day
+artifact window. The job never replaces a published asset. A missing or failed
+lane can contribute on a later night without changing the other lane's reference.
+Only the archive job has release write access. Manual runs, device lanes, logs
+and traces stay out of this archive.
+
+1. Download the last seven scheduled runs as described below. For each of
+   `ubuntu` and `macos`, choose the newest monthly reference whose
+   `created_utc` precedes the nightly measurement by **at least 28 full days**.
+   A calendar month boundary alone is insufficient. If the archive has no
+   eligible month yet, record a gap or use an older scheduled artifact still
+   available on Actions.
+2. Run the offline comparison from the checkout, substituting the lane and
+   month. Keep only the runs being reviewed under the numbered directories.
+
+   ```bash
+   lane=ubuntu
+   month=2026-11
+   asset="$lane-$month.report.json"
+   gh release download runtime-profile-history --pattern "$asset" --dir out/performance-review --skip-existing
+   ./scripts/profile-engine --baseline "out/performance-review/$asset" \
+       --review-drift out/performance-review/[0-9]*/runtime-profile-"$lane"/report.json
+   ```
+
+3. Read the JSON verdict, run IDs, commits and `gaps`. The command checks
+   newest first and retains reasons for skipping newer runs. A different host,
+   OS release, runner image, preset, compiler, device record, percentile method
+   or known power or frequency setting rules out a comparison. Older reports
+   may lack host conditions. Only settings known on both sides are compared.
+   A changed or missing fixture, observation, metric set or unsuccessful
+   scenario appears in `scenario_gaps` when other scenarios match. Reports
+   predating the recorded fixture definition cannot establish fixture parity.
+4. For comparable metrics, inspect both medians, the relative `fraction`
+   (absolute `difference` for shares) and the [nightly notice rule](#output)
+   in `notable`. Check the actual scene and timing endpoints across commits
+   before attributing a change. Both drift and gaps are report-only. Reproduce
+   a persistent signal with a controlled same-device base/head run before
+   acting on it.
+
 ### Turn a nightly signal into work
 
 1. **Gather the last seven completed scheduled runs on `main`.** Open the

@@ -11,10 +11,9 @@ import selectors
 from editor_pipe_io import pipe_selector, set_nonblocking
 import sys
 
-from editor_tool import (Operation, OperationResult, Plan, configure_argv, FILE_API_CLIENT,
+from editor_tool import (Operation, OperationResult, Plan, FILE_API_CLIENT,
                          ProtocolError, _StageFailed, Cancelled)
 from ludus_tools.cmake_setup import validate_project_presets
-from ludus_tools.resolve import assert_stamp_unchanged, write_stamp
 from play_documents import DocumentError, TuningDocument, encode_authored, read_play_descriptor
 from play_probe import ModuleProbe, ProbeError, native_identity
 from play_session import PublishError, publish_generation, source_input_digest
@@ -145,19 +144,18 @@ class GenerationOperation(Operation):
         game_id = document["game"] if document else "0000000000000001"
         api = self._context.cmake_targets
         api.query_codemodel(plan.build_dir, FILE_API_CLIENT)
-        self._run_stage("configuring", configure_argv(plan), plan.source_dir, plan.env, "ConfigureFailed")
-        if plan.resolution is not None:
-            assert_stamp_unchanged(plan.build_dir, plan.resolution)
-            write_stamp(plan.build_dir, plan.resolution)
+        self._configure_project(plan)
         api.verify_identity(plan.build_dir, plan.source_dir, self._context.engine, client=FILE_API_CLIENT)
         for target, kind in ((sidecar.module_target, "MODULE_LIBRARY"), (sidecar.host_target, "EXECUTABLE")):
             api.target_artifact(plan.build_dir, target, self._context.engine, expected_type=kind)
-        if plan.resolution is not None:
-            assert_stamp_unchanged(plan.build_dir, plan.resolution)
+        if plan.inputs:
+            plan.inputs.verify()
+        options = plan.inputs.build_options() if plan.inputs else []
         self._run_stage("building", [*plan.cmake, "--build", str(plan.build_dir), "--target",
-                                    sidecar.module_target, sidecar.host_target], plan.source_dir, plan.env, "BuildFailed")
-        if plan.resolution is not None:
-            assert_stamp_unchanged(plan.build_dir, plan.resolution)
+                                    sidecar.module_target, sidecar.host_target, *options],
+                        plan.source_dir, plan.env, "BuildFailed")
+        if plan.inputs:
+            plan.inputs.built()
         api.verify_identity(plan.build_dir, plan.source_dir, self._context.engine, client=FILE_API_CLIENT)
         module = api.target_artifact(plan.build_dir, sidecar.module_target, self._context.engine, expected_type="MODULE_LIBRARY")
         host = api.target_artifact(plan.build_dir, sidecar.host_target, self._context.engine, expected_type="EXECUTABLE")
