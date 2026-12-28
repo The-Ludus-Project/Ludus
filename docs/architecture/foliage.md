@@ -841,8 +841,8 @@ painting commit at once, so finish or cancel a settings draft first.
 **What is stored.** The terrain recipe (version 11) holds the layers, their strokes
 in terrain-local metres, the removed plants and the lattice identity. The plants are
 never stored: opening the World cooks the same keys, transforms and page bytes
-again. An edit recooks only the pages within its reach, and
-`Coverage`, clearings and strokes of one layer never change another layer's mask.
+again. An edit recooks only the pages within its reach. The
+coverage, clearings and strokes of one layer never change another layer's mask.
 A layer still competes with the others for room, so a stroke can recook a page
 whose plants all stay where they were.
 
