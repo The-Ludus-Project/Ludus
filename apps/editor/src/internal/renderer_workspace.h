@@ -375,6 +375,9 @@ public:
     /// Ask to save a dirty draft, then choose a root .lurender.json in the project and open
     /// it. False when CanCreateGraph() is false, a prompt is cancelled or the graph cannot open.
     [[nodiscard]] bool PromptOpenGraph();
+    /// Commit the focused Properties or pipeline field, docked or floating, then ask to save a dirty draft.
+    /// True when the draft is clean, was saved or may be discarded; false keeps it after Cancel or a failed
+    /// save. GUI thread only.
     [[nodiscard]] bool ConfirmDiscard();
     [[nodiscard]] bool IsDirty() const;
     [[nodiscard]] bool CanSave() const;
@@ -786,6 +789,8 @@ private:
     [[nodiscard]] bool startBuild(bool shouldPreview, RenderGraphSource source = RenderGraphSource::Draft);
     [[nodiscard]] bool buildAndPreview(RenderGraphSource source);
     [[nodiscard]] bool isUneditedBuiltIn() const;
+    /// Clear focus from a Properties or pipeline field: those fields enter the draft on focus loss.
+    void commitFocusedField();
     [[nodiscard]] bool writeDocument();
     [[nodiscard]] bool openProjectGraph();
     void showDocument(const RenderGraphDocument& document);

@@ -55,7 +55,9 @@ QString Publish(CodeDocumentController& inoutDocument,
             .Inserted = {result.Text.GetData() + edit.ReplacementOffset, edit.ReplacementSize},
         });
     }
-    switch (inoutDocument.ApplyWhitespaceEdits(capture.Identity, {edits.constData(), static_cast<usize>(edits.size())}))
+    switch (inoutDocument.ApplyWhitespaceEdits(capture.Identity,
+                                               {edits.constData(), static_cast<usize>(edits.size())},
+                                               true))
     {
         case CodeEditStatus::Ok:
             return QStringLiteral("%1 formatted; Save publishes the draft.").arg(subject);
@@ -64,7 +66,7 @@ QString Publish(CodeDocumentController& inoutDocument,
         case CodeEditStatus::Conflict:
             return QStringLiteral("Formatting was rejected because the source changed; the source was retained.");
         case CodeEditStatus::InvalidText:
-            return QStringLiteral("Formatting was rejected because it would change more than whitespace; the source "
+            return QStringLiteral("Formatting was rejected because the verified layout could not be mapped; the source "
                                   "was retained. Report this source as a formatter defect.");
         case CodeEditStatus::Unavailable:
             return QStringLiteral("This source is read-only. Open the editable source to format it.");

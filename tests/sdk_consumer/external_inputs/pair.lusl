@@ -1,0 +1,15 @@
+// Read two publications in one pass. Each has its own capacity, active count and record type.
+#include "scene_shader.luslh"
+#include "graph_resources.luslh"
+
+float32x3 ShadePair(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                    in ShadePairResources resources)
+{
+    float32x3 radiance = float32x3(float32(resources.Edges.GetActiveCount()),
+                                   float32(resources.Samples.GetActiveCount()), 0.0);
+    for (uint32 index = 0; index < resources.Samples.GetActiveCount(); ++index)
+    {
+        radiance.z += resources.Samples.Load(index).SampleUv.x;
+    }
+    return radiance;
+}

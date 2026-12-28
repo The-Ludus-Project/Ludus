@@ -37,15 +37,17 @@ static void EncodeBoundDraw(id<MTLRenderCommandEncoder> encoder,
         {
             if (isVertex == true)
             {
-                [encoder setVertexBuffer:resources.Buffers[set.Slots[i]]
-                                  offset:set.Offsets[i] + packet.BindingOffsets.Bytes[entry.Binding]
-                                 atIndex:textureIndex];
+                [encoder
+                    setVertexBuffer:resources.Buffers[set.Slots[i]]
+                             offset:set.Offsets[i] + internal::GetBindingOffset(packet.BindingOffsets, entry.Binding)
+                            atIndex:textureIndex];
             }
             if (isFragment == true)
             {
-                [encoder setFragmentBuffer:resources.Buffers[set.Slots[i]]
-                                    offset:set.Offsets[i] + packet.BindingOffsets.Bytes[entry.Binding]
-                                   atIndex:textureIndex];
+                [encoder
+                    setFragmentBuffer:resources.Buffers[set.Slots[i]]
+                               offset:set.Offsets[i] + internal::GetBindingOffset(packet.BindingOffsets, entry.Binding)
+                              atIndex:textureIndex];
             }
         }
         else if (internal::ViewBinding(entry.Kind) == true)

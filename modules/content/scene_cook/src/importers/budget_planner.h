@@ -9,7 +9,8 @@
 // keeps its own slot, and each group of identical emitters gets one, while they
 // fit the mesh/material count; beyond it the largest source materials by area
 // keep their slot and the rest merge into their nearest kept material. Each slot
-// becomes one world-space mesh and one object.
+// becomes one world-space mesh and one object; a source node with its own object
+// (SceneIr::SourceNodes) adds one mesh and object per slot it uses.
 
 #include "import_diagnostics.h"
 #include "scene_ir.h"
@@ -57,7 +58,20 @@ struct PlannedMaterial final
     Array<uint32> EmitterSources;
     /// World-space area of the surfaces in this slot.
     float64 Area = 0.0;
-    /// Placements (indices into CookPlan::Placements) baked into this slot's mesh.
+    /// Placements (indices into CookPlan::Placements) that use this slot.
+    Array<uint32> Placements;
+    uint32 VertexCount = 0;
+    uint32 IndexCount = 0;
+};
+
+/// One cooked mesh and object: the placements of a slot that share an owner.
+struct PlannedObject final
+{
+    /// Material slot (index into CookPlan::Materials).
+    uint32 Slot = 0;
+    /// Owning node (index into SceneIr::SourceNodes), or IR_NONE for the placements merged by material.
+    uint32 SourceNode = IR_NONE;
+    /// Placements (indices into CookPlan::Placements) in source order.
     Array<uint32> Placements;
     uint32 VertexCount = 0;
     uint32 IndexCount = 0;
@@ -72,6 +86,8 @@ struct Placement final
     float64 Area = 0.0;
     bool IsInstanced = false;
     bool IsKept = false;
+    /// Owning node (index into SceneIr::SourceNodes), or IR_NONE to merge by material.
+    uint32 SourceNode = IR_NONE;
 };
 
 /// Result of PlanBudget.
@@ -79,6 +95,9 @@ struct CookPlan final
 {
     Array<Placement> Placements;
     Array<PlannedMaterial> Materials;
+    /// Cooked objects: the merged ones in slot order, then each source node's in traversal order. A scene
+    /// without source nodes has exactly one per slot.
+    Array<PlannedObject> Objects;
     uint32 SourceVertices = 0;
     uint32 SourceIndices = 0;
     uint32 DroppedPlacements = 0;

@@ -1,0 +1,32 @@
+// Test-only: pack an RGBA16F motion target into RGBA8, which texture readback supports. RG holds x and BA holds y,
+// each as a 15-bit fraction of [-1, 1] below a flag bit: background (the pass cleared z to one) and usable history.
+Texture2D<float32x4> motion;
+
+static const float32 LARGEST_FRACTION = 32767;
+static const uint32 FLAG = 32768;
+
+struct ProbeVarying
+{
+    float32x4 PositionClip : ClipPosition;
+};
+
+[stage(vertex)]
+ProbeVarying VertexMain(in uint32 vertexIndex : VertexIndex)
+{
+    float32x2 corner = float32x2(float32((vertexIndex << 1) & 2), float32(vertexIndex & 2));
+    ProbeVarying output = { .PositionClip = float32x4(corner * 2.0 - 1.0, 0.0, 1.0) };
+    return output;
+}
+
+float32x2 PackFlagged(in float32 value, in bool isFlagged)
+{
+    uint32 code = uint32(round(saturate(value * 0.5 + 0.5) * LARGEST_FRACTION)) | (isFlagged == true ? FLAG : 0);
+    return float32x2(float32(code >> 8), float32(code & 255)) / 255.0;
+}
+
+[stage(fragment)]
+float32x4 FragmentMain(in ProbeVarying input)
+{
+    float32x4 texel = motion.Load(int32x3(int32x2(input.PositionClip.xy), 0));
+    return float32x4(PackFlagged(texel.x, texel.z > 0.5), PackFlagged(texel.y, texel.w > 0.5));
+}

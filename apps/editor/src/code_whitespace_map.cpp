@@ -30,6 +30,33 @@ using namespace foundation;
     }
     return position;
 }
+// The first prefix anchors a paragraph. Treat only its repetitions on consecutive lines as
+// layout, keeping UTF-16 positions identical to those of the original text.
+[[nodiscard]] QString MaskRepeatedPrefixes(QStringView text)
+{
+    QString masked = text.toString();
+    isize previous = 0;
+    for (isize start = 0; start < text.size();)
+    {
+        const isize newline = text.indexOf(QLatin1Char('\n'), start);
+        const isize end = newline < 0 ? text.size() : newline;
+        const QStringView line = text.sliced(start, end - start).trimmed();
+        const isize length = line.startsWith(u"///") == true  ? QStringView(u"///").size()
+                             : line.startsWith(u"//") == true ? QStringView(u"//").size()
+                                                              : 0;
+        if (length != 0 && length == previous)
+        {
+            const isize offset = line.data() - text.data();
+            for (isize i = 0; i < length; ++i)
+            {
+                masked[offset + i] = QLatin1Char(' ');
+            }
+        }
+        previous = length;
+        start = end + 1;
+    }
+    return masked;
+}
 } // namespace
 
 bool CodeWhitespaceMap::Make(QStringView before, QStringView after, CodeWhitespaceMap& outMap)
@@ -92,6 +119,24 @@ bool CodeWhitespaceMap::Make(QStringView before, QStringView after, CodeWhitespa
         }
     }
     outMap = Move(map);
+    return true;
+}
+
+bool CodeWhitespaceMap::MakeForLusl(QStringView before, QStringView after, CodeWhitespaceMap& outMap)
+{
+    if (Make(before, after, outMap) == true)
+    {
+        return true;
+    }
+    const QString maskedBefore = MaskRepeatedPrefixes(before);
+    const QString maskedAfter = MaskRepeatedPrefixes(after);
+    if (Make(maskedBefore, maskedAfter, outMap) == false)
+    {
+        return false;
+    }
+    // Use the actual prefixes for edit replay and borrow only the caller's views.
+    outMap.mBefore = before;
+    outMap.mAfter = after;
     return true;
 }
 

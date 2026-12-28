@@ -15,6 +15,7 @@
 #include "gltf/gltf_reader.h"
 #include "image/image_filter.h"
 #include "image/image_reader.h"
+#include "imported_objects.h"
 #include "ludus/ludus_scene_reader.h"
 #include "mesh_compaction.h"
 #include "obj/obj_reader.h"
@@ -30,7 +31,6 @@
 #include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
-#include <ludus/foundation/parsing/parsing.hpp>
 
 namespace ludus::content::scene_cook
 {
@@ -1263,7 +1263,7 @@ void HalveTextureTask(void* context, usize task) noexcept
                : math::Vector4{};
 }
 
-/// Bake every kept placement of each slot into a world-space mesh.
+/// Bake the placements of each planned object into a world-space mesh.
 [[nodiscard]] Status BakeMeshes(const SceneIr& scene,
                                 const CookPlan& plan,
                                 Array<CookedMesh>& outMeshes,
@@ -1271,7 +1271,7 @@ void HalveTextureTask(void* context, usize task) noexcept
 {
     outMeshes.Clear();
     Array<float64> computedNormals;
-    for (const PlannedMaterial& planned : plan.Materials)
+    for (const PlannedObject& planned : plan.Objects)
     {
         CookedMesh* cooked = outMeshes.TryAddInPlace();
         if (cooked == nullptr ||
@@ -1442,31 +1442,6 @@ void ResolveCamera(const SceneIr& scene,
     outCamera.VerticalFov = math::DegreesToRadians(45.0);
 }
 
-/// Source name of a slot's representative material, or empty when it has none the editor can use as an object name:
-/// unnamed, too long for the name field, or shared with another slot (a name must pick out one object).
-[[nodiscard]] std::string_view GetUniqueSourceName(const SceneIr& scene, const CookPlan& plan, usize slot) noexcept
-{
-    const auto getName = [&scene, &plan](usize index) noexcept -> std::string_view {
-        const uint32 representative = plan.Materials[index].Representative;
-        return representative == IR_NONE ? std::string_view{} : scene.Materials[representative].Name.GetView();
-    };
-    const std::string_view name = getName(slot);
-    foundation::parsing::ParseError utf8;
-    if (name.empty() == true || name.size() > format::MAX_MATERIAL_NAME_BYTES ||
-        foundation::parsing::ValidateUtf8(name, utf8) != foundation::parsing::ParseStatus::Ok)
-    {
-        return {};
-    }
-    for (usize other = 0; other < plan.Materials.GetSize(); ++other)
-    {
-        if (other != slot && getName(other) == name)
-        {
-            return {};
-        }
-    }
-    return name;
-}
-
 [[nodiscard]] uint32 GetCookedSceneVersion(const CookPlan& plan) noexcept
 {
     uint32 version = format::VERSION_7;
@@ -1501,10 +1476,11 @@ void PackBundle(const SceneIr& scene,
     inoutBlob.Append(format::MAGIC);
     inoutBlob.AppendUint32(version);
     const uint32 count = static_cast<uint32>(plan.Materials.GetSize());
-    inoutBlob.AppendUint32(count); // Meshes.
-    inoutBlob.AppendUint32(count); // Materials.
+    const uint32 objectCount = static_cast<uint32>(plan.Objects.GetSize());
+    inoutBlob.AppendUint32(objectCount); // Meshes.
+    inoutBlob.AppendUint32(count);       // Materials.
     inoutBlob.AppendUint32(static_cast<uint32>(textures.GetSize()));
-    inoutBlob.AppendUint32(count); // Objects.
+    inoutBlob.AppendUint32(objectCount);
     for (const math::Vector3d* vector : {&camera.Eye, &camera.Target, &camera.Up})
     {
         inoutBlob.AppendFloat32(vector->X);
@@ -1593,16 +1569,16 @@ void PackBundle(const SceneIr& scene,
             inoutBlob.AppendUint32(index);
         }
     }
-    for (usize slot = 0; slot < plan.Materials.GetSize(); ++slot)
+    for (usize object = 0; object < plan.Objects.GetSize(); ++object)
     {
-        inoutBlob.AppendUint32(static_cast<uint32>(slot));
-        inoutBlob.AppendUint32(static_cast<uint32>(slot));
+        inoutBlob.AppendUint32(static_cast<uint32>(object));
+        inoutBlob.AppendUint32(plan.Objects[object].Slot);
         static constexpr float64 IDENTITY[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
         for (const float64 value : IDENTITY)
         {
             inoutBlob.AppendFloat32(value);
         }
-        inoutBlob.AppendUint64(static_cast<uint64>(slot) + 1);
+        inoutBlob.AppendUint64(static_cast<uint64>(object) + 1);
     }
     inoutBlob.AppendUint32(format::LIGHTING_PROFILE_REC709_PHOTOMETRIC);
     inoutBlob.AppendUint32(static_cast<uint32>(lighting.Lights.GetSize()));
@@ -1664,7 +1640,46 @@ struct ReportFacts final
     const Array<CookedTexture>* TexturesOrNull = nullptr;
     const Array<CookedMesh>* MeshesOrNull = nullptr;
     const CookedLighting* LightingOrNull = nullptr;
+    const Array<ImportedObject>* ObjectsOrNull = nullptr;
 };
+
+/// The objects that source nodes own: their identity, name, material slot and declared World components.
+void WriteSourceNodes(const CookPlan& plan,
+                      const Array<ImportedObject>& objects,
+                      detail::PythonJsonWriter& inoutJson) noexcept
+{
+    inoutJson.WriteKey("source_nodes");
+    inoutJson.BeginArray();
+    for (usize i = 0; i < objects.GetSize(); ++i)
+    {
+        if (plan.Objects[i].SourceNode == IR_NONE)
+        {
+            continue;
+        }
+        const ImportedObject& object = objects[i];
+        inoutJson.BeginObject();
+        inoutJson.WriteKey("object");
+        inoutJson.WriteInteger(static_cast<int64>(i));
+        inoutJson.WriteKey("key");
+        inoutJson.WriteString(object.Key.GetView());
+        inoutJson.WriteKey("name");
+        inoutJson.WriteString(object.Name.GetView());
+        inoutJson.WriteKey("material_slot");
+        inoutJson.WriteInteger(static_cast<int64>(plan.Objects[i].Slot));
+        inoutJson.WriteKey("components");
+        inoutJson.BeginArray();
+        for (const SourceComponentDefinition& definition : SOURCE_COMPONENTS)
+        {
+            if ((object.Components & static_cast<uint32>(definition.Component)) != 0)
+            {
+                inoutJson.WriteString(definition.Name);
+            }
+        }
+        inoutJson.EndArray();
+        inoutJson.EndObject();
+    }
+    inoutJson.EndArray();
+}
 
 /// Deterministic report: fixed key order, root-relative paths, Python-repr floats.
 void WriteReport(const SceneIr& scene,
@@ -1916,6 +1931,10 @@ void WriteReport(const SceneIr& scene,
         json.EndObject();
     }
     json.EndArray();
+    if (scene.SourceNodes.IsEmpty() == false && facts.ObjectsOrNull != nullptr)
+    {
+        WriteSourceNodes(plan, *facts.ObjectsOrNull, json);
+    }
 
     json.WriteKey("diagnostics");
     json.BeginArray();
@@ -2105,6 +2124,7 @@ void ResetResult(BestEffortResult& outResult) noexcept
     outResult.License.Clear();
     outResult.Inputs.Clear();
     outResult.InputDigests.Clear();
+    outResult.Objects.Clear();
     outResult.Summary = ImportSummary{};
     outResult.Format = SceneSourceFormat::Unknown;
     outResult.Profile = {};
@@ -2229,15 +2249,14 @@ void ReportDisabledLights(const SceneIr& scene, const CookedLighting& lighting, 
     const float64 lightRange = math::Min(extent * 100.0, 1000000.0);
     const usize lightingRecords =
         sizeof(format::LightingRecord) + scene.AnalyticLights.GetSize() * sizeof(format::LightRecord);
-    // Header plus a material and object record and up to three texture records (base,
-    // surface and emission maps) per slot; mesh records are in geometryBytes.
+    // Header plus a material record and up to three texture records (base, surface and
+    // emission maps) per slot and an object record per object; mesh records are in geometryBytes.
     constexpr usize MAX_TEXTURES_PER_SLOT = 3;
     const usize recordBytes =
         sizeof(format::Header) +
-        plan.Materials.GetSize() *
-            (MAX_TEXTURES_PER_SLOT * sizeof(format::TextureRecord) + sizeof(format::MaterialRecordV6) +
-             format::MATERIAL_EXTENSION_V7_BYTES + sizeof(format::ObjectRecordV3)) +
-        CountMaterialTrailingRecordBytes(plan);
+        plan.Materials.GetSize() * (MAX_TEXTURES_PER_SLOT * sizeof(format::TextureRecord) +
+                                    sizeof(format::MaterialRecordV6) + format::MATERIAL_EXTENSION_V7_BYTES) +
+        plan.Objects.GetSize() * sizeof(format::ObjectRecordV3) + CountMaterialTrailingRecordBytes(plan);
     const usize bundleLimit = format::IMPORT_LIMITS.BundleBytes;
     const usize fixedBytes = geometryBytes + recordBytes + lightingRecords;
     const usize lightingBudget = bundleLimit > fixedBytes ? bundleLimit - fixedBytes : 0;
@@ -2286,7 +2305,7 @@ void ReportDisabledLights(const SceneIr& scene, const CookedLighting& lighting, 
         summary.CookedMeshes = static_cast<uint32>(meshes.GetSize());
         summary.CookedMaterials = static_cast<uint32>(plan.Materials.GetSize());
         summary.CookedTextures = static_cast<uint32>(textures.GetSize());
-        summary.CookedObjects = static_cast<uint32>(plan.Materials.GetSize());
+        summary.CookedObjects = static_cast<uint32>(plan.Objects.GetSize());
         for (const CookedMesh& mesh : meshes)
         {
             summary.CookedVertices += static_cast<uint32>(mesh.Vertices.GetSize() / VERTEX_FLOATS);
@@ -2323,6 +2342,10 @@ void ReportDisabledLights(const SceneIr& scene, const CookedLighting& lighting, 
         }
         summary.BundleBytes = outResult.Bundle.GetSize();
     }
+    if (status == Status::Ok && profile == GLTF_BEST_EFFORT_PROFILE)
+    {
+        status = MakeImportedObjects(scene, plan, outResult.Objects);
+    }
     CountDiagnostics(log, summary);
     const std::string_view path = entryFile;
     const usize slash = path.rfind('/');
@@ -2336,6 +2359,7 @@ void ReportDisabledLights(const SceneIr& scene, const CookedLighting& lighting, 
     facts.TexturesOrNull = options.IsDryRun == true ? nullptr : &textures;
     facts.MeshesOrNull = &meshes;
     facts.LightingOrNull = &lighting;
+    facts.ObjectsOrNull = status == Status::Ok ? &outResult.Objects : nullptr;
     if (status != Status::NotFound && status != Status::IoError)
     {
         WriteReport(scene, plan, log, summary, facts, outResult.Report);
@@ -2624,6 +2648,10 @@ bool ImportGltfBestEffort(std::string_view entryFile,
     ResetResult(outResult);
     outResult.Format = SceneSourceFormat::Gltf;
     outResult.Profile = GLTF_BEST_EFFORT_PROFILE;
+    if (options.SeparateNodeKeys.IsValid() == false)
+    {
+        return FailWith(outError, Status::Invalid, "SeparateNodeKeys has a size but no data");
+    }
     SceneIr scene;
     DiagnosticLog log;
     Array<uint8> bytes;
@@ -2652,7 +2680,8 @@ bool ImportGltfBestEffort(std::string_view entryFile,
                                  resolver,
                                  scene,
                                  log,
-                                 cancelOrNull);
+                                 cancelOrNull,
+                                 options.SeparateNodeKeys);
     }
     return CookImportedScene(GLTF_BEST_EFFORT_PROFILE,
                              scene,

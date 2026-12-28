@@ -128,6 +128,11 @@ endif()
 
 option(LUDUS_ENABLE_CCACHE "Use ccache when available" ${LUDUS_ENABLE_CCACHE_DEFAULT})
 
+# A directory where every render graph of this tree reads and publishes compiled shader stages, so
+# graphs that link the same stage compile it once. Empty by default; CI names one it caches between jobs
+# (docs/development/continuous-integration.md#shared-shader-stages).
+set(LUDUS_SHADER_STAGE_CACHE "$ENV{LUDUS_SHADER_STAGE_CACHE}" CACHE PATH "Directory of shader stages shared by render graph builds")
+
 # Opt-in reuse of ccache results between checkouts at different paths, such as
 # concurrent agent worktrees (LUDUS_CCACHE_SHARE_CHECKOUTS=1). Off by default:
 # it changes __FILE__ and debug-info paths; see docs/development/building.md.
@@ -757,6 +762,27 @@ add_subdirectory(apps/cooked_scene)
 add_subdirectory(apps/first_person_player)
 add_subdirectory(apps/device_player)
 
+# Skeletal animation A5 (#1181): the playable character, also installed as a standalone SDK sample.
+if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST AND LUDUS_SLANG_COMPILER AND (LUDUS_BUILD_SMOKE_APP OR LUDUS_BUILD_TESTS))
+    add_subdirectory(examples/character-demo)
+endif()
+if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST)
+    set(character_demo_install "${CMAKE_INSTALL_DATADIR}/Ludus/examples/character-demo")
+    install(FILES examples/character-demo/CMakeLists.txt examples/character-demo/CMakePresets.json
+        DESTINATION "${character_demo_install}")
+    install(DIRECTORY examples/character-demo/src examples/character-demo/shaders
+        DESTINATION "${character_demo_install}")
+    # Only the documents the demo cooks; the character's hair, face and surface sources stay in the engine.
+    foreach(character_document IN ITEMS LICENSE.txt family.json mesh.json body.json targets.json rig.json rig-skin.json
+            builds/neutral.json builds/short.json builds/tall.json motions/idle.json motions/walk.json motions/run.json
+            motions/carry.json motions/aim.json)
+        cmake_path(GET character_document PARENT_PATH character_document_directory)
+        install(FILES "tests/scenes/characters/neutral-human/${character_document}"
+            DESTINATION "${character_demo_install}/assets/neutral-human/${character_document_directory}")
+    endforeach()
+    unset(character_demo_install)
+endif()
+
 if(LUDUS_BUILD_EDITOR OR LUDUS_BUILD_TESTS OR (EMSCRIPTEN AND LUDUS_BUILD_WEB_PROBES))
     add_subdirectory(apps/editor/document_core)
 endif()
@@ -1024,6 +1050,7 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_graph_quality.py
     scripts/python/ludus_tools/render_graph_diagnostics.py
     scripts/python/ludus_tools/render_graph_build.py scripts/python/ludus_tools/render_graph_build_inventory.py
+    scripts/python/ludus_tools/render_graph_stage_cache.py
     scripts/python/ludus_tools/render_graph_sampled_resources.py
     scripts/python/ludus_tools/render_graph_execution.py
     scripts/python/ludus_tools/render_graph_pipeline.py scripts/python/ludus_tools/render_graph_options.py scripts/python/ludus_tools/render_graph_ray.py

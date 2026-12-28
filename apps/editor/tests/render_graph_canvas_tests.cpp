@@ -1958,6 +1958,59 @@ TEST_CASE("Buffer sizing previews the rounded storage size before applying", "[e
     CHECK(workspace.IsJobActive() == false);
 }
 
+TEST_CASE("Buffer sizing keeps a World Data Buffer's external input", "[editor][render-graph][ray-buffer]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    const QString header = QStringLiteral("main_shaders/records.luslh");
+    WriteFile(QDir(package).filePath(header), "#pragma once\nstruct Edge { float32x4 Origin; };\n");
+    RendererWorkspace workspace({{}, {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.SetProject(project.path(), 1);
+    workspace.SetLivePreview(false);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
+    QComboBox* kindsOrNull = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphNewKind"));
+    QPushButton* addOrNull = workspace.findChild<QPushButton*>(QStringLiteral("renderGraphAddNode"));
+    REQUIRE(kindsOrNull != nullptr);
+    REQUIRE(addOrNull != nullptr);
+    kindsOrNull->setCurrentText(QStringLiteral("Buffer"));
+    addOrNull->click();
+    const QString identity = QStringLiteral("buffer");
+    const QString key = QStringLiteral("shader_struct");
+    const QJsonObject external{{QStringLiteral("version"), 1}};
+    QJsonObject node = FindNode(workspace.GetDocument(), identity);
+    node.remove(QStringLiteral("bytes"));
+    node.insert(key,
+                QJsonObject{{QStringLiteral("source"), header},
+                            {QStringLiteral("type"), QStringLiteral("Edge")},
+                            {QStringLiteral("count"), 2},
+                            {QStringLiteral("world_data"), true},
+                            {QStringLiteral("external_input"), external}});
+    QString error;
+    REQUIRE(workspace.GetDocument().ReplaceNode(GetRootGraph(), GetDefaultConfiguration(), node, &error) ==
+            RenderGraphDocumentStatus::Ok);
+    REQUIRE(workspace.SelectNode(GetRootGraph(), GetDefaultConfiguration(), identity) == true);
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    QPushButton* editOrNull = propertiesOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphEditBufferSizing"));
+    REQUIRE(editOrNull != nullptr);
+    constexpr int32 RAISED_CAPACITY = 16;
+    QTimer::singleShot(0, &workspace, []() {
+        QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        REQUIRE(dialogOrNull != nullptr);
+        QSpinBox* countOrNull = dialogOrNull->findChild<QSpinBox*>(QStringLiteral("renderGraphBufferStructCount"));
+        QDialogButtonBox* buttonsOrNull = dialogOrNull->findChild<QDialogButtonBox*>();
+        REQUIRE(countOrNull != nullptr);
+        REQUIRE(buttonsOrNull != nullptr);
+        countOrNull->setValue(RAISED_CAPACITY);
+        buttonsOrNull->button(QDialogButtonBox::Apply)->click();
+    });
+    editOrNull->click();
+    const QJsonObject record = FindNode(workspace.GetDocument(), identity).value(key).toObject();
+    CHECK(record.value(QStringLiteral("count")).toInt() == RAISED_CAPACITY);
+    CHECK(record.value(QStringLiteral("world_data")).toBool() == true);
+    CHECK(record.value(QStringLiteral("external_input")).toObject() == external);
+}
+
 TEST_CASE("A detached buffer layout preview stops when its workspace closes", "[editor][render-graph][ray-buffer]")
 {
     // Rebuilding Properties detaches the old rows and deletes them later. A preview whose

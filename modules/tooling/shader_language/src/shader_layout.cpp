@@ -279,7 +279,7 @@ private:
 
     [[nodiscard]] Row statementRow(usize first) const noexcept
     {
-        if (mCells[first].IsStatementStart == false)
+        if (mCells[first].IsStatementStart == false || mCells[first].IsVerbatim == true)
         {
             return {};
         }

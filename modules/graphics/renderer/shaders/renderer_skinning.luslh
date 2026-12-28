@@ -1,0 +1,99 @@
+// Vertex-stage matrix-palette skinning (linear blend) for the skinned raster recipes. Every raster pass of a
+// skinned item (shadow, depth, G-buffer and colour) runs this same code, so their positions agree.
+//
+// Thanks to Ladislav Kavan, Direct Skinning Methods and Deformation Primitives, SIGGRAPH 2014 course "Skinning:
+// Real-time Shape Deformation", part I, sections 2 and 6, https://skinning.org/direct-methods.pdf, for the
+// linear-blend formulation and the inverse-transpose normal. Section 6 also shows that normal's limit: it leaves
+// out the gradient of the weights, so it differs from the deformed surface's normal across a strong bend. A palette
+// entry is component-from-joint times inverse bind; the character's mesh-to-world transform is applied afterwards,
+// once, by the caller.
+//
+// CPU counterpart: TrySkinVertex in ludus/graphics/renderer/skinning.hpp.
+#pragma once
+
+#include "foundation_math.luslh"
+#include "skinning_layout.luslh"
+
+extern slang "renderer_skinning_bindings.slang"
+{
+    StructuredBuffer<uint32x4> skinInfluences;
+    StructuredBuffer<float32x4> skinPalette;
+};
+
+// Rows of the blended bind-mesh to posed-mesh transform.
+struct SkinTransform
+{
+    float32x4 Row0;
+    float32x4 Row1;
+    float32x4 Row2;
+};
+
+struct SkinInfluence
+{
+    uint32x4 Entries;
+    float32x4 Weights;
+};
+
+SkinInfluence LoadSkinInfluence(in uint32 vertexIndex)
+{
+    uint32 word = vertexIndex * LUDUS_SKIN_INFLUENCE_WORDS;
+    SkinInfluence influence = 0;
+    influence.Entries = skinInfluences[word] * uint32x4(LUDUS_SKIN_PALETTE_ROWS);
+    influence.Weights = asfloat(skinInfluences[word + LUDUS_SKIN_INFLUENCE_WEIGHT_WORD]);
+    return influence;
+}
+
+float32x4 BlendSkinRow(in SkinInfluence influence, in uint32 row)
+{
+    return skinPalette[influence.Entries.x + row] * influence.Weights.x +
+        skinPalette[influence.Entries.y + row] * influence.Weights.y +
+        skinPalette[influence.Entries.z + row] * influence.Weights.z +
+        skinPalette[influence.Entries.w + row] * influence.Weights.w;
+}
+
+SkinTransform BlendSkin(in SkinInfluence influence)
+{
+    SkinTransform skin = 0;
+    skin.Row0 = BlendSkinRow(influence, 0);
+    skin.Row1 = BlendSkinRow(influence, 1);
+    skin.Row2 = BlendSkinRow(influence, 2);
+    return skin;
+}
+
+float32x3 TransformSkinPoint(in SkinTransform skin, in float32x3 positionBind)
+{
+    float32x4 position = float32x4(positionBind, 1);
+    return float32x3(dot(skin.Row0, position), dot(skin.Row1, position), dot(skin.Row2, position));
+}
+
+float32x3 TransformSkinVector(in SkinTransform skin, in float32x3 vectorBind)
+{
+    return float32x3(dot(skin.Row0.xyz, vectorBind), dot(skin.Row1.xyz, vectorBind), dot(skin.Row2.xyz, vectorBind));
+}
+
+// The sign of a mirroring blend. A collapsed blend keeps the bind orientation.
+float32 ComputeSkinOrientation(in SkinTransform skin)
+{
+    return dot(skin.Row0.xyz, cross(skin.Row1.xyz, skin.Row2.xyz)) < 0 ? -1.0 : 1.0;
+}
+
+// The normal transforms by the cofactors of the blend, its inverse transpose up to a positive scale after the
+// orientation sign. Unlike the blended linear part this stays perpendicular under nonuniform joint scale.
+float32x3 TransformSkinNormal(in SkinTransform skin, in float32x3 normalBind)
+{
+    float32x3 cofactor0 = cross(skin.Row1.xyz, skin.Row2.xyz);
+    float32x3 cofactor1 = cross(skin.Row2.xyz, skin.Row0.xyz);
+    float32x3 cofactor2 = cross(skin.Row0.xyz, skin.Row1.xyz);
+    return NormalizeOrZero(float32x3(dot(cofactor0, normalBind), dot(cofactor1, normalBind), dot(cofactor2, normalBind)) *
+                           ComputeSkinOrientation(skin));
+}
+
+// A posed-mesh vector in bind-mesh axes, up to a positive scale: the inverse of the blend's linear part.
+float32x3 TransformSkinVectorToBind(in SkinTransform skin, in float32x3 vectorPosed)
+{
+    float32x3 cofactor0 = cross(skin.Row1.xyz, skin.Row2.xyz);
+    float32x3 cofactor1 = cross(skin.Row2.xyz, skin.Row0.xyz);
+    float32x3 cofactor2 = cross(skin.Row0.xyz, skin.Row1.xyz);
+    return (cofactor0 * vectorPosed.x + cofactor1 * vectorPosed.y + cofactor2 * vectorPosed.z) *
+        ComputeSkinOrientation(skin);
+}

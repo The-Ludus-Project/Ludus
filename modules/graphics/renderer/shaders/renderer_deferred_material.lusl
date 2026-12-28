@@ -8,6 +8,7 @@
 // retains L5's CPU-assigned world-space cells and full-list overflow fallback.
 #include "deferred_layout.luslh"
 #define LUDUS_RASTER_CLEAR_COAT_TRIAL 0
+#define LUDUS_SKINNED 0
 #include "renderer_lit.luslh"
 
 struct GBufferOutput
@@ -31,9 +32,9 @@ GBufferOutput PackDeferredMaterial(in SurfaceSample surface)
 }
 
 #if LUDUS_GRAPH_PROBE_GI != 0 || LUDUS_GRAPH_SURFACE_CHART != 0
-// Normal-incidence reflectance of dielectrics, as in ShadeMaterial's diffuse Fresnel weight.
+// Normal-incidence reflectance of dielectrics, as in ShadeMaterial's diffuse weight.
 static const float32 DEFERRED_DIELECTRIC_F0 = 0.04;
-// ShadeMaterial's weight of a baked irradiance in reflected radiance: its Fresnel-weighted Lambert term, or zero when
+// ShadeMaterial's weight of a baked irradiance in reflected radiance: its hemispherical diffuse weight, or zero when
 // the surface faces away from the eye. The resolve adds emission once, so storing a baked term there as this weight
 // keeps the deferred and forward paths' radiance equal while live direct, specular and environment terms still come
 // from the resolve.
@@ -45,8 +46,7 @@ float32x3 ComputeDeferredBakedDiffuseWeight(in SurfaceSample surface)
         return float32x3(0);
     }
     float32x3 f0 = lerp(float32x3(DEFERRED_DIELECTRIC_F0), surface.BaseColor.rgb, surface.Metallic);
-    float32x3 f = f0 + (1.0 - f0) * ComputeFifth(1.0 - nv);
-    return surface.BaseColor.rgb * (1.0 - surface.Metallic) * (1.0 - f) / PI;
+    return surface.BaseColor.rgb * (1.0 - surface.Metallic) * (1.0 - f0) * ComputeLitDiffuseTransmission(nv) / PI;
 }
 #endif
 

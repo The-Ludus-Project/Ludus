@@ -124,6 +124,40 @@
       "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
+  "renderer_lit_skinned": {
+    "source": "renderer_lit_skinned.lusl",
+    "vertex": "VertexMain",
+    "fragment": "FragmentMain",
+    "raster_storage": true,
+    "defines": {
+      "LUDUS_CLUSTERED": 0,
+      "LUDUS_SURFACE_FIDELITY": 0,
+      "LUDUS_AUTHORED_INPUTS": 0,
+      "LUDUS_DEBUG_VIEW": 0,
+      "LUDUS_GRAPH_REALTIME": 0,
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
+    }
+  },
+  "renderer_lit_skinned_shadow": {
+    "source": "renderer_lit_skinned.lusl",
+    "vertex": "VertexMain",
+    "fragment": "ShadowMain",
+    "raster_storage": true,
+    "defines": {
+      "LUDUS_CLUSTERED": 0,
+      "LUDUS_SURFACE_FIDELITY": 0,
+      "LUDUS_AUTHORED_INPUTS": 0,
+      "LUDUS_DEBUG_VIEW": 0,
+      "LUDUS_GRAPH_REALTIME": 0,
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
+    }
+  },
   "renderer_clustered": {
     "source": "renderer_lit.lusl",
     "vertex": "VertexMain",
@@ -454,6 +488,57 @@
       "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
+  "renderer_clustered_authored_skinned": {
+    "source": "renderer_lit_skinned.lusl",
+    "vertex": "VertexMain",
+    "fragment": "FragmentMain",
+    "raster_storage": true,
+    "defines": {
+      "LUDUS_CLUSTERED": 1,
+      "LUDUS_SURFACE_FIDELITY": 1,
+      "LUDUS_AUTHORED_INPUTS": 1,
+      "LUDUS_DEBUG_VIEW": 0,
+      "LUDUS_GRAPH_REALTIME": 0,
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
+    }
+  },
+  "renderer_clustered_authored_skinned_shadow": {
+    "source": "renderer_lit_skinned.lusl",
+    "vertex": "VertexMain",
+    "fragment": "ShadowMain",
+    "raster_storage": true,
+    "defines": {
+      "LUDUS_CLUSTERED": 1,
+      "LUDUS_SURFACE_FIDELITY": 1,
+      "LUDUS_AUTHORED_INPUTS": 1,
+      "LUDUS_DEBUG_VIEW": 0,
+      "LUDUS_GRAPH_REALTIME": 0,
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
+    }
+  },
+  "renderer_clustered_authored_skinned_depth": {
+    "source": "renderer_lit_skinned.lusl",
+    "vertex": "VertexMain",
+    "fragment": "OpaqueDepthMain",
+    "raster_storage": true,
+    "defines": {
+      "LUDUS_CLUSTERED": 1,
+      "LUDUS_SURFACE_FIDELITY": 1,
+      "LUDUS_AUTHORED_INPUTS": 1,
+      "LUDUS_DEBUG_VIEW": 0,
+      "LUDUS_GRAPH_REALTIME": 0,
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
+    }
+  },
   "renderer_deferred_material": {
     "source": "renderer_deferred_material.lusl",
     "vertex": "VertexMain",
@@ -767,5 +852,22 @@
     "source": "renderer_terrain_static.lusl",
     "vertex": "TerrainVertexMain",
     "fragment": "TerrainFragmentMain"
+  },
+  "renderer_motion": {
+    "source": "renderer_motion.lusl",
+    "vertex": "VertexMain",
+    "fragment": "FragmentMain",
+    "defines": {
+      "LUDUS_SKINNED": 0
+    }
+  },
+  "renderer_motion_skinned": {
+    "source": "renderer_motion.lusl",
+    "vertex": "VertexMain",
+    "fragment": "FragmentMain",
+    "raster_storage": true,
+    "defines": {
+      "LUDUS_SKINNED": 1
+    }
   }
 }

@@ -221,6 +221,13 @@ private:
     [[nodiscard]] bool shouldBakeLighting() const noexcept;
     [[nodiscard]] graphics::rhi::RasterStatus prepareBake() noexcept;
     [[nodiscard]] graphics::rhi::RasterStatus prepareBakedSnapshot() noexcept;
+    /// World objects, then foliage parts.
+    [[nodiscard]] foundation::usize getDrawCount() const noexcept;
+    [[nodiscard]] const PreviewObject& getDraw(foundation::usize index) const noexcept;
+#if defined(LUDUS_EDITOR_GPU_PREVIEW)
+    /// Fill the geometry, stand and unique source identity of a foliage draw.
+    void describeFoliage(foundation::usize index, graphics::renderer::SceneItem& outItem) const noexcept;
+#endif
     [[nodiscard]] graphics::rhi::RasterStatus
     makeUnlitItems(foundation::Array<graphics::renderer::SceneItem>& outItems) noexcept;
     [[nodiscard]] graphics::rhi::RasterStatus

@@ -785,6 +785,12 @@ class CpuArtifactBuildTests(unittest.TestCase):
         }]
         portable = cpu.analyze_plan(plan, programs, techniques, {}, closures, snapshot, host=self.host)
         self.assertEqual(portable['violations'], [])
+        # No CPU host can publish into a graph, so an external input never reads as an empty set by accident.
+        plan['passes'][0]['external_inputs'] = [{'port': 'edges', 'slot': 0, 'resource': 'Main/edges'}]
+        external = cpu.analyze_plan(plan, programs, techniques, {}, closures, snapshot, host=self.host)['violations']
+        self.assertEqual(['external_input'], [item['missing_requirement'] for item in external])
+        self.assertIn("port 'edges'", external[0]['repair'])
+        del plan['passes'][0]['external_inputs']
         self.assertTrue(portable['requirements']['software_ray_queries'])
         self.assertFalse(portable['requirements']['hardware_ray_queries'])
 

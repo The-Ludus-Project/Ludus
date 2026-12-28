@@ -31,11 +31,13 @@ namespace renderer = ludus::graphics::renderer;
 namespace rhi = ludus::graphics::rhi;
 using Status = rhi::RasterStatus;
 using namespace ludus::testing::directional;
+// A software adapter compiles the graph's shaders within the first frame.
+constexpr uint64 TIMEOUT_NANOSECONDS = time::Seconds(LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS).Nanoseconds;
 template <class Poll>
 Status Wait(Status status, Poll poll)
 {
     const uint64 start = time::NowTicks();
-    while (status == Status::Pending && time::NowTicks() - start < time::Seconds(30).Nanoseconds)
+    while (status == Status::Pending && time::NowTicks() - start < TIMEOUT_NANOSECONDS)
     {
         threading::SleepFor(time::Milliseconds(1));
         status = poll();

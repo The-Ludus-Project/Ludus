@@ -4,6 +4,7 @@
 #include "internal/render_scene.h"
 
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/runtime/resources/scene.h>
 
 #include <QColor>
@@ -443,10 +444,13 @@ ComputeGgxNormalDistribution(math::Vector3 normal, math::Vector3 halfDirection, 
     const float32 fR = f0R + (1.0F - f0R) * fresnelWeight;
     const float32 fG = f0G + (1.0F - f0G) * fresnelWeight;
     const float32 fB = f0B + (1.0F - f0B) * fresnelWeight;
+    // The lit shader's hemispherical diffuse weight.
+    const float32 diffuseWeight =
+        (1.0F - metallic) * ludus::graphics::renderer::ComputeLitDiffuseTransmission(cosineView);
     math::Vector3 total{
-        environment.X * (input.BaseColorLinear.X * (1.0F - metallic) * (1.0F - fR) + fR),
-        environment.Y * (input.BaseColorLinear.Y * (1.0F - metallic) * (1.0F - fG) + fG),
-        environment.Z * (input.BaseColorLinear.Z * (1.0F - metallic) * (1.0F - fB) + fB),
+        environment.X * (input.BaseColorLinear.X * diffuseWeight * (1.0F - f0R) + fR),
+        environment.Y * (input.BaseColorLinear.Y * diffuseWeight * (1.0F - f0G) + fG),
+        environment.Z * (input.BaseColorLinear.Z * diffuseWeight * (1.0F - f0B) + fB),
     };
     for (const IsolatedPreviewLight& light : lights)
     {

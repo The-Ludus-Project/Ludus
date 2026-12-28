@@ -2,6 +2,7 @@
 
 #include "internal/preview_geometry.h"
 #include "internal/world_coverage.h"
+#include "internal/world_foliage_build.h"
 #include "internal/world_terrain_materials.h"
 
 #include <ludus/foundation/base/compiler.h>
@@ -118,6 +119,35 @@ struct PreviewObject final
     /// Authored coarse part, used only for a positive projected diameter threshold.
     foundation::uint32 FoliageLodMesh = 0;
     foundation::float32 FoliageLodPixels = 0;
+};
+/// One mesh of a foliage species, drawn at every placement of one set.
+struct PreviewFoliagePart final
+{
+    /// Mesh, surface, stand and LOD. Its transform is the identity: the stand holds World matrices.
+    PreviewObject Draw;
+    /// Object the plants grow on; empty for a cooked scene loaded without its World.
+    QString TerrainId;
+    /// Index into RenderScene::FoliageSets.
+    foundation::uint32 Set = 0;
+    /// Persistent species key in the set's pages.
+    foundation::uint64 SpeciesKey = 0;
+    /// Mesh variant of the species in the set's pages.
+    foundation::uint32 Variant = 0;
+    /// Placements in the stand.
+    foundation::uint32 PlantCount = 0;
+    /// Whether distant camera views may thin the placements.
+    bool IsCosmetic = false;
+};
+/// Cooked foliage of one terrain at its World position.
+struct PreviewFoliageSet final
+{
+    foundation::uint64 SourceId = 0;
+    foundation::uint64 DomainId = 0;
+    foundation::uint64 TerrainRevision = 0;
+    foundation::float32 SampleMetres = 1;
+    foundation::math::Vector3 OriginWorld{};
+    /// LUFOL page set.
+    QByteArray Pages;
 };
 struct PreviewCamera final
 {
@@ -261,7 +291,9 @@ struct PreviewAnalyticSurface final
     QString Name;                    ///< Entity name, for messages.
     foundation::uint64 SourceId = 0; ///< ComputeRenderSceneSourceId of Id; kept across save and reopen.
     graphics::renderer::AnalyticSurfaceKind Kind = graphics::renderer::AnalyticSurfaceKind::Sphere;
-    foundation::math::Affine3 ShapeToWorld{};     ///< A sphere's radius is its scale.
+    foundation::math::Affine3 ShapeToWorld{}; ///< A sphere's radius is its scale.
+    bool IsCoveredSideFlipped =
+        false; ///< Already applied to ShapeToWorld. Gizmo candidates still use the authored pose.
     foundation::math::Vector3 BaseColor{1, 1, 1}; ///< Linear reflectance in [0,1].
     foundation::float32 Metallic = 0;             ///< [0,1].
     foundation::float32 Roughness = 1;            ///< Perceptual roughness in [0.045,1].
@@ -293,6 +325,8 @@ struct RenderScene final
     /// Entity names of the authored lights by source ID, for lighting-view menus and legends. Kept through Merge;
     /// imported lights have none.
     QHash<foundation::uint64, QString> LightNames;
+    /// Explicit source wavelengths in metres. The cooked light table omits them, so retain them across switches.
+    QHash<foundation::uint64, foundation::float32> LightWavelengthsWorld;
     /// Imported mesh entity by authored light source. During extraction these lights are fixture-local.
     /// Composition resolves them against the cooked mesh placement and keeps the associations for edits.
     QHash<foundation::uint64, QString> LightFixtures;
@@ -370,6 +404,11 @@ struct RenderScene final
     TerrainMaterialCache TerrainMaterials;
     /// River lines and lake shores of authored water in terrain-local space, by terrain entity.
     QHash<QString, QList<QList<foundation::math::Vector3>>> TerrainWaterLines;
+    /// Cooked foliage by terrain entity, for the Paint Foliage dock and the next incremental cook.
+    WorldFoliageCache Foliage;
+    /// Foliage page sets and the parts drawn from them, after every object.
+    QVector<PreviewFoliageSet> FoliageSets;
+    QVector<PreviewFoliagePart> FoliageParts;
     QVector<PreviewMesh> Meshes;
     QVector<PreviewTexture> Textures;
     QVector<PreviewObject> Objects;
@@ -409,7 +448,8 @@ struct RenderScene final
                                    RenderScene& outScene,
                                    QString& outError,
                                    bool shouldComposeLighting = true,
-                                   const TerrainMaterialCache& previousMaterials = {});
+                                   const TerrainMaterialCache& previousMaterials = {},
+                                   const WorldFoliageCache& previousFoliage = {});
     /// Derive a private capture scene omitting one mesh instance by editor ID. Geometry and material bindings
     /// for the other objects and the original World are preserved. Failure leaves outScene unchanged.
     [[nodiscard]] bool TryExcludeCaptureObject(const QString& objectId, RenderScene& outScene, QString& outError) const;

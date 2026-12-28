@@ -668,7 +668,9 @@ bool ValidBinding(const RasterBinding& binding) noexcept
     const usize slotCount = binding.Visibility == RasterVisibility::Compute ? RASTER_BINDINGS : RASTER_BINDING_COUNT;
     if (binding.Binding >= slotCount || visibility < static_cast<uint8>(RasterVisibility::Vertex) ||
         visibility > static_cast<uint8>(RasterVisibility::Compute) ||
-        (binding.Binding >= RASTER_BINDING_COUNT && binding.Kind != RasterBindingKind::Texture2D) ||
+        (binding.Binding >= RASTER_BINDING_COUNT &&
+         ((binding.Kind != RasterBindingKind::Texture2D && binding.Kind != RasterBindingKind::StorageRead) ||
+          binding.HasDynamicOffset == true)) ||
         (binding.HasDynamicOffset == true && BufferBinding(binding.Kind) == false) || binding.Count == 0 ||
         (binding.Count != 1 && binding.HasDynamicOffset == true) ||
         (binding.Count > 1 &&

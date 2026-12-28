@@ -414,7 +414,10 @@ bool CodeDocumentController::synchronize(bool shouldRestoreView, const CodeDocum
 bool CodeDocumentController::projectWhitespaceChanges(const QString& before, const QString& after)
 {
     CodeWhitespaceMap map;
-    if (CodeWhitespaceMap::Make(before, after, map) == false || map.IsIdentity() == true)
+    const bool isMapped = mEditor.GetLanguage() == CodeLanguage::Lusl
+                              ? CodeWhitespaceMap::MakeForLusl(before, after, map)
+                              : CodeWhitespaceMap::Make(before, after, map);
+    if (isMapped == false || map.IsIdentity() == true)
     {
         return false;
     }
@@ -705,7 +708,8 @@ CodeEditStatus CodeDocumentController::ApplyEditSet(const CodeDocumentIdentity& 
 }
 
 CodeEditStatus CodeDocumentController::ApplyWhitespaceEdits(const CodeDocumentIdentity& expected,
-                                                            BorrowedView<const CodeTextEdit> edits)
+                                                            BorrowedView<const CodeTextEdit> edits,
+                                                            bool hasVerifiedProse)
 {
     if (mHostOrNull == nullptr || mEditor.isReadOnly() == true)
     {
@@ -726,8 +730,13 @@ CodeEditStatus CodeDocumentController::ApplyWhitespaceEdits(const CodeDocumentId
     QString beforeText;
     QString afterText;
     CodeWhitespaceMap map;
-    if (DecodeCodeText(mBytes, beforeText) == false || DecodeCodeText(result, afterText) == false ||
-        CodeWhitespaceMap::Make(beforeText, afterText, map) == false)
+    if (DecodeCodeText(mBytes, beforeText) == false || DecodeCodeText(result, afterText) == false)
+    {
+        return CodeEditStatus::InvalidText;
+    }
+    const bool isMapped = hasVerifiedProse == true ? CodeWhitespaceMap::MakeForLusl(beforeText, afterText, map)
+                                                   : CodeWhitespaceMap::Make(beforeText, afterText, map);
+    if (isMapped == false)
     {
         return CodeEditStatus::InvalidText;
     }
