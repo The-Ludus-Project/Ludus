@@ -372,7 +372,27 @@ EvaluateSideEquation(const ProjectedSpan& projected, const ReferenceStrandSpan& 
     {
         return true;
     }
-    const float32 height = (positionRay.X * speedRay.X + positionRay.Y * speedRay.Y) / speedRay.Z;
+    // A nearly perpendicular tangent magnifies parameter rounding in the plane quotient.
+    // Recover the signed chord instead when that quotient misses the cylinder. Require the
+    // original plane residual too, before clipping or committing the corrected distance.
+    const float32 transverse = positionRay.X * speedRay.X + positionRay.Y * speedRay.Y;
+    float32 height = transverse / speedRay.Z;
+    const float32 radius = ComputeRadius(span, sample.Parameter);
+    const float32 chordSquared = radius * radius - positionRay.X * positionRay.X - positionRay.Y * positionRay.Y;
+    if (math::Abs(height * height - chordSquared) > LUDUS_REFERENCE_STRAND_RADIAL_TOLERANCE * radius * radius)
+    {
+        if (chordSquared < -LUDUS_REFERENCE_STRAND_RELATIVE_ROUNDING * radius * radius)
+        {
+            return false;
+        }
+        const float32 chord = math::Sqrt(math::Max(0.0F, chordSquared));
+        height = height < 0 ? -chord : chord;
+        if (math::Abs(height * speedRay.Z - transverse) >
+            LUDUS_REFERENCE_STRAND_PLANE_TOLERANCE * radius * math::Length(speedRay))
+        {
+            return false;
+        }
+    }
     const uint32 side = height < 0 ? LUDUS_REFERENCE_STRAND_FRONT_HALF : LUDUS_REFERENCE_STRAND_BACK_HALF;
     const float32 distanceRay = positionRay.Z + height;
     const float32 distanceWorld = distanceRay + projected.AnchorDistanceWorld;
@@ -380,12 +400,6 @@ EvaluateSideEquation(const ProjectedSpan& projected, const ReferenceStrandSpan& 
         distanceWorld > inoutHit.DistanceWorld)
     {
         return true;
-    }
-    const float32 radius = ComputeRadius(span, sample.Parameter);
-    const float32 radialSquared = positionRay.X * positionRay.X + positionRay.Y * positionRay.Y + height * height;
-    if (math::Abs(radialSquared - radius * radius) > LUDUS_REFERENCE_STRAND_RADIAL_TOLERANCE * radius * radius)
-    {
-        return false;
     }
     if (StoreCandidate(projected,
                        span,
@@ -465,6 +479,25 @@ EvaluateSideEquation(const ProjectedSpan& projected, const ReferenceStrandSpan& 
     }
     return true;
 }
+// The projected cubic stays inside its control hull. Test the normal of the endpoint
+// chord first, widening the hull for radius and roundoff. A zero chord never rejects.
+[[nodiscard]] bool IsOutsideHull(const ProjectedSpan& projected, float32 radius) noexcept
+{
+    const math::Vector3 chordView = projected.CurveView.Control[CUBIC_DEGREE] - projected.CurveView.Control[0];
+    const math::Vector3 error = projected.PositionErrorView;
+    const float32 margin =
+        math::Abs(chordView.Y) * (radius + 2 * error.X) + math::Abs(chordView.X) * (radius + 2 * error.Y);
+    bool isAbove = true;
+    bool isBelow = true;
+    for (const math::Vector3 pointView : projected.CurveView.Control)
+    {
+        const float32 side = pointView.X * chordView.Y - pointView.Y * chordView.X;
+        isAbove = isAbove == true && side > margin;
+        isBelow = isBelow == true && side < -margin;
+    }
+    return isAbove == true || isBelow == true;
+}
+
 [[nodiscard]] bool HasAxialContinuum(const ProjectedSpan& projected,
                                      const ReferenceStrandSpan& span,
                                      const ReferenceStrandRay& ray) noexcept
@@ -496,6 +529,10 @@ ReferenceStrandIntersection IntersectReferenceStrand(const ReferenceStrandSpan& 
                                                      ReferenceStrandHit& outHit) noexcept
 {
     const ProjectedSpan projected = ProjectSpan(span, ray.RayWorld);
+    if (IsOutsideHull(projected, math::Max(span.StartRadiusWorld, span.EndRadiusWorld)) == true)
+    {
+        return ReferenceStrandIntersection::Miss;
+    }
     if (HasAxialContinuum(projected, span, ray) == true)
     {
         return ReferenceStrandIntersection::Unresolved;

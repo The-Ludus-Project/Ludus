@@ -2649,8 +2649,37 @@ ray queries, interactive preview, triangle instances, analytic lights,
 atmosphere backgrounds, participating media, optical connections and active
 roulette return `Unsupported`. Geometry that exceeds its budget returns
 `CapacityExceeded`; a rejected update preserves the previously accepted
-capture and its samples. Real-time strands, groom authoring and live
-deformation remain separate work.
+capture and its samples.
+
+A [saved World](../development/editor-workspace.md#capture-a-static-groom) can
+supply the spans. `ludus::content::scene_cook::CookStaticGroom` reads a geometry include in two passes. It
+counts before allocating, converts uniform cubic B-splines to Bézier spans
+and publishes the complete array on success. The caller owns the array and
+deducts its storage from the capture's geometry allowance. Source order
+defines identity, so reordering shapes changes IDs. The include remains
+part of the project and must travel with the World.
+
+The strand compute kernel splits each row band into linear tiles of at most
+128 pixels and submits one ray segment per depth per tile.
+This bounds work between submissions on dense locks. Three extra float4
+words per pixel keep the ray, throughput and strand identities on the GPU.
+A terminated pixel retains its status until the final reduction. Only a
+complete valid path commits to the compensated sums. The CPU and GPU first
+reject spans whose projected control hull lies entirely to one side of
+the ray after expansion by the radius and rounding allowance.
+
+For the [Hair Curls comparison](../development/benchmark-scenes.md#reproduce-the-saved-groom-comparison),
+set `BacklightDirectionWorld` to a unit vector toward the backlight.
+An escaping ray multiplies the environment by the square of the positive
+part of its dot product with this vector. Zero disables the multiplier.
+With `ShouldGroupByStrand`, primary escape still goes to Emission. Direct
+collects paths that encounter one distinct strand ID, even across multiple
+spans. Indirect collects paths encountering at least two IDs. This changes
+attribution only. Both options are part of capture identity.
+
+[Raster strand reconstruction](https://github.com/The-Ludus-Project/Ludus/issues/2505)
+and [live deformation](https://github.com/The-Ludus-Project/Ludus/issues/1249)
+remain separate work.
 
 [Strand prototype #1374](https://github.com/The-Ludus-Project/Ludus/issues/1374) ·
 [Chiang et al.](https://media.disneyanimation.com/uploads/production/publication_asset/152/asset/eurographics2016Fur_Smaller.pdf) ·

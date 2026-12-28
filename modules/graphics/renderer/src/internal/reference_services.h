@@ -419,6 +419,8 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
         const internal::ReferenceFiberParameters& material = inoutJob.StrandMaterial;
         data[first] = {material.Absorption.X, material.Absorption.Y, material.Absorption.Z, material.Index};
         data[first + 1] = {material.Variance, material.AzimuthalScale, material.TiltRadians, 0};
+        const math::Vector3 axisWorld = inoutJob.StrandBacklightDirectionWorld;
+        data[first + 2] = {axisWorld.X, axisWorld.Y, axisWorld.Z, inoutJob.ShouldGroupByStrand == true ? 1.0F : 0.0F};
         const usize sceneStart = first + LUDUS_REFERENCE_STRAND_MATERIAL_WORDS;
         if (internal::PackReferenceStrandScene(inoutJob.StrandScene, {data.GetData() + sceneStart, sceneWords}) ==
             false)
@@ -432,7 +434,9 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
     const usize packedBytes = (data.GetSize() + texels.GetSize()) * sizeof(math::Vector4);
     const usize pixels = usize(inoutJob.Description.Width) * inoutJob.Description.Height;
     usize zeroBytes = 0;
-    if (foundation::TryMultiply(pixels, internal::REFERENCE_COMPUTE_PIXEL_BYTES, zeroBytes) == false ||
+    if (foundation::TryMultiply(pixels,
+                                internal::GetComputePixelBytes(inoutJob.StrandScene.Spans.IsEmpty() == false),
+                                zeroBytes) == false ||
         packedBytes > cpuRemaining || zeroBytes > cpuRemaining - packedBytes)
     {
         return Status::CapacityExceeded;
@@ -472,9 +476,10 @@ bool SameReferenceLight(const DirectLight& a, const DirectLight& b) noexcept
     const internal::ReferenceFiberParameters& material = job.StrandMaterial;
     if (description.Spans.IsValid() == false || description.Spans.GetSize() != job.StrandScene.Spans.GetSize() ||
         description.GeometryByteBudget != job.StrandGeometryByteBudget ||
-        description.Absorption != material.Absorption || description.Index != material.Index ||
-        description.Variance != material.Variance || description.AzimuthalScale != material.AzimuthalScale ||
-        description.TiltRadians != material.TiltRadians)
+        description.BacklightDirectionWorld != job.StrandBacklightDirectionWorld ||
+        description.ShouldGroupByStrand != job.ShouldGroupByStrand || description.Absorption != material.Absorption ||
+        description.Index != material.Index || description.Variance != material.Variance ||
+        description.AzimuthalScale != material.AzimuthalScale || description.TiltRadians != material.TiltRadians)
     {
         return false;
     }
@@ -1052,7 +1057,7 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         const foundation::Fingerprint128 geometry =
             foundation::StableFingerprint128({packedSpans, spans.GetSize() * sizeof(ReferenceStrandSpan)});
         constexpr usize PAIR_BYTES = 2 * sizeof(uint64);
-        constexpr usize MATERIAL_SCALARS = 7;
+        constexpr usize MATERIAL_SCALARS = 11;
         constexpr usize STRAND_SIGNATURE_BYTES = 2 * PAIR_BYTES + MATERIAL_SCALARS * sizeof(float32);
         StaticArray<uint8, STRAND_SIGNATURE_BYTES> signature;
         usize at = 0;
@@ -1068,7 +1073,11 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
                                     material.Index,
                                     material.Variance,
                                     material.AzimuthalScale,
-                                    material.TiltRadians})
+                                    material.TiltRadians,
+                                    inoutJob.StrandBacklightDirectionWorld.X,
+                                    inoutJob.StrandBacklightDirectionWorld.Y,
+                                    inoutJob.StrandBacklightDirectionWorld.Z,
+                                    inoutJob.ShouldGroupByStrand == true ? 1.0F : 0.0F})
         {
             PutFloat(signature.GetData() + at, value);
             at += sizeof(value);
@@ -1750,6 +1759,15 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
         {
             return Status::InvalidDescription;
         }
+        constexpr float32 UNIT_LENGTH_TOLERANCE = 0.00001F;
+        const math::Vector3 axisWorld = strands.BacklightDirectionWorld;
+        if (math::IsFinite(axisWorld) == false ||
+            (axisWorld != math::Vector3{} && math::Abs(math::Length(axisWorld) - 1) > UNIT_LENGTH_TOLERANCE))
+        {
+            return Status::InvalidDescription;
+        }
+        job->StrandBacklightDirectionWorld = axisWorld;
+        job->ShouldGroupByStrand = strands.ShouldGroupByStrand;
         job->StrandGeometryByteBudget = strands.GeometryByteBudget;
         const usize geometryBudget = math::Min(strands.GeometryByteBudget, remaining - fixed);
         status = internal::BuildReferenceStrandScene(strands.Spans, geometryBudget, job->StrandScene);

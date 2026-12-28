@@ -364,7 +364,7 @@ endif()
 # do not depend on them, and the reference UI admits only compiled capabilities.
 function(ludus_editor_enable_reference_queries target)
     if(NOT WIN32)
-        ludus_compile_renderer_shaders(TARGET ${target} SHADERS renderer_reference renderer_reference_reduce)
+        ludus_compile_renderer_shaders(TARGET ${target} SHADERS renderer_reference renderer_reference_strand renderer_reference_reduce)
         target_compile_definitions(${target} PUBLIC LUDUS_EDITOR_REFERENCE_COMPUTE=1)
     endif()
     if(NOT WIN32 AND LUDUS_SPIRV_CROSS)
@@ -1005,6 +1005,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/preview_viewport.h
     ${editor_viewport_sources}
     src/render_scene.cpp
+    src/internal/world_static_groom.h src/world_static_groom.cpp
     src/render_graph_luminaire_world.cpp
     src/world_lighting_scene.cpp
     src/render_preview.cpp
@@ -2260,6 +2261,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # ludus_editor_application.
         target_sources(ludus_editor_tests PRIVATE tests/preview_shader_reload_tests.cpp)
         target_sources(ludus_editor_tests PRIVATE tests/viewport_reference_capture_tests.cpp
+            tests/static_groom_tests.cpp
             tests/reference_comparison_tests.cpp
             tests/rendering_experiment_tests.cpp
             tests/reconstruction_comparison_tests.cpp)
@@ -2270,7 +2272,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         endif()
         get_target_property(editor_reference_cold_timeout Ludus::GraphicsRenderer LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS)
         target_include_directories(ludus_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/tests")
-        set_source_files_properties(tests/viewport_reference_capture_tests.cpp tests/render_graph_preview_tests.cpp
+        set_source_files_properties(tests/viewport_reference_capture_tests.cpp tests/static_groom_tests.cpp tests/render_graph_preview_tests.cpp
             tests/world_aperture_tests.cpp tests/reconstruction_comparison_tests.cpp PROPERTIES COMPILE_DEFINITIONS
             "LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS=${editor_reference_cold_timeout}")
         target_sources(ludus_editor_tests PRIVATE tests/viewport_performance_tests.cpp tests/viewport_density_tests.cpp
@@ -2758,6 +2760,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "[reference-compute][sample-presets]" --durations yes)
         add_test(NAME ludus_editor_reference_project_provider COMMAND ludus_editor_tests
             "[reference-compute][project-provider]" --durations yes)
+        add_test(NAME ludus_editor_reference_static_groom COMMAND ludus_editor_tests
+            "[reference-compute][static-groom]" --durations yes)
         add_test(NAME ludus_editor_reference_skin_bust COMMAND ludus_editor_tests
             "[reference-compute][skin-bust]" --durations yes)
         add_test(NAME ludus_editor_reference_aperture_power COMMAND ludus_editor_tests
@@ -2766,7 +2770,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "[reference-compute][virtual-detector]" --durations yes)
         set_tests_properties(ludus_editor_reference_emissive_patches ludus_editor_reference_oracle_parity
             ludus_editor_reference_sample_presets ludus_editor_reference_project_provider
-            ludus_editor_reference_skin_bust ludus_editor_reference_aperture_power
+            ludus_editor_reference_static_groom ludus_editor_reference_skin_bust ludus_editor_reference_aperture_power
             ludus_editor_reference_virtual_detector
             PROPERTIES LABELS "unit;editor;gpu" TIMEOUT "${editor_reference_case_timeout}" SKIP_RETURN_CODE 4
             ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
