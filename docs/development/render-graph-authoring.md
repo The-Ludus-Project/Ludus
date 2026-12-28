@@ -7423,6 +7423,8 @@ test `ludus_sdk_planar_mask` compares with plane geometry written out by hand. T
 (`planar_mask_tests.cpp`) compare membership, edges and sides with
 [planar constructive geometry](../modules/foundation/geometry.md), which shares no code with masks,
 and the field of a double slit with the sum of two Fresnel–Kirchhoff slits. The
+[shipped double-slit World](../architecture/scene-source-format.md#analytic-diffraction-controls)
+compares four edges with an exact solution of the same model. The
 [coverage ledger](gpu-coverage-ledger.md) records the adapters.
 
 ### Measure a field on a virtual detector
@@ -7611,7 +7613,7 @@ fields and powers with references that share no code with the renderer:
 The GPU cases (`render_graph_virtual_detector_tests.cpp`) compare every cell of the
 installed template with the CPU reference, and repeat the measurement from another
 inspection camera, which must reproduce every record bit for bit. The
-[shipped knife-edge and slit Worlds](../architecture/scene-source-format.md#analytic-diffraction-controls)
+[shipped knife-edge, slit and double-slit Worlds](../architecture/scene-source-format.md#analytic-diffraction-controls)
 repeat the comparison from saved files, in the Editor and in an installed SDK program.
 The [coverage ledger](gpu-coverage-ledger.md) records the adapters.
 

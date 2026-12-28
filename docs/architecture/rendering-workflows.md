@@ -41,7 +41,7 @@ model cannot be mistaken for an acceleration speedup.
 **Proposed workflow for [the optical bench](rendering-algorithms.md#reusable-utd-test-bench).**
 Use the [analytic controls](scene-source-format.md#analytic-diffraction-controls)
 as the first saved experiments: the
-[knife-edge and single-slit Worlds](../development/editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
+[knife-edge, single-slit and double-slit Worlds](../development/editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
 ship with the engine. Keep a single measurement graph open.
 
 1. Open the knife-edge World. Inspect the point source, mask and detector

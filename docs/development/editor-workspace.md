@@ -5951,9 +5951,9 @@ the estimate. Opening the slit instead reports a missing geometry mapping.
 See [the integral and limits](render-graph-authoring.md#qualify-an-incoherent-source-at-a-knife-edge)
 before interpreting the draw.
 
-#### Measure the shipped knife edge and slit
+#### Measure the shipped diffraction Worlds { #measure-the-shipped-knife-edge-and-slit }
 
-`tests/scenes/diffraction/virtual-detector` holds two Worlds that are ready to measure.
+`tests/scenes/diffraction/virtual-detector` holds three Worlds that are ready to measure.
 Each has one point source at (0, 0, 0.5) m, a screen at z = 0 and a 0.8 m square
 detector at z = −1 m with 121 × 121 cells and a 5 mm wavelength. Nothing else is in
 them, so they need no wall, mesh or import.
@@ -5962,27 +5962,37 @@ them, so they need no wall, mesh or import.
 | --- | --- | --- |
 | `authoring/knife-edge.world.json` | **Knife** covers x < 0 | x > 0 |
 | `authoring/single-slit.world.json` | **Left screen** covers x < −0.025 m, **Right screen** covers x > 0.025 m | 50 mm, centred |
+| `authoring/double-slit.world.json` | **Double-slit screen**, one [planar mask](#place-a-planar-mask) | Two of 40 mm, centred at x = ±0.10 m, with 160 mm of screen between them |
 
 1. Choose **File → Open Project** and select that folder. To use the
-   Worlds in your own project, copy the two files into its `authoring` folder instead.
+   Worlds in your own project, copy the files into its `authoring` folder instead.
 2. Choose **World → Open World…**, then `authoring/knife-edge.world.json`.
 3. Open **Reference… → Detector** and choose **Measure**. At x = 0 the relative power is
    one quarter. In the lit half it ripples around 1, and in the shadow it falls towards 0.
 4. Open `authoring/single-slit.world.json` and measure again. The power is symmetric
-   about x = 0 and peaks at about 1.32 there.
-5. To move a boundary, select a screen and change **Position X** in **Properties**. The
-   edge is at the entity's origin. Clear **Enabled** on **Right screen** to go from two
-   boundaries to one. Choose **Apply Changes**, then measure.
-6. To move the window, change the detector's **Position**. The boundaries stay in place.
-7. **Undo** restores each edit. **Save** writes both the screen and the detector to the
+   about x = 0 and peaks at about 1.32 there. To move a boundary, select a screen and
+   change **Position X** in **Properties**. The edge is at the entity's origin. Clear
+   **Enabled** on **Right screen** to go from two boundaries to one. Choose **Apply
+   Changes**, then measure.
+5. Open `authoring/double-slit.world.json` and measure. Its source and detector are those
+   of the single slit; only the screen differs. The source is directly visible for
+   0.24 m < |x| < 0.36 m, and the shaded centre holds weak fringes.
+6. Select **Double-slit screen** and change the gap or a width in **Analytic Surface**:
+   **Opening 1 end** and **Opening 2 begin** bound the gap. **Position X** and **Scale X**
+   move and stretch the whole screen. Choose **Apply Changes**, then measure. Properties
+   refuses openings that touch, overlap or are inverted, names the repair and keeps the
+   World and its measurement as they were.
+7. To move the window, change the detector's **Position**. The boundaries stay in place.
+8. **Undo** restores each edit. **Save** writes both the screen and the detector to the
    World, and a reopened World measures the same values.
-8. To compare with the GPU, follow step 3 of
+9. To compare with the GPU, follow step 3 of
    [Measure a field on a virtual detector](#measure-a-field-on-a-virtual-detector).
 
-![Relative power along the middle row of the detector. Behind the knife edge it rises through 0.25 at x = 0 to a first maximum of 1.37 and then oscillates around 1. Behind the slit it peaks at 1.32 at x = 0 and falls to small side lobes. Points of the exact solution lie on both curves](../assets/editor/virtual-detector-diffraction-worlds.png)
+![Relative power of the three Worlds along y = 0, and the phase of the double slit's field. Behind the knife edge the power rises through 0.25 at x = 0 to 1.37 and then oscillates around 1. The slit peaks at 1.32. The double slit has two fringed bands where the source is directly visible, and weak fringes between them](../assets/editor/virtual-detector-diffraction-worlds.png)
 
-The curves are the saved Worlds' measurements. The points are the exact solution, which
-shares no code with the measurement.
+The curves are the graph's measurements of the saved Worlds. The points are the exact
+solution, which shares no code with the measurement. The dashed line is a deliberately
+wrong double slit without interference.
 
 To build the knife edge from an empty project:
 
@@ -5994,6 +6004,9 @@ To build the knife edge from an empty project:
    and **Columns** and **Rows** to 121. Apply the changes, save and measure.
 5. For the slit, set **Position X** of the half-plane to −0.025. Add a second **Analytic
    Half-Plane** and set its **Position X** to 0.025.
+6. For the double slit, delete both half-planes and choose **Add World Preset → Analytic
+   Planar Mask**. Set **Mask openings** to 2, **Opening 1 begin** to −0.12 and **Opening 1
+   end** to −0.08. The second opening starts at 0.08 to 0.12.
 
 A detector takes at most 65,536 samples, so 121 × 121 cells allow only one footprint
 sample. To average each cell over 4 × 4 points, set **Columns** and **Rows** to 61 first.
