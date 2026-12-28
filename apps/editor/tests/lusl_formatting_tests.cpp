@@ -273,7 +273,7 @@ TEST_CASE("Whitespace maps keep a position with its token", "[editor][text][lusl
     CodeWhitespaceMap map;
     CHECK(CodeWhitespaceMap::Make(u"a = b;", u"a = c;", map) == false);
     CHECK(CodeWhitespaceMap::Make(u"a b", u"a b c", map) == false);
-    CHECK(CodeWhitespaceMap::Make(u"", u"a", map) == false);
+    CHECK(CodeWhitespaceMap::Make(QStringView{}, u"a", map) == false);
     REQUIRE(CodeWhitespaceMap::Make(u"a b", u"a b", map) == true);
     CHECK(map.IsIdentity() == true);
     CHECK(map.MapCaret(2) == 2);
