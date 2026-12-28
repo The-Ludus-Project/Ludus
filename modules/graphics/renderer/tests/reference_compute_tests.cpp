@@ -2,6 +2,7 @@
 #include "../shaders/wave_connection_layout.h"
 #include "../src/internal/spectral_sensor.h"
 #include "anisotropic_ggx_oracle.h"
+#include "anisotropic_ltc_trial.h"
 #include "baseline_renderer_reference.h"
 #include "baseline_renderer_reference_optical.h"
 #include "baseline_renderer_reference_permuted.h"
@@ -14,6 +15,7 @@
 #include "l6_scene.h"
 #include "material_program_fixtures.h"
 #include "microfacet_random_walk.h"
+#include "reference_hdr_check.h"
 #include "renderer_composite.h"
 #include "renderer_flat.h"
 #include "renderer_lit.h"
@@ -52,11 +54,13 @@
 #include <ludus/graphics/rhi/rhi.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/interfaces/catch_interfaces_capture.hpp>
 
 #include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 // CPU oracle / GPU-compute parity for the RT1 reference integral. Both paths read
 // the same addressed Philox dimensions, so matching samples follow matching paths;
@@ -650,6 +654,16 @@ void Capture(Session& inoutSession,
     REQUIRE(outPixels.TryResize(usize(description.Width) * description.Height) == true);
     REQUIRE(inoutSession.Renderer.CopyReferencePixels(capture, outPixels.GetData(), outPixels.GetSize()) == S::Ready);
     REQUIRE(inoutSession.Renderer.GetReferenceCaptureInfo(capture, outInfo) == S::Ready);
+    // check_reference_hdr.py pairs the two traversals of one request by name and selects cases by the test's name.
+    const std::string name =
+        rr::test::MakeRequestName(Catch::getResultCapture().getCurrentTestName(), description, outInfo);
+    const std::string traversal = std::string(".") + rr::test::GetSettingName(outInfo.Traversal);
+    rr::test::CheckReferenceHdr(inoutSession.Renderer, capture, description, name + traversal);
+    rr::test::CheckExtendedReferenceHdr(inoutSession.Renderer,
+                                        inoutSession.Snapshot,
+                                        capture,
+                                        description,
+                                        name + ".partial" + traversal);
     REQUIRE(inoutSession.Renderer.Release(capture) == S::Ready);
 }
 struct Comparison final
@@ -7806,12 +7820,7 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
         SKIP(skipReasonOrNull);
     }
     namespace format = ludus::content::scene_format;
-    namespace oracle = ludus::renderer_tests;
-    constexpr float32 WIDE_ALPHA = 0.7F;
-    constexpr float32 NARROW_ALPHA = 0.25F;
-    constexpr float32 MINIMUM_X_METERS = 0.5F;
-    constexpr float32 MAXIMUM_X_METERS = 0.9F;
-    constexpr float32 HALF_HEIGHT_METERS = 0.2F;
+    namespace trial = ludus::renderer_tests::brush;
     constexpr usize QUADRATURE_SIDE = 96;
     constexpr uint32 CAPTURE_EXTENT = 16;
     constexpr uint32 SAMPLES_PER_PIXEL = 32;
@@ -7819,25 +7828,29 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
     constexpr usize QUAD_COUNT = 2;
     StaticArray<QuadItem, QUAD_COUNT> quads;
     QuadItem& plane = quads[0];
-    plane = MakeWhiteMetalPlane(0.5F);
+    plane = MakeWhiteMetalPlane(trial::ROUGHNESS);
     plane.Model = format::MaterialModel::AnisotropicMetal;
-    plane.ConductorAlpha = WIDE_ALPHA;
-    plane.BitangentAlpha = NARROW_ALPHA;
-    plane.TangentWorld = {1, 0, 0, 1};
+    plane.BitangentAlpha = trial::NARROW_ALPHA;
     QuadItem& emitter = quads[1];
     emitter.CornersWorld = {{
-        {MINIMUM_X_METERS, -HALF_HEIGHT_METERS, -1},
-        {MAXIMUM_X_METERS, -HALF_HEIGHT_METERS, -1},
-        {MAXIMUM_X_METERS, HALF_HEIGHT_METERS, -1},
-        {MINIMUM_X_METERS, HALF_HEIGHT_METERS, -1},
+        {trial::LEFT, -trial::HALF_HEIGHT, -1},
+        {trial::RIGHT, -trial::HALF_HEIGHT, -1},
+        {trial::RIGHT, trial::HALF_HEIGHT, -1},
+        {trial::LEFT, trial::HALF_HEIGHT, -1},
     }};
     emitter.Model = format::MaterialModel::Diffuse;
     emitter.BaseColor = {};
     emitter.Emission = {1, 1, 1};
     emitter.IsEmissionTwoSided = false;
-    for (const bool isTurned : {false, true})
+    StaticArray<trial::Sweep, trial::VIEW_COUNT> cpu{};
+    StaticArray<trial::Sweep, trial::VIEW_COUNT> gpu{};
+    StaticArray<trial::Sweep, trial::VIEW_COUNT> quadrature{};
+    for (usize index = 0; index < trial::BRUSH_COUNT; ++index)
     {
-        plane.AnisotropyRotationRadians = isTurned == true ? math::kPiF * 0.5F : 0;
+        const trial::Brush brush = trial::BRUSHES[index];
+        plane.ConductorAlpha = brush.IsEqual == true ? trial::NARROW_ALPHA : trial::WIDE_ALPHA;
+        plane.TangentWorld = {1, 0, 0, brush.IsMirrored == true ? -1.0F : 1.0F};
+        plane.AnisotropyRotationRadians = float32(math::DegreesToRadians(brush.Degrees));
         for (Session* session : {&sessions.Cpu, &sessions.Gpu})
         {
             REQUIRE(session->Renderer.Release(session->Snapshot) == S::Ready);
@@ -7847,35 +7860,12 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
                                       quads.GetSize(),
                                       session->Snapshot) == S::Ready);
         }
-        const oracle::DistributionWidths widths =
-            isTurned == true ? oracle::DistributionWidths{float64(NARROW_ALPHA), float64(WIDE_ALPHA)}
-                             : oracle::DistributionWidths{float64(WIDE_ALPHA), float64(NARROW_ALPHA)};
-        for (const float64 angle : {0.0, 45.0})
+        for (usize row = 0; row < trial::VIEW_COUNT; ++row)
         {
+            const float64 angle = trial::VIEWS[row];
             const math::Vector3 view = MakeTangentDirection(angle);
-            const math::Vector3d viewTangent =
-                oracle::NormalizeAnisotropyProbe({float64(view.X), float64(view.Y), float64(view.Z)});
-            constexpr float64 WIDTH_METERS = float64(MAXIMUM_X_METERS) - float64(MINIMUM_X_METERS);
-            constexpr float64 HEIGHT_METERS = 2 * float64(HALF_HEIGHT_METERS);
-            constexpr float64 CELL_AREA_METERS_SQUARED =
-                WIDTH_METERS * HEIGHT_METERS / (QUADRATURE_SIDE * QUADRATURE_SIDE);
-            float64 expected = 0;
-            for (usize row = 0; row < QUADRATURE_SIDE; ++row)
-            {
-                const float64 y = (float64(row) + 0.5) / QUADRATURE_SIDE * HEIGHT_METERS - float64(HALF_HEIGHT_METERS);
-                for (usize column = 0; column < QUADRATURE_SIDE; ++column)
-                {
-                    const float64 x =
-                        float64(MINIMUM_X_METERS) + (float64(column) + 0.5) / QUADRATURE_SIDE * WIDTH_METERS;
-                    const math::Vector3d displacementTangent{x, y, 1};
-                    const math::Vector3d lightTangent = oracle::NormalizeAnisotropyProbe(displacementTangent);
-                    // cos(theta) / r^2 converts each area cell to solid angle; the second cosine projects it.
-                    const float64 geometry =
-                        lightTangent.Z * lightTangent.Z / math::Dot(displacementTangent, displacementTangent);
-                    expected += oracle::EvaluateWhiteDirectionalBrdf(widths, viewTangent, lightTangent) * geometry *
-                                CELL_AREA_METERS_SQUARED;
-                }
-            }
+            const float64 expected = trial::IntegrateRectangle(angle, brush, QUADRATURE_SIDE);
+            quadrature[row][index] = expected;
             // A tiny window keeps the rays near the quadrature point and lets the GPU trace 8192 paths
             // across pixels instead of waiting for 8192 sequential sample submissions.
             rr::ReferenceCaptureDescription capture =
@@ -7897,10 +7887,24 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
                     sum += float64(pixel.Radiance.X);
                 }
                 const float64 radiance = sum / float64(pixels.GetSize());
-                CAPTURE(isTurned, angle, expected, radiance, info.Traversal);
+                (session == &sessions.Cpu ? cpu : gpu)[row][index] = radiance;
+                CAPTURE(brush.Degrees, brush.IsMirrored, brush.IsEqual, angle, expected, radiance, info.Traversal);
+                SUCCEED("RT1 " << angle << " " << brush.Degrees << " " << brush.IsMirrored << " " << brush.IsEqual
+                               << " " << (session == &sessions.Cpu ? "cpu" : "gpu") << " " << radiance << " "
+                               << expected);
                 CHECK(math::Abs(radiance - expected) <= 0.035 * expected);
             }
         }
+    }
+    for (usize row = 0; row < trial::VIEW_COUNT; ++row)
+    {
+        const float64 axis = trial::MeasureAxis(quadrature[row]);
+        const float64 cpuAxis = trial::MeasureAxis(cpu[row]);
+        const float64 gpuAxis = trial::MeasureAxis(gpu[row]);
+        CAPTURE(row, axis, cpuAxis, gpuAxis);
+        CHECK(math::Abs(cpuAxis - axis) < 2);
+        CHECK(math::Abs(gpuAxis - axis) < 2);
+        SUCCEED("RT1 axis " << trial::VIEWS[row] << " " << axis << " " << cpuAxis << " " << gpuAxis);
     }
 }
 
@@ -10868,6 +10872,36 @@ TEST_CASE("Reference skin at zero scattering distance is the metallic/roughness 
     }
 }
 
+namespace
+{
+/// Print the backend and adapter of a recorded skin capture, as gpu_coverage.py reads them from a CTest log.
+void ReportSkinAdapter(rhi::DeviceHandle device)
+{
+    rhi::DeviceInfo info;
+    REQUIRE(rhi::GetDeviceInfo(device, info) == rhi::DeviceStatus::Ready);
+    const char* backend = "";
+    switch (info.Startup.SelectedBackend)
+    {
+        case rhi::Backend::Vulkan:
+            backend = "Vulkan";
+            break;
+        case rhi::Backend::WebGPU:
+            backend = "WebGPU";
+            break;
+        case rhi::Backend::WebGL2:
+            backend = "WebGL 2";
+            break;
+        case rhi::Backend::Metal:
+            backend = "Metal";
+            break;
+        case rhi::Backend::Direct3D12:
+            backend = "D3D12";
+            break;
+    }
+    WARN(backend << " adapter: " << info.Adapter.Name.GetData());
+}
+} // namespace
+
 TEST_CASE("Reference skin spreads light across a shadow edge by the normalized diffusion profile on CPU and GPU",
           "[renderer][gpu][reference-compute][skin]")
 {
@@ -10882,8 +10916,13 @@ TEST_CASE("Reference skin spreads light across a shadow edge by the normalized d
     MediumDevice devices;
     if (StartMediumDevice(devices) == false)
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] No supported reference renderer adapter");
     }
+    if (devices.HasGpu == false)
+    {
+        WARN("[capability-unavailable:compute-storage] Only the CPU skin shadow-edge profile is available");
+    }
+    ReportSkinAdapter(devices.Device);
     const rr::DirectLight light = MakeSkinLight(SKIN_OBLIQUE_LIGHT_DIRECTION);
     rr::ReferenceCaptureDescription capture = MakeSkinCapture(1, SKIN_FIRST_SEED);
     capture.Lights = &light;
@@ -11610,6 +11649,7 @@ void CheckReferenceSkinSlab(float32 thicknessWorld, math::Vector3 baseColour = S
     {
         WARN("[capability-unavailable:compute-storage] Only the CPU skin slab sweep is available");
     }
+    ReportSkinAdapter(devices.Device);
 
     // This Lambertian scale is the existing half-space profile's closed form.
     const Double3 diffuse =
@@ -11779,6 +11819,24 @@ TEST_CASE("Reference skin preserves the half-space slab control", "[renderer][gp
     CheckReferenceSkinSlab(SLAB_HALF_SPACE_WORLD);
 }
 
+namespace
+{
+/// Print one implementation's raw per-seed AOV means, the evidence recorded for each backend (renderer-systems.md,
+/// "Metal finite-slab validation").
+void ReportSkinSeedMeans(const char* implementation, const SkinSeedImages& images)
+{
+    for (usize seed = 0; seed < REFERENCE_SEED_COUNT; ++seed)
+    {
+        const ImageMeans means = MeasureImage(images[seed]);
+        WARN(implementation << " seed " << SKIN_FIRST_SEED + seed << " emission " << means.Emission.X << " "
+                            << means.Emission.Y << " " << means.Emission.Z << ", direct " << means.Direct.X << " "
+                            << means.Direct.Y << " " << means.Direct.Z << ", indirect " << means.Indirect.X << " "
+                            << means.Indirect.Y << " " << means.Indirect.Z << ", radiance " << means.Radiance.X << " "
+                            << means.Radiance.Y << " " << means.Radiance.Z);
+    }
+}
+} // namespace
+
 TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several depths",
           "[renderer][gpu][reference-compute][skin]")
 {
@@ -11793,12 +11851,13 @@ TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several d
     MediumDevice devices;
     if (StartMediumDevice(devices) == false)
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] No supported reference renderer adapter");
     }
     if (devices.HasGpu == false)
     {
-        SKIP("GPU compute storage is unavailable");
+        SKIP("[capability-unavailable:compute-storage] The lit-room skin comparison needs GPU compute storage");
     }
+    ReportSkinAdapter(devices.Device);
     // A skin slab facing the camera, a white Lambertian wall at an angle beside it and a one-sided emitter that lights
     // both, under a coloured environment.
     Array<SkinSceneItem> scene;
@@ -11830,6 +11889,12 @@ TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several d
             SkinSeedImages cpu;
             SkinSeedImages gpu;
             CaptureSkinSeeds(devices, capture, cpu, gpu);
+            WARN("Skin lit room, depth " << depth << ", "
+                                         << (sampling == rr::ReferenceLightSampling::UniformArea
+                                                 ? "UniformArea"
+                                                 : "SeparateDirectional"));
+            ReportSkinSeedMeans("CPU", cpu);
+            ReportSkinSeedMeans("GPU", gpu);
             ImageMeans means = MeasureImage(cpu[0]);
             CAPTURE(means.Direct.X, means.Indirect.X, means.Radiance.X);
             CHECK(means.Direct.X > 0);

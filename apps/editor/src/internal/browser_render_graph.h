@@ -29,6 +29,8 @@ public:
     [[nodiscard]] const QImage& GetImage() const noexcept;
     [[nodiscard]] foundation::uint64 GetImageSerial() const noexcept;
     [[nodiscard]] const QByteArray& GetImageWorld() const noexcept;
+    [[nodiscard]] foundation::uint64 GetImageWorldRevision() const noexcept;
+    [[nodiscard]] foundation::uint64 GetImageValidationRequest() const noexcept;
     [[nodiscard]] const QString& GetStatus() const noexcept;
 
 private:
@@ -70,13 +72,18 @@ private:
     QSize mOutputSize;
     Phase mPhase = Phase::Idle;
     foundation::uint64 mWorldRevision = 0;
+    foundation::uint64 mValidationRequest = 0;
     foundation::uint64 mSequencePreviewRevision = 0;
     foundation::uint64 mCameraRevision = 0;
     foundation::uint64 mSceneRevision = 0;
     foundation::uint64 mPreparedGeneration = 0;
     foundation::uint64 mRenderedGeneration = 0;
     foundation::uint64 mRenderedRevision = 0;
+    foundation::uint64 mRenderedWorldRevision = 0;
+    foundation::uint64 mRenderedValidationRequest = 0;
     foundation::uint64 mImageSerial = 0;
+    foundation::uint64 mImageWorldRevision = 0;
+    foundation::uint64 mImageValidationRequest = 0;
     foundation::uint32 mColorResource = 0;
     foundation::uint32 mCameraCount = 0;
     bool mIsActivationReady = false;
@@ -84,6 +91,7 @@ private:
     bool mHasDisplayViews = false;
     bool mHasRejected = false;
     QImage mImage;
+    QByteArray mPreparedWorld;
     QByteArray mRenderedWorld;
     QByteArray mImageWorld;
 };

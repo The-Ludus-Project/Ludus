@@ -54,6 +54,17 @@ struct Vector4
     [[nodiscard]] friend constexpr bool operator==(const Vector4&, const Vector4&) = default;
 };
 
+// --- Vector2d (double; for plane coordinates) -------------------------------
+/// Binary64 pair in a two-dimensional space named by its owner.
+struct Vector2d
+{
+    float64 X = 0.0; ///< First component.
+    float64 Y = 0.0; ///< Second component.
+
+    /// Componentwise equality; positive and negative zero compare equal.
+    [[nodiscard]] friend constexpr bool operator==(const Vector2d&, const Vector2d&) = default;
+};
+
 // --- Vector3d (double; for large-coordinate work) ---------------------------
 struct Vector3d
 {
@@ -183,6 +194,40 @@ struct Vector3d
 }
 
 // ===========================================================================
+// Vector2d arithmetic (ordinary; no range-robustness claim)
+// ===========================================================================
+/// Componentwise sum.
+[[nodiscard]] constexpr Vector2d operator+(Vector2d a, Vector2d b) noexcept
+{
+    return Vector2d{a.X + b.X, a.Y + b.Y};
+}
+/// Componentwise difference.
+[[nodiscard]] constexpr Vector2d operator-(Vector2d a, Vector2d b) noexcept
+{
+    return Vector2d{a.X - b.X, a.Y - b.Y};
+}
+/// Componentwise negation.
+[[nodiscard]] constexpr Vector2d operator-(Vector2d v) noexcept
+{
+    return Vector2d{-v.X, -v.Y};
+}
+/// Product with a scalar.
+[[nodiscard]] constexpr Vector2d operator*(Vector2d v, float64 s) noexcept
+{
+    return Vector2d{v.X * s, v.Y * s};
+}
+/// Sum of the componentwise products.
+[[nodiscard]] constexpr float64 Dot(Vector2d a, Vector2d b) noexcept
+{
+    return a.X * b.X + a.Y * b.Y;
+}
+/// Z component of the cross product of (x, y, 0); positive when b turns counterclockwise from a.
+[[nodiscard]] constexpr float64 Cross(Vector2d a, Vector2d b) noexcept
+{
+    return a.X * b.Y - a.Y * b.X;
+}
+
+// ===========================================================================
 // Vector3d arithmetic (ordinary; robust length in the .cpp)
 // ===========================================================================
 [[nodiscard]] constexpr Vector3d operator+(Vector3d a, Vector3d b) noexcept
@@ -222,6 +267,11 @@ struct Vector3d
 
 // --- Finite checks ----------------------------------------------------------
 [[nodiscard]] constexpr bool IsFinite(Vector2 v) noexcept
+{
+    return IsFinite(v.X) && IsFinite(v.Y);
+}
+/// Whether both components are finite.
+[[nodiscard]] constexpr bool IsFinite(Vector2d v) noexcept
 {
     return IsFinite(v.X) && IsFinite(v.Y);
 }

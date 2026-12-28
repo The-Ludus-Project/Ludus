@@ -10,6 +10,9 @@ outputs:
   validation_tier:
     description: Whether this run is the cheap integration tier, full batch tier, or standalone nightly tier.
     value: ${{ steps.classify.outputs.validation_tier }}
+  advisory_only:
+    description: Whether a nightly run needs only the advisory analysis, because a batch validated its commit.
+    value: ${{ steps.classify.outputs.advisory_only }}
   objcxx_changed:
     description: Whether an integration PR changes an Objective-C++ (.mm) source the macOS job analyzes.
     value: ${{ steps.classify.outputs.objcxx_changed }}
@@ -33,6 +36,7 @@ runs:
       env:
         NATIVE_REQUIRED: ${{ steps.classify.outputs.native_required }}
         VALIDATION_TIER: ${{ steps.classify.outputs.validation_tier }}
+        ADVISORY_ONLY: ${{ steps.classify.outputs.advisory_only }}
         OBJCXX_CHANGED: ${{ steps.classify.outputs.objcxx_changed }}
         OBJCXX_EDITOR: ${{ steps.classify.outputs.objcxx_editor }}
       run: |
@@ -43,6 +47,10 @@ runs:
         case "$VALIDATION_TIER" in
           full|integration|nightly) ;;
           *) echo 'Missing or invalid CI validation tier.' >&2; exit 1 ;;
+        esac
+        case "$ADVISORY_ONLY" in
+          true|false) ;;
+          *) echo 'Missing or invalid nightly analysis routing output.' >&2; exit 1 ;;
         esac
         for value in "$OBJCXX_CHANGED" "$OBJCXX_EDITOR"; do
           case "$value" in

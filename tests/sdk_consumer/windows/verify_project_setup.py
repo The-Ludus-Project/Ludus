@@ -46,6 +46,12 @@ def verify(workspace):
     # now driven by the generated Ninja presets and the real repair CLI.
     cmake = (FIXTURE / "CMakeLists.txt").read_text()
     cmake = cmake.replace('find_package(Ludus', 'set(EXPECTED_FLAVOR "${LUDUS_PROJECT_SDK_FLAVOR}")\n\nfind_package(Ludus', 1)
+    # Record the evaluated include list and the linked imported target for
+    # both generators, including the actual configuration chosen by MSBuild.
+    cmake += """
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/sdk-inputs-$<CONFIG>.txt"
+    CONTENT "$<TARGET_FILE:Ludus::GraphicsRhi>\\n$<JOIN:$<TARGET_PROPERTY:ludus_windows_sdk_smoke,INCLUDE_DIRECTORIES>,\\n>")
+"""
     (project / "CMakeLists.txt").write_text(cmake)
     shutil.copyfile(FIXTURE / "smoke.cpp", project / "smoke.cpp")
     (project / "shaders").mkdir()
@@ -103,12 +109,26 @@ def verify(workspace):
     profile = "windows-msvc-profile"
     sdk = installed / "Profile"
     moved = workspace / "moved SDK Profile"
-    sdk.rename(moved)
-    # The command-line SDK takes precedence over the old path in the VS preset.
-    visual_studio = WINDOWS_VISUAL_STUDIO_PREFIX + "profile"
-    run("run", project, "--profile", visual_studio, "--sdk", moved, contains="SDK inputs changed; reconfiguring")
-    visual_studio_cache = project / "out/build" / visual_studio / "CMakeCache.txt"
-    assert Path(cache_value(visual_studio_cache, "Ludus_DIR")).is_relative_to(moved)
+    shutil.copytree(sdk, moved)
+    profiles = (profile, WINDOWS_VISUAL_STUDIO_PREFIX + "profile")
+    for selected in profiles:
+        run("build", project, "--profile", selected, "--sdk", moved, contains="SDK inputs changed; reconfiguring")
+        tree = project / "out/build" / selected
+        directory = cache_value(tree / "CMakeCache.txt", "Ludus_DIR")
+        if not directory or Path(directory) != moved / "lib/cmake/Ludus":
+            raise RuntimeError(f"{selected} kept the wrong package: {directory}")
+        inputs = tree / f"sdk-inputs-{WINDOWS_CONFIGURATIONS['Profile']}.txt"
+        archive, *includes = map(Path, inputs.read_text(encoding="utf-8").splitlines())
+        if not archive.is_file() or not archive.is_relative_to(moved) or moved / "include" not in includes:
+            raise RuntimeError(f"{selected} used unexpected SDK inputs: {archive}, {includes}")
+        if any(path.is_relative_to(sdk) for path in includes):
+            raise RuntimeError(f"{selected} still includes files from {sdk}")
+        print(f"{selected}: {directory}, {moved / 'include'}, {archive}", flush=True)
+    sdk.rename(workspace / "withdrawn Profile")
+    for selected in profiles:
+        output = run("run", project, "--profile", selected, "--sdk", moved)
+        if "--fresh" in output or "--clean-first" in output:
+            raise RuntimeError(f"{selected} did not reuse the selected SDK")
     check_read_only(project, profile, fails=True)
     args = ("repair", project, "--tools", ROOT, "--profile", profile, "--sdk", moved)
     run(*args, contains="100% tests passed")

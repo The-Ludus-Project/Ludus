@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import runtime_profile
+import runtime_profile_history as history
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -791,6 +792,9 @@ class Execution(unittest.TestCase):
             ROOT, "test-profile", self.build, self.output, [(scenario, None)], {"gpu", "gpu-apple-m5"},
             compiler="clang", device="Apple M5 (8 GPU cores), Metal, macOS 26.6", runner=FakeRunner([RHI_OUTPUT]),
             system_gpus=lambda: system)
+        fixture = json.loads((self.output / "report.json").read_text())["scenarios"][0]["fixture"]
+        self.assertEqual(fixture["parser"], scenario.parser)
+        self.assertEqual(fixture["requires"], ["gpu"])
         self.assertEqual(report["device"]["declared"], "Apple M5 (8 GPU cores), Metal, macOS 26.6")
         self.assertEqual(report["device"]["gpu_classes"], ["gpu-apple-m5"])
         self.assertEqual(report["device"]["system_reported"], system)
@@ -943,6 +947,121 @@ class Comparison(unittest.TestCase):
         current = copy.deepcopy(baseline)
         current["scenarios"][0]["status"] = "failed"
         self.assertEqual(runtime_profile.compare(current, baseline), {})
+
+
+class HostedHistory(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    @staticmethod
+    def report(day, value=100):
+        report = Comparison.report({"a_ns": [value - 0.1, value, value + 0.1]})
+        report.update(created_utc=f"2026-01-{day:02}T12:00:00Z", git={"commit": str(day), "dirty": False},
+                      ci={"GITHUB_RUN_ID": str(day), "RUNNER_ENVIRONMENT": "github-hosted",
+                          "GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main",
+                          "ImageOS": "ubuntu24", "ImageVersion": "one"},
+                      preset="linux-clang-profile", compiler="clang 23", percentile_method="nearest-rank",
+                      host={"processor": "CPU", "logical_cpus": 4, "machine": "x86_64",
+                            "system": "Linux", "release": "6.1"},
+                      device={"declared": None, "engine_adapters": []}, host_conditions={"cpu_boost": True})
+        report["scenarios"][0].update(command=["sample"], fixture={"target": "sample"}, repetitions=3, warmup=1)
+        return report
+
+    def write(self, report, name="nightly.json"):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(report))
+        return path
+
+    def test_cli_detects_cumulative_drift_but_no_individual_step(self):
+        reports = [self.report(day, 100 * 1.03 ** step) for step, day in enumerate((1, 7, 13, 19, 25, 29))]
+        for before, after in zip(reports, reports[1:]):
+            self.assertFalse(runtime_profile.compare(after, before)["sample"]["a_ns"]["notable"])
+        baseline = self.write(reports[0], "reference.json")
+        nightly = self.write(reports[-1])
+        newer = self.report(31)
+        newer["ci"]["ImageVersion"] = "two"
+        command = [sys.executable, ROOT / "scripts/python/engine.py", "profile-engine",
+                   "--baseline", baseline, "--review-drift", nightly, self.write(newer, "newer.json")]
+        result = subprocess.run(command, capture_output=True, text=True, check=True)
+        review = json.loads(result.stdout)
+        self.assertEqual(review["timing_policy"], "report-only")
+        self.assertEqual(review["nightly"]["run_id"], "29")
+        self.assertEqual(review["gaps"][0]["reasons"], ["ImageVersion"])
+        delta = review["comparison"]["sample"]["a_ns"]
+        self.assertTrue(delta["notable"])
+        self.assertAlmostEqual(delta["fraction"], 1.03 ** 5 - 1)
+
+    def test_no_delta_for_short_window_or_changed_identity(self):
+        baseline = self.write(self.report(1), "reference.json")
+        for group, key, value in [
+                (None, "created_utc", "2026-01-29T11:59:59Z"), ("host", "processor", "other"),
+                ("host", "release", "other"), ("ci", "ImageVersion", None), ("ci", "GITHUB_EVENT_NAME", "push"),
+                ("device", "engine_adapters", [{"name": "other"}]), ("host_conditions", "cpu_boost", False),
+                (None, "percentile_method", "legacy"), (None, "compiler", "clang 24"),
+                (None, "preset", "macos-clang-profile")]:
+            with self.subTest(field=key):
+                current = self.report(29, 150)
+                (current[group] if group else current)[key] = value
+                review = history.review([self.write(current)], baseline)
+                self.assertEqual(review["verdict"], "gap")
+                self.assertTrue(review["gaps"][0]["reasons"])
+                self.assertEqual(review["comparison"], {})
+
+    def test_fixture_gap_is_local_to_the_changed_scenario(self):
+        earlier = self.report(1)
+        earlier["scenarios"].append(dict(earlier["scenarios"][0], id="second"))
+        del earlier["host_conditions"]
+        baseline = self.write(earlier, "reference.json")
+        current = self.report(29, 150)
+        current["scenarios"].append(dict(current["scenarios"][0], id="second"))
+        for key, value in (("command", ["sample", "--larger"]), ("fixture", None), ("status", "failed"),
+                           ("environment", {"LUDUS_MODE": "other"}), ("metrics", {})):
+            with self.subTest(field=key):
+                changed = copy.deepcopy(current)
+                changed["scenarios"][0][key] = value
+                review = history.review([self.write(changed)], baseline)
+                self.assertIn("sample", review["scenario_gaps"])
+                self.assertEqual(set(review["comparison"]), {"second"})
+
+    @patch("runtime_profile_history.subprocess.run")
+    def test_archive_publishes_original_bytes_once_per_lane_and_month(self, run):
+        ubuntu = self.write(self.report(1), "runtime-profile-ubuntu/report.json")
+        macos = self.report(1)
+        macos["preset"] = "macos-clang-profile"
+        macos["scenarios"][0]["status"] = "failed"
+        self.write(macos, "runtime-profile-macos/report.json")
+        run.return_value = SimpleNamespace(returncode=1, stderr="release not found")
+        history.archive(self.root, "1", "1")
+        create = run.call_args.args[0]
+        self.assertEqual(create[:3], ["gh", "release", "create"])
+        self.assertIn("--latest=false", create)
+        self.assertEqual(create[-1].name, "ubuntu-2026-01.report.json")
+        self.assertEqual(create[-1].read_bytes(), ubuntu.read_bytes())
+        self.assertFalse((self.root / "macos-2026-01.report.json").exists())
+        run.reset_mock()
+        run.return_value = SimpleNamespace(returncode=0, stdout=json.dumps({"assets": [{"name": create[-1].name}]}))
+        self.write(self.report(2), "runtime-profile-ubuntu/report.json")
+        macos = self.report(2)
+        macos["preset"] = "macos-clang-profile"
+        self.write(macos, "runtime-profile-macos/report.json")
+        history.archive(self.root, "2", "2")
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args.args[0], ["gh", "release", "upload", history.ARCHIVE,
+                                                 self.root / "macos-2026-01.report.json"])
+
+    @patch("runtime_profile_history.subprocess.run")
+    def test_archive_rejects_other_runs_and_does_not_publish_on_lookup_error(self, run):
+        self.write(self.report(1), "runtime-profile-ubuntu/report.json")
+        with self.assertRaisesRegex(runtime_profile.ProfileError, "provenance"):
+            history.archive(self.root, "1", "2")
+        run.assert_not_called()
+        run.return_value = SimpleNamespace(returncode=1, stderr="access denied")
+        with self.assertRaisesRegex(runtime_profile.ProfileError, "access denied"):
+            history.archive(self.root, "1", "1")
+        self.assertEqual(run.call_count, 1)
 
 
 if __name__ == "__main__":

@@ -117,13 +117,16 @@ with the installed CLI and, where indicated, the Editor.
 
 Track reference protection in [#4253](https://github.com/The-Ludus-Project/Ludus/issues/4253) and automatic selection in [#4255](https://github.com/The-Ludus-Project/Ludus/issues/4255).
 
-**Current gap.** With `ludus --store X project create` and an explicit SDK
-inside X, the fixture saved the correct local override but X listed no
-project using it. Dry-run prune proposed removing that entry. Creation can
-publish to X while `create.py` and `project_setup.py` use a default
-`SdkStore()` for references or resolution. Separately, the Editor calls
-`select_repair_sdk` for automatic repair. CLI repair without `--sdk` can
-resolve the same missing prefix that Check Setup just flagged.
+**Original failures.** Creation could publish an engine to the requested store
+but record project references in the default store. Separately, CLI repair
+without `--sdk` resolved the missing prefix that Check Setup had just flagged.
+
+CLI `repair` and `update` without `--sdk` now call the Editor's
+`select_repair_sdk` with the requested profile and effective store.
+A project using a locked release keeps resolving its digest on later runs.
+Only an explicit choice or a local engine selection creates an override.
+The [acceptance record](../development/project-sdk-workflow-evidence.md#automatic-cli-repair-after-an-engine-moves-4255)
+covers recovery after a checkout moves.
 
 **Decision.** Resolve the store once using `--store`, then
 `LUDUS_SDK_STORE`, then `XDG_DATA_HOME` or the platform default.
@@ -173,19 +176,39 @@ durability across power loss.
 
 Track configured build identity in [#4256](https://github.com/The-Ludus-Project/Ludus/issues/4256) and World Release in [#4257](https://github.com/The-Ludus-Project/Ludus/issues/4257).
 
-**Current gap.** Editing only a public header left `resolve.compute_stamp`
-unchanged in a fixture. The stamp covers selected CMake files, the manifest
-and libraries. The saved prefix does not participate in the comparison.
-`operations.py` forces and checks the selected `Ludus_DIR` for Visual Studio
-profiles only. Check whether a repaired Ninja preset or cache still points to an earlier
-SDK after an explicit switch. Build checks the stamp before compilation and releases the tree lock
-before Run locates the executable.
+For native project builds, the CLI, Editor and live Play compare the resolved
+install with the build tree. A version 2 stamp in
+`.cmake/.ludus-sdk-stamp.json` records the canonical SDK prefix, variant
+and a digest of the relative names and contents of these installed inputs.
+
+- `share/Ludus/LudusSdkManifest.json`
+- All files under `include/`, including generated policy headers
+- CMake files and static archives (`.cmake`, `.a`, `.lib`) under `lib/`,
+  including bundled package exports
+
+A repaired preset supplies its compiler, build tool and dependency search
+paths. The selected SDK replaces the first search root and sets
+`Ludus_DIR` for both Ninja and Visual Studio. A missing or stale cache,
+a changed SDK or a legacy stamp triggers one fresh configure and a clean
+build. A configure-only command leaves the clean step pending. This also
+rebuilds objects when an edited header retains its original timestamp.
+An unchanged CLI build reuses the configured tree, including for a locked
+store install. Each project keeps its own build outputs.
+
+The tools check the CMake cache and SDK again after building. Run holds
+the tree lock through artifact selection and checks again before launch.
+If a check fails, finish the SDK installation and retry the build. Never
+update the install concurrently with a build. The checks observe changes
+at operation boundaries and cannot detect a temporary edit restored between
+checks. External dependency contents and host tool binaries are outside
+the SDK digest. Run project repair after moving tools or changing those
+dependencies.
 
 The [macOS World package](../development/game-packaging-publishing.md#package-a-built-in-raster-world-on-macos)
-has a related risk. `release.py` selects the Release SDK for the player and
-script compiler. For a bound render graph, `world_release.bound_graph_tools`
-resolves the project's default profile and store again. A Development
-selection can supply different shader helpers or block the cook if missing.
+carries the selected Release SDK through player, render script and graph
+preparation. The graph cook reads shader helpers and recipes from that SDK
+and host tools from the Release preset. The project default still governs
+Build & Preview. See [World graph package identities](playable-world-workflow.md#play-a-world-with-its-bound-render-graph).
 
 **Decision.** Carry one resolved SDK through each operation. Compare its
 canonical prefix, profile, toolchain, public headers, exported CMake inputs

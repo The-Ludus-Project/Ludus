@@ -4,10 +4,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import stat
 import sys
+from subprocess import SubprocessError
+
+from .errors import ToolingError
 
 MANIFEST = Path("config/startup.toml")
 STARTUP = Path(".ludus/startup.config.json")
@@ -44,7 +48,11 @@ def unique_fields(pairs):
     return fields
 
 
-def read_selection(root: Path) -> dict | None:
+class _ChangedSource(ValueError):
+    """A well-formed selection needs fresh source bytes."""
+
+
+def read_selection(root: Path, *, check_inputs: bool = True) -> dict | None:
     """Check a cooked selection without modifying the project or starting a tool."""
     if not is_configured(root):
         return None
@@ -64,7 +72,8 @@ def read_selection(root: Path) -> dict | None:
         inputs = selection["inputs"]
         if type(inputs) is not dict or MANIFEST.as_posix() not in inputs or len(inputs) > MAX_INPUTS:
             raise ValueError("invalid cooked input list")
-        verify_inputs(root, inputs)
+        if check_inputs:
+            verify_inputs(root, inputs)
         return selection
     except (OSError, ValueError, KeyError, TypeError, RecursionError, RuntimeError) as error:
         raise ValueError(f"Project configuration is missing or stale ({error}). Open Configuration and Cook Startup.") from error
@@ -77,14 +86,20 @@ def verify_inputs(root: Path, inputs: dict) -> None:
                 or any(character in name for character in ("\\", ":", "\0"))
                 or Path(name).suffix != ".toml" or type(digest) is not str or not SHA256.fullmatch(digest)):
             raise ValueError("invalid cooked source entry")
-        if hashlib.sha256(read_file(root, root / name)).hexdigest() != digest:
-            raise ValueError(f"{name} changed since cooking")
+    # A new manifest can remove a previously selected file. Check it before opening old paths.
+    for name in sorted(inputs, key=lambda entry: entry != MANIFEST.as_posix()):
+        if hashlib.sha256(read_file(root, root / name)).hexdigest() != inputs[name]:
+            raise _ChangedSource(f"{name} changed since cooking")
 
 
 def launch_arguments(root: Path, arguments: list[str]) -> list[str]:
     """Keep authored argument order and append the project's checked GameHost inputs."""
     root = root.resolve()
-    if read_selection(root) is None:
+    return _arguments(root, arguments, read_selection(root))
+
+
+def _arguments(root: Path, arguments: list[str], selection: dict | None) -> list[str]:
+    if selection is None:
         return arguments
     if any(argument.split("=", 1)[0] in MANAGED_FLAGS for argument in arguments):
         raise ValueError("Remove --config, --startup-config and --preferences from Project Settings → Arguments; "
@@ -100,10 +115,53 @@ def launch_arguments(root: Path, arguments: list[str]) -> list[str]:
     return selected
 
 
-def cook_project(root: Path, validator: Path, profile: str, device: str | None, quality: str | None) -> None:
-    # Only explicit Cook needs tomllib, the cooker or the matching native validator.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/configuration"))
-    from cook import cook_startup, encode, publish
+def prepare_editor_launch(root: Path, arguments: list[str], validator: str) -> tuple[list[str], bool]:
+    """Repair changed TOML only on explicit Editor launch. Never infer a missing selection."""
+    root = root.resolve()
+    selection = read_selection(root, check_inputs=False)
+    result = _arguments(root, arguments, selection)
+    if selection is None:
+        return result, False
+    try:
+        verify_inputs(root, selection["inputs"])
+    except _ChangedSource:
+        if sys.version_info < (3, 11):
+            raise ValueError("Restart the Editor with Python 3.11+ to recook config/startup.toml.")
+        tool = Path(validator)
+        if not tool.is_absolute() or not tool.is_file() or not os.access(tool, os.X_OK):
+            raise ValueError("Build or install ludus-config from the matching SDK, then select it in "
+                             "Configuration → Cook Startup and retry launch.")
+        try:
+            cook_project(root, tool, selection["profile"], selection["device"], selection["quality"],
+                         expected=selection)
+        except (OSError, ValueError, SubprocessError, ToolingError, RuntimeError, ImportError) as error:
+            raise ValueError(f"Cannot recook config/startup.toml: {error}. Repair the input and retry launch.") from error
+        return launch_arguments(root, arguments), True
+    except (OSError, ValueError, RuntimeError) as error:
+        raise ValueError(f"Cannot check startup inputs: {error}. Repair the file and retry launch.") from error
+    return result, False
+
+
+def _cooker():
+    directory = str(Path(__file__).resolve().parents[3] / "tools/configuration")
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
+    import cook
+    return cook
+
+
+def manifest_choices(root: Path) -> dict[str, list[str]]:
+    """Read names before the first cook, without starting a validator or touching .ludus."""
+    manifest = root / MANIFEST
+    if manifest.parent.is_symlink() or manifest.is_symlink() or not manifest.is_file():
+        raise ValueError("Use a regular project file at config/startup.toml.")
+    document = _cooker().read_manifest(manifest)
+    return {name: list(document.get(name, {})) for name in ("profiles", "devices", "qualities")}
+
+
+def cook_project(root: Path, validator: Path, profile: str, device: str | None, quality: str | None,
+                 *, expected: dict | None = None) -> None:
+    cooker = _cooker()
     from .buildlock import BuildTreeLock
 
     destination = root / STARTUP
@@ -113,19 +171,19 @@ def cook_project(root: Path, validator: Path, profile: str, device: str | None, 
     observed: dict[Path, str] = {}
     manifest = root / MANIFEST
     with BuildTreeLock(destination.parent / "configuration"):
-        document = json.loads(cook_startup(manifest, destination, validator, profile, device, quality,
-                                          observed=observed))
+        if expected is not None and read_selection(root, check_inputs=False) != expected:
+            raise ValueError("The saved startup selection changed. Reload Saved Inputs and retry.")
+        document = json.loads(cooker.cook_startup(manifest, destination, validator, profile, device, quality,
+                                                  observed=observed))
         inputs = {source.relative_to(root).as_posix(): digest for source, digest in sorted(observed.items())}
         document["selection"] = {"profile": profile, "device": device, "quality": quality, "inputs": inputs}
-        publish(destination, encode(document), lambda: verify_inputs(root, inputs))
+        cooker.publish(destination, cooker.encode(document), lambda: verify_inputs(root, inputs))
 
 
 def main() -> int:
-    from subprocess import SubprocessError
-    from .errors import ToolingError
-
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
+    parser.add_argument("--choices", action="store_true")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("check")
     cook = actions.add_parser("cook")
@@ -136,11 +194,14 @@ def main() -> int:
     arguments = parser.parse_args()
     try:
         root = arguments.project.resolve(strict=True)
+        if arguments.choices and sys.version_info >= (3, 11):
+            print(json.dumps(manifest_choices(root)))
         if arguments.action == "cook":
             cook_project(root, arguments.validator.resolve(), arguments.profile, arguments.device, arguments.quality)
         selection = read_selection(root)
-        print(json.dumps(selection, ensure_ascii=False))
-    except (OSError, ValueError, SubprocessError, ToolingError) as error:
+        if not arguments.choices:
+            print(json.dumps(selection, ensure_ascii=False))
+    except (OSError, ValueError, SubprocessError, ToolingError, ImportError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
         return 1
     return 0

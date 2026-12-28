@@ -228,7 +228,7 @@ void StartFolderRequest(QWidget* owner,
     request->Completed = loaded;
     request->Target = emscripten::val::global("EventTarget").new_();
     const QWeakPointer<FolderRequest> weak(request);
-    // Thanks to Qt Group, qstdweb::EventCallback (Qt 6.10.3): events dispatched from
+    // Thanks to Qt Group, qstdweb::EventCallback (Qt 6.11.3): events dispatched from
     // JavaScript promises reach the editor through Qt's suspend/resume dispatcher,
     // never as a nested Wasm call (the same adapter as the document imports).
     request->Picked = QSharedPointer<qstdweb::EventCallback>::create(

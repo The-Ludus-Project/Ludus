@@ -376,7 +376,9 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
     }
     foundation::Array<JointSlot> joints;
     foundation::Array<JointState> jointStates;
-    if (joints.TryResize(settings.MaxJoints) == false || jointStates.TryResize(settings.MaxJoints) == false)
+    foundation::Array<uint64> suppressedBodyPairs;
+    if (joints.TryResize(settings.MaxJoints) == false || jointStates.TryResize(settings.MaxJoints) == false ||
+        suppressedBodyPairs.TryResize(settings.MaxJoints) == false)
     {
         return Status::AllocationFailure;
     }
@@ -467,6 +469,7 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
     mSleepStates = foundation::Move(sleepStates);
     mJoints = foundation::Move(joints);
     mJointStates = foundation::Move(jointStates);
+    mSuppressedBodyPairs = foundation::Move(suppressedBodyPairs);
     mBodies = foundation::Move(bodies);
     mFreeBodies = foundation::Move(freeBodies);
     mAttachments = foundation::Move(attachments);

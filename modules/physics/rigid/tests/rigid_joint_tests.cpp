@@ -2,7 +2,10 @@
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/physics/rigid/checkpoint.h>
+#include <ludus/physics/rigid/contacts.h>
+#include <ludus/physics/rigid/continuous.h>
 #include <ludus/physics/rigid/joints.h>
+#include <ludus/physics/rigid/solver.h>
 
 using namespace ludus::physics::rigid;
 using namespace ludus::physics::rigid::test;
@@ -287,4 +290,258 @@ TEST_CASE("A slider limit stops an effort-bounded drive at the admitted range", 
     CHECK(state.IsMotorSaturated);
     CHECK(math::Abs(fixture.GetState(body).Pose.PositionWorld.X + LOWER_LIMIT_METERS) < MAXIMUM_TRAVEL_ERROR_METERS);
     CHECK(math::Abs(fixture.GetState(body).LinearVelocityWorld.X) < MAXIMUM_TRAVEL_ERROR_METERS / DEFAULT_TICK_SECONDS);
+}
+
+namespace
+{
+constexpr float64 LINK_SPACING_METERS = 0.4;
+constexpr uint32 LINK_POINT_CAPACITY = 8;
+
+JointDescription MakeLink(BodyHandle first, BodyHandle second)
+{
+    return
+    {
+        .Kind = JointKind::Ball,
+        .FirstBody = first,
+        .SecondBody = second,
+        .FirstFrame = { .PositionBody = {LINK_SPACING_METERS * 0.5, 0, 0} },
+        .SecondFrame = { .PositionBody = {-LINK_SPACING_METERS * 0.5, 0, 0} },
+        .ShouldCollideConnected = false,
+    };
+}
+
+void RecordChain(bool shouldCollide, uint64 ticksPerPresentation, RouteHashes& outHashes)
+{
+    WorldFixture fixture(
+    {
+        .GravityWorld = {},
+        .MaxContactPairs = 2,
+        .MaxContactPoints = LINK_POINT_CAPACITY,
+        .MaxSolverRows = LINK_POINT_CAPACITY * CONTACT_POINT_ROW_COUNT,
+        .MaxIslands = TEST_BODY_CAPACITY,
+        .MaxJoints = 2,
+    });
+    RigidWorld& world = fixture.World;
+    const BodyHandle first = fixture.CreateDynamic(fixture.Capsule, {});
+    const BodyHandle middle = fixture.CreateDynamic(fixture.Capsule, {LINK_SPACING_METERS, 0, 0});
+    const BodyHandle last = fixture.CreateDynamic(fixture.Capsule, {2 * LINK_SPACING_METERS, 0, 0});
+    JointDescription left = MakeLink(first, middle);
+    JointDescription right = MakeLink(middle, last);
+    left.ShouldCollideConnected = shouldCollide;
+    right.ShouldCollideConnected = shouldCollide;
+    QueueJoint(world, right);
+    JointHandle joint;
+    REQUIRE(world.TryEnqueueCreateJoint({ .Key = { .Sequence = 1 }, .Description = left }, joint) == Status::Success);
+    while (world.GetNextTick() < ROUTE_TICKS)
+    {
+        for (uint64 update = 0; update < ticksPerPresentation && world.GetNextTick() < ROUTE_TICKS; ++update)
+        {
+            const uint64 tick = world.GetNextTick();
+            StepSuccess(world);
+            outHashes[tick] = world.ComputeStateHash();
+            if (tick == 0)
+            {
+                CHECK(world.GetContactDiagnostics().PairCount == (shouldCollide == true ? 2 : 0));
+                CHECK(world.GetContactDiagnostics().JointSuppressedPairCount == (shouldCollide == true ? 0 : 2));
+            }
+        }
+    }
+}
+} // namespace
+
+TEST_CASE("Connected capsules replay at two presentation rates with either contact policy", "[rigid][joints]")
+{
+    CHECK(JointDescription{}.ShouldCollideConnected == true);
+    for (const bool shouldCollide : {false, true})
+    {
+        RouteHashes sixtyHertz{};
+        RouteHashes thirtyHertz{};
+        RecordChain(shouldCollide, 1, sixtyHertz);
+        RecordChain(shouldCollide, 2, thirtyHertz);
+        CHECK(sixtyHertz == thirtyHertz);
+    }
+}
+
+TEST_CASE("Ball joint activation retires contacts and removal starts fresh after restore", "[rigid][joints]")
+{
+    WorldFixture fixture(
+    {
+        .GravityWorld = {},
+        .MaxContactPairs = 1,
+        .MaxContactPoints = LINK_POINT_CAPACITY,
+        .Solver = { .Response = ContactResponse::DetectOnly },
+        .MaxJoints = 1,
+    });
+    RigidWorld& world = fixture.World;
+    const BodyHandle first = fixture.CreateDynamic(fixture.Capsule, {});
+    const BodyHandle second = fixture.CreateDynamic(fixture.Capsule, {LINK_SPACING_METERS, 0, 0});
+    JointCreateCommand create{ .Key = { .TargetTick = 1 }, .Description = MakeLink(first, second) };
+    RigidWorldCheckpoint checkpoint;
+    REQUIRE(checkpoint.TryReserve(world) == Status::Success);
+    REQUIRE(checkpoint.TryCapture(world) == Status::Success);
+    JointHandle joint;
+    REQUIRE(world.TryEnqueueCreateJoint(create, joint) == Status::Success);
+    const uint64 pending = world.ComputeStateHash();
+    REQUIRE(checkpoint.TryRestore(world) == Status::Success);
+    create.Description.ShouldCollideConnected = true;
+    REQUIRE(world.TryEnqueueCreateJoint(create, joint) == Status::Success);
+    CHECK(world.ComputeStateHash() != pending);
+    REQUIRE(checkpoint.TryRestore(world) == Status::Success);
+    create.Description.ShouldCollideConnected = false;
+    REQUIRE(world.TryEnqueueCreateJoint(create, joint) == Status::Success);
+    REQUIRE(world.TryEnqueueDestroyJoint({ .Key = { .TargetTick = 2 }, .Joint = joint }) == Status::Success);
+    StepSuccess(world);
+    const ContactDiagnostics& contacts = world.GetContactDiagnostics();
+    const usize initialPoints = contacts.PointCount;
+    REQUIRE(initialPoints > 0);
+    REQUIRE(checkpoint.TryCapture(world) == Status::Success);
+    StepSuccess(world);
+    CHECK(contacts.TestedPairCount == 0);
+    CHECK(contacts.JointSuppressedPairCount == 1);
+    CHECK(contacts.PointCount == 0);
+    CHECK(contacts.GetRetiredPointCount(ContactRetirement::Separated) == initialPoints);
+    const uint64 joined = world.ComputeStateHash();
+    StepSuccess(world);
+    CHECK(contacts.NewPointCount == initialPoints);
+    CHECK(contacts.PersistedPointCount == 0);
+    const uint64 detached = world.ComputeStateHash();
+    REQUIRE(checkpoint.TryRestore(world) == Status::Success);
+    StepSuccess(world);
+    CHECK(world.ComputeStateHash() == joined);
+    StepSuccess(world);
+    CHECK(world.ComputeStateHash() == detached);
+}
+
+TEST_CASE("A broken joint releases its pair on the next tick", "[rigid][joints]")
+{
+    WorldFixture fixture(
+    {
+        .GravityWorld = {},
+        .MaxContactPairs = 1,
+        .MaxContactPoints = LINK_POINT_CAPACITY,
+        .Solver = { .Response = ContactResponse::DetectOnly },
+        .MaxJoints = 1,
+    });
+    RigidWorld& world = fixture.World;
+    const BodyHandle first = fixture.CreateDynamic(fixture.Capsule, {});
+    const BodyHandle second = fixture.CreateDynamic(fixture.Capsule, {LINK_SPACING_METERS, 0, 0});
+    // Offset the anchors so the ball joint develops a reaction even without gravity.
+    QueueJoint(world,
+               {
+                   .Kind = JointKind::Ball,
+                   .FirstBody = second,
+                   .SecondBody = first,
+                   .BreakForceNewtons = 1,
+                   .ShouldCollideConnected = false,
+               });
+    StepSuccess(world);
+    REQUIRE(ReadJoint(world).HasBroken == true);
+    CHECK(world.GetContactDiagnostics().JointSuppressedPairCount == 1);
+    StepSuccess(world);
+    CheckNoJoints(world);
+    CHECK(world.GetContactDiagnostics().PairCount == 1);
+}
+
+TEST_CASE("Removing only the final suppressing joint consumes pair capacity transactionally", "[rigid][joints]")
+{
+    WorldFixture fixture(
+    {
+        .GravityWorld = {},
+        .MaxContactPairs = 1,
+        .MaxContactPoints = LINK_POINT_CAPACITY,
+        .Solver = { .Response = ContactResponse::DetectOnly },
+        .MaxJoints = 2,
+    });
+    RigidWorld& world = fixture.World;
+    const BodyHandle first = fixture.CreateDynamic(fixture.Capsule, {});
+    const BodyHandle middle = fixture.CreateDynamic(fixture.Capsule, {LINK_SPACING_METERS, 0, 0});
+    fixture.CreateDynamic(fixture.Capsule, {2 * LINK_SPACING_METERS, 0, 0});
+    const JointDescription link = MakeLink(first, middle);
+    const JointHandle firstJoint = QueueJoint(world, link);
+    JointHandle secondJoint;
+    REQUIRE(world.TryEnqueueCreateJoint(
+                {
+                    .Key =
+                    {
+                        .Sequence = 1,
+                    },
+                    .Description = link,
+                },
+                secondJoint) == Status::Success);
+    REQUIRE(world.TryEnqueueDestroyJoint({ .Key = { .Sequence = 2 }, .Joint = firstJoint }) == Status::Success);
+    StepSuccess(world);
+    CHECK(world.GetContactDiagnostics().PairCount == 1);
+    CHECK(world.GetContactDiagnostics().JointSuppressedPairCount == 1);
+    REQUIRE(world.TryEnqueueDestroyJoint({ .Key = { .TargetTick = 1 }, .Joint = secondJoint }) == Status::Success);
+    const uint64 pending = world.ComputeStateHash();
+    const StepResult failed = world.Step();
+    REQUIRE(failed.Result == Status::CapacityExceeded);
+    CHECK(failed.ExhaustedTable == ContactTable::Pairs);
+    CHECK(failed.RequiredCount == 2);
+    CHECK(world.ComputeStateHash() == pending);
+    CHECK(ReadJoint(world).Joint == secondJoint);
+    REQUIRE(world.TryGrowContactCapacity({ .Pairs = 2 }) == Status::Success);
+    StepSuccess(world);
+    CHECK(world.GetContactDiagnostics().PairCount == 2);
+    CheckNoJoints(world);
+}
+
+TEST_CASE("Static sweeps respect joint filtering even when discrete detection is disabled", "[rigid][joints]")
+{
+    WorldFixture fixture({ .GravityWorld = {}, .MaxContinuousBodies = 1, .MaxJoints = 1 });
+    RigidWorld& world = fixture.World;
+    const BodyColliderDescription collider{ .Shape = fixture.Sphere };
+    BodyHandle anchor;
+    BodyHandle moving;
+    REQUIRE(world.TryCreateBody({ .Motion = MotionType::Static, .Colliders = {&collider, 1} }, anchor) ==
+            Status::Success);
+    REQUIRE(world.TryCreateBody({ .Colliders = {&collider, 1}, .Continuous = ContinuousMode::AgainstStatic }, moving) ==
+            Status::Success);
+    const JointHandle joint = QueueJoint(world,
+                                         {
+                                             .Kind = JointKind::Ball,
+                                             .FirstBody = moving,
+                                             .SecondBody = anchor,
+                                             .ShouldCollideConnected = false,
+                                         });
+    StepSuccess(world);
+    CHECK(world.GetContinuousDiagnostics().MeasurementCount == 0);
+    REQUIRE(world.TryEnqueueDestroyJoint({ .Key = { .TargetTick = 1 }, .Joint = joint }) == Status::Success);
+    StepSuccess(world);
+    CHECK(world.GetContinuousDiagnostics().InitialOverlapCount == 1);
+}
+
+TEST_CASE("Body and joint slot reuse cannot transfer or cancel contact suppression", "[rigid][joints]")
+{
+    WorldFixture fixture(
+    {
+        .GravityWorld = {},
+        .MaxContactPairs = 1,
+        .MaxContactPoints = LINK_POINT_CAPACITY,
+        .Solver = { .Response = ContactResponse::DetectOnly },
+        .MaxJoints = 1,
+    });
+    RigidWorld& world = fixture.World;
+    const BodyHandle first = fixture.CreateDynamic(fixture.Capsule, {});
+    const BodyHandle oldBody = fixture.CreateDynamic(fixture.Capsule, {LINK_SPACING_METERS, 0, 0});
+    const JointHandle oldJoint = QueueJoint(world, MakeLink(first, oldBody));
+    REQUIRE(world.TryEnqueueDestroyJoint({ .Key = { .TargetTick = 2 }, .Joint = oldJoint }) == Status::Success);
+    StepSuccess(world);
+    REQUIRE(world.TryDestroyBody(oldBody) == Status::Success);
+    const BodyHandle replacement = fixture.CreateDynamic(fixture.Capsule, {LINK_SPACING_METERS, 0, 0});
+    REQUIRE(replacement.Slot == oldBody.Slot);
+    StepSuccess(world);
+    CHECK(world.GetContactDiagnostics().PairCount == 1);
+
+    JointHandle newJoint;
+    REQUIRE(world.TryEnqueueCreateJoint(
+                {
+                    .Key = { .TargetTick = 2, .Sequence = 1 },
+                    .Description = MakeLink(first, replacement),
+                },
+                newJoint) == Status::Success);
+    REQUIRE(newJoint.Slot == oldJoint.Slot);
+    StepSuccess(world);
+    CHECK(ReadJoint(world).Joint == newJoint);
+    CHECK(world.GetContactDiagnostics().JointSuppressedPairCount == 1);
 }

@@ -27,6 +27,8 @@ enum class PlanarOperation : uint8
     Intersection, ///< Both operands.
     Difference,   ///< First operand outside the second.
     LinearArray,  ///< Union of translated instances of the first operand.
+    Rectangle,    ///< Finite rectangle about (CentreU, CentreV). Only TryEvaluatePlanarContours accepts it.
+    Disk,         ///< Curved region of diameter Width. Saved constructions can name it, no evaluator supports it.
 };
 
 /// Direction from a boundary into the occupied region.
@@ -44,14 +46,18 @@ struct PlanarNode final
     PlanarOperation Operation = PlanarOperation::Plane; ///< Determines which fields are used.
     usize First = 0;                                    ///< Left operand or array source.
     usize Second = 0;                                   ///< Right operand for binary operations.
-    float64 CentreU = 0;                                ///< Strip centre or half-plane edge in metres.
-    float64 Width = 0;                                  ///< Positive strip width in metres.
+    float64 CentreU = 0;                                ///< Strip or rectangle centre, or half-plane edge in metres.
+    float64 Width = 0;                                  ///< Positive strip or rectangle width along u in metres.
     PlanarSide Side = PlanarSide::Positive;             ///< Half-plane interior.
     usize Count = 1;                                    ///< Positive array copy count.
     float64 Pitch = 0;                                  ///< Positive centre spacing in metres when Count exceeds one.
     bool IsCentred = true;                              ///< Centre copies on the source, otherwise start there.
-    float64 RotationRadians = 0; ///< Relative tilt of the operand or repeat direction. Only zero is supported.
-    bool IsEnabled = true;       ///< Set false to bypass a modifier.
+    /// Counterclockwise tilt of a rectangle about its centre, or of the repeat direction of an array. Every other
+    /// operation accepts only zero. TryEvaluatePlanarRegion accepts only zero for all operations.
+    float64 RotationRadians = 0;
+    bool IsEnabled = true; ///< Set false to bypass a modifier.
+    float64 CentreV = 0;   ///< Rectangle centre along v in metres.
+    float64 Height = 0;    ///< Positive rectangle height along v in metres, before rotation.
 };
 
 /// Hard recursion bound including the root and leaf.
@@ -60,6 +66,8 @@ inline constexpr usize MAX_PLANAR_DEPTH = 32;
 inline constexpr usize MAX_PLANAR_NODES = 256;
 /// Safety ceiling on visits after expanding shared subtrees and arrays.
 inline constexpr usize MAX_PLANAR_INSTANCES = 65536;
+/// Safety ceiling on elementary tests in one contour evaluation. See PlanarConstruction::MaxContourWork.
+inline constexpr usize MAX_PLANAR_CONTOUR_WORK = 1U << 26U;
 
 /// Inputs and negotiated limits for one evaluation. The caller retains the table for the call.
 struct PlanarConstruction final
@@ -72,6 +80,9 @@ struct PlanarConstruction final
     usize MaxBytes = 0; ///< Combined scratch and candidate array payload budget, excluding the previous result.
     bool IsStrictSlitScreen = false; ///< Require plane minus a union of strictly separated strip copies.
     bool ShouldCheckFloat32 = false; ///< Require surviving coordinates to retain finite strict order in binary32.
+    /// Maximum rectangle and vertex tests of a contour evaluation, subject to the safety ceiling.
+    /// TryEvaluatePlanarRegion ignores it.
+    usize MaxContourWork = MAX_PLANAR_CONTOUR_WORK;
 };
 
 /// One end of an occupied interval.
@@ -128,6 +139,7 @@ struct PlanarRegion final
 /// dimensions give InvalidArgument or NonFiniteInput. Relative tilt or a non-slit strict expression gives
 /// UnsupportedRepresentation. Contact or overlap in strict mode gives InvalidDomain. Unrepresentable coordinates give
 /// OutOfRange or UnsupportedPrecision. BudgetExceeded and OutOfMemory never publish a partial result.
+/// A rectangle or disk gives UnsupportedRepresentation, because a finite side is not an infinite line.
 /// @param construction Borrowed only during this call. Supply a nonzero byte budget.
 /// @param outRegion Replaced only on success. No input borrow survives.
 /// @param diagnosticOrNull Optional failure detail including the source index and offending property.

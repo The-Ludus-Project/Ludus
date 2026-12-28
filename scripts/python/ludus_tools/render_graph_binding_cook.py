@@ -250,7 +250,7 @@ def _root_build(root, graph_root, profile, output):
     return manifest, package_root, output / BUILD_TREES / name
 
 
-def _snapshot(package_root):
+def snapshot_sources(package_root):
     """Digests of a root package's files when the job starts, bounded like an RG1 source snapshot."""
     files = {}
     total = 0
@@ -705,7 +705,7 @@ def cook(*, project, output, worlds=(), scenes=(), graph=None, configuration=Non
             interfaces = {}
             hits = 0
             misses = 0
-            frozen = {graph_root: _snapshot((root / graph_root).parent) for graph_root in sorted(roots)}
+            frozen = {graph_root: snapshot_sources((root / graph_root).parent) for graph_root in sorted(roots)}
             for index, graph_root in enumerate(sorted(roots)):
                 checkpoint(cancel)
                 entry = roots[graph_root]

@@ -403,7 +403,7 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_fft_reference.cpp
         tests/polygonal_light_sampling_oracle.cpp tests/shadow_occlusion_oracle.cpp
         tests/steinberg_physical_optics_oracle.cpp tests/scene_query_oracle.cpp
-        tests/mixed_query_oracle.cpp)
+        tests/mixed_query_oracle.cpp tests/anisotropic_ltc_trial.cpp)
     target_link_libraries(ludus_renderer_test_oracles PUBLIC Ludus::GraphicsRenderer Ludus::FoundationContainers
         Ludus::FoundationMath PRIVATE Catch2::Catch2)
     target_include_directories(ludus_renderer_test_oracles PUBLIC "${PROJECT_SOURCE_DIR}/tests/sdk_consumer"
@@ -466,6 +466,7 @@ if(LUDUS_BUILD_TESTS)
         tests/single_slit_visibility_tests.cpp
         tests/reference_emitter_selection_tests.cpp
         tests/reference_path_trace_tests.cpp
+        tests/reference_hdr_capture_tests.cpp
         tests/ltc_table_tests.cpp
         tests/reference_light_sampling_tests.cpp
         tests/raster_mesh_lights_tests.cpp
@@ -502,7 +503,8 @@ if(LUDUS_BUILD_TESTS)
     target_include_directories(ludus_renderer_tests PRIVATE ../rhi/src ../rhi/tests "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
     target_link_libraries(ludus_renderer_tests PRIVATE Ludus::GraphicsRenderer Ludus::GraphicsTerrain ludus_rhi_reference_backend ludus_renderer_test_oracles
         Ludus::FoundationStrings Ludus::FoundationContainers Ludus::FoundationThreadingProfiling
-        Ludus::FoundationTime Ludus::Resources Ludus::FoundationHash Ludus::FoundationParsingJson Ludus::SceneSource Catch2::Catch2WithMain)
+        Ludus::FoundationTime Ludus::Resources Ludus::FoundationHash Ludus::FoundationParsingJson Ludus::SceneSource ludus_test_files
+        Catch2::Catch2WithMain)
     target_compile_options(ludus_renderer_tests PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
     # The skin exit reuse study reads the engine's character bust.
     target_compile_definitions(ludus_renderer_tests PRIVATE LUDUS_TEST_SCENES_DIR="${PROJECT_SOURCE_DIR}/tests/scenes")
@@ -522,7 +524,7 @@ if(LUDUS_BUILD_TESTS)
     add_executable(ludus_reference_material_tests tests/reference_material_tests.cpp
         tests/reference_multiple_scattering_tests.cpp tests/raster_ggx_trial_tests.cpp
         tests/hair_card_tests.cpp tests/skin_diffusion_tests.cpp)
-    target_link_libraries(ludus_reference_material_tests PRIVATE Ludus::GraphicsRenderer Catch2::Catch2WithMain)
+    target_link_libraries(ludus_reference_material_tests PRIVATE ludus_renderer_test_oracles Ludus::GraphicsRenderer Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_reference_material_tests)
     ludus_enable_test_exceptions(ludus_reference_material_tests)
     add_test(NAME ludus_reference_material_tests COMMAND ludus_reference_material_tests)
@@ -548,6 +550,18 @@ if(LUDUS_BUILD_TESTS)
     endif()
     add_test(NAME ludus_renderer_tests COMMAND ludus_renderer_tests)
     set_tests_properties(ludus_renderer_tests PROPERTIES LABELS "unit;renderer;build-contract")
+    # Native captures of every admitted optical combination, decoded by the offline tools.
+    set(reference_hdr_tools reference-hdr compare-render)
+    if(EMSCRIPTEN)
+        set(reference_hdr_tools)
+    endif()
+    foreach(tool IN LISTS reference_hdr_tools)
+        add_test(NAME "ludus_reference_hdr_${tool}"
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/python/check_reference_hdr.py" "${tool}"
+                --test-binary "$<TARGET_FILE:ludus_renderer_tests>")
+        set_tests_properties("ludus_reference_hdr_${tool}" PROPERTIES
+            LABELS "unit;renderer;tooling" SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endforeach()
 endif()
 # Uses the threading benchmark switch: static-lighting bake timing against the serial executor.
 if(LUDUS_BUILD_THREADING_BENCHMARK AND NOT EMSCRIPTEN)
@@ -688,6 +702,15 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
             "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
             DEPENDS shaders/ggx_albedo_table.slang shaders/ggx_albedo_table_layout.h)
     endforeach()
+    foreach(variant IN ITEMS 0 1)
+        ludus_compile_shader(TARGET ludus_reference_material_tests NAME "brush_ltc_${variant}"
+            SOURCE tests/anisotropic_ltc_trial.lusl VERTEX VertexMain FRAGMENT FragmentMain RASTER FRAGMENT_STORAGE
+            DEFINES LUDUS_LTC_TABLE_BINDING=0 "LUDUS_BRUSH_FIT=${variant}"
+            INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+            "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
+            DEPENDS shaders/ltc_table.slang shaders/ltc_table_layout.h
+            "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/projected_solid_angle.slang")
+    endforeach()
     # The four-pass authored wave graph spends more than 120 s in cold lavapipe LLVM compilation.
     set(renderer_test_scene_cold_gpu_timeout_seconds 300)
     set(renderer_test_template_timeout_seconds 600)
@@ -724,7 +747,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     target_sources(ludus_renderer_render_tests PRIVATE tests/foliage_render_tests.cpp tests/foliage_sweep.cpp)
     target_include_directories(ludus_renderer_render_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/content/foliage_cook/tests")
     target_link_libraries(ludus_renderer_render_tests PRIVATE Ludus::FoliageCook)
-    target_link_libraries(ludus_renderer_render_tests PRIVATE ludus_renderer_test_oracles Ludus::FoundationThreading Ludus::GraphicsRenderer Ludus::GraphicsText Ludus::FoundationMath Ludus::FoundationTime Catch2::Catch2WithMain)
+    target_link_libraries(ludus_renderer_render_tests PRIVATE ludus_renderer_test_oracles ludus_test_files Ludus::FoundationThreading Ludus::GraphicsRenderer Ludus::GraphicsText Ludus::FoundationMath Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_renderer_render_tests)
     ludus_enable_test_exceptions(ludus_renderer_render_tests)
     if(APPLE)

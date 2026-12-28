@@ -395,7 +395,27 @@ bool RecoverStrandSideBracket(in ProjectedStrandSpan projected,
     {
         return true;
     }
-    float32 height = (positionRay.x * speedRay.x + positionRay.y * speedRay.y) / speedRay.z;
+    // A nearly perpendicular tangent magnifies parameter rounding in the plane quotient.
+    // Recover the signed chord instead when that quotient misses the cylinder. Require the
+    // original plane residual too, before clipping or committing the corrected distance.
+    float32 transverse = positionRay.x * speedRay.x + positionRay.y * speedRay.y;
+    float32 height = transverse / speedRay.z;
+    float32 radius = ComputeStrandRadius(span, sample.Parameter);
+    float32 chordSquared = radius * radius - positionRay.x * positionRay.x - positionRay.y * positionRay.y;
+    if (abs(height * height - chordSquared) > LUDUS_REFERENCE_STRAND_RADIAL_TOLERANCE * radius * radius)
+    {
+        if (chordSquared < -LUDUS_REFERENCE_STRAND_RELATIVE_ROUNDING * radius * radius)
+        {
+            return false;
+        }
+        float32 chord = sqrt(max(0.0, chordSquared));
+        height = height < 0 ? -chord : chord;
+        if (abs(height * speedRay.z - transverse) >
+            LUDUS_REFERENCE_STRAND_PLANE_TOLERANCE * radius * length(speedRay))
+        {
+            return false;
+        }
+    }
     uint32 side = height < 0 ? LUDUS_REFERENCE_STRAND_FRONT_HALF : LUDUS_REFERENCE_STRAND_BACK_HALF;
     float32 distanceRay = positionRay.z + height;
     float32 distanceWorld = distanceRay + projected.AnchorDistanceWorld;
@@ -403,12 +423,6 @@ bool RecoverStrandSideBracket(in ProjectedStrandSpan projected,
         distanceWorld > hit.DistanceWorld)
     {
         return true;
-    }
-    float32 radius = ComputeStrandRadius(span, sample.Parameter);
-    float32 radialSquared = positionRay.x * positionRay.x + positionRay.y * positionRay.y + height * height;
-    if (abs(radialSquared - radius * radius) > LUDUS_REFERENCE_STRAND_RADIAL_TOLERANCE * radius * radius)
-    {
-        return false;
     }
     StrandCandidate candidate = { .DistanceView = distanceRay, .Parameter = sample.Parameter, .IsCap = false };
     if (StoreStrandCandidate(projected = projected, span = span, ray = ray, sample = sample.Curve, candidate = candidate, hit <=> hit) == false)
@@ -478,6 +492,24 @@ bool IntersectStrandLeaf(in ProjectedStrandSpan projected,
     return true;
 }
 
+// Conservative projected control hull test, as in IsOutsideHull on the CPU.
+bool IsOutsideStrandHull(in ProjectedStrandSpan projected, float32 radius)
+{
+    float32x3 chordView = projected.ControlView[STRAND_CUBIC_DEGREE] - projected.ControlView[0];
+    float32x3 error = projected.PositionErrorView;
+    float32 margin = abs(chordView.y) * (radius + 2 * error.x) + abs(chordView.x) * (radius + 2 * error.y);
+    bool isAbove = true;
+    bool isBelow = true;
+    for (uint32 i = 0; i <= STRAND_CUBIC_DEGREE; ++i)
+    {
+        float32x3 pointView = projected.ControlView[i];
+        float32 side = pointView.x * chordView.y - pointView.y * chordView.x;
+        isAbove = isAbove == true && side > margin;
+        isBelow = isBelow == true && side < -margin;
+    }
+    return isAbove == true || isBelow == true;
+}
+
 bool HasStrandAxialContinuum(in ProjectedStrandSpan projected, in ReferenceStrandSpan span, in ReferenceStrandRay ray)
 {
     if (projected.MaximumSpeedView.x != 0 || projected.MaximumSpeedView.y != 0 || projected.RadiusRateWorld != 0)
@@ -506,6 +538,10 @@ ReferenceStrandIntersection
 {
     ProjectedStrandSpan projected = ProjectReferenceStrand(span, ray);
     hit = 0;
+    if (IsOutsideStrandHull(projected, max(span.StartRadiusWorld, span.EndRadiusWorld)) == true)
+    {
+        return ReferenceStrandIntersection::Miss;
+    }
     if (HasStrandAxialContinuum(projected, span, ray) == true)
     {
         return ReferenceStrandIntersection::Unresolved;
