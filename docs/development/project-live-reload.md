@@ -233,7 +233,8 @@ Its reply is then `Busy` instead of `Ok`, and `Status` reports `script_paused`.
 commands except `AuthorizeDebugger` stay `Busy`, and Stop still ends the session.
 When the debugger resumes the script, the host issues the advancing update that
 the interrupted Step still owes. The tick counts once and the session stays
-paused for the next Step or Resume. Without a suspended script, a paused session
+paused for the next Step or Resume. A suspended render-only update is finished
+the same way without counting a tick. Without a suspended script, a paused session
 rejects `ScriptDebug` as `InvalidRequest`.
 
 A tick can also stop at a breakpoint while Play is running. If Pause or Reload

@@ -371,10 +371,10 @@ void HostSession::handleScriptDebug(const Message& command, uint64 requestId) no
     }
     mIsScriptPaused = paused != 0;
     EmitCommandResult(requestId, CommandStatus::Ok, {reinterpret_cast<const char*>(output.GetData()), written});
-    if (mState == PlayState::Paused && mIsScriptPaused == false && mIsStepRequested == true)
+    if (mState == PlayState::Paused && mIsScriptPaused == false)
     {
-        // The interrupted Step still owes its advancing Update. Account for the tick here, as Step does, so a
-        // Step or Reload already queued behind this command starts from a completed tick.
+        // The finished invocation is a Step's tick or a render-only Update. Account for it here in an Update of
+        // the same kind, so a Step, Resume or Reload already queued behind this command starts from the next tick.
         stepFrame();
     }
 }

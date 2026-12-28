@@ -290,6 +290,13 @@ struct Reply final
     std::string Message;
 };
 
+struct ExpectedReply final
+{
+    std::string_view Status;
+    std::string_view State;
+    std::string_view Message = ""; // Text that the reply's message contains; empty matches any.
+};
+
 /// One headless Play session over the real control stream.
 class TraceSession final
 {
@@ -320,15 +327,15 @@ public:
     }
 
     /// Check a result by its position in the order the trace sent the commands, from zero.
-    void CheckReply(usize index, std::string_view status, std::string_view state, std::string_view message = {}) const
+    void CheckReply(usize index, const ExpectedReply& expected) const
     {
         CAPTURE(index);
         REQUIRE(index < mReplies.GetSize());
         const Reply& reply = mReplies[index];
         CAPTURE(reply.Message);
-        CHECK(reply.Status == status);
-        CHECK(reply.State == state);
-        CHECK(reply.Message.find(message) != std::string::npos);
+        CHECK(reply.Status == expected.Status);
+        CHECK(reply.State == expected.State);
+        CHECK(reply.Message.find(expected.Message) != std::string::npos);
     }
 
     Array<Observation> Observations;
@@ -468,17 +475,17 @@ TEST_CASE("the debugger finishes an Editor Step that stopped at a breakpoint", "
     CHECK(gGame.AccountedAdvancing == 1);
 
     usize reply = 0;
-    trace.CheckReply(reply++, "Ok", "Paused");
-    trace.CheckReply(reply++, "Busy", "Paused", "script breakpoint");
-    trace.CheckReply(reply++, "Busy", "Paused", "partial script tick");
-    trace.CheckReply(reply++, "Busy", "Paused", "partial script tick");
-    trace.CheckReply(reply++, "Busy", "Paused", "partial script tick");
-    trace.CheckReply(reply++, "Ok", "Paused");
-    trace.CheckReply(reply++, "Ok", "Paused");
-    trace.CheckReply(reply++, "InvalidRequest", "Paused");
-    trace.CheckReply(reply++, "Ok", "Paused", "stepped");
-    trace.CheckReply(reply++, "Ok", "Running");
-    trace.CheckReply(reply++, "Ok", "Stopping");
+    trace.CheckReply(reply++, { .Status = "Ok", .State = "Paused" });
+    trace.CheckReply(reply++, { .Status = "Busy", .State = "Paused", .Message = "script breakpoint" });
+    trace.CheckReply(reply++, { .Status = "Busy", .State = "Paused", .Message = "partial script tick" });
+    trace.CheckReply(reply++, { .Status = "Busy", .State = "Paused", .Message = "partial script tick" });
+    trace.CheckReply(reply++, { .Status = "Busy", .State = "Paused", .Message = "partial script tick" });
+    trace.CheckReply(reply++, { .Status = "Ok", .State = "Paused" });
+    trace.CheckReply(reply++, { .Status = "Ok", .State = "Paused" });
+    trace.CheckReply(reply++, { .Status = "InvalidRequest", .State = "Paused" });
+    trace.CheckReply(reply++, { .Status = "Ok", .State = "Paused", .Message = "stepped" });
+    trace.CheckReply(reply++, { .Status = "Ok", .State = "Running" });
+    trace.CheckReply(reply++, { .Status = "Ok", .State = "Stopping" });
 }
 
 TEST_CASE("commands sent with the debugger's continue follow the finished tick", "[session][scripting][paused-step]")
@@ -526,8 +533,8 @@ TEST_CASE("commands sent with the debugger's continue follow the finished tick",
     CHECK(followed.Game.Ticks == BREAKPOINT_TICK + 1);
     CHECK(followed.Game.AccountedAdvancing == 1);
     CHECK(followed.Game.AccountedPaused == 0);
-    trace.CheckReply(2, "Ok", "Paused");
-    trace.CheckReply(3, "Ok", expectedReply);
+    trace.CheckReply(2, { .Status = "Ok", .State = "Paused" });
+    trace.CheckReply(3, { .Status = "Ok", .State = expectedReply });
 }
 
 TEST_CASE("a render-only Update suspended under Editor Pause adds no tick", "[session][scripting][paused-step]")
@@ -556,6 +563,61 @@ TEST_CASE("a render-only Update suspended under Editor Pause adds no tick", "[se
     CHECK(gGame.AccountedPaused == 1);
 }
 
+TEST_CASE("commands behind a resumed render-only Update start from the next tick", "[session][scripting][paused-step]")
+{
+    constexpr usize STOP_POLL = SUSPENDED_POLL + 1;
+    TraceSession trace;
+    gGame.ShouldBreakPausedUpdate = true;
+    PlayState expectedState = PlayState::Paused;
+    SECTION("Step")
+    {
+        trace.Run([](TraceWindow& inoutTrace, usize poll) {
+            if (poll == PAUSE_POLL)
+            {
+                inoutTrace.Send(CommandKind::Pause);
+            }
+            else if (poll == SUSPENDED_POLL)
+            {
+                inoutTrace.DebugScript(SCRIPT_CONTINUE);
+                inoutTrace.Send(CommandKind::Step);
+            }
+            else if (poll == STOP_POLL)
+            {
+                inoutTrace.Send(CommandKind::Stop);
+            }
+        });
+    }
+    SECTION("Editor Resume")
+    {
+        expectedState = PlayState::Running;
+        trace.Run([](TraceWindow& inoutTrace, usize poll) {
+            if (poll == PAUSE_POLL)
+            {
+                inoutTrace.Send(CommandKind::Pause);
+            }
+            else if (poll == SUSPENDED_POLL)
+            {
+                inoutTrace.DebugScript(SCRIPT_CONTINUE);
+                inoutTrace.Send(CommandKind::Resume);
+            }
+            else if (poll == STOP_POLL)
+            {
+                inoutTrace.Send(CommandKind::Stop);
+            }
+        });
+    }
+    REQUIRE(trace.Observations.GetSize() == STOP_POLL + 1);
+    CheckPausedWith(trace.Observations[SUSPENDED_POLL], COMPLETED_TICKS, true);
+    const Observation& followed = trace.Observations[STOP_POLL];
+    CHECK(followed.State == expectedState);
+    // The module's second tick is the scripted breakpoint, so the command's own tick begins and suspends there.
+    CHECK(followed.Game.Ticks == BREAKPOINT_TICK);
+    CHECK(followed.Game.IsSuspended == true);
+    CHECK(followed.SimulationTicks == COMPLETED_TICKS);
+    CHECK(followed.Game.AccountedAdvancing == 0);
+    CHECK(followed.Game.AccountedPaused == 1);
+}
+
 TEST_CASE("Stop ends Play while an Editor Step is suspended", "[session][scripting][paused-step]")
 {
     constexpr usize STOP_POLL = SUSPENDED_POLL + 2;
@@ -571,7 +633,7 @@ TEST_CASE("Stop ends Play while an Editor Step is suspended", "[session][scripti
     CheckPausedWith(trace.Observations[STOP_POLL], COMPLETED_TICKS, true);
     CHECK(gGame.IsSuspended == true);
     CHECK(gGame.AccountedAdvancing == 0);
-    trace.CheckReply(2, "Ok", "Stopping", "stopping");
+    trace.CheckReply(2, { .Status = "Ok", .State = "Stopping", .Message = "stopping" });
 }
 
 TEST_CASE("Pause counts a Running tick that the debugger just finished", "[session][scripting][paused-step]")
@@ -589,23 +651,23 @@ TEST_CASE("Pause counts a Running tick that the debugger just finished", "[sessi
         trace.Run(ContinueRunningThen<CommandKind::Pause, CommandKind::Step>);
         CheckInterruptedTickCounted(trace, PlayState::Paused, BREAKPOINT_TICK + 1);
         CHECK(trace.Observations[RUNNING_SUSPENDED_POLL + 1].Game.Ticks == BREAKPOINT_TICK + 1);
-        trace.CheckReply(2, "Ok", "Paused", "stepped");
+        trace.CheckReply(2, { .Status = "Ok", .State = "Paused", .Message = "stepped" });
     }
     SECTION("Editor Resume behind the Pause runs from the next tick")
     {
         trace.Run(ContinueRunningThen<CommandKind::Pause, CommandKind::Resume>);
         CheckInterruptedTickCounted(trace, PlayState::Running, BREAKPOINT_TICK + 1);
         CHECK(trace.Observations[RUNNING_SUSPENDED_POLL + 1].Game.Ticks == BREAKPOINT_TICK + 1);
-        trace.CheckReply(2, "Ok", "Running");
+        trace.CheckReply(2, { .Status = "Ok", .State = "Running" });
     }
     SECTION("a Reload behind the Pause replaces a module without a pending tick")
     {
         trace.Run(ContinueRunningThen<CommandKind::Pause, CommandKind::Reload>);
         CheckInterruptedTickCounted(trace, PlayState::Paused, BREAKPOINT_TICK);
-        trace.CheckReply(2, "Ok", "Paused");
+        trace.CheckReply(2, { .Status = "Ok", .State = "Paused" });
     }
-    trace.CheckReply(0, "Ok", "Running");
-    trace.CheckReply(1, "Ok", "Paused");
+    trace.CheckReply(0, { .Status = "Ok", .State = "Running" });
+    trace.CheckReply(1, { .Status = "Ok", .State = "Paused" });
 }
 
 TEST_CASE("Reload counts a Running tick that the debugger just finished", "[session][scripting][paused-step]")
@@ -615,7 +677,7 @@ TEST_CASE("Reload counts a Running tick that the debugger just finished", "[sess
     // The replacement module then advances its own tick in the same iteration.
     CheckInterruptedTickCounted(trace, PlayState::Running, BREAKPOINT_TICK + 1);
     CHECK(gGame.Ticks == BREAKPOINT_TICK);
-    trace.CheckReply(1, "Ok", "Running");
+    trace.CheckReply(1, { .Status = "Ok", .State = "Running" });
 }
 
 TEST_CASE("a debugger resume while Running adds no extra tick", "[session][scripting][paused-step]")
@@ -646,7 +708,7 @@ TEST_CASE("Pause and Reload wait when the finished tick suspends again", "[sessi
                 inoutTrace.Send(CommandKind::Stop);
             }
         });
-        trace.CheckReply(1, "Busy", "Running", "another script breakpoint");
+        trace.CheckReply(1, { .Status = "Busy", .State = "Running", .Message = "another script breakpoint" });
     }
     SECTION("Reload")
     {
@@ -666,7 +728,7 @@ TEST_CASE("Pause and Reload wait when the finished tick suspends again", "[sessi
                 inoutTrace.Send(CommandKind::Stop);
             }
         });
-        trace.CheckReply(1, "Busy", "Running");
+        trace.CheckReply(1, { .Status = "Busy", .State = "Running" });
     }
     REQUIRE(trace.Observations.GetSize() == STOP_POLL + 1);
     const Observation& suspended = trace.Observations[SECOND_CONTINUE_POLL];
@@ -678,7 +740,7 @@ TEST_CASE("Pause and Reload wait when the finished tick suspends again", "[sessi
     CHECK(trace.Observations[STOP_POLL].Game.Ticks == BREAKPOINT_TICK);
     CHECK(trace.Observations[STOP_POLL].Game.AccountedAdvancing == 1);
     CHECK(trace.Observations[STOP_POLL].Game.AccountedPaused == 0);
-    trace.CheckReply(SECOND_PAUSE_REPLY, "Ok", "Paused");
+    trace.CheckReply(SECOND_PAUSE_REPLY, { .Status = "Ok", .State = "Paused" });
 }
 
 TEST_CASE("Pause and Reload report a finished tick whose Update fails", "[session][scripting][paused-step]")
@@ -688,12 +750,12 @@ TEST_CASE("Pause and Reload report a finished tick whose Update fails", "[sessio
     SECTION("Pause")
     {
         trace.Run(ContinueRunningThen<CommandKind::Pause>, RunResult::Internal);
-        trace.CheckReply(1, "InvalidRequest", "Failed", "update failed");
+        trace.CheckReply(1, { .Status = "InvalidRequest", .State = "Failed", .Message = "update failed" });
     }
     SECTION("Reload")
     {
         trace.Run(ContinueRunningThen<CommandKind::Reload>, RunResult::Internal);
-        trace.CheckReply(1, "InvalidRequest", "Failed");
+        trace.CheckReply(1, { .Status = "InvalidRequest", .State = "Failed" });
     }
     CHECK(trace.Observations.GetSize() == RUNNING_SUSPENDED_POLL + 1);
 }
