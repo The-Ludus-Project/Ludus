@@ -1903,6 +1903,12 @@ TEST_CASE("RT1 capture replay, target continuation, resets and retained lifetime
     CHECK(hdr[0] == 'L');
     CHECK(hdr[24] == 3);
     CHECK(hdr[268] == 2);
+    constexpr usize FLAGS_OFFSET = 44;
+    constexpr uint32 SPHERICAL_CAP_VNDF_FLAG = 1048576;
+    const uint32 defaultFlags =
+        static_cast<uint32>(hdr[FLAGS_OFFSET]) | (static_cast<uint32>(hdr[FLAGS_OFFSET + 1]) << 8U) |
+        (static_cast<uint32>(hdr[FLAGS_OFFSET + 2]) << 16U) | (static_cast<uint32>(hdr[FLAGS_OFFSET + 3]) << 24U);
+    CHECK((defaultFlags & SPHERICAL_CAP_VNDF_FLAG) == 0);
     description.TargetSamples = 4;
     REQUIRE(session.Renderer.UpdateReferenceCapture(first, snapshot, description) == rhi::RasterStatus::Pending);
     finish(first);
@@ -1919,6 +1925,17 @@ TEST_CASE("RT1 capture replay, target continuation, resets and retained lifetime
     REQUIRE(session.Renderer.GetReferenceCaptureInfo(first, info) == rhi::RasterStatus::Ready);
     CHECK(info.Revision == 2);
     CHECK(info.CommittedSamples == 0);
+    description.VisibleNormalProposal = rr::ReferenceVisibleNormalProposal::SphericalCap;
+    REQUIRE(session.Renderer.UpdateReferenceCapture(first, snapshot, description) == rhi::RasterStatus::Ready);
+    REQUIRE(session.Renderer.GetReferenceCaptureInfo(first, info) == rhi::RasterStatus::Ready);
+    CHECK(info.Revision == 3);
+    CHECK(info.VisibleNormalProposal == rr::ReferenceVisibleNormalProposal::SphericalCap);
+    CHECK(info.CommittedSamples == 0);
+    REQUIRE(session.Renderer.EncodeReferenceHdr(first, hdr, sizeof(hdr), written) == rhi::RasterStatus::Ready);
+    const uint32 sphericalCapFlags =
+        static_cast<uint32>(hdr[FLAGS_OFFSET]) | (static_cast<uint32>(hdr[FLAGS_OFFSET + 1]) << 8U) |
+        (static_cast<uint32>(hdr[FLAGS_OFFSET + 2]) << 16U) | (static_cast<uint32>(hdr[FLAGS_OFFSET + 3]) << 24U);
+    CHECK((sphericalCapFlags & SPHERICAL_CAP_VNDF_FLAG) != 0);
     REQUIRE(session.Renderer.Release(snapshot) == rhi::RasterStatus::Ready);
     finish(first);
     REQUIRE(session.Renderer.CopyReferencePixels(first, pixels, 6) == rhi::RasterStatus::Ready);

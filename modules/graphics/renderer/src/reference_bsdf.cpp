@@ -333,16 +333,16 @@ SampleGgxReflection(const Basis& frame, math::Vector3 view, math::Vector2 widths
 // High-Performance Graphics 2023, https://arxiv.org/abs/2306.05044 (Listing 1): sample the same
 // anisotropic visible-normal density without constructing a tangent basis around the stretched view.
 /// Reflect the view about a visible GGX normal sampled from a spherical cap; unnormalized.
+/// `samples.X` is the cap height uniform and `samples.Y` is the azimuth turn.
 [[nodiscard]] math::Vector3 SampleGgxSphericalCapReflection(const Basis& frame,
                                                             math::Vector3 view,
                                                             math::Vector2 widths,
-                                                            float32 heightSample,
-                                                            float32 azimuthSample) noexcept
+                                                            math::Vector2 samples) noexcept
 {
     const math::Vector3 localView = frame.Local(view);
     const math::Vector3 stretched = Normalized({widths.X * localView.X, widths.Y * localView.Y, localView.Z});
-    const float32 angle = math::kTauF * azimuthSample;
-    const float32 capZ = (1 - heightSample) * (1 + stretched.Z) - stretched.Z;
+    const float32 angle = math::kTauF * samples.Y;
+    const float32 capZ = (1 - samples.X) * (1 + stretched.Z) - stretched.Z;
     const float32 sine = math::Sqrt(math::Max(0.0F, 1 - capZ * capZ));
     const math::Vector3 hemisphere = math::Vector3{sine * math::Cos(angle), sine * math::Sin(angle), capZ} + stretched;
     const math::Vector3 half =
@@ -858,7 +858,7 @@ rhi::RasterStatus SampleReferenceBsdf(const ReferenceBsdf& b,
         const float32 alphaV = hasDirectionalGgx == true ? b.Scattering.AlphaV : alpha;
         if (hasDirectionalGgx == true && b.VisibleNormalProposal == ReferenceVisibleNormalProposal::SphericalCap)
         {
-            direction = SampleGgxSphericalCapReflection(frame, view, {alpha, alphaV}, sample.Y, sample.Z);
+            direction = SampleGgxSphericalCapReflection(frame, view, {alpha, alphaV}, {sample.Y, sample.Z});
         }
         else
         {

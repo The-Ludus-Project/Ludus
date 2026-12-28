@@ -92,6 +92,16 @@ class ReferenceExportTests(unittest.TestCase):
                 struct.pack_into('<I', data, 44, flags)
                 with self.assertRaises(ValueError): hdr.decode(data)
 
+    def test_visible_normal_proposal_flag_is_named(self):
+        for flags, proposal in ((96, 'disk_warp'), (1048576 | 96, 'spherical_cap'),
+                                (1048576 | 33, 'spherical_cap'), (1048576 | 1120, 'spherical_cap')):
+            with self.subTest(flags=flags):
+                data = self.capture()
+                struct.pack_into('<I', data, 44, flags)
+                metadata, pixels = hdr.decode(data)
+                self.assertEqual(metadata['visible_normal_proposal'], proposal)
+                self.assertEqual(pixels[0], (1, 2, 3, 4))
+
     def test_optical_capture_retains_its_declared_wavelength(self):
         data = self.capture()
         struct.pack_into('<I', data, 44, 32 | 64 | 256)
