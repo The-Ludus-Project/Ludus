@@ -105,6 +105,11 @@ struct GpuPreviewGraphInvocation final
     /// One bit per bound ShaderTextures slot. Clear the full attachment to transparent black before dispatch.
     /// Each selected allocation must also support color attachment use.
     foundation::uint32 ShaderTextureClearMask = 0;
+    /// Read-only external input storage in shader slot order. Each slot that the kernel binds needs a Ready Storage
+    /// buffer that is not one of Buffers or RayPathCapture; the same buffer may fill several slots. Slots that the
+    /// kernel does not bind stay null. Keep each buffer alive through job release and submitted completion.
+    foundation::StaticArray<GpuPreviewGraphBuffer, content::render_graph_format::MAX_PASS_EXTERNAL_INPUTS>
+        ExternalInputs{};
 };
 namespace internal
 {
@@ -1203,6 +1208,9 @@ private:
     {
         foundation::float32 ToneMappingExposure = 1.0F; ///< Display exposure multiplier.
         foundation::uint32 AccumulationSamples = 0;     ///< Sample limit; 0 keeps the job's current one.
+        /// Storage for each external input slot that the kernel binds, as in GpuPreviewGraphInvocation.
+        foundation::StaticArray<GpuPreviewGraphBuffer, content::render_graph_format::MAX_PASS_EXTERNAL_INPUTS>
+            ExternalInputs{};
     };
     [[nodiscard]] rhi::RasterStatus prepareGpuPreviewCamera(GpuPreview handle,
                                                             const ViewDescription& camera,

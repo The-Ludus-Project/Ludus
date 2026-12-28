@@ -3149,7 +3149,10 @@ the map keys below are semantic names; the map values are project property IDs.
 The `camera` role may be `null` when the project uses editor orbit only.
 An optional `light` role maps an authored photometric component, and an optional
 `luminaire` role maps a panel luminaire; absent or null keeps older descriptors
-valid.
+valid. An optional `analyticSurface` role maps an [analytic surface](#place-analytic-surfaces).
+The Editor adds that component to its built-in schema only, so a project that supplies
+its own schema, including a copy of the built-in one, either declares the component or
+leaves the role out.
 Unknown fields, duplicate keys, missing/duplicate mappings and wrong property
 types reject. The shipped descriptor is a complete example.
 
@@ -3160,6 +3163,7 @@ types reject. The shipped descriptor is a complete example.
 | camera | `projection`: enum with supported values `perspective`, `orthographic`, `infinite`; `fov`, `span`, `near`, `far`: number; `follow`: entity. Empty follow is fixed; nonempty follow resolves a transformed target through C0's immediate orthographic XY recipe with zero offset. |
 | light | `kind`: enum (`point`, `spot`, `directional`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear hue; `intensity`: number in [0,1000000], candela for point/spot or lux for directional; `range`: number in [0.01,1000000] metres; `innerAngle`, `outerAngle`: number in degrees, 0 ≤ inner < outer < 90. |
 | luminaire | `enabled`: boolean; `halfExtent`: number in [0.001,1000] metres; `radianceScale`: number in [0,1000000]; `beamWidth`: number in [0.001,1]; `beamSteering`, `beamSpread`, `beamTwist`: number in [0,2]. See the [slice-sampling-luminaire template](render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling) for their meaning. |
+| analyticSurface | `shape`: enum (`sphere`, `plane`, `halfPlane`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear base color; `metallic`: number in [0,1]; `roughness`: number in [0.045,1]. |
 
 Renderable/camera/light/luminaire entities must also have the mapped transform
 component. A luminaire, like a light, requires unit scale and emits along -Z; its
@@ -6594,7 +6598,8 @@ The browser draws straight to the page canvas, so the second scene can appear th
 before its frame completes. The World and its catalog still wait for that frame.
 
 Lavapipe and SwiftShader are software adapters. Physical Vulkan, Metal, D3D12 and
-WebGPU adapters have not run these cases. To write the images again, set `LUDUS_EDITOR_IMPORT_FRAME_CAPTURE`
+WebGPU adapters have not run these cases; [#4414](https://github.com/The-Ludus-Project/Ludus/issues/4414)
+owns those runs and the browser project graph's late frame. To write the images again, set `LUDUS_EDITOR_IMPORT_FRAME_CAPTURE`
 to a directory and run `ludus_editor_tests "Import holds*"`.
 
 ## S4 scene authoring

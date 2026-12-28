@@ -3572,6 +3572,48 @@ TEST_CASE("LUSL formats in process as one undoable edit", "[editor][text][lusl]"
     CHECK(broken.GetState().Text == QByteArrayLiteral("/* unterminated\n"));
 }
 
+TEST_CASE("LUSL editor and CLI agree on protected code and documentation", "[editor][text][lusl][formatter]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString name = QStringLiteral("comments.lusl");
+    const QString path = project.filePath(name);
+    const QByteArray draft = QByteArrayLiteral("/// A brief\n/// description.\n/// @param x input\n"
+                                               "void F(uint32 x){\n// lusl-format skip\n  x= 1;\nx=2;// result\n}\n");
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(draft) == draft.size());
+    file.close();
+    CodeEditor editor;
+    MemoryCodeDocument document(draft);
+    CodeDocumentController controller(editor);
+    controller.Bind(&document);
+    editor.SetLanguage(CodeLanguage::Lusl);
+    LuslFormatCache cache;
+    const auto format = [&]() { return FormatLuslDocument(controller, project.path(), path, cache); };
+    REQUIRE(format().contains(QStringLiteral("Source formatted")) == true);
+    CHECK(document.GetState().Text == QByteArrayLiteral("/// A brief description.\n///\n/// @param x input\n"
+                                                        "void F(uint32 x)\n{\n    // lusl-format skip\n  x= 1;\n"
+                                                        "    x = 2;  // result\n}\n"));
+    CHECK(format() == QStringLiteral("Source is already formatted."));
+    const QString program = qEnvironmentVariable("LUDUS_LUSLC");
+    if (program.isEmpty() == false)
+    {
+        QProcess headless;
+        headless.start(program, {QStringLiteral("format"), QStringLiteral("--root"), project.path(), name});
+        REQUIRE(headless.waitForFinished() == true);
+        REQUIRE(headless.exitCode() == 0);
+        CHECK(headless.readAllStandardOutput() == document.GetState().Text);
+    }
+    REQUIRE(document.Undo() == true);
+    CHECK(document.GetState().Text == draft);
+    MemoryCodeDocument broken(QByteArrayLiteral("// lusl-format off\nx=0;"));
+    controller.Bind(&broken);
+    CHECK(format().contains(QStringLiteral("lusl-format on")) == true);
+    CHECK(broken.GetState().Text == QByteArrayLiteral("// lusl-format off\nx=0;"));
+    CHECK(broken.CanUndo() == false);
+}
+
 TEST_CASE("LUSL editor and luslc share style origins and revalidate the authored path", "[editor][text][lusl][style]")
 {
     namespace language = ludus::tooling::shader_language;

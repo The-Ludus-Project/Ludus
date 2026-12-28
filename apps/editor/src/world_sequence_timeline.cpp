@@ -1201,6 +1201,12 @@ void WorldSequenceTimeline::samplePreview()
         showStatus(tr("%1 is hidden in the World, so its Show keys draw nothing. Show it in the World first.")
                        .arg(mWorldOrNull->GetQualifiedEntityName(mLimits.HiddenInWorld)));
     }
+    else if (mLimits.MovedFoliage.isEmpty() == false)
+    {
+        showStatus(tr("The plants on %1 are hidden while it is away from its place in the World. Key its authored "
+                      "transform to show them.")
+                       .arg(mWorldOrNull->GetQualifiedEntityName(mLimits.MovedFoliage)));
+    }
     else
     {
         const bool hasTransform = mOverrides.IsEmpty() == false && mSample.Transforms.isEmpty() == true &&

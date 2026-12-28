@@ -152,6 +152,15 @@ public:
     /// @param key Preview object of the terrain; empty removes the overlay.
     /// @param linesMesh Polylines in the terrain's local space.
     void SetTerrainRouteLines(const QString& key, const QList<QList<foundation::math::Vector3>>& linesMesh);
+    /// Draw the last foliage stroke, the ground that refused plants in it and the inspected plant.
+    /// @param key Terrain entity whose transform places the lines; empty hides them.
+    /// @param linesMesh Polylines in the terrain's local space (WorldTerrainFoliageEditor::GetOverlayLines).
+    void SetTerrainFoliageLines(const QString& key, const QList<QList<foundation::math::Vector3>>& linesMesh);
+    /// @brief Number of foliage lines currently shown.
+    [[nodiscard]] LUDUS_INLINE foundation::usize GetTerrainFoliageLineCount() const noexcept
+    {
+        return static_cast<foundation::usize>(mTerrainFoliageLinesMesh.size());
+    }
     /// Number of planned-route polylines the overlay draws, for tests.
     [[nodiscard]] LUDUS_INLINE foundation::usize GetTerrainRouteLineCount() const noexcept
     {
@@ -461,6 +470,8 @@ private:
     QList<QList<foundation::math::Vector3>> mTerrainWaterLinesMesh;
     QString mTerrainRouteKey;
     QList<QList<foundation::math::Vector3>> mTerrainRouteLinesMesh;
+    QString mTerrainFoliageKey;
+    QList<QList<foundation::math::Vector3>> mTerrainFoliageLinesMesh;
     foundation::math::Vector2 mTerrainExtent;
     foundation::float32 mTerrainBaseElevation = 0;
     foundation::float32 mTerrainDragExtent = 0;

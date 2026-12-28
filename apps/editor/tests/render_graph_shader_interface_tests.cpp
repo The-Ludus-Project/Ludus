@@ -71,6 +71,13 @@ TEST_CASE("Shader API describes the connected resource contract for either shade
     CHECK(text.contains(QStringLiteral("Store(index, value)")) == false);
     CHECK(text.contains(QStringLiteral("Edge Edges[256] · LoadEdges(recordIndex, elementIndex)")) == true);
     CHECK(text.contains(QStringLiteral("StoreEdges(")) == false);
+    CHECK(text.contains(QStringLiteral("GetActiveCount()")) == false);
+    field.insert(QStringLiteral("external"), true);
+    const QJsonArray externalResources{QJsonObject{{QStringLiteral("program"), QStringLiteral("Edges")},
+                                                   {QStringLiteral("fields"), QJsonArray{field}}}};
+    CHECK(DescribeShaderInterface(manifest, file, {}, externalResources)
+              .contains(QStringLiteral("Bound loops with GetActiveCount()")) == true);
+    field.remove(QStringLiteral("external"));
     field.insert(QStringLiteral("writable"), true);
     const QJsonArray writableResources{QJsonObject{{QStringLiteral("program"), QStringLiteral("Edges")},
                                                    {QStringLiteral("fields"), QJsonArray{field}}}};

@@ -179,6 +179,7 @@ public:
     void SetTerrainActions();
     [[nodiscard]] QAction& GetAddTerrainAction() noexcept;
     [[nodiscard]] QAction& GetEditTerrainAction() noexcept;
+    [[nodiscard]] QAction& GetPaintFoliageAction() noexcept;
     void SetTerrainPreviewLabel(bool isVisible);
     /// @brief Save the render result this viewport currently shows as a PNG file (View → Save screenshot…).
     ///

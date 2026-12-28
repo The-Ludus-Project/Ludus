@@ -1,0 +1,20 @@
+// Diagnostic direction color. The image has one column of texels per record of capacity. Each active edge paints its
+// column with its direction remapped from [-1, 1] to [0, 1], and an unused column stays black.
+#include "scene_shader.luslh"
+#include "graph_resources.luslh"
+
+float32x3 ShadeDirections(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                          in ShadeDirectionsResources resources)
+{
+    const uint32 column = launch.PositionPixel.x * resources.Edges.GetCount() / launch.ExtentPixel.x;
+    float32x3 radiance = float32x3(0.0);
+    for (uint32 index = 0; index < resources.Edges.GetActiveCount(); ++index)
+    {
+        if (index == column)
+        {
+            KnifeEdgeData edge = resources.Edges.Load(index);
+            radiance = edge.DirectionWorld * 0.5 + float32x3(0.5);
+        }
+    }
+    return radiance;
+}

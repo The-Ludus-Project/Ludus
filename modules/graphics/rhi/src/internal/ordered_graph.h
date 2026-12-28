@@ -1417,7 +1417,7 @@ CheckDeclaredPacket(const GraphRecord& graph, const GraphPassRecord& pass, const
                     isBuffer == true ? RasterKind::Buffer : RasterKind::Texture,
                     slot,
                     access,
-                    isBuffer == true ? set.Offsets[i] + packet.BindingOffsets.Bytes[binding.Binding] : 0,
+                    isBuffer == true ? set.Offsets[i] + GetBindingOffset(packet.BindingOffsets, binding.Binding) : 0,
                     isBuffer == true ? set.Sizes[i] : 0,
                     static_cast<uint8>(binding.Visibility)) == nullptr)
         {
@@ -1921,7 +1921,7 @@ RasterStatus CompileGraph(GraphRecord& graph, FullGraphReport& report, bool refe
                             RasterKind::Buffer,
                             set.Slots[i],
                             access,
-                            set.Offsets[i] + pass.Dispatch.BindingOffsets.Bytes[binding.Binding],
+                            set.Offsets[i] + GetBindingOffset(pass.Dispatch.BindingOffsets, binding.Binding),
                             set.Sizes[i],
                             4) == nullptr)
                 {

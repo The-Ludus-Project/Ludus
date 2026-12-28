@@ -25,9 +25,9 @@ Editor and shader worker and warnings as errors, checks the
 [checked-in generated sources](#generated-sources) that build produces tools for,
 runs the [quick unit and Editor tests](#quick-pull-request-tests) and
 analyzes the Editor document sources. The remaining tests and journeys run in
-the batch. Both **Clang static analysis**
-shards analyze every translation unit, and shard 0 checks changed lines with the
-naming and magic-number rules. A change to an Objective-C++ (`.mm`) source also
+the batch. **Clang static analysis**
+[builds the generated sources](#analysis-and-timing), analyzes every translation unit
+and checks changed lines with the naming and magic-number rules. A change to an Objective-C++ (`.mm`) source also
 runs **macOS Objective-C++ analysis**, because the Linux compile database has no
 Cocoa or Metal sources ([platform-only sources](#platform-only-sources)). These jobs restore Conan and compiler caches
 without saving their own, so they cannot evict a shared baseline. The Editor job
@@ -1142,11 +1142,13 @@ the native jobs are skipped and **Ubuntu Clang** passes. A commit whose nights a
 failed or were cancelled runs again, and so does one whose run history cannot be read.
 Batches, pull requests and manual runs never skip this way.
 
-The batch that promoted a commit ran every nightly job except the advisory analysis.
+The batch that promoted a commit ran every nightly job except the advisory analysis and
+the [nightly sanitizer suites](#nightly-sanitizer-suites).
 **Promote validated candidate** records that as a **Batch validation** commit status
 linking to the batch. A scheduled run that finds this status, and confirms that the link
-is a batch run on `main`, runs only **macOS analyzer baseline** and the advisory analyzer
-step of **Clang static analysis** (`advisory_only`). **Ubuntu Clang** requires both jobs
+is a batch run on `main`, runs only **macOS analyzer baseline**, the advisory analyzer
+step of **Clang static analysis** and **Nightly ASan and UBSan** (`advisory_only`).
+**Ubuntu Clang** requires these jobs
 and rejects any other that ran. Nightly run 52135996751 spent about 19 runner hours on
 2026-12-27 repeating the batch that had promoted `8de1a98f6` the evening before, at the
 busiest time of that day; its macOS analysis took 1.6 of them. If the status is missing or cannot be read,
@@ -1157,7 +1159,7 @@ including the first, and four failed. This rule would have skipped the other 13.
 takes about 15 runner hours from the
 [pool that pull requests and batches share](#pull-request-runner-budget).
 Repeating a passing commit can also expose an intermittent failure
-or a changed runner image; batches run the same jobs except the advisory analysis, so
+or a changed runner image; batches run the same jobs except those three, so
 they remain that check. To repeat a night on purpose, dispatch it:
 
 ```bash
@@ -1343,7 +1345,7 @@ Linux image and developer machines keep their APT configuration.
 
 ### Linux pull-request image
 
-The Editor job and both Clang analysis shards on integration PRs look up the
+The Editor and Clang analysis jobs on integration PRs look up the
 Ubuntu 24.04 image for the checked-out merge revision. Its key covers the
 Dockerfile, native package installer, LLVM source helper and signing key, tool
 versions, shader lock and shader bootstrap. An ordinary source edit keeps the
@@ -1736,7 +1738,48 @@ on `develop`, with the same rules and `actions: write` scope as the batch's
 pruning job, so `develop` holds about one Editor compiler cache (about 830 MB) and
 one Conan cache. The workflow validates nothing and reports no required check.
 
+### Shared shader stages
+
+Each render graph build keeps its compiled shader stages in its own output directory. An
+entry's identity covers the program, its generated wrapper, every captured source, the target
+and the hash of each tool and helper, and a hit checks the hash of every file. CI discarded
+those directories, so each job compiled every stage again: on 2026-12-27 generated shaders and
+render graphs took 15 to 26 minutes of a pull request's Editor build, also when nearly every
+C++ object came from ccache.
+
+The CMake cache variable `LUDUS_SHADER_STAGE_CACHE` (initialized from the environment variable of the same
+name, empty by default) names one directory that all render graphs of a build tree read and
+publish to (`scripts/python/ludus_tools/render_graph_stage_cache.py`). Graphs that link the same stage then
+compile it once: a clean macOS Debug build had 3,276 stages in 284 graphs, 1,517 of them distinct. A shared
+entry leaves out only the hash of the `luslc` binary, which embeds the commit; the text it
+lowered is one of the captured sources. A missing, damaged or unwritable entry compiles normally, and the
+package is byte-identical with and without the store.
+
+`native-setup` and `macos-setup` restore the directory for every preset and keep its most recently used
+400 MB. A build adds stages without evicting any, so each job that saves the directory prunes it to
+that size again after its last build. On Linux the Editor job of a batch (on `main`) and the develop compiler cache (on
+`develop`) save it; on macOS the native job does. Pull requests only restore it. Jobs with
+`compiler-cache: 'false'` measure compile time and do not use it. `build-report.json` records
+`shared_cache_hits` beside `cache_misses`. A build of your own can use a store too:
+
+```bash
+cmake --preset macos-clang-debug -DLUDUS_SHADER_STAGE_CACHE="$HOME/.cache/ludus-shader-stages"
+```
+
+Remove the directory to compile everything again.
+
 ## Analysis and timing
+
+**Clang static analysis** starts with `./scripts/build --generated-sources <preset>`.
+That lists the build graph's custom commands with Ninja and builds each C or C++ file they
+write, with the tools that write them. Clang-tidy parses sources itself, so it needs no
+other object, library or executable. A generated file the command misses fails the
+analysis with a missing include. The Editor job compiles every default target of the same
+preset with warnings as errors, and the batch also builds it without the Editor.
+
+Until 2026-12-28 two shards each built the whole preset first. Over 24 hours of pull
+requests that build took a median 7.5 minutes per shard and the analysis 3 minutes, so
+each pull request compiled the engine two more times. One job now does both halves.
 
 `LUDUS_TIDY_JOBS` sets the maximum number of concurrent native clang-tidy
 processes. The local default is one; CI uses four on Linux and three on macOS. Diagnostics are saved per
@@ -1769,7 +1812,7 @@ single-entry compile databases, original combined stdout/stderr byte prefixes
 and `results.json`. Each process has a 300-second deadline and a 1 MiB diagnostic
 limit; the invocation has a shared 100 MiB raw-log budget. A timeout, truncation,
 missing log, launch failure or omitted result fails even if the process returns
-zero. Independent commands still report findings. CI always uploads each shard's
+zero. Independent commands still report findings. CI always uploads the
 available evidence with 14-day retention; a missing artifact fails the upload.
 These are Q0 inventory/control records, not the proposed Q2 full run schema.
 
@@ -1988,6 +2031,40 @@ share a device or worker owner use `RESOURCE_LOCK`, as the Editor shards do, so 
 later parallel CTest run keeps their results stable. The scheduled batch runs the
 workflow definitions on `main`, so this takes effect after the first promotion
 that includes it.
+
+#### Nightly sanitizer suites
+
+Two software-GPU suites run under Linux ASan/UBSan in the nightly run instead of in every
+batch: the CPU/GPU reference transport cases (`ludus_renderer_reference`) and the wave-graph
+template cases (`ludus_wave_graph_pixels`). In batches 51655871011, 52022263836 and
+52087983308 they took 188-223 of the 323-366 minutes that the four shards spent on tests.
+Replaying those times, a batch shard keeps 21-46 minutes of tests instead of 71-114.
+
+Both suites still run without the sanitizers in every batch: **macOS GPU reference oracle**
+runs both on Metal, and **Vulkan pixels with validation layers** runs the reference cases on
+lavapipe. The wave-graph cases' lavapipe run is now nightly only. A memory error, undefined
+behavior or a Linux-Vulkan wave-graph failure that only these cases reach can therefore enter
+`main` with a promotion and be reported by the next night. The render-graph ray and template
+suites (`ludus_render_graph_ray`, `ludus_render_graph_template`) stay in the batch although
+they are slow, because the sanitizer shards are the only batch jobs that run them.
+
+`config/nightly_sanitizer_suites.txt` names the suites. `ctest_shard.py --suites exclude`
+leaves them out of the batch shards and `--suites only` selects them for **Nightly ASan and
+UBSan (1/2)** and **(2/2)**, so together the two jobs run every test once. A listed suite that
+has no test fails the nightly selection. `test_ci.py` rejects a listed suite that
+`scripts/ci/macos_reference.py` does not run or whose executable the nightly plan does not build.
+
+The nightly job's commands are in `scripts/ci/nightly_sanitizers.py`. It builds only the two
+suites' executables and the sanitizer controls. It also runs on nights whose commit a batch
+validated, since no batch runs these cases; a failure fails the night. After a fix, or to
+check a branch before review, run only this job:
+
+```bash
+gh workflow run ci.yml --ref <branch> -f evidence_job=nightly-sanitizers
+```
+
+Until `main` has this workflow, batches call the selection without `--suites` and run
+everything as before.
 
 #### Compare one shared sanitizer build with four independent builds
 

@@ -38,6 +38,12 @@ async function seedFolder(page, world, packages, choices) {
   binding.browserGraph = choices.map(name => ({name, package: packagePath(name)}));
   const schema = JSON.parse(await asset('world.schema.json', 'utf8'));
   schema.assets = [{id: 'mesh.panel', label: 'Panel mesh', kind: 'mesh'}];
+  // The Editor adds components such as analyticSurface to its bundled schema in memory, so this project's edited
+  // copy does not declare them. Keep only the roles it can bind, as RenderScene::Load does for a copied schema.
+  const declared = new Set(schema.components.map(component => component.id));
+  for (const [role, value] of Object.entries(binding)) {
+    if (value?.component && !declared.has(value.component)) delete binding[role];
+  }
   const files = {
     ...packages,
     [worldFile]: Buffer.from(world).toString('base64'),

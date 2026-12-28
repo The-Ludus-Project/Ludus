@@ -105,6 +105,12 @@ struct RasterLayout final
         LUDUS_UNREACHABLE();
     }
 };
+// Dynamic offset of a slot. Compute-only slots after RASTER_BINDING_COUNT have none (ValidBinding).
+LUDUS_INLINE foundation::uint32 GetBindingOffset(const RasterBindingOffsets& offsets,
+                                                 foundation::uint32 binding) noexcept
+{
+    return binding < RASTER_BINDING_COUNT ? offsets.Bytes[binding] : 0;
+}
 // Vulkan and WebGPU consume dynamic offsets in increasing binding-number order.
 // Thanks to Khronos Group, Vulkan Specification, vkCmdBindDescriptorSets,
 // https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdBindDescriptorSets.html

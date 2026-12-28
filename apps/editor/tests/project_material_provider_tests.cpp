@@ -1365,12 +1365,99 @@ TEST_CASE("The project Oren-Nayar provider World exports its cooked scene and ma
               QJsonDocument(expectations).toJson(QJsonDocument::Indented));
 }
 
-// The unmodified Khronos asset is an external fixture. Export it once so the standalone consumer
-// receives the same mesh, tangent, material and light bytes used by the World.
-TEST_CASE("The Khronos anisotropy World exports its cooked scene and matched captures",
-          "[.sdk-anisotropy-world-export]")
+namespace
 {
-    namespace format = ludus::content::scene_format;
+/// The glTF source of a World anisotropy export.
+enum class AnisotropyFixture : uint8
+{
+    /// The unmodified Khronos AnisotropyRotationTest.glb, an external file.
+    Khronos,
+    /// A cylinder or patch written by tests/sdk_consumer/project_brdf_world/controlled_surfaces.py (issue 3139).
+    Controlled,
+};
+
+void CheckKhronosMaterials(const RenderScene& saved)
+{
+    bool hasUnrotated = false;
+    bool hasRotated = false;
+    usize fallbackCount = 0;
+    for (const PreviewObject& object : saved.Objects)
+    {
+        const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(saved, object.Id);
+        if (materialOrNull == nullptr)
+        {
+            continue;
+        }
+        const std::string_view name = materialOrNull->Name.View();
+        if (name == "Aniso Tangents" || name == "Aniso Tan + Rotation")
+        {
+            REQUIRE(materialOrNull->Scattering.Model == format::MaterialModel::AnisotropicMetal);
+            CHECK(materialOrNull->Scattering.AlphaU > materialOrNull->Scattering.AlphaV);
+            hasUnrotated |= name == "Aniso Tangents" && materialOrNull->Scattering.CoatingThickness == 0;
+            hasRotated |= name == "Aniso Tan + Rotation" && materialOrNull->Scattering.CoatingThickness > 0;
+        }
+        if (name == "Aniso Tan + Texture" || name == "Aniso Tan + Rotation + Texture")
+        {
+            CHECK(materialOrNull->Scattering.Model == format::MaterialModel::MetallicRoughness);
+            ++fallbackCount;
+        }
+    }
+    CHECK(hasUnrotated == true);
+    CHECK(hasRotated == true);
+    CHECK(fallbackCount >= 2);
+}
+
+/// Every authored brush resolves to directional GGX, and the patch keeps its normal maps and isotropic controls.
+void CheckControlledMaterials(const RenderScene& saved)
+{
+    usize brushCount = 0;
+    for (const PreviewObject& object : saved.Objects)
+    {
+        const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(saved, object.Id);
+        if (materialOrNull == nullptr)
+        {
+            continue;
+        }
+        const std::string_view name = materialOrNull->Name.View();
+        CAPTURE(name);
+        if (name.starts_with("Brush ") == true)
+        {
+            CHECK(materialOrNull->Scattering.Model == format::MaterialModel::AnisotropicMetal);
+            CHECK(materialOrNull->Scattering.AlphaU > materialOrNull->Scattering.AlphaV);
+            ++brushCount;
+        }
+        else if (name.starts_with("Isotropic ") == true)
+        {
+            CHECK(materialOrNull->Scattering.Model == format::MaterialModel::MetallicRoughness);
+        }
+    }
+    CHECK(brushCount >= 2);
+}
+
+void CheckAnisotropyMaterials(const RenderScene& saved, AnisotropyFixture fixtureKind)
+{
+    if (fixtureKind == AnisotropyFixture::Khronos)
+    {
+        CheckKhronosMaterials(saved);
+    }
+    else
+    {
+        CheckControlledMaterials(saved);
+    }
+}
+
+/// The World's authored lights, for an analytic response that reads neither the cooked scene nor a capture.
+QJsonObject DescribeAuthoredLight(math::Vector3 towardWorld, math::Vector3 color, float32 illuminance)
+{
+    return {{QStringLiteral("towardWorld"), ToJson(towardWorld)},
+            {QStringLiteral("irradiance"), ToJson(color * illuminance)}};
+}
+
+/// Save a World that imports the glTF named by LUDUS_ANISOTROPY_GLTF, and export its cooked scene, views and paired
+/// captures to LUDUS_ANISOTROPY_EXPORT. The standalone consumer then receives the same mesh, tangent, material and
+/// light bytes used by the World.
+void ExportAnisotropyWorld(AnisotropyFixture fixtureKind)
+{
     const QString source = qEnvironmentVariable("LUDUS_ANISOTROPY_GLTF");
     const QString directory = qEnvironmentVariable("LUDUS_ANISOTROPY_EXPORT");
     REQUIRE(QFileInfo::exists(source) == true);
@@ -1380,7 +1467,7 @@ TEST_CASE("The Khronos anisotropy World exports its cooked scene and matched cap
     QTemporaryDir project;
     REQUIRE(project.isValid() == true);
     const QDir root(QFileInfo(project.path()).canonicalFilePath());
-    const QString fixture = root.filePath(QStringLiteral("AnisotropyRotationTest.glb"));
+    const QString fixture = root.filePath(QFileInfo(source).fileName());
     REQUIRE(QFile::copy(source, fixture) == true);
     const QString worldPath = AuthorTwoLightWorld(root);
     {
@@ -1425,33 +1512,7 @@ TEST_CASE("The Khronos anisotropy World exports its cooked scene and matched cap
         INFO(error.toStdString());
         reopened.StopPreview();
     }
-    bool hasUnrotated = false;
-    bool hasRotated = false;
-    usize fallbackCount = 0;
-    for (const PreviewObject& object : saved.Objects)
-    {
-        const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(saved, object.Id);
-        if (materialOrNull == nullptr)
-        {
-            continue;
-        }
-        const std::string_view name = materialOrNull->Name.View();
-        if (name == "Aniso Tangents" || name == "Aniso Tan + Rotation")
-        {
-            REQUIRE(materialOrNull->Scattering.Model == format::MaterialModel::AnisotropicMetal);
-            CHECK(materialOrNull->Scattering.AlphaU > materialOrNull->Scattering.AlphaV);
-            hasUnrotated |= name == "Aniso Tangents" && materialOrNull->Scattering.CoatingThickness == 0;
-            hasRotated |= name == "Aniso Tan + Rotation" && materialOrNull->Scattering.CoatingThickness > 0;
-        }
-        if (name == "Aniso Tan + Texture" || name == "Aniso Tan + Rotation + Texture")
-        {
-            CHECK(materialOrNull->Scattering.Model == format::MaterialModel::MetallicRoughness);
-            ++fallbackCount;
-        }
-    }
-    CHECK(hasUnrotated == true);
-    CHECK(hasRotated == true);
-    CHECK(fallbackCount >= 2);
+    CheckAnisotropyMaterials(saved, fixtureKind);
 
     CaptureDevice device;
     REQUIRE(device.IsAvailable == true);
@@ -1477,6 +1538,12 @@ TEST_CASE("The Khronos anisotropy World exports its cooked scene and matched cap
         shouldUseNativeQueries == true ? RayGraphConfiguration::NativeQuery : RayGraphConfiguration::ComputeBvh;
     WriteFile(output.filePath(QStringLiteral("light-indices.json")),
               QJsonDocument(GetCookedLightIndices(saved)).toJson(QJsonDocument::Indented));
+    const QJsonObject authoredLights{
+        {QStringLiteral("first"), DescribeAuthoredLight(FIRST_TOWARD_UNNORMALIZED, FIRST_COLOR, FIRST_ILLUMINANCE)},
+        {QStringLiteral("second"),
+         DescribeAuthoredLight(SECOND_TOWARD_UNNORMALIZED, SECOND_COLOR, SECOND_ILLUMINANCE)}};
+    WriteFile(output.filePath(QStringLiteral("authored-lights.json")),
+              QJsonDocument(authoredLights).toJson(QJsonDocument::Indented));
     constexpr float64 OBLIQUE_VIEW_OFFSET_FRACTION = 0.25;
     constexpr float64 RELATIVE_PIXEL_ERROR = 0.03;
     // ViewportGraphCapture::Begin uses scene revision 1 as the graph seed. Both paths draw
@@ -1545,6 +1612,19 @@ TEST_CASE("The Khronos anisotropy World exports its cooked scene and matched cap
     }
     WriteFile(output.filePath(QStringLiteral("reference-comparison.json")),
               QJsonDocument(comparisons).toJson(QJsonDocument::Indented));
+}
+} // namespace
+
+TEST_CASE("The Khronos anisotropy World exports its cooked scene and matched captures",
+          "[.sdk-anisotropy-world-export]")
+{
+    ExportAnisotropyWorld(AnisotropyFixture::Khronos);
+}
+
+TEST_CASE("A controlled anisotropic surface World exports its cooked scene and matched captures",
+          "[.sdk-anisotropy-surface-export]")
+{
+    ExportAnisotropyWorld(AnisotropyFixture::Controlled);
 }
 
 TEST_CASE("A saved Lambertian World exports raw environment radiance", "[.analytic-radiance][reference-compute]")

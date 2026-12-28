@@ -1,12 +1,16 @@
 #include "internal/builtin_world.h"
 #include "internal/preview_viewport.h"
+#include "internal/render_graph_extraction.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/sequence_time_text.h"
 #include "internal/sequence_timeline_view.h"
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_document.h"
+#include "internal/world_foliage.h"
+#include "internal/world_foliage_species.h"
 #include "internal/world_sequence_timeline.h"
+#include "internal/world_terrain.h"
 #include "internal/world_workspace.h"
 #include "viewport_fixture.h"
 
@@ -98,6 +102,43 @@ public:
         components.insert("transform"_L1, transform);
         INFO(mError.toStdString());
         REQUIRE(World.Edit(key, components, name.isEmpty() == true ? preset : name, mError) == true);
+        return key;
+    }
+
+    /// A 32 m terrain covered in conifers, four metres below the origin.
+    QString PlacePlantedTerrain()
+    {
+        constexpr uint64 DOMAIN_ID = 0x1f2e3d4c5b6a7988U;
+        constexpr double HEIGHT_METRES = -4;
+        QJsonObject recipe;
+        for (const QJsonValue value : World.Component(GetTerrainComponentId()).value("properties"_L1).toArray())
+        {
+            const QJsonObject property = value.toObject();
+            recipe.insert(property.value("id"_L1).toString(), property.value("default"_L1));
+        }
+        recipe.insert("width"_L1, 32);
+        recipe.insert("depth"_L1, 32);
+        recipe.insert("samples"_L1, 33);
+        recipe.insert("minimumElevation"_L1, 0);
+        recipe.insert("maximumElevation"_L1, 1);
+        recipe.insert("rivers"_L1, false);
+        SetTerrainRecipeVersion(recipe);
+        TerrainBuild ground;
+        WorldFoliageSettings settings;
+        ludus::foundation::uint16 layerId = 0;
+        REQUIRE(BuildTerrainGround(recipe, ground, mError) == true);
+        REQUIRE(ReadWorldFoliage(recipe, settings, mError) == true);
+        REQUIRE(AddWorldFoliageLayer(ground.Grid, foliage_species::CONIFER, DOMAIN_ID, settings, layerId, mError) ==
+                true);
+        settings.Layers.last().Coverage = 1;
+        WriteWorldFoliage(settings, recipe);
+        QString key;
+        REQUIRE(EditWorldTerrain(World, ludus::platform::GetSystemEntropySource(), {}, recipe, key, mError) == true);
+        QJsonObject components = World.Entity(key).value("components"_L1).toObject();
+        QJsonObject transform = components.value("transform"_L1).toObject();
+        transform.insert("y"_L1, HEIGHT_METRES);
+        components.insert("transform"_L1, transform);
+        REQUIRE(World.Edit(key, components, QStringLiteral("Hills"), mError) == true);
         return key;
     }
 
@@ -1315,6 +1356,143 @@ TEST_CASE("The workspace keys cameras without a selected entity and rounds shown
     fixture.Timeline.CreateSequence();
     fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("rotation"), {0, 270, 0});
     CHECK(fixture.Row(SequenceItemKind::Key, QStringLiteral("0 s")).text(2) == QStringLiteral("0, -90, 0°"));
+}
+
+TEST_CASE("Plants leave the picture while a sequence hides or moves their terrain",
+          "[editor][world][sequence-timeline][foliage]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    const QString hills = fixture.PlacePlantedTerrain();
+    fixture.Open(cube);
+    REQUIRE(fixture.Preview().Scene().FoliageParts.isEmpty() == false);
+    // What a render graph draws of the sample.
+    const auto countDrawnParts = [&fixture]() {
+        RenderGraphExtraction extraction;
+        QString error;
+        const bool isExtracted = MakeRenderGraphExtraction(fixture.Preview().MakeSequencePreviewScene(),
+                                                           ludus::graphics::renderer::ViewDescription{},
+                                                           1,
+                                                           extraction,
+                                                           error);
+        INFO(error.toStdString());
+        REQUIRE(isExtracted == true);
+        qsizetype count = 0;
+        for (const ludus::graphics::renderer::RenderGraphItem& item : extraction.Items)
+        {
+            count += item.FoliageOrNull != nullptr ? 1 : 0;
+        }
+        return count;
+    };
+    const qsizetype planted = countDrawnParts();
+    REQUIRE(planted == fixture.Preview().Scene().FoliageParts.size());
+
+    // Animating something else, or keying the terrain where it already is, leaves its plants alone.
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0, 3, 0});
+    CHECK(countDrawnParts() == planted);
+    fixture.Select(hills);
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0, -4, 0});
+    CHECK(countDrawnParts() == planted);
+
+    // Plants are cooked in World space, so they cannot follow the ground, and the timeline says so.
+    const QLabel& status = fixture.Find<QLabel>("worldSequenceStatus");
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("position"), {2, -4, 0});
+    CHECK(countDrawnParts() == 0);
+    INFO(status.text().toStdString());
+    CHECK(status.text().contains(QStringLiteral("The plants on Hills")) == true);
+    fixture.Seek(QStringLiteral("0 s"));
+    CHECK(countDrawnParts() == planted);
+    CHECK(status.text().contains(QStringLiteral("plants")) == false);
+
+    // Hiding the terrain hides what grows on it.
+    QComboBox& channel = fixture.Find<QComboBox>("worldSequenceChannel");
+    channel.setCurrentIndex(channel.count() - 1);
+    fixture.Find<QPushButton>("worldSequenceKey").click();
+    CHECK(fixture.Preview().IsHiddenBySequence(hills) == true);
+    CHECK(countDrawnParts() == 0);
+    fixture.Timeline.StopPreview();
+    CHECK(countDrawnParts() == planted);
+    fixture.CheckWorldUnchanged();
+}
+
+TEST_CASE("The offscreen viewport poses an object among plants and drops the plants of a moved terrain",
+          "[editor][viewport][offscreen][gpu][sequence-viewport][foliage]")
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && defined(Q_OS_LINUX)
+    constexpr int WIDTH = 320;
+    constexpr int HEIGHT = 240;
+    constexpr int TIMEOUT_MILLISECONDS = 120'000;
+    const ludus::editor::tests::ScopedViewportMode mode(QByteArrayLiteral("offscreen"));
+    ludus::graphics::rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            ludus::graphics::rhi::Shutdown();
+        }
+    } guard;
+    TimelineFixture fixture(true);
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {{"x"_L1, -5}});
+    const QString hills = fixture.PlacePlantedTerrain();
+    fixture.Open({});
+    PreviewViewport& viewport = fixture.Viewport();
+    RenderPreview& preview = fixture.Preview();
+    viewport.resize(WIDTH, HEIGHT);
+    viewport.show();
+    REQUIRE(preview.Start() == true);
+    static_cast<void>(QTest::qWaitFor([&]() { return viewport.PresentedFrames() >= 2 || preview.Running() == false; },
+                                      TIMEOUT_MILLISECONDS));
+    if (preview.HasDevice() == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No Vulkan device (install lavapipe for this smoke test)");
+    }
+    INFO(preview.Status().toStdString());
+    REQUIRE(viewport.PresentedFrames() >= 2);
+    QWidget* canvasOrNull = viewport.findChild<QWidget*>(QStringLiteral("LudusOffscreenViewport"));
+    REQUIRE(canvasOrNull != nullptr);
+    // The cube stays in the left half, so the right half shows only ground, plants and background.
+    const auto grabRight = [&]() {
+        REQUIRE(QTest::qWaitFor(
+                    [&]() {
+                        return viewport.GetPresentedWorldLightingFrame().SequenceRevision ==
+                               preview.GetSequencePreviewRevision();
+                    },
+                    TIMEOUT_MILLISECONDS) == true);
+        const QImage image = canvasOrNull->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        return image.copy(image.width() / 2, 0, image.width() / 2, image.height());
+    };
+    const QImage authored = grabRight();
+    fixture.Select(cube);
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {-5, 2, 0});
+    fixture.Select({});
+    CHECK(grabRight() == authored);
+
+    // One centimetre barely moves the ground, so the difference is the plants that cannot follow it.
+    fixture.Select(hills);
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0, -3.99, 0});
+    fixture.Select({});
+    const QImage bare = grabRight();
+    REQUIRE(bare.size() == authored.size());
+    int changed = 0;
+    for (int y = 0; y < bare.height(); ++y)
+    {
+        for (int x = 0; x < bare.width(); ++x)
+        {
+            changed += bare.pixel(x, y) == authored.pixel(x, y) ? 0 : 1;
+        }
+    }
+    INFO(changed);
+    CHECK(changed > bare.width() * bare.height() / 20);
+    fixture.Timeline.StopPreview();
+    CHECK(QTest::qWaitFor([&]() { return grabRight() == authored; }, TIMEOUT_MILLISECONDS) == true);
+    CHECK(preview.Running() == true);
+    fixture.CheckWorldUnchanged();
+    preview.Stop();
+#else
+    SKIP("Offscreen Vulkan presentation is Linux-only");
+#endif
 }
 
 TEST_CASE("The offscreen viewport presents tracked samples and keeps the last image through a failed edit",
