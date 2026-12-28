@@ -48,17 +48,33 @@ QByteArray ReadMarkerAtlas()
     return file.readAll();
 }
 
-QByteArray
-MakeActor(const char* id, const char* role, const char* target, float64 x, float64 y, int32 frame, bool isMirrored)
+QByteArray MakeActor(const char* id,
+                     const char* role,
+                     const char* target,
+                     float64 x,
+                     float64 y,
+                     int32 frame,
+                     bool isMirrored,
+                     bool isWalking = false)
 {
     // A micrometre per second keeps the actors on the pixels where the World puts them, so Play shows the Editor's
-    // first frame. Speed zero is not a valid actor.
+    // first frame. Speed zero is not a valid actor. A walking actor plays its clip at a millimetre per second.
+    const QByteArray pose = QByteArrayLiteral(",\"sprite_pose\":{\"frame\":") + QByteArray::number(frame) +
+                            ",\"mirrored\":" + (isMirrored == true ? "true" : "false") + "}";
     return QByteArrayLiteral("{\"id\":\"") + id + "\",\"name\":\"" + id +
            "\",\"components\":{\"transform\":{\"x\":" + QByteArray::number(x) + ",\"y\":" + QByteArray::number(y) +
            ",\"rotation\":0,\"scale_x\":1,\"scale_y\":1},\"" + role +
-           "\":{\"speed\":0.000001,\"health\":3,\"sprite\":\"" + (target[0] == '\0' ? "player" : "guard") + "\"" +
-           target + "},\"sprite_pose\":{\"frame\":" + QByteArray::number(frame) +
-           ",\"mirrored\":" + (isMirrored == true ? "true" : "false") + "}}}";
+           "\":{\"speed\":" + (isWalking == true ? "0.001" : "0.000001") + ",\"health\":3,\"sprite\":\"" +
+           (target[0] == '\0' ? "player" : "guard") + "\"" + target + "}" + (isWalking == true ? QByteArray() : pose) +
+           "}}";
+}
+
+QByteArray MakeSettings(const QByteArray& atlas)
+{
+    return QByteArrayLiteral("{\"id\":\"level-settings\",\"name\":\"Level settings\",\"components\":{\"settings\":"
+                             "{\"id\":\"sprites\",\"seed\":\"42\",\"min_x\":-4,\"min_y\":-20,\"max_x\":4,"
+                             "\"max_y\":20,\"camera_x\":0,\"camera_y\":0,\"vertical_extent\":6}") +
+           (atlas.isEmpty() == true ? QByteArray() : ",\"sprite_atlas\":{\"file\":\"" + atlas + "\"}") + "}}";
 }
 
 /// Slots 2 and 3 end one row of the sheet and start the next. The player's layer covers the guard behind it.
@@ -69,11 +85,7 @@ QByteArray MakeWorld(int32 firstFrame, const QByteArray& atlas)
            MakeActor("player-start", "player", "", 0.13, 0.21, firstFrame, false) + "," +
            MakeActor("guard-a", "enemy", target, 0.52, 0.47, 3, false) + "," +
            MakeActor("guard-b", "enemy", target, -2.37, -1.11, 3, true) + "," +
-           MakeActor("guard-c", "enemy", target, 2.71, -1.43, 5, true) +
-           ",{\"id\":\"level-settings\",\"name\":\"Level settings\",\"components\":{\"settings\":{\"id\":\"sprites\","
-           "\"seed\":\"42\",\"min_x\":-4,\"min_y\":-20,\"max_x\":4,\"max_y\":20,\"camera_x\":0,\"camera_y\":0,"
-           "\"vertical_extent\":6}" +
-           (atlas.isEmpty() == true ? QByteArray() : ",\"sprite_atlas\":{\"file\":\"" + atlas + "\"}") + "}}]}";
+           MakeActor("guard-c", "enemy", target, 2.71, -1.43, 5, true) + "," + MakeSettings(atlas) + "]}";
 }
 
 /// A project directory holding one World and its atlas.
@@ -152,6 +164,85 @@ void SaveShot(const QImage& image, const QString& name)
         REQUIRE(QDir().mkpath(directory) == true);
         REQUIRE(image.save(QDir(directory).filePath(name + QStringLiteral(".png"))) == true);
     }
+}
+
+/// Slots of the marker sheet: three columns by two rows.
+constexpr int32 SHEET_SLOTS = 6;
+
+/// One guard walks in place beside six guards held on slots 0 to 5.
+QByteArray MakeWalkingWorld()
+{
+    constexpr float64 SPACING = 1.1;
+    const char* target = ",\"target\":\"player-start\"";
+    // The player stands to the right, so the walking guard faces right like the held ones.
+    QByteArray entities = MakeActor("player-start", "player", "", 3.3, 2, 0, false) + "," +
+                          MakeActor("walker", "enemy", target, -3 * SPACING, -1, 0, false, true);
+    for (int32 slot = 0; slot < SHEET_SLOTS; ++slot)
+    {
+        const QByteArray id = "held-" + QByteArray::number(slot);
+        entities += "," + MakeActor(id.constData(), "enemy", target, (slot - 2) * SPACING, -1, slot, false);
+    }
+    return "{\"version\":1,\"schema\":\"ludus.world-demo.v1\",\"entities\":[" + entities + "," +
+           MakeSettings("art/marker.luspr") + "]}";
+}
+
+/// Start the World-demo player in the workspace's viewport.
+void StartPlayer(WorldWorkspace& inoutWorkspace, const QString& world, QProcess& inoutGame)
+{
+    QString address;
+    REQUIRE(inoutWorkspace.PreparePlay(PlayMode::InViewport, address) == PlayWindow::InViewport);
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QString::fromLatin1(ludus::platform::HOSTED_WINDOW_ENVIRONMENT_VARIABLE), address);
+    inoutGame.setProcessEnvironment(environment);
+    const QString player = qEnvironmentVariable(PLAYER_VARIABLE, QStringLiteral(LUDUS_WORLD_DEMO_PLAYER));
+    INFO("Player: " << player.toStdString());
+    inoutGame.start(player, {QStringLiteral("--level"), world});
+    REQUIRE(inoutGame.waitForStarted() == true);
+}
+
+/// Slot shown by the leftmost sprite in the lower half of the image, found by comparing it with the six held
+/// sprites to its right; -1 while a sprite is missing or it equals none of them.
+int32 FindWalkingSlot(const QImage& image)
+{
+    if (image.isNull() == true)
+    {
+        return -1;
+    }
+    // Every marker cell is opaque to its edges, so floor columns separate the cells.
+    const QRgb floor = image.pixel(0, image.height() - 1);
+    const int32 top = image.height() / 2;
+    const auto isFloorColumn = [&](int32 x) {
+        for (int32 y = top; y < image.height(); ++y)
+        {
+            if (image.pixel(x, y) != floor)
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    QImage cells[SHEET_SLOTS + 1];
+    int32 count = 0;
+    for (int32 x = 0; x < image.width() && count <= SHEET_SLOTS; ++x)
+    {
+        const int32 left = x;
+        while (x < image.width() && isFloorColumn(x) == false)
+        {
+            ++x;
+        }
+        if (x > left)
+        {
+            cells[count++] = image.copy(left, top, x - left, image.height() - top);
+        }
+    }
+    for (int32 slot = 0; slot < SHEET_SLOTS && count == SHEET_SLOTS + 1; ++slot)
+    {
+        if (cells[0] == cells[slot + 1])
+        {
+            return slot;
+        }
+    }
+    return -1;
 }
 
 /// Pixels outside the gizmo's corner whose channels differ by more than CHANNEL_TOLERANCE. The room's floor fills the
@@ -285,16 +376,8 @@ TEST_CASE("The World viewport shows the World-demo game's sprite pixels at two s
     const auto getScale = [](const QImage& image) { return image.width() / 10 / 16; };
     REQUIRE(getScale(edited[0]) == getScale(edited[1]) + 1);
 
-    QString address;
-    REQUIRE(workspace.PreparePlay(PlayMode::InViewport, address) == PlayWindow::InViewport);
     QProcess game;
-    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-    environment.insert(QString::fromLatin1(ludus::platform::HOSTED_WINDOW_ENVIRONMENT_VARIABLE), address);
-    game.setProcessEnvironment(environment);
-    const QString player = qEnvironmentVariable(PLAYER_VARIABLE, QStringLiteral(LUDUS_WORLD_DEMO_PLAYER));
-    INFO("Player: " << player.toStdString());
-    game.start(player, {QStringLiteral("--level"), project.World});
-    REQUIRE(game.waitForStarted() == true);
+    StartPlayer(workspace, project.World, game);
     REQUIRE(AwaitCondition([&]() { return &viewport->GetFrameSource() != &preview; }));
     for (usize i = 2; i-- > 0;)
     {
@@ -328,6 +411,59 @@ TEST_CASE("The World viewport shows the World-demo game's sprite pixels at two s
     Write(QDir(project.Root).filePath(QStringLiteral("art/marker.luspr")), ReadMarkerAtlas());
     REQUIRE(panel->Refresh(true));
     REQUIRE(AwaitCondition([panel]() { return panel->GetLoadError().isEmpty() == true; }));
+    workspace.StopPreview();
+#else
+    SKIP("Needs Windows, macOS or Linux, the native GPU preview and the World-demo player");
+#endif
+}
+
+TEST_CASE("A walking World-demo guard steps from slot 2 to 3 and wraps from slot 5 to 0 in the viewport",
+          "[editor][play][viewport][gpu][sprites][.play-native]")
+{
+#if defined(LUDUS_WORLD_DEMO_PLAYER) && (defined(Q_OS_MACOS) || defined(Q_OS_LINUX) || defined(Q_OS_WIN))
+    if (qEnvironmentVariable("LUDUS_EDITOR_VIEWPORT") == QStringLiteral("offscreen") ||
+        QGuiApplication::platformName() == QStringLiteral("offscreen"))
+    {
+        SKIP("Needs a native display plugin that shares the viewport's GPU device with Qt");
+    }
+    Project project;
+    MakeProject(project, MakeWalkingWorld());
+    WorldWorkspace workspace;
+    workspace.resize(1200, 850);
+    workspace.show();
+    workspace.SetProject(project.Root, 1);
+    REQUIRE(workspace.Open(project.World));
+    RenderPreview& preview = workspace.GetRenderPreview();
+    // The Editor has no presentation clock while editing: it holds the clip's first frame.
+    REQUIRE(AwaitCondition([]() { return FindWalkingSlot(GrabViewport()) == 0; }));
+    SaveShot(GrabViewport(), QStringLiteral("sprites-walk-editor"));
+    PreviewViewport* viewport =
+        static_cast<PreviewViewport*>(workspace.findChild<QWidget*>(QStringLiteral("worldViewport")));
+    REQUIRE(viewport != nullptr);
+    QProcess game;
+    StartPlayer(workspace, project.World, game);
+    REQUIRE(AwaitCondition([&]() { return &viewport->GetFrameSource() != &preview; }));
+    bool hasChangedRow = false;
+    bool hasWrapped = false;
+    int32 previous = -1;
+    const auto hasShownBoth = [&]() {
+        const QImage image = GrabViewport();
+        const int32 slot = FindWalkingSlot(image);
+        if (slot == 3 && previous == 2 && hasChangedRow == false)
+        {
+            hasChangedRow = true;
+            SaveShot(image, QStringLiteral("sprites-walk-play"));
+        }
+        hasWrapped = hasWrapped || (slot == 0 && previous == SHEET_SLOTS - 1);
+        previous = slot >= 0 ? slot : previous;
+        return hasChangedRow == true && hasWrapped == true;
+    };
+    static_cast<void>(AwaitCondition(hasShownBoth));
+    CHECK(hasChangedRow == true);
+    CHECK(hasWrapped == true);
+    workspace.RequestPlayClose();
+    REQUIRE(game.waitForFinished(TIMEOUT_MILLISECONDS) == true);
+    CHECK(game.exitCode() == 0);
     workspace.StopPreview();
 #else
     SKIP("Needs Windows, macOS or Linux, the native GPU preview and the World-demo player");
