@@ -105,7 +105,7 @@ class ReceiverTests(unittest.TestCase):
     def test_native_seed_camera_and_scene_integrity(self):
         header = bytearray(bias.HEADER_BYTES)
         header[:8] = b"LUHDR01\0"
-        struct.pack_into("<10I4Qf", header, 8, 1, 8, 1, bias.HEADER_BYTES, bias.WIDTH, bias.HEIGHT,
+        struct.pack_into("<10I4Qf", header, 8, 1, bias.REFERENCE_PROFILE_VERSION, 1, bias.HEADER_BYTES, bias.WIDTH, bias.HEIGHT,
                          bias.SPP, 1, 1, 7, bias.FIRST_SEED["cpu"], 1, 1, 0, 1e6)
         struct.pack_into("<19f", header, 96, *np.eye(4).ravel(), 0, 0, 1)
         data = header + bias.PIXEL.pack(.4, .4, .4, bias.SPP) * (bias.WIDTH * bias.HEIGHT)

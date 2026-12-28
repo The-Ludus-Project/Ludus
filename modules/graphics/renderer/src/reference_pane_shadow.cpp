@@ -17,7 +17,7 @@
 // which connects receivers to lights through specular interfaces. Ludus adopts the goal of connecting through glass;
 // the undeviated pane is a Ludus special case, not a method of the paper, and solid glass, whose connections the paper
 // solves, stays opaque here. It also departs from pbrt-v4, whose shadow rays stop at every surface.
-// shaders/renderer_reference_transport.luslh holds the GPU twin, TryTracePaneShadow.
+// shaders/renderer_reference_transport.luslh holds the GPU twin, TryTraceShadow.
 namespace ludus::graphics::renderer::internal
 {
 using namespace foundation;

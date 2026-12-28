@@ -814,6 +814,47 @@ through the RHI/Qt native-sharing bridge. The offline consumer proves the
 installed renderer API; it does not prove editor integration. See the
 [interactive viewport contract](../architecture/renderer-systems.md#interactive-world-viewport).
 
+## Sunlit window capture
+
+The default CPU-oracle capture and `gpu-compute` use the bundle's enabled analytic
+lights and constant environment. An environment map is captured as black, with a
+warning. The acceptance, trial and preview modes keep their emissive-only inputs.
+
+`tests/scenes/materials/sunlit-window.pbrt` is a closed room lit by the Sun through
+one window, with a bar outside it. A thin pane lets the Sun reach the floor; the
+bar keeps its full shadow. See
+[delta lights through clear panes](../architecture/renderer-systems.md#delta-lights-through-clear-panes)
+for the contract. The Editor test imports three versions of the World and exports
+their cooked scenes: no pane, a `thindielectric` pane and a solid `dielectric` one.
+
+![Sunlit floor without a pane, with a thin pane on CPU and GPU, and with solid glass](../assets/renderer/sunlit-window-reference.png)
+
+Installed SDK captures: 192 × 192, 64 samples/pixel, depth five, seed 11, lavapipe.
+Exposure is shared and nothing is denoised. The first three images show the same
+sunlit floor and bar shadow. In the last, solid glass blocks the Sun, and the
+sample logs how many samples lost light.
+
+```bash
+LUDUS_SUNLIT_WINDOW_OUTPUT="$PWD/out/sunlit-window" QT_QPA_PLATFORM=offscreen \
+  out/build/linux-clang-development/apps/editor/ludus_editor_tests \
+  "A World's thin window pane*"
+```
+
+[Build this example against an installed SDK](#prepare-the-sdk-and-tools), then
+capture the exported World into an existing directory. Use `cpu` in place of
+`gpu-compute` for the CPU oracle:
+
+```bash
+mkdir -p out/sunlit-window/capture
+examples/reference-scene/out/build/linux-clang-development/reference_scene \
+  out/sunlit-window/window-thin out/sunlit-window/capture 192 64 gpu-compute 5 11
+```
+
+The two recorded thin-pane images differ by at most 1.1e-6 in linear radiance.
+The Editor test compares its paired captures of the same World, and requires the
+Sun's direct light on the floor to be 0.9156 times the open window's, the slab
+transmittance at that angle.
+
 ## Absorbing medium capture
 
 A LUSCN v12 bundle can carry one bounded homogeneous absorbing medium as a

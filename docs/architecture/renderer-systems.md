@@ -4864,6 +4864,14 @@ alternating cold compiles, each kernel's peak was 20-80 MB below that candidate'
 Compare candidates with this whole-module measure: count each function's MSL once per
 inlined copy, from every `[[kernel]]` and `noinline` root.
 
+Shadow segments through clear panes ([#4085](https://github.com/The-Ludus-Project/Ludus/issues/4085))
+first added a second traversal to every light sample. Mesa inlines `[noinline]` functions
+too, so a cold geometric pipeline pair on lavapipe took 200 s against 161 s. One loop
+now serves the any-hit query and the nearest-hit walk with a single inlined traversal,
+and `TryCrossShadowInterface` keeps the pane's surface map and transmittance out of line.
+The pair then took 181 s against 159 s, and the whole-module MSL measure grew by 3 %.
+Metal compile time and memory were not measured for this change.
+
 ### Metal size optimization and out-of-line calls
 
 Render-graph ray kernels set `RasterShaderDescription::ShouldUseMetalDefaultOptimization`,
