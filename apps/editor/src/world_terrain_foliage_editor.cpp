@@ -313,6 +313,28 @@ QString WorldTerrainFoliageEditor::DescribeTool() const
     return {};
 }
 
+QString WorldTerrainFoliageEditor::DescribeTarget() const
+{
+    const WorldFoliageLayer* layerOrNull = findSelectedLayerOrNull();
+    if (layerOrNull == nullptr || GetTool() == WorldFoliageTool::Off)
+    {
+        return {};
+    }
+    return QStringLiteral("%1: %2").arg(mTool->currentText(), GetWorldFoliageLayerName(*layerOrNull));
+}
+
+QString WorldTerrainFoliageEditor::DescribeLiveStroke() const
+{
+    const WorldFoliageLayer* layerOrNull = findSelectedLayerOrNull();
+    if (layerOrNull == nullptr)
+    {
+        return {};
+    }
+    return (GetTool() == WorldFoliageTool::Erase ? QStringLiteral("Erasing %1… Release keeps the stroke.")
+                                                 : QStringLiteral("Painting %1… Release keeps the stroke."))
+        .arg(GetWorldFoliageLayerName(*layerOrNull));
+}
+
 bool WorldTerrainFoliageEditor::AppendStroke(const QJsonArray& points, QJsonObject& inoutRecipe, QString& outError)
 {
     const WorldFoliageLayer* layerOrNull = findSelectedLayerOrNull();

@@ -198,7 +198,7 @@ extern slang
 //
 // The package's scene_interface.scene_query_providers chooses the providers at build time; the authored shader does not
 // change with them. TriangleBvh, the default, walks the renderer's packed BVH in compute (ray_bvh_traversal.slang) and
-// TriangleScan tests every packed triangle, its full-scan control. Analytic scans spheres, planes and half-planes
+// TriangleScan tests every packed triangle, its full-scan control. Analytic scans spheres, planes, half-planes and masks
 // (scene_analytic.slang), Voxel walks cooked grids and Field marches bounded distance fields within a step budget
 // (scene_field.slang). Every provider answers over the closed interval [MinDistanceWorld, MaxDistanceWorld],
 // whatever traversal strategy the package selects, and the nearest answer wins. Exact distance ties resolve in one
@@ -249,6 +249,7 @@ enum class ScenePrimitiveKind : uint32
     Voxel = LUDUS_SCENE_PRIMITIVE_KIND_VOXEL, ///< X-fastest cell index in the grid instance.
     Plane = LUDUS_SCENE_PRIMITIVE_KIND_PLANE, ///< An unbounded analytic plane (GetAnalyticSurface).
     HalfPlane = LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE, ///< An analytic half-plane (GetAnalyticSurface).
+    PlanarMask = LUDUS_SCENE_PRIMITIVE_KIND_PLANAR_MASK, ///< An analytic planar mask (GetAnalyticSurface).
     Field = LUDUS_SCENE_PRIMITIVE_KIND_FIELD, ///< A bounded distance field (GetSceneField).
 };
 /// How a hit record's payload words reconstruct its interaction.
@@ -260,6 +261,7 @@ enum class SceneHitCodec : uint32
     Voxel = LUDUS_SCENE_HIT_CODEC_VOXEL, ///< Cell xyz and VoxelFace.
     Plane = LUDUS_SCENE_HIT_CODEC_PLANE, ///< Two words: asuint of the hit's local x and y.
     HalfPlane = LUDUS_SCENE_HIT_CODEC_HALF_PLANE, ///< As Plane, with a nonnegative x.
+    PlanarMask = LUDUS_SCENE_HIT_CODEC_PLANAR_MASK, ///< As Plane, with an x outside the mask's openings.
     Field = LUDUS_SCENE_HIT_CODEC_FIELD, ///< Three words: asuint of the hit's position in field space.
 };
 
@@ -393,7 +395,7 @@ PrimaryVisibilityRoute SelectPrimaryVisibilityRoute(PrimaryVisibilityRoute reque
         : PrimaryVisibilityRoute::RayOnly;
 }
 
-// Analytic spheres, unbounded planes and half-planes, and their provider.
+// Analytic spheres, unbounded planes, half-planes and planar masks, and their provider.
 extern slang "scene_analytic.slang"
 {
     static const float32 SCENE_ANALYTIC_POSITION_ROUNDING;
@@ -405,6 +407,13 @@ extern slang "scene_analytic.slang"
         Sphere = LUDUS_SCENE_PRIMITIVE_KIND_SPHERE,
         Plane = LUDUS_SCENE_PRIMITIVE_KIND_PLANE,
         HalfPlane = LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE,
+        PlanarMask = LUDUS_SCENE_PRIMITIVE_KIND_PLANAR_MASK,
+    };
+    struct ScenePlanarMask
+    {
+        float32x4 BoundariesLocal;
+        uint32 BoundaryCount;
+        bool IsOpenBelow;
     };
     struct SceneAnalyticSurface
     {
@@ -417,6 +426,7 @@ extern slang "scene_analytic.slang"
         uint32 MaterialIndex;
         uint32 SourceMaterialIndex;
         SceneMaterialKind MaterialKind;
+        ScenePlanarMask Mask;
         bool IsValid;
     };
     struct SceneAnalyticHit
@@ -429,6 +439,7 @@ extern slang "scene_analytic.slang"
     SceneAnalyticSurface GetAnalyticSurface(SceneContext scene, uint32 index);
     uint32x4 GetSceneAnalyticTieKey(SceneAnalyticSurface surface);
     bool IsSceneTieKeyBefore(uint32x4 candidate, uint32x4 chosen);
+    bool IsScenePlanarMaskOpen(ScenePlanarMask mask, float32 x);
     SceneAnalyticHit TraceSceneAnalytics(SceneContext scene, Ray ray, float32 maximumDistanceWorld, bool isVisibility, uint32x2 excluded);
 };
 
@@ -1088,7 +1099,7 @@ bool IsSceneTrianglePrimitiveCurrent(SceneContext scene, ScenePrimitive primitiv
 bool IsSceneAnalyticKind(ScenePrimitiveKind kind)
 {
     return kind == ScenePrimitiveKind::Sphere || kind == ScenePrimitiveKind::Plane ||
-        kind == ScenePrimitiveKind::HalfPlane;
+        kind == ScenePrimitiveKind::HalfPlane || kind == ScenePrimitiveKind::PlanarMask;
 }
 // A current analytic reference: this generation, an in-range index of the same shape and its owning instance.
 bool IsSceneAnalyticPrimitiveCurrent(SceneContext scene, ScenePrimitive primitive)
@@ -1347,8 +1358,10 @@ bool IsSceneAnalyticHitValid(SceneContext scene, ScenePrimitive primitive, float
     float32x3 positionLocal = asfloat(payload.xyz);
     if (primitive.Kind != ScenePrimitiveKind::Sphere)
     {
+        // A stored hit lies on the opaque part of its screen; a plane has no boundary and is opaque everywhere.
+        ScenePlanarMask mask = GetAnalyticSurface(scene, primitive.PrimitiveIndex).Mask;
         return all(payload.zw == uint32x2(0)) == true && IsFiniteBits(positionLocal.xy) == true &&
-            (primitive.Kind == ScenePrimitiveKind::Plane || positionLocal.x >= 0);
+            (mask.BoundaryCount == 0 || IsScenePlanarMaskOpen(mask, positionLocal.x) == false);
     }
     return payload.w == 0 && IsFiniteBits(positionLocal) == true &&
         abs(dot(positionLocal, positionLocal) - 1) <= SCENE_ANALYTIC_UNIT_TOLERANCE;
@@ -1369,7 +1382,7 @@ bool IsSceneFieldHitValid(SceneContext scene, ScenePrimitive primitive, float32 
     return abs(EvaluateSceneField(field, positionLocal).DistanceLocal) <= field.ToleranceLocal &&
         TryGetSceneFieldNormal(field = field, positionLocal = positionLocal, normalLocal => normalLocal) == true;
 }
-// The payload's local position: a plane's or half-plane's stored x and y, or a sphere's three words.
+// The payload's local position: the stored x and y on a plane or screen, or a sphere's three words.
 float32x3 GetSceneAnalyticPayloadPosition(ScenePrimitiveKind kind, uint32x4 payload)
 {
     return kind == ScenePrimitiveKind::Sphere ? asfloat(payload.xyz) : float32x3(asfloat(payload.xy), 0);
@@ -1843,7 +1856,8 @@ uint32 GetSceneCodecPayloadWords(uint32 codec)
     {
         return LUDUS_SCENE_HIT_SPHERE_PAYLOAD_WORDS;
     }
-    if (codec == LUDUS_SCENE_HIT_CODEC_PLANE || codec == LUDUS_SCENE_HIT_CODEC_HALF_PLANE)
+    if (codec == LUDUS_SCENE_HIT_CODEC_PLANE || codec == LUDUS_SCENE_HIT_CODEC_HALF_PLANE ||
+        codec == LUDUS_SCENE_HIT_CODEC_PLANAR_MASK)
     {
         return LUDUS_SCENE_HIT_PLANE_PAYLOAD_WORDS;
     }
@@ -1871,6 +1885,10 @@ ScenePrimitiveKind GetSceneCodecPrimitiveKind(uint32 codec)
     if (codec == LUDUS_SCENE_HIT_CODEC_HALF_PLANE)
     {
         return ScenePrimitiveKind::HalfPlane;
+    }
+    if (codec == LUDUS_SCENE_HIT_CODEC_PLANAR_MASK)
+    {
+        return ScenePrimitiveKind::PlanarMask;
     }
     return codec == LUDUS_SCENE_HIT_CODEC_TRIANGLE ? ScenePrimitiveKind::Triangle : ScenePrimitiveKind::None;
 }

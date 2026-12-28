@@ -255,7 +255,8 @@ Deliver the estimator with a reproducible path and raw linear comparison.
 on the finite slit. [Wave power](../development/editor-workspace.md#measure-wave-power-around-a-pec-screen)
 is a separate CPU conducting-screen diagnostic with its own assumptions.
 The [virtual detector](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)
-measures the complex field and relative power behind analytic half-planes.
+measures the complex field and relative power behind analytic half-planes and
+[planar masks](../development/editor-workspace.md#place-a-planar-mask).
 
 [Inspect a detector row](../development/editor-workspace.md#inspect-a-detector-row-and-sweep-the-opening)
 to plot the complex field, phase and relative power. Select the direct path
@@ -301,7 +302,8 @@ where supported.
 [Place a virtual detector](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)
 with its axes, window in metres, resolution and footprint. Moving the inspection
 camera does not move it. It reports the quantity, units, normalization, frame and
-sample positions, and measures one coherent light behind absorbing half-planes.
+sample positions, and measures one coherent light behind absorbing half-planes and
+planar masks.
 
 [Sweep a slit](../development/editor-workspace.md#inspect-a-detector-row-and-sweep-the-opening)
 at two resolutions and compare point and area means under a uniform field.

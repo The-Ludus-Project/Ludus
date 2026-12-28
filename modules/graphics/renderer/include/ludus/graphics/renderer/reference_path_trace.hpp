@@ -143,7 +143,8 @@ struct ReferencePathSegment final
     foundation::uint32 ParentInstance = REFERENCE_PATH_NO_INDEX;
     /// Primitive index of the spawning surface; REFERENCE_PATH_NO_INDEX for primary rays.
     foundation::uint32 ParentPrimitive = REFERENCE_PATH_NO_INDEX;
-    /// Extraction SourceId of the hit surface or shadow blocker; zero on miss or unresolved truncation.
+    /// Extraction SourceId of the hit surface or shadow blocker; zero on miss or unresolved truncation. A shadow
+    /// blocker is the surface that stops the light, not a clear thin pane that the light crossed on the way.
     foundation::uint64 HitSourceId = 0;
     /// Instance index of the hit surface or shadow blocker; REFERENCE_PATH_NO_INDEX on miss.
     foundation::uint32 HitInstance = REFERENCE_PATH_NO_INDEX;
@@ -169,7 +170,8 @@ struct ReferencePathSegment final
     foundation::math::Vector2 HitBarycentric{};
     /// Candidate linear radiance carried by a shadow ray or weighted emission/environment contribution.
     foundation::math::Vector3 PendingRadiance{};
-    /// True when traversal intersected geometry within [MinDistanceWorld, MaxDistanceWorld].
+    /// True when traversal intersected geometry within [MinDistanceWorld, MaxDistanceWorld]. False for a shadow whose
+    /// light arrives through clear panes.
     bool HasHit = false;
     /// False when truncation or cancellation stopped replay before this segment's outcome was determined.
     bool IsDecisionResolved = false;

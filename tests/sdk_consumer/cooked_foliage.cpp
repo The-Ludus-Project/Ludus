@@ -83,7 +83,6 @@ Stage gStage = Stage::Mount;
 uint32 gPlacements = 0;
 bool isDone = false;
 bool hasFailed = false;
-const char* gImagePathOrNull = nullptr;
 
 #if defined(LUDUS_PLATFORM_WEB)
 constexpr const char* SCENE_PATH = "/foliage.luscn";
@@ -101,6 +100,7 @@ EM_JS(void, ShowImage, (const uint8* pixels, int32 width, int32 height), {
 });
 // clang-format on
 #else
+const char* gImagePathOrNull = nullptr;
 constexpr const char* SCENE_PATH = LUDUS_COOKED_FOLIAGE_SCENE;
 int32 ReadSelection() noexcept
 {
@@ -518,10 +518,9 @@ void Tick() noexcept
 }
 } // namespace
 
-/// @param values An optional path receives the native image as a portable pixmap.
-int main(int count, char** values)
+/// @param values An optional path receives the native image as a portable pixmap. The browser page shows the image.
+int main([[maybe_unused]] int count, [[maybe_unused]] char** values)
 {
-    gImagePathOrNull = count > 1 ? values[1] : nullptr;
     rhi::WindowInfo window;
     window.Width = IMAGE_WIDTH;
     window.Height = IMAGE_HEIGHT;
@@ -553,6 +552,7 @@ int main(int count, char** values)
 #if defined(LUDUS_PLATFORM_WEB)
     emscripten_set_main_loop(Tick, 0, 1);
 #else
+    gImagePathOrNull = count > 1 ? values[1] : nullptr;
     constexpr uint64 NATIVE_DEADLINE_SECONDS = 60;
     const uint64 started = time::NowTicks();
     while (isDone == false && time::NowTicks() - started < NATIVE_DEADLINE_SECONDS * time::NANOSECONDS_PER_SECOND)

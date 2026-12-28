@@ -12,8 +12,9 @@
 
 /// @file
 /// The virtual detector: a passive window in a scene whose cells hold the complex field and the relative power of one
-/// coherent source behind absorbing half-planes. It is not a camera: no view, exposure or colour enters a measurement.
-/// docs/development/render-graph-authoring.md, "Measure a field on a virtual detector", owns the model and its limits.
+/// coherent source behind absorbing half-planes and planar masks. It is not a camera: no view, exposure or colour
+/// enters a measurement. docs/development/render-graph-authoring.md, "Measure a field on a virtual detector", owns the
+/// model and its limits.
 namespace ludus::graphics::renderer
 {
 struct RenderGraphSceneDescription;
@@ -24,7 +25,7 @@ inline constexpr foundation::uint32 MAX_VIRTUAL_DETECTOR_CELLS = LUDUS_DETECTOR_
 inline constexpr foundation::uint32 MAX_VIRTUAL_DETECTOR_SAMPLES = LUDUS_DETECTOR_MAX_SAMPLES;
 /// Most samples along each axis of a cell's footprint.
 inline constexpr foundation::uint32 MAX_VIRTUAL_DETECTOR_FOOTPRINT_SAMPLES = LUDUS_DETECTOR_MAX_FOOTPRINT_SAMPLES;
-/// Most analytic half-planes whose edges one measurement adds.
+/// Most edges of analytic half-planes and planar masks that one measurement adds.
 inline constexpr foundation::uint32 MAX_VIRTUAL_DETECTOR_EDGES = LUDUS_DETECTOR_MAX_EDGES;
 /// Largest absolute coordinate of a detector's centre, and its largest width and height, in metres.
 inline constexpr foundation::float32 MAX_VIRTUAL_DETECTOR_COORDINATE = 1000000;
@@ -77,13 +78,13 @@ enum class VirtualDetectorStatus : foundation::uint32
     SourceCount = LUDUS_DETECTOR_STATUS_SOURCE_COUNT,   ///< The scene does not have exactly one lit analytic light.
     SourceKind = LUDUS_DETECTOR_STATUS_SOURCE_KIND,     ///< The light is neither a point nor a directional light.
     SourceExtent = LUDUS_DETECTOR_STATUS_SOURCE_EXTENT, ///< The light's angular radius or coherence width is not zero.
-    EdgeCapacity = LUDUS_DETECTOR_STATUS_EDGE_CAPACITY, ///< More than MAX_VIRTUAL_DETECTOR_EDGES half-planes.
+    EdgeCapacity = LUDUS_DETECTOR_STATUS_EDGE_CAPACITY, ///< More than MAX_VIRTUAL_DETECTOR_EDGES screen edges.
     VoxelGeometry = LUDUS_DETECTOR_STATUS_VOXEL_GEOMETRY, ///< The scene has a voxel grid, which no path tests.
     /// A mesh, sphere or plane blocks a path under VirtualDetectorGeometry::Reject.
     UnmodelledGeometry = LUDUS_DETECTOR_STATUS_UNMODELLED_GEOMETRY,
-    /// Another half-plane blocks one edge's path, so the field needs diffraction by two edges in a row.
+    /// Another half-plane or mask blocks one edge's path, so the field needs diffraction by two edges in a row.
     MultipleDiffraction = LUDUS_DETECTOR_STATUS_MULTIPLE_DIFFRACTION,
-    EdgePlane = LUDUS_DETECTOR_STATUS_EDGE_PLANE, ///< The source or a sample lies on a half-plane or its edge line.
+    EdgePlane = LUDUS_DETECTOR_STATUS_EDGE_PLANE, ///< The source or a sample lies in the plane of a screen.
     NearEdge = LUDUS_DETECTOR_STATUS_NEAR_EDGE,   ///< A point source or a sample is too few wavelengths from an edge.
     /// Binary32 world coordinates cannot resolve the phase of an edge path. Only the GPU reports it: the CPU reference
     /// measures the same sample in binary64.
@@ -97,7 +98,8 @@ struct VirtualDetectorSource final
     /// Measured, or the reason that leaves every cell unresolved: SourceCount, SourceKind, SourceExtent, EdgeCapacity,
     /// VoxelGeometry or FieldGeometry.
     VirtualDetectorStatus Status = VirtualDetectorStatus::SourceCount;
-    /// Identity of the light, and so of the coherence group that all cells share. Zero unless Status is Measured.
+    /// Identity of the light, and so of the coherence group that all cells share. Zero for SourceCount, SourceKind and
+    /// SourceExtent. The geometry reasons keep the light, which a graph with an estimator of its own can still use.
     foundation::uint64 LightId = 0;
     bool IsPlaneWave = false; ///< The light is directional: a unit plane wave.
     /// Position of a point light in metres, or the unit propagation direction of a directional light.
@@ -134,6 +136,52 @@ struct VirtualDetectorCell final
 [[nodiscard]] foundation::math::Vector3d GetVirtualDetectorSamplePosition(const VirtualDetector& detector,
                                                                           foundation::uint32 cellIndex,
                                                                           foundation::uint32 cellSample) noexcept;
+/// The parallelogram of one cell: every point CenterWorld + a HalfAxisXWorld + b HalfAxisYWorld with a and b in
+/// [-1, 1). The cells tile the window, so each window point belongs to one cell.
+struct VirtualDetectorFootprint final
+{
+    foundation::math::Vector3d CenterWorld{};    ///< Cell centre in metres.
+    foundation::math::Vector3d HalfAxisXWorld{}; ///< From the centre to the edge of increasing columns, in metres.
+    foundation::math::Vector3d HalfAxisYWorld{}; ///< From the centre to the edge of increasing rows, in metres.
+    foundation::float64 AreaWorld = 0;           ///< Area in square metres.
+};
+/// Coordinates in a detector's plane, relative to its window: (0, 0) at the corner opposite to both axes and (1, 1) at
+/// the other. The window holds the coordinates in [0, 1).
+struct VirtualDetectorWindowPosition final
+{
+    foundation::float64 X = 0; ///< Along AxisXWorld, in window widths.
+    foundation::float64 Y = 0; ///< Along AxisYWorld, in window heights.
+};
+/// Where a ray meets the detector's unbounded plane.
+struct VirtualDetectorPlaneHit final
+{
+    foundation::float64 DistanceWorld = 0;  ///< Distance along the unit direction, in metres.
+    VirtualDetectorWindowPosition Window{}; ///< The point's coordinates; it may lie outside the window.
+};
+/// Footprint of one cell of a valid detector. cellIndex must be below Columns times Rows.
+[[nodiscard]] VirtualDetectorFootprint GetVirtualDetectorCellFootprint(const VirtualDetector& detector,
+                                                                       foundation::uint32 cellIndex) noexcept;
+/// Coordinates of a position's projection onto a valid detector's plane.
+[[nodiscard]] VirtualDetectorWindowPosition
+GetVirtualDetectorWindowPosition(const VirtualDetector& detector, foundation::math::Vector3d positionWorld) noexcept;
+/// Find the cell that holds a window position, the inverse of the cell footprints.
+/// @param detector Valid detector.
+/// @param window Coordinates from GetVirtualDetectorWindowPosition.
+/// @param outCellIndex Receives row * Columns + column; unchanged on failure.
+/// @return False outside the half-open window.
+[[nodiscard]] bool TryFindVirtualDetectorCell(const VirtualDetector& detector,
+                                              VirtualDetectorWindowPosition window,
+                                              foundation::uint32& outCellIndex) noexcept;
+/// Intersect a ray with a valid detector's unbounded plane, from either side.
+/// @param detector Valid detector.
+/// @param originWorld Finite ray origin in metres.
+/// @param directionWorld Unit ray direction.
+/// @param outHit Receives the hit; unchanged on failure.
+/// @return False for a ray parallel to the plane, also inside it, and for a plane behind the origin.
+[[nodiscard]] bool TryIntersectVirtualDetectorPlane(const VirtualDetector& detector,
+                                                    foundation::math::Vector3d originWorld,
+                                                    foundation::math::Vector3d directionWorld,
+                                                    VirtualDetectorPlaneHit& outHit) noexcept;
 /// Select the source that a detector measures: the scene's only light with a positive intensity, which must be a point
 /// light or a directional light without angular radius or coherence width. A light's intensity, colour and range do not
 /// change relative fields. Emissive surfaces, panels and the environment are not measured and do not count.
@@ -155,13 +203,13 @@ enum class DetectorLeg : foundation::uint8
 {
     Untested, ///< An earlier test stopped the query.
     Clear,    ///< The segment contributes to an admitted path if its other leg is also clear.
-    Screen,   ///< An analytic half-plane occludes the segment.
+    Screen,   ///< An analytic screen occludes the segment.
     Geometry, ///< A mesh or other non-diffracting surface occludes the segment.
 };
 /// A single diffraction candidate before visibility tests, relative to the unobstructed source.
 struct DetectorEdgePath final
 {
-    foundation::uint64 SourceId = 0;              ///< Half-plane instance.
+    foundation::uint64 SourceId = 0;              ///< Screen that owns the edge.
     foundation::math::Vector3d PointWorld{};      ///< Stationary point on the edge in metres.
     WaveField Field{};                            ///< Complex term before blocking. Only two clear legs admit it.
     DetectorLeg Incident = DetectorLeg::Untested; ///< Source to edge.

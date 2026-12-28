@@ -11,6 +11,7 @@ extern slang "dielectric.slang"
     bool IsDielectricModel(MaterialModel model);
     float32 ComputeDielectricIndex(float32 indexD, float32 abbeNumber, float32 wavelengthNanometers);
     float32 ComputeDielectricFresnel(float32 cosine, float32 eta);
+    float32 ComputeThinDielectricReflectance(float32 cosine, float32 eta);
     DielectricSample SampleDielectric(MaterialModel model,
                                       float32 eta,
                                       bool isViewerInside,

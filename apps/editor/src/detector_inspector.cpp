@@ -61,7 +61,7 @@ QString DescribeLeg(renderer::DetectorLeg leg)
         case renderer::DetectorLeg::Clear:
             return QStringLiteral("clear");
         case renderer::DetectorLeg::Screen:
-            return QStringLiteral("blocked by half-plane");
+            return QStringLiteral("blocked by screen");
         case renderer::DetectorLeg::Geometry:
             return QStringLiteral("blocked by mesh or other geometry");
         case renderer::DetectorLeg::Untested:

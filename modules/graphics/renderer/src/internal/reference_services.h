@@ -7,6 +7,7 @@
 #include "ltc_table_data.h"
 #include "reference_data.h"
 #include "reference_hdr_format.h"
+#include "reference_pane_shadow.h"
 #include "reference_subsurface.h"
 
 #include <ludus/foundation/base/byte_order.hpp>
@@ -69,6 +70,20 @@ constexpr usize FINGERPRINT_LUMINAIRE_BYTES = sizeof(uint64) + 15 * sizeof(float
 constexpr usize FINGERPRINT_ANALYTIC_COLUMNS = 4;
 constexpr usize FINGERPRINT_ANALYTIC_BYTES =
     sizeof(uint64) + 2 * sizeof(uint32) + FINGERPRINT_ANALYTIC_COLUMNS * FINGERPRINT_VECTOR_BYTES;
+// A planar mask appends its canonical boundaries: their count, whether it is open below them, and their positions.
+[[nodiscard]] usize GetMaskFingerprintBytes(const Array<internal::ReferenceAnalyticSurface>& surfaces) noexcept
+{
+    usize bytes = 0;
+    for (const internal::ReferenceAnalyticSurface& analytic : surfaces)
+    {
+        if (analytic.Surface.Kind == AnalyticSurfaceKind::PlanarMask)
+        {
+            bytes += 2 * sizeof(uint32) +
+                     content::scene_format::GetPlanarMaskBoundaries(analytic.Surface.Mask).Count * sizeof(float32);
+        }
+    }
+    return bytes;
+}
 constexpr uint32 FINGERPRINT_SURFACE_MAP_TAG = 0x53555246; // Numeric SURF tag; encoded little-endian.
 // A positive-distance skin instance appends a tag and its scattering distance; other instances hash no extra bytes.
 constexpr uint32 FINGERPRINT_SUBSURFACE_TAG = 0x53535342; // Numeric BSSS tag; encoded little-endian.
@@ -727,6 +742,7 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         (inoutJob.AnalyticSurfaces.IsEmpty() == false
              ? sizeof(uint32) + inoutJob.AnalyticSurfaces.GetSize() * FINGERPRINT_ANALYTIC_BYTES
              : 0) +
+        GetMaskFingerprintBytes(inoutJob.AnalyticSurfaces) +
         (inoutJob.VoxelWords.GetSize() + inoutJob.FieldWords.GetSize()) * sizeof(math::Vector4) +
         FINGERPRINT_ENVIRONMENT_BYTES +
         (inoutJob.EnvironmentOrNull != nullptr ? 2 * sizeof(uint64) + 2 * sizeof(uint32) : 0) +
@@ -960,6 +976,17 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
             vector(column);
         }
         vector(analytic.Surface.ShapeToWorld.Translation);
+        if (analytic.Surface.Kind == AnalyticSurfaceKind::PlanarMask)
+        {
+            const content::scene_format::PlanarMaskBoundaries boundaries =
+                content::scene_format::GetPlanarMaskBoundaries(analytic.Surface.Mask);
+            word(boundaries.Count);
+            word(boundaries.IsOpenBelow == true ? 1 : 0);
+            for (uint32 index = 0; index < boundaries.Count; ++index)
+            {
+                scalar(boundaries.ValuesLocal[index]);
+            }
+        }
     }
     for (const Array<math::Vector4>* const words : {&inoutJob.VoxelWords, &inoutJob.FieldWords})
     {
@@ -1946,6 +1973,7 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
         }
         ++job->Scene.InstanceCount;
     }
+    job->Scene.HasDielectric = internal::HasReferenceDielectric(job->Scene);
     status =
         isOracle == true ? internal::BuildReferenceBvh(job->Scene) : internal::BuildReferencePlaneIndex(job->Scene);
     if (status != Status::Ready)
@@ -2317,6 +2345,10 @@ ReferenceQuery(ReferenceJob& job, rhi::RayQueryProgram program, ReferenceTravers
             }
             return Status::Failed;
         }
+        if (job.Stage == ReferenceStage::Panes)
+        {
+            continue; // A segment's walk through panes belongs to its visibility query, which was counted already.
+        }
         if (job.Rays[i].VisibilityOnly != 0)
         {
             ++visibility;
@@ -2378,6 +2410,80 @@ Status ReferenceRead(ReferenceJob& job, ReferenceTraversal traversal) noexcept
         return read;
     }
     return rhi::Destroy(job.Device, job.Batch);
+}
+// Apply the closest hits of the shadow segments that cross panes. False records the failing path.
+bool AdvanceReferencePanes(ReferenceJob& inoutJob) noexcept
+{
+    for (usize i = 0; i < inoutJob.PathCount; ++i)
+    {
+        internal::ReferencePath& path = inoutJob.Paths[i];
+        for (uint32 shadow = 0; shadow < path.ShadowCount; ++shadow)
+        {
+            if (path.CanCrossPanes[shadow] == false)
+            {
+                continue;
+            }
+            internal::ReferencePaneWalk& walk = path.PaneWalks[shadow];
+            rhi::RayResult hit = inoutJob.Hits[path.ShadowQueries[shadow]];
+            if (inoutJob.Info.Traversal == ReferenceTraversal::NativeQueries && hit.Hit == 1)
+            {
+                internal::ResolveReferenceNativeTie(inoutJob.Scene, walk.Ray, hit);
+            }
+            const internal::ReferencePaneStep step = internal::AdvanceReferencePaneWalk(inoutJob.Scene, hit, walk);
+            if (step == internal::ReferencePaneStep::Failed)
+            {
+                ++inoutJob.Info.InvalidContributions;
+                inoutJob.Info.FailurePixel = path.Pixel;
+                inoutJob.Info.FailureDepth = path.Depth;
+                inoutJob.Info.FailureSample = path.Sample;
+                inoutJob.Info.Failure = ReferenceFailure::InvalidShadowSegment;
+                return false;
+            }
+            if (step != internal::ReferencePaneStep::Continue)
+            {
+                internal::FinishReferencePaneWalk(step, shadow, inoutJob.Info, path);
+                path.CanCrossPanes[shadow] = false;
+            }
+        }
+    }
+    return true;
+}
+// Add every resolved shadow contribution, then prepare the next vertex of each continuing path.
+Status ResolveReferenceShadows(ReferenceJob& inoutJob) noexcept
+{
+    for (usize i = 0; i < inoutJob.PathCount; ++i)
+    {
+        internal::ReferencePath& path = inoutJob.Paths[i];
+        for (uint32 shadow = 0; shadow < path.ShadowCount; ++shadow)
+        {
+            const float32 transmittance = path.ShadowTransmittances[shadow];
+            if (transmittance <= 0)
+            {
+                continue;
+            }
+            const math::Vector3 transmitted = path.PendingDirects[shadow] * transmittance;
+            if (path.DirectDepth == 0)
+            {
+                path.Direct = path.Direct + transmitted;
+            }
+            else
+            {
+                path.Indirect = path.Indirect + transmitted;
+            }
+        }
+        path.ShadowCount = 0;
+        if (path.HasNext == false)
+        {
+            continue;
+        }
+        path.Ray = path.Next;
+        const Status prepared = internal::PrepareReferenceVertex(inoutJob, inoutJob.Info, path, path.NextHit);
+        if (prepared != Status::Ready)
+        {
+            return prepared;
+        }
+    }
+    return Status::Ready;
 }
 bool FiniteReferenceSum(const internal::ReferenceSum& sum) noexcept
 {
@@ -2554,34 +2660,65 @@ Status Renderer::AdvanceReferenceCapture(ReferenceCapture handle, rhi::SurfaceHa
                 {
                     return fail(Status::Failed);
                 }
-                if (hit == 0)
-                {
-                    if (path.DirectDepth == 0)
-                    {
-                        path.Direct = path.Direct + path.PendingDirects[shadow];
-                    }
-                    else
-                    {
-                        path.Indirect = path.Indirect + path.PendingDirects[shadow];
-                    }
-                }
+                path.ShadowTransmittances[shadow] = hit == 0 ? 1 : 0;
+                path.CanCrossPanes[shadow] = hit == 1 && path.CanCrossPanes[shadow] == true;
             }
-            path.ShadowCount = 0;
-            if (path.NextQuery != ~usize{0})
+            path.HasNext = path.NextQuery != ~usize{0};
+            if (path.HasNext == true)
             {
-                path.Ray = path.Next;
-                const Status prepared = internal::PrepareReferenceVertex(job, job.Info, path, job.Hits[path.NextQuery]);
-                if (prepared != Status::Ready)
-                {
-                    return fail(prepared);
-                }
+                path.NextHit = job.Hits[path.NextQuery];
             }
-            else
+            path.NextQuery = ~usize{0};
+        }
+        job.Stage = ReferenceStage::Panes;
+    }
+    if (job.Stage == ReferenceStage::Panes)
+    {
+        // Visibility queries promise no hit identity, so every segment that may cross panes walks from its start.
+        job.QueryCount = 0;
+        for (usize i = 0; i < job.PathCount; ++i)
+        {
+            internal::ReferencePath& path = job.Paths[i];
+            for (uint32 shadow = 0; shadow < path.ShadowCount; ++shadow)
             {
-                path.HasNext = false;
+                path.ShadowQueries[shadow] = ~usize{0};
+                if (path.CanCrossPanes[shadow] == true)
+                {
+                    path.ShadowQueries[shadow] = job.QueryCount;
+                    job.Rays[job.QueryCount++] = path.PaneWalks[shadow].Ray;
+                }
             }
         }
-        job.Stage = ReferenceStage::Bounce;
+        if (job.QueryCount == 0)
+        {
+            const Status resolved = ResolveReferenceShadows(job);
+            if (resolved != Status::Ready)
+            {
+                return fail(resolved);
+            }
+            job.Stage = ReferenceStage::Bounce;
+            return Status::Pending;
+        }
+        const Status status = ReferenceQuery(job, state.Program, state.Options.Traversal, state.Options.RayByteBudget);
+        if (Accepted(status) == false)
+        {
+            return fail(status);
+        }
+        job.Stage = ReferenceStage::WaitPanes;
+        return Status::Pending;
+    }
+    if (job.Stage == ReferenceStage::WaitPanes)
+    {
+        const Status status = ReferenceRead(job, state.Options.Traversal);
+        if (status == Status::Pending)
+        {
+            return status;
+        }
+        if (status != Status::Ready || AdvanceReferencePanes(job) == false)
+        {
+            return fail(status == Status::Ready ? Status::Failed : status);
+        }
+        job.Stage = ReferenceStage::Panes;
         return Status::Pending;
     }
     if (job.Stage == ReferenceStage::Commit)

@@ -14,6 +14,7 @@
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/gameplay/terrain/terrain_stream.h>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
@@ -97,6 +98,45 @@ rhi::TextureHandle gAttachment;
 rhi::TextureHandle gMotionAttachment;
 rhi::ReadbackTicket gReadback;
 MotionTerrainFixture gMotionFixture;
+usize gCase = 0;
+namespace streaming = ludus::gameplay::terrain;
+streaming::TerrainStream gNearStream;
+streaming::TerrainStream gFarStream;
+uint64 gPendingGeneration = 0;
+uint64 gLoadStart = 0;
+
+streaming::TerrainStream& GetMotionStream() noexcept
+{
+    return gCase == MOTION_NEAR_CASE ? gNearStream : gFarStream;
+}
+
+// The motion fixture contains two one-patch pages in palette order. Revisit the same cut on the return leg.
+bool PrepareMotionPages(bool isCold) noexcept
+{
+    streaming::TerrainStream& stream = GetMotionStream();
+    const ludus::content::terrain::TerrainCookedRevision& revision = gMotionFixture.Cooked.Revision;
+    const StaticArray<usize, MOTION_PAGES_X> pages{0, 1};
+    using Status = streaming::TerrainStreamStatus;
+    gLoadStart = time::NowTicks();
+    if ((isCold == true && stream.TryInitialize(pages.GetSize(), MOTION_PAGE_CELLS) != Status::Success) ||
+        stream.TryBegin(revision.GetManifestBytes(), {pages, pages}, gPendingGeneration) != Status::Success)
+    {
+        return false;
+    }
+    streaming::TerrainPageRequest request;
+    const BorrowedView<const uint8> pack = revision.GetPagePackBytes();
+    while (stream.GetNext(request) == Status::Pending)
+    {
+        if (request.Offset > pack.GetSize() || request.Bytes > pack.GetSize() - request.Offset ||
+            stream.TrySupply(request, {pack.GetDataOrNull() + request.Offset, request.Bytes}) != Status::Success)
+        {
+            return false;
+        }
+    }
+    return stream.GetPreparedVisual().GetSize() == pages.GetSize() &&
+           stream.GetTrace().Reads == (isCold == true ? pages.GetSize() : 0);
+}
+
 MotionMarkerMesh gMotionMarker;
 Array<MotionCameraStep> gMotionSteps;
 Array<MotionFrameMeasurement> gMotionMeasurements;
@@ -104,7 +144,6 @@ MotionPassSummary gMotionSummary{};
 usize gMotionStepIndex = 0;
 TerrainRenderAnchor gMotionAnchor{};
 Stage gStage = Stage::BuildScene;
-usize gCase = 0;
 uint32 gPolls = 0;
 bool isDone = false;
 bool hasFailed = false;
@@ -382,17 +421,23 @@ void Advance() noexcept
     {
         if (IsMotionCase() == true)
         {
-            if (gMotionStepIndex == 0)
+            if (gMotionStepIndex == 0 || gMotionStepIndex == gMotionSteps.GetSize() / 2)
             {
+                if (PrepareMotionPages(gMotionStepIndex == 0) == false)
+                {
+                    Stop(Failure::Load);
+                    return;
+                }
                 const TerrainRevisionInput input
                 {
                     .ManifestBytes = gMotionFixture.Cooked.Revision.GetManifestBytes(),
-                    .PagePackBytes = gMotionFixture.Cooked.Revision.GetPagePackBytes(),
+                    .PagePackBytes = {},
                     .Anchor = gMotionAnchor,
                     .Mesh = gMotionFixture.Mesh,
                     .Materials = {gMaterials.GetData(), gMaterialCount},
                     .Palettes = gMotionFixture.Palettes.AsView(),
                     .SampleWeights = gMotionFixture.Weights.AsView(),
+                    .StreamedPages = GetMotionStream().GetPreparedVisual(),
                 };
                 gLastStatus = gRenderer.TryLoadRevision(gDevice, input);
                 if (gLastStatus != TerrainRenderStatus::Success)
@@ -492,6 +537,27 @@ void Advance() noexcept
         {
             Stop(Failure::Poll);
             return;
+        }
+        if (gPendingGeneration != 0)
+        {
+            streaming::TerrainStream& stream = GetMotionStream();
+            if (stream.TryCommit(gPendingGeneration) != streaming::TerrainStreamStatus::Success)
+            {
+                Stop(Failure::Poll);
+                return;
+            }
+            gPendingGeneration = 0;
+            const streaming::TerrainStreamTrace trace = stream.GetTrace();
+            LUDUS_LOG_INFO(LOG_TERRAIN_STATIC,
+                           "Stream case {} step {} ranges {} bytes {} hits {} decode ns {} collision ns {} ready ns {}",
+                           gCase,
+                           gMotionStepIndex,
+                           trace.Reads,
+                           trace.Bytes,
+                           trace.Hits,
+                           trace.DecodeNanoseconds,
+                           trace.CollisionNanoseconds,
+                           time::NowTicks() - gLoadStart);
         }
         if (gCase == STITCH_CASE &&
             ((gStitchFrame < STITCH_FRAMES && gRenderer.GetStatistics().Triangles != STITCH_TRIANGLES) ||

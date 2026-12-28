@@ -616,7 +616,7 @@ QString DescribeDetectorMeasurement(const DetectorMeasurement& measurement)
                                                                   : QStringLiteral("point source"));
     }
     report += QStringLiteral("Field and power are relative to the unobstructed source (unit 1); phases follow "
-                             "exp(-i k r); half-planes absorb.\n");
+                             "exp(-i k r); half-planes and masks absorb.\n");
     qsizetype measured = 0;
     qsizetype blocked = 0;
     float64 lowest = 0;

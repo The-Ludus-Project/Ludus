@@ -95,21 +95,36 @@ struct AlignedBinding final
     usize EqualsColumn = 0;
 };
 
-/// What FormatSelections adds to a whole-source request.
+/// What a range request adds to a whole-source request.
 struct SelectionRequest final
 {
     foundation::BorrowedView<const FormatSpan> Selections;
     FormatRefusal& Refusal;
 };
 
+/// True when two spellings of a comment differ only in whitespace, as after another formatter moved it.
+[[nodiscard]] bool HasSameCommentText(std::string_view left, std::string_view right) noexcept
+{
+    constexpr std::string_view BLANKS = " \t\r\n\v\f";
+    usize leftAt = left.find_first_not_of(BLANKS);
+    usize rightAt = right.find_first_not_of(BLANKS);
+    while (leftAt < left.size() && rightAt < right.size() && left[leftAt] == right[rightAt])
+    {
+        leftAt = left.find_first_not_of(BLANKS, leftAt + 1);
+        rightAt = right.find_first_not_of(BLANKS, rightAt + 1);
+    }
+    return leftAt == std::string_view::npos && rightAt == std::string_view::npos;
+}
+
 class Formatter final
 {
 public:
     Formatter(std::string_view text,
               Indentation indentation,
+              ShaderDialect dialect,
               BindingLayout& inoutLayout,
               FormatResult& outResult) noexcept
-        : mText(text), mIndentation(indentation), mLayout(inoutLayout), mResult(outResult),
+        : mText(text), mIndentation(indentation), mDialect(dialect), mLayout(inoutLayout), mResult(outResult),
           mHasCrLf(isCrLf(text, false)), mSink(outResult.Diagnostics, outResult.DroppedDiagnosticCount)
     {
     }
@@ -171,6 +186,7 @@ public:
         input.Text = mText;
         input.FileIndex = 0;
         input.ShouldKeepComments = true;
+        input.HasSlangSpellings = mDialect == ShaderDialect::Slang;
         const internal::LexOutcome lexed = internal::LexText(input, mTokens, mSink);
         if (lexed == internal::LexOutcome::OutOfMemory || mSink.HasOutOfMemory() == true)
         {
@@ -209,6 +225,72 @@ public:
             return finish(mSink.HasOutOfMemory() == true ? Status::OutOfMemory : Status::Failed);
         }
         return finish(Status::Ready);
+    }
+
+    /// Choose from another formatter's `layout` of this source instead of the printed one. Run has to have
+    /// classified the tokens. Comments keep their authored spelling, so every token of the result is unchanged.
+    [[nodiscard]] Status PublishLayout(std::string_view layout, const SelectionRequest& request) noexcept
+    {
+        Array<Token> tokens;
+        if (lexOutput(layout, tokens) == false)
+        {
+            return finish(mSink.HasOutOfMemory() == true ? Status::OutOfMemory : Status::Failed);
+        }
+        mOutput.Clear();
+        usize gap = 0;
+        usize target = 0;
+        for (usize i = 0; i < mTokens.GetSize(); ++i, ++target)
+        {
+            if (target == tokens.GetSize())
+            {
+                return rejectChange(mTokens[i].Location);
+            }
+            const Token& token = tokens[target];
+            const std::string_view spelling = layout.substr(token.SpellingOffset, token.SpellingSize);
+            if (appendLayout(layout.substr(gap, token.SpellingOffset - gap)) == false)
+            {
+                return finish(Status::OutOfMemory);
+            }
+            gap = usize{token.SpellingOffset} + token.SpellingSize;
+            if (isPunctuator(i, Punctuator::Greater) == true && isPunctuator(i + 1, Punctuator::Greater) == true &&
+                token.Symbol == Punctuator::GreaterGreater)
+            {
+                // `Outer<Inner<T> >` can close up, which joins two tokens. Keep the authored gap there.
+                const usize begin = mTokens[i].SpellingOffset;
+                const usize end = usize{mTokens[i + 1].SpellingOffset} + mTokens[i + 1].SpellingSize;
+                if (appendLayout(mText.substr(begin, end - begin)) == false)
+                {
+                    return finish(Status::OutOfMemory);
+                }
+                ++i;
+                continue;
+            }
+            const bool isSame = token.Kind == mTokens[i].Kind &&
+                                (isComment(i) == true ? HasSameCommentText(spell(i), spelling) : spell(i) == spelling);
+            if (isSame == false)
+            {
+                return rejectChange(mTokens[i].Location);
+            }
+            if (appendLayout(spell(i)) == false)
+            {
+                return finish(Status::OutOfMemory);
+            }
+        }
+        if (target != tokens.GetSize())
+        {
+            return rejectChange({});
+        }
+        if (appendLayout(layout.substr(gap)) == false)
+        {
+            return finish(Status::OutOfMemory);
+        }
+        const std::string_view printed(mOutput.GetData(), mOutput.GetSize());
+        Array<Token> check;
+        if (verifyLayout(printed, check) == false)
+        {
+            return finish(mSink.HasOutOfMemory() == true ? Status::OutOfMemory : Status::Failed);
+        }
+        return publishSelections(request, printed, check);
     }
 
     [[nodiscard]] Status Publish(const SelectionRequest* requestOrNull) noexcept
@@ -328,6 +410,11 @@ public:
     }
 
 private:
+    [[nodiscard]] bool appendLayout(std::string_view text) noexcept
+    {
+        return mOutput.TryAddRange(foundation::BorrowedView<const char>(text.data(), text.size()));
+    }
+
     /// Select from the verified gap layout and recheck the partial result before publishing it.
     [[nodiscard]] Status
     publishSelections(const SelectionRequest& request, std::string_view printed, const Array<Token>& check) noexcept
@@ -374,6 +461,7 @@ private:
         input.Text = printed;
         input.FileIndex = 0;
         input.ShouldKeepComments = true;
+        input.HasSlangSpellings = mDialect == ShaderDialect::Slang;
         const internal::LexOutcome lexed = internal::LexText(input, outTokens, mSink);
         if (lexed == internal::LexOutcome::OutOfMemory)
         {
@@ -825,6 +913,11 @@ private:
                     mLayout.Cells[++i].IsDirective = true;
                 }
             }
+        }
+        if (mDialect == ShaderDialect::Slang)
+        {
+            // The formatter that laid the source out has already honored its own markers.
+            return true;
         }
         return internal::ResolveControls({mText, mTokens, mIndentation.StyleOrNull}, mLayout.Cells, mSink);
     }
@@ -1519,6 +1612,7 @@ private:
 
     std::string_view mText;
     Indentation mIndentation;
+    ShaderDialect mDialect;
     BindingLayout& mLayout;
     FormatResult& mResult;
     /// The source's first line break is CRLF, so added ones are too.
@@ -1557,13 +1651,10 @@ private:
     bool mHasFailed = false;
 };
 
-Status PrintSource(std::string_view text,
-                   const FormatStyle* styleOrNull,
-                   const SelectionRequest* requestOrNull,
-                   FormatResult& outResult) noexcept
+/// The widths of `style`, or of the Ludus preset without one.
+[[nodiscard]] Indentation MakeIndentation(const FormatStyle* styleOrNull) noexcept
 {
-    outResult = FormatResult{};
-    const Indentation indentation =
+    return Indentation
     {
         .StyleOrNull = styleOrNull,
         .Block = internal::ReadStyleWidth(styleOrNull, "IndentWidth"),
@@ -1577,6 +1668,15 @@ Status PrintSource(std::string_view text,
             .Tab = internal::ReadStyleWidth(styleOrNull, "TabWidth"),
         },
     };
+}
+
+Status PrintSource(std::string_view text,
+                   const FormatStyle* styleOrNull,
+                   const SelectionRequest* requestOrNull,
+                   FormatResult& outResult) noexcept
+{
+    outResult = FormatResult{};
+    const Indentation indentation = MakeIndentation(styleOrNull);
     if (indentation.Block == 0 || indentation.Calls.Continuation == 0 || indentation.Directive == 0 ||
         indentation.Calls.Tab == 0)
     {
@@ -1584,7 +1684,7 @@ Status PrintSource(std::string_view text,
     }
     BindingLayout layout;
     {
-        Formatter formatter(text, indentation, layout, outResult);
+        Formatter formatter(text, indentation, ShaderDialect::Lusl, layout, outResult);
         const Status status = formatter.Run();
         bool shouldRender = false;
         if (status == Status::Ready && formatter.PlanLayout(shouldRender) == false)
@@ -1599,7 +1699,7 @@ Status PrintSource(std::string_view text,
         }
     }
     outResult = FormatResult{};
-    Formatter aligned(text, indentation, layout, outResult);
+    Formatter aligned(text, indentation, ShaderDialect::Lusl, layout, outResult);
     const Status status = aligned.Run();
     return status == Status::Ready ? aligned.Publish(requestOrNull) : status;
 }
@@ -1621,6 +1721,20 @@ Status PrintSource(std::string_view text,
     constexpr foundation::uint8 CONTINUATION = 0x80U;
     return offset == text.size() ||
            (offset < text.size() && (static_cast<foundation::uint8>(text[offset]) & SEQUENCE_MASK) != CONTINUATION);
+}
+
+/// True for at least one selection, each inside `text` and on UTF-8 boundaries.
+[[nodiscard]] bool AreSelectionsValid(std::string_view text,
+                                      foundation::BorrowedView<const FormatSpan> selections) noexcept
+{
+    bool isValid = selections.IsValid() == true && selections.IsEmpty() == false;
+    for (usize i = 0; isValid == true && i < selections.GetSize(); ++i)
+    {
+        const FormatSpan& selection = selections[i];
+        isValid = IsBoundary(text, selection.Offset) == true && selection.Size <= text.size() - selection.Offset &&
+                  IsBoundary(text, selection.Offset + selection.Size) == true;
+    }
+    return isValid;
 }
 } // namespace
 
@@ -1647,15 +1761,9 @@ Status FormatSelections(foundation::BorrowedView<const char> text,
                         FormatResult& outResult) noexcept
 {
     outRefusal = FormatRefusal{};
-    bool isValid = IsUsable(text, style) == true && selections.IsValid() == true && selections.IsEmpty() == false;
-    const std::string_view source = isValid == true ? ViewText(text) : std::string_view{};
-    for (usize i = 0; isValid == true && i < selections.GetSize(); ++i)
-    {
-        const FormatSpan& selection = selections[i];
-        isValid = IsBoundary(source, selection.Offset) == true && selection.Size <= source.size() - selection.Offset &&
-                  IsBoundary(source, selection.Offset + selection.Size) == true;
-    }
-    if (isValid == false)
+    const bool isUsable = IsUsable(text, style);
+    const std::string_view source = isUsable == true ? ViewText(text) : std::string_view{};
+    if (isUsable == false || AreSelectionsValid(source, selections) == false)
     {
         outResult = FormatResult{};
         return Status::InvalidRequest;
@@ -1666,5 +1774,30 @@ Status FormatSelections(foundation::BorrowedView<const char> text,
         .Refusal = outRefusal,
     };
     return PrintSource(source, &style, &request, outResult);
+}
+
+Status FormatSlangSelections(foundation::BorrowedView<const char> text,
+                             foundation::BorrowedView<const char> layout,
+                             foundation::BorrowedView<const FormatSpan> selections,
+                             FormatRefusal& outRefusal,
+                             FormatResult& outResult) noexcept
+{
+    outRefusal = FormatRefusal{};
+    outResult = FormatResult{};
+    if (text.IsValid() == false || layout.IsValid() == false || layout.GetSize() > shader_compiler::MAX_SOURCE_BYTES ||
+        AreSelectionsValid(ViewText(text), selections) == false)
+    {
+        return Status::InvalidRequest;
+    }
+    const SelectionRequest request =
+    {
+        .Selections = selections,
+        .Refusal = outRefusal,
+    };
+    // The printer only classifies tokens here, so its own style does not matter.
+    BindingLayout classified;
+    Formatter formatter(ViewText(text), MakeIndentation(nullptr), ShaderDialect::Slang, classified, outResult);
+    const Status status = formatter.Run();
+    return status == Status::Ready ? formatter.PublishLayout(ViewText(layout), request) : status;
 }
 } // namespace ludus::tooling::shader_language

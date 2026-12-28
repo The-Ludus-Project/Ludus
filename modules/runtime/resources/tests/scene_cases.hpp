@@ -8,6 +8,7 @@
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/runtime/resources/scene.h>
 
+#include <bit>
 #include <cstring>
 #include <limits>
 
@@ -862,6 +863,9 @@ struct AnalyticTrailerFixture final
     uint32 SphereMaterial = 0;
     float32 SphereRadius = 2;
     float32 PlaneHeight = -1;
+    sceneFormat::PlanarMask Mask{}; ///< Written after the surfaces when HasMask is set.
+    bool HasMask = false;
+    bool HasEmptyFoliageTable = true; ///< Version 24 on: end with zero foliage sets and parts.
 };
 constexpr uint64 PLANE_SOURCE_ID = 72;
 Array<uint8> MakeAnalyticFixture(const AnalyticTrailerFixture& fixture = {})
@@ -894,6 +898,21 @@ Array<uint8> MakeAnalyticFixture(const AnalyticTrailerFixture& fixture = {})
     writeInteger(fixture.Count);
     writeSurface(fixture.SphereSourceId, fixture.SphereKind, fixture.SphereMaterial, fixture.SphereRadius, 0);
     writeSurface(PLANE_SOURCE_ID, sceneFormat::ANALYTIC_PLANE, 0, 1, fixture.PlaneHeight);
+    if (fixture.HasMask == true)
+    {
+        writeInteger(fixture.Mask.OpeningCount);
+        writeInteger(fixture.Mask.Flags);
+        for (const sceneFormat::PlanarMaskOpening& opening : fixture.Mask.Openings)
+        {
+            writeInteger(std::bit_cast<uint32>(opening.BeginLocal));
+            writeInteger(std::bit_cast<uint32>(opening.EndLocal));
+        }
+    }
+    if (sceneFormat::HasFoliage(fixture.Version) == true && fixture.HasEmptyFoliageTable == true)
+    {
+        writeInteger(0);
+        writeInteger(0);
+    }
     return bytes;
 }
 } // namespace
@@ -963,6 +982,68 @@ TEST_CASE("Cooked v21 to v23 carry analytic surfaces and reject invalid ones ato
     CHECK(r::SceneDefinition::Decode(mirrored.GetData(), mirrored.GetSize(), scene) == r::Status::Ok);
 }
 
+TEST_CASE("Cooked v25 carries planar mask openings and rejects invalid ones atomically",
+          "[resources][scene][analytic-surface][planar-mask]")
+{
+    const AnalyticTrailerFixture valid
+    {
+        .Version = sceneFormat::VERSION_25,
+        .SphereKind = sceneFormat::ANALYTIC_PLANAR_MASK,
+        .Mask = { .OpeningCount = 2, .Openings = {{-3, -1}, {1, 3}} },
+        .HasMask = true,
+    };
+    const Array<uint8> bytes = MakeAnalyticFixture(valid);
+    r::SceneDefinition scene;
+    REQUIRE(r::SceneDefinition::Decode(bytes.GetData(), bytes.GetSize(), scene) == r::Status::Ok);
+    REQUIRE(scene.AnalyticSurfaces.GetSize() == 2);
+    r::SceneDefinition copy;
+    REQUIRE(scene.TryCopyTo(copy) == r::Status::Ok);
+    const r::SceneAnalyticSurface& surface = copy.AnalyticSurfaces[0];
+    CHECK(surface.Kind == r::SceneAnalyticSurfaceKind::PlanarMask);
+    CHECK(surface.Mask.OpeningCount == 2);
+    CHECK(surface.Mask.Openings[0].BeginLocal == -3);
+    CHECK(surface.Mask.Openings[1].EndLocal == 3);
+    CHECK(copy.AnalyticSurfaces[1].Kind == r::SceneAnalyticSurfaceKind::Plane);
+    CHECK(copy.AnalyticSurfaces[1].Mask.OpeningCount == 0);
+    for (usize count = 0; count < bytes.GetSize(); ++count)
+    {
+        REQUIRE(r::SceneDefinition::Decode(bytes.GetData(), count, scene) == r::Status::Failed);
+    }
+
+    const auto reject = [&scene](const AnalyticTrailerFixture& fixture) {
+        const Array<uint8> malformed = MakeAnalyticFixture(fixture);
+        CHECK(r::SceneDefinition::Decode(malformed.GetData(), malformed.GetSize(), scene) == r::Status::Failed);
+        CHECK(scene.AnalyticSurfaces[0].Mask.OpeningCount == 2);
+    };
+    // An older version, a mask record that no surface claims, and a claimed record that is missing.
+    AnalyticTrailerFixture invalid = valid;
+    invalid.Version = sceneFormat::VERSION_24;
+    reject(invalid);
+    invalid = valid;
+    invalid.SphereKind = sceneFormat::ANALYTIC_HALF_PLANE;
+    reject(invalid);
+    invalid = valid;
+    invalid.HasMask = false;
+    reject(invalid);
+    // Overlap, contact, and stored values that the mask does not use.
+    invalid = valid;
+    invalid.Mask.Openings[1].BeginLocal = -2;
+    reject(invalid);
+    invalid.Mask.Openings[1].BeginLocal = -1;
+    reject(invalid);
+    invalid = valid;
+    invalid.Mask.OpeningCount = 1;
+    reject(invalid);
+    invalid = valid;
+    invalid.Mask.Flags = sceneFormat::PLANAR_MASK_OPEN_BELOW;
+    reject(invalid);
+
+    AnalyticTrailerFixture knife = valid;
+    knife.Mask = { .OpeningCount = 1, .Flags = sceneFormat::PLANAR_MASK_OPEN_BELOW, .Openings = {{0, 0.5F}} };
+    const Array<uint8> knifeBytes = MakeAnalyticFixture(knife);
+    CHECK(r::SceneDefinition::Decode(knifeBytes.GetData(), knifeBytes.GetSize(), scene) == r::Status::Ok);
+}
+
 namespace
 {
 /// Trailer of a version 24 bundle: no analytic surfaces, the golden LUFOL page set and one part of its first species.
@@ -987,11 +1068,14 @@ struct FoliageTrailerFixture final
     bool HasTrailingByte = false;
 };
 constexpr float32 FOLIAGE_ORIGIN_Y = 3;
-Array<uint8> MakeFoliageFixture(const FoliageTrailerFixture& fixture = {})
+/// @param surfacesOrNull Analytic surfaces that precede the foliage, without a foliage table of their own; none if
+/// null.
+Array<uint8> MakeFoliageFixture(const FoliageTrailerFixture& fixture = {},
+                                const AnalyticTrailerFixture* surfacesOrNull = nullptr)
 {
     SurfaceFixture base;
     base.Version = sceneFormat::VERSION_24;
-    Array<uint8> bytes = MakeSurfaceFixture(base);
+    Array<uint8> bytes = surfacesOrNull != nullptr ? MakeAnalyticFixture(*surfacesOrNull) : MakeSurfaceFixture(base);
     const auto writeInteger = [&]<typename IntegerType>(IntegerType value) {
         const usize offset = bytes.GetSize();
         REQUIRE(bytes.TryResize(offset + sizeof(value)) == true);
@@ -1101,4 +1185,25 @@ TEST_CASE("Cooked v24 carries foliage page sets and rejects invalid ones atomica
         REQUIRE(r::SceneDefinition::Decode(malformed.GetData(), malformed.GetSize(), scene) == r::Status::Failed);
         REQUIRE(scene.FoliageSets.GetSize() == 1);
     }
+}
+
+TEST_CASE("Cooked v25 carries a planar mask beside foliage", "[resources][scene][foliage][planar-mask]")
+{
+    const AnalyticTrailerFixture surfaces
+    {
+        .Version = sceneFormat::VERSION_25,
+        .SphereKind = sceneFormat::ANALYTIC_PLANAR_MASK,
+        .Mask = { .OpeningCount = 1, .Openings = {{-1, 1}} },
+        .HasMask = true,
+        .HasEmptyFoliageTable = false,
+    };
+    const Array<uint8> bytes = MakeFoliageFixture({}, &surfaces);
+    r::SceneDefinition scene;
+    REQUIRE(r::SceneDefinition::Decode(bytes.GetData(), bytes.GetSize(), scene) == r::Status::Ok);
+    REQUIRE(scene.AnalyticSurfaces.GetSize() == 2);
+    CHECK(scene.AnalyticSurfaces[0].Mask.OpeningCount == 1);
+    CHECK(scene.AnalyticSurfaces[0].Mask.Openings[0].EndLocal == 1);
+    REQUIRE(scene.FoliageSets.GetSize() == 1);
+    CHECK(foliageGolden::ComputeDigest(scene.FoliageSets[0].Pages.AsView()) == foliageGolden::ENCODED_DIGEST);
+    CHECK(scene.FoliageParts.GetSize() == 1);
 }

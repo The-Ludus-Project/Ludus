@@ -3,13 +3,16 @@
 // for both noise layouts and the drainage fields into pinned revisions, read them back page by page,
 // and build/sample a shared terrain field set through the EG0 contract.
 #include "terrain_readback_corpus.h"
+#include "terrain_stream_route.h"
 
 #include <ludus/content/procedural/environment/environment_fields.h>
 #include <ludus/foundation/containers/static_array.hpp>
 
 bool ExerciseInstalledTerrainReadback() noexcept
 {
-    if (ludus::content::terrain::testing::RunTerrainReadbackCorpus() == false)
+    ludus::gameplay::terrain::testing::ReturnTrace trace;
+    if (ludus::gameplay::terrain::testing::TryRunTerrainRoute(trace) == false ||
+        ludus::content::terrain::testing::RunTerrainReadbackCorpus() == false)
     {
         return false;
     }

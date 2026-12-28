@@ -3,15 +3,16 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/content/scene_format/limits.h>
+#include <ludus/content/scene_format/planar_mask.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/scene_query_layout.h>
 
 /// @file
-/// Analytic surfaces: spheres, unbounded planes and half-planes that scene query interface v2 intersects directly,
-/// without triangles. docs/development/render-graph-authoring.md, "Trace analytic spheres and planes", owns their
-/// conventions, supported materials and limits.
+/// Analytic surfaces: spheres, unbounded planes, half-planes and planar masks that scene query interface v2 intersects
+/// directly, without triangles. docs/development/render-graph-authoring.md, "Trace analytic spheres and planes", owns
+/// their conventions, supported materials and limits, and "Read a planar mask in a graph" the diffraction edges.
 namespace ludus::graphics::renderer
 {
 /// Maximum analytic surfaces of one scene, the cooked format's limit. Every query tests each of them, so this is a
@@ -19,6 +20,16 @@ namespace ludus::graphics::renderer
 inline constexpr foundation::uint32 MAX_ANALYTIC_SURFACES = content::scene_format::MAX_ANALYTIC_SURFACES;
 /// AnalyticSurfaceHit::Index of a miss.
 inline constexpr foundation::uint32 INVALID_ANALYTIC_SURFACE = ~foundation::uint32{0};
+/// Openings of a PlanarMask surface, shared with authoring and cooked scenes.
+using PlanarMask = content::scene_format::PlanarMask;
+/// One opening of a PlanarMask.
+using PlanarMaskOpening = content::scene_format::PlanarMaskOpening;
+/// Why a PlanarMask was refused.
+using PlanarMaskError = content::scene_format::PlanarMaskError;
+/// Most openings of one PlanarMask.
+inline constexpr foundation::uint32 MAX_PLANAR_MASK_OPENINGS = content::scene_format::MAX_PLANAR_MASK_OPENINGS;
+/// Most diffraction edges of one analytic surface.
+inline constexpr foundation::uint32 MAX_ANALYTIC_EDGES = content::scene_format::MAX_PLANAR_MASK_BOUNDARIES;
 /// Shape of an analytic surface in its local space. Values are the shader's ScenePrimitiveKind tags.
 // NOLINTNEXTLINE(performance-enum-size): 32-bit shader tag.
 enum class AnalyticSurfaceKind : foundation::uint32
@@ -28,6 +39,9 @@ enum class AnalyticSurfaceKind : foundation::uint32
     /// The half x >= 0 of the plane z = 0; its +Z side is the front. Its only edge is the local Y axis, which has no
     /// ends: an opaque knife edge for wave measurements (virtual_detector.hpp).
     HalfPlane = LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE,
+    /// The plane z = 0 outside the openings of AnalyticSurface::Mask; its +Z side is the front. Each finite end of an
+    /// opening is an edge parallel to the local Y axis, without ends.
+    PlanarMask = LUDUS_SCENE_PRIMITIVE_KIND_PLANAR_MASK,
 };
 /// One analytic surface of a scene. SceneShaderInputs::AnalyticSurfaces borrows a table of these.
 struct AnalyticSurface final
@@ -40,6 +54,10 @@ struct AnalyticSurface final
     foundation::math::Affine3 ShapeToWorld{};
     /// Index into SceneShaderInputs::Materials, or DEFAULT_SCENE_MATERIAL for the neutral material.
     foundation::uint32 MaterialIndex = ~foundation::uint32{0};
+    /// Openings of a PlanarMask, along local X; every other kind ignores them.
+    // Keep partial aggregate callers warning-clean when this optional field is omitted.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    PlanarMask Mask{};
 };
 /// Why a scene's analytic surfaces were refused. SceneShaderDiagnostics::ErrorSourceId names the surface.
 enum class AnalyticSurfaceError : foundation::uint8
@@ -52,9 +70,11 @@ enum class AnalyticSurfaceError : foundation::uint8
     /// The graph traces rays but its package does not declare the "Analytic" scene query provider, so its closest-hit
     /// and visibility queries would pass through the surface.
     MissingProvider,
-    /// The graph's "Analytic" provider was built before half-planes, so its queries would trace this one as another
-    /// shape. Build the graph again.
+    /// The graph's "Analytic" provider was built before half-planes or planar masks, so its queries would trace this
+    /// one as another shape. Build the graph again.
     StaleProvider,
+    /// The surface's Mask is invalid; SceneShaderDiagnostics::MaskError and ErrorOpening say why and where.
+    Mask,
 };
 /// The nearest intersection of a ray with analytic surfaces, computed on the CPU in binary64.
 struct AnalyticSurfaceHit final
@@ -66,11 +86,32 @@ struct AnalyticSurfaceHit final
     foundation::math::Vector3d NormalWorld{};            ///< Unit normal of the front side, whichever side was hit.
     bool IsFrontFace = false;                            ///< The ray arrived from the front side.
 };
-/// True when a surface has a nonzero identity, a known kind and a finite, invertible transform. The material is not
-/// checked.
+/// One straight diffraction edge of an analytic screen, without ends: a half-plane's edge or a planar mask's boundary.
+struct AnalyticEdge final
+{
+    foundation::uint64 SourceId = 0;                     ///< Identity of the surface.
+    foundation::uint32 Index = INVALID_ANALYTIC_SURFACE; ///< Surface table index.
+    /// Identity of the edge within its surface: 2 * opening + end, with end 0 for the opening's lower and 1 for its
+    /// upper end. A half-plane's only opening is x < 0, so its edge is boundary 1.
+    foundation::uint32 BoundaryId = 0;
+    foundation::float32 BoundaryLocal = 0;        ///< Local x of the edge.
+    foundation::math::Vector3d PointWorld{};      ///< The edge at local y = 0, in metres.
+    foundation::math::Vector3d TangentWorld{};    ///< Unit direction of the edge, along local +Y.
+    foundation::math::Vector3d OpaqueSideWorld{}; ///< Unit direction in the screen from the edge into its opaque side.
+};
+/// A straight segment, tested over the closed interval [MinDistanceWorld, MaxDistanceWorld] from OriginWorld.
+struct AnalyticScreenSegment final
+{
+    foundation::math::Vector3d OriginWorld{};    ///< Finite start in metres.
+    foundation::math::Vector3d DirectionWorld{}; ///< Unit direction.
+    foundation::float64 MinDistanceWorld = 0;    ///< Nonnegative margin left out at the start, in metres.
+    foundation::float64 MaxDistanceWorld = 0;    ///< End of the tested interval in metres; may be infinite.
+};
+/// True when a surface has a nonzero identity, a known kind, a finite, invertible transform and, for a PlanarMask,
+/// valid openings. The material is not checked.
 [[nodiscard]] bool IsAnalyticSurfaceValid(const AnalyticSurface& surface) noexcept;
 /// Find the nearest intersection over the closed interval [minimumDistanceWorld, maximumDistanceWorld], with the same
-/// conventions as the shader provider: a ray parallel to a plane misses it, a ray through a half-plane's edge hits it,
+/// conventions as the shader provider: a ray parallel to a plane misses it, a ray through a screen's edge hits it,
 /// a ray may hit a sphere from inside, and equal distances resolve to the smaller SourceId, then the smaller index.
 /// Tools use it to pick surfaces.
 /// @param surfaces Surfaces to test; invalid ones are skipped. Borrowed for the call.
@@ -86,4 +127,33 @@ struct AnalyticSurfaceHit final
                                             foundation::float64 minimumDistanceWorld,
                                             foundation::float64 maximumDistanceWorld,
                                             AnalyticSurfaceHit& outHit) noexcept;
+/// Whether a surface is a screen, whose edges diffract: a HalfPlane or a PlanarMask.
+[[nodiscard]] bool IsAnalyticScreen(const AnalyticSurface& surface) noexcept;
+/// Number of edges of a valid screen, at most MAX_ANALYTIC_EDGES; zero for every other surface.
+[[nodiscard]] foundation::uint32 GetAnalyticEdgeCount(const AnalyticSurface& surface) noexcept;
+/// Read one edge of a screen, in ascending local x: the CPU mirror of GetSceneScreenEdge (scene_analytic.slang).
+/// @param surfaces Surface table, borrowed for the call.
+/// @param surfaceIndex Index into the table.
+/// @param edgeIndex Edge below GetAnalyticEdgeCount of that surface.
+/// @param outEdge Receives the edge; unchanged on failure.
+/// @return False for an index out of range or an invalid surface.
+[[nodiscard]] bool TryGetAnalyticEdge(foundation::BorrowedView<const AnalyticSurface> surfaces,
+                                      foundation::uint32 surfaceIndex,
+                                      foundation::uint32 edgeIndex,
+                                      AnalyticEdge& outEdge) noexcept;
+/// Whether an opaque part of a screen crosses a segment: the CPU mirror of IsSceneScreenSegmentBlocked
+/// (scene_analytic.slang). Spheres and planes are not screens and do not count.
+///
+/// A leg to a diffraction edge starts or ends on the screen that owns it. Pass that edge as ownedOrNull: its screen is
+/// then ignored, but only when an end of the segment lies on the edge's line within MinDistanceWorld, because a line
+/// through a point of a plane meets the plane nowhere else. Any other segment is tested against the whole screen, and
+/// every other screen always counts.
+/// @param surfaces Surfaces to test; invalid ones are skipped. Borrowed for the call.
+/// @param segment Segment to test.
+/// @param ownedOrNull Edge that an end of the segment lies on, or null for a segment between two free points.
+[[nodiscard]] bool IsAnalyticScreenSegmentBlocked(foundation::BorrowedView<const AnalyticSurface> surfaces,
+                                                  const AnalyticScreenSegment& segment,
+                                                  const AnalyticEdge* ownedOrNull = nullptr) noexcept;
+/// Short English explanation of a refused mask and its repair. Never empty; storage is static.
+[[nodiscard]] const char* DescribePlanarMaskError(PlanarMaskError error) noexcept;
 } // namespace ludus::graphics::renderer

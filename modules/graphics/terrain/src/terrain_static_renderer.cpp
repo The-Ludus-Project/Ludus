@@ -1,6 +1,7 @@
 #include <ludus/graphics/terrain/terrain_static_renderer.h>
 
 #include <ludus/content/terrain/terrain_cook.h>
+#include <ludus/content/terrain/terrain_tile.h>
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
@@ -518,6 +519,55 @@ void TerrainStaticRenderer::destroyRevision(rhi::DeviceHandle device, Revision& 
     inoutRevision = {};
 }
 
+namespace
+{
+bool AreStreamedPagesValid(const TerrainRevisionInput& input, const content_terrain::TerrainManifest& manifest) noexcept
+{
+    const content_terrain::TerrainRevisionLayout& layout = manifest.GetLayout();
+    if (input.StreamedPages.IsValid() == false || input.PagePackBytes.IsEmpty() == false ||
+        input.ShouldSelectDetail == true || input.StreamedPages.GetSize() > manifest.GetPageRecords().GetSize())
+    {
+        return false;
+    }
+    for (usize index = 0; index < input.StreamedPages.GetSize(); ++index)
+    {
+        const content_terrain::TerrainPage* pageOrNull = input.StreamedPages[index];
+        if (pageOrNull == nullptr || pageOrNull->IsEmpty() == true)
+        {
+            return false;
+        }
+        const content_terrain::TerrainTileDescription tile = pageOrNull->GetTile().GetDescription();
+        int64 column = 0;
+        int64 row = 0;
+        if (tile.Revision != layout.Revision || tile.Codec.Encoding != layout.Codec.Encoding ||
+            tile.Codec.OriginMetres != layout.Codec.OriginMetres ||
+            tile.Codec.QuantumMetres != layout.Codec.QuantumMetres ||
+            TrySubtract(tile.Address.X, layout.FirstPage.X, column) == false ||
+            TrySubtract(tile.Address.Z, layout.FirstPage.Z, row) == false || column < 0 || row < 0 ||
+            column >= layout.PagesX || row >= layout.PagesZ)
+        {
+            return false;
+        }
+        const usize offset = static_cast<usize>(row) * layout.PagesX + static_cast<usize>(column);
+        const content_terrain::TerrainPageRecord& expected = manifest.GetPageRecords()[offset];
+        const content_terrain::TerrainPageRecord& record = pageOrNull->GetRecord();
+        if (expected.PayloadDigest != record.PayloadDigest || expected.ContentRevision != record.ContentRevision)
+        {
+            return false;
+        }
+        for (usize previous = 0; previous < index; ++previous)
+        {
+            const content_terrain::TerrainTileAddress address = input.StreamedPages[previous]->GetRecord().Address;
+            if (address.X == tile.Address.X && address.Z == tile.Address.Z)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+} // namespace
+
 TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle device,
                                                            const TerrainRevisionInput& input) noexcept
 {
@@ -543,7 +593,14 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
     {
         return materialStatus;
     }
-    const usize patchCount = static_cast<usize>(grid.PatchesX) * grid.PatchesZ;
+    const bool isStreamed = input.StreamedPages.IsEmpty() == false;
+    if (isStreamed == true && AreStreamedPagesValid(input, manifest) == false)
+    {
+        return TerrainRenderStatus::MalformedPage;
+    }
+    const usize pageCount = isStreamed == true ? input.StreamedPages.GetSize() : manifest.GetPageRecords().GetSize();
+    const usize patchesPerPage = static_cast<usize>(grid.PatchesPerPageAxis) * grid.PatchesPerPageAxis;
+    const usize patchCount = pageCount * patchesPerPage;
     usize weightCount = 0;
     if (TryMultiply(patchCount, grid.VerticesPerPatch, weightCount) == false || patchCount > ~uint32{0})
     {
@@ -685,8 +742,6 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
     }
 
     // Prepare each page's patches into one vertex buffer.
-    const BorrowedView<const content_terrain::TerrainPageRecord> records = manifest.GetPageRecords();
-    const usize patchesPerPage = static_cast<usize>(grid.PatchesPerPageAxis) * grid.PatchesPerPageAxis;
     const usize patchBytes = grid.VerticesPerPatch * TERRAIN_VERTEX_STRIDE_BYTES;
     usize pageBytes = 0;
     if (TryMultiply(patchesPerPage, patchBytes, pageBytes) == false || pageBytes > capabilities.MaxBufferSize)
@@ -697,14 +752,14 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
     usize vertexBytes = 0;
     usize fixedIndexBytes = 0;
     usize admittedBytes = 0;
-    if (TryMultiply(pageBytes, records.GetSize(), vertexBytes) == false ||
+    if (TryMultiply(pageBytes, pageCount, vertexBytes) == false ||
         TryMultiply(grid.IndicesPerPatch, sizeof(uint16), fixedIndexBytes) == false ||
         TryAdd(vertexBytes, input.ShouldSelectDetail == true ? usize{0} : fixedIndexBytes, admittedBytes) == false ||
         (input.MaximumGpuBytes != 0 && admittedBytes > input.MaximumGpuBytes))
     {
         return fail(TerrainRenderStatus::CapacityExceeded);
     }
-    if (candidate.PageBuffers.TryResize(records.GetSize()) == false || candidate.Draws.TryResize(patchCount) == false)
+    if (candidate.PageBuffers.TryResize(pageCount) == false || candidate.Draws.TryResize(patchCount) == false)
     {
         return fail(TerrainRenderStatus::AllocationFailed);
     }
@@ -731,22 +786,28 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
         return fail(TerrainRenderStatus::AllocationFailed);
     }
     float32 maximumError = 0;
-    for (usize pageIndex = 0; pageIndex < records.GetSize(); ++pageIndex)
+    for (usize pageIndex = 0; pageIndex < pageCount; ++pageIndex)
     {
-        const content_terrain::TerrainPageRecord& record = records[pageIndex];
-        const usize packSize = input.PagePackBytes.GetSize();
-        if (input.PagePackBytes.IsValid() == false || record.ByteOffset > packSize ||
-            record.ByteSize > packSize - record.ByteOffset)
+        content_terrain::TerrainPage decoded;
+        if (isStreamed == false)
         {
-            return fail(TerrainRenderStatus::MalformedPage);
+            const content_terrain::TerrainPageRecord& range = manifest.GetPageRecords()[pageIndex];
+            const usize packSize = input.PagePackBytes.GetSize();
+            if (input.PagePackBytes.IsValid() == false || range.ByteOffset > packSize ||
+                range.ByteSize > packSize - range.ByteOffset)
+            {
+                return fail(TerrainRenderStatus::MalformedPage);
+            }
+            const BorrowedView<const uint8> bytes{input.PagePackBytes.GetDataOrNull() + range.ByteOffset,
+                                                  range.ByteSize};
+            if (content_terrain::TryReadTerrainPage(manifest, pageIndex, bytes, decoded) !=
+                content_terrain::TerrainCookStatus::Success)
+            {
+                return fail(TerrainRenderStatus::MalformedPage);
+            }
         }
-        content_terrain::TerrainPage page;
-        const BorrowedView<const uint8> bytes{input.PagePackBytes.GetDataOrNull() + record.ByteOffset, record.ByteSize};
-        if (content_terrain::TryReadTerrainPage(manifest, pageIndex, bytes, page) !=
-            content_terrain::TerrainCookStatus::Success)
-        {
-            return fail(TerrainRenderStatus::MalformedPage);
-        }
+        const content_terrain::TerrainPage& page = isStreamed == true ? *input.StreamedPages[pageIndex] : decoded;
+        const content_terrain::TerrainPageRecord& record = page.GetRecord();
         maximumError = math::Max(maximumError, record.MaximumErrorMetres);
         const usize pageColumn = static_cast<usize>(record.Address.X - layout.FirstPage.X);
         const usize pageRow = static_cast<usize>(record.Address.Z - layout.FirstPage.Z);
@@ -754,8 +815,11 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
         {
             for (uint32 patchColumn = 0; patchColumn < grid.PatchesPerPageAxis; ++patchColumn)
             {
-                const usize revisionPatch = (pageRow * grid.PatchesPerPageAxis + patchRow) * grid.PatchesX +
-                                            pageColumn * grid.PatchesPerPageAxis + patchColumn;
+                const usize revisionPatch =
+                    isStreamed == true ? pageIndex * patchesPerPage +
+                                             static_cast<usize>(patchRow) * grid.PatchesPerPageAxis + patchColumn
+                                       : (pageRow * grid.PatchesPerPageAxis + patchRow) * grid.PatchesX +
+                                             pageColumn * grid.PatchesPerPageAxis + patchColumn;
                 const usize localPatch = static_cast<usize>(patchRow) * grid.PatchesPerPageAxis + patchColumn;
                 BorrowedView<const content_terrain::TerrainMaterialWeights> weights;
                 if (input.SampleWeights.IsEmpty() == false)
@@ -840,7 +904,7 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
     candidate.VertexCount = static_cast<uint32>(grid.VerticesPerPatch);
     candidate.Statistics =
     {
-        .Pages = records.GetSize(),
+        .Pages = pageCount,
         .Patches = patchCount,
         .Palettes = distinct.GetSize(),
         .Triangles = patchCount * (grid.IndicesPerPatch / INDICES_PER_TRIANGLE),

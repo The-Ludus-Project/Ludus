@@ -133,4 +133,24 @@ struct FormatRefusal final
                                       foundation::BorrowedView<const FormatSpan> selections,
                                       FormatRefusal& outRefusal,
                                       FormatResult& outResult) noexcept;
+
+/// @brief Format complete statements of one Slang source, taking their layout from another formatter.
+///
+/// clang-format, through `ludus_tools/slang_format.py`, lays out Slang; it cannot tell which code a selection
+/// may change. This applies the selection rules of FormatSelections to its result: only whitespace of the
+/// chosen code changes, comments keep their spelling, and either every selection is formatted or none is.
+/// `Outer<Inner<T> >` keeps its space. Deterministic and reentrant.
+/// @param text UTF-8 Slang source under the limits of FormatSource.
+/// @param layout The whole of `text` as the other formatter laid it out, without reflowed comments.
+/// @param selections One or more half-open byte ranges of `text`, in any order, on UTF-8 boundaries.
+/// @param outRefusal Receives the reason and repair when a selection is refused; otherwise reset.
+/// @param outResult Receives the whole source with the chosen code formatted, and its edits.
+/// @return The same value as `outResult.Outcome`: Failed with a reason in `outRefusal` for a refused
+/// selection, Failed with diagnostics when either text does not lex or `layout` holds other tokens than
+/// `text`, and InvalidRequest for no selection or a selection outside the source.
+[[nodiscard]] Status FormatSlangSelections(foundation::BorrowedView<const char> text,
+                                           foundation::BorrowedView<const char> layout,
+                                           foundation::BorrowedView<const FormatSpan> selections,
+                                           FormatRefusal& outRefusal,
+                                           FormatResult& outResult) noexcept;
 } // namespace ludus::tooling::shader_language

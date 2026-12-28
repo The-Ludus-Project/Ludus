@@ -222,11 +222,11 @@ public:
     {
         setObjectName(QStringLiteral("detectorTab"));
         QVBoxLayout* layout = new QVBoxLayout(this);
-        QLabel* summary =
-            new QLabel(QStringLiteral("Measure the field of one light behind analytic half-planes on the World's "
-                                      "Virtual Detector. The viewport camera does not change it. The CPU reference "
-                                      "always runs; the Virtual detector graph is compared while it draws."),
-                       this);
+        QLabel* summary = new QLabel(
+            QStringLiteral("Measure the field of one light behind analytic half-planes and planar masks on the World's "
+                           "Virtual Detector. The viewport camera does not change it. The CPU reference "
+                           "always runs; the Virtual detector graph is compared while it draws."),
+            this);
         summary->setWordWrap(true);
         layout->addWidget(summary);
         QHBoxLayout* actions = new QHBoxLayout;
@@ -243,9 +243,9 @@ public:
         mReport->setReadOnly(true);
         mReport->setObjectName(QStringLiteral("detectorReport"));
         mReport->setMinimumHeight(REPORT_MINIMUM_HEIGHT);
-        mReport->setPlaceholderText(QStringLiteral(
-            "Add an Analytic Half-Plane, one Directional or Point Light and a Virtual Detector from Add World "
-            "Preset, then choose Measure."));
+        mReport->setPlaceholderText(QStringLiteral("Add an Analytic Half-Plane or Analytic Planar Mask, one "
+                                                   "Directional or Point Light and a Virtual Detector from Add World "
+                                                   "Preset, then choose Measure."));
         layout->addWidget(mReport, 1);
         mTable->setObjectName(QStringLiteral("detectorCells"));
         mTable->setAccessibleName(QStringLiteral("Detector cells"));
