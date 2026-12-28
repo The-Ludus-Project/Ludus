@@ -1764,7 +1764,10 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
             &ViewportFramePump::Wake);
 #endif
     connect(mLayoutX, &QSpinBox::editingFinished, this, [this]() {
-        if (mSelectedNode.isEmpty() == false)
+        // Focus loss also ends an edit that changed nothing. Moving then would place an unplaced node at the
+        // origin and leave a draft nobody edited.
+        if (mSelectedNode.isEmpty() == false &&
+            QPoint(mLayoutX->value(), mLayoutY->value()) != getSelectedNodePosition())
         {
             documentEdited(mDocument.MoveNode(mSelectedFile,
                                               mSelectedConfiguration,
@@ -2415,8 +2418,20 @@ void RendererWorkspace::showDocument(const RenderGraphDocument& document)
     }
 }
 
+void RendererWorkspace::commitFocusedField()
+{
+    // Properties may be docked or float in its own window; the application's focus widget covers both.
+    QWidget* focusedControlOrNull = QApplication::focusWidget();
+    if (IsNodeFieldControl(*this, *mInspector, focusedControlOrNull) == true)
+    {
+        focusedControlOrNull->clearFocus();
+    }
+}
+
 bool RendererWorkspace::ConfirmDiscard()
 {
+    // Closing a window does not move focus before asking, so a typed value may not be in the draft yet.
+    commitFocusedField();
     if (IsDirty() == false)
     {
         return true;
@@ -2454,12 +2469,8 @@ bool RendererWorkspace::CanSave() const
 
 bool RendererWorkspace::Save()
 {
-    // Keyboard Save does not move focus. Finish the active delegate/property edit first.
-    QWidget* focusedControlOrNull = QApplication::focusWidget();
-    if (IsNodeFieldControl(*this, *mInspector, focusedControlOrNull) == true)
-    {
-        focusedControlOrNull->clearFocus();
-    }
+    // Keyboard Save does not move focus.
+    commitFocusedField();
     mSourceController->BreakUndoGroup();
     if (isUneditedBuiltIn() == true)
     {
@@ -4087,6 +4098,22 @@ QJsonObject RendererWorkspace::selectedNode() const
     return {};
 }
 
+QPoint RendererWorkspace::getSelectedNodePosition() const
+{
+    QPoint selectedPosition;
+    const QJsonObject layout = selectedConfiguration().value(QStringLiteral("layout")).toObject();
+    const QJsonArray positions = layout.value(QStringLiteral("positions")).toArray();
+    for (const QJsonValueConstRef position : positions)
+    {
+        if (position.toObject().value(QStringLiteral("node")).toString() == mSelectedNode)
+        {
+            selectedPosition = QPoint(position.toObject().value(QStringLiteral("x")).toInt(),
+                                      position.toObject().value(QStringLiteral("y")).toInt());
+        }
+    }
+    return selectedPosition;
+}
+
 void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOriginOrNull)
 {
     if (mSelectedFile != mCanvas->GetFile() || mSelectedConfiguration != mCanvas->GetConfiguration())
@@ -4317,22 +4344,11 @@ void RendererWorkspace::renderInspector()
     populateGraphSettings(*mFields, *mInspector);
     populateLightTransport(*mFields, *mInspector);
     FitPropertiesToWidth(*mInspector);
-    int32 x = 0;
-    int32 y = 0;
-    const QJsonObject layout = selectedConfiguration().value(QStringLiteral("layout")).toObject();
-    const QJsonArray positions = layout.value(QStringLiteral("positions")).toArray();
-    for (const QJsonValueConstRef position : positions)
-    {
-        if (position.toObject().value(QStringLiteral("node")).toString() == mSelectedNode)
-        {
-            x = position.toObject().value(QStringLiteral("x")).toInt();
-            y = position.toObject().value(QStringLiteral("y")).toInt();
-        }
-    }
+    const QPoint nodePosition = getSelectedNodePosition();
     mLayoutX->blockSignals(true);
     mLayoutY->blockSignals(true);
-    mLayoutX->setValue(x);
-    mLayoutY->setValue(y);
+    mLayoutX->setValue(nodePosition.x());
+    mLayoutY->setValue(nodePosition.y());
     mLayoutX->blockSignals(false);
     mLayoutY->blockSignals(false);
 }
@@ -4683,8 +4699,14 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                 QStringLiteral("Linear exposure multiplier, then the selected curve and sRGB encoding. "
                                "Connect after Accumulate or a clustered deferred raster pass; disable to "
                                "clamp raw linear RGB."));
-            connect(exposure, &QDoubleSpinBox::editingFinished, this, [this, exposure]() {
-                replaceSelectedField(QStringLiteral("exposure"), exposure->value());
+            // The box rounds the authored value for display. Leaving it untouched must not author the rounded one;
+            // every accepted or rejected edit rebuilds this box.
+            const float64 shownExposure = exposure->value();
+            connect(exposure, &QDoubleSpinBox::editingFinished, this, [this, exposure, shownExposure]() {
+                if (exposure->value() != shownExposure)
+                {
+                    replaceSelectedField(QStringLiteral("exposure"), exposure->value());
+                }
             });
             outFields.addRow(QStringLiteral("Exposure multiplier"), exposure);
         }
@@ -5678,11 +5700,7 @@ bool RendererWorkspace::RemoveUnusedShaders()
     {
         return false;
     }
-    QWidget* focusedControlOrNull = QApplication::focusWidget();
-    if (IsNodeFieldControl(*this, *mInspector, focusedControlOrNull) == true)
-    {
-        focusedControlOrNull->clearFocus();
-    }
+    commitFocusedField();
     mSourceEditDebounce.stop();
     mSourceController->BreakUndoGroup();
     QStringList programs;
