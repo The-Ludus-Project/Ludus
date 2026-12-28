@@ -326,6 +326,14 @@ geometry and transport pair. Account for null outcomes and verify density
 replay. An unavailable map rejects that proposal. Ordinary integration can
 remain a separate authored choice.
 
+The [knife-edge slice experiment](../development/render-graph-authoring.md#qualify-an-incoherent-source-at-a-knife-edge)
+audits a proposed replacement with `CheckOpticalOwnership`. The selected
+emitter, detector centre and direct event would require removing both camera
+NEE and continuation hits. Every other connection retains the camera pair.
+Even a disjoint assignment fails the unit check. The detector has no camera
+response, and the relative field model has no equivalent RGB estimator.
+The camera keeps all its paths and the experiment exports power separately.
+
 ### Camera aperture diffraction in Wave Tracing
 
 **Proposed** · [Design #3802](https://github.com/The-Ludus-Project/Ludus/issues/3802)

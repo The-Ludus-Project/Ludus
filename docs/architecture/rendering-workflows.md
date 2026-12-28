@@ -276,7 +276,10 @@ parameter programs and label missing optical responses per consumer.
 **Today.** Compare light, BSDF and combined outputs in the
 [MIS template](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis).
 Inspect the [slice proposal](../development/render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling)
-for a directional panel.
+for a directional panel. In the [Detector tab](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector),
+replay the fixed knife-edge crossing map, including the null and failed-solver
+controls. The [qualification fixture](../development/render-graph-authoring.md#qualify-an-incoherent-source-at-a-knife-edge)
+compares its raw power with uniform area sampling and quadrature.
 
 **Proposed.** Select the proposal role, outcome and probability measure.
 Bind a compatible mapping and inspect a seed, roots, branch probabilities,
