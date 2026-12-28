@@ -30,12 +30,22 @@ def text_of(lines) -> str:
     return "".join(line + "\n" for line in lines)
 
 
-def run(adapter: Path, clang_format: str, project: Path, luslc: Path | None = None):
+def range_arguments(case: dict) -> list[str]:
+    """`--range` for a case that formats the statement at `caret` or the text of `range`; none for a whole file."""
+    text = case.get("caret", case.get("range"))
+    if text is None:
+        return []
+    source = text_of(case["source"])
+    offset = len(source[:source.index(text)].encode("utf-8"))
+    return ["--range", f"{offset}:{0 if 'caret' in case else len(text.encode('utf-8'))}"]
+
+
+def run(adapter: Path, clang_format: str, project: Path, ranges: list[str], luslc: Path | None = None):
     environment = {name: value for name, value in os.environ.items() if name not in ("LUDUS_LUSLC", "PYTHONPATH")}
     command = [sys.executable, "-I", "-S", "-B", str(adapter), "--clang-format", clang_format, "--root", str(project)]
     if luslc is not None:
         command += ["--luslc", str(luslc)]
-    result = subprocess.run([*command, "graphs/case.slang"], capture_output=True, text=True, encoding="utf-8",
+    result = subprocess.run([*command, *ranges, "graphs/case.slang"], capture_output=True, text=True, encoding="utf-8",
                             cwd=project, env=environment, check=False)
     return result.returncode, result.stdout, result.stderr
 
@@ -56,8 +66,8 @@ def verify(prefix: Path, clang_format: str) -> int:
                 (project / name).write_text(text_of(lines), encoding="utf-8", newline="\n")
             (project / "graphs/case.slang").write_text(text_of(case["source"]), encoding="utf-8", newline="\n")
             # The installed adapter finds its own luslc; only the source adapter is told where one is.
-            actual = run(installed, clang_format, project)
-            expected = run(SOURCE_ADAPTER, clang_format, project, luslc)
+            actual = run(installed, clang_format, project, range_arguments(case))
+            expected = run(SOURCE_ADAPTER, clang_format, project, range_arguments(case), luslc)
         if actual != expected:
             raise VerificationError(f"{case['name']}: installed output differs\n{actual}\n{expected}")
         if "error" in case:

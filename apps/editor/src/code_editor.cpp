@@ -579,7 +579,7 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
         action->setEnabled(false);
     }
     SetFormatSelectionUnavailableReason(
-        QStringLiteral("Open a LUSL shader from its render graph, or use Format Document for other languages."));
+        QStringLiteral("It formats LUSL and Slang shaders. Use Format Document for other languages."));
     mChooseFormatterAction->setEnabled(false);
     addAction(mFormatAction);
     addAction(mFormatSelectionAction);

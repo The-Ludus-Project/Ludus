@@ -2,15 +2,16 @@
 # assembly) on Ludus::ProceduralCore's executor, the second consumer of procedural
 # content generation slice P1
 # (docs/architecture/procedural-content-generation.md#p1-staged-scatter-generation).
-# Foundation and ProceduralCore only, so it builds for native and browser targets.
-add_library(ludus_procedural_architecture STATIC src/modular_assembly.cpp)
+# Building plans also use the shared terrain lattice and addressed room variation.
+add_library(ludus_procedural_architecture STATIC src/modular_assembly.cpp src/building_plan.cpp src/facade.cpp)
 add_library(Ludus::ProceduralArchitecture ALIAS ludus_procedural_architecture)
 set_target_properties(ludus_procedural_architecture PROPERTIES EXPORT_NAME ProceduralArchitecture)
 target_sources(ludus_procedural_architecture PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
     FILES
+        include/ludus/content/procedural/architecture/building_plan.h
         include/ludus/content/procedural/architecture/modular_assembly.h)
 target_link_libraries(ludus_procedural_architecture
-    PUBLIC Ludus::FoundationBase Ludus::FoundationContainers Ludus::ProceduralCore)
+    PUBLIC Ludus::FoundationBase Ludus::FoundationContainers Ludus::ProceduralCore Ludus::ContentTerrain Ludus::FoundationMath)
 ludus_apply_project_defaults(ludus_procedural_architecture)
 
 install(TARGETS ludus_procedural_architecture EXPORT LudusTargets

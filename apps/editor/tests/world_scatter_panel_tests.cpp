@@ -6,6 +6,7 @@
 // Referencing DSL for Computer-Aided Design", PLDI 2023, sections 1-2
 // (https://dcascaval.github.io/lineage-based-cad-referencing-pldi23.pdf).
 
+#include "internal/building_preview.h"
 #include "internal/world.h"
 #include "internal/world_demo_adapter.h"
 #include "internal/world_demo_support.h"
@@ -16,16 +17,21 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -971,4 +977,66 @@ TEST_CASE("Scatter tab sets each layer's decision counts beside the candidate's 
     RequireSameManifest(accepted, session.GetAccepted());
     REQUIRE(view.Save());
     RequireGameMatches(PlaceInGame(ReadFile(path)), GetRoomPlacements(accepted, FIRST_ROOM));
+}
+
+TEST_CASE("Courtyard links checks to clearance and forgets the old revision on repair",
+          "[editor][world][world-demo][scatter]")
+{
+    QWidget owner;
+    QDialog* preview = CreateBuildingPreview(owner);
+    preview->show();
+    QApplication::processEvents();
+    QListWidget* checks = Find<QListWidget>(*preview, QStringLiteral("buildingChecks"));
+    QTableWidget* grid = Find<QTableWidget>(*preview, QStringLiteral("buildingCandidate"));
+    QLabel* selection = Find<QLabel>(*preview, QStringLiteral("buildingSelection"));
+    QPushButton* publish = Find<QPushButton>(*preview, QStringLiteral("buildingPublish"));
+    QComboBox* example = Find<QComboBox>(*preview, QStringLiteral("buildingExample"));
+    REQUIRE(checks->count() == 6);
+    CHECK(publish->isEnabled() == false);
+    checks->setCurrentRow(0);
+    CHECK(selection->text().contains(QStringLiteral("Blocked")) == true);
+    CHECK(selection->text().contains(QStringLiteral("pages -1 to 0")) == true);
+    const auto clickCell = [grid](int row, int column) {
+        QTest::mouseClick(grid->viewport(),
+                          Qt::LeftButton,
+                          Qt::NoModifier,
+                          grid->visualRect(grid->model()->index(row, column)).center());
+    };
+    clickCell(2, 5);
+    CHECK(checks->currentRow() == 1);
+    CHECK(selection->text().contains(QStringLiteral("Pending")) == true);
+    QLabel* trial = Find<QLabel>(*preview, QStringLiteral("buildingTrial"));
+    REQUIRE(trial->text().contains(QStringLiteral("obstructed cell")) == true);
+    clickCell(0, 7);
+    CHECK(trial->text().contains(QStringLiteral("ms")) == false);
+    clickCell(1, 8);
+    CHECK(trial->text().contains(QStringLiteral("Linked")) == true);
+    CHECK(trial->text().contains(QStringLiteral("1 wrong selection")) == true);
+    QCheckBox* linked = Find<QCheckBox>(*preview, QStringLiteral("buildingLinked"));
+    linked->setChecked(false);
+    REQUIRE(checks->currentRow() == -1);
+    checks->setCurrentRow(0);
+    checks->setCurrentRow(1);
+    CHECK(selection->text().isEmpty() == true);
+    clickCell(1, 8);
+    CHECK(checks->currentRow() == 1);
+    CHECK(trial->text().contains(QStringLiteral("List")) == true);
+    CHECK(trial->text().contains(QStringLiteral("0 wrong selections")) == true);
+    CHECK(trial->text().contains(QStringLiteral("Linked")) == true);
+    linked->setChecked(true);
+    checks->setCurrentRow(0);
+    example->setCurrentIndex(1);
+    CHECK(checks->currentRow() == -1);
+    CHECK(selection->text().isEmpty() == true);
+    REQUIRE(publish->isEnabled() == true);
+    publish->click();
+    CHECK(publish->isEnabled() == false);
+    QLabel* status = Find<QLabel>(*preview, QStringLiteral("buildingStatus"));
+    example->setCurrentText(QStringLiteral("Misalign loop ports"));
+    CHECK(status->text().contains(QStringLiteral("Ports 13 and 15")) == true);
+    example->setCurrentText(QStringLiteral("Learn from disconnected rooms"));
+    CHECK(status->text().contains(QStringLiteral("room 5 is unreachable")) == true);
+    example->setCurrentText(QStringLiteral("Skip a route step"));
+    CHECK(status->text().contains(QStringLiteral("Invalid route step at (8, 1)")) == true);
+    CHECK(publish->isEnabled() == false);
 }

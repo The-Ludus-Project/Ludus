@@ -152,7 +152,8 @@ cannot accidentally grant invulnerability. Required recipe bundles and reference
 capabilities are validated before activation.
 
 Sprites and other assets use logical manifest keys, not absolute paths or GPU
-handles. `next_level` names an entry in the packaged level catalog. The build or
+handles. The World demo's optional `sprite_atlas` component names a file relative to
+its World, which cannot leave the World's folder. `next_level` names an entry in the packaged level catalog. The build or
 content validation tool checks those entries even when the next level is not
 currently loaded. Asset and level keys must not enable traversal outside the
 configured content roots.

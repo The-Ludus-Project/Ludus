@@ -1,48 +1,31 @@
 #include "player_cloud_weather.h"
 
-#include <ludus/foundation/math/scalar.hpp>
+#include <ludus/gameplay/playable_world/playable_clouds.h>
 
 namespace ludus::first_person
 {
-namespace
-{
-using namespace foundation;
 namespace weather = gameplay::weather;
 namespace rr = graphics::renderer;
-
-math::Vector3d ToDouble(math::Vector3 value) noexcept
-{
-    return {static_cast<float64>(value.X), static_cast<float64>(value.Y), static_cast<float64>(value.Z)};
-}
-} // namespace
 
 bool PlayerCloudWeather::Start(const rr::AtmosphereDescription& atmosphere,
                                const weather::WeatherSimulation& simulation) noexcept
 {
-    *this = {};
-    if (simulation.IsMounted() == false)
+    if (atmosphere.IsEnabled == false || atmosphere.Clouds.IsEnabled == false ||
+        atmosphere.Clouds.Weather.IsEnabled == false)
+    {
+        *this = {};
+        return false;
+    }
+    PlayerCloudWeather candidate;
+    rr::AtmosphereDescription view = atmosphere;
+    if (candidate.sampleDeck(simulation) == false ||
+        TryApplyPlayableClouds(candidate.mClouds, candidate.mDisplacementWorld, view) == false)
     {
         return false;
     }
-    const rr::CloudLayerDescription& clouds = atmosphere.Clouds;
-    if (atmosphere.IsEnabled == false || clouds.IsEnabled == false || clouds.Weather.IsEnabled == false)
-    {
-        return false;
-    }
-    // The renderer's layer frame (TryPackCloudLayer): +X is the cloud axis made perpendicular to up, +Z is X x up.
-    math::Vector3 upWorld;
-    math::Vector3 axisXWorld;
-    if (math::TryNormalize(atmosphere.SurfaceUpWorld, upWorld) != math::MathStatus::Success ||
-        math::TryNormalize(clouds.AxisXWorld - upWorld * math::Dot(clouds.AxisXWorld, upWorld), axisXWorld) !=
-            math::MathStatus::Success)
-    {
-        return false;
-    }
-    mAxisXWorld = ToDouble(axisXWorld);
-    mAxisZWorld = ToDouble(math::Cross(axisXWorld, upWorld));
-    weather::GetCloudDeckSamplePosition(simulation.GetClimate(), mSampleXWorld, mSampleZWorld);
-    mHasDeck = sampleDeck(simulation);
-    return mHasDeck;
+    candidate.mHasDeck = true;
+    *this = candidate;
+    return true;
 }
 
 bool PlayerCloudWeather::AdvanceTick(const weather::WeatherSimulation& simulation) noexcept
@@ -56,36 +39,19 @@ bool PlayerCloudWeather::AdvanceTick(const weather::WeatherSimulation& simulatio
 
 void PlayerCloudWeather::Apply(rr::AtmosphereDescription& inoutAtmosphere) const noexcept
 {
-    if (mHasDeck == false)
+    if (mHasDeck == true)
     {
-        return;
+        static_cast<void>(TryApplyPlayableClouds(mClouds, mDisplacementWorld, inoutAtmosphere));
     }
-    rr::CloudLayerDescription& clouds = inoutAtmosphere.Clouds;
-    clouds.BaseHeightMetres =
-        static_cast<float32>(weather::ComputeCloudBaseAboveAnchorMetres(inoutAtmosphere.SurfaceAnchorWorld,
-                                                                        inoutAtmosphere.SurfaceUpWorld,
-                                                                        mDeck));
-    clouds.ThicknessMetres = static_cast<float32>(mDeck.ThicknessMetres);
-    clouds.Density = static_cast<float32>(mDeck.DensityScale);
-    clouds.ExtinctionPerMetre = static_cast<float32>(mDeck.ExtinctionPerMetre);
-    clouds.Weather.Coverage = static_cast<float32>(mDeck.Coverage);
-    clouds.Weather.Type = static_cast<float32>(mDeck.Type);
-    clouds.Weather.DisplacementXMetres = mDisplacementXMetres;
-    clouds.Weather.DisplacementZMetres = mDisplacementZMetres;
 }
 
 bool PlayerCloudWeather::sampleDeck(const weather::WeatherSimulation& simulation) noexcept
 {
-    weather::WeatherSample sample;
-    if (simulation.TrySample(mSampleXWorld, mSampleZWorld, sample) != weather::WeatherSimulationStatus::Success)
+    if (TrySamplePlayableClouds(simulation, mClouds) == false)
     {
         return false;
     }
-    const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
-    mDeck = weather::ResolveCloudDeck(conditions);
-    const math::Vector3d displacementWorld = simulation.GetCloudDisplacementWorld();
-    mDisplacementXMetres = math::Dot(displacementWorld, mAxisXWorld);
-    mDisplacementZMetres = math::Dot(displacementWorld, mAxisZWorld);
+    mDisplacementWorld = simulation.GetCloudDisplacementWorld();
     return true;
 }
 } // namespace ludus::first_person

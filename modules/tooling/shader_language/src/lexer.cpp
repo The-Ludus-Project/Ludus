@@ -238,9 +238,16 @@ private:
     [[nodiscard]] LexOutcome lexToken(char current) noexcept
     {
         const usize start = mPosition;
-        if (IsIdentifierStart(current) == true)
+        const SourceLocation location = locate(start);
+        if (mInput.HasSlangSpellings == true && skipSlangSpelling(current) == true)
         {
-            while (mPosition < mInput.Text.size() && IsIdentifierContinue(mInput.Text[mPosition]) == true)
+            // A raw string can span lines, so its location is the one before it was skipped.
+            return emitLocated(TokenKind::String, Punctuator::None, start, location);
+        }
+        if (IsIdentifierStart(current) == true || isSlangOperand(current) == true)
+        {
+            while (mPosition < mInput.Text.size() && (IsIdentifierContinue(mInput.Text[mPosition]) == true ||
+                                                      isSlangOperand(mInput.Text[mPosition]) == true))
             {
                 ++mPosition;
             }
@@ -333,7 +340,8 @@ private:
                     ++mPosition;
                     break;
                 }
-                if (escaped != '\\' && escaped != '"' && escaped != 'n' && escaped != 'r' && escaped != 't')
+                if (mInput.HasSlangSpellings == false && escaped != '\\' && escaped != '"' && escaped != 'n' &&
+                    escaped != 'r' && escaped != 't')
                 {
                     reportText(DiagnosticCode::InvalidEscape,
                                mPosition,
@@ -346,6 +354,50 @@ private:
         }
         reportText(DiagnosticCode::UnterminatedString, start, "this string has no closing quote on its line");
         return false;
+    }
+
+    /// `$name` and `$$Type` are the operands of Slang's `spirv_asm` and intrinsic assembly.
+    [[nodiscard]] bool isSlangOperand(char value) const noexcept
+    {
+        return mInput.HasSlangSpellings == true && value == '$';
+    }
+
+    /// Skip a character literal or a closed raw string. Return false, without moving, for anything else.
+    [[nodiscard]] bool skipSlangSpelling(char current) noexcept
+    {
+        if (current == '\'')
+        {
+            skipCharacterLiteral();
+            return true;
+        }
+        const std::string_view rest = mInput.Text.substr(mPosition);
+        const usize open = rest.starts_with("R\"") == true ? rest.find_first_of("(\n") : std::string_view::npos;
+        if (open == std::string_view::npos || rest[open] != '(')
+        {
+            return false;
+        }
+        // R"delimiter( ... )delimiter"
+        const std::string_view delimiter = rest.substr(2, open - 2);
+        usize close = rest.find(')', open);
+        while (close != std::string_view::npos && (rest.substr(close + 1).starts_with(delimiter) == false ||
+                                                   rest.substr(close + 1 + delimiter.size()).starts_with('"') == false))
+        {
+            close = rest.find(')', close + 1);
+        }
+        if (close == std::string_view::npos)
+        {
+            return false;
+        }
+        const usize end = mPosition + close + delimiter.size() + 2;
+        for (; mPosition < end; ++mPosition)
+        {
+            if (mInput.Text[mPosition] == '\n')
+            {
+                ++mLine;
+                mLineStart = mPosition + 1;
+            }
+        }
+        return true;
     }
 
     void skipCharacterLiteral() noexcept

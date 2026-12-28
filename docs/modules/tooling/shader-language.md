@@ -548,6 +548,11 @@ A unit needs balanced brackets. When the branches of an `#if` repeat a bracket,
 as `ShadeMaterialTerms` in `renderer_lit.luslh` does, a selection of that whole
 function is refused. Statements inside it and the whole document still format.
 
+`FormatSlangSelections` applies the same rules to Slang. It takes the source and
+the whole document as clang-format laid it out, and copies only the space inside
+the selected units. Comments keep their text. The second text must hold the same
+tokens, comments and directives; anything else is refused.
+
 ### Inspect project formatting
 
 Run `luslc format --root Project --show-style Shaders/Water/Foam.lusl` with
@@ -594,8 +599,8 @@ authored path and an untitled buffer uses Ludus.
 #### Format Slang
 
 Slang keeps using the pinned clang-format, never the LUSL printer. The editor's
-**Format Document**, the repository checks and the installed SDK run the same
-adapter, `ludus_tools/slang_format.py`, so they give the same result. From an
+**Format Document** and **Format Selection or Statement**, the repository checks
+and the installed SDK run the same adapter, `ludus_tools/slang_format.py`, so they give the same result. From an
 SDK, use its copy. It needs Python 3.10 or later and finds the SDK's `luslc`.
 
 ```bash
@@ -603,6 +608,14 @@ python3 <sdk>/lib/cmake/Ludus/render_graph/ludus_tools/slang_format.py --root Pr
 ```
 
 `--write` replaces the files, and without either option the result is printed.
+`--range OFFSET:LENGTH` formats the statements in that UTF-8 byte range of one
+file, by the [selection rules](#format-a-selection-or-statement). Length zero is
+a caret. Repeat the option for several ranges. This formats one statement:
+
+```bash
+python3 <sdk>/lib/cmake/Ludus/render_graph/ludus_tools/slang_format.py --root Project --write --range 1840:0 Shaders/Water.slang
+```
+
 `--clang-format` chooses an executable. Without it the adapter uses
 `clang-format-23` or `clang-format` on `PATH` and checks the version. When
 several files are listed, a file that cannot be formatted is reported and left
@@ -1858,6 +1871,10 @@ luslc migrate --root shaders --include-directory _ludus_ray main/shade.lusl
     repeat it for more.
   - `--define NAME=VALUE` passes a configuration value; repeat it for more.
   - `--style strict|warn|off` selects the [style setting](#style-rules).
+  - `format --range OFFSET:LENGTH` formats the statements in a UTF-8 byte range of
+    one file; repeat it for more. With `--layout-stdin` and a Slang file, the new
+    space comes from the laid-out document on standard input.
+    [`slang_format.py`](#format-slang) uses this.
   - `--argument-bindings compatible|directional` selects the
     [argument rule](#argument-rules); `directional` is the default.
   - `--bounds-checks` emits [development bounds checks](#development-bounds-checks).

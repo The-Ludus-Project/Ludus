@@ -51,6 +51,7 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStringList>
 #include <QTabBar>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -2094,7 +2095,8 @@ void WorldWorkspace::previewTerrainStroke(const QJsonArray& points)
             panel.StrokeBaseScene = Render_->Preview().Scene();
         }
         panel.SetStrokePending(true);
-        panel.Status->setText(panel.GetBrush() == TerrainBrush::Paint || panel.Foliage->IsBrushing() == true
+        panel.Status->setText(panel.Foliage->IsBrushing() == true ? panel.Foliage->DescribeLiveStroke()
+                              : panel.GetBrush() == TerrainBrush::Paint
                                   ? QStringLiteral("Painting… Release keeps the stroke.")
                                   : QStringLiteral("Sculpting… Release keeps the stroke."));
     }
@@ -2631,7 +2633,19 @@ void WorldWorkspace::applyTerrainInteraction()
     const bool hasDraft = panel.IsOpen == true && panel.HasDraftView == true && panel.HasConflict == false;
     PreviewViewport& viewport =
         Document_.SceneLevel().isEmpty() == true ? Render_->GetViewport() : Scene_->GetViewport();
-    viewport.SetTerrainPreviewLabel(hasDraft);
+    QStringList labels;
+    if (hasDraft == true)
+    {
+        labels.append(QStringLiteral("Terrain preview"));
+    }
+    // The brush names its layer beside the ground it changes, not only in the dock.
+    const QString foliageTarget =
+        panel.IsOpen == true && panel.IsPaintingFoliage == true ? panel.Foliage->DescribeTarget() : QString{};
+    if (foliageTarget.isEmpty() == false)
+    {
+        labels.append(foliageTarget);
+    }
+    viewport.SetTerrainLabel(labels.join(QStringLiteral(" · ")));
     ViewportObjectInteraction& interaction = viewport.GetObjectInteraction();
     PreviewViewport& otherViewport =
         &viewport == &Render_->GetViewport() ? Scene_->GetViewport() : Render_->GetViewport();

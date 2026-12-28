@@ -325,6 +325,55 @@ bool ScatterVariant(JsonValue value, ScatterVariantRecipe& outVariant, uint8& ou
     outLayer = static_cast<uint8>(layer);
     return true;
 }
+/// A `sprite_pose` component: one frame slot and whether it is mirrored.
+bool ReadSpritePose(JsonValue value, SpritePose& outPose) noexcept
+{
+    uint64 frame = 0;
+    bool isMirrored = false;
+    if (value.Fields({"frame", "mirrored"}) == false ||
+        BoundedInteger(value.Get("frame"), 0, MAX_SPRITE_POSE_FRAME, frame) == false ||
+        value.Get("mirrored").Boolean(isMirrored) == false)
+    {
+        return false;
+    }
+    outPose = { .IsPinned = true, .Frame = static_cast<uint32>(frame), .IsMirrored = isMirrored };
+    return true;
+}
+/// A `sprite_atlas` component: a relative path with forward slashes that stays below the World file's directory.
+bool ReadSpriteAtlasPath(JsonValue value, SpriteAtlasPath& outPath) noexcept
+{
+    std::string_view text;
+    if (value.Fields({"file"}) == false || value.Get("file").String(text) == false || text.empty() == true ||
+        text.size() >= SPRITE_ATLAS_PATH_CAPACITY_BYTES)
+    {
+        return false;
+    }
+    usize segment = 0;
+    for (usize i = 0; i <= text.size(); ++i)
+    {
+        const char character = i == text.size() ? '/' : text[i];
+        if (character == '\\' || character == ':' || static_cast<uint8>(character) < static_cast<uint8>(' '))
+        {
+            return false;
+        }
+        if (character == '/')
+        {
+            const std::string_view name = text.substr(segment, i - segment);
+            if (name.empty() == true || name == "." || name == "..")
+            {
+                return false;
+            }
+            segment = i + 1;
+        }
+    }
+    SpriteAtlasPath path;
+    for (usize i = 0; i < text.size(); ++i)
+    {
+        path.Text[i] = text[i];
+    }
+    outPath = path;
+    return true;
+}
 /// A variant read before every layer is known; attached to its layer after the entity loop.
 struct PendingVariant final
 {
@@ -439,8 +488,13 @@ LevelResult ReadWorldLevel(std::string_view source, Level& output) noexcept
         }
         if (components.Get("settings").Valid())
         {
-            if (settingsSeen == true || components.Fields({"settings"}) == false ||
-                Settings(components.Get("settings"), candidate) == false)
+            const JsonValue spriteAtlas = components.Get("sprite_atlas");
+            const bool hasSpriteAtlas = spriteAtlas.Valid();
+            const bool hasSettingsFields = hasSpriteAtlas == true ? components.Fields({"settings", "sprite_atlas"})
+                                                                  : components.Fields({"settings"});
+            if (settingsSeen == true || hasSettingsFields == false ||
+                Settings(components.Get("settings"), candidate) == false ||
+                (hasSpriteAtlas == true && ReadSpriteAtlasPath(spriteAtlas, candidate.SpriteAtlas) == false))
             {
                 return {LevelError::InvalidValue, 0};
             }
@@ -542,10 +596,13 @@ LevelResult ReadWorldLevel(std::string_view source, Level& output) noexcept
             else
             {
                 const bool enemy = components.Get("enemy").Valid();
-                if ((enemy == true ? components.Fields({"transform", "enemy"})
-                                   : components.Fields({"transform", "player"})) == false ||
-                    Actor(components.Get(enemy == true ? "enemy" : "player"), recipe, enemy, hasUuidRecords, target) ==
-                        false)
+                const char* const role = enemy == true ? "enemy" : "player";
+                const JsonValue pose = components.Get("sprite_pose");
+                const bool hasPose = pose.Valid();
+                if ((hasPose == true ? components.Fields({"transform", role, "sprite_pose"})
+                                     : components.Fields({"transform", role})) == false ||
+                    Actor(components.Get(role), recipe, enemy, hasUuidRecords, target) == false ||
+                    (hasPose == true && ReadSpritePose(pose, recipe.Pose) == false))
                 {
                     return {LevelError::InvalidValue, 0};
                 }

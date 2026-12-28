@@ -2,6 +2,7 @@
 #include "renderer_composite.h"
 #include "renderer_flat.h"
 #include "renderer_output.h"
+#include "renderer_overlay.h"
 #include "renderer_shadow.h"
 #if defined(LUDUS_WORLD_LIVE_GRAPH)
 #    include <ludus/foundation/memory/allocation_domain.hpp>
@@ -86,9 +87,28 @@ rhi::RasterStatus FrameRenderer::Prepare(rhi::DeviceHandle device) noexcept
         }
         case FrameRendererStage::Mesh: {
             const rhi::RasterStatus status = mRenderer.GetStatus(mQuad);
+            if (status != rhi::RasterStatus::Ready)
+            {
+                return status;
+            }
+            (void)foundation::time::TryElapsed(mQuadUploadStart, foundation::time::Now(), mQuadReadyDuration);
+            if (mSpriteAtlas.IsValid() == false)
+            {
+                mStage = FrameRendererStage::Ready;
+                return status;
+            }
+            const rhi::RasterStatus sprites = startSprites();
+            if (IsAccepted(sprites) == false)
+            {
+                return sprites;
+            }
+            mStage = FrameRendererStage::Sprites;
+            return rhi::RasterStatus::Pending;
+        }
+        case FrameRendererStage::Sprites: {
+            const rhi::RasterStatus status = pollSprites();
             if (status == rhi::RasterStatus::Ready)
             {
-                (void)foundation::time::TryElapsed(mQuadUploadStart, foundation::time::Now(), mQuadReadyDuration);
                 mStage = FrameRendererStage::Ready;
             }
             return status;
@@ -97,6 +117,70 @@ rhi::RasterStatus FrameRenderer::Prepare(rhi::DeviceHandle device) noexcept
             return rhi::RasterStatus::Ready;
     }
     return rhi::RasterStatus::InvalidState;
+}
+
+bool FrameRenderer::SetSpriteAtlas(const content::sprite_atlas::SpriteAtlasView& atlas) noexcept
+{
+    if (mStage != FrameRendererStage::Idle || atlas.IsValid() == false)
+    {
+        return false;
+    }
+    mSpriteAtlas = atlas;
+    return true;
+}
+
+rhi::RasterStatus FrameRenderer::startSprites() noexcept
+{
+    rhi::RasterStatus status = mSpriteList.Initialize();
+    if (status != rhi::RasterStatus::Ready)
+    {
+        return status;
+    }
+    status = mOverlays.Initialize(mDevice, shaders::renderer_overlay::Vertex(), shaders::renderer_overlay::Fragment());
+    return IsAccepted(status) == true ? mSpritePages.Initialize(mDevice, mSpriteAtlas) : status;
+}
+
+rhi::RasterStatus FrameRenderer::pollSprites() noexcept
+{
+    const rhi::RasterStatus status = mOverlays.Poll();
+    return status == rhi::RasterStatus::Ready ? mSpritePages.GetStatus() : status;
+}
+
+rhi::RasterStatus FrameRenderer::prepareSprites(const rr::ViewDescription& view,
+                                                foundation::BorrowedView<const graphics::sprites::WorldSprite> sprites,
+                                                uint32 width,
+                                                uint32 height,
+                                                graphics::sprites::SpriteReport& outReport,
+                                                rr::PreparedOverlay& outOverlay) noexcept
+{
+    if (sprites.IsValid() == false || sprites.GetSize() > MAX_WORLD_ENTITIES)
+    {
+        return rhi::RasterStatus::InvalidDescription;
+    }
+    usize count = 0;
+    for (const graphics::sprites::WorldSprite& sprite : sprites)
+    {
+        // A sprite the view cannot place is behind the eye; it has no pixels.
+        if (graphics::sprites::TryPlaceSprite(view.WorldToClip,
+                                              sprite,
+                                              mSpriteAtlas.GetInfo().CellHeight,
+                                              width,
+                                              height,
+                                              mSpriteInstances[count]) == true)
+        {
+            ++count;
+        }
+    }
+    mSpriteList.Clear();
+    content::sprite_atlas::SpriteAtlasDiagnostic diagnostic;
+    const rhi::RasterStatus status = graphics::sprites::AppendSprites(mSpriteList,
+                                                                      mSpriteAtlas,
+                                                                      {mSpriteInstances.GetData(), count},
+                                                                      { .Width = width, .Height = height },
+                                                                      outReport,
+                                                                      diagnostic);
+    return status == rhi::RasterStatus::Ready ? mOverlays.PreparePages(mSpriteList, mSpritePages.GetPages(), outOverlay)
+                                              : status;
 }
 
 #if defined(LUDUS_WORLD_LIVE_GRAPH)
@@ -143,7 +227,8 @@ rhi::RasterStatus FrameRenderer::Update(const RenderFrame& frame,
                                         uint32 width,
                                         uint32 height,
                                         rr::ViewReport* outReportOrNull,
-                                        foundation::BorrowedView<const Draw> overlays) noexcept
+                                        foundation::BorrowedView<const Draw> overlays,
+                                        foundation::BorrowedView<const graphics::sprites::WorldSprite> sprites) noexcept
 {
     if (mStage != FrameRendererStage::Ready || width == 0 || height == 0)
     {
@@ -156,8 +241,18 @@ rhi::RasterStatus FrameRenderer::Update(const RenderFrame& frame,
         return status;
     }
     view.OverlayToClip = view.WorldToClip;
+    bool hasSprites = mSpriteAtlas.IsValid() == true && sprites.IsEmpty() == false;
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    // The graph draws the flat scene, so actors stay in it.
+    hasSprites = hasSprites == true && mLiveGraph.Get() == nullptr;
+#endif
     usize count = 0;
-    status = TryBuildFrameItems(frame, mQuad, mItems, count, overlays);
+    status = TryBuildFrameItems(frame,
+                                mQuad,
+                                mItems,
+                                count,
+                                overlays,
+                                hasSprites == true ? ActorItems::Omitted : ActorItems::Quads);
     if (status != rhi::RasterStatus::Ready)
     {
         return status;
@@ -176,6 +271,11 @@ rhi::RasterStatus FrameRenderer::Update(const RenderFrame& frame,
     {
         return status;
     }
+    if (hasSprites == true && mViewport.HasPendingView() == true)
+    {
+        // Each view with sprites uploads its own quads. Superseding one before it is Ready could starve every view.
+        return rhi::RasterStatus::NotReady;
+    }
     status = mHasSnapshot == true ? mRenderer.ReplaceSnapshot(mItems.GetData(), count, mSnapshot)
                                   : mRenderer.CreateSnapshot(mItems.GetData(), count, mSnapshot);
     if (status == rhi::RasterStatus::CapacityExceeded)
@@ -189,7 +289,29 @@ rhi::RasterStatus FrameRenderer::Update(const RenderFrame& frame,
     }
     mHasSnapshot = true;
     rr::ViewReport report;
-    status = mViewport.Update(mSnapshot, view, report);
+    graphics::sprites::SpriteReport spriteReport;
+    if (hasSprites == true)
+    {
+        rr::PreparedOverlay overlay;
+        status = prepareSprites(view, sprites, width, height, spriteReport, overlay);
+        if (IsAccepted(status) == true)
+        {
+            status = mViewport.UpdateWithOverlay(mSnapshot, view, &mOverlays, overlay, report);
+            if (IsAccepted(status) == false)
+            {
+                (void)mOverlays.Release(overlay);
+            }
+        }
+    }
+    else
+    {
+        rr::PreparedOverlay none;
+        status = mViewport.UpdateWithOverlay(mSnapshot, view, nullptr, none, report);
+    }
+    if (IsAccepted(status) == true)
+    {
+        mSpriteReport = spriteReport;
+    }
     if (outReportOrNull != nullptr && IsAccepted(status) == true)
     {
         *outReportOrNull = report;
@@ -249,6 +371,11 @@ void FrameRenderer::Reset() noexcept
 #endif
     // RasterViewport::Reset must precede Renderer::Reset, which releases every renderer handle.
     mViewport.Reset();
+    mOverlays.Reset();
+    mSpritePages.Reset();
+    mSpriteList.Clear();
+    mSpriteAtlas = {};
+    mSpriteReport = {};
     mRenderer.Reset();
     mQuad = {};
     mSnapshot = {};

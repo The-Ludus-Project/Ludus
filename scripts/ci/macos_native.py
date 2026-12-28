@@ -262,6 +262,7 @@ out/renderer-sdk/ludus_sdk_ui_text_consumer
 out/renderer-sdk/ludus_sdk_renderer_materials_consumer
 out/renderer-sdk/ludus_sdk_renderer_lighting_consumer
 out/renderer-sdk/ludus_sdk_renderer_scaling_consumer
+out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk --output-on-failure --no-tests=error -R "^ludus_sdk_cooked_foliage_consumer$"
 out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk/environment --output-on-failure --no-tests=error -R '^ludus_sdk_environment$'
 out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk --output-on-failure --no-tests=error -R "^ludus_sdk_hybrid_indirect_diffuse_consumer$"
 out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk -V --no-tests=error -R "^ludus_sdk_(ray_storage_|planar_mask$)"
