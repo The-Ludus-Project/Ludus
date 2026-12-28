@@ -121,7 +121,7 @@ public:
                 flat += internal::AdvanceColumn(spell(i), 0, mIndentation.Calls.Tab) + (cell.HasSpace == true ? 1 : 0);
                 cell.FlatEnd = flat;
             }
-            internal::PlanCalls(mTokens, mIndentation.Calls, mLayout.Cells);
+            internal::PlanCalls(mText, mTokens, mIndentation.Calls, mLayout.Cells);
             for (const internal::LayoutCell& cell : mLayout.Cells)
             {
                 if (cell.IsPlanned == true)
@@ -508,6 +508,7 @@ private:
             }
             if (isGeneric == true)
             {
+                mLayout.Cells[open].Close = index;
                 for (usize k = open; k <= index; ++k)
                 {
                     if (mTokens[k].Kind == TokenKind::Punctuator)
@@ -1126,7 +1127,7 @@ private:
                mJoinTokens[0].SpellingSize == left.size();
     }
 
-    // Function signatures have a return type before the name. Leave parameter layout to SF3.
+    // Function signatures have a return type before the name. Distinguish parameters from call arguments before layout.
     [[nodiscard]] bool isDeclaration(usize callee) const noexcept
     {
         if (callee == 0 || mLayout.Cells[callee - 1].IsDirective == true)
@@ -1224,13 +1225,19 @@ private:
                              (mIndentation.ShouldKeepBlankLines == true && isOriginalBreak == true &&
                               token.Location.Line - mEndLines[mPreviousToken] >= MAX_LINE_BREAKS);
             cell.IsGeneric = isGeneric(index);
+            cell.IsBlock = isBlockOpen == true || isBlockClose == true;
+            cell.IsStatementStart = isAtStatementBoundary();
+            cell.IsAttribute = token.Symbol == Punctuator::LeftBracket && cell.IsStatementStart == true;
+            cell.IsUnary =
+                (token.Symbol == Punctuator::Plus || token.Symbol == Punctuator::Minus) && isUnaryPosition() == true;
             if (isArgumentListStart(index) == true)
             {
                 if (isGeneric(index - 1) == false)
                 {
                     cell.Callee = index - 1;
                 }
-                cell.IsCall = isDeclaration(cell.Callee) == false;
+                cell.IsSignature = isDeclaration(cell.Callee);
+                cell.IsCall = cell.IsSignature == false;
             }
             cell.HasSpace = needsSpace(index) == true || isJoinSafe(index) == false;
         }
@@ -1250,7 +1257,8 @@ private:
         }
         else if (isNewLine == true)
         {
-            const usize indent = isMultilineInitializer == true
+            const usize indent = cell.HasFixedIndent == true ? cell.Indent
+                                 : isMultilineInitializer == true
                                      ? mLineIndent
                                      : getLineIndent(index, isBlockOpen, isBlockClose, isCaseLabelStart);
             startLine(token, cell, indent);
@@ -1262,6 +1270,7 @@ private:
             (void)append(" ");
             appendSpaces(mLayout.Paddings.IsEmpty() == true ? 0 : mLayout.Paddings[index]);
         }
+        appendSpaces(cell.Padding);
         if (isNewLine == false && mBrackets.IsEmpty() == false && mBrackets.GetLast().IsBlock == false &&
             mLastOpenBracket != NO_TOKEN_INDEX && mPreviousToken == mLastOpenBracket)
         {

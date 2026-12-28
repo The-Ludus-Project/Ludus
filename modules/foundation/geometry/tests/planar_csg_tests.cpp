@@ -65,6 +65,10 @@ bool EvaluateAt(usize index, const Nodes& nodes, float64 u) noexcept
                     return true;
                 }
             }
+            return false;
+        case Operation::Rectangle:
+        case Operation::Disk:
+            return false; // Not constant along v. These constructions never reach the parallel evaluator.
     }
     return false;
 }

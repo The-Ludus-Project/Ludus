@@ -2,7 +2,7 @@
 # the preprocessor, L1b the parser, L1c the semantic checker and L1d the lowering to Slang for Ludus::ShaderCompiler.
 add_library(ludus_shader_language STATIC
     src/access_path.cpp src/argument_migration.cpp src/atomic_analysis.cpp src/call_binding.cpp src/checker.cpp src/condition.cpp src/diagnostic.cpp src/emitter.cpp src/fix_builder.cpp src/flow_analysis.cpp src/function_bodies.cpp src/formatter.cpp
-    src/call_layout.cpp src/format_controls.cpp src/comment_layout.cpp src/format_style.cpp src/format_style_mapping.cpp src/format_style_options.cpp src/name_style.cpp
+    src/call_layout.cpp src/shader_layout.cpp src/format_controls.cpp src/comment_layout.cpp src/format_style.cpp src/format_style_mapping.cpp src/format_style_options.cpp src/name_style.cpp
     src/hide_set.cpp src/include_path.cpp src/intrinsics.cpp src/lexer.cpp
     src/lowering.cpp src/macro_expander.cpp src/macro_table.cpp src/parameter_bindings.cpp src/parameter_name.cpp src/parser.cpp src/pipeline.cpp src/preprocessor.cpp src/scope_table.cpp src/sdk_headers.cpp src/slang_emitter.cpp src/space_analysis.cpp src/specialization.cpp src/style_rules.cpp src/token_text.cpp src/uniformity_analysis.cpp
     src/type_table.cpp src/visibility_origin.cpp src/visibility_receiver_fix.cpp)

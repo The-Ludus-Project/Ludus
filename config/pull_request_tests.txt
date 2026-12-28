@@ -172,6 +172,7 @@ ludus_world_cell_replay
 ludus_world_cells_tests
 ludus_world_checkpoint_history
 ludus_world_checkpoint_replay
+ludus_world_data_tests
 ludus_world_demo_allocation_tests
 ludus_world_demo_pacing_tests
 ludus_world_demo_tests

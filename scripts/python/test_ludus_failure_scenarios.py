@@ -391,9 +391,6 @@ class CompetingInstallers(unittest.TestCase):
 
 class FailedBuildCannotLaunchStale(unittest.TestCase):
     def test_run_refuses_launch_after_failed_build(self) -> None:
-        # op_run must return the build failure and never launch an artifact when
-        # the build fails. We drive op_build through a fake that fails, and assert
-        # resolve_artifact is never consulted / no process is launched.
         with tempfile.TemporaryDirectory() as td:
             store = SdkStore(Path(td) / "store")
             prefix = Path(td) / "sdk"
@@ -407,26 +404,16 @@ class FailedBuildCannotLaunchStale(unittest.TestCase):
                 dest, store=store, cli_sdk_prefix=prefix, enforce_host_toolchain=False
             )
 
-            launched = {"count": 0}
-            real_run = operations._run
-            real_build = operations.op_build
-
-            def fake_build(_r):
-                return 1  # build fails
-
-            def spy_run(argv, *, cwd, env, echo=True):
-                launched["count"] += 1
-                return 0
-
-            operations.op_build = fake_build  # type: ignore[assignment]
-            operations._run = spy_run  # type: ignore[assignment]
-            try:
-                code = operations.op_run(resolved)
-            finally:
-                operations._run = real_run
-                operations.op_build = real_build
-            self.assertEqual(code, 1)
-            self.assertEqual(launched["count"], 0, "a failed build must not launch any binary")
+            with patch.object(operations, "_validate_selected_presets"), \
+                 patch.object(operations.BuildInputs, "stale", return_value=False), \
+                 patch.object(operations.BuildInputs, "verify"), \
+                 patch.object(operations, "_project_cmake", return_value="cmake"), \
+                 patch.object(operations, "_run", return_value=1) as run, \
+                 patch.object(operations, "resolve_artifact") as artifact:
+                self.assertEqual(operations.op_run(resolved), 1)
+                run.assert_called_once()
+                self.assertIn("--build", run.call_args.args[0])
+                artifact.assert_not_called()
 
 
 class DescriptorMigrationHazards(unittest.TestCase):

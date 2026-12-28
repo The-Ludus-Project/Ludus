@@ -22,7 +22,7 @@ import time
 from editor_tool import OwnedProcess, ProtocolError, _make_context, build_plan
 from ludus_tools.descriptor import parse_descriptor_bytes
 from ludus_tools.errors import ToolingError
-from ludus_tools.project_configuration import launch_arguments
+from ludus_tools.project_configuration import launch_arguments, prepare_editor_launch
 from play_build import project_identity, source_inputs
 from play_assets import publish_frame_clear
 from play_documents import DocumentError, TuningDocument, decode, read_bounded, read_play_descriptor, digest
@@ -231,7 +231,10 @@ class PlaySupervisor:
         if any(arg.split("=", 1)[0] in reserved for arg in descriptor.run_args):
             raise ProtocolError("Play run arguments override a reserved host control/identity option")
         try:
-            launch_arguments(project.parent, descriptor.run_args)
+            _, recooked = prepare_editor_launch(project.parent, descriptor.run_args,
+                                                message.get("configuration_validator", ""))
+            if recooked:
+                self.emit("startup_recooked")
         except ValueError as error:
             self.result(request, "InvalidProject", str(error))
             return
@@ -296,6 +299,10 @@ class PlaySupervisor:
                    "command": {"command"}}.get(kind)
         if allowed is None:
             raise ProtocolError("unsupported frontend command")
+        if kind == "start" and "configuration_validator" in message:
+            if not isinstance(message["configuration_validator"], str):
+                raise ProtocolError("configuration_validator must be a path")
+            allowed.add("configuration_validator")
         common = {"protocol", "type", "epoch", "request"}
         if set(message) != common | allowed:
             raise ProtocolError("unknown or incomplete frontend command fields")

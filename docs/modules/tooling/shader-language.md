@@ -435,6 +435,31 @@ return RejectKnifeSample(
 Both sides stay explicit, also when they match. The formatter drops optional
 padding if the group would exceed the limit.
 
+With a nonzero column limit, the printer aligns consecutive declarations,
+field semantics and assignments. A blank line, comment or directive ends the
+group. Short signatures stay compact. Wrapped signatures put each parameter
+on its own line with columns for qualifiers, types and names. The printer
+drops padding when the group would exceed the limit.
+
+Long conditions use leading logical operators. A wrapped `for` header
+puts each clause on its own line. Math breaks at weaker operators first,
+and a chain can break before a method or field while indexing and swizzles
+stay attached. Wrapped attributes keep their original brackets.
+
+A matrix constructor with one argument per scalar position uses one line
+per row, even for a small matrix. The formatter recognizes built-in names
+and counts arguments without resolving their types. Conversions and shorter
+vector-based lists use ordinary call packing. For example, the two rows
+of this rectangular matrix retain their input order.
+
+```c
+x = float32x2x3(  1, -20, 300,
+                -40,   5,  -6);
+```
+
+See the [preset examples](../../architecture/shader-formatting.md#reading-the-output)
+for conditional expressions, method chains and signatures.
+
 **Protect a layout.** Put a control on its own line before the code. The
 formatter recognizes controls before planning any calls, even in inactive
 branches. A string, a trailing comment or a macro continuation cannot act as a
@@ -475,11 +500,10 @@ still match exactly. Set `ReflowComments: Never` for whitespace-only edits.
 Formatting the result again produces no edits.
 
 **Current limits.**
-- Parameter lists and other expressions keep authored breaks. A comment,
-  blank line or directive inside a list prevents repacking across it. Calls
+- A comment, blank line or directive inside a list prevents repacking across it. Calls
   within each conditional branch can still format independently.
 - Indivisible tokens, protected text and expressions without a supported
-  break can exceed the limit. Token spelling never changes. The printer
+  break can exceed the limit. Code token spelling never changes. The printer
   rejects nesting beyond 64 delimiters and output beyond 4 MiB.
 - Layout counts Unicode scalars in the source. Common combining accents and
   variation selectors have zero width, CJK and common emoji take two columns.
@@ -525,10 +549,11 @@ before the C++ section. See the [inheritance example and preset](../../architect
 for nested mappings and the shader-specific options.
 
 The editor, language service and CLI use the same `ResolveFormatStyle` in
-`format_style.hpp`. Preset version 3 applies `IndentWidth`,
+`format_style.hpp`. Preset version 4 applies `IndentWidth`,
 `ContinuationIndentWidth`, `TabWidth` and `PPIndentWidth` (1–32 spaces),
 `ColumnLimit` and `Ludus.Wrapping.MaxAlignmentColumn`. Set `ColumnLimit: 0`
-to keep authored call breaks and disable paragraph wrapping. The repository
+to keep authored breaks and disable automatic wrapping, declaration alignment,
+matrix grids and paragraph reflow. The repository also
 retains its existing one-space trailing gap and disables comment reflow and
 alignment of trailing comments and macros until package migration. Set
 `MaxEmptyLinesToKeep: 0` to remove optional blank lines. The preset caps them

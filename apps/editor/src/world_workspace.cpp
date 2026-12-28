@@ -28,6 +28,7 @@
 #include "internal/world_earth_time_field.h"
 #include "internal/world_earth_time_zone.h"
 #include "internal/world_entity_search.h"
+#include "internal/world_grid_save.h"
 #include "internal/world_light_flicker.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_property_editor.h"
@@ -956,7 +957,8 @@ AddMaterialPreset(QFormLayout& inoutRows, const resources::SceneMaterial& materi
 } // namespace
 WorldWorkspace::WorldWorkspace(QWidget* parent) : WorldWorkspace(ToolingPaths{}, parent) {}
 WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
-    : QWidget(parent), mExploreFirstPersonButton(new QPushButton(QStringLiteral("Explore as Player"), this))
+    : QWidget(parent), mSaveWriter(&GetDefaultSaveWriter()),
+      mExploreFirstPersonButton(new QPushButton(QStringLiteral("Explore as Player"), this))
 {
     setObjectName(QStringLiteral("worldWorkspace"));
     auto* layout = new QVBoxLayout(this);
@@ -2076,6 +2078,7 @@ void WorldWorkspace::SetProject(const QString& root, foundation::uint64 epoch)
     Root_ = canonical;
     Epoch_ = epoch;
     Path_.clear();
+    mHasInterruptedSave = false;
     Q_EMIT RenderTargetChanged(Path_);
     Selected_.clear();
     mSelectedEntities.clear();
@@ -2261,6 +2264,17 @@ bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
         Changed(QStringLiteral("Converting the level to a World document; the original level is preserved."));
         return true;
     }
+    QString settledNote;
+    if (settleInterruptedSave(path, settledNote) == false)
+    {
+        return false;
+    }
+    if (Inside(path, true) == false)
+    {
+        // Restoring removed a World that only the unfinished save had created.
+        Changed(settledNote);
+        return false;
+    }
     WorldDocument candidate;
     QByteArray schema;
     QByteArray bytes;
@@ -2379,6 +2393,7 @@ bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
     mUnpublishedBrowserSave.clear();
 #endif
     Path_ = QFileInfo(destination).absoluteFilePath();
+    mHasInterruptedSave = false;
     Q_EMIT RenderTargetChanged(Path_);
     Selected_.clear();
     mSelectedEntities.clear();
@@ -2386,7 +2401,9 @@ bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
     Unsaved_ = isLegacy;
     Render();
     RefreshScene();
-    Changed(QStringLiteral("World opened. Select an entity or add one; recovery is restored only when requested."));
+    Changed(settledNote.isEmpty() == true
+                ? QStringLiteral("World opened. Select an entity or add one; recovery is restored only when requested.")
+                : QStringLiteral("World opened. ") + settledNote);
     return true;
 }
 bool WorldWorkspace::Create(const QString& path)
@@ -2401,6 +2418,16 @@ bool WorldWorkspace::Create(const QString& path)
         Changed(QStringLiteral(
             "Choose a new file inside the project's source folder. Existing files are never replaced by New World."));
         return false;
+    }
+    QString settledNote;
+    if (settleInterruptedSave(path, settledNote) == false)
+    {
+        return false;
+    }
+    if (QFileInfo::exists(path) == true)
+    {
+        // Finishing the save created the World the user is asking for.
+        return openWorld(path, false);
     }
     WorldDocument candidate;
     QByteArray schema;
@@ -2431,6 +2458,7 @@ bool WorldWorkspace::Create(const QString& path)
     mUnpublishedBrowserSave.clear();
 #endif
     Path_ = QFileInfo(path).absoluteFilePath();
+    mHasInterruptedSave = false;
     Q_EMIT RenderTargetChanged(Path_);
     Selected_.clear();
     mSelectedEntities.clear();
@@ -2938,6 +2966,7 @@ void WorldWorkspace::SceneCompleted(bool accepted)
         mUnpublishedBrowserSave.clear();
 #endif
         Path_ = conversion;
+        mHasInterruptedSave = false;
         Q_EMIT RenderTargetChanged(Path_);
         Unsaved_ = true;
         Pending_ = false;
@@ -7729,6 +7758,16 @@ bool WorldWorkspace::Save()
         Changed(error);
         return false;
     }
+    if (settleOwnInterruptedSave() == false)
+    {
+        return false;
+    }
+    // A removed grid cannot pass scene validation, so offer the copy before it. A copy is a World edit, which waits
+    // for a scene that is still being prepared.
+    if (SceneBusy() == false && resolveGridConflict() == GridConflict::Unresolved)
+    {
+        return false;
+    }
     const auto level = Document_.SceneLevel();
     const bool validated = SaveValidated_;
     SaveValidated_ = false;
@@ -7749,6 +7788,12 @@ bool WorldWorkspace::Save()
         SavePending_ = true;
         Changed(QStringLiteral("Saving World after scene asset validation finishes…"));
         return true;
+    }
+    const GridConflict conflict = resolveGridConflict();
+    if (conflict != GridConflict::None)
+    {
+        // A copy leaves the panel clean and changes the World, which is validated again before it is written.
+        return conflict == GridConflict::Copied && Save() == true;
     }
     QByteArray schema;
     WorldDocument definition;
@@ -7790,6 +7835,17 @@ bool WorldWorkspace::Save()
         hasCurrent == true ? DestinationState::Readable
                            : (hasDestination == true ? DestinationState::Unreadable : DestinationState::Missing);
     const QByteArray* expectedOrNull = Unsaved_ == true ? nullptr : &Disk_;
+    // The grid the open World edits is saved with it, or neither is.
+    const bool shouldSaveGrid = mVoxelPanelOrNull->IsDirty() == true;
+    QByteArray grid;
+    QString gridError;
+    if (shouldSaveGrid == true && mVoxelPanelOrNull->GetSession().CookWorkingGrid(grid, gridError) == false)
+    {
+        mVoxelPanelOrNull->ShowError(gridError);
+        Changed(gridError);
+        return false;
+    }
+    WorldGridSaveResult gridResult;
 #if defined(Q_OS_WASM)
     if (isPendingBrowserCopy == true)
     {
@@ -7797,6 +7853,22 @@ bool WorldWorkspace::Save()
     }
 #endif
     const DocumentSaveStatus status = PublishDocumentSave(expectedOrNull, destination, current, [&]() {
+        if (shouldSaveGrid == true)
+        {
+            const VoxelEditSession& session = mVoxelPanelOrNull->GetSession();
+            gridResult = SaveWorldAndGrid(
+                {
+                    .WorldPath = Path_,
+                    .PreviousWorld = current,
+                    .World = bytes,
+                    .GridPath = session.GetAbsolutePath(),
+                    .GridRelativePath = session.GetProjectRelativePath(),
+                    .PreviousGridDigest = session.GetSavedDigest(),
+                    .Grid = grid,
+                },
+                *mSaveWriter);
+            return gridResult.Status == WorldGridSaveStatus::Saved;
+        }
 #if defined(Q_OS_WASM)
         if (isPendingBrowserCopy == true && current == bytes)
         {
@@ -7821,6 +7893,15 @@ bool WorldWorkspace::Save()
                                "Keep your edits open and inspect the file before retrying Save."));
         return false;
     }
+    if (status == DocumentSaveStatus::WriteFailed && shouldSaveGrid == true)
+    {
+        mHasInterruptedSave = gridResult.Status == WorldGridSaveStatus::Interrupted;
+        const QString message =
+            DescribeWorldAndGridSaveFailure(mVoxelPanelOrNull->GetSession().GetProjectRelativePath(), gridResult);
+        mVoxelPanelOrNull->ShowError(message);
+        Changed(message);
+        return false;
+    }
     if (status == DocumentSaveStatus::WriteFailed)
     {
 #if defined(Q_OS_WASM)
@@ -7843,14 +7924,9 @@ bool WorldWorkspace::Save()
 #if defined(Q_OS_WASM)
     mUnpublishedBrowserSave.clear();
 #endif
-    if (mVoxelPanelOrNull != nullptr && mVoxelPanelOrNull->IsDirty() == true)
+    if (shouldSaveGrid == true)
     {
-        QString voxelError;
-        if (mVoxelPanelOrNull->SaveAsset(voxelError) == false)
-        {
-            Changed(voxelError);
-            return false;
-        }
+        mVoxelPanelOrNull->AcknowledgeSave(grid);
     }
     Unsaved_ = false;
     Document_.AcknowledgeSave();
@@ -8029,6 +8105,11 @@ WorldWorkspace::WorldCloseDecision WorldWorkspace::requestCloseDecision()
 }
 void WorldWorkspace::removeDiscardedRecovery()
 {
+    if (mHasInterruptedSave == true)
+    {
+        // The discarded edits are partly on disk. When that cannot be undone, reopening the World asks again.
+        static_cast<void>(settleOwnInterruptedSave());
+    }
     // Discard only author-owned recovery for the same baseline.
     QByteArray envelope;
     if (Read(Path_ + QStringLiteral(".ludus-recovery"),
@@ -8478,6 +8559,9 @@ void WorldWorkspace::initializeVoxelAuthoring()
     connect(panel, &WorldVoxelPanel::PreviewSyncRequested, this, &WorldWorkspace::syncVoxelPanelToPreview);
     connect(panel, &WorldVoxelPanel::UndoRequested, this, &WorldWorkspace::Undo);
     connect(panel, &WorldVoxelPanel::RedoRequested, this, &WorldWorkspace::Redo);
+    connect(panel, &WorldVoxelPanel::PrivateCopyRequested, this, [this]() {
+        static_cast<void>(makePrivateVoxelCopy());
+    });
     connect(panel, &WorldVoxelPanel::SaveRequested, this, [this]() { static_cast<void>(Save()); });
     connect(panel, &WorldVoxelPanel::CloseRequested, this, [this, panel]() {
         if (panel->ConfirmReplacement(QStringLiteral("closing the voxel editor"), false) == false)
@@ -8536,8 +8620,11 @@ void WorldWorkspace::importVoxelSource(const QString& source)
         panel.ShowError(QStringLiteral("The voxel asset changed. Reopen the grid before importing."));
         return;
     }
-    if (candidate.Save(error) == false)
+    // Confirming can save the open cells first, which is then the revision to replace.
+    candidate.ExpectSavedDigest(panel.GetSession().GetSavedDigest());
+    if (candidate.Save(error, *mSaveWriter) == false)
     {
+        panel.GetSession().ExpectSavedDigest(candidate.GetSavedDigest());
         panel.ShowError(error);
         Changed(error);
         return;
@@ -8639,6 +8726,7 @@ bool WorldWorkspace::OpenVoxelEditor(const QString& key, QString& outError)
     const bool shouldRestore = panel.IsDirty() == true;
     Document_.DetachVoxelHistory();
     panel.Accept(foundation::Move(candidate), objectToWorld, Epoch_, DocumentGeneration_);
+    refreshVoxelSharing();
     if (shouldRestore == true)
     {
         Render_->WorldChanged();
@@ -8723,6 +8811,7 @@ bool WorldWorkspace::moveWorldHistory(foundation::usize cursor)
     Document_ = foundation::Move(candidate);
     if (hasWorldChange == true)
     {
+        followVoxelAsset();
         Render();
         Snapshot();
     }

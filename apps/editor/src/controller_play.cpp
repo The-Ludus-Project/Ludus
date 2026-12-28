@@ -228,6 +228,10 @@ void EditorController::ActivateGeneration(const QString& path)
                           {QStringLiteral("project"), State_.DescriptorPath},
                           {QStringLiteral("expected_sha256"), State_.SavedDigest},
                           {QStringLiteral("generation_path"), path}};
+        if (mConfigurationValidator.isEmpty() == false)
+        {
+            start.insert(QStringLiteral("configuration_validator"), mConfigurationValidator);
+        }
         const bool sent = Play_.Active() ? Play_.BeginSession(PlayState_.Epoch, start)
                                          : Play_.Start(
                                          {
@@ -448,6 +452,10 @@ void EditorController::OnPlayEvent(const QJsonObject& event)
         Log_.Append(event.value(QStringLiteral("stream")) == QStringLiteral("stderr") ? OutputStream::Stderr
                                                                                       : OutputStream::Stdout,
                     event.value(QStringLiteral("text")).toString());
+    }
+    else if (type == QStringLiteral("startup_recooked"))
+    {
+        Q_EMIT StartupRecooked();
     }
     else if (type == QStringLiteral("fatal"))
     {
@@ -677,6 +685,11 @@ void EditorController::OnPlayEvent(const QJsonObject& event)
         }
         if (PlayState_.Phase == PlayPhase::Starting && status != QStringLiteral("Ok"))
         {
+            if (status == QStringLiteral("InvalidProject"))
+            {
+                PlayState_.StartupError = event.value(QStringLiteral("message")).toString();
+                Log_.Append(OutputStream::Stderr, PlayState_.Message + QLatin1Char('\n'));
+            }
             Play_.Close();
         }
     }

@@ -125,3 +125,22 @@ TEST_CASE("Componentwise lerp preserves endpoints", "[math][vector]")
     REQUIRE((Lerp(Vector3{1, 2, 3}, Vector3{4, 5, 6}, 0.0f) == Vector3{1, 2, 3}));
     REQUIRE((Lerp(Vector3{1, 2, 3}, Vector3{4, 5, 6}, 1.0f) == Vector3{4, 5, 6}));
 }
+
+TEST_CASE("Vector2d arithmetic, products and finiteness", "[math][vector]")
+{
+    constexpr Vector2d A{3, -2};
+    constexpr Vector2d B{0.5, 4};
+    STATIC_REQUIRE(A + B == Vector2d{3.5, 2});
+    STATIC_REQUIRE(A - B == Vector2d{2.5, -6});
+    STATIC_REQUIRE(-A == Vector2d{-3, 2});
+    STATIC_REQUIRE(A * 2.0 == Vector2d{6, -4});
+    STATIC_REQUIRE(Dot(A, B) == -6.5);
+    // Positive when the second operand turns counterclockwise from the first.
+    STATIC_REQUIRE(Cross(Vector2d{1, 0}, Vector2d{0, 1}) == 1);
+    STATIC_REQUIRE(Cross(A, B) == 13);
+    STATIC_REQUIRE(Cross(B, A) == -13);
+    STATIC_REQUIRE(Vector2d{0.0, -0.0} == Vector2d{});
+    REQUIRE(IsFinite(A) == true);
+    REQUIRE(IsFinite(Vector2d{std::numeric_limits<float64>::infinity(), 0}) == false);
+    REQUIRE(IsFinite(Vector2d{0, std::numeric_limits<float64>::quiet_NaN()}) == false);
+}

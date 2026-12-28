@@ -136,7 +136,7 @@ def author_startup_case(project, case):
     (config / "game.toml").write_text(game, encoding="utf-8")
 
 
-def run_project(host, module, project, frames, tooling_root):
+def run_project(host, module, project, frames, tooling_root, validator=None, expect_rejection=False):
     sys.path.insert(0, str(tooling_root / "scripts/python"))
     from ludus_tools.project_configuration import launch_arguments
     from play_build import project_identity, source_inputs
@@ -161,8 +161,18 @@ def run_project(host, module, project, frames, tooling_root):
             start = dict(protocol=1, type="start", epoch="0000000000000001", request="0000000000000001",
                          project=str(descriptor), expected_sha256=digest(descriptor.read_bytes()),
                          generation_path=str(generation))
+            if validator is not None:
+                start["configuration_validator"] = str(validator)
             client.send(start)
             result = client.wait(lambda event: event["type"] == "result" and event.get("request") == start["request"])
+            if expect_rejection:
+                if (result["status"] != "InvalidProject" or counter.exists()
+                        or any(event["type"] in ("host_started", "startup_recooked") for event in client.events)):
+                    raise RuntimeError(f"Expected rejection before launch: {client.events}")
+                print(result["message"])
+                return
+            if validator is not None and sum(event["type"] == "startup_recooked" for event in client.events) != 1:
+                raise RuntimeError(f"Expected one startup recook: {client.events}")
             if result["status"] != "Ok":
                 raise RuntimeError(f"Project Play failed: {result}")
             ended = client.wait(lambda event: event["type"] == "ended")
@@ -201,6 +211,8 @@ def main():
     action.add_argument("--author-case", choices=STARTUP_MATRIX)
     parser.add_argument("--project", type=Path)
     parser.add_argument("--frames", type=int)
+    parser.add_argument("--recook-with", type=Path)
+    parser.add_argument("--expect-rejection", action="store_true")
     parser.add_argument("--tooling-root", type=Path)
     args = parser.parse_args()
     if args.prepare_project is not None:
@@ -215,7 +227,7 @@ def main():
         if args.frames is None or args.tooling_root is None:
             parser.error("--launch-project requires --frames and --tooling-root")
         run_project(args.host.resolve(), args.module.resolve(), args.launch_project.resolve(),
-                    args.frames, args.tooling_root.resolve())
+                    args.frames, args.tooling_root.resolve(), args.recook_with, args.expect_rejection)
     else:
         run_standalone_checks(args.host, args.module)
         run_one_frame_check(args.host, args.module)
