@@ -61,6 +61,7 @@ struct SpriteRecipe final
 };
 
 /// Name the file and the repair on standard error. Always returns false.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): printed in this order, the file then its problem.
 bool ReportProblem(std::string_view path, std::string_view message) noexcept
 {
     WriteAll(2, path);

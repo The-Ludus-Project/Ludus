@@ -179,7 +179,7 @@ TEST_CASE("World sprites are checked against their atlas with an actor-named rep
     // Zero-based slot 6 of a six-frame sheet, which a repeating sampler would silently wrap to slot 0.
     const std::string outside = check(MakeWorld("", R"(,"sprite_pose":{"frame":6,"mirrored":false})", ""), builtin);
     CHECK(outside.starts_with("guard-a / Sprite pose / Frame: ") == true);
-    CHECK(outside.find("6") != std::string::npos);
+    CHECK(outside.find('6') != std::string::npos);
 
     // An oversized page and a truncated file name the World's file.
     Array<uint8> bytes = ReadMarkerAtlas();

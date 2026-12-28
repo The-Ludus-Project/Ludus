@@ -50,6 +50,8 @@ struct SpriteCookOptions final
     /// Store only each frame's visible texels.
     bool ShouldTrim = true;
     /// Named frame sequences over the cooked slots. Borrowed during the call.
+    // Without its initializer, a caller that names only other options is warned about a missing field.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const SpriteClip> Clips{};
 };
 

@@ -59,6 +59,7 @@ QByteArray MakeActor(const char* id,
                      const char* role,
                      const char* target,
                      float64 x,
+                     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a position, then its sheet slot.
                      float64 y,
                      int32 frame,
                      bool isMirrored,
@@ -311,6 +312,7 @@ TEST_CASE("The World viewport's scene carries the World demo's sprites and expla
     CHECK(scene.Sprites.Atlas != ReadMarkerAtlas());
     CHECK(scene.Identity != identity);
 
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the World, the named subject, then its repair.
     const auto expectRejected = [&](const QByteArray& world, const char* subject, const char* repair) {
         RenderScene kept = scene;
         QString reason;

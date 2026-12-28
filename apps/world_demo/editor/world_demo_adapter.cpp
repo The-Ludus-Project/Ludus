@@ -88,8 +88,8 @@ bool TryLoadAtlas(const WorldDocument& document,
         outError = Text(message);
         return false;
     }
-    // Implicitly shared and never written again, so the view stays valid as long as any copy lives.
-    outBytes = bytes;
+    // Moving keeps the storage the view points to, and nothing writes to it again.
+    outBytes = foundation::Move(bytes);
     return true;
 }
 } // namespace

@@ -229,7 +229,7 @@ public:
         }
         for (uint32 slot = 0; slot < mSheet.FrameCount; ++slot)
         {
-            writeFrameTexels(slot, texelOffset, outBytes);
+            writeFrameTexels(slot, outBytes, texelOffset);
         }
         return SpriteAtlasStatus::Ok;
     }
@@ -262,6 +262,7 @@ public:
     }
 
 private:
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a texel's column and row in its cell.
     [[nodiscard]] const uint8* getSourceTexel(uint32 slot, uint32 x, uint32 y) const noexcept
     {
         const usize column = usize{slot % mSheet.Columns} * mCellWidth + x;
@@ -447,7 +448,7 @@ private:
     }
 
     /// Write a frame and its gutter, whose texels repeat the nearest edge texel of the frame.
-    void writeFrameTexels(uint32 slot, usize texelOffset, Array<uint8>& inoutBytes) const noexcept
+    void writeFrameTexels(uint32 slot, Array<uint8>& inoutBytes, usize texelOffset) const noexcept
     {
         const SpriteFrame& frame = mFrames[slot];
         if (frame.Width == 0)

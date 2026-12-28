@@ -43,6 +43,7 @@ using Page = StaticArray<Texel, usize{PAGE_TEXELS} * PAGE_TEXELS>;
 constexpr Texel RED{255, 0, 0, 255};
 constexpr Texel GREEN{0, 255, 0, 255};
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the first column and the column after the last.
 void Fill(Page& inoutPage, uint32 left, uint32 right, Texel texel)
 {
     for (uint32 y = 0; y < PAGE_TEXELS; ++y)
@@ -85,11 +86,13 @@ rhi::TextureHandle UploadColor(SurfaceFixture& inoutFixture, const Page& page)
 }
 
 /// Append a quad over a pixel rectangle that samples the texel rectangle `texels` (left, top, right, bottom).
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): destination, source, then tint, as documented.
 Status AppendColorQuad(rr::OverlayList& inoutList,
                        math::Vector4 pixels,
                        math::Vector4 texels,
                        math::Vector4 color,
                        const rr::OverlayStyle& style)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     rr::OverlayVertex vertices[VERTICES_PER_QUAD];
     constexpr usize CORNERS[VERTICES_PER_QUAD]{0, 1, 2, 0, 2, 3};
@@ -267,7 +270,8 @@ TEST_CASE("A viewport replaces its view and overlay together", "[renderer][l2][g
     const auto render = [&]() {
         rhi::SubmissionToken completion;
         REQUIRE(viewport.Render(fixture.Surface, completion) == Status::Ready);
-        REQUIRE(rhi::backend::ReadHeadlessPixels({image.GetData(), EXTENT_PIXELS * EXTENT_PIXELS * CHANNEL_COUNT}));
+        REQUIRE(
+            rhi::backend::ReadHeadlessPixels({image.GetData(), usize{EXTENT_PIXELS} * EXTENT_PIXELS * CHANNEL_COUNT}));
         rr::ViewportFrame frame;
         rr::ViewportImage presented;
         Status status = Status::Pending;

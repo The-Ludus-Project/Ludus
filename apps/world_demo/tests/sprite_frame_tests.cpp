@@ -34,6 +34,8 @@ struct Image final
 {
     uint32 Width = 0;
     uint32 Height = 0;
+    // An image without pixels yet names only its size; without this initializer that is a warning.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
     Array<uint8> Pixels{};
 };
 
@@ -115,6 +117,7 @@ int32 GetDisplayCode(float32 linear)
 }
 
 /// Source texel of a cell, read through the frame's trimmed offset; false where the cell is transparent.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a cell's slot, then a texel's column and row in it.
 bool TryReadTexel(const sprite_atlas::SpriteAtlasView& atlas, uint32 slot, uint32 column, uint32 row, uint8* outTexel)
 {
     sprite_atlas::SpriteFrame frame;

@@ -26,7 +26,7 @@ inline constexpr uint64 TIMEOUT_TICKS = 5 * time::NANOSECONDS_PER_SECOND;
 inline constexpr uint32 EXTENT_PIXELS = 64;
 inline constexpr uint32 MAX_SCALE = 2;
 inline constexpr usize CHANNEL_COUNT = 4;
-inline constexpr usize MAX_IMAGE_BYTES = EXTENT_PIXELS * EXTENT_PIXELS * MAX_SCALE * MAX_SCALE * CHANNEL_COUNT;
+inline constexpr usize MAX_IMAGE_BYTES = usize{EXTENT_PIXELS} * EXTENT_PIXELS * MAX_SCALE * MAX_SCALE * CHANNEL_COUNT;
 using Image = StaticArray<uint8, MAX_IMAGE_BYTES>;
 
 /// A headless device, its square surface and an overlay renderer.
@@ -94,7 +94,7 @@ struct SurfaceFixture final
         REQUIRE(Overlays.Draw(overlay, pass) == Status::Ready);
         rhi::SubmissionToken submission;
         REQUIRE(rhi::EndFrame(Device, submission) == Status::Ready);
-        REQUIRE(rhi::backend::ReadHeadlessPixels({outImage.GetData(), extent * extent * CHANNEL_COUNT}));
+        REQUIRE(rhi::backend::ReadHeadlessPixels({outImage.GetData(), usize{extent} * extent * CHANNEL_COUNT}));
         REQUIRE(Overlays.Release(overlay) == Status::Ready);
     }
 };

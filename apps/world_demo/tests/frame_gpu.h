@@ -59,6 +59,7 @@ inline void CreateHeadlessGpu(Gpu& outGpu, uint32 width, uint32 height)
     REQUIRE(rhi::GetDeviceInfo(outGpu.Device, info) == rhi::DeviceStatus::Ready);
 }
 /// Read a tightly packed RGBA8 image in bands that each fit one transfer slice.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): an image's width and height in pixels.
 inline void ReadTexture(const Gpu& gpu, rhi::TextureHandle texture, uint32 width, uint32 height, uint8* outPixels)
 {
     rhi::LifetimeCapabilities capabilities;
