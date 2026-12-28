@@ -3105,6 +3105,12 @@ RenderGraph* RenderGraphActivation::GetActiveOrNull() noexcept
 {
     return mState.Get() != nullptr && mState->Active.Get() != nullptr ? &mState->Active->Graph : nullptr;
 }
+WorldFeatureSupport RenderGraphActivation::GetCandidateWorldFeatureSupport(WorldFeature feature) const noexcept
+{
+    return mState.Get() != nullptr && mState->Candidate.Get() != nullptr && mState->Candidate->IsSetupReady == true
+               ? mState->Candidate->Graph.GetWorldFeatureSupport(feature)
+               : WorldFeatureSupport::NotRendered;
+}
 RenderGraphActivationReport RenderGraphActivation::GetReport() const noexcept
 {
     if (mState.Get() == nullptr)

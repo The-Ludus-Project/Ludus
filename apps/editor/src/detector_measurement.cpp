@@ -141,6 +141,7 @@ QString MeasureWorldDetector(const RenderScene& scene, DetectorMeasurement& outM
     {
         return error;
     }
+    static_cast<void>(ExcludeFoliageItems(extraction.Items));
     DetectorMeasurement measurement;
     measurement.Name = scene.Detector.Name;
     measurement.Detector = scene.Detector.Detector;

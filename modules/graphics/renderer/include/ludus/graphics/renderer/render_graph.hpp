@@ -709,6 +709,9 @@ enum class RenderGraphSceneRejection : foundation::uint8
     /// The scene has a layered terrain material that this graph cannot sample: it traces rays, or its lit programs
     /// were built before layered terrain. RenderGraphReport::SceneDiagnostics.ErrorMaterial names the material.
     TerrainLayers,
+    /// The scene has foliage items that this graph cannot draw: it lacks a forward pass with foliage programs, reads a
+    /// visibility buffer, traces rays or bakes dynamic probes. Exclude the items to draw the scene without its plants.
+    Foliage,
 };
 /// Step at which a graph operation last failed, so a host can say where a generation was rejected and what to repair.
 /// RenderGraph records the steps of Poll and Update (GetLastFailureStage); RenderGraphActivation adds Setup and Resize

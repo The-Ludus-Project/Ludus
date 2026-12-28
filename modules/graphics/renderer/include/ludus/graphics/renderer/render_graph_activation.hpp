@@ -446,6 +446,11 @@ public:
     /// Borrow the drawing generation's graph for Render/Encode/exports; null when none is active.
     /// The pointer changes when ActiveGeneration changes; never retain it across Poll.
     [[nodiscard]] RenderGraph* GetActiveOrNull() noexcept;
+    /// How much of a World feature the prepared candidate generation draws, so a caller can pack the candidate items
+    /// of RenderGraphGenerationItems for it. See RenderGraph::GetWorldFeatureSupport.
+    /// @param feature The feature.
+    /// @return NotRendered without a candidate whose setup is ready.
+    [[nodiscard]] WorldFeatureSupport GetCandidateWorldFeatureSupport(WorldFeature feature) const noexcept;
     /// Copy the activation status.
     [[nodiscard]] RenderGraphActivationReport GetReport() const noexcept;
     /// Copy the owned pool's counters; SerialControl and an uninitialized activation report zeros.

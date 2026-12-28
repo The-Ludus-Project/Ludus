@@ -14,6 +14,9 @@ if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(../masked_prepass masked-prepass)
 endif()
 
+# A World's cooked scene with painted foliage, natively and in the browser.
+add_subdirectory(../cooked_foliage cooked-foliage)
+
 add_executable(ludus_sdk_renderer_consumer ../renderer.cpp)
 target_link_libraries(ludus_sdk_renderer_consumer PRIVATE Ludus::Resources Ludus::GraphicsRenderer Ludus::FoundationTime)
 target_compile_options(ludus_sdk_renderer_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)

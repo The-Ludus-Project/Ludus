@@ -272,6 +272,8 @@ bool RayPathCapture::Start(rhi::DeviceHandle device,
     state.Device = device;
     state.Surface = surface;
     state.Extraction = extraction;
+    // Ray graphs trace the World without its plants.
+    static_cast<void>(ExcludeFoliageItems(state.Extraction.Items));
     state.Freeze = freeze;
     state.Pixel = pixel;
     state.TargetPass = targetPass;

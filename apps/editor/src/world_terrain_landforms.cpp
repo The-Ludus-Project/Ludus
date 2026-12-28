@@ -441,7 +441,7 @@ public:
         return math::Max(mPositions[1].X - mPositions.first().X, mPositions[mColumns].Z - mPositions.first().Z);
     }
 
-    /// Height on the drawn triangles, whose diagonals join column + 1 to row + 1; clamped to the border.
+    /// Height on the drawn triangles, whose diagonals join a cell's (0,0) to its (1,1) sample; clamped to the border.
     /// @param getHeight Height of a sample index.
     template <typename HeightFunction>
     [[nodiscard]] float32 Sample(math::Vector2 positionMesh, const HeightFunction& getHeight) const
@@ -459,15 +459,15 @@ public:
         const float32 u = column - static_cast<float32>(cellColumn);
         const float32 v = row - static_cast<float32>(cellRow);
         const qsizetype corner = (cellRow * mColumns) + cellColumn;
-        const float32 right = getHeight(corner + 1);
-        const float32 below = getHeight(corner + mColumns);
-        if (u + v <= 1)
-        {
-            const float32 origin = getHeight(corner);
-            return origin + (u * (right - origin)) + (v * (below - origin));
-        }
+        const float32 origin = getHeight(corner);
         const float32 far = getHeight(corner + mColumns + 1);
-        return far + ((1 - u) * (below - far)) + ((1 - v) * (right - far));
+        if (u >= v)
+        {
+            const float32 right = getHeight(corner + 1);
+            return origin + (u * (right - origin)) + (v * (far - right));
+        }
+        const float32 below = getHeight(corner + mColumns);
+        return origin + (u * (far - below)) + (v * (below - origin));
     }
 
     [[nodiscard]] math::Vector3 Drape(math::Vector2 positionMesh) const

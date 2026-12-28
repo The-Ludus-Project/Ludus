@@ -299,6 +299,8 @@ bool ViewportGraphCapture::Begin(const RenderScene& scene,
         Release();
         return false;
     }
+    // Accumulating graphs trace rays, whose scene cannot expand a stand.
+    static_cast<void>(ExcludeFoliageItems(mExtractionOrNull->Items));
     return true;
 }
 

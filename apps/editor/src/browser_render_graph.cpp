@@ -415,6 +415,17 @@ void BrowserRenderGraph::draw(const RenderPreview& preview, const QSize& drawabl
                 reject(error + QStringLiteral(" Check that the World has a valid view and supported meshes."));
                 return;
             }
+            const renderer::RenderGraph* activeGraphOrNull = mActivation.GetActiveOrNull();
+            const renderer::WorldFeatureSupport foliageSupport =
+                report.IsCandidateSetupReady == true
+                    ? mActivation.GetCandidateWorldFeatureSupport(renderer::WorldFeature::Foliage)
+                : activeGraphOrNull != nullptr
+                    ? activeGraphOrNull->GetWorldFeatureSupport(renderer::WorldFeature::Foliage)
+                    : renderer::WorldFeatureSupport::NotRendered;
+            if (foliageSupport == renderer::WorldFeatureSupport::NotRendered)
+            {
+                static_cast<void>(ExcludeFoliageItems(extraction.Items));
+            }
             core::StaticArray<renderer::ViewDescription, format::MAX_CAMERAS> cameras;
             for (uint32 i = 0; i < mCameraCount; ++i)
             {
