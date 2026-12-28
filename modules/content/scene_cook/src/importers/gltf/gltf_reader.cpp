@@ -3,6 +3,7 @@
 #include "../front_end_support.h"
 #include "../name_index.h"
 #include "../transform_utilities.h"
+#include "node_metadata.h"
 
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -605,7 +606,8 @@ public:
     {
     }
 
-    [[nodiscard]] Status Read(std::span<const uint8> entryBytes) noexcept;
+    [[nodiscard]] Status Read(std::span<const uint8> entryBytes,
+                              std::span<const std::string_view> separateNodeKeys) noexcept;
 
 private:
     void report(DiagnosticSeverity severity, std::string_view code, std::string_view message) noexcept
@@ -685,6 +687,9 @@ private:
     Array<LoadedPrimitive> mPrimitives;
     Array<MeshPlacement> mPlacements;
     Array<uint8> mIsNodeVisited;
+    /// Parent of each visited node (IR_NONE for a root), and its entry in SceneIr::SourceNodes.
+    Array<uint32> mNodeParents;
+    Array<uint32> mSourceNodeOfNode;
     bool mHasCamera = false;
     uint32 mDroppedPlacements = 0;
 };
@@ -2050,6 +2055,7 @@ Status GltfReader::visitNode(usize node, const math::Matrix4d& world) noexcept
     struct Frame final
     {
         usize Node = 0;
+        uint32 ParentNode = IR_NONE;
         uint32 Depth = 0;
         math::Matrix4d Parent = math::Matrix4d::Identity();
     };
@@ -2081,6 +2087,7 @@ Status GltfReader::visitNode(usize node, const math::Matrix4d& world) noexcept
             continue;
         }
         mIsNodeVisited[frame.Node] = 1;
+        mNodeParents[frame.Node] = frame.ParentNode;
         if (frame.Depth >= MAX_NODE_DEPTH)
         {
             failAt("nodes", frame.Node, "hierarchy exceeds the depth limit");
@@ -2149,6 +2156,7 @@ Status GltfReader::visitNode(usize node, const math::Matrix4d& world) noexcept
             }
             Frame next;
             next.Node = static_cast<usize>(child);
+            next.ParentNode = static_cast<uint32>(frame.Node);
             next.Depth = frame.Depth + 1;
             next.Parent = current;
             if (stack.TryAdd(next) == false)
@@ -2295,6 +2303,7 @@ Status GltfReader::placeMeshes() noexcept
             IrInstance instance;
             instance.Object = mesh.Object;
             instance.Transform = placement.Transform;
+            instance.SourceNode = mSourceNodeOfNode[placement.Node];
             if (mScene.Instances.TryAdd(instance) == false)
             {
                 return Status::OutOfMemory;
@@ -2309,6 +2318,7 @@ Status GltfReader::placeMeshes() noexcept
             shape.Material = primitive.Material;
             shape.Transform = placement.Transform;
             shape.SourceFile = 0;
+            shape.SourceNode = mSourceNodeOfNode[placement.Node];
             ApplyMaterialEmission(mScene.Materials[primitive.Material],
                                   mScene.Materials[primitive.Material].IsDoubleSided,
                                   shape);
@@ -2341,7 +2351,7 @@ Status GltfReader::placeMeshes() noexcept
     return Status::Ok;
 }
 
-Status GltfReader::Read(std::span<const uint8> entryBytes) noexcept
+Status GltfReader::Read(std::span<const uint8> entryBytes, std::span<const std::string_view> separateNodeKeys) noexcept
 {
     std::string_view json;
     Status status = readContainer(entryBytes, json);
@@ -2392,11 +2402,17 @@ Status GltfReader::Read(std::span<const uint8> entryBytes) noexcept
         mLinearTextures.TryResize(CountArray(mRoot, "textures"), IR_NONE) == false ||
         mEmbeddedImages.TryResize(CountArray(mRoot, "images"), IR_NONE) == false ||
         mMeshes.TryResize(CountArray(mRoot, "meshes")) == false ||
-        mIsNodeVisited.TryResize(CountArray(mRoot, "nodes"), uint8{0}) == false)
+        mIsNodeVisited.TryResize(CountArray(mRoot, "nodes"), uint8{0}) == false ||
+        mNodeParents.TryResize(CountArray(mRoot, "nodes"), IR_NONE) == false)
     {
         return Status::OutOfMemory;
     }
     status = traverseScene();
+    if (status == Status::Ok)
+    {
+        NodeMetadataReader metadata(mRoot, mScene.SourceFiles[0].GetView(), mNodeParents, mIsNodeVisited, mLog);
+        status = metadata.Read(separateNodeKeys, mScene.SourceNodes, mSourceNodeOfNode);
+    }
     if (status == Status::Ok)
     {
         status = placeMeshes();
@@ -2427,7 +2443,8 @@ Status ReadScene(std::span<const uint8> entryBytes,
                  SourceResolver& inoutResolver,
                  SceneIr& outScene,
                  DiagnosticLog& inoutLog,
-                 const Cancellation* cancelOrNull) noexcept
+                 const Cancellation* cancelOrNull,
+                 std::span<const std::string_view> separateNodeKeys) noexcept
 {
     SceneIr freshScene;
     outScene = static_cast<SceneIr&&>(freshScene);
@@ -2436,7 +2453,7 @@ Status ReadScene(std::span<const uint8> entryBytes,
         return Status::OutOfMemory;
     }
     GltfReader reader(inoutResolver, outScene, inoutLog, cancelOrNull);
-    Status status = reader.Read(entryBytes);
+    Status status = reader.Read(entryBytes, separateNodeKeys);
     if (status == Status::Ok && outScene.Shapes.IsEmpty() == true && inoutLog.HasErrors() == false)
     {
         (void)inoutLog.Add(DiagnosticSeverity::Error,

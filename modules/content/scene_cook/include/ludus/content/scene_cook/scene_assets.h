@@ -412,7 +412,8 @@ enum class EditorSceneOperation : uint8
     /// Plan an import without writing anything: Response holds schema, ok, profile,
     /// the import report, source_digest (see AssetOptions::ExpectedSourceDigest),
     /// import_options (the canonical options the import would record; absent for the
-    /// frozen pbrt-reference-v1 profile) and, after a reference fallback, reference_rejection.
+    /// frozen pbrt-reference-v1 profile), import_plan for a glTF source (see EditorSceneResult)
+    /// and, after a reference fallback, reference_rejection.
     PreviewImport,
     /// Save the level after checking the bytes on disk.
     Save,
@@ -443,6 +444,10 @@ struct EditorSceneRequest final
     std::string_view Source;
     /// Level JSON bytes; ignored by Open.
     std::span<const uint8> Level;
+    /// Optional JSON array of level objects that the caller leaves out of Level because they are hidden, each with at
+    /// least id, name, material and any source_node. Import and PreviewImport match them like the level's objects,
+    /// so a reimport refreshes a hidden entity instead of adding it again. Empty when nothing is hidden.
+    std::span<const uint8> HiddenObjects;
     /// Candidate catalog from Import; required by CommitImport.
     std::span<const uint8> Catalog;
     /// Expected digest: the saved level for Save, the published catalog for CommitImport.
@@ -467,6 +472,14 @@ struct EditorSceneResult final
     /// "importer", "import_options"}, where import_options is the recorded options object
     /// or null when the import predates recorded options (see StoredImportOptions); it is
     /// absent when no import qualifies.
+    ///
+    /// A glTF Import and its PreviewImport add import_plan (a preview without Root and Level plans additions only):
+    /// {"schema": 1, "entities": [...]}. Each entity has an action, "add", "update" or "missing" (its
+    /// source node is gone and it stays as it is), its name, its id (absent for an addition in a
+    /// preview) and "previous", the components the source declared at the last import. Additions and
+    /// updates also carry mesh, material, "declared" and "unread" components (SOURCE_COMPONENTS
+    /// names; unread ones had an unusable value) and source_node, the record for the entity's
+    /// level object. SceneCook applies the plan to the level; the caller applies the components.
     foundation::Array<uint8> Response;
     /// Assembled LUSCN bundle; empty for CommitImport or a level without objects.
     foundation::Array<uint8> Scene;

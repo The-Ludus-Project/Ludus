@@ -7662,54 +7662,17 @@ TEST_CASE("A built-in World uses one Renderable inspector and draw per placed me
     REQUIRE(originalImports.size() == 1);
     REQUIRE(workspace.ImportScene(QDir(source).filePath(QStringLiteral("scene.gltf"))) == true);
     WaitForValidatedScene(workspace);
-    // Importing a source again adds a new placement and retains the existing entity's edits.
-    constexpr qsizetype REIMPORTED_ENTITY_COUNT = 3;
-    CHECK(scene.PreviewScene().Objects.size() == REIMPORTED_ENTITY_COUNT);
-    CHECK(workspace.Document().Draft().value(QStringLiteral("entities")).toArray().size() == REIMPORTED_ENTITY_COUNT);
-    CHECK(getDrawId(prop) == propDraw);
-    CHECK(getDrawId(cube) == cubeDraw);
-    CHECK(scene.PreviewScene().GiProbeReceiverIds == QVector<uint64>{propDraw, cubeDraw});
+    // Importing an unchanged source again finds its entity, keeps the author's edits and adds no undo step.
+    checkDraws();
+    CHECK(workspace.Document().Draft().value(QStringLiteral("entities")).toArray().size() == 2);
     CHECK(workspace.Document().Entity(prop) == propBefore);
     CHECK(workspace.Document().GetMaterialResourceId(workspace.Document().ScenePlacement(propBefore)) == material);
-    // The new placement uses the canonical record beside the legacy one, and draws with its own ID.
-    QString reimported;
-    for (const QJsonValue value : workspace.Document().Draft().value(QStringLiteral("entities")).toArray())
-    {
-        const QString key = value.toObject().value(QStringLiteral("id")).toString();
-        if (key != prop && key != cube)
-        {
-            reimported = key;
-        }
-    }
-    REQUIRE(reimported.isEmpty() == false);
-    const QJsonObject reimportedEntity = workspace.Document().Entity(reimported);
-    CHECK(GetWorldSceneSlotRecord(reimportedEntity) == WorldSceneSlotRecord::Renderable);
-    CHECK(reimportedEntity.value(componentsKey)
+    CHECK(ReadWorldSceneSlot(propBefore)
+              .value(QStringLiteral("source_node"))
               .toObject()
-              .value(renderable)
-              .toObject()
-              .value(QStringLiteral("visible")) == QJsonValue(true));
-    CHECK(getDrawId(reimported) != propDraw);
-    CHECK(getDrawId(reimported) != cubeDraw);
-    CHECK(ReadWorldSceneSlot(reimportedEntity).value(QStringLiteral("mesh")) ==
-          ReadWorldSceneSlot(propBefore).value(QStringLiteral("mesh")));
-    // One Renderable section edits the canonical slot, and Undo restores its record.
-    REQUIRE(workspace.SelectEntity(reimported) == true);
-    CHECK(workspace.findChildren<InspectorSection*>(section).size() == 1);
-    CHECK(workspace.findChild<QAction*>(QStringLiteral("worldAttach:renderable")) == nullptr);
-    Type(Field(workspace, QStringLiteral("scene/position0")), QStringLiteral("3"));
-    REQUIRE(workspace.Apply() == true);
-    WaitForValidatedScene(workspace);
-    CHECK(GetPresentedX(workspace, reimported) == 3);
-    const QJsonObject movedRenderable =
-        workspace.Document().Entity(reimported).value(componentsKey).toObject().value(renderable).toObject();
-    CHECK(movedRenderable.value(QStringLiteral("position")).toArray().at(0) == QJsonValue(3));
-    CHECK(movedRenderable.value(QStringLiteral("visible")) == QJsonValue(true));
-    CHECK(workspace.Document().Entity(reimported).contains(QStringLiteral("scene")) == false);
-    REQUIRE(workspace.CanUndo() == true);
-    workspace.Undo();
-    WaitForValidatedScene(workspace);
-    CHECK(workspace.Document().Entity(reimported) == reimportedEntity);
+              .value(QStringLiteral("import")) == originalImports[0]);
+    CHECK(GetPresentedX(workspace, prop) == 2);
+    CHECK(workspace.CanUndo() == false);
     CHECK(workspace.Document().SceneLevel().value(QStringLiteral("imports")).toArray().contains(originalImports[0]) ==
           true);
 }
@@ -11666,13 +11629,15 @@ TEST_CASE("World eye assignments and optical edits survive save, reopen and reim
         WaitForValidatedScene(reopened);
         CHECK(format::GetEyeParameters(getScattering(reopened, eye)) == edited);
         CHECK(getScattering(reopened, slots.last()).Model == format::MaterialModel::MetallicRoughness);
-        CHECK(ReadWorldSceneSlot(reopened.Document().Entity(eye)) == originalSlot);
+        const QJsonObject refreshedSlot = ReadWorldSceneSlot(reopened.Document().Entity(eye));
+        CHECK(refreshedSlot.value(QStringLiteral("eye")) == originalSlot.value(QStringLiteral("eye")));
+        CHECK(refreshedSlot.value(QStringLiteral("material")).toString() == originalMaterial);
 
         const RenderScene& scene = GetLevel(reopened).PreviewScene();
         const ludus::resources::SceneMaterial* refreshedOrNull = GetSceneObjectMaterialOrNull(scene, eye);
         REQUIRE(refreshedOrNull != nullptr);
         CHECK(refreshedOrNull->Roughness == 0.42F);
-        // Reimport publishes to the same resource ID and adds new, unedited placements.
+        // Reimport publishes to the same resource ID and updates the edited placement instead of adding one.
         qsizetype matchingSlots = 0;
         for (const PreviewObject& object : scene.Objects)
         {
@@ -11683,7 +11648,7 @@ TEST_CASE("World eye assignments and optical edits survive save, reopen and reim
                 CHECK(placement.contains(QStringLiteral("eye")) == (object.Id == eye));
             }
         }
-        CHECK(matchingSlots == 2);
+        CHECK(matchingSlots == 1);
     }
     else
     {

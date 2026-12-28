@@ -3,6 +3,7 @@
 #include <ludus/content/content.h>
 #include <ludus/content/scene_cook/scene_cook.h>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/strings/string.hpp>
 
 #include <span>
@@ -63,6 +64,37 @@ enum class SceneSourceFormat : uint8
     /// Voxel asset: a MagicaVoxel file (.vox) or a voxel source (.luvox.json); see Ludus::ContentVoxel.
     Voxel,
 };
+/// Version of the glTF node metadata vocabulary: the `ludus_` properties of a node's `extras` object.
+inline constexpr uint32 SOURCE_METADATA_VERSION = 1;
+/// Longest ImportedObject::Key in bytes. A longer source path is recorded as its SHA-256.
+inline constexpr usize MAX_SOURCE_KEY_BYTES = 200;
+
+/// @brief World component that source node metadata can declare. Values are bits of ImportedObject::Components.
+enum class SourceComponent : uint8
+{
+    /// Solid triangles for Explore as Player and Play.
+    StaticCollider = 1,
+    /// Kept loaded everywhere instead of placed in World cells.
+    AlwaysLoaded = 2,
+};
+/// @brief Spellings of one SourceComponent.
+struct SourceComponentDefinition final
+{
+    /// Component bit.
+    SourceComponent Component = SourceComponent::StaticCollider;
+    /// Boolean property of a glTF node's `extras` that declares the component.
+    std::string_view Property;
+    /// Name recorded in reports, import plans and level objects.
+    std::string_view Name;
+};
+/// Number of SourceComponent values.
+inline constexpr usize SOURCE_COMPONENT_COUNT = 2;
+/// Every component the metadata vocabulary declares, in recorded order.
+inline constexpr foundation::StaticArray<SourceComponentDefinition, SOURCE_COMPONENT_COUNT> SOURCE_COMPONENTS{
+    SourceComponentDefinition{SourceComponent::StaticCollider, "ludus_static_collider", "static_collider"},
+    SourceComponentDefinition{SourceComponent::AlwaysLoaded, "ludus_always_loaded", "always_loaded"},
+};
+
 /// Version of the import report JSON schema.
 inline constexpr uint32 IMPORT_REPORT_SCHEMA = 1;
 
@@ -98,6 +130,36 @@ struct BestEffortOptions final
     /// Other source formats ignore it. A scene whose every object is deferred has no
     /// drawable shapes and fails the import.
     bool ShouldDeferApertures = false;
+    /// ImportedObject::Key values of glTF nodes that already have their own World entity. Such a node keeps
+    /// its own object after its last `ludus_` property is removed. Other source formats ignore it.
+    /// The caller keeps the borrowed views alive for the duration of the call.
+    std::span<const std::string_view> SeparateNodeKeys;
+};
+
+/// @brief Source identity and declared World components of one cooked object, for matching a reimport to the
+/// World entities of an earlier import.
+struct ImportedObject final
+{
+    /// Identity across imports of one source, at most MAX_SOURCE_KEY_BYTES: `node:<path>` or `id:<ludus_id>` for a
+    /// glTF node with its own object, `material:<name>` for the nodes merged by material. Unique in one import.
+    foundation::String Key;
+    /// `node:<path>` of a node identified by `ludus_id`, so an entity imported before the property was added still
+    /// matches; empty otherwise.
+    foundation::String PathKey;
+    /// Display name: the node's or the source material's; empty when the source has no usable name.
+    foundation::String Name;
+    /// Key of the merged object that the object's material would give, whether or not this import has one.
+    foundation::String MaterialKey;
+    /// Name, one-based index and emitter identity that the cooked material record carries.
+    foundation::String MaterialName;
+    /// See MaterialName; zero for the default material.
+    uint32 MaterialIdentity = 0;
+    /// See MaterialName; zero for a non-emitter.
+    foundation::core::uint64 EmitterIdentity = 0;
+    /// SourceComponent bits the node declares.
+    uint32 Components = 0;
+    /// SourceComponent bits whose property could not be read; a reimport leaves these components as they are.
+    uint32 UnreadComponents = 0;
 };
 
 /// @brief Headline numbers of one import, also present in the report.
@@ -120,7 +182,7 @@ struct ImportSummary final
     /// pbrt AreaLightSource directives (each makes the shapes after it in its block
     /// emissive), or emissive glTF/MTL materials in use.
     uint32 SourceAreaLights = 0;
-    /// Meshes in the cooked bundle (one per material slot).
+    /// Meshes in the cooked bundle: one per material slot, and one per material of each glTF node with its own object.
     uint32 CookedMeshes = 0;
     /// Materials in the cooked bundle.
     uint32 CookedMaterials = 0;
@@ -165,6 +227,8 @@ struct BestEffortResult final
     foundation::Array<foundation::String> Inputs;
     /// SHA-256 of the exact bytes the import consumed from each Inputs entry (parallel array).
     foundation::Array<Digest> InputDigests;
+    /// One entry per cooked object in bundle order, also after a dry run. Only the glTF importer fills it.
+    foundation::Array<ImportedObject> Objects;
 };
 
 /// Import a pbrt-v4 entry file with the best-effort profile.

@@ -614,7 +614,7 @@ on the **Skin** slot and [Make Eye](../development/editor-workspace.md#make-a-sl
 on both eyes, and enter the scattering distances and eye parameters from
 `appearance.json`. After exporting again to the same directory, reimport the
 scene. The original slots
-[keep these overrides](../development/best-effort-scene-import.md#what-world-saves-on-reimport)
+[keep these overrides](../development/best-effort-scene-import.md#precedence-of-world-edits)
 and take the new textures.
 
 Append `--pose poses/jaw-open.json` to export a transient expression with

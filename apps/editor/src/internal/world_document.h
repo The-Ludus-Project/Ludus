@@ -219,9 +219,16 @@ public:
     /// @param generatedEntities Complete authored entity records the import adds beside the cooked
     /// objects in the same transaction, such as MakeImportedApertures' apertures. A record whose ID
     /// an entity already has is skipped, so a reimport keeps that entity and its edits.
-    [[nodiscard]] bool
-    ImportScene(const QJsonObject& level, QString& outError, const QJsonArray& generatedEntities = {});
+    /// @param importPlan SceneCook's import_plan for a glTF source, or empty. It refreshes the mesh, material and
+    /// source record of the entities it matched, hidden ones included, and adds the components the source declares;
+    /// see ApplyImportPlan.
+    [[nodiscard]] bool ImportScene(const QJsonObject& level,
+                                   QString& outError,
+                                   const QJsonArray& generatedEntities = {},
+                                   const QJsonObject& importPlan = {});
     [[nodiscard]] QJsonObject SceneLevel() const;
+    /// Level objects of the hidden instances that SceneLevel() leaves out, so an import can match them too.
+    [[nodiscard]] QJsonArray GetHiddenSceneObjects() const;
     /// Map all current and future slots of a logical source material in one World history entry.
     [[nodiscard]] bool MapSceneMaterial(const QString& source, const QString& replacement, QString& outError);
     /// Create or replace the material that stands in for an imported material in every current and future slot that

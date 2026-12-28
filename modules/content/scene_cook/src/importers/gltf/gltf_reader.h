@@ -49,6 +49,8 @@ inline constexpr uint32 MAX_PLACEMENTS = 1000000;
 /// @param outScene Replaced.
 /// @param inoutLog Receives diagnostics (line 0: JSON positions are not tracked).
 /// @param cancelOrNull Optional hook polled per node and primitive.
+/// @param separateNodeKeys Keys of nodes that stay separate objects without metadata
+/// (BestEffortOptions::SeparateNodeKeys).
 /// @return Ok; Invalid when the log holds errors (malformed container or JSON,
 /// out-of-range accessors, unsupported required extensions); Cancelled; OutOfMemory.
 [[nodiscard]] Status ReadScene(std::span<const uint8> entryBytes,
@@ -56,5 +58,6 @@ inline constexpr uint32 MAX_PLACEMENTS = 1000000;
                                SourceResolver& inoutResolver,
                                SceneIr& outScene,
                                DiagnosticLog& inoutLog,
-                               const Cancellation* cancelOrNull = nullptr) noexcept;
+                               const Cancellation* cancelOrNull = nullptr,
+                               std::span<const std::string_view> separateNodeKeys = {}) noexcept;
 } // namespace ludus::content::scene_cook::importers::gltf
