@@ -5,7 +5,7 @@
 // preview layout (renderer_gpu_preview_layout.h) followed by a uint4 Band with
 // first row, exclusive end row and two reserved components. Strides count 16-byte words.
 // Update the kernel version when changing anything below.
-#define LUDUS_REFERENCE_KERNEL_VERSION 24
+#define LUDUS_REFERENCE_KERNEL_VERSION 25
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
 #define LUDUS_REFERENCE_SCENE_BINDING 1
@@ -244,12 +244,21 @@
 // the pixel's dispatch status, word 2 indirect transport plus its validation failure code.
 #define LUDUS_REFERENCE_SUM_WORDS 3
 #define LUDUS_REFERENCE_PIXEL_WORDS 6
+// Strand kernels append the next ray, throughput and identity to the two sum planes.
+#define LUDUS_REFERENCE_STRAND_CONTINUATION_WORDS 3
 
 // Status words written by the reduction pass: (minimum samples, maximum samples,
 // committed pixels, invalid pixels), (closest, visibility, null BSDF, roulette),
 // (lowest failing pixel or INVALID_PIXEL, its depth, capacity failures, validation failure code).
 #define LUDUS_REFERENCE_STATUS_WORDS 3
 #define LUDUS_REFERENCE_INVALID_PIXEL 0xffffffff
+
+// A visibility ray toward a point on a surface ends at this unitless fraction of its length, 1 - 2^-20. The remainder
+// is 16 units of binary32 roundoff (2^-24): a hit distance and the segment's length round about 13 times between them,
+// each relative to the length, so the surface that holds the endpoint does not occlude it. An occluder within that
+// remainder (2.9 micrometres at 3 m) is ignored with it. See renderer-systems.md, "Exclude a shadow ray's own
+// endpoint".
+#define LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION 0.99999904632568359375f
 
 #define LUDUS_REFERENCE_GROUP_WIDTH 64
 #define LUDUS_REFERENCE_STACK_SIZE 64

@@ -15,6 +15,7 @@
 namespace ludus::editor
 {
 struct RenderScene;
+class SaveFileWriter;
 
 /// Most undo/redo steps retained by one open voxel editing session.
 inline constexpr foundation::usize MAX_VOXEL_UNDO_STEPS = 64;
@@ -93,9 +94,27 @@ public:
                                                 QString& outError,
                                                 bool shouldSimulateFailure = false);
 
-    /// Cook WorkingGrid deterministically and atomically save it to the asset file on disk.
-    /// On failure the file on disk and dirty flag remain unchanged.
-    [[nodiscard]] bool Save(QString& outError);
+    /// Cook WorkingGrid to the deterministic LUVOX bytes a save writes. On failure outBytes is unchanged.
+    [[nodiscard]] bool CookWorkingGrid(QByteArray& outBytes, QString& outError);
+
+    /// Cook WorkingGrid and replace the asset file while it still holds the revision this session opened or last
+    /// saved. On failure, including a grid another writer changed, the file on disk and dirty flag remain unchanged.
+    [[nodiscard]] bool Save(QString& outError, SaveFileWriter& inoutWriter);
+
+    /// Record that `savedBytes`, cooked from the current WorkingGrid, are now the asset file's contents.
+    void AcknowledgeSave(const QByteArray& savedBytes);
+
+    /// Accept the asset file whose ComputeSaveDigest is `digest` as the one the next save replaces, without
+    /// changing which edits are unsaved.
+    void ExpectSavedDigest(const QByteArray& digest);
+
+    /// Write the working cells to the new file `absolutePath` and continue editing that file. The previous asset
+    /// file is not touched, and UseAsset can return to it. On failure, including an existing destination, the session
+    /// is unchanged.
+    [[nodiscard]] bool SaveAsCopy(const QString& projectRelativePath,
+                                  const QString& absolutePath,
+                                  QString& outError,
+                                  SaveFileWriter& inoutWriter);
 
     /// Publish the current PublishedGrid/Cache/Asset into inoutScene for this session's entity.
     [[nodiscard]] bool ApplyToRenderScene(const foundation::math::Affine3& objectToWorld,
@@ -146,6 +165,17 @@ public:
     [[nodiscard]] LUDUS_INLINE const QString& GetAbsolutePath() const noexcept
     {
         return mAbsolutePath;
+    }
+
+    /// Continue with an asset this session edited before or after SaveAsCopy, as undo and redo of the copy need. The
+    /// working cells stay; whether they are unsaved is judged against that asset's own last saved revision.
+    /// @return False, leaving the session unchanged, for the current asset and for one it never edited.
+    [[nodiscard]] bool UseAsset(const QString& projectRelativePath);
+
+    /// ComputeSaveDigest of the asset file this session opened or last saved.
+    [[nodiscard]] LUDUS_INLINE const QByteArray& GetSavedDigest() const noexcept
+    {
+        return mSavedDigest;
     }
 
     [[nodiscard]] LUDUS_INLINE const content::voxel::VoxelGrid& GetWorkingGrid() const noexcept
@@ -215,6 +245,16 @@ private:
     QString mEntityName;
     QString mProjectRelativePath;
     QString mAbsolutePath;
+    QByteArray mSavedDigest;
+    /// An asset SaveAsCopy or UseAsset moved away from.
+    struct OtherAsset final
+    {
+        QString ProjectRelativePath;
+        QString AbsolutePath;
+        QByteArray SavedDigest;
+        foundation::uint64 SavedRevision = 0;
+    };
+    QVector<OtherAsset> mOtherAssets;
     content::voxel::VoxelGrid mWorkingGrid;
     content::voxel::VoxelGrid mPublishedGrid;
     content::voxel::VoxelChunkMeshCache mPublishedCache;

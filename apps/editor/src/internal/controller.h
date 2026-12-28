@@ -18,6 +18,7 @@
 #include "internal/tool_process.h"
 #include "internal/workspace.h"
 
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
 #include <QJsonArray>
@@ -99,6 +100,7 @@ struct PlaySnapshot
     QString Session;
     QString Generation;
     QString Message;
+    QString StartupError;
     foundation::int64 HostPid = 0;
     QStringList HostArgv;
     QString HostCwd;
@@ -127,6 +129,19 @@ struct PlaySnapshot
     bool TuningDocumentDirty = false;
     bool TuningCanUndo = false;
     bool TuningCanRedo = false;
+
+    /// Whether Editor Pause holds a session whose script is suspended, for example by a breakpoint that a Step
+    /// reached. GameHost then answers Step and Resume with Busy until the debugger resumes the script.
+    [[nodiscard]] LUDUS_INLINE bool IsPausedInScript() const noexcept
+    {
+        return Phase == PlayPhase::Paused && ScriptPaused == true;
+    }
+    /// Whether GameHost accepts ScriptDebug commands: while Play runs, or under Editor Pause only for a suspended
+    /// script. An outstanding request (ScriptBusy) is a separate condition.
+    [[nodiscard]] LUDUS_INLINE bool CanDebugScripts() const noexcept
+    {
+        return DebuggerStopped == false && (Phase == PlayPhase::Running || IsPausedInScript() == true);
+    }
 };
 
 /// Undo history name of a project-settings edit from before to after: the field that changed ("Rename Project",
@@ -139,6 +154,10 @@ class EditorController : public QObject
 public:
     explicit EditorController(ToolingPaths tooling, QObject* parent = nullptr, const QString& recentProjectsPath = {});
 
+    LUDUS_INLINE void SetConfigurationValidator(const QString& path) noexcept
+    {
+        mConfigurationValidator = path;
+    }
     [[nodiscard]] const ToolingPaths& Tooling() const noexcept
     {
         return Tooling_;
@@ -240,6 +259,8 @@ public:
         return Watch_.Active();
     }
     void PlayCommand(const QString& command);
+    /// Whether Step and Resume can act: Play is paused and no suspended script holds its tick.
+    [[nodiscard]] bool CanAdvancePausedPlay() const noexcept;
     [[nodiscard]] bool CanSetPlayFastForward() const;
     void TogglePlayFastForward();
     void CookScripts();
@@ -284,6 +305,7 @@ Q_SIGNALS:
     // must not trigger new edit actions (reentrancy is deferred by the window).
     void NativeDebuggerAuthorization(const QString& request, bool isAuthorized, const QString& message);
     void StateChanged();
+    void StartupRecooked();
     void WorldPlayTraceStarted(const QString& world);
     void WorldPlayTraceOutput(const QString& chunk);
     void WorldPlayTraceEnded();
@@ -329,6 +351,7 @@ private:
     void SendTuningDocumentCommand(QJsonObject command, bool closeWhenClean = false);
 
     ToolingPaths Tooling_;
+    QString mConfigurationValidator;
     WorkspaceState State_;
     DocumentHistory<ProjectDescriptor> ProjectHistory_;
     bool Saving_ = false;
@@ -357,6 +380,8 @@ private:
     QString ScriptRequest_;
     QString PropertyRequest_;
     QString TimingRequest_;
+    /// Latest Step request; its Busy reply asks for the Status that reports a suspended script.
+    QString mStepRequest;
     QString mFastForwardRequest;
     QJsonArray PropertyChunks_;
     uint64 PropertyCount_ = 0;

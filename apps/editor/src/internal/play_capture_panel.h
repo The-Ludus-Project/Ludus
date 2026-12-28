@@ -31,7 +31,8 @@ struct PlayCaptureContext
     QString Asset;
     /// Line of the selected rule or source line to stop at; 0 when nothing is selected.
     foundation::int64 BookmarkLine = 0;
-    /// Whether Script Debug can take a request: Play runs, no request is in flight and the maps are current.
+    /// Whether Script Debug can take a request (PlaySnapshot::CanDebugScripts), none is in flight and the maps are
+    /// current.
     bool IsReady = false;
 };
 

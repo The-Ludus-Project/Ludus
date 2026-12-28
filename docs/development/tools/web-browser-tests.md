@@ -116,7 +116,8 @@ and MEMFS, checks visible GPU pixels in Solid/Albedo/Lit, exercises directional 
 preparation, navigates with Qt mouse
 input, resizes, hides/shows its tab, destroys the real GPU device and tests an
 unavailable WebGPU API. Explicitly synthetic pipeline delay/rejection also checks
-that pending and failed candidates retain prior pixels and can recover. It saves
+that pending and failed candidates retain prior pixels and can recover. A late frame of
+the previous scene must not publish an import; `--import-frames` runs only that case. It saves
 screenshots and a report with the adapter, browser version and launch flags. The default uses SwiftShader; set `LUDUS_QA_GPU=hardware`
 for an installed physical adapter and optionally `LUDUS_QA_BROWSER` to an explicit
 browser executable. These test flags do not establish flag-free hosted acceptance.
@@ -222,7 +223,7 @@ backend or simulation only establishes that particular execution path.
 
 A failed step records `failureState` in its sample: the latest published and
 drawn extraction identities, the viewport canvases and `qtEvents`, read from
-Qt 6.10's private suspend/resume control. If its
+Qt 6.11's private suspend/resume control. If its
 `isWaiting` stays false while `unsent` browser events remain, Qt's event loop
 has stopped, rather than the renderer. The run fails on any page error, including the Qt
 `TypeError` that once stopped that loop (see

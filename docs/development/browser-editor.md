@@ -14,10 +14,11 @@ workspace behavior without solving the renderer/backend gap.
 
 ## Reproduce the Pages payload
 
-Use Python 3.12 or newer on Linux x64, with Clang/LLD 18 installed:
+Use Python 3.12 or newer on Linux x64, with Clang/LLD 23 installed:
 
 ```sh
 python scripts/build-web-editor --bootstrap
+python scripts/build-web-editor --test-host-folder
 python scripts/build-web-editor --check-package
 python -m unittest discover -s scripts/python -p test_editor_web.py -v
 ```
@@ -28,6 +29,8 @@ is in `config/editor_web_toolchain.json`; the compiler/WebGPU pins remain in
 `config/web_toolchain.json`. Qt is built from source with the engine SDK because
 prebuilt WebAssembly Qt requires its matching Emscripten version. A source build
 with Ludus's newer pinned SDK needs validation whenever either pin changes.
+The editor [restores the WebGPU port](web-packaging.md#restore-the-webgpu-port)
+from the checked-in Dawn source ZIP before preparing Qt.
 
 The same build also prepares the pinned Luau compiler/analyzer and shader tools,
 then builds Cornell Box, Live Edit Game and Scripted Game as standalone static
@@ -45,21 +48,35 @@ shipped player with `ludus.web.json` (`version: 1`, `player` equal to a shipped
 sample identifier). Arbitrary URLs and unknown identifiers are rejected.
 
 This static Qt build uses no C++ exceptions, one thread and Asyncify for the
-existing modal dialogs. It needs no cross-origin isolation headers. The editor
+existing modal dialogs. Keep `app.exec()` in `apps/editor/main.cpp`. [Qt 6.11
+requires that call with Asyncify](https://doc.qt.io/qt-6.11/wasm.html#application-startup-and-the-event-loop).
+The build needs no cross-origin isolation headers. The editor
 starts with 32 MiB of WebAssembly memory and may grow to 2 GiB (`QT_WASM_MAXIMUM_MEMORY`), enough to cook and
 preview photographic scenes in process. Do not silently
 switch it to shared memory: Pages cannot supply arbitrary response headers.
 
 An existing host Qt installation of the pinned version can be supplied with
-`--qt-host /absolute/path/to/Qt/6.10.3/gcc_64` (or `macos`). To rebuild modified
-Qt sources in `out/editor-tools/src/qtbase`, use `--rebuild-qt`. The source and
+`--qt-host /absolute/path/to/Qt/6.11.3/gcc_64` (or `macos`). To rebuild modified
+Qt sources in `out/editor-tools/src/6.11.3/qtbase`, use `--rebuild-qt`. The source and
 rebuild scripts are available to users of the statically linked LGPL Qt build;
 license texts and bundled dependency notices accompany the payload.
 
-The bounded import wrapper uses Qt 6.10.3's private WebAssembly event callbacks
-and file reader behind one private `.cpp` boundary. Its admission callback checks size
-before reading, and Qt owns the suspend/resume dispatch. This is an intentional
-version coupling: editor upgrades must verify this adapter in a browser. Browser
+To check the host tools alone on Linux or macOS, run
+`python scripts/build-web-editor --bootstrap --test-qt-host`. The bootstrap
+uses aqtinstall 3.3.0 for qtbase and, on Linux, ICU. The check runs `moc`,
+`rcc` and `uic` and verifies their versions. A manual Ludus Wiki workflow
+run also checks both macOS host architectures.
+
+CMake reads the exact Qt version from the browser Editor pin. The content
+target uses `CorePrivate` for the `qstdweb::EventCallback` compatibility
+wrapper in both `editor_files.cpp` and `browser_host_folder.cpp`. File imports
+check size before reading via `qstdweb::FileReader`. Qt owns suspend/resume
+dispatch. Neither adapter needs `GuiPrivate`. Recheck both in a browser on
+each Qt upgrade.
+
+Qt 6.11 offers a native browser file picker. The WebAssembly entry point sets
+`Qt::AA_DontUseNativeDialogs` before creating the application so **New World**
+and **Open World** still select paths in the mounted project. Browser
 downloads use a separate JavaScript bridge with copied bytes and explicit names.
 Project and scene folders do not use the import wrapper; they open in place
 through `browser/host_folder.js` (see [Project folders on disk](#project-folders-on-disk)),
@@ -73,32 +90,67 @@ Emscripten's `val.h`. The language mode remains C++23 and diagnostics remain err
 
 ### Ludus changes to Qt
 
-The build applies `QT_SOURCE_CHANGES` from `scripts/python/editor_web.py` to the
-extracted Qt source before building it, and ships the resulting diff as
-`licenses/Qt-source-changes.diff` beside `NOTICE.txt`. Each change replaces one
-exact excerpt. A source that matches neither the pinned excerpt nor the change
-stops the build; delete `out/editor-tools/src/qtbase` and rerun `--bootstrap` to
-restore the pinned source. Changing the list rebuilds Qt.
+The browser Editor builds the [Qt 6.11.3 qtbase archive](https://download.qt.io/official_releases/qt/6.11/6.11.3/submodules/)
+with Emscripten 7.0.5 and Emdawnwebgpu v20261105.214757. The bootstrap
+checks the [published SHA-256](https://download.qt.io/official_releases/qt/6.11/6.11.3/submodules/qtbase-everywhere-src-6.11.3.tar.xz.sha256).
+`NOTICE.txt` identifies the source and names `licenses/Qt-source-changes.diff`,
+which records the two Ludus changes below. The package
+check compares that notice and the Qt pin in `build-info.json` with the
+checkout and rejects leftover `licenses/Qt-source-changes.diff` files.
 
-The first change backports qtbase commit
-[3a217d2592](https://code.qt.io/cgit/qt/qtbase.git/commit/?id=3a217d2592)
-from Qt 6.11.0: the suspend/resume control reads the queue of browser events
-before sending each one. In Qt 6.10.3 a nested `processEvents()` (Qt's posted-event
-wakeup runs one) could empty the batch that its caller was sending. The caller
-then read past the end of the queue, and the JavaScript `TypeError` ("reading
-'index'") ended Qt's event loop. The editor stopped drawing and responding to
-input. Browser events form batches while host-folder file calls
-suspend the editor, so projects opened from disk hit it often. Remove the
-change when the Qt pin includes it.
+Both fixes previously applied to 6.10.3 shipped in Qt 6.11. Thanks to
+Even Oscar Andersen and the Qt reviewers for the
+[reentrant event sender](https://code.qt.io/cgit/qt/qtbase.git/commit/?id=3a217d2592).
+It checks the remaining queue as it runs, so a nested event loop can drain
+events without its caller reading past the end. The
+[pointer target check](https://code.qt.io/cgit/qt/qtbase.git/commit/?id=e76143287b)
+compares the first path element with the window. After dispatch, the path is
+empty and the comparison fails safely. Qt also ignores clicks with an empty
+path. The [suspended input bridge](../architecture/editor-browser-strategy.md#host-project-folders)
+preserves the target of a mouse click or drag while a folder call waits.
+The Chromium folder test holds a project read open, checks that multiple
+hover events have queued with empty
+paths, then resumes and verifies that the Editor drains the events and saves
+an edit to the folder.
 
-The second change is Ludus's own. A pointer event sent from that queue after
-the browser finished dispatching it has an empty `composedPath()`, and Qt 6.10.3
-read `className` from its missing first element; that `TypeError` also ended
-the event loop. Such an event now counts as not targeted at a Qt element, so Qt
-skips pointer capture for it. Qt 6.11 already returns false there (qtbase
-[01d48cd89c](https://code.qt.io/cgit/qt/qtbase.git/commit/?id=01d48cd89c)).
-Any JavaScript exception thrown while Qt sends a browser event stops the editor
-the same way, so verify event handling in a browser when changing the Qt pin.
+Emscripten 7.0.5 needs two changes, listed in `QT_SOURCE_CHANGES` in
+`scripts/python/editor_web.py`:
+
+- `src/corelib/compat/removed_api.cpp` includes `<exception>` for `std::terminate`,
+  which the SDK's libc++ no longer includes indirectly.
+- `cmake/QtPublicWasmToolchainHelpers.cmake` accepts `$CFGDIR`. The SDK manager writes
+  its configuration file with paths relative to that directory. Qt read the prefix as
+  part of the path and could not find the compiler when an application configures.
+
+The build applies each change to the extracted source by replacing one exact excerpt.
+A source that matches neither the pinned excerpt nor the change stops the build;
+delete `out/editor-tools/src/<version>/qtbase` and rerun `--bootstrap` to restore the
+pinned source. Changing the list rebuilds Qt.
+
+Any JavaScript exception thrown while Qt sends a browser event stops the editor, so
+verify event handling in a browser when changing the Qt pin.
+
+To roll back, restore `qt`, `qtbase_archive` and `qtbase_sha256` in
+`config/editor_web_toolchain.json` and both 6.10.3 entries of
+`QT_SOURCE_CHANGES` in `scripts/python/editor_web.py` together. Rerun
+`--bootstrap` and the checks above. The version selects separate source,
+build and installation directories. With Emscripten 7.0.5, Qt 6.10.3 needs the
+five entries in `git show f8f6d06ed:scripts/python/editor_web.py`.
+
+### Qt security patch inventory
+
+Checked the production sources in the archive against Qt's
+[6.10 patches](https://download.qt.io/official_releases/qt/6.10/) and
+[6.11 patches](https://download.qt.io/official_releases/qt/6.11/) on
+2026-12-27. This inventory covers qtbase, the only Qt source module built
+here. Publication dates alone do not establish inclusion.
+
+| qtbase patches | Status in 6.11.3 |
+| --- | --- |
+| 6.10 QXmlStreamReader (CVE-2026-16762, both parts, and CVE-2026-78253), QDom (CVE-2026-19248 and CVE-2026-82292), QtNetwork cookie parsing (CVE-2026-76151) | Included |
+| Other 6.11 fixes through release day (CVE-2026-95620, CVE-2026-96432, CVE-2026-105923, CVE-2026-105924, CVE-2026-105946 and CVE-2026-107157) | Included |
+| QAuthenticator (CVE-2026-105943), posted December 7 | Already included |
+| HTTP response limits (CVE-2026-116337, November 9), QXmlStreamReader (CVE-2026-131915, December 8 ZIP), COLRv1 fonts (CVE-2026-124650, December 14), HTTP/2 reconnect (CVE-2026-134946, December 21) | Published after release and absent. This build applies none of these patches. |
 
 ## Project folders on disk
 

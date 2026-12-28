@@ -5316,7 +5316,8 @@ Status Renderer::PrepareView(Snapshot handle,
     {
         return Status::InvalidDescription;
     }
-    if (math::IsFinite(description.LodHysteresis) == false || description.LodHysteresis < 0 ||
+    if (math::IsFinite(description.MaximumTerrainErrorMetres) == false || description.MaximumTerrainErrorMetres < 0 ||
+        math::IsFinite(description.LodHysteresis) == false || description.LodHysteresis < 0 ||
         description.LodHysteresis > 0.5F ||
         (description.HasPreviousCamera == true && math::IsFinite(description.PreviousWorldToClip) == false) ||
         (description.EnableLod && (description.LodWidth == 0 || description.LodHeight == 0)))
@@ -5545,13 +5546,12 @@ Status Renderer::PrepareView(Snapshot handle,
                 }
             }
             else if (pass == Layer::Opaque && description.Reference == false && description.ShadowCasters == false &&
-                     description.EnableLod == true && description.OrthographicCamera == false &&
-                     mState->IsTransparent == false)
+                     description.EnableLod == true && mState->IsTransparent == false)
             {
                 candidate.Terrain = internal::SelectTerrainRange(mState->MeshRecords[item.MeshSlot].Levels,
                                                                  item.Bounds,
-                                                                 description.CameraPosition,
-                                                                 description.LodHeight);
+                                                                 item.Input,
+                                                                 description);
                 candidate.Coarse = candidate.Terrain.Count != 0;
             }
         }
@@ -5641,6 +5641,8 @@ Status Renderer::PrepareView(Snapshot handle,
         const auto& item = snapshot->Items[candidate.Item].Input;
         instances[i] = candidate.Data;
         result.LodObjects += candidate.Coarse ? 1U : 0U;
+        result.TerrainErrorMetres = math::Max(result.TerrainErrorMetres, candidate.Terrain.ErrorMetres);
+        result.TerrainErrorPixels = math::Max(result.TerrainErrorPixels, candidate.Terrain.ErrorPixels);
         if (candidate.MaterialSlot != NO_MATERIAL && mState->Materials[candidate.MaterialSlot].Lit)
         {
             const auto& material = mState->Materials[candidate.MaterialSlot];
@@ -7689,9 +7691,9 @@ Status Renderer::Release(ShadowAtlas& handle) noexcept
 
 namespace ludus::graphics::renderer
 {
-namespace
+namespace internal
 {
-void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPreparation) noexcept
+void RunGpuPreviewScenePreparation(GpuPreviewScenePreparation& inoutPreparation) noexcept
 {
     LUDUS_PROFILE_SCOPE(GpuPreviewScenePreparation);
     if (inoutPreparation.IsSourcePending == true)
@@ -7786,7 +7788,7 @@ void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPr
     }
     inoutPreparation.Result = status;
 }
-} // namespace
+} // namespace internal
 
 Status Renderer::prepareGpuPreviewCamera(GpuPreview handle,
                                          const ViewDescription& camera,

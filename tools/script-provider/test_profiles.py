@@ -106,9 +106,17 @@ message(STATUS "PROFILE=${{profile}}")
                     self.assertIn(f'PROFILE={system}-{normalized}', result.stdout)
 
     def test_pinned_wasm32_qualification_profile(self):
-        result = self.gate('Emscripten', 'x86', version='22.0.0', pointer=4, emscripten=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('PROFILE=Emscripten-wasm32', result.stdout)
+        # The pinned SDK's compiler, and the one its previous lock values restore (ADR 0009).
+        for version in ('24.0.0', '22.0.0'):
+            with self.subTest(version=version):
+                result = self.gate('Emscripten', 'x86', version=version, pointer=4, emscripten=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('PROFILE=Emscripten-wasm32', result.stdout)
+        for version in ('23.1.3', '25.0.0', '220.0.0', '2.4.0'):
+            with self.subTest(version=version):
+                result = self.gate('Emscripten', 'x86', version=version, pointer=4, emscripten=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('declared Clang 22 or 24 interpreter profile', ' '.join(result.stderr.split()))
 
     def test_windows_admission_rows_match_the_documented_contract(self):
         for row in WINDOWS_ROWS:
@@ -175,8 +183,8 @@ message(STATUS "PROFILE=${{profile}}")
                  ('Linux', 'x86_64', 'Clang', '18.1.3', 8, False),
                  ('Linux', 'x86_64', 'Clang', '24.0.0', 8, False),
                  ('Linux', 'x86_64', 'Clang', '23.1.3', 4, False),
-                 ('Emscripten', 'x86', 'Clang', '22.0.0', 8, True),
-                 ('Emscripten', 'wasm32', 'Clang', '22.0.0', 4, False),
+                 ('Emscripten', 'x86', 'Clang', '24.0.0', 8, True),
+                 ('Emscripten', 'wasm32', 'Clang', '24.0.0', 4, False),
                  ('Emscripten', 'x86', 'Clang', '18.1.3', 4, True)]
         for case in cases:
             with self.subTest(case=case):

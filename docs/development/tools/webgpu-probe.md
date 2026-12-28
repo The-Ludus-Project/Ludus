@@ -17,18 +17,19 @@ change the native reference compiler.
 From the repository root, install the official SDK into generated state:
 
 ```bash
-curl -fL https://github.com/emscripten-core/emsdk/archive/refs/tags/4.0.23.tar.gz -o /tmp/ludus-emsdk-4.0.23.tar.gz
-echo 'a91a4c1f42dbb0345faac093161e27d43e9b6964840d8c8d80976ab8d3eaf2d3  /tmp/ludus-emsdk-4.0.23.tar.gz' | sha256sum --check
+curl -fL https://github.com/emscripten-core/emsdk/archive/refs/tags/7.0.5.tar.gz -o /tmp/ludus-emsdk-7.0.5.tar.gz
+echo '919b7bfd409fcf53f1f438c94b6247b3331c33c0e92e51f8000d1bbe9441795f  /tmp/ludus-emsdk-7.0.5.tar.gz' | sha256sum --check
 mkdir -p out/host-tools/emsdk
-tar -xzf /tmp/ludus-emsdk-4.0.23.tar.gz --strip-components=1 -C out/host-tools/emsdk
-out/host-tools/emsdk/emsdk install 4.0.23
-out/host-tools/emsdk/emsdk activate 4.0.23
+tar -xzf /tmp/ludus-emsdk-7.0.5.tar.gz --strip-components=1 -C out/host-tools/emsdk
+out/host-tools/emsdk/emsdk install 7.0.5
+out/host-tools/emsdk/emsdk activate 7.0.5
 ```
 
 Verify the checksum before extraction; stop if any command fails. No shell
 startup-file changes are needed. Downloads require network access. Keep an
 existing SDK elsewhere and pass `--sdk /absolute/path/to/emsdk` to each command
-if necessary. The build fetches the SDK-pinned, checksum-verified WebGPU port.
+if necessary. The build [restores the pinned WebGPU port](../web-packaging.md#restore-the-webgpu-port)
+from the checked-in Dawn source ZIP.
 
 ## Build, analyze, and package
 

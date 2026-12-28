@@ -1,4 +1,5 @@
 #include "internal/call_layout.hpp"
+#include "internal/type_table.hpp"
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/tooling/shader_language/limits.hpp>
@@ -59,16 +60,19 @@ struct Line final
 class Planner final
 {
 public:
-    Planner(const Array<Token>& tokens, const CallStyle& style, Array<LayoutCell>& inoutCells) noexcept
-        : mTokens(tokens), mStyle(style), mCells(inoutCells)
+    Planner(std::string_view source,
+            const Array<Token>& tokens,
+            const CallStyle& style,
+            Array<LayoutCell>& inoutCells) noexcept
+        : mSource(source), mTokens(tokens), mStyle(style), mCells(inoutCells)
     {
     }
 
     void Run() noexcept
     {
         pairLists();
+        PlanShaderLayout(mSource, mTokens, mStyle, mCells);
         Line line;
-        Line assignment;
         for (usize i = 0; i < mCells.GetSize(); ++i)
         {
             const LayoutCell& cell = mCells[i];
@@ -82,17 +86,14 @@ public:
             {
                 ++line.Column;
             }
-            line.Column += width(i, i + 1);
-            if (mTokens[i].Symbol == Punctuator::Equal)
-            {
-                assignment = line;
-            }
+            line.Column += cell.Padding + width(i, i + 1);
             if (cell.IsCall == true && cell.Close > i + 1)
             {
-                choose(i, assignment, line);
+                choose(i, line);
                 i = cell.Close;
             }
         }
+        AlignShaderStatements(mSource, mTokens, mStyle, mCells);
         // Compute available padding from the chosen lines, including the closing punctuation.
         usize column = 0;
         usize start = 0;
@@ -111,7 +112,7 @@ public:
                 start = i;
                 column = mCells[i].Indent;
             }
-            column += width(i, i + 1) + (mCells[i].HasSpace == true && i != start ? 1 : 0);
+            column += mCells[i].Padding + width(i, i + 1) + (mCells[i].HasSpace == true && i != start ? 1 : 0);
         }
     }
 
@@ -124,14 +125,18 @@ private:
         {
             LayoutCell& cell = mCells[i];
             const Punctuator symbol = mTokens[i].Symbol;
-            if (cell.IsDirective == true || cell.IsBarrier == true || symbol == Punctuator::Semicolon ||
-                symbol == Punctuator::LeftBrace || symbol == Punctuator::RightBrace || symbol == Punctuator::Hash ||
+            if (cell.IsBarrier == true)
+            {
+                depth = 0;
+            }
+            if (cell.IsDirective == true || cell.IsBlock == true || symbol == Punctuator::Hash ||
                 symbol == Punctuator::HashHash)
             {
                 depth = 0;
                 continue;
             }
-            if (symbol == Punctuator::LeftParenthesis || symbol == Punctuator::LeftBracket)
+            if (symbol == Punctuator::LeftParenthesis || symbol == Punctuator::LeftBracket ||
+                symbol == Punctuator::LeftBrace)
             {
                 if (depth == MAX_SYNTAX_DEPTH)
                 {
@@ -139,10 +144,12 @@ private:
                 }
                 stack[depth++] = i;
             }
-            else if (depth != 0 && (symbol == Punctuator::RightParenthesis || symbol == Punctuator::RightBracket))
+            else if (depth != 0 && (symbol == Punctuator::RightParenthesis || symbol == Punctuator::RightBracket ||
+                                    symbol == Punctuator::RightBrace))
             {
                 const usize open = stack[--depth];
-                if ((symbol == Punctuator::RightParenthesis) != (mTokens[open].Symbol == Punctuator::LeftParenthesis))
+                if ((symbol == Punctuator::RightParenthesis) != (mTokens[open].Symbol == Punctuator::LeftParenthesis) ||
+                    (symbol == Punctuator::RightBrace) != (mTokens[open].Symbol == Punctuator::LeftBrace))
                 {
                     depth = 0;
                     continue;
@@ -215,10 +222,60 @@ private:
         return false;
     }
 
+    // A full matrix has exactly rows * columns scalar positions. Measure each column
+    // independently, then emit in source order, including the last row's closing suffix.
+    void packGrid(usize open, Line& inoutLine, usize suffix) noexcept
+    {
+        const usize columns = mCells[open].GridColumns;
+        const usize close = mCells[open].Close;
+        StaticArray<usize, MAX_COMPONENTS> widths{};
+        usize column = 0;
+        for (usize i = open + 1; i < close;)
+        {
+            const usize end = nextArgument(i, close);
+            const usize length = width(i, end == close ? end : end - 1);
+            if (widths[column] < length)
+            {
+                widths[column] = length;
+            }
+            column = (column + 1) % columns;
+            i = end;
+        }
+        usize row = (columns - 1) * 2 + 1 + suffix;
+        for (usize length : widths)
+        {
+            row += length;
+        }
+        const usize fallback = inoutLine.Indent + mStyle.Continuation;
+        const bool shouldIndent = fallback < inoutLine.Column &&
+                                  (inoutLine.Column + row > mStyle.Limit || inoutLine.Column > mStyle.MaxAlignment);
+        const usize indent = shouldIndent == true ? fallback : inoutLine.Column;
+        for (usize i = open + 1; i < close;)
+        {
+            const usize end = nextArgument(i, close);
+            const usize length = width(i, end == close ? end : end - 1);
+            if (column == 0 && (i != open + 1 || shouldIndent == true))
+            {
+                wrap(i, indent, inoutLine);
+                mCells[i].HasFixedIndent = true;
+            }
+            mCells[i].Padding = widths[column] - length;
+            inoutLine.Column += widths[column] + (column == 0 ? 0 : 1) + (end == close ? 0 : 1);
+            column = (column + 1) % columns;
+            i = end;
+        }
+        ++inoutLine.Column;
+    }
+
     void pack(usize open, usize suffix, Line& inoutLine) noexcept
     {
         const usize close = mCells[open].Close;
-        if (inoutLine.Column + width(open + 1, close + 1) + suffix <= mStyle.Limit)
+        if (mCells[open].GridColumns != 0)
+        {
+            packGrid(open, inoutLine, suffix);
+            return;
+        }
+        if (mCells[open].HasGrid == false && inoutLine.Column + width(open + 1, close + 1) + suffix <= mStyle.Limit)
         {
             inoutLine.Column += width(open + 1, close + 1);
             return;
@@ -246,20 +303,39 @@ private:
             {
                 inoutLine.Column += space;
             }
-            if (inoutLine.Column + flat + tail <= mStyle.Limit)
+            if (mCells[open].HasGrid == false && inoutLine.Column + flat + tail <= mStyle.Limit)
             {
                 inoutLine.Column += flat;
             }
             else
             {
                 // Only split children after trying the complete argument on a fresh line.
+                PlanArgument(mSource,
+                             mTokens,
+                             mStyle,
+                             mCells,
+                             {first, end == close ? end : end - 1, inoutLine.Column, end == close ? tail : 1});
                 for (usize i = first; i < end; ++i)
                 {
-                    inoutLine.Column += width(i, i + 1) + (i != first && mCells[i].HasSpace == true ? 1 : 0);
                     const LayoutCell& child = mCells[i];
+                    if (i != first && child.ShouldStartLine == true)
+                    {
+                        wrap(i, child.Indent, inoutLine);
+                    }
+                    else if (i != first && child.HasSpace == true)
+                    {
+                        ++inoutLine.Column;
+                    }
+                    inoutLine.Column += child.Padding + width(i, i + 1);
                     if (child.IsCall == true && child.Close > i + 1)
                     {
-                        pack(i, tail + mCells[end - 1].FlatEnd - mCells[child.Close].FlatEnd, inoutLine);
+                        usize stop = child.Close + 1;
+                        while (stop < end && mCells[stop].ShouldStartLine == false && mCells[stop].IsCall == false)
+                        {
+                            ++stop;
+                        }
+                        const usize suffixWidth = mCells[stop - 1].FlatEnd - mCells[child.Close].FlatEnd;
+                        pack(i, suffixWidth + (stop == end ? tail : 0), inoutLine);
                         i = child.Close;
                     }
                 }
@@ -273,6 +349,8 @@ private:
     {
         for (usize i = open + 1; i <= mCells[open].Close; ++i)
         {
+            mCells[i].Padding = 0;
+            mCells[i].HasFixedIndent = false;
             mCells[i].AlignedTo = 0;
             mCells[i].IsPlanned = true;
             mCells[i].ShouldStartLine = false;
@@ -286,7 +364,7 @@ private:
         return line;
     }
 
-    void choose(usize open, const Line& assignment, Line& inoutLine) noexcept
+    void choose(usize open, Line& inoutLine) noexcept
     {
         const usize close = mCells[open].Close;
         usize end = close + 1;
@@ -303,12 +381,7 @@ private:
         const usize callee = mCells[open].Callee;
         const bool hasAssignment = callee > 0 && mTokens[callee - 1].Symbol == Punctuator::Equal &&
                                    mCells[callee - 1].IsDirective == false && mCells[callee].IsBarrier == false;
-        Line prefix = inoutLine;
-        if (hasAssignment == true && mCells[callee].ShouldStartLine == true)
-        {
-            prefix.Column = assignment.Column + 1 + width(callee, open + 1);
-            prefix.Indent = assignment.Indent;
-        }
+        const Line prefix = inoutLine;
         Line best = trial(open, suffix, prefix);
         if (hasAssignment == true)
         {
@@ -340,6 +413,7 @@ private:
         inoutLine = best;
     }
 
+    std::string_view mSource;
     const Array<Token>& mTokens;
     const CallStyle& mStyle;
     Array<LayoutCell>& mCells;
@@ -379,8 +453,11 @@ usize AdvanceColumn(std::string_view text, usize column, usize tab) noexcept
     return column;
 }
 
-void PlanCalls(const Array<Token>& tokens, const CallStyle& style, Array<LayoutCell>& inoutCells) noexcept
+void PlanCalls(std::string_view source,
+               const Array<Token>& tokens,
+               const CallStyle& style,
+               Array<LayoutCell>& inoutCells) noexcept
 {
-    Planner(tokens, style, inoutCells).Run();
+    Planner(source, tokens, style, inoutCells).Run();
 }
 } // namespace ludus::tooling::shader_language::internal

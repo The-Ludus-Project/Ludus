@@ -45,6 +45,40 @@ TEST_CASE("An untitled shader uses the complete preset without opening a root", 
     CHECK(result.Text.IsEmpty() == true);
 }
 
+TEST_CASE("A property row keeps its complete origin, disposition and repair", "[shader][style]")
+{
+    StyleProperty property;
+    REQUIRE(property.Path.TryAssign(".clang-format") == StringStatus::Ok);
+    property.Line = 12;
+    REQUIRE(property.Key.TryAssign("SortIncludes") == StringStatus::Ok);
+    REQUIRE(property.Value.TryAssign("CaseSensitive") == StringStatus::Ok);
+    StyleRowText row = DescribeStyleProperty(property);
+    CHECK(row.GetView() == ".clang-format:12: SortIncludes = CaseSensitive");
+    property.Disposition = StyleDisposition::Protected;
+    REQUIRE(property.Repair.TryAssign("Remove it.") == StringStatus::Ok);
+    row = DescribeStyleProperty(property);
+    CHECK(row.GetView() == ".clang-format:12: SortIncludes = CaseSensitive [protected] Remove it.");
+    // The longest fields and line number still fit, so a reader never sees a clipped row.
+    while (property.Path.TryAppend("p") == StringStatus::Ok)
+    {
+    }
+    while (property.Key.TryAppend("k") == StringStatus::Ok)
+    {
+    }
+    while (property.Value.TryAppend("v") == StringStatus::Ok)
+    {
+    }
+    while (property.Repair.TryAppend("r") == StringStatus::Ok)
+    {
+    }
+    property.Line = static_cast<usize>(-1);
+    property.Disposition = StyleDisposition::Inapplicable;
+    row = DescribeStyleProperty(property);
+    CHECK(row.GetView().starts_with(property.Path.GetView()) == true);
+    CHECK(row.GetView().ends_with(property.Repair.GetView()) == true);
+    CHECK(row.GetView().find(" = CaseSensitivev") != std::string_view::npos);
+}
+
 TEST_CASE("Imported warnings are bounded and the final shader policy owns their severity", "[shader][style]")
 {
     namespace configuration = ludus::tooling::shader_language::internal;

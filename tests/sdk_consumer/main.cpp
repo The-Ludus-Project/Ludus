@@ -24,6 +24,7 @@
 
 int ExerciseInstalledWorld() noexcept;
 bool ExerciseInstalledWorldQuery() noexcept;
+bool ExerciseInstalledWorldData() noexcept;
 int ExerciseInstalledWorldGraph() noexcept;
 int ExerciseInstalledNetwork() noexcept;
 int ExerciseInstalledUi() noexcept;
@@ -62,6 +63,7 @@ bool ExerciseInstalledGeometry() noexcept;
 bool ExerciseInstalledCamera() noexcept;
 bool ExerciseInstalledCameraDirector() noexcept;
 bool ExerciseInstalledCameraCollision() noexcept;
+bool ExerciseInstalledCameraVisibility() noexcept;
 bool ExerciseInstalledSequencer() noexcept;
 bool ExerciseInstalledAnimation() noexcept;
 bool ExerciseInstalledAnimationCodec() noexcept;
@@ -293,6 +295,10 @@ int main()
     if (ExerciseInstalledCameraCollision() == false)
     {
         return 112;
+    }
+    if (ExerciseInstalledCameraVisibility() == false)
+    {
+        return 117;
     }
     if (ExerciseInstalledSequencer() == false)
     {
@@ -527,6 +533,11 @@ int main()
     {
         constexpr int WORLD_QUERY_FAILURE = 123;
         return WORLD_QUERY_FAILURE;
+    }
+    if (ExerciseInstalledWorldData() == false)
+    {
+        constexpr int WORLD_DATA_FAILURE = 124;
+        return WORLD_DATA_FAILURE;
     }
     if (const int graphResult = ExerciseInstalledWorldGraph(); graphResult != 0)
     {

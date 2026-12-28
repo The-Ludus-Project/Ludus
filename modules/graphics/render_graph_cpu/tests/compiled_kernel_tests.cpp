@@ -1,5 +1,6 @@
 // Runs kernels that slangc compiled through the CPU builder (build_kernels.py). CTest builds them first and names their
 // directory in LUDUS_CPU_KERNEL_DIRECTORY.
+#include "compiled_kernel.hpp"
 #include "kernel_fixture.hpp"
 
 #include <ludus/foundation/math/scalar.hpp>
@@ -7,116 +8,13 @@
 
 #include <catch2/generators/catch_generators.hpp>
 
-#include <cstdio>
-#include <cstdlib>
-#include <dlfcn.h>
-
 namespace
 {
 using namespace ludus::graphics::render_graph_cpu;
 using namespace ludus::graphics::render_graph_cpu::tests;
-using ludus::foundation::threading::JobStatus;
-using ludus::foundation::threading::JobSystem;
 namespace math = ludus::foundation::math;
 
 constexpr uint32 WORKER_COUNTS[] = {0, 1, 7};
-#if defined(__APPLE__)
-constexpr const char* LIBRARY_NAME = "stage.dylib";
-#else
-constexpr const char* LIBRARY_NAME = "stage.so";
-#endif
-
-/// One output directory of build_kernels.py and its exported entry function.
-struct CompiledProgram final
-{
-    const char* Name;
-    const char* Entry = "rgEntry";
-};
-
-/// Loads one compiled kernel and unloads it after the last use.
-class LoadedKernel final
-{
-public:
-    CpuKernel Kernel;
-
-    explicit LoadedKernel(const CompiledProgram& program)
-    {
-        const char* directoryOrNull = std::getenv("LUDUS_CPU_KERNEL_DIRECTORY");
-        REQUIRE(directoryOrNull != nullptr);
-        char path[1024] = {};
-        REQUIRE(std::snprintf(path, sizeof(path), "%s/%s/layout.bin", directoryOrNull, program.Name) <
-                static_cast<int>(sizeof(path)));
-        std::FILE* fileOrNull = std::fopen(path, "rb");
-        REQUIRE(fileOrNull != nullptr);
-        uint8 layout[8192] = {};
-        const usize layoutBytes = std::fread(layout, 1, sizeof(layout), fileOrNull);
-        REQUIRE(std::fclose(fileOrNull) == 0);
-        REQUIRE(std::snprintf(path, sizeof(path), "%s/%s/%s", directoryOrNull, program.Name, LIBRARY_NAME) <
-                static_cast<int>(sizeof(path)));
-        mLibraryOrNull = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-        REQUIRE(mLibraryOrNull != nullptr);
-        CpuKernelEntryPoints entryPoints;
-        entryPoints.MainOrNull = reinterpret_cast<CpuKernelFunction>(dlsym(mLibraryOrNull, program.Entry));
-        entryPoints.TakeAccessFailuresOrNull =
-            reinterpret_cast<CpuKernelFailureFunction>(dlsym(mLibraryOrNull, CPU_KERNEL_FAILURE_SYMBOL));
-        REQUIRE(Kernel.Prepare({layout, layoutBytes}, entryPoints) == CpuGraphStatus::Success);
-    }
-    LoadedKernel(const LoadedKernel&) = delete;
-    LoadedKernel& operator=(const LoadedKernel&) = delete;
-    LoadedKernel(LoadedKernel&&) = delete;
-    LoadedKernel& operator=(LoadedKernel&&) = delete;
-    ~LoadedKernel()
-    {
-        if (mLibraryOrNull != nullptr)
-        {
-            dlclose(mLibraryOrNull);
-        }
-    }
-
-    /// Place a binding at its reflected position, so a test does not depend on declaration order.
-    void Bind(CpuPassBinding (&outBindings)[MAX_CPU_BINDINGS], const char* name, const CpuPassBinding& binding) const
-    {
-        uint32 index = 0;
-        REQUIRE(Kernel.FindParameter(name, index) == true);
-        outBindings[index] = binding;
-    }
-
-    [[nodiscard]] CpuPass MakePass(const CpuPassBinding (&bindings)[MAX_CPU_BINDINGS], const GroupExtent& groups) const
-    {
-        return tests::MakePass(Kernel, {bindings, Kernel.GetParameters().GetSize()}, groups);
-    }
-
-private:
-    void* mLibraryOrNull = nullptr;
-};
-
-struct Harness final
-{
-    CpuResourceStore Store;
-    CpuGraphExecutor Executor;
-    JobSystem Jobs;
-    JobSystem* JobSystemOrNull = nullptr;
-    CpuExecutionReport Report;
-
-    /// Unused storage is freed at once, so a sanitizer build detects a use after the last lease.
-    explicit Harness(uint32 workerCount)
-    {
-        REQUIRE(Store.Initialize({ .MaxRetainedBytes = 0 }) == CpuGraphStatus::Success);
-        REQUIRE(Executor.Initialize({ .GroupsPerRange = 3 }) == CpuGraphStatus::Success);
-        if (workerCount != 0)
-        {
-            REQUIRE(Jobs.Initialize({ .WorkerCount = workerCount }) == JobStatus::Ok);
-            JobSystemOrNull = &Jobs;
-        }
-    }
-
-    [[nodiscard]] CpuGraphStatus Run(BorrowedView<const CpuPass> passes, BorrowedView<const CpuResourceVersion> exports)
-    {
-        return Executor.Execute(Store,
-                                { .Passes = passes, .Exports = exports, .JobSystemOrNull = JobSystemOrNull },
-                                Report);
-    }
-};
 
 [[nodiscard]] CpuPassBinding Read(CpuResourceVersion version)
 {
@@ -193,6 +91,59 @@ TEST_CASE("A compiled kernel handles partial groups and ordered passes", "[rende
                 true);
         }
         CHECK(AreEqual(output, reference) == true);
+    }
+}
+
+TEST_CASE("Compiled groups keep scratch and live lanes across repeated barriers", "[render-graph-cpu][compiled][race]")
+{
+    constexpr uint32 GROUP_COUNT = 126;
+    constexpr uint32 LANES = 8;
+    constexpr uint32 ACTIVE = 1003;
+    constexpr uint32 COUNT = GROUP_COUNT * LANES;
+    const LoadedKernel reduce({"reduce_groups"});
+    for (const uint32 workerCount : WORKER_COUNTS)
+    {
+        CAPTURE(workerCount);
+        Harness harness(workerCount);
+        const CpuResource totals = MakeBuffer(harness.Store, GROUP_COUNT * sizeof(uint32));
+        const CpuResource values = MakeBuffer(harness.Store, COUNT * sizeof(uint32));
+        CpuPassBinding bindings[MAX_CPU_BINDINGS];
+        reduce.Bind(bindings, "totals", { .Resource = totals, .WriteVersion = 1 });
+        reduce.Bind(bindings, "values", { .Resource = values, .WriteVersion = 1 });
+        const CpuPass pass = reduce.MakePass(bindings, {GROUP_COUNT});
+        const CpuResourceVersion exports[] = {{totals, 1}, {values, 1}};
+        REQUIRE(harness.Run({&pass, 1}, exports) == CpuGraphStatus::Success);
+        const Array<uint32> sums = ReadVersion<uint32>(harness.Store, exports[0], GROUP_COUNT);
+        const Array<uint32> exchanged = ReadVersion<uint32>(harness.Store, exports[1], COUNT);
+        for (uint32 group = 0; group < GROUP_COUNT; ++group)
+        {
+            const uint32 begin = group * LANES;
+            const uint32 end = begin + LANES < ACTIVE ? begin + LANES : ACTIVE;
+            const uint32 count = end - begin;
+            CHECK(sums[group] == count * (begin + 1 + end) / 2 + end + count);
+        }
+        for (uint32 index = 0; index < COUNT; ++index)
+        {
+            const uint32 neighbor = index ^ 1U;
+            CHECK(exchanged[index] == (neighbor < ACTIVE ? neighbor + 1 : 0) + (index < ACTIVE ? 2 * (index + 1) : 0));
+        }
+    }
+}
+
+TEST_CASE("A lane leaving a compiled group early fails without publication", "[render-graph-cpu][compiled]")
+{
+    const LoadedKernel divergent({"divergent_group"});
+    for (const uint32 workerCount : WORKER_COUNTS)
+    {
+        Harness harness(workerCount);
+        const CpuResource result = MakeBuffer(harness.Store, 4 * sizeof(uint32));
+        CpuPassBinding bindings[MAX_CPU_BINDINGS];
+        divergent.Bind(bindings, "resultWords", { .Resource = result, .WriteVersion = 1 });
+        const CpuPass pass = divergent.MakePass(bindings, {1});
+        const CpuResourceVersion exports[] = {{result, 1}};
+        CHECK(harness.Run({&pass, 1}, exports) == CpuGraphStatus::AccessViolation);
+        CHECK(harness.Report.AccessFailureCount == 1);
+        CHECK(harness.Store.GetLatestVersion(result) == 0);
     }
 }
 

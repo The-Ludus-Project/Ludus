@@ -51,6 +51,17 @@ class ToolingTests(unittest.TestCase):
         self.assertEqual([], closed)
         self.assertEqual({"A", "B"}, set(supervisor.leases))
 
+    def test_rejected_recook_keeps_the_repair_step_after_a_long_source_path(self):
+        in_fd, input_write = os.pipe()
+        out_read, out_fd = os.pipe()
+        for fd in (in_fd, input_write, out_read, out_fd):
+            self.addCleanup(os.close, fd)
+        supervisor = PlaySupervisor(None, in_fd, out_fd)
+        repair = "check the assignments against ludus-config --schema"
+        message = f"project layer (game.toml): {'directory/' * 40}main.cpp host.max_frames is out of range; {repair}"
+        supervisor.result("0000000000000001", "InvalidProject", message)
+        self.assertEqual(message, json.loads(supervisor.output.frames[-1])["message"])
+
     def test_debugger_stop_before_or_during_query_does_not_queue_reload(self):
         in_fd, input_write = os.pipe()
         out_read, out_fd = os.pipe()
@@ -134,6 +145,8 @@ class ToolingTests(unittest.TestCase):
             self.assertEqual(plan.env["LUDUS_SDK_PREFIX"], str(sdk.resolve()))
             argv = editor_tool.configure_argv(plan)
             self.assertIn(f"-DCMAKE_CXX_COMPILER={compiler}", argv)
+            self.assertIn(f"-DLudus_DIR={sdk.resolve().as_posix()}/lib/cmake/Ludus", argv)
+            self.assertIn("--fresh", argv)
             self.assertEqual(argv[argv.index("-S")+1], str(project.resolve()))
             compiler.write_text("#!/bin/sh\necho 'clang version 19.0.0'\n")
             with self.assertRaisesRegex(ToolingError, "compiler_version"):

@@ -376,10 +376,10 @@ Recorded December 1, 2026 for issue #1184 as the C2 comparison baseline.
    boundary-dependent cut count rather than an exhausted recovery budget.
 6. **Decision.** Keep bounded local recovery for C2: it never stalled at the
    corner. The [subsequent experiment](#c2-bounded-movement-detour) addresses
-   cuts on the moving route (issue #2624). Still deferred are the
-   optional visibility comparisons (Christie and Olivier, SIGGRAPH Asia 2009 course,
-   issue #2622; Halper, Helbing and Strothotte, EG 2001, issue #2623), which need
-   the target-visibility stage.
+   cuts on the moving route (issue #2624), and the
+   [visibility probes](#c2-target-visibility-probes) cover the comparison from
+   Christie and Olivier's SIGGRAPH Asia 2009 course (issue #2622). Switch margin and
+   dwell (Halper, Helbing and Strothotte, EG 2001, issue #2623) remain deferred.
 
 #### C2 bounded movement detour
 
@@ -440,6 +440,59 @@ step. The tradeoffs are extra sweeps on blocked moves and temporary lateral
 framing error. Games can disable the probe per rig. The planned C7 support
 preview could use the trace to distinguish a blocked route from an invalid
 endpoint when previewing constrained moves.
+
+#### C2 target visibility probes
+
+December 28, 2026 · [#2622](https://github.com/The-Ludus-Project/Ludus/issues/2622)
+
+Marc Christie and Patrick Olivier, [*Camera Control in Computer Graphics: Models, Techniques and Applications*](https://history.siggraph.org/wp-content/uploads/2025/07/2009-SA_Courses_Christie_Camera-Control-in-Computer-Graphics.pdf),
+SIGGRAPH Asia 2009 course, Part V, slides 107–110, observes that a single
+point does not characterize a target's visibility and that more rays to its surface
+reduce over- and underestimation. The sample pattern, weights, cast allowance and
+scores are Ludus choices. The question was whether a few weighted probes notice a
+partly hidden body that a center ray reports as visible, and what they cost.
+
+**Setup.** Run `ludus_gameplay_camera_physics_tests "[visibility]" -s`. The subject
+walks the [baseline route](#c2-baseline-moving-blocker-during-corner-recovery) for 240
+ticks at 60 Hz with a 0.8 m shoulder. The head (radius 0.13 m) carries 0.4 of the
+weight and the torso (0.3 m) 0.6; the visible-weight target is 0.75. An occluder keeps
+pace one metre behind the subject. It covers the torso from tick 25, rises through the
+boom from tick 40, covers the head from tick 55 and has left by tick 85. The oracle
+casts a 64 by 64 grid over each region's exact silhouette against the known boxes. It
+shares no code with the collision backend.
+
+**Two safe views.** Both shoulders clear the guard, and the center ray is clear from
+both in both phases:
+
+| Phase | Right head | Right torso | Right weighted | Left weighted |
+| --- | --- | --- | --- | --- |
+| Torso covered (tick 25) | 1.00 | 0.09 | 0.45 | 0.96 |
+| Head covered (tick 55) | 0.05 | 1.00 | 0.62 | 1.00 |
+
+**Replay.** Values are judged by the oracle at the published eye. Recovery is the
+longest run of ticks below the target. No replay cut, failed a tick or reported a
+visible body as hidden, and every tick passed the independent clearance checks.
+
+| Probes | False visible (ticks) | Below target (ticks) | Recovery (ticks) | Switches | Casts (peak) | Mandatory queries (peak) | Largest step (m) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Center ray | 40 | 40 | 22 | 4 | 240 (1) | 733 (4) | 1.60 |
+| Regions | 0 | 0 | 0 | 6 | 2,560 (24) | 973 (9) | 0.80 |
+| Regions, 12 casts allowed | 0 | 40 | 22 | 4 | 2,080 (12) | 853 (6) | 1.60 |
+| Regions, higher movement costs | 0 | 17 | 16 | 6 | 2,560 (24) | 973 (9) | 0.80 |
+
+The center ray called the body visible on every tick it was below target. The region
+probes made no false decision and their visible weight stayed within 0.05 of the oracle.
+With 12 casts the controlled shot is measured but no alternate can be, so all 40
+occluded ticks report `Exhausted` and an unmet target. Costs of 0.5, 0.25 and 0.25
+for composition, deviation and travel hold the controlled shot while only the head is
+hidden.
+
+**Decision.** Keep the stage optional with four casts per region and default costs
+that let the target decide. The tradeoffs are up to 24 casts for two regions while the
+controlled shot is occluded, and two more switches on this route. A recovery moves the
+eye up to 0.80 m in one tick. The route covers one occluder size and speed, so it does
+not establish error rates for other scenes. [#2623](https://github.com/The-Ludus-Project/Ludus/issues/2623)
+measures switch margin and dwell on these scores.
 
 #### Full Spectrum Warrior camera system
 

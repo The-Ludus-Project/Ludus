@@ -1,4 +1,4 @@
-// Private host bridge for the Emscripten 4.0.23 shared-memory runtime.
+// Private host bridge for the Emscripten 7.0.5 shared-memory runtime.
 // Thanks to the Emscripten authors for wasm_worker.js and audio_worklet.js.
 // The same emitted script boots the main page, decoder and AudioWorklet. Only
 // the bootstrap uses the SDK's versioned worker protocol. Ludus owns the node
@@ -8,6 +8,9 @@ const LudusBrowserAudio = (() => {
   const active = 1;
   const retired = 2;
   const sessions = new Map();
+  // Nonzero Wasm Worker ids. Emscripten 7.0.5 allocates its own in C only for
+  // emscripten_create_wasm_worker(), which this module never calls.
+  let nextWorkerId = 1;
   const processorName = 'ludus-audio';
   // This guard lives outside the Wasm heap. Late JS can observe retirement
   // without touching a freed stack, PCM allocation, renderer or decoder job.
@@ -67,7 +70,7 @@ const LudusBrowserAudio = (() => {
   }
 
   function workerOptions(stackLowestAddress, stackSize) {
-    return { wwID: _wasmWorkersID++, wasm: wasmModule, wasmMemory, stackLowestAddress, stackSize };
+    return { wwID: nextWorkerId++, wasm: wasmModule, wasmMemory, stackLowestAddress, stackSize };
   }
 
   async function acquireWorklet(session, url, options) {

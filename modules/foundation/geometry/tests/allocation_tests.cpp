@@ -9,6 +9,7 @@
 #include <ludus/foundation/geometry/distance.hpp>
 #include <ludus/foundation/geometry/frame.hpp>
 #include <ludus/foundation/geometry/path.hpp>
+#include <ludus/foundation/geometry/planar_contour.hpp>
 #include <ludus/foundation/geometry/planar_csg.hpp>
 #include <ludus/foundation/geometry/query.hpp>
 #include <ludus/foundation/geometry/surface.hpp>
@@ -676,4 +677,60 @@ TEST_CASE("Planar evaluation checks budgets before allocation and publishes only
     REQUIRE(status == GeometryStatus::BudgetExceeded);
     REQUIRE(allocations == 0);
     CHECK(region.Boundaries.GetData() == original);
+}
+
+TEST_CASE("Planar contours reserve bounded storage and publish only on success", "[geometry][planar][alloc]")
+{
+    constexpr usize NODES = 4;
+    const PlanarNode nodes[NODES]{
+        {1, PlanarOperation::Plane},
+        { .Id = 2, .Operation = PlanarOperation::Rectangle, .Width = 2, .Height = 1 },
+        { .Id = 3, .Operation = PlanarOperation::LinearArray, .First = 1, .Count = 3, .Pitch = 2 },
+        {4, PlanarOperation::Difference, 0, 2},
+    };
+    PlanarConstruction input{ .Nodes = {nodes, NODES}, .Root = 3, .MaxBytes = MakeLimits().MaxPreparedBytes };
+    PlanarContours contours;
+    GeometryStatus status = GeometryStatus::Success;
+    usize allocations = 0;
+    {
+        const CountingScope scope(0);
+        status = TryEvaluatePlanarContours(input, contours);
+        allocations = gAllocationCount;
+    }
+    REQUIRE(status == GeometryStatus::Success);
+    // One reservation per array: five for the expansion, five scratch and four result arrays. Nothing grows.
+    constexpr usize ARRAY_COUNT = 14;
+    REQUIRE(allocations == ARRAY_COUNT);
+    const PlanarSegment* original = contours.Segments.GetData();
+    for (usize failure = 1; failure <= allocations; ++failure)
+    {
+        {
+            const CountingScope scope(failure);
+            status = TryEvaluatePlanarContours(input, contours);
+        }
+        REQUIRE(status == GeometryStatus::OutOfMemory);
+        REQUIRE(contours.Segments.GetData() == original);
+    }
+    // The expansion fits this budget and the contours do not, so only the first five reservations happen.
+    constexpr usize EXPANSION_ARRAYS = 5;
+    input.MaxBytes = contours.RequiredBytes - 1;
+    {
+        const CountingScope scope(0);
+        status = TryEvaluatePlanarContours(input, contours);
+        allocations = gAllocationCount;
+    }
+    REQUIRE(status == GeometryStatus::BudgetExceeded);
+    REQUIRE(allocations == EXPANSION_ARRAYS);
+    input.MaxBytes = 1;
+    bool isOccupied = false;
+    {
+        const CountingScope scope(0);
+        status = TryEvaluatePlanarContours(input, contours);
+        isOccupied = IsPlanarOccupied(contours, {0, 0.75});
+        allocations = gAllocationCount;
+    }
+    REQUIRE(status == GeometryStatus::BudgetExceeded);
+    REQUIRE(isOccupied == true);
+    REQUIRE(allocations == 0);
+    REQUIRE(contours.Segments.GetData() == original);
 }

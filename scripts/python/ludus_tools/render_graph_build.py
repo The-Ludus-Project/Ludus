@@ -1759,17 +1759,9 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
         cache.mkdir(exist_ok=True); generations.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='.rg1-', dir=output) as stage:
             stage = Path(stage)
-            shader_buffer_layouts, record_layouts = buffers.size_persistent_structs(
+            shader_buffer_layouts, record_layouts = buffers.resolve_record_layouts(
                 plans, snapshot, stage, tool_paths['tool/slangc'], cancel, sys.modules[__name__],
                 programs, closures, schemas)
-            for program in programs.values():
-                if program.get('named_record_views'):
-                    program['ray_wrapper'] = buffers.define_record_views(
-                        program, record_layouts, sys.modules[__name__], lusl_record_layouts=snapshot.buffer_record_layouts)
-                if program.get('native_graph_records'):
-                    program['native_graph_layouts'] = {
-                        buffers.FIRST_SLOT + slot: (record_layouts[(source, kind)], is_writable)
-                        for slot, (source, kind, is_writable) in program['native_graph_records'].items()}
             compiled, entries, hits, misses = {}, {}, 0, 0
             pending, pending_keys = [], set()
             # Report-only attribution: miss, local cache hit, or reuse of a key this build already resolved.
