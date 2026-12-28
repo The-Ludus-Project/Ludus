@@ -63,14 +63,15 @@ extern slang "display_tone_mapping.slang"
 
 extern slang "renderer_mesh_lights.slang"
 {
-    float32x3 EvaluateRasterMeshLightLobes(in SurfaceSample surface,
-                                           in float32x3 positionWorld,
-                                           in float32x3 positionUncertaintyWorld,
-                                           in float32x2 positionPixel,
-                                           in uint32 polygonCount,
-                                           in uint32 gridWord,
-                                           in bool shouldSeparateDiffuse,
-                                           out float32x3 outDiffuse);
+    float32x3 EvaluateRasterMeshLightLobesWithF0(in SurfaceSample surface,
+                                                 in float32 dielectricF0,
+                                                 in float32x3 positionWorld,
+                                                 in float32x3 positionUncertaintyWorld,
+                                                 in float32x2 positionPixel,
+                                                 in uint32 polygonCount,
+                                                 in uint32 gridWord,
+                                                 in bool shouldSeparateDiffuse,
+                                                 out float32x3 outDiffuse);
 };
 
 // Relative uncertainty of a float32 depth after rasterization, storage and the reconstruction arithmetic:
@@ -93,7 +94,7 @@ float32x4 TransformClipToWorld(in float32x4 positionHomogeneousClip)
                      dot(deferredView.ClipToWorldRows[2], positionHomogeneousClip),
                      dot(deferredView.ClipToWorldRows[3], positionHomogeneousClip));
 }
-float32x3 EvaluateWorkLight(in SurfaceSample surface, float32x3 positionWorld, bool isOrthographic)
+float32x3 EvaluateWorkLight(in SurfaceSample surface, float32x3 positionWorld, bool isOrthographic, float32 dielectricF0)
 {
     // Perspective uses the far centre to recover the axis with a long baseline. In orthographic
     // views EyeWorld already holds the opposite axis, and the near centre is the spotlight origin.
@@ -121,7 +122,7 @@ float32x3 EvaluateWorkLight(in SurfaceSample surface, float32x3 positionWorld, b
     {
         return float32x3(0);
     }
-    return EvaluateBrdf(surface.BaseColor.rgb, DRY_DIELECTRIC_F0,
+    return EvaluateBrdf(surface.BaseColor.rgb, dielectricF0,
                         surface.NormalWorld,
                         surface.ViewDirectionWorld,
                         lightDirectionWorld,
@@ -395,18 +396,19 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
                                             shouldSeparateDiffuse = shouldSeparate,
                                             terms                 => terms).rgb;
     float32x3 areaDiffuse;
-    float32x3 areaLights = EvaluateRasterMeshLightLobes(surface                  = surface,
-                                                        positionWorld            = input.PositionWorld,
-                                                        positionUncertaintyWorld = input.PositionUncertaintyWorld,
-                                                        positionPixel            = value.PositionClip.xy,
-                                                        polygonCount             = uint32(deferredView.TargetSizePixel.z),
-                                                        gridWord                 = uint32(deferredView.TargetSizePixel.w),
-                                                        shouldSeparateDiffuse    = shouldSeparate,
-                                                        outDiffuse               => areaDiffuse);
+    float32x3 areaLights = EvaluateRasterMeshLightLobesWithF0(surface                  = surface,
+                                                              dielectricF0             = dielectricF0,
+                                                              positionWorld            = input.PositionWorld,
+                                                              positionUncertaintyWorld = input.PositionUncertaintyWorld,
+                                                              positionPixel            = value.PositionClip.xy,
+                                                              polygonCount             = uint32(deferredView.TargetSizePixel.z),
+                                                              gridWord                 = uint32(deferredView.TargetSizePixel.w),
+                                                              shouldSeparateDiffuse    = shouldSeparate,
+                                                              outDiffuse               => areaDiffuse);
     radiance += areaLights;
     if (deferredView.LightingView.z > 0)
     {
-        radiance += EvaluateWorkLight(surface, input.PositionWorld, isOrthographic);
+        radiance += EvaluateWorkLight(surface = surface, positionWorld = input.PositionWorld, isOrthographic = isOrthographic, dielectricF0 = dielectricF0);
     }
     output.Diffuse = terms.Diffuse + areaDiffuse;
 #if LUDUS_ATMOSPHERE_SURFACE != 0
