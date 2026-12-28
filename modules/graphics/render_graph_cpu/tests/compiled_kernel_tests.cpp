@@ -267,6 +267,8 @@ TEST_CASE("Authored stages from the complete CPU package builder rasterize", "[r
     const LoadedKernel vertex({"bound_Geometry", "EvaluateStage"});
     const LoadedKernel color({"bound_Color", "EvaluateStage"});
     const LoadedKernel masked({"masked_Color", "EvaluateStage"});
+    const LoadedKernel guarded({"guarded_Color", "EvaluateStage"});
+    const LoadedKernel unguarded({"unguarded_Color", "EvaluateStage"});
     const LoadedKernel resample({"resample_image"});
     CHECK(vertex.Kernel.GetHeader().Stage == CpuStage::Vertex);
     CHECK(color.Kernel.GetHeader().Stage == CpuStage::Fragment);
@@ -374,5 +376,45 @@ TEST_CASE("Authored stages from the complete CPU package builder rasterize", "[r
         const uint8 expected[] = {32, 64, 128, 255};
         CHECK(std::memcmp(&colors[0], expected, sizeof(expected)) == 0);
         CHECK(std::memcmp(&colors[colors.GetSize() - 4], expected, sizeof(expected)) == 0);
+
+        // A discard that guards a buffer read drops the fragment and does not fail the plan.
+        Array<float32> gains;
+        REQUIRE(gains.TryAdd(0.5F) == true);
+        const CpuPassBinding gainBinding = Read(WriteBuffer(harness.Store, gains));
+        const auto bindFragment = [&](const LoadedKernel& kernel, CpuPassBinding(&outBindings)[MAX_CPU_BINDINGS]) {
+            kernel.Bind(outBindings, "gains", gainBinding);
+            kernel.Bind(outBindings, "material", constants[0]);
+            draws[0].FragmentOrNull = &kernel.Kernel;
+            draws[0].FragmentBindings = {outBindings, 2};
+        };
+        CpuPassBinding guardedBindings[MAX_CPU_BINDINGS];
+        bindFragment(guarded, guardedBindings);
+        target.WriteVersion = 3;
+        raster.Depth.WriteVersion = 3;
+        const CpuResourceVersion guardedExport[] = {{target.Resource, 3}};
+        REQUIRE(harness.Run({passes, 1}, guardedExport) == CpuGraphStatus::Success);
+        CHECK(harness.Report.AccessFailureCount == 0);
+        const Array<uint8> guardedColors =
+            ReadVersion<uint8>(harness.Store, guardedExport[0], usize{EXTENT} * EXTENT * 4);
+        uint32 guardedMismatchCount = 0;
+        for (uint32 pixel = 0; pixel < EXTENT * EXTENT; ++pixel)
+        {
+            const bool isKept = pixel % EXTENT < EXTENT / 2;
+            const uint8 value[] = {static_cast<uint8>(isKept == true ? 32 : 0),
+                                   static_cast<uint8>(isKept == true ? 64 : 0),
+                                   static_cast<uint8>(isKept == true ? 128 : 0),
+                                   static_cast<uint8>(isKept == true ? 255 : 0)};
+            guardedMismatchCount += std::memcmp(&guardedColors[usize{pixel} * 4], value, sizeof(value)) == 0 ? 0U : 1U;
+        }
+        CHECK(guardedMismatchCount == 0);
+
+        // A discarded fragment does not hide the failure of a later one on the same worker.
+        CpuPassBinding unguardedBindings[MAX_CPU_BINDINGS];
+        bindFragment(unguarded, unguardedBindings);
+        target.WriteVersion = 4;
+        raster.Depth.WriteVersion = 4;
+        const CpuResourceVersion unguardedExport[] = {{target.Resource, 4}};
+        CHECK(harness.Run({passes, 1}, unguardedExport) == CpuGraphStatus::AccessViolation);
+        CHECK(harness.Report.AccessFailureCount != 0);
     }
 }

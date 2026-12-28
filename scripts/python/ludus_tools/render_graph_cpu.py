@@ -83,7 +83,6 @@ DEFAULT_OPTIMIZATION = '2'
 SUPPORTED_FP_MODES = ('precise', 'default', 'fast')
 SUPPORTED_OPTIMIZATIONS = ('0', '1', '2', '3')
 EVALUATE_STAGE_ENTRY = 'EvaluateStage'
-DISCARD_STATEMENT = 'ludusCpuIsDiscarded = true'
 DEFAULT_MAX_TEXTURE_EXTENT = 16384
 DEFAULT_MAX_STORAGE_BYTES = ray.MAX_BUFFER_BYTES
 DEFAULT_MAX_WORKGROUP_SIZE = (64, 64, 1)
@@ -982,9 +981,11 @@ void {EVALUATE_STAGE_ENTRY}(uint3 index : SV_DispatchThreadID)
 """, EVALUATE_STAGE_ENTRY, [1, 1, 1])
     if stage == 'fragment' and program['output'] in ('Color', 'Depth'):
         # A compute kernel has no `discard`. Record it and keep running, as a GPU helper lane does after a demotion.
-        # The host then drops the fragment's color and depth. Raster programs cannot write any other resource.
-        discard = f"""static bool ludusCpuIsDiscarded;
-#define discard {DISCARD_STATEMENT}
+        # The prelude then ignores failed bounds checks until the fragment ends, and the host drops its color and
+        # depth. Raster programs cannot write any other resource.
+        discard = """void LudusCpuDiscard() { __target_switch { default: __intrinsic_asm "::ludus_cpu_kernel::Discard()"; } }
+uint LudusCpuTakeDiscard() { __target_switch { default: __intrinsic_asm "::ludus_cpu_kernel::TakeDiscard()"; } }
+#define discard LudusCpuDiscard()
 """
         has_color = program['output'] == 'Color'
         outputs = f'RWStructuredBuffer<float4> {STAGE_OUTPUT_NAME};\n' if has_color else ''
@@ -995,9 +996,8 @@ void {EVALUATE_STAGE_ENTRY}(uint3 index : SV_DispatchThreadID)
 [numthreads(1, 1, 1)]
 void {EVALUATE_STAGE_ENTRY}(uint3 index : SV_DispatchThreadID)
 {{
-    ludusCpuIsDiscarded = false;
     {result}rgEntry({STAGE_INPUT_NAME}[index.x]);
-    {STAGE_COVERAGE_NAME}[index.x] = ludusCpuIsDiscarded ? 0u : 1u;
+    {STAGE_COVERAGE_NAME}[index.x] = 1u - LudusCpuTakeDiscard();
 }}
 """, EVALUATE_STAGE_ENTRY, [1, 1, 1])
     _fail_cpu('UnsupportedStage', program['id'],

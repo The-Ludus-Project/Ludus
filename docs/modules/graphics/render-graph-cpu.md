@@ -163,7 +163,8 @@ Each draw runs these steps:
    depth and 1/W, as on Vulkan, Metal and WebGPU. D3D12 supplies W there.
 5. **Fragments.** Test depth, run the fragment kernel for the remaining pixels, then apply
    `discard`, blend, convert to the target format and write depth. A discarded fragment
-   writes neither color nor depth.
+   writes neither color nor depth, and an index outside a buffer after `discard` is not a
+   failure, so `discard` can guard a read.
 
 Vertex chunks run in any order. Each 64 × 64 pixel tile then has one worker, which handles
 its triangles in draw order. The stored bytes are therefore equal for every worker count.

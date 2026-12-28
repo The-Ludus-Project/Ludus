@@ -24,6 +24,30 @@ MASKED_COLOR = '''float4 PSMain(RasterVarying value)
     return float4(material.Tint * material.Gain, 1);
 }
 '''
+# Discards the right half instead of reading past the end of a one-element buffer.
+GUARDED_COLOR = '''StructuredBuffer<float> gains;
+
+float4 PSMain(RasterVarying value)
+{
+    uint count;
+    uint stride;
+    gains.GetDimensions(count, stride);
+    const uint index = value.Color.r > 0.5 ? 7 : 0;
+    if (index >= count)
+        discard;
+    return float4(material.Tint * gains[index], 1);
+}
+'''
+# Discards the left half. The fragments after it still read past the end.
+UNGUARDED_COLOR = '''StructuredBuffer<float> gains;
+
+float4 PSMain(RasterVarying value)
+{
+    if (value.Color.r < 0.5)
+        discard;
+    return float4(material.Tint * gains[value.Color.r > 0.75 ? 7 : 0], 1);
+}
+'''
 
 # Each source is one kernel library named after its key.
 KERNELS = {
@@ -180,8 +204,9 @@ def build_package_kernels(cpu, manifest, output, prefix, tools):
 
 
 def build_bound_kernels(cpu, output, tools):
-    """Build the bound package as authored, and once with a fragment program that discards."""
-    for prefix, color_source in (('bound_', None), ('masked_', MASKED_COLOR)):
+    """Build the bound package as authored, and once with each fragment program that discards."""
+    for prefix, color_source in (('bound_', None), ('masked_', MASKED_COLOR), ('guarded_', GUARDED_COLOR),
+                                 ('unguarded_', UNGUARDED_COLOR)):
         with tempfile.TemporaryDirectory(dir=output) as work:
             package = Path(work) / 'bound'
             shutil.copytree(BOUND_PACKAGE, package)
