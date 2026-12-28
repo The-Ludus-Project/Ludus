@@ -1,0 +1,30 @@
+#pragma once
+// Raw planar mask and detector frame queries (issue 4166), as render_graph_planar_mask_tests.cpp decodes them.
+
+/// One detector cell: its footprint, and the segment from its centre to the light against the scene.
+struct PlanarMaskCellRecord
+{
+    /// Closest-hit status, SceneQuery; hit primitive kind; low word of the hit's source; 1 for a front face.
+    uint32x4 Closest;
+    /// Visibility status; 1 when a screen blocks the segment; 1 when it still does with an unrelated edge as owner;
+    /// 1 when the encoded hit decodes to the same interaction.
+    uint32x4 Blocked;
+    /// Cell that the inverse mapping finds from the centre, and from the hit of a ray along the normal; blocked-leg
+    /// bits, 2 * edge for the leg to the light and 2 * edge + 1 for the leg to the cell; 1 when the swept point is open.
+    uint32x4 Mapping;
+    float32x4 OriginAndMinimumWorld; ///< The segment that the queries answer.
+    float32x4 DirectionAndMaximumWorld;
+    float32x4 LocalAndSweep; ///< Hit payload x and y, hit distance, and the swept local x.
+    float32x4 CenterAndAreaWorld; ///< Cell footprint.
+    float32x4 HalfAxisXAndWindowX;
+    float32x4 HalfAxisYAndWindowY;
+};
+
+/// One edge slot: edge index % 4 of analytic surface index / 4.
+struct PlanarMaskEdgeRecord
+{
+    uint32x4 Identity; ///< Surface index, boundary identity, low word of the source, 1 when valid.
+    float32x4 PointAndBoundaryLocal;
+    float32x4 TangentAndCountWorld; ///< Tangent, and the surface's number of edges.
+    float32x4 OpaqueSideWorld;
+};

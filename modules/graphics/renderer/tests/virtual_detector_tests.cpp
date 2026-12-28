@@ -116,6 +116,13 @@ void MakeKnifeEdge(DetectorBench& outBench)
     outBench.Detector.WidthWorld = 1.2F;
     outBench.Detector.HeightWorld = 0.1F;
 }
+/// The UTD edge of the bench's first screen that the detector evaluates.
+renderer::internal::UtdEdge GetUtdEdge(const DetectorBench& bench, uint32 edgeIndex)
+{
+    renderer::AnalyticEdge edge;
+    REQUIRE(renderer::TryGetAnalyticEdge({bench.Surfaces.GetData(), bench.SurfaceCount}, 0, edgeIndex, edge) == true);
+    return renderer::internal::MakeScreenEdge(edge);
+}
 /// Require one status in every cell and zero values with it.
 void CheckUnresolved(DetectorBench& inoutBench, VirtualDetectorStatus expected)
 {
@@ -227,7 +234,7 @@ TEST_CASE("A virtual detector measures a point source behind a half-plane within
         bench.Detector.CenterWorld = {0, 0, -setup.DetectorDepth};
         bench.Detector.WidthWorld = setup.DetectorDepth;
         testing::MoveBench(bench, testing::MakeSkewedBenchFrame());
-        const renderer::internal::UtdEdge edge = renderer::internal::MakeHalfPlaneEdge(bench.Surfaces[0]);
+        const renderer::internal::UtdEdge edge = GetUtdEdge(bench, 0);
         for (const VirtualDetectorCell& cell : bench.Measure())
         {
             const renderer::internal::UtdEdgeField field =
@@ -473,6 +480,11 @@ TEST_CASE("A scene outside the detector's model reports why and holds no field",
         }
         CheckUnresolved(bench, VirtualDetectorStatus::EdgeCapacity);
     }
+    SECTION("Too many edges of a mask and a half-plane")
+    {
+        bench.AddMask(testing::BENCH_DOUBLE_SLIT, {});
+        CheckUnresolved(bench, VirtualDetectorStatus::EdgeCapacity);
+    }
     SECTION("A half-plane in another's edge path")
     {
         // The second screen, half a metre behind the first, also covers the first edge's path to every cell.
@@ -503,7 +515,23 @@ TEST_CASE("A distance field leaves a detector unmeasured instead of being ignore
     inputs.Fields = {&field, 1};
     const renderer::VirtualDetectorSource source = renderer::ResolveVirtualDetectorSource(inputs);
     CHECK(source.Status == VirtualDetectorStatus::FieldGeometry);
-    CHECK(source.LightId == 0);
+    CHECK(source.LightId == testing::BENCH_LIGHT_ID);
+}
+
+TEST_CASE("A scene with too many edges for the detector keeps its light for other estimators",
+          "[renderer][virtual-detector][planar-mask]")
+{
+    DetectorBench bench;
+    bench.Light.Kind = renderer::LightKind::Point;
+    bench.Light.Position = {0, 0, 2};
+    bench.AddMask(testing::BENCH_DOUBLE_SLIT, {});
+    CHECK(renderer::ResolveVirtualDetectorSource(bench.MakeInputs()).Status == VirtualDetectorStatus::Measured);
+    bench.AddSurface(AnalyticSurfaceKind::HalfPlane, {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, -0.5F}});
+    const renderer::VirtualDetectorSource source = renderer::ResolveVirtualDetectorSource(bench.MakeInputs());
+    CHECK(source.Status == VirtualDetectorStatus::EdgeCapacity);
+    CHECK(source.LightId == testing::BENCH_LIGHT_ID);
+    CHECK(source.IsPlaneWave == false);
+    CHECK(source.PositionOrDirectionWorld == bench.Light.Position);
 }
 
 TEST_CASE("Two lit lights leave a detector without a coherence group", "[renderer][virtual-detector]")

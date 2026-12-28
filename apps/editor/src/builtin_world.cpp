@@ -792,17 +792,20 @@ bool CreateWorldObject(WorldDocument& inoutWorld,
                                                    {component, MakeDefaultValues(inoutWorld, component)}},
                                        "Add Virtual Detector");
     }
-    if (preset == QStringLiteral("Analytic Half-Plane"))
+    if (preset == QStringLiteral("Analytic Half-Plane") || preset == QStringLiteral("Analytic Planar Mask"))
     {
         if (inoutWorld.HasBuiltInSchema() == false)
         {
             outError = QStringLiteral("Analytic surface presets require the default World schema.");
             return false;
         }
-        // Upright at the origin: the edge is vertical, the surface covers positive X and its front faces +Z.
+        // Upright at the origin: the edges are vertical and the front faces +Z. The half-plane covers positive X, and
+        // the mask is a 50 mm slit, the component's default openings.
+        const bool isMask = preset == QStringLiteral("Analytic Planar Mask");
         const QString component = GetAnalyticSurfaceComponentId();
         QJsonObject surface = MakeDefaultValues(inoutWorld, component);
-        surface.insert(QStringLiteral("shape"), QStringLiteral("halfPlane"));
+        surface.insert(QStringLiteral("shape"),
+                       isMask == true ? QStringLiteral("planarMask") : QStringLiteral("halfPlane"));
         return inoutWorld.CreateEntity(
             entropy,
             outError,
@@ -810,7 +813,7 @@ bool CreateWorldObject(WorldDocument& inoutWorld,
             outId,
             QJsonObject{{QStringLiteral("transform"), MakeDefaultValues(inoutWorld, QStringLiteral("transform"))},
                         {component, surface}},
-            "Add Analytic Half-Plane");
+            isMask == true ? "Add Analytic Planar Mask" : "Add Analytic Half-Plane");
     }
     if (preset == QStringLiteral("Analytic Sphere") || preset == QStringLiteral("Analytic Plane"))
     {

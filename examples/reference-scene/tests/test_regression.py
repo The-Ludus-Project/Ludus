@@ -39,7 +39,7 @@ class ReportTests(unittest.TestCase):
         hdr = bytearray(256)
         hdr[:8] = b"LUHDR01\0"
         flags = 64 if gpu and self.defect != "traversal" else 1
-        struct.pack_into("<10I", hdr, 8, 1, 8, 1, 256, 2, 2, 2, 1, 3, flags)
+        struct.pack_into("<10I", hdr, 8, 1, regression.acceptance.hdr_module().REFERENCE_PROFILE_VERSION, 1, 256, 2, 2, 2, 1, 3, flags)
         struct.pack_into("<4Q", hdr, 48, 871, 1, 12, 34)
         data = bytearray(regression.HEADER.pack(b"RT1AOV01", 0, 22, 1, 0))
         for sample in (1, 2):

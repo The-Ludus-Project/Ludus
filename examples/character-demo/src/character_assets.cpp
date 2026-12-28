@@ -22,6 +22,7 @@ constexpr foundation::StaticArray<std::string_view, MOTION_COUNT> MOTION_PATHS{{
     "motions/run.json",
     "motions/carry.json",
     "motions/aim.json",
+    "motions/reach.json",
 }};
 
 BorrowedView<const uint8> Borrow(const content::Bytes& bytes) noexcept

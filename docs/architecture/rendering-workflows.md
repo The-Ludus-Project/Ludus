@@ -79,7 +79,9 @@ and [reflects buffer records](../development/render-graph-authoring.md#size-an-o
 [SDK host packing](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values)
 and [SDK publication across frames](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
 are available. A host can also [publish packed records to a named input](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input),
-and the shader reads their active count.
+and the shader reads their active count. For a distance that follows both
+the knife and the source, [compute the field in project C++](../development/render-graph-authoring.md#compute-world-data-in-project-c)
+without changing the graph input.
 
 The [World optical queries](../development/render-graph-authoring.md#resolve-world-optical-geometry)
 and [viewport controls](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)
@@ -255,7 +257,8 @@ Deliver the estimator with a reproducible path and raw linear comparison.
 on the finite slit. [Wave power](../development/editor-workspace.md#measure-wave-power-around-a-pec-screen)
 is a separate CPU conducting-screen diagnostic with its own assumptions.
 The [virtual detector](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)
-measures the complex field and relative power behind analytic half-planes.
+measures the complex field and relative power behind analytic half-planes and
+[planar masks](../development/editor-workspace.md#place-a-planar-mask).
 
 **Proposed.** On the bench, swap only the optical connection. Inspect the
 straight path, admitted boundaries and both legs of a diffracted path.
@@ -301,7 +304,8 @@ where supported.
 [Place a virtual detector](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)
 with its axes, window in metres, resolution and footprint. Moving the inspection
 camera does not move it. It reports the quantity, units, normalization, frame and
-sample positions, and measures one coherent light behind absorbing half-planes.
+sample positions, and measures one coherent light behind absorbing half-planes and
+planar masks.
 
 **Proposed.** Choose a sensor response. Compare a point measurement with area
 integration under a uniform field, then halve the pixel spacing at fixed extent.

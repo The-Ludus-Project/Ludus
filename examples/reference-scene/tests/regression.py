@@ -35,7 +35,8 @@ def read_capture(path, case, mode, counts=None):
     metadata = run["capture"]
     expected = dict(width=size, height=size, target_samples=samples, minimum_samples=samples,
                     maximum_samples=samples, max_depth=case["depth"], seed=case["seed"], roulette_depth=3,
-                    traversal=TRAVERSALS[mode], profile=8, sampler=1, center_rays=False, partial=False)
+                    traversal=TRAVERSALS[mode], profile=acceptance.hdr_module().REFERENCE_PROFILE_VERSION,
+                    sampler=1, center_rays=False, partial=False)
     for key, value in expected.items():
         if metadata.get(key) != value:
             raise ValueError(f"{mode}: expected {key}={value}, got {metadata.get(key)}")
