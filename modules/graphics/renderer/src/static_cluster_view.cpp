@@ -6,6 +6,8 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
+#include "internal/projected_error.h"
+
 namespace ludus::graphics::renderer
 {
 namespace
@@ -32,10 +34,15 @@ float64 ProjectRow(const math::Matrix4& matrix, usize row, math::Vector3d pointW
            static_cast<float64>(matrix.At(row, 2)) * pointWorld.Z + static_cast<float64>(matrix.At(row, W_ROW));
 }
 
+} // namespace
+
 // For two points inside the box, delta(x/w) = (delta x - (x/w) delta w) / w'.
 // Bound both ratios at the corners and the clip displacement by each row's absolute sum.
 // A box reaching the eye plane must split even when its centre projects to a small footprint.
-bool TryProjectError(const StaticCluster& node, const ViewDescription& view, float64& outPixels) noexcept
+bool internal::TryGetPixelScale(math::Vector3d minimumWorld,
+                                math::Vector3d maximumWorld,
+                                const ViewDescription& view,
+                                float64& outPixelsPerMetre) noexcept
 {
     const math::Matrix4& matrix = view.WorldToClip;
     float64 minimumW = 0;
@@ -43,9 +50,9 @@ bool TryProjectError(const StaticCluster& node, const ViewDescription& view, flo
     float64 maximumY = 0;
     for (usize corner = 0; corner < CORNERS; ++corner)
     {
-        const math::Vector3d pointWorld{(corner & 1) == 0 ? node.MinimumWorld.X : node.MaximumWorld.X,
-                                        (corner & 2) == 0 ? node.MinimumWorld.Y : node.MaximumWorld.Y,
-                                        (corner & HIGH_Z) == 0 ? node.MinimumWorld.Z : node.MaximumWorld.Z};
+        const math::Vector3d pointWorld{(corner & 1) == 0 ? minimumWorld.X : maximumWorld.X,
+                                        (corner & 2) == 0 ? minimumWorld.Y : maximumWorld.Y,
+                                        (corner & HIGH_Z) == 0 ? minimumWorld.Z : maximumWorld.Z};
         const float64 w = ProjectRow(matrix, W_ROW, pointWorld);
         if (w <= 0 || math::IsFinite(w) == false)
         {
@@ -64,7 +71,20 @@ bool TryProjectError(const StaticCluster& node, const ViewDescription& view, flo
     const float64 scaleW = GetRowScale(matrix, W_ROW);
     const float64 width = (GetRowScale(matrix, 0) + maximumX * scaleW) * view.LodWidth;
     const float64 height = (GetRowScale(matrix, 1) + maximumY * scaleW) * view.LodHeight;
-    outPixels = math::Max(width, height) * 0.5 * node.ErrorMetres / minimumW;
+    outPixelsPerMetre = math::Max(width, height) * 0.5 / minimumW;
+    return math::IsFinite(outPixelsPerMetre);
+}
+
+namespace
+{
+bool TryProjectError(const StaticCluster& node, const ViewDescription& view, float64& outPixels) noexcept
+{
+    float64 scale = 0;
+    if (internal::TryGetPixelScale(node.MinimumWorld, node.MaximumWorld, view, scale) == false)
+    {
+        return false;
+    }
+    outPixels = scale * node.ErrorMetres;
     return math::IsFinite(outPixels);
 }
 

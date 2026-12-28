@@ -197,6 +197,11 @@ public:
     [[nodiscard]] QString GetHierarchyParent(const QJsonObject& entity) const;
     /// Resolve an accepted transform-only hinge chain. An empty key gives identity.
     [[nodiscard]] foundation::math::TransformTRS GetHingeToWorld(QString key) const;
+    /// Placement of an entity whose transform component the World's preview descriptor names.
+    /// @param binding The descriptor's transform binding: its `component` and semantic `properties` names.
+    /// @param components The entity's component values.
+    /// @return Position, rotation, scale and an identity basis, or an empty object when either input has none.
+    [[nodiscard]] static QJsonObject MakeBoundPlacement(const QJsonObject& binding, const QJsonObject& components);
     /// Local gizmo and sequence placement for a scene slot, built-in primitive or hinge.
     [[nodiscard]] QJsonObject GetObjectPlacement(const QJsonObject& entity) const;
     [[nodiscard]] static QJsonArray MakeGizmoDegrees(foundation::math::Quaternion rotationMesh);

@@ -417,6 +417,71 @@ TEST_CASE("The World viewport shows the World-demo game's sprite pixels at two s
 #endif
 }
 
+TEST_CASE("A sequence sample shows the World demo's actors as posed meshes and their sprites return after it",
+          "[editor][viewport][gpu][sprites][sequencer][.play-native]")
+{
+#if defined(LUDUS_WORLD_DEMO_PLAYER) && (defined(Q_OS_MACOS) || defined(Q_OS_LINUX) || defined(Q_OS_WIN))
+    if (qEnvironmentVariable("LUDUS_EDITOR_VIEWPORT") == QStringLiteral("offscreen") ||
+        QGuiApplication::platformName() == QStringLiteral("offscreen"))
+    {
+        SKIP("Needs a native display plugin that shares the viewport's GPU device with Qt");
+    }
+    const QByteArray world = MakeWorld(2, "art/marker.luspr");
+    Project project;
+    MakeProject(project, world);
+    RenderScene scene;
+    QString error;
+    REQUIRE(LoadScene(project, world, scene, error));
+    // The rightmost sprite object is guard-c, in the image's lower right.
+    const PreviewObject* guardOrNull = nullptr;
+    for (const PreviewObject& object : scene.Objects)
+    {
+        if (object.IsSprite == true &&
+            (guardOrNull == nullptr || object.Transform.Translation.X > guardOrNull->Transform.Translation.X))
+        {
+            guardOrNull = &object;
+        }
+    }
+    REQUIRE(guardOrNull != nullptr);
+
+    WorldWorkspace workspace;
+    workspace.resize(1200, 850);
+    workspace.show();
+    workspace.SetProject(project.Root, 1);
+    REQUIRE(workspace.Open(project.World));
+    RenderPreview& preview = workspace.GetRenderPreview();
+    REQUIRE(AwaitCondition([&preview]() { return preview.Running() == true && preview.Frames() >= 2; }));
+    PreviewViewport* viewport =
+        static_cast<PreviewViewport*>(workspace.findChild<QWidget*>(QStringLiteral("worldViewport")));
+    REQUIRE(viewport != nullptr);
+    const auto showSample = [&](const SequencePreviewSample& sample) {
+        preview.SetSequencePreview(sample);
+        const uint64 shown = viewport->PresentedFrames();
+        REQUIRE(AwaitCondition([&]() { return viewport->PresentedFrames() >= shown + PRESENTED_FRAMES; }));
+        return GrabViewport();
+    };
+    const QImage sprites = showSample({});
+    REQUIRE(sprites.isNull() == false);
+
+    SequencePreviewSample sample;
+    sample.Transforms.insert(guardOrNull->Id, guardOrNull->Transform);
+    const QImage meshes = showSample(sample);
+    CHECK(CountDifferences(meshes, sprites) > 0);
+    sample.HiddenObjects.insert(guardOrNull->Id);
+    const QImage hidden = showSample(sample);
+    // Only the hidden guard changes, so items still match the objects they draw.
+    CHECK(CountDifferences(hidden, meshes) > 0);
+    const QRect rest(0, 0, meshes.width() * 2 / 3, meshes.height());
+    CHECK(CountDifferences(hidden.copy(rest), meshes.copy(rest)) == 0);
+    SaveShot(hidden, QStringLiteral("sprites-sequence"));
+
+    CHECK(CountDifferences(showSample({}), sprites) == 0);
+    workspace.StopPreview();
+#else
+    SKIP("Needs Windows, macOS or Linux, the native GPU preview and the World-demo player");
+#endif
+}
+
 TEST_CASE("A walking World-demo guard steps from slot 2 to 3 and wraps from slot 5 to 0 in the viewport",
           "[editor][play][viewport][gpu][sprites][.play-native]")
 {

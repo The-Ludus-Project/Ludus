@@ -5,7 +5,7 @@
 #endif
 
 #include "internal/world_play_behavior.h"
-#include "internal/world_rotation_timeline.h"
+#include "internal/world_sequence_timeline.h"
 
 #include "internal/document_save.h"
 #include "internal/world_parent_conflict.h"
@@ -1250,7 +1250,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     files->addWidget(mImportReportToggleOrNull);
     header->addLayout(files);
     header->addLayout(playNotice);
-    initializeRotationTimeline(*files, *header);
+    initializeSequenceTimeline(*files, *header);
     QHBoxLayout* previewRow = new QHBoxLayout;
     ImportPreview_ = new QPlainTextEdit(this);
     ImportPreview_->setObjectName(QStringLiteral("worldImportPreview"));
@@ -3032,9 +3032,9 @@ void WorldWorkspace::SceneVerified(bool accepted)
 void WorldWorkspace::SaveAndRequestPlay(PlayMode mode)
 {
     mComparisonPanel->StopPreview();
-    if (mRotationTimelineOrNull != nullptr)
+    if (mSequenceTimelineOrNull != nullptr)
     {
-        mRotationTimelineOrNull->StopPreview();
+        mSequenceTimelineOrNull->StopPreview();
     }
     mPlaySaveGeneration = DocumentGeneration_;
     mPlaySaveMode = mode;
@@ -8068,7 +8068,7 @@ bool WorldWorkspace::Recover()
 }
 WorldWorkspace::WorldCloseDecision WorldWorkspace::requestCloseDecision()
 {
-    if (mRotationTimelineOrNull != nullptr && mRotationTimelineOrNull->ConfirmDiscard() == false)
+    if (mSequenceTimelineOrNull != nullptr && mSequenceTimelineOrNull->ConfirmDiscard() == false)
     {
         return WorldCloseDecision::Cancel;
     }
@@ -8180,9 +8180,9 @@ RenderPreview& WorldWorkspace::GetRenderPreview() noexcept
 PlayViewportStartResult WorldWorkspace::beginPlayInViewport()
 {
     mComparisonPanel->StopPreview();
-    if (mRotationTimelineOrNull != nullptr)
+    if (mSequenceTimelineOrNull != nullptr)
     {
-        mRotationTimelineOrNull->StopPreview();
+        mSequenceTimelineOrNull->StopPreview();
     }
     if (Document_.Loaded() == true && Document_.HasBuiltInSchema() == true && Render_->isHidden() == true &&
         Scene_->PreviewRunning() == true)

@@ -116,6 +116,8 @@ struct PreviewObject final
     /// Drawn by RenderScene::Sprites in the Albedo view, where this object's mesh is omitted. Picking, bounds and
     /// every other view keep using the mesh.
     bool IsSprite = false;
+    /// Set only in a Sequencer preview copy: the object keeps its index and identity but draws nothing.
+    bool IsSequenceHidden = false;
     /// One immutable World generation per species variant shared by all its mesh parts.
     foundation::SharedPtr<const graphics::renderer::FoliageStand> FoliageOrNull = nullptr;
     /// Authored coarse part, used only for a positive projected diameter threshold.

@@ -43,7 +43,6 @@ constexpr usize STITCH_CASE = 2;
 constexpr usize MOTION_NEAR_CASE = 3;
 constexpr usize MOTION_FAR_CASE = 4;
 constexpr usize CASE_COUNT = MOTION_FAR_CASE + 1;
-constexpr float32 STITCH_HEIGHT_METRES = 4;
 constexpr usize MAX_MATERIALS = LAGAZUOI_MATERIAL_COUNT;
 constexpr uint32 SDK_MOTION_HALF_STEPS = 8;
 constexpr int32 METRIC_MILLI_SCALE = 1000;
@@ -87,6 +86,9 @@ rhi::DeviceHandle gDevice;
 rhi::SurfaceHandle gSurface;
 TerrainStaticRenderer gRenderer;
 TerrainScene gScene;
+usize gStitchFrame = 0;
+TerrainCutReplay gReplay;
+Array<uint8> gOrdinary;
 Array<uint8> gClasses;
 StaticArray<StaticArray<MaterialTexture, MAX_MATERIALS>, CASE_COUNT> gTextures{};
 StaticArray<TerrainMaterialTexture, MAX_MATERIALS> gMaterials{};
@@ -162,6 +164,7 @@ void ReportMotion(int32, int32, int32, int32, int32, int32, int32, int32) noexce
 
 void DestroyResources() noexcept
 {
+    gReplay.Destroy(gDevice);
     gRenderer.Destroy(gDevice);
     for (StaticArray<MaterialTexture, MAX_MATERIALS>& textures : gTextures)
     {
@@ -236,8 +239,9 @@ template <typename Handle>
     {
         return {MOTION_TILE_COLORS.GetData(), MOTION_MATERIAL_COUNT};
     }
-    return gCase == 0 ? BorrowedView<const SceneColor>{LAGAZUOI_MATERIAL_COLORS.GetData(), LAGAZUOI_MATERIAL_COUNT}
-                      : BorrowedView<const SceneColor>{BLEND_MATERIAL_COLORS.GetData(), BLEND_MATERIAL_COUNT};
+    return gCase == 0 || gCase == STITCH_CASE
+               ? BorrowedView<const SceneColor>{LAGAZUOI_MATERIAL_COLORS.GetData(), LAGAZUOI_MATERIAL_COUNT}
+               : BorrowedView<const SceneColor>{BLEND_MATERIAL_COLORS.GetData(), BLEND_MATERIAL_COUNT};
 }
 
 [[nodiscard]] uint16 GetMaterialId(usize index) noexcept
@@ -246,7 +250,7 @@ template <typename Handle>
     {
         return MOTION_TILE_MATERIAL_IDS[index];
     }
-    return gCase == 0 ? static_cast<uint16>(index + 1) : BLEND_MATERIAL_IDS[index];
+    return gCase == 0 || gCase == STITCH_CASE ? static_cast<uint16>(index + 1) : BLEND_MATERIAL_IDS[index];
 }
 
 void Advance() noexcept
@@ -291,7 +295,7 @@ void Advance() noexcept
         else
         {
             const bool isBuilt =
-                gCase == STITCH_CASE ? TryBuildStitchScene(STITCH_HEIGHT_METRES, gScene)
+                gCase == STITCH_CASE ? TryBuildStitchScene(gStitchFrame, gScene)
                 : gCase == 0 ? TryBuildLagazuoiScene(gScene) == true && TryCastLagazuoiOracle(gScene, gClasses) == true
                              : TryBuildBlendScene(gScene);
             if (isBuilt == false)
@@ -450,11 +454,14 @@ void Advance() noexcept
                     return;
                 }
             }
-            gLastStatus = gRenderer.TryLoadRevision(gDevice, input);
-            if (gLastStatus != TerrainRenderStatus::Success)
+            if (gCase != STITCH_CASE || (gStitchFrame < STITCH_FRAMES && gStitchFrame % STITCH_ANGLES == 0))
             {
-                Stop(Failure::Load);
-                return;
+                gLastStatus = gRenderer.TryLoadRevision(gDevice, input);
+                if (gLastStatus != TerrainRenderStatus::Success)
+                {
+                    Stop(Failure::Load);
+                    return;
+                }
             }
             gLastStatus = gRenderer.TrySetView(gDevice,
                                                {
@@ -486,7 +493,9 @@ void Advance() noexcept
             Stop(Failure::Poll);
             return;
         }
-        if (gCase == STITCH_CASE && gRenderer.GetStatistics().Triangles != STITCH_TRIANGLES)
+        if (gCase == STITCH_CASE &&
+            ((gStitchFrame < STITCH_FRAMES && gRenderer.GetStatistics().Triangles != STITCH_TRIANGLES) ||
+             (gStitchFrame == STITCH_FRAMES && gRenderer.GetStatistics().Patches != 2)))
         {
             Stop(Failure::Poll);
             return;
@@ -500,6 +509,11 @@ void Advance() noexcept
         const uint32 width = isMotion == true ? MOTION_VIEW_WIDTH : SCENE_WIDTH;
         const uint32 height = isMotion == true ? MOTION_VIEW_HEIGHT : SCENE_HEIGHT;
         const usize rowBytes = isMotion == true ? MOTION_IMAGE_ROW_BYTES : SCENE_ROW_BYTES;
+        if (gOrdinary.IsEmpty() == false &&
+            (IsReady(gReplay.Vertices, Failure::Record) == false || IsReady(gReplay.Indices, Failure::Record) == false))
+        {
+            return;
+        }
         if (IsReady(attachment, Failure::Frame) == false)
         {
             return;
@@ -523,7 +537,7 @@ void Advance() noexcept
             Stop(Failure::Frame);
             return;
         }
-        gLastStatus = gRenderer.Record(gDevice);
+        gLastStatus = gOrdinary.IsEmpty() == true ? gRenderer.Record(gDevice) : gReplay.Record(gDevice, gRenderer);
         if (rhi::EndFrame(gDevice) != rhi::DeviceStatus::Ready || gLastStatus != TerrainRenderStatus::Success)
         {
             Stop(Failure::Record);
@@ -602,7 +616,7 @@ void Advance() noexcept
         }
         else
         {
-            gComparison = gCase == STITCH_CASE ? CompareStitchImage(pixels.AsView())
+            gComparison = gCase == STITCH_CASE ? CompareStitchImage(pixels.AsView(), gStitchFrame == STITCH_FRAMES)
                           : gCase == 0         ? CompareLagazuoiImage(pixels.AsView(), gClasses.AsView())
                                                : CompareBlendImage(pixels.AsView());
             ReportCase(static_cast<int32>(gCase),
@@ -624,6 +638,41 @@ void Advance() noexcept
             if (gComparison.Mismatches != 0)
             {
                 Stop(Failure::Image);
+                return;
+            }
+        }
+        if (gCase == STITCH_CASE)
+        {
+            if (gOrdinary.IsEmpty() == true)
+            {
+                if (gReplay.TryPrepare(gDevice, gRenderer, gScene) == false)
+                {
+                    Stop(Failure::Record);
+                    return;
+                }
+                gOrdinary = Move(pixels);
+                gStage = Stage::Draw;
+                return;
+            }
+            for (usize i = 0; i < pixels.GetSize(); ++i)
+            {
+                if (pixels[i] != gOrdinary[i])
+                {
+                    Stop(Failure::Image);
+                    return;
+                }
+            }
+            gReplay.Destroy(gDevice);
+            gOrdinary.Clear();
+            ++gStitchFrame;
+            if (gStitchFrame < STITCH_VIEWS)
+            {
+                if (TryBuildStitchScene(gStitchFrame, gScene) == false)
+                {
+                    Stop(Failure::Scene);
+                    return;
+                }
+                gStage = Stage::LoadRevision;
                 return;
             }
         }

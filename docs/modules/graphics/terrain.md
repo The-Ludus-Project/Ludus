@@ -588,7 +588,7 @@ CPU ray cast of the decoded pages. It also checks a two-material blend against
 its analytic ramp.
 
 The scenes and their oracles live in `tests/terrain_static_scenes.h` and
-`tests/terrain_motion_precision.h`, without Catch2 or device calls, so the
+`tests/terrain_motion_precision.h`. The scene builders are independent of the device. The
 native suite, the saved World viewport test, and the installed-SDK native and
 browser consumer compare the same frames against the same oracles.
 
@@ -602,8 +602,8 @@ on SwiftShader (WebGPU and WebGL 2). Results go in the
 ### Browser acceptance
 
 `tests/sdk_consumer/terrain_static.cpp` builds against the installed SDK. It
-draws the Lagazuoi crop, the palette ramp, a grazing stitched cut with an
-opening, and the near-zero and 50 km T2 motion-precision passes through one
+draws the Lagazuoi crop, the palette ramp, the stitched sweep and grouped
+replay below, and the near-zero and 50 km T2 motion-precision passes through one
 renderer. Each revision replaces the previous one through `Poll`. It runs one
 preparation stage per animation frame. In a browser build its page is part of
 the raster consumer artifact. `terrain-static-browser-test.mjs` in the `raster`
@@ -631,21 +631,82 @@ their own ledger rows. Natively the same consumer is the
 
 ## Regular terrain grids in scene meshes
 
-The Editor enables distance LOD for perspective raster views. Games opt in with
-`ViewDescription::EnableLod` and the physical viewport width and height.
-An authored `LodGeometry` takes precedence. Reference and shadow views retain
-the original triangles.
+The Editor enables terrain LOD for ordinary raster views. Games opt in with
+`ViewDescription::EnableLod`, the physical `LodWidth` and `LodHeight`, and
+the camera's world position and projection. An authored `LodGeometry` takes
+precedence. Reference and shadow views retain the original triangles.
 
-For independent selection, export one mesh per square tile with normals,
-equal positive X and Z spacing, and row-major positions. Each side needs at
-least 32 cells and a multiple of four. With row stride `n` and first corner
-`i`, emit each cell as `(i, i+n, i+1)` and `(i+1, i+n, i+n+1)`.
-The renderer checks the entire layout at upload. Irregular tiles and meshes
-without room for additional indices retain full detail.
+Export one mesh per square tile with normals, equal positive X and Z spacing,
+and row-major positions. Use at least 20 cells per side and a multiple of
+four. With row stride `n` and first corner `i`, use the same diagonal throughout.
 
-Each tile shares its vertices across three index ranges. As the distance from
-the eye to the nearest point of its world bounds exceeds one quarter and one
-half of the viewport height times the grid spacing, its interior steps by two
-and four samples respectively. All ranges keep every outer edge segment.
-Adjacent tiles must supply matching border positions and normals. Camera
-motion selects ranges without rebuilding meshes or changing collision data.
+| Grid | First triangle | Second triangle |
+| --- | --- | --- |
+| World preview | `i, i+n, i+1` | `i+1, i+n, i+n+1` |
+| Cooked terrain | `i, i+n+1, i+1` | `i, i+n, i+n+1` |
+
+The renderer validates the mesh at upload. Missing cells, an irregular grid
+or insufficient index space leave the original draw intact. Adjacent meshes
+must supply matching perimeter positions and normals. Each reduced range
+keeps every perimeter sample, then steps inward in four-cell blocks through
+strides 1, 2 and optionally 4. The finer block stitches to its neighbour.
+`TryAppendTerrainGridCut` builds one such index range and measures its actual
+triangles against the uploaded surface, including half-cell intersections.
+
+For a perspective view, the nearest distance to the tile bounds must exceed
+one quarter of the viewport height times the world grid spacing for stride 2
+and one half for stride 4. Orthographic views skip this distance test. Both
+projections require the transformed error to fit two physical pixels on
+each axis and `MaximumTerrainErrorMetres` (default 0.05 m). A box reaching
+the eye plane stays at full detail. Feed back `SelectedLods` by source ID
+through `SceneItem::PreviousLod` for pixel hysteresis. With the default
+`LodHysteresis`, entry requires at most 1.8 pixels and retention allows 2.
+
+Read `ViewReport::TerrainErrorMetres` and `TerrainErrorPixels` for the
+largest selected bounds. Set the metre limit to zero for full resolution.
+This allowance covers visual displacement from uploaded triangles. Reserve
+any source quantization or collision error separately. Camera motion selects
+existing ranges without changing collision data.
+
+### Verify stitched terrain and submission cost
+
+Run `ludus_graphics_terrain_tests`, `ludus_renderer_tests` and
+`ludus_graphics_terrain_gpu_tests`. The CPU tests check paired triangle
+edges, both diagonals, the 16 masks, decoded overlay bounds, viewport and
+field-of-view changes, and offscreen traversal. A quantized 4 m spike and
+a broad tent of equal height exercise two grazing distances. A two-refinement
+budget forces stride 4 on both patches. A hard 4 cm limit then rejects that
+budget and leaves the published cut intact.
+
+The native World renderer compares reduced and finest images at three eye
+heights (4, 8 and 16 m at 80 m horizontal distance), before and after one
+interior edit beside a shared ridge. The static adapter and installed SDK
+draw the same scene at strides 1, 1, 2 and 4 with a one-cell hole and four
+distinct material channels. They also crop to the last two patches. The
+test candidate copies the published patch index ranges into one 16-bit
+list, preserving order and relocating indices into a single copy of the
+same vertices. Each pixel must identify its expected patch or the opening.
+The grouped and ordinary images must agree byte for byte. Native tests repeat
+the comparison against a reverse-Z depth clear of 0.6.
+
+To print the timings, run the GPU executable with `"Resident terrain*" -s`.
+The following single sweep used Clang 23, Development, Vulkan on Mesa 25.0.7
+lavapipe, Debian 13, at 160 × 120. The table shows medians across the six
+full views including first use, then one sparse view. Per-view preparation
+includes view setup and publication. The grouped figures add page decode,
+repacking, upload and buffer readiness. Recording measures CPU time inside
+the draw calls. GPU timestamps cover the whole frame before readback.
+
+| Cut | Submission | Packets | Preparation (µs) | Recording (µs) | Extra index bytes | GPU (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Full | Ordinary | 4 | 150 | 17.4 | 0 | 1.52 |
+| Full | Grouped | 1 | 547 | 8.4 | 11,000 | 1.31 |
+| Sparse | Ordinary | 2 | 99 | 11.6 | 0 | 1.01 |
+| Sparse | Grouped | 1 | 310 | 8.2 | 600 | 0.84 |
+
+Both grouped cases also allocate 84,672 vertex bytes. The extra preparation
+exceeded the recording savings, so ordinary submission remains the default.
+These software timings do not qualify the
+[resident workload](../../architecture/world-budgets.md#resident-baseline)
+on physical hardware. [#3597](https://github.com/The-Ludus-Project/Ludus/issues/3597)
+tracks that target.
