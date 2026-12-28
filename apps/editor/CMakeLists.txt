@@ -1385,6 +1385,9 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/wave_power.h
         src/detector_measurement.cpp
         src/detector_view.cpp
+        src/detector_sweep.cpp
+        src/detector_inspector.cpp
+        src/internal/detector_sweep.h
         src/internal/detector_measurement.h
         src/world_power_budget.cpp
         src/world_power_budget_view.cpp
@@ -2733,6 +2736,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_measurement_filter
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
+        string(APPEND editor_shard_filter "~[detector-sweep]")
+        add_test(NAME ludus_editor_detector_sweep COMMAND ludus_editor_tests "[detector-sweep]" --durations yes)
+        set_tests_properties(ludus_editor_detector_sweep PROPERTIES LABELS "unit;editor"
+            TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
         add_test(NAME ludus_editor_voxel_edits COMMAND ludus_editor_tests "[voxel-edit]~[world-grid-save]")
         set_tests_properties(ludus_editor_voxel_edits PROPERTIES LABELS "unit;editor"
             TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")

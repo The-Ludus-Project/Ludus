@@ -253,12 +253,12 @@ is a separate CPU conducting-screen diagnostic with its own assumptions.
 The [virtual detector](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)
 measures the complex field and relative power behind analytic half-planes.
 
-**Proposed.** On the bench, swap only the optical connection. Inspect the
-straight path, admitted boundaries and both legs of a diffracted path.
-Plot real and imaginary field, phase and relative power along the same
-detector row. Move the mesh blocker into one leg and inspect the rejected
-term. Give the sensor researcher the complex field, wavelength, boundary
-condition, phase convention and coherence groups before display conversion.
+[Inspect a detector row](../development/editor-workspace.md#inspect-a-detector-row-and-sweep-the-opening)
+to plot the complex field, phase and relative power. Select the direct path
+and each diffraction leg, then move a mesh into one leg and measure again.
+Save the field with wavelength, boundary, phase and coherence metadata.
+
+**Proposed.** Swap just the optical connection on the bench.
 
 ### Materials
 
@@ -296,10 +296,12 @@ with its axes, window in metres, resolution and footprint. Moving the inspection
 camera does not move it. It reports the quantity, units, normalization, frame and
 sample positions, and measures one coherent light behind absorbing half-planes.
 
-**Proposed.** Choose a sensor response. Compare a point measurement with area
-integration under a uniform field, then halve the pixel spacing at fixed extent.
-Refuse to combine relative power with camera radiance without
-a defined response and conversion.
+[Sweep a slit](../development/editor-workspace.md#inspect-a-detector-row-and-sweep-the-opening)
+at two resolutions and compare point and area means under a uniform field.
+Relative power and camera radiance cannot be compared directly.
+
+**Proposed.** Choose a calibrated sensor response for unit conversion and
+compare overlapping physical regions on grids without shared cell centres.
 
 ### Reconstruction
 
@@ -789,8 +791,9 @@ inspector must not alter accumulation or sampling order.
 The [bounded rendering experiment workflow](../development/editor-workspace.md#save-and-replay-bounded-rendering-experiments)
 extends the [capture workflow](render-graph-frame-capture.md) with a reusable
 `.luexperiment.json` recipe separate from each immutable result set. A saved
-comparison remains readable without a build or the original GPU. Planar
-detector sweeps remain proposed for [#3700](https://github.com/The-Ludus-Project/Ludus/issues/3700).
+comparison remains readable without a build or the original GPU. The
+[Detector inspector](../development/editor-workspace.md#inspect-a-detector-row-and-sweep-the-opening)
+has its own relative-power recipe and raw result set for the single slit.
 
 | Recipe | Frozen result |
 | --- | --- |

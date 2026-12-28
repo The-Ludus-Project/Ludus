@@ -5829,6 +5829,60 @@ measurement of the same detector. An edited World makes the shown measurement st
 [What a cell holds](render-graph-authoring.md#what-a-cell-holds) defines the values,
 and [Virtual detector limits](render-graph-authoring.md#virtual-detector-limits) lists what is not measured.
 
+#### Inspect a detector row and sweep the opening
+
+In the native Editor, measure the [shipped single slit](#measure-the-shipped-knife-edge-and-slit).
+Select a cell in **Reference… → Detector** and press Enter or choose **Inspect row & sweep…**.
+Without a selection the inspector starts at the middle column and row. The inspector
+keeps a snapshot. Use **Column** and **Row** to move the marker with the arrow keys.
+Columns increase along the displayed world X axis of the detector, rows along its Y
+axis. The selected coordinate is in world metres.
+
+Read the plots from top to bottom as real field, imaginary field, wrapped phase in
+degrees and relative power. The first three describe the centre. Power uses the
+reported footprint. Each plot has its own vertical scale. A zero complex field has
+**undefined** phase even when area power is positive. Gaps mark missing values or
+a phase wrap. An unresolved cell shows the cause instead of a measurement.
+
+Use the path selector below the plots to inspect the direct term or either leg
+through an edge. Each candidate shows its half-plane ID, diffraction point in
+metres and complex amplitude before blocking. An earlier rejection can leave a
+later leg untested. The centre records do not describe every area sample.
+New CPU `.ludetector` files keep these records. Older measurements still open.
+
+To isolate a blocker, select column 60, row 60 in the supplied slit. Set **Other
+geometry** to **Block Only**. Add a cube with scale 0.004 on each axis and position
+(1, 0, −0.5) m. Measure, then move the cube to (−0.0125, 0, −0.5) m and measure
+again. The path from the left edge to the detector is blocked. The direct and
+right-edge terms survive. At z = 0.25 m the cube instead blocks the incident leg.
+Orbit the viewport and measure again to compare the same coordinate. Remove the
+cube before sweeping.
+
+1. Return to the clean slit and measure. Inspect its middle cell. Keep the default
+   alternate grid of 61 × 61. **Save recipe…** writes a detector-specific
+   `.luexperiment.json` with the scene revision, wavelength, position, grids,
+   widths, measurement space and sample count. Use the Detector inspector to
+   replay this recipe. Camera captures have different units.
+2. Choose **Run sweep**. The CPU reference moves the two screens symmetrically
+   in a copy of the World. It measures a 25, 50 and 100 mm opening on both grids
+   at 5 mm wavelength. The slit has finite width and unbounded edges parallel to
+   world Y. Use two outward-facing half-planes along world X at the same Z with
+   one coherent light and no other geometry.
+3. Switch trials at the top to compare power and the full row. Column and row
+   60 on the original grid correspond to 30 on the alternate grid. Off-centre
+   selections must also land exactly on both grids. Each normalized centre
+   fraction `(index + 0.5) / count` must match. The inspector refuses a mismatch.
+4. The last two trials remove the screens on the alternate grid. A point at
+   the centre and the mean of four midpoint powers over the area both give 1
+   under this uniform relative field. The area mean is neither the integral
+   over the cell nor the squared magnitude of a mean amplitude.
+5. **Save results…** writes the recipe and every raw measurement to a new JSON
+   file. **Open / replay…** opens those results without a World or GPU. Opening
+   a recipe runs it against the matching World snapshot. Reopen the original
+   World if its revision changed. Relative power has unit 1. Comparing it with
+   camera radiance requires a sensor response and conversion, which this
+   inspector does not supply.
+
 #### Measure the shipped knife edge and slit
 
 `tests/scenes/diffraction/virtual-detector` holds two Worlds that are ready to measure.

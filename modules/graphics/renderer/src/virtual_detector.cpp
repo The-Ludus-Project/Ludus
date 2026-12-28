@@ -165,7 +165,8 @@ DetectorSample MakeUnresolved(VirtualDetectorStatus status) noexcept
     return sample;
 }
 /// scene_detector.slang MeasureSceneDetectorPoint in binary64, without its bound on binary32 phases.
-DetectorSample MeasurePoint(const DetectorScene& scene, math::Vector3d receiverWorld) noexcept
+DetectorSample
+MeasurePoint(const DetectorScene& scene, math::Vector3d receiverWorld, DetectorPaths* pathsOrNull) noexcept
 {
     const VirtualDetectorSource& source = scene.Source;
     const math::Vector3d sourceWorld = GetSourceVector(source);
@@ -199,16 +200,34 @@ DetectorSample MeasurePoint(const DetectorScene& scene, math::Vector3d receiverW
             LUDUS_DETECTOR_SEGMENT_MARGIN * math::Max(scaleWorld, MeasureCoordinateScale(field.PointWorld));
         const DetectorSegment sourceLeg = MakeSourceSegment(source, field.PointWorld, marginWorld);
         const DetectorSegment receiverLeg = MakeSegment(field.PointWorld, receiverWorld, marginWorld);
-        if (IsBlockedByAnalytic(scene, sourceLeg, true, index) == true ||
-            IsBlockedByAnalytic(scene, receiverLeg, true, index) == true)
+        DetectorEdgePath candidate;
+        DetectorEdgePath& path = pathsOrNull == nullptr ? candidate : pathsOrNull->Edges[pathsOrNull->EdgeCount++];
+        path.SourceId = scene.Surfaces[index].SourceId;
+        path.PointWorld = field.PointWorld;
+        path.Field = field.Field;
+        if (IsBlockedByAnalytic(scene, sourceLeg, true, index) == true)
         {
+            path.Incident = DetectorLeg::Screen;
+            return MakeUnresolved(VirtualDetectorStatus::MultipleDiffraction);
+        }
+        if (IsBlockedByAnalytic(scene, receiverLeg, true, index) == true)
+        {
+            path.Outgoing = DetectorLeg::Screen;
             return MakeUnresolved(VirtualDetectorStatus::MultipleDiffraction);
         }
         bool isBlocked = false;
         Status status = TestGeometry(scene, sourceLeg, isBlocked);
-        if (status == Status::Ready && isBlocked == false)
+        if (status == Status::Ready)
         {
-            status = TestGeometry(scene, receiverLeg, isBlocked);
+            path.Incident = isBlocked == true ? DetectorLeg::Geometry : DetectorLeg::Clear;
+            if (isBlocked == false)
+            {
+                status = TestGeometry(scene, receiverLeg, isBlocked);
+                if (status == Status::Ready)
+                {
+                    path.Outgoing = isBlocked == true ? DetectorLeg::Geometry : DetectorLeg::Clear;
+                }
+            }
         }
         if (status != Status::Ready)
         {
@@ -237,6 +256,10 @@ DetectorSample MeasurePoint(const DetectorScene& scene, math::Vector3d receiverW
         {
             return MakeUnresolved(VirtualDetectorStatus::QueryFailure);
         }
+        if (pathsOrNull != nullptr)
+        {
+            pathsOrNull->Direct = isBlocked == true ? DetectorLeg::Geometry : DetectorLeg::Clear;
+        }
         if (isBlocked == true)
         {
             if (isBlockOnly == false)
@@ -247,11 +270,15 @@ DetectorSample MeasurePoint(const DetectorScene& scene, math::Vector3d receiverW
             result.IsDirectVisible = false;
         }
     }
+    else if (pathsOrNull != nullptr)
+    {
+        pathsOrNull->Direct = DetectorLeg::Screen;
+    }
     result.Field = result.DiffractedField;
     result.Field.Real += result.IsDirectVisible == true ? 1 : 0;
     return result;
 }
-VirtualDetectorCell MeasureCell(const DetectorScene& scene, uint32 cellIndex) noexcept
+VirtualDetectorCell MeasureCell(const DetectorScene& scene, uint32 cellIndex, DetectorPaths* pathsOrNull) noexcept
 {
     VirtualDetectorCell cell;
     cell.PositionWorld = GetVirtualDetectorSamplePosition(scene.Detector, cellIndex, 0);
@@ -266,8 +293,9 @@ VirtualDetectorCell MeasureCell(const DetectorScene& scene, uint32 cellIndex) no
     bool hasBlockedPath = false;
     for (uint32 index = 0; index < samples; ++index)
     {
-        const DetectorSample sample =
-            MeasurePoint(scene, GetVirtualDetectorSamplePosition(scene.Detector, cellIndex, index));
+        const DetectorSample sample = MeasurePoint(scene,
+                                                   GetVirtualDetectorSamplePosition(scene.Detector, cellIndex, index),
+                                                   index == 0 ? pathsOrNull : nullptr);
         if (sample.Status != VirtualDetectorStatus::Measured)
         {
             cell.Status = sample.Status;
@@ -441,7 +469,15 @@ Status MeasureVirtualDetector(const RenderGraphSceneDescription& scene,
                               usize byteBudget,
                               BorrowedView<VirtualDetectorCell> outCells) noexcept
 {
-    if (scene.Inputs.DetectorOrNull == nullptr ||
+    return MeasureVirtualDetectorPaths(scene, byteBudget, outCells, {});
+}
+Status MeasureVirtualDetectorPaths(const RenderGraphSceneDescription& scene,
+                                   usize byteBudget,
+                                   BorrowedView<VirtualDetectorCell> outCells,
+                                   BorrowedView<DetectorPaths> outPaths) noexcept
+{
+    if (outPaths.IsValid() == false || (outPaths.IsEmpty() == false && outPaths.GetSize() != outCells.GetSize()) ||
+        scene.Inputs.DetectorOrNull == nullptr ||
         ValidateVirtualDetector(*scene.Inputs.DetectorOrNull) != VirtualDetectorError::None ||
         outCells.IsValid() == false ||
         outCells.GetSize() != usize{scene.Inputs.DetectorOrNull->Columns} * scene.Inputs.DetectorOrNull->Rows)
@@ -468,7 +504,12 @@ Status MeasureVirtualDetector(const RenderGraphSceneDescription& scene,
     };
     for (usize index = 0; index < outCells.GetSize(); ++index)
     {
-        outCells[index] = MeasureCell(frozen, static_cast<uint32>(index));
+        DetectorPaths* pathsOrNull = outPaths.IsEmpty() == true ? nullptr : &outPaths[index];
+        if (pathsOrNull != nullptr)
+        {
+            *pathsOrNull = {};
+        }
+        outCells[index] = MeasureCell(frozen, static_cast<uint32>(index), pathsOrNull);
     }
     return Status::Ready;
 }

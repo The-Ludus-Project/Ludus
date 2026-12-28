@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/rhi/raster.h>
 
@@ -143,6 +144,40 @@ struct VirtualDetectorCell final
 [[nodiscard]] rhi::RasterStatus MeasureVirtualDetector(const RenderGraphSceneDescription& scene,
                                                        foundation::usize byteBudget,
                                                        foundation::BorrowedView<VirtualDetectorCell> outCells) noexcept;
+/// Visibility of one segment in a CPU centre sample. Queries short-circuit on a rejected path.
+enum class DetectorLeg : foundation::uint8
+{
+    Untested, ///< An earlier test stopped the query.
+    Clear,    ///< The segment contributes to an admitted path if its other leg is also clear.
+    Screen,   ///< An analytic half-plane occludes the segment.
+    Geometry, ///< A mesh or other non-diffracting surface occludes the segment.
+};
+/// A single diffraction candidate before visibility tests, relative to the unobstructed source.
+struct DetectorEdgePath final
+{
+    foundation::uint64 SourceId = 0;              ///< Half-plane instance.
+    foundation::math::Vector3d PointWorld{};      ///< Stationary point on the edge in metres.
+    WaveField Field{};                            ///< Complex term before blocking. Only two clear legs admit it.
+    DetectorLeg Incident = DetectorLeg::Untested; ///< Source to edge.
+    DetectorLeg Outgoing = DetectorLeg::Untested; ///< Edge to detector.
+};
+/// Optional CPU diagnostics for the centre only, independent of the power quadrature.
+struct DetectorPaths final
+{
+    DetectorLeg Direct = DetectorLeg::Untested; ///< Straight source to detector segment.
+    foundation::uint32 EdgeCount = 0;           ///< Number of evaluated candidates, possibly partial on rejection.
+    foundation::StaticArray<DetectorEdgePath, MAX_VIRTUAL_DETECTOR_EDGES> Edges{}; ///< In scene order.
+};
+/// MeasureVirtualDetector with visibility diagnostics from the same queries, without additional rays.
+/// @param scene Scene borrowed for the blocking call, as for MeasureVirtualDetector.
+/// @param byteBudget Host scene budget in bytes.
+/// @param outCells One value per detector cell in row order.
+/// @param outPaths Either empty or one record per cell. Both outputs are unchanged on failure.
+/// @return As for MeasureVirtualDetector, or InvalidDescription for an invalid path view.
+[[nodiscard]] rhi::RasterStatus MeasureVirtualDetectorPaths(const RenderGraphSceneDescription& scene,
+                                                            foundation::usize byteBudget,
+                                                            foundation::BorrowedView<VirtualDetectorCell> outCells,
+                                                            foundation::BorrowedView<DetectorPaths> outPaths) noexcept;
 /// One cell record of a graph's detector buffer, with the metadata that identifies its measurement.
 struct VirtualDetectorRecord final
 {

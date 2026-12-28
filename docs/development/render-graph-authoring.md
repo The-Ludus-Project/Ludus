@@ -7191,6 +7191,12 @@ Detector tab compares its cells with the CPU reference.
 (`ludus/graphics/renderer/virtual_detector.hpp`). It sets the window's centre, two
 unit axes, size in metres, columns and rows, footprint samples and wavelength.
 `MeasureVirtualDetector` is the binary64 CPU reference.
+`MeasureVirtualDetectorPaths` can also write one `DetectorPaths` per cell.
+It records the existing centre queries in order, including untested legs after
+an early exit. An edge field is the candidate before visibility. Both legs
+must pass for it to contribute. These optional CPU diagnostics leave the GPU
+record layout and the power quadrature unchanged. See
+[Inspect a detector row](editor-workspace.md#inspect-a-detector-row-and-sweep-the-opening).
 
 **In a shader.** `scene_shader.luslh` declares the same measurement for any ray graph
 whose providers include `Analytic`:
