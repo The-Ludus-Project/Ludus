@@ -216,10 +216,13 @@ def capture_world(*, editor, root, world, camera_path, applied_world, destinatio
     return read_json(Path(destination) / 'world.json', MAX_WORLD_MANIFEST_BYTES, 'World capture manifest')
 
 
+# Every field of the Editor's capture. apps/editor/tests/device_world_capture_tests.cpp holds the Editor to this list.
+WORLD_CAPTURE_FIELDS = ('version', 'world', 'worldSha256', 'savedWorldSha256', 'savedFileSha256', 'sceneSha256',
+                        'camera', 'artifacts', 'materialSlots', 'objects', 'meshes', 'textures', 'lights', 'foliage')
+
+
 def validate_world_capture(capture, world, scene):
-    build.keys(capture, ('version', 'world', 'worldSha256', 'savedWorldSha256', 'savedFileSha256', 'sceneSha256',
-                         'camera', 'artifacts', 'materialSlots', 'objects', 'meshes', 'textures', 'lights'),
-               'World capture manifest')
+    build.keys(capture, WORLD_CAPTURE_FIELDS, 'World capture manifest')
     require(capture['version'] == 1 and capture['world'] == world and is_digest(capture['worldSha256']) and
             is_digest(capture['sceneSha256']) and is_digest(capture['savedWorldSha256']) and
             is_digest(capture['savedFileSha256']),
