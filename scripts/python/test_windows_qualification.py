@@ -87,16 +87,17 @@ class WindowsQualificationTests(unittest.TestCase):
 
     def test_both_lanes_require_the_dxil_frame_and_shader_suites(self):
         self.assertIn("ludus_render_graph_dxil_tests", qualification.SHARDED_TARGET_TESTS)
-        dxil_tests = ("ludus_render_graph_dxil_skin_parity", "ludus_render_graph_dxil_deferred_shadow_parity",
-                      "ludus_render_graph_dxil_system_warp_tests", "ludus_renderer_render_tests",
-                      "ludus_shader_language_target_tests", "ludus_shader_target_dxil")
+        required_common = ("ludus_render_graph_dxil_skin_parity", "ludus_render_graph_dxil_deferred_shadow_parity",
+                           "ludus_render_graph_dxil_system_warp_tests", "ludus_renderer_render_tests",
+                           "ludus_shader_language_target_tests", "ludus_shader_target_dxil",
+                           "ludus_gameplay_weather_tests")
         sanitizer_tests = qualification.SANITIZER_TARGET_TESTS + ("ludus_asan_control",)
         for is_sanitized, required, excluded in (
                 (False, qualification.ALLOCATION_TARGET_TESTS, ("ludus_asan_control",)),
                 (True, sanitizer_tests, qualification.ALLOCATION_TARGET_TESTS)):
             with self.subTest(is_sanitized=is_sanitized):
                 expected = qualification.select_tests(is_sanitized)
-                for test in dxil_tests + required:
+                for test in required_common + required:
                     self.assertIn(test, expected)
                 for test in excluded:
                     self.assertNotIn(test, expected)

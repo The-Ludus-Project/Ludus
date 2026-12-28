@@ -236,7 +236,7 @@ void ComputeMain()
                     "bool TryFind(in float32 value, out uint32 triangle%s, out float32 distance%s)\n{\n"
         body = "    if (value < 0.0)\n    {\n        return false;\n    }\n" \
                "    distance = value;\n    return true;\n}\n" \
-               "bool Caller()\n{\n    uint32 found;\n    float32 range;\n    return %s;\n}\n"
+               "bool Caller()\n{\n    uint32  found;\n    float32 range;\n    return %s;\n}\n"
         call = "TryFind(value = 1.0, triangle => found, distance => range)"
         self.write("find.lusl", signature % (" = NO_TRIANGLE", " = 0") + body % call)
         lowered = run("lower", "find.lusl", root=self.root)
@@ -418,7 +418,10 @@ void ComputeMain()
         original = (self.root / "x.slang").read_bytes()
         inspected = run("format", "--show-style", "x.slang", root=self.root)
         self.assertIn(".lusl-format:1: IndentWidth = 7", inspected.stdout)
-        self.assertEqual(run("format", "--write", "x.slang", root=self.root).returncode, 1)
+        self.assertIn("Ludus:0: Ludus.Slang.StyleSource = Shader", inspected.stdout)
+        refused = run("format", "--write", "x.slang", root=self.root)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("ludus_tools/slang_format.py", refused.stderr)
         self.assertEqual((self.root / "x.slang").read_bytes(), original)
         self.write(".lusl-format", "Ludus: " + "{x: " * 9 + "true" + "}" * 9 + "\n")
         self.assertEqual(run("format", "--show-style", "x.slang", root=self.root).returncode, 1)
@@ -483,12 +486,55 @@ void ComputeMain()
             self.assertIn("symlinks", result.stderr)
             config.unlink()
 
+    def test_format_shader_layout_still_checks(self):
+        self.write(".lusl-format", "ColumnLimit: 44\n")
+        self.write("layout.lusl", """struct Sample { float32x2 Point; float32 Weight; };
+float32 Evaluate(in float32 x, in float32 y)
+{
+    const float32x2x3 basis = float32x2x3(1.0, -20.0, 300.0, -40.0, 5.0, -6.0);
+    Sample value = { .Point = float32x2(x, y), .Weight = basis[0][1] };
+    return value.Point.x > 0.0 ? value.Weight : y;
+}
+""")
+        for arguments in (("check",), ("format", "--write"), ("format", "--check"), ("check",)):
+            result = run(*arguments, "layout.lusl", root=self.root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        printed = (self.root / "layout.lusl").read_text(encoding="utf-8")
+        self.assertIn("          1.0, -20.0, 300.0,\n        -40.0,   5.0,  -6.0);", printed)
+        self.assertIn("    Sample value =\n    {\n        .Point", printed)
+
     def test_format_check_and_write(self):
         self.write("format.lusl", "static const uint32 COUNT=4;\n")
         self.assertEqual(run("format", "--check", "format.lusl", root=self.root).returncode, 1)
         self.assertEqual(run("format", "--write", "format.lusl", root=self.root).returncode, 0)
         self.assertEqual((self.root / "format.lusl").read_text(encoding="utf-8"), "static const uint32 COUNT = 4;\n")
         self.assertEqual(run("format", "--check", "format.lusl", root=self.root).returncode, 0)
+
+    def test_format_range(self):
+        text = "// \u00e9\nint32 a=1;\nvoid F(){a=2; b=3;}\n"
+        source = text.encode("utf-8")
+        self.write("range.lusl", text)
+
+        def format_range(offset, length, *options):
+            return run("format", *options, "--range", f"{offset}:{length}", "range.lusl", root=self.root)
+
+        caret = source.index(b"b=3")
+        formatted = format_range(caret, 0)
+        self.assertEqual(formatted.returncode, 0, formatted.stderr)
+        self.assertEqual(formatted.stdout, text.replace(" b=3;", "\n    b = 3;\n"))
+        self.assertEqual(format_range(caret, 0, "--check").returncode, 1)
+        cut = format_range(source.index(b"a=2"), 2)
+        self.assertEqual(cut.returncode, 1)
+        self.assertIn("cuts through a statement", cut.stderr)
+        start = source.index(b"void")
+        self.assertIn(f"--range {start}:{len(source) - 1 - start} for its declaration", cut.stderr)
+        self.assertIn("splits a UTF-8 character", format_range(4, 0).stderr)
+        self.assertIn("outside the file", format_range(len(source) + 1, 0).stderr)
+        self.assertEqual(format_range("x", 0).returncode, 2)
+        self.assertEqual(run("format", "--range", "0:0", "range.lusl", "other.lusl", root=self.root).returncode, 2)
+        self.assertEqual((self.root / "range.lusl").read_bytes(), source)
+        self.assertEqual(format_range(0, len(source), "--write").returncode, 0)
+        self.assertEqual(run("format", "--check", "range.lusl", root=self.root).returncode, 0)
 
     def test_control_flow_blocks_required_under_every_style(self):
         self.write("valid.lusl", """static const uint32 LIMIT = 2;
@@ -843,6 +889,51 @@ class LanguageServerTests(unittest.TestCase):
         config.unlink()
         self.assertIn("\n    return;", request()["result"][0]["newText"])
         self.assertFalse((self.root / "virtual.lusl").exists())
+
+    def test_formats_ranges_with_minimal_edits(self):
+        server = self.server
+        initialized = server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(),
+                                                    "capabilities": {}})
+        self.assertEqual(initialized["result"]["capabilities"]["documentRangeFormattingProvider"],
+                         {"rangesSupport": True})
+        server.notify("initialized", {})
+        uri = (self.root / "main.lusl").as_uri()
+        text = ("void F()\r\n{\r\n    /* \U0001f600 */ a=1; // one\r\n  b=G( c,\r\n       d );\r\n    e=2;\r\n}\r\n")
+        server.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "lusl", "version": 1,
+                                                                "text": text}})
+        server.diagnostics()
+
+        def spot(needle, width=0):
+            line = next(index for index, value in enumerate(text.split("\r\n")) if needle in value)
+            column = len(text.split("\r\n")[line].split(needle)[0].encode("utf-16-le")) // 2
+            return {"start": {"line": line, "character": column}, "end": {"line": line, "character": column + width}}
+
+        def request(method="rangeFormatting", **ranges):
+            return server.request(f"textDocument/{method}", {
+                "textDocument": {"uri": uri}, **ranges, "options": {"tabSize": 8, "insertSpaces": False}})
+
+        edits = request(range=spot("a=1", 4))["result"]
+        self.assertEqual([edit["newText"] for edit in edits], [" ", " "])
+        self.assertEqual(apply_text_edits(text, edits), text.replace("a=1", "a = 1"))
+        edits = request(range=spot("b=G"))["result"]
+        self.assertEqual(apply_text_edits(text, edits), text.replace("  b=G( c,\r\n       d );", "    b = G(c, d);"))
+        edits = request("rangesFormatting", ranges=[spot("e=2"), spot("a=1")])["result"]
+        self.assertEqual(apply_text_edits(text, edits), text.replace("a=1", "a = 1").replace("e=2", "e = 2"))
+        # The whole range agrees with document formatting, and a second pass has no edits.
+        whole = {"start": {"line": 0, "character": 0}, "end": {"line": 7, "character": 0}}
+        formatted = apply_text_edits(text, request(range=whole)["result"])
+        document = server.request("textDocument/formatting", {"textDocument": {"uri": uri}, "options": {}})["result"]
+        self.assertEqual(formatted, document[0]["newText"])
+        self.assertNotIn("\n", formatted.replace("\r\n", ""))
+        self.assertEqual(request(range=spot("a=1", 2))["error"]["code"], -32803)
+        self.assertIn("Expand it", request(range=spot("a=1", 2))["error"]["message"])
+        self.assertEqual(request()["error"]["code"], -32600)
+        server.notify("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+                                                  "contentChanges": [{"text": formatted}]})
+        server.diagnostics()
+        self.assertEqual(request(range=whole)["result"], [])
+        self.assertEqual(request(range={"start": {"line": 9, "character": 0},
+                                        "end": {"line": 9, "character": 0}})["result"], [])
 
     def test_preprocesses_documents_with_selected_configuration(self):
         server = LanguageServer(self.root, "--define", "MODE=2")

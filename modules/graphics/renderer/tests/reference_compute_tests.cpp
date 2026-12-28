@@ -15,6 +15,7 @@
 #include "l6_scene.h"
 #include "material_program_fixtures.h"
 #include "microfacet_random_walk.h"
+#include "reference_hdr_check.h"
 #include "renderer_composite.h"
 #include "renderer_flat.h"
 #include "renderer_lit.h"
@@ -53,11 +54,13 @@
 #include <ludus/graphics/rhi/rhi.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/interfaces/catch_interfaces_capture.hpp>
 
 #include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 // CPU oracle / GPU-compute parity for the RT1 reference integral. Both paths read
 // the same addressed Philox dimensions, so matching samples follow matching paths;
@@ -651,6 +654,16 @@ void Capture(Session& inoutSession,
     REQUIRE(outPixels.TryResize(usize(description.Width) * description.Height) == true);
     REQUIRE(inoutSession.Renderer.CopyReferencePixels(capture, outPixels.GetData(), outPixels.GetSize()) == S::Ready);
     REQUIRE(inoutSession.Renderer.GetReferenceCaptureInfo(capture, outInfo) == S::Ready);
+    // check_reference_hdr.py pairs the two traversals of one request by name and selects cases by the test's name.
+    const std::string name =
+        rr::test::MakeRequestName(Catch::getResultCapture().getCurrentTestName(), description, outInfo);
+    const std::string traversal = std::string(".") + rr::test::GetSettingName(outInfo.Traversal);
+    rr::test::CheckReferenceHdr(inoutSession.Renderer, capture, description, name + traversal);
+    rr::test::CheckExtendedReferenceHdr(inoutSession.Renderer,
+                                        inoutSession.Snapshot,
+                                        capture,
+                                        description,
+                                        name + ".partial" + traversal);
     REQUIRE(inoutSession.Renderer.Release(capture) == S::Ready);
 }
 struct Comparison final
@@ -3291,6 +3304,184 @@ TEST_CASE("RT1 diffuse uses the shading cosine inside the geometric hemisphere",
                 const float32 expected =
                     incidentWorld.Z < 0 ? KNOWN_ALBEDO * math::Dot(normalWorld, incidentWorld) / math::kPiF : 0;
                 CHECK(math::Abs(pixels[0].Radiance.X - expected) <= CAPTURE_TOLERANCE);
+            }
+        }
+    }
+}
+
+namespace
+{
+/// The thin wire of the micrometre emitter regression: a square tube whose faces no world axis is normal to, because
+/// traversal solves axis-aligned faces with an exact plane distance that hides hit-distance error.
+constexpr usize WIRE_FACE_COUNT = 4;
+constexpr float32 WIRE_RADIUS_WORLD = 1.5e-6F;
+constexpr float32 WIRE_HALF_LENGTH_WORLD = 1e-5F;
+constexpr float32 WIRE_ROLL_RADIANS = .35F;
+/// Orthonormal axis and cross-section frame. The axis leans toward the receiver, so light leaves the faces at grazing
+/// angles, where a small direction error moves a hit far along the ray.
+constexpr math::Vector3 WIRE_AXIS_WORLD{.28F, 0, .96F};
+constexpr math::Vector3 WIRE_SIDE_WORLD{0, 1, 0};
+constexpr math::Vector3 WIRE_FRONT_WORLD{.96F, 0, -.28F};
+constexpr float32 WIRE_RADIANCE = 8000;
+
+/// The wire's four outward faces, with its cross-section and length multiplied by `scale`.
+void MakeWire(float32 scale, StaticArray<QuadItem, WIRE_FACE_COUNT>& outFaces)
+{
+    constexpr float32 QUARTER_TURN = math::kPiF / 2;
+    const auto getCorner = [scale](float32 angleRadians) {
+        return (WIRE_SIDE_WORLD * math::Sin(angleRadians) + WIRE_FRONT_WORLD * math::Cos(angleRadians)) *
+               (WIRE_RADIUS_WORLD * scale);
+    };
+    const math::Vector3 alongWorld = WIRE_AXIS_WORLD * (WIRE_HALF_LENGTH_WORLD * scale);
+    for (usize face = 0; face < WIRE_FACE_COUNT; ++face)
+    {
+        const float32 angleRadians = WIRE_ROLL_RADIANS + QUARTER_TURN * static_cast<float32>(face);
+        const math::Vector3 firstWorld = getCorner(angleRadians);
+        const math::Vector3 secondWorld = getCorner(angleRadians + QUARTER_TURN);
+        QuadItem& quad = outFaces[face];
+        // BuildQuadSnapshot faces a quad along its first edge crossed with its last.
+        quad.CornersWorld = {
+            {firstWorld - alongWorld, firstWorld + alongWorld, secondWorld + alongWorld, secondWorld - alongWorld}};
+        if (math::Dot(math::Cross(alongWorld, secondWorld - firstWorld), firstWorld + secondWorld) < 0)
+        {
+            quad.CornersWorld = {
+                {firstWorld - alongWorld, secondWorld - alongWorld, secondWorld + alongWorld, firstWorld + alongWorld}};
+        }
+        quad.Emission = {WIRE_RADIANCE, WIRE_RADIANCE, WIRE_RADIANCE};
+        quad.IsEmissionTwoSided = false;
+        quad.BaseColor = {};
+        quad.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+    }
+}
+/// A diffuse square facing -z, centred on the z axis.
+QuadItem MakeFacingSquare(float32 halfExtentWorld, float32 depthWorld, math::Vector3 albedo)
+{
+    QuadItem quad;
+    quad.CornersWorld = {{{-halfExtentWorld, -halfExtentWorld, depthWorld},
+                          {-halfExtentWorld, halfExtentWorld, depthWorld},
+                          {halfExtentWorld, halfExtentWorld, depthWorld},
+                          {halfExtentWorld, -halfExtentWorld, depthWorld}}};
+    quad.BaseColor = albedo;
+    quad.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+    return quad;
+}
+} // namespace
+
+TEST_CASE("A micrometre-scale emitter lights a receiver metres away unless a nearby blocker shadows it on CPU and GPU",
+          "[renderer][gpu][reference-compute][thin-emitter]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] No Metal adapter");
+    }
+    // The wire enlarged this much is ordinary geometry. A convex tube does not occlude itself, and both sizes are tiny
+    // beside the receiver distance, so equal random draws light the receiver in proportion to the emitting area.
+    constexpr float32 CONTROL_SCALE = 1000;
+    constexpr float64 CONTROL_AREA_SCALE = static_cast<float64>(CONTROL_SCALE) * static_cast<float64>(CONTROL_SCALE);
+    constexpr float32 RECEIVER_DISTANCE_WORLD = 3;
+    constexpr float32 RECEIVER_HALF_EXTENT_WORLD = 4;
+    // Beyond the wire's end and about five times the length that a shadow ray leaves out at the receiver distance.
+    constexpr float32 BLOCKER_DISTANCE_WORLD = 1.5e-5F;
+    constexpr float32 BLOCKER_HALF_EXTENT_WORLD = 5e-3F;
+    constexpr uint32 IMAGE_EXTENT = 16;
+    constexpr uint32 SAMPLE_COUNT = 1024;
+    // Ending one representable step before the endpoint loses 0.7% of this light on the CPU and 5% on llvmpipe.
+    constexpr float64 RELATIVE_TOLERANCE = 2e-3;
+    constexpr usize SCENE_QUAD_COUNT = WIRE_FACE_COUNT + 2;
+    enum class WireScene : uint8
+    {
+        Control,
+        Thin,
+        Blocked,
+    };
+    // Parallel rays along +z over [-1, 1] squared start one metre past the wire, so they see only the receiver.
+    rr::ReferenceCaptureDescription capture;
+    capture.Width = IMAGE_EXTENT;
+    capture.Height = IMAGE_EXTENT;
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[2].Z = .25F;
+    capture.WorldToClip.Columns[3].Z = -.25F;
+    capture.CenterRays = true;
+    capture.TargetSamples = SAMPLE_COUNT;
+    capture.MaxDepth = 1;
+    capture.RouletteDepth = 1;
+    capture.Seed = 4069;
+    struct TracedPath final
+    {
+        rr::ReferenceTraversal Traversal;
+        KernelSource Kernels;
+    };
+    const TracedPath tracedPaths[]{{rr::ReferenceTraversal::CpuOracle, KernelSource::Lusl},
+                                   {rr::ReferenceTraversal::GpuCompute, KernelSource::Lusl},
+                                   {rr::ReferenceTraversal::GpuCompute, KernelSource::SlangOriginal}};
+    float64 cpuThinMean = 0;
+    for (const TracedPath& path : tracedPaths)
+    {
+        const rr::ReferenceTraversal traversal = path.Traversal;
+        CAPTURE(static_cast<uint32>(traversal), static_cast<uint32>(path.Kernels));
+        Session session;
+        const S status = Prepare(device,
+                                 traversal,
+                                 session,
+                                 false,
+                                 TraceKernels::Geometric,
+                                 GetReferenceKernels(path.Kernels, ReferenceDiagnostic::None));
+        if (status == S::Unsupported && traversal == rr::ReferenceTraversal::GpuCompute)
+        {
+            SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
+        }
+        REQUIRE(status == S::Ready);
+        float64 controlMean = 0;
+        for (const WireScene scene : {WireScene::Control, WireScene::Thin, WireScene::Blocked})
+        {
+            CAPTURE(static_cast<uint32>(scene));
+            StaticArray<QuadItem, WIRE_FACE_COUNT> wire{};
+            MakeWire(scene == WireScene::Control ? CONTROL_SCALE : 1, wire);
+            const QuadItem quads[SCENE_QUAD_COUNT]{
+                MakeFacingSquare(RECEIVER_HALF_EXTENT_WORLD, RECEIVER_DISTANCE_WORLD, {.75F, .5F, .25F}),
+                wire[0],
+                wire[1],
+                wire[2],
+                wire[3],
+                MakeFacingSquare(BLOCKER_HALF_EXTENT_WORLD, BLOCKER_DISTANCE_WORLD, {})};
+            const usize quadCount = scene == WireScene::Blocked ? SCENE_QUAD_COUNT : SCENE_QUAD_COUNT - 1;
+            REQUIRE(session.Renderer.Release(session.Snapshot) == S::Ready);
+            REQUIRE(BuildQuadSnapshot(session.Renderer, session.Program, quads, quadCount, session.Snapshot) ==
+                    S::Ready);
+            Array<rr::ReferencePixel> pixels;
+            rr::ReferenceCaptureInfo info;
+            Capture(session, capture, surface, pixels, info);
+            CHECK(info.InvalidContributions == 0);
+            const float64 mean = static_cast<float64>(MeasureImage(pixels).Direct.X);
+            if (scene == WireScene::Control)
+            {
+                controlMean = mean;
+                REQUIRE(controlMean > 0);
+            }
+            else if (scene == WireScene::Thin)
+            {
+                const float64 keptShare = mean * CONTROL_AREA_SCALE / controlMean;
+                CAPTURE(mean, controlMean, keptShare);
+                CHECK(math::Abs(keptShare - 1) <= RELATIVE_TOLERANCE);
+                if (traversal == rr::ReferenceTraversal::CpuOracle)
+                {
+                    cpuThinMean = mean;
+                }
+                CHECK(math::Abs(mean / cpuThinMean - 1) <= RELATIVE_TOLERANCE);
+            }
+            else
+            {
+                CHECK(mean == 0);
             }
         }
     }
@@ -10859,6 +11050,36 @@ TEST_CASE("Reference skin at zero scattering distance is the metallic/roughness 
     }
 }
 
+namespace
+{
+/// Print the backend and adapter of a recorded skin capture, as gpu_coverage.py reads them from a CTest log.
+void ReportSkinAdapter(rhi::DeviceHandle device)
+{
+    rhi::DeviceInfo info;
+    REQUIRE(rhi::GetDeviceInfo(device, info) == rhi::DeviceStatus::Ready);
+    const char* backend = "";
+    switch (info.Startup.SelectedBackend)
+    {
+        case rhi::Backend::Vulkan:
+            backend = "Vulkan";
+            break;
+        case rhi::Backend::WebGPU:
+            backend = "WebGPU";
+            break;
+        case rhi::Backend::WebGL2:
+            backend = "WebGL 2";
+            break;
+        case rhi::Backend::Metal:
+            backend = "Metal";
+            break;
+        case rhi::Backend::Direct3D12:
+            backend = "D3D12";
+            break;
+    }
+    WARN(backend << " adapter: " << info.Adapter.Name.GetData());
+}
+} // namespace
+
 TEST_CASE("Reference skin spreads light across a shadow edge by the normalized diffusion profile on CPU and GPU",
           "[renderer][gpu][reference-compute][skin]")
 {
@@ -10873,8 +11094,13 @@ TEST_CASE("Reference skin spreads light across a shadow edge by the normalized d
     MediumDevice devices;
     if (StartMediumDevice(devices) == false)
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] No supported reference renderer adapter");
     }
+    if (devices.HasGpu == false)
+    {
+        WARN("[capability-unavailable:compute-storage] Only the CPU skin shadow-edge profile is available");
+    }
+    ReportSkinAdapter(devices.Device);
     const rr::DirectLight light = MakeSkinLight(SKIN_OBLIQUE_LIGHT_DIRECTION);
     rr::ReferenceCaptureDescription capture = MakeSkinCapture(1, SKIN_FIRST_SEED);
     capture.Lights = &light;
@@ -11601,6 +11827,7 @@ void CheckReferenceSkinSlab(float32 thicknessWorld, math::Vector3 baseColour = S
     {
         WARN("[capability-unavailable:compute-storage] Only the CPU skin slab sweep is available");
     }
+    ReportSkinAdapter(devices.Device);
 
     // This Lambertian scale is the existing half-space profile's closed form.
     const Double3 diffuse =
@@ -11770,6 +11997,24 @@ TEST_CASE("Reference skin preserves the half-space slab control", "[renderer][gp
     CheckReferenceSkinSlab(SLAB_HALF_SPACE_WORLD);
 }
 
+namespace
+{
+/// Print one implementation's raw per-seed AOV means, the evidence recorded for each backend (renderer-systems.md,
+/// "Metal finite-slab validation").
+void ReportSkinSeedMeans(const char* implementation, const SkinSeedImages& images)
+{
+    for (usize seed = 0; seed < REFERENCE_SEED_COUNT; ++seed)
+    {
+        const ImageMeans means = MeasureImage(images[seed]);
+        WARN(implementation << " seed " << SKIN_FIRST_SEED + seed << " emission " << means.Emission.X << " "
+                            << means.Emission.Y << " " << means.Emission.Z << ", direct " << means.Direct.X << " "
+                            << means.Direct.Y << " " << means.Direct.Z << ", indirect " << means.Indirect.X << " "
+                            << means.Indirect.Y << " " << means.Indirect.Z << ", radiance " << means.Radiance.X << " "
+                            << means.Radiance.Y << " " << means.Radiance.Z);
+    }
+}
+} // namespace
+
 TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several depths",
           "[renderer][gpu][reference-compute][skin]")
 {
@@ -11784,12 +12029,13 @@ TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several d
     MediumDevice devices;
     if (StartMediumDevice(devices) == false)
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] No supported reference renderer adapter");
     }
     if (devices.HasGpu == false)
     {
-        SKIP("GPU compute storage is unavailable");
+        SKIP("[capability-unavailable:compute-storage] The lit-room skin comparison needs GPU compute storage");
     }
+    ReportSkinAdapter(devices.Device);
     // A skin slab facing the camera, a white Lambertian wall at an angle beside it and a one-sided emitter that lights
     // both, under a coloured environment.
     Array<SkinSceneItem> scene;
@@ -11821,6 +12067,12 @@ TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several d
             SkinSeedImages cpu;
             SkinSeedImages gpu;
             CaptureSkinSeeds(devices, capture, cpu, gpu);
+            WARN("Skin lit room, depth " << depth << ", "
+                                         << (sampling == rr::ReferenceLightSampling::UniformArea
+                                                 ? "UniformArea"
+                                                 : "SeparateDirectional"));
+            ReportSkinSeedMeans("CPU", cpu);
+            ReportSkinSeedMeans("GPU", gpu);
             ImageMeans means = MeasureImage(cpu[0]);
             CAPTURE(means.Direct.X, means.Indirect.X, means.Radiance.X);
             CHECK(means.Direct.X > 0);

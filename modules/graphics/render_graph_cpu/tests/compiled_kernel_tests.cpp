@@ -1,6 +1,7 @@
 // Runs kernels that slangc compiled through the CPU builder (build_kernels.py). CTest builds them first and names their
 // directory in LUDUS_CPU_KERNEL_DIRECTORY.
-#include "loaded_kernel.hpp"
+#include "compiled_kernel.hpp"
+#include "kernel_fixture.hpp"
 
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/threading/jobs.hpp>
@@ -11,38 +12,9 @@ namespace
 {
 using namespace ludus::graphics::render_graph_cpu;
 using namespace ludus::graphics::render_graph_cpu::tests;
-using ludus::foundation::threading::JobStatus;
-using ludus::foundation::threading::JobSystem;
 namespace math = ludus::foundation::math;
 
 constexpr uint32 WORKER_COUNTS[] = {0, 1, 7};
-struct Harness final
-{
-    CpuResourceStore Store;
-    CpuGraphExecutor Executor;
-    JobSystem Jobs;
-    JobSystem* JobSystemOrNull = nullptr;
-    CpuExecutionReport Report;
-
-    /// Unused storage is freed at once, so a sanitizer build detects a use after the last lease.
-    explicit Harness(uint32 workerCount)
-    {
-        REQUIRE(Store.Initialize({ .MaxRetainedBytes = 0 }) == CpuGraphStatus::Success);
-        REQUIRE(Executor.Initialize({ .GroupsPerRange = 3 }) == CpuGraphStatus::Success);
-        if (workerCount != 0)
-        {
-            REQUIRE(Jobs.Initialize({ .WorkerCount = workerCount }) == JobStatus::Ok);
-            JobSystemOrNull = &Jobs;
-        }
-    }
-
-    [[nodiscard]] CpuGraphStatus Run(BorrowedView<const CpuPass> passes, BorrowedView<const CpuResourceVersion> exports)
-    {
-        return Executor.Execute(Store,
-                                { .Passes = passes, .Exports = exports, .JobSystemOrNull = JobSystemOrNull },
-                                Report);
-    }
-};
 
 [[nodiscard]] CpuPassBinding Read(CpuResourceVersion version)
 {

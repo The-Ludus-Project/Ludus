@@ -2649,8 +2649,37 @@ ray queries, interactive preview, triangle instances, analytic lights,
 atmosphere backgrounds, participating media, optical connections and active
 roulette return `Unsupported`. Geometry that exceeds its budget returns
 `CapacityExceeded`; a rejected update preserves the previously accepted
-capture and its samples. Real-time strands, groom authoring and live
-deformation remain separate work.
+capture and its samples.
+
+A [saved World](../development/editor-workspace.md#capture-a-static-groom) can
+supply the spans. `ludus::content::scene_cook::CookStaticGroom` reads a geometry include in two passes. It
+counts before allocating, converts uniform cubic B-splines to Bézier spans
+and publishes the complete array on success. The caller owns the array and
+deducts its storage from the capture's geometry allowance. Source order
+defines identity, so reordering shapes changes IDs. The include remains
+part of the project and must travel with the World.
+
+The strand compute kernel splits each row band into linear tiles of at most
+128 pixels and submits one ray segment per depth per tile.
+This bounds work between submissions on dense locks. Three extra float4
+words per pixel keep the ray, throughput and strand identities on the GPU.
+A terminated pixel retains its status until the final reduction. Only a
+complete valid path commits to the compensated sums. The CPU and GPU first
+reject spans whose projected control hull lies entirely to one side of
+the ray after expansion by the radius and rounding allowance.
+
+For the [Hair Curls comparison](../development/benchmark-scenes.md#reproduce-the-saved-groom-comparison),
+set `BacklightDirectionWorld` to a unit vector toward the backlight.
+An escaping ray multiplies the environment by the square of the positive
+part of its dot product with this vector. Zero disables the multiplier.
+With `ShouldGroupByStrand`, primary escape still goes to Emission. Direct
+collects paths that encounter one distinct strand ID, even across multiple
+spans. Indirect collects paths encountering at least two IDs. This changes
+attribution only. Both options are part of capture identity.
+
+[Raster strand reconstruction](https://github.com/The-Ludus-Project/Ludus/issues/2505)
+and [live deformation](https://github.com/The-Ludus-Project/Ludus/issues/1249)
+remain separate work.
 
 [Strand prototype #1374](https://github.com/The-Ludus-Project/Ludus/issues/1374) ·
 [Chiang et al.](https://media.disneyanimation.com/uploads/production/publication_asset/152/asset/eurographics2016Fur_Smaller.pdf) ·
@@ -3822,6 +3851,52 @@ XXH3-128 digests, never identity/reset authority. Retrying the identical failed
 request retries its uncommitted sample addresses. Release/disable cancels future
 work and retires accepted native uses through completion.
 
+#### Exclude a shadow ray's own endpoint
+
+A shadow ray aims at a point on a light. The surface that holds the point must
+not block the ray, but the computed distance to that surface carries rounding
+error. The ray therefore ends slightly early, by a bound on that error:
+
+`end = distance × (1 − 2⁻²⁰)`
+
+| Case | Where the visibility ray ends |
+| --- | --- |
+| A light with a surface: triangles, panels and one-more-vertex connections | The bound above |
+| A point or spot light | One representable step before the light, which has no surface |
+| A directional light or environment | The secondary range |
+
+The CPU oracle, both GPU kernels and native queries read the same fraction,
+`LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION`. Only the visibility test ends early.
+Medium attenuation and optical connections keep the length to one representable
+step before the endpoint.
+
+**Why this size.** The remainder is 16 units of `float32` roundoff. The hit
+distance and the segment length round about 13 times between them, and each
+error scales with the length. The CPU intersects in `float64`, but it ends at the
+same place so that both paths estimate one integral.
+
+**What it costs.** A real occluder inside the remainder is ignored with the light.
+That is 2.9 µm at 3 m and 95 µm at 100 m, measured along the ray. An occluder
+farther from the light still casts its shadow. On the bare Flower filament, coil
+turns inside the remainder add back about 0.2% of the light that they should block.
+
+**Why not skip the sampled triangle.** On that filament a quarter of the wrongly
+blocked `float32` rays hit a neighbouring emitter triangle. Skipping only the
+sampled one still lost 1.1% of the light.
+
+**What it does not fix.** `float32` positions far from the world origin cannot hold
+micrometre geometry. With the filament 7 m from the origin, shadow rays kept about
+96% of the light under every rule tested. Author such emitters near the origin.
+
+Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, *Physically Based
+Rendering*, 4th edition (2023),
+[§§6.8.6–6.8.7](https://pbr-book.org/4ed/Shapes/Managing_Rounding_Error), for ending
+shadow rays a fixed fraction before an area light and for bounding the error of a
+hit distance. PBRT uses 10⁻⁴. Ludus takes its fraction from the size of the error, so
+nearby occluders keep their shadows. The
+[bare filament results](../development/benchmark-scenes.md#rt1-and-the-bare-filament)
+give the measurements ([#4069](https://github.com/The-Ludus-Project/Ludus/issues/4069)).
+
 #### Light-sampling modes
 
 `ReferenceCaptureDescription::LightSampling` selects the direct-light
@@ -3869,7 +3944,7 @@ or require a new sampler version.
 - **Light samples.** Each technique's direction is intersected with the selected
   triangle's plane. Emission, sidedness, alpha and the secondary range are
   evaluated at that point, as `UniformArea` evaluates its area sample, and the
-  shadow segment ends one representable step before it.
+  shadow ray [ends just before it](#exclude-a-shadow-rays-own-endpoint).
 - **BSDF hits.** A continuation that reaches an emitter is weighted against the
   surrogate density `P̃ (p₀ + p₁)` of the previous vertex. The path keeps that
   vertex's frame, LTC and albedo luminances, and its `Ẑ` once computed, so both MIS
@@ -4542,7 +4617,8 @@ ctest --preset macos-clang-development -R 'RT1 white furnace sphere' --verbose
 ### Raw capture and installed SDK
 
 `CopyReferencePixels` copies raw linear means and committed counts without
-exposure/tonemapping. `CopyReferencePixelRange` copies a run of the same pixels, so an
+exposure/tonemapping. Its `Radiance` is the sum of the emission, direct and indirect
+means, and a capture file stores the same bits. `CopyReferencePixelRange` copies a run of the same pixels, so an
 interactive caller can spread a large image over several frames, as the
 [Editor's Reference window](render-graph-frame-capture.md#rt1-display-refresh) does.
 [`EncodeReferenceHdr`](../../modules/graphics/renderer/src/internal/reference_services.h)
@@ -4568,7 +4644,7 @@ reverse-Z (8) and infinite far (16). Flag 32 marks a partial capture, 512 a
 bounded medium and 1024 the [multiple-scattering GGX profile](#multiple-scattering-ggx-profile).
 Samplers 1 (`UniformArea`) and 4 (`SeparateDirectional`) clear flag 128.
 Resampled modes 2 and 3 set it. `scripts/reference-hdr` checks these pairings
-and reports `light_sampling`, `center_rays` and `material_profile`.
+and reports `light_sampling`, `material_profile` and each camera flag.
 
 Flag 256 selects [optical connections](../development/render-graph-authoring.md#trace-scene-optical-connections)
 with a positive wavelength, sampler 1 and CPU oracle or GPU compute. The
@@ -4600,23 +4676,53 @@ extrema, settings, digest and capture SHA-256. Partial files remain visibly
 marked. The decoder checks header fields, sample counts and finite,
 nonnegative RGB.
 
-**Reader limitation ([#4263](https://github.com/The-Ludus-Project/Ludus/issues/4263)).** The [Python decoder](../../scripts/python/capture_hdr.py)
-shared by `scripts/reference-hdr` and `scripts/compare-render` rejects any
-bit outside the mask `0x7fff`. In a synthetic decoder check, GPU optical flags `64 | 256`
-and `64 | 256 | 2048` passed. Changing the operator to `64 | 256 | 32768`
-produced `Unsupported capture profile/header`. This check exercised the file
-reader only. Its operator labels also lack multiple-edge UTD, so widening
-the accepted mask alone would mislabel that capture as angular spectrum.
+[`reference_hdr_format.h`](../../modules/graphics/renderer/src/internal/reference_hdr_format.h)
+owns the flags and the combinations each one admits. The [Python decoder](../../scripts/python/capture_hdr.py)
+shared by `scripts/reference-hdr` and `scripts/compare-render` mirrors that
+table, and `test_ray_reference.py` fails when either side changes alone.
+The decoder names the reason for each rejection: an unknown bit, a missing
+or conflicting flag, a wrong file length, or an invalid count.
 
-**Acceptance for offline parity.** Feed both tools native CPU and GPU files
-for each supported option above, including a polarimetric medium and an
-older geometric control. Check decoded RGB and counts against
-`CopyReferencePixels` and the named settings against the capture request.
-Pair each rejected combination with a valid case carrying the same bit.
-For example, multiple-edge UTD must decode in vacuum and reject with a
-medium. Also reject unknown bits and two simultaneous connection operators.
-Keep parity unresolved if either traversal loses samples, settings or an
-entire capture during import.
+| Setting | Admitted combinations |
+| --- | --- |
+| Any optical setting | Flag 256 with CPU oracle or GPU compute, and no resampled light sampling |
+| Connection | One operator |
+| Path sampling | One choice. Longer light subpaths exclude polarimetric captures and conducting edges. |
+| Conducting edges | Single-edge or multiple-edge UTD |
+| Medium | CPU oracle or GPU compute. An optical medium admits angular-spectrum connections, one wavelength, camera subpaths and classical light sampling, scalar or polarimetric. |
+
+A polarimetric file does not record its analyzer, light polarizer or plate, and
+the scene digest excludes them. The decoder lists them in
+`unrecorded_settings`, and `compare-render --max-rmse` does not pass such a
+file. Compare the capture requests as well.
+
+**Offline round trip.** The CTests `ludus_reference_hdr_reference-hdr` and
+`ludus_reference_hdr_compare-render` capture every admitted optical
+combination with the CPU oracle, partial and complete, and feed the native files
+to each tool. They require every requested setting that the file records, with
+exact FP32 values, and the means and counts of `CopyReferencePixels`. The
+comparison check needs numpy and Pillow and is skipped without them.
+
+The [reference parity cases](#gpu-compute-reference) make the same native checks on
+CPU-oracle and GPU-compute captures, complete and partial. The
+**macOS GPU reference oracle** batch job
+([`macos_reference.py`](../../scripts/ci/macos_reference.py)) saves those files,
+decodes them with both tools and compares each CPU/Metal pair. It fails when the
+pairs miss an optical setting, an optical medium or a geometric capture. To repeat
+the check on another backend, name an existing directory:
+
+```sh
+mkdir -p out/reference-hdr
+LUDUS_REFERENCE_HDR_DIRECTORY=$PWD/out/reference-hdr \
+  out/build/linux-clang-development/modules/graphics/renderer/ludus_renderer_render_tests \
+  "GPU-compute raw AOVs*","*medium events*"
+python scripts/python/check_reference_hdr.py reference-hdr --directory out/reference-hdr
+python scripts/python/check_reference_hdr.py compare-render --directory out/reference-hdr \
+  --max-rmse 0.001 --require-gpu-settings
+```
+
+A polarimetric pair is measured, but `compare-render` never reports it as parity
+because the files omit its analyzer, light polarizer and plate.
 
 #### Advisory RT1 receiver bias trial
 
@@ -6876,7 +6982,7 @@ its budgeted scene buffer, uniformly selects among them, finite triangle emitter
 and a positive constant environment, and uses unit MIS weight for delta lights.
 Within the emitter share, both GPU kernels pick triangles from the packed
 power-weighted CDF (emitter word Y), matching the CPU proposal described above.
-Point/spot shadow segments terminate before the light endpoint. Raster, CPU reference
+Shadow rays [end before the light endpoint](#exclude-a-shadow-rays-own-endpoint). Raster, CPU reference
 and GPU reference use the same units, inverse-square floor, range window and
 squared cone. No lighting selection truncates the reference integral. Existing
 baked/shadow-atlas reference rejection remains explicit.
@@ -8952,6 +9058,86 @@ include the full images and the ear region. The front-lit captures are available
 for [CPU skin](../assets/renderer/reference-skin-bust/front-skin-cpu.png),
 [Metal skin](../assets/renderer/reference-skin-bust/front-skin-gpu.png), and the
 [Metal control](../assets/renderer/reference-skin-bust/front-control-gpu.png).
+
+#### Vulkan finite-slab validation
+
+On a physical Intel UHD Graphics 620 (Mesa 26.2.4, Ubuntu 26.04.1), the same
+cases passed at commit `38e49961c` with kernel version 24, built with the
+`linux-clang-development` preset. Seeds, samples and tolerances match the
+[Metal run](#metal-finite-slab-validation).
+
+| Thickness | Red base colour | Reflected, comparator | CPU | Vulkan | Transmitted, comparator | CPU | Vulkan |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 mm | 0.8 | 0.2515 | 0.2516 | 0.2516 | 0.2301 | 0.2326 | 0.2326 |
+| 15 mm | 0.8 | 0.5288 | 0.5376 | 0.5376 | 0.3286 | 0.3294 | 0.3294 |
+| 25 mm | 0.8 | 0.6392 | 0.6486 | 0.6486 | 0.2551 | 0.2576 | 0.2576 |
+| 50 mm | 0.8 | 0.7171 | 0.7256 | 0.7256 | 0.1073 | 0.1099 | 0.1099 |
+| 160 mm | 0.8 | 0.7346 | 0.7418 | 0.7418 | 0.0028 | 0.0029 | 0.0029 |
+| 100 mm | 0.788224 | 0.7227 | 0.7305 | 0.7305 | 0.0181 | 0.0185 | 0.0185 |
+
+The largest CPU/Vulkan mean difference was 0.000029, and the Vulkan and Metal means
+differ by at most 0.000006. The largest difference from the comparator was the
+same 0.0094 as on Metal, at 25 mm. Reflected plus transmitted light stayed within
+the incident light in every channel. The 1 m control returned exactly zero light
+to its unlit side.
+
+At the authored distances, each bin of the shadow-edge profile agrees between the CPU
+oracle and Vulkan within 0.000004. At a thousandth of them, the largest difference is
+0.0012, in the narrow transition where a few paths decide the result. Both
+implementations pass the analytic edge check.
+
+The lit room ran six seeds at depths 1 and 4 with both light-sampling modes. Every
+seed's image means agree within 0.00006 per channel for direct light and total
+radiance, and within 0.0000002 for indirect light. No camera ray sees the emitter,
+so emission is zero. The scene has no directional light, so the two modes return
+the same values. The Slang-original and LUSL kernels committed identical pixels.
+
+The [raw Vulkan measurements](../assets/renderer/reference-skin-slab-vulkan.json)
+hold every slab channel, shadow-edge bin and lit-room seed. To repeat the run, name
+the driver so that the loader cannot select a software adapter:
+
+```sh
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json ctest -V \
+  --test-dir out/build/linux-clang-development \
+  -R 'ludus_renderer_reference: Reference skin'
+```
+
+The first run compiles each reference kernel in the driver. On this machine, one
+compile takes several minutes and about 3 GB of memory. The lit-room case prepares
+two kernels and exceeded its 300-second CTest limit until the driver's shader cache
+held both. It then passed in 53 seconds.
+
+The [character bust](#current-character-bust-and-ear) was replayed at the same commit
+through the `[skin-bust]` case of `ludus_editor_tests`: 96×96 pixels, 1,024 samples
+per pixel, depth 3 and seed 1373. The columns match the Metal table above.
+
+| View | Skin CPU | Skin Vulkan | Metallic/roughness Vulkan | Skin / control | CPU/Vulkan mean pixel difference, relative to brightest pixel |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Front | 633.700131 | 633.703706 | 634.571699 | 0.9986 | 1.80215e-06 |
+| Back | 33.806343 | 33.806546 | 32.919483 | 1.0269 | 3.78828e-07 |
+
+The visible ear totals 8.751718 on the CPU oracle, 8.751725 on Vulkan and 8.309035
+for the Vulkan control, the same 5.33% gain as on Metal. The two CPU images are
+identical to the ones shown above, and no 8-bit channel in the Vulkan images differs
+from Metal by more than one level. The
+[raw Vulkan totals and capture hashes](../assets/renderer/reference-skin-bust/linear-totals-vulkan.json)
+include the ear region.
+
+**Direct3D 12 and WebGPU.** Neither profile is qualified:
+
+- Direct3D 12 builds exclude the reference kernels because they
+  [fail DXIL validation](windows-direct3d12.md).
+  [#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242) owns admission. No
+  physical Windows adapter is available either.
+- Chrome 159 on the same Intel adapter accepts the trace kernel's WGSL but cannot
+  create its pipeline. In three of three attempts the browser's GPU process ended
+  after 10 to 18 minutes of compiling, having grown to about 5.3 GB in the two
+  attempts that were sampled. The attempt with browser logging reported a trap (exit
+  code 133). [#4324](https://github.com/The-Ludus-Project/Ludus/issues/4324) owns
+  the repair.
+
+[#4325](https://github.com/The-Ludus-Project/Ludus/issues/4325) tracks the skin
+captures on both backends.
 
 #### Separating skin reflectance and diffusion
 

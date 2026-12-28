@@ -180,6 +180,18 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
             static_cast<void>(mDocuments->OpenDocument(mCodeArea));
         }
     });
+#if !defined(Q_OS_WASM)
+    connect(Configuration_,
+            &ConfigurationWorkspace::ConfigurationValidatorChanged,
+            Controller_,
+            &EditorController::SetConfigurationValidator);
+    connect(Controller_, &EditorController::StartupRecooked, this, [this]() {
+        constexpr int RECOOK_NOTICE_MILLISECONDS = 6000;
+        Configuration_->RefreshAfterRecook();
+        statusBar()->showMessage(QStringLiteral("Recooked the saved startup configuration for launch."),
+                                 RECOOK_NOTICE_MILLISECONDS);
+    });
+#endif
     setupProfiling();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     setupRayPaths();
@@ -775,10 +787,9 @@ void MainWindow::BuildMenus()
     PauseAction_->setObjectName(QStringLiteral("play.pause"));
     PauseAction_->setToolTip(QStringLiteral("Pause the running Live Play session. Available while Live Play runs."));
     StepAction_ = playMenu->addAction(QStringLiteral("Step"));
-    StepAction_->setToolTip(QStringLiteral("Advance the paused Live Play session by one step."));
+    StepAction_->setObjectName(QStringLiteral("play.step"));
     ResumeAction_ = playMenu->addAction(QStringLiteral("Resume"));
     ResumeAction_->setObjectName(QStringLiteral("play.resume"));
-    ResumeAction_->setToolTip(QStringLiteral("Resume the paused Live Play session."));
     playMenu->addAction(mFastForwardAction);
     mFastForwardAction->setObjectName(QStringLiteral("playFastForward"));
     mFastForwardAction->setIconText(QStringLiteral("Fast-forward"));
@@ -1598,8 +1609,12 @@ void MainWindow::OnStateChanged()
     {
         mDocuments->ClearClosedDocumentHistory();
 #if !defined(Q_OS_WASM)
-        const ToolingPaths& tooling = Controller_->Tooling();
-        Configuration_->SetProject(Controller_->State().DescriptorPath, tooling.PythonPath, tooling.ToolingRoot);
+        // Starting Play advances the epoch without changing projects. Keep unsaved preferences.
+        if (Controller_->PlayState().Phase != PlayPhase::Starting)
+        {
+            const ToolingPaths& tooling = Controller_->Tooling();
+            Configuration_->SetProject(Controller_->State().DescriptorPath, tooling.PythonPath, tooling.ToolingRoot);
+        }
 #endif
     }
     mProfilingPanel->SetProjectRoot(QFileInfo(Controller_->State().DescriptorPath).absolutePath());
@@ -2044,8 +2059,16 @@ void MainWindow::RenderCapabilities()
         mSessionToolbar->setVisible(isSessionLive);
     }
     PauseAction_->setEnabled(debuggerStopped == false && play == PlayPhase::Running);
-    ResumeAction_->setEnabled(debuggerStopped == false && play == PlayPhase::Paused);
-    StepAction_->setEnabled(debuggerStopped == false && play == PlayPhase::Paused);
+    const bool isPausedInScript = Controller_->PlayState().IsPausedInScript();
+    const QString scriptPauseReason =
+        QStringLiteral("A script is stopped inside this paused tick. Continue or step it in Scripts first, or Stop.");
+    ResumeAction_->setEnabled(Controller_->CanAdvancePausedPlay());
+    ResumeAction_->setToolTip(isPausedInScript == true ? scriptPauseReason
+                                                       : QStringLiteral("Resume the paused Live Play session."));
+    StepAction_->setEnabled(Controller_->CanAdvancePausedPlay());
+    StepAction_->setToolTip(isPausedInScript == true
+                                ? scriptPauseReason
+                                : QStringLiteral("Advance the paused Live Play session by one step."));
     RefreshPropertiesAction_->setEnabled(play == PlayPhase::Running || play == PlayPhase::Paused);
     ApplySessionButton_->setEnabled(Controller_->CanEditProperties());
     ApplyDocumentButton_->setEnabled(Controller_->CanApplyToTuningDocument(Properties_->currentRow()));
@@ -2679,8 +2702,14 @@ void MainWindow::RenderStatus()
     else if (Controller_->PlayState().Phase != PlayPhase::Stopped)
     {
         const auto& play = Controller_->PlayState();
+        // The host's Busy reply to an interrupted Step names protocol commands; name the Editor's controls instead.
+        const QString message =
+            play.IsPausedInScript() == true
+                ? QStringLiteral("Paused inside a script. Continue or step it in Scripts to finish this tick; Play "
+                                 "then stays paused.")
+                : play.Message;
         RuntimeLabel_->setText(QStringLiteral("Play session %1 · generation %2 · PID %4\n%3")
-                                   .arg(play.Session, play.Generation, play.Message)
+                                   .arg(play.Session, play.Generation, message)
                                    .arg(play.HostPid));
     }
     else if (state.OperationPhase == Phase::Running)
@@ -2698,7 +2727,13 @@ void MainWindow::RenderStatus()
                 "for the launch command."));
         }
     }
-    else if (state.Result.Code == ResultCode::GameWindowMissing)
+    else if (Controller_->PlayState().Epoch == state.ProjectEpoch &&
+             Controller_->PlayState().StartupError.isEmpty() == false)
+    {
+        RuntimeLabel_->setText(Controller_->PlayState().StartupError);
+    }
+    else if (state.Result.Code == ResultCode::GameWindowMissing ||
+             (state.Result.Stage == Phase::Launching && state.Result.Code == ResultCode::InvalidProject))
     {
         RuntimeLabel_->setText(state.Result.Message);
     }

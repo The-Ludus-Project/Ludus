@@ -135,6 +135,12 @@ launch target. Tests with `world` in their names are separate executables.
 frames through Cocoa/Metal and exits. No installed SDK consumer project is
 needed for this engine application.
 
+### Standalone Linux package
+
+See [Linux Release World demo crash reporting](../development/diagnostics.md#linux-release-world-demo-crash-reporting)
+for the installed-SDK consumer, plain and capture packages, opt-in controls
+and private symbol handoff.
+
 ### Standalone macOS package
 
 The installed-SDK consumer in `tests/sdk_consumer/world_macos` packages this

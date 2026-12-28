@@ -14,7 +14,7 @@
 //
 // Thanks to Khronos, "Vulkan Specification", chapters "Rasterization" and "Required Limits" (subPixelPrecisionBits),
 // https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html, for the fixed-point freedom that the mask covers.
-#include "../../render_graph_cpu/tests/loaded_kernel.hpp"
+#include "../../render_graph_cpu/tests/compiled_kernel.hpp"
 #include "../src/internal/visibility_buffer.h"
 #include "render_graph_gpu_fixture.h"
 #include "renderer_composite.h"

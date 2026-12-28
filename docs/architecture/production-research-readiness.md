@@ -68,9 +68,9 @@ of the branch promotion checks.
 
 | Owner | Next change and acceptance |
 | --- | --- |
-| [Voxel persistence](voxel-worlds.md#proposed-recovery-contract) | [#4259](https://github.com/The-Ludus-Project/Ludus/issues/4259) Inject failure after World JSON publication. Reopen and retry without overwriting an external grid edit. |
+| [Voxel persistence](voxel-worlds.md#recovery-contract) | [#4259](https://github.com/The-Ludus-Project/Ludus/issues/4259) Inject failure after World JSON publication. Reopen and retry without overwriting an external grid edit. |
 | [Preview and import](editor-gui-systems.md#which-completion-may-accept-an-import) | [#4260](https://github.com/The-Ludus-Project/Ludus/issues/4260) Delay A while requesting B. Only a matching frame may authorize B. [#4261](https://github.com/The-Ludus-Project/Ludus/issues/4261) Lose a response after a durable write and reconcile it without publishing again. |
-| [GameHost](engine-loop.md#script-suspension-and-world-extraction) | [#4262](https://github.com/The-Ludus-Project/Ludus/issues/4262) Suspend a module after a partial mutation. Display the previous frame and retire its leases without extracting from the suspended instance. |
+| [GameHost](engine-loop.md#script-suspension-and-world-extraction) | [#4262](https://github.com/The-Ludus-Project/Ludus/issues/4262) Implemented with [headless regressions](engine-loop.md#script-suspension-and-world-extraction). A module suspended after a partial mutation is not extracted, and its earlier frames still retire. Device pixels during suspension remain to be recorded. |
 | [Installation and repair](project-sdk-workflow.md#proposed-recovery-contracts) | [#4254](https://github.com/The-Ludus-Project/Ludus/issues/4254) Require explicit repair on every retry and preserve an interrupted installation. [#4255](https://github.com/The-Ludus-Project/Ludus/issues/4255) Make the command suggested by Check Setup work after a checkout disappears. |
 | [Build and release](project-sdk-workflow.md#match-configured-built-and-packaged-sdk-inputs) | [#4256](https://github.com/The-Ludus-Project/Ludus/issues/4256) Inspect the actual compiler, package and linked inputs after an override or header change. [#4257](https://github.com/The-Ludus-Project/Ludus/issues/4257) Prove a bound graph and player come from the intended Release resolution with Development absent. |
 
@@ -119,7 +119,7 @@ shared integrator and a correctness fixture.
 
 For reference transport, require [matched CPU and GPU integrals](renderer-systems.md#cpu-and-gpu-reference-implementation-requirement)
 and an independent control. Both implementations can share a bias. The
-[bare filament study](../development/benchmark-scenes.md#rt1-loses-direct-light-from-the-bare-filament)
+[bare filament study](../development/benchmark-scenes.md#rt1-and-the-bare-filament)
 shows why a repeatable frame alone is weak evidence. Judge raw linear
 values by region, sample counts and the declared error model before any
 display transform. Keep denoising and temporal reuse out of this decision.

@@ -40,7 +40,9 @@ model cannot be mistaken for an acceleration speedup.
 
 **Proposed workflow for [the optical bench](rendering-algorithms.md#reusable-utd-test-bench).**
 Use the [analytic controls](scene-source-format.md#analytic-diffraction-controls)
-as the first saved experiments. Keep a single measurement graph open.
+as the first saved experiments: the
+[knife-edge and single-slit Worlds](../development/editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
+ship with the engine. Keep a single measurement graph open.
 
 1. Open the knife-edge World. Inspect the point source, mask and detector
    entities. Build the graph and record one detector row in metres before
@@ -73,8 +75,9 @@ The goal is to turn a knife into a slit by duplicating and moving a World
 entity, keeping the shader and its bindings unchanged. The Editor already
 [creates shared headers](../development/render-graph-authoring.md#create-a-shared-shader-file)
 and [reflects buffer records](../development/render-graph-authoring.md#size-an-ordered-buffer-from-a-shader-struct).
-[Project tags and World queries](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches)
-and [SDK host packing](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values)
+[Project tags and World queries](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches),
+[SDK host packing](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values)
+and [SDK publication across frames](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
 are available. The World Data mapping controls, passive plane binding and
 active-count access below are design targets. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
 and the [World Data delivery plan](render-graph-authoring.md#world-data-delivery)

@@ -429,6 +429,15 @@ chosen smoothness tradeoff. Teleports, newly spawned entities, and explicit
 discontinuities use equal previous/current values. UI and cosmetic effects may
 use separate presentation state.
 
+[World Data extraction](../development/render-graph-authoring.md#refresh-world-data-after-world-transforms)
+runs here, after interpolation and before view admission, so records use the
+same poses as visibility. It reads no clock. The host reports each presented
+pose that changed, and a paused frame reports none.
+[World Data publication](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
+follows between frames. It polls earlier uploads, starts new ones and selects the
+snapshot that every view of the frame draws. It also runs while paused, so
+pending uploads finish. It reads the monotonic clock only to measure latency.
+
 For the GameHost boundary, see the proposed
 [hosted World presentation contract](../decisions/0028-hosted-world-presentation.md).
 

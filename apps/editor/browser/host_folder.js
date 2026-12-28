@@ -15,14 +15,15 @@
 // https://developer.mozilla.org/en-US/docs/Web/API/Window/showDirectoryPicker
 // https://developer.mozilla.org/en-US/docs/Web/API/HTMLInputElement/webkitdirectory
 // Thanks to the Emscripten authors, src/lib/libmemfs.js, libsyscall.js,
-// libwasi.js and libasync.js (4.0.23): the mount type delegates node storage to
+// libwasi.js and libasync.js (7.0.5): the mount type delegates node storage to
 // MEMFS, and the two overridden syscalls suspend through Asyncify.handleSleep
 // exactly as Emscripten's own fd_sync suspends for a mount's syncfs().
-// https://github.com/emscripten-core/emscripten/tree/4.0.23/src/lib
+// https://github.com/emscripten-core/emscripten/tree/7.0.5/src/lib
 //
 // Version coupling: the overrides reimplement Emscripten's __syscall_openat and
 // __syscall_renameat over the public FS API, and the mount type relies on MEMFS
-// node fields (contents, usedBytes). Re-verify this file in a browser when
+// node fields: contents (always a Uint8Array, empty while a file's bytes are only
+// on disk) and usedBytes. Re-verify this file in a browser when
 // config/web_toolchain.json changes the Emscripten pin.
 
 if (ASYNCIFY != 1) {
@@ -365,7 +366,7 @@ addToLibrary({
                 if (attribute.size !== 0) {
                   throw new FS.ErrnoError({{{ cDefs.EIO }}});
                 }
-                LudusHost.makeResident(node, null);
+                LudusHost.makeResident(node, new Uint8Array(0));
               }
               MEMFS.node_ops.setattr(node, attribute);
               record(node);
@@ -478,7 +479,7 @@ addToLibrary({
     residentBytes() {
       let total = 0;
       for (const node of LudusHost.resident.keys()) {
-        total += node.contents ? node.usedBytes : 0;
+        total += node.usedBytes;
       }
       return total;
     },
@@ -491,9 +492,9 @@ addToLibrary({
           return;
         }
         const host = node.ludusHost;
-        if (host.source && host.openCount === 0 && !host.state.pendingNodes.has(node) && node.contents) {
+        if (host.source && host.openCount === 0 && !host.state.pendingNodes.has(node)) {
           total -= node.usedBytes;
-          node.contents = null;
+          node.contents = new Uint8Array(0);
           host.isResident = false;
           LudusHost.resident.delete(node);
         }
@@ -502,7 +503,7 @@ addToLibrary({
 
     makeResident(node, bytes) {
       node.contents = bytes;
-      node.usedBytes = bytes ? bytes.length : 0;
+      node.usedBytes = bytes.length;
       node.ludusHost.isResident = true;
       LudusHost.resident.set(node, true);
     },
@@ -694,11 +695,14 @@ addToLibrary({
 
     // --- System calls ----------------------------------------------------------
 
-    // Emscripten 4.0.23's __syscall_openat and __syscall_renameat, unchanged.
+    // Emscripten 7.0.5's __syscall_openat and __syscall_renameat, unchanged.
     openAt(dirfd, path, flags, varargs) {
       try {
         const resolved = SYSCALLS.calculateAt(dirfd, SYSCALLS.getStr(path));
-        const mode = varargs ? {{{ makeGetValue('varargs', 0, 'i32') }}} : 0;
+        let mode = varargs ? {{{ makeGetValue('varargs', 0, 'i32') }}} : 0;
+        if (flags & {{{ cDefs.O_CREAT }}}) {
+          mode &= ~SYSCALLS.currentUmask;
+        }
         return FS.open(resolved, flags, mode).fd;
       } catch (error) {
         if (error?.name !== 'ErrnoError') throw error;
@@ -735,6 +739,7 @@ addToLibrary({
         return {{{ cDefs.EIO }}};
       }).then(value => {
         try {
+          LudusSuspendedInput.restoreMouseTargets(Module.qtSuspendResumeControl?.pendingEvents);
           resume(value);
         } finally {
           LudusSuspendedInput.end();

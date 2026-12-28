@@ -118,40 +118,6 @@ private:
     StaticString<language::MAX_DIAGNOSTIC_MESSAGE_BYTES + filesystem::MAX_PATH_BYTES * 2> mText;
 };
 
-[[nodiscard]] inline Line DescribeStyleProperty(const language::StyleProperty& property) noexcept
-{
-    Line line;
-    line.Append(property.Path.GetView());
-    line.Append(":");
-    line.AppendUnsigned(property.Line);
-    line.Append(": ");
-    line.Append(property.Key.GetView());
-    line.Append(" = ");
-    line.Append(property.Value.GetView());
-    switch (property.Disposition)
-    {
-        case language::StyleDisposition::Compatible:
-            break;
-        case language::StyleDisposition::Translated:
-            line.Append(" [translated] ");
-            break;
-        case language::StyleDisposition::Protected:
-            line.Append(" [protected] ");
-            break;
-        case language::StyleDisposition::Inapplicable:
-            line.Append(" [inapplicable] ");
-            break;
-        case language::StyleDisposition::Unsupported:
-            line.Append(" [unsupported] ");
-            break;
-        case language::StyleDisposition::Error:
-            line.Append(" [error] ");
-            break;
-    }
-    line.Append(property.Repair.GetView());
-    return line;
-}
-
 /// A view of `text` for request fields; BorrowedView carries the size, so no terminator is needed.
 [[nodiscard]] inline BorrowedView<const char> MakeView(std::string_view text) noexcept
 {

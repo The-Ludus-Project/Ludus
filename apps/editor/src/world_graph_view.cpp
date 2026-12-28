@@ -792,6 +792,12 @@ void WorldGraphView::refreshFrame()
 {
     if (mCanPresent == false)
     {
+        // The GPU viewport draws the image but shows this status, and a first frame ends "Preparing renderer".
+        // Refresh only then: every frame would replace the viewport's own notices, such as the fly speed.
+        if (mPreview.GetDisplayStatus() != mShownDisplayStatus)
+        {
+            refreshStatus();
+        }
         return;
     }
     if (mPreview.GetImage().isNull() == false)
@@ -818,6 +824,7 @@ void WorldGraphView::SetHasRecoveryNotice(bool hasNotice)
 
 void WorldGraphView::refreshStatus()
 {
+    mShownDisplayStatus = mPreview.GetDisplayStatus();
     QString text;
     QString fullText;
     mHasProblemChip = false;

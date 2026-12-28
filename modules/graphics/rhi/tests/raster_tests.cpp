@@ -24,7 +24,7 @@ extern foundation::uint32 PendingToken;
 extern StartupError ImmediateError;
 extern FrameStatus NextFrame;
 extern Backend ActiveKind;
-extern bool SelectionSupported;
+extern bool IsSelectionSupported;
 } // namespace ludus::graphics::rhi::backend
 using namespace ludus::foundation;
 using namespace ludus::graphics::rhi;
@@ -45,7 +45,7 @@ struct Session final
         backend::ImmediateError = StartupError::None;
         backend::NextFrame = FrameStatus::Ready;
         backend::ActiveKind = activeBackend;
-        backend::SelectionSupported = true;
+        backend::IsSelectionSupported = true;
         if (maxTextureDimension != 4096)
         {
             reference::RasterLimitOverride = backend::RasterLimits();

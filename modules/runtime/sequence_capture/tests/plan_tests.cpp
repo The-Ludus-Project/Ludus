@@ -1,5 +1,10 @@
 #include "capture_fixture.h"
 
+#include <ludus/content/sequence_content/sequence_edit.h>
+#include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
+#include <ludus/runtime/sequence_capture/runner.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
@@ -8,10 +13,13 @@ using namespace ludus::runtime::sequence_capture;
 using namespace ludus::runtime::sequence_capture::test;
 namespace sequencer = ludus::gameplay::sequencer;
 namespace camera = ludus::gameplay::camera;
+namespace sequence_content = ludus::content::sequence_content;
 using ludus::foundation::float32;
 using ludus::foundation::float64;
+using ludus::foundation::int64;
 using ludus::foundation::uint32;
 using ludus::foundation::uint64;
+using ludus::foundation::usize;
 
 namespace
 {
@@ -22,12 +30,43 @@ constexpr uint64 ENTRANCE_CAMERA = 1;
 constexpr uint64 TARGET_CAMERA = 2;
 constexpr float64 POSITION_TOLERANCE = 1e-9;
 constexpr float32 FOV_TOLERANCE = 1e-6F;
+constexpr uint64 FRAMES_PER_SECOND = 24;
+constexpr uint64 REFRAMED_CAMERA = 20;
+constexpr usize OBJECT_COUNT = 3;
+constexpr usize LANDMARK_TARGET = 0;
+constexpr usize NEAR_TARGET = 1;
+constexpr usize FAR_TARGET = 2;
+/// Composed float32 coordinates here stay below 8 units.
+constexpr float32 OBJECT_TOLERANCE = 2e-6F;
+constexpr float32 THREE_QUARTER_TURN = 1.5F * ludus::foundation::math::kPiF;
+
+using Overrides = ludus::foundation::Array<sequencer::SequenceTargetOverride>;
 
 SequenceCaptureFrame GetFrame(const SequenceCapturePlan& plan, uint64 ordinal)
 {
     SequenceCaptureFrame frame;
     REQUIRE(TryGetSequenceCaptureFrame(plan, ordinal, frame) == SequenceCaptureStatus::Success);
     return frame;
+}
+
+Overrides GetOverrides(const SequenceCapturePlan& plan, uint64 ordinal)
+{
+    Overrides overrides;
+    REQUIRE(overrides.TryResize(plan.GetScene().GetOverrideCount()) == true);
+    REQUIRE(TryExtractSequenceCaptureOverrides(plan, ordinal, {overrides.GetData(), overrides.GetSize()}) ==
+            SequenceCaptureStatus::Success);
+    return overrides;
+}
+
+const sequencer::SequenceTargetOverride& Find(const Overrides& overrides, usize target)
+{
+    usize found = overrides.GetSize();
+    for (usize index = 0; index < overrides.GetSize(); ++index)
+    {
+        found = overrides[index].TargetIndex == target ? index : found;
+    }
+    REQUIRE(found < overrides.GetSize());
+    return overrides[found];
 }
 } // namespace
 
@@ -165,16 +204,128 @@ TEST_CASE("Preflight rejects bad settings and ranges without replacing the plan"
     CHECK(TryGetSequenceCaptureFrame(unprepared, 0, frame) == SequenceCaptureStatus::InvalidState);
 }
 
-TEST_CASE("An enabled object track is unsupported rather than ignored", "[sequence_capture]")
+TEST_CASE("A track that its scene object cannot accept is unsupported rather than ignored", "[sequence_capture]")
 {
-    CorridorFixture fixture(WithObjectTrack{ .IsEnabled = true });
+    CorridorFixture fixture(OBJECT_FIXTURE);
     SequenceCapturePlan plan;
     SequenceCaptureDiagnostic diagnostic;
+    fixture.Targets[FAR_TARGET].CanWriteVisibility = false;
     CHECK(fixture.Prepare({ .Width = 64, .Height = 36 }, plan, &diagnostic) ==
           SequenceCaptureStatus::UnsupportedAnimation);
     CHECK(diagnostic.Status == SequenceCaptureStatus::UnsupportedAnimation);
-    CHECK(diagnostic.TrackId == OBJECT_TRACK_ID);
+    CHECK(diagnostic.TrackId == HIDE_TRACK_ID);
     CHECK(plan.IsPrepared() == false);
+
+    fixture.Catalog.Targets = {};
+    CHECK(fixture.Prepare({ .Width = 64, .Height = 36 }, plan, &diagnostic) == SequenceCaptureStatus::InvalidSequence);
+    CHECK(diagnostic.Sequence.Status == sequencer::SequenceStatus::MissingBinding);
+}
+
+TEST_CASE("Each frame samples object overrides at its own exact time", "[sequence_capture]")
+{
+    CorridorFixture fixture(OBJECT_FIXTURE);
+    SequenceCapturePlan plan;
+    REQUIRE(fixture.Prepare({ .Width = 64, .Height = 36 }, plan) == SequenceCaptureStatus::Success);
+    REQUIRE(plan.GetFrameCount() == FRAME_COUNT);
+    REQUIRE(plan.GetScene().GetOverrideCount() == OBJECT_COUNT);
+    for (uint64 ordinal = 0; ordinal < FRAME_COUNT; ++ordinal)
+    {
+        const SequenceCaptureFrame frame = GetFrame(plan, ordinal);
+        CHECK(frame.Time.Tick == ordinal * (sequencer::FLICKS_PER_SECOND / FRAMES_PER_SECOND));
+        CHECK(frame.Time.Numerator == 0);
+        const Overrides overrides = GetOverrides(plan, ordinal);
+        const float32 fraction = static_cast<float32>(ordinal) / static_cast<float32>(FRAME_COUNT);
+        const sequencer::SequenceTargetOverride& landmark = Find(overrides, LANDMARK_TARGET);
+        CHECK(std::abs(landmark.LocalToWorld.Translation.X - (1 - 2 * fraction)) < OBJECT_TOLERANCE);
+        CHECK(std::abs(landmark.LocalToWorld.Translation.Y - (1 + 1.5F * fraction)) < OBJECT_TOLERANCE);
+        CHECK(landmark.LocalToWorld.Translation.Z == -5.0F);
+        // The middle key at 135 degrees keeps the three-quarter turn from taking the short way back.
+        const float32 angle = fraction * THREE_QUARTER_TURN;
+        const sequencer::SequenceTargetOverride& near = Find(overrides, NEAR_TARGET);
+        CHECK(std::abs(near.LocalToWorld.Columns[0].X - std::cos(angle)) < OBJECT_TOLERANCE);
+        CHECK(std::abs(near.LocalToWorld.Columns[0].Z + std::sin(angle)) < OBJECT_TOLERANCE);
+        CHECK(Find(overrides, FAR_TARGET).IsVisible == (ordinal < FRAME_COUNT / 2));
+    }
+    Overrides wrong;
+    REQUIRE(wrong.TryResize(1) == true);
+    CHECK(TryExtractSequenceCaptureOverrides(plan, 0, {wrong.GetData(), 1}) == SequenceCaptureStatus::InvalidArgument);
+    CHECK(TryExtractSequenceCaptureOverrides(plan, FRAME_COUNT, {wrong.GetData(), 1}) ==
+          SequenceCaptureStatus::OutOfRange);
+}
+
+TEST_CASE("Retiming one object channel leaves the camera and the other channels unchanged", "[sequence_capture]")
+{
+    constexpr uint64 OFFSET_FRAMES = 12;
+    constexpr uint64 FRAME_TICKS = sequencer::FLICKS_PER_SECOND / FRAMES_PER_SECOND;
+    CorridorFixture fixture(OBJECT_FIXTURE);
+    SequenceCapturePlan before;
+    REQUIRE(fixture.Prepare({ .Width = 64, .Height = 36 }, before) == SequenceCaptureStatus::Success);
+    sequence_content::SequenceContentError error;
+    REQUIRE(sequence_content::TryShiftSequenceKeys(TURN_TRACK_ID,
+                                                   0,
+                                                   ~uint64{0},
+                                                   static_cast<int64>(OFFSET_FRAMES * FRAME_TICKS),
+                                                   fixture.Document,
+                                                   error) == sequence_content::SequenceContentStatus::Success);
+    fixture.Rebuild();
+    SequenceCapturePlan after;
+    REQUIRE(fixture.Prepare({ .Width = 64, .Height = 36 }, after) == SequenceCaptureStatus::Success);
+    for (uint64 ordinal = 0; ordinal < FRAME_COUNT; ++ordinal)
+    {
+        const Overrides original = GetOverrides(before, ordinal);
+        const Overrides retimed = GetOverrides(after, ordinal);
+        CHECK(GetFrame(before, ordinal).Camera.Pose.Position.Z == GetFrame(after, ordinal).Camera.Pose.Position.Z);
+        CHECK(Find(original, LANDMARK_TARGET).LocalToWorld == Find(retimed, LANDMARK_TARGET).LocalToWorld);
+        CHECK(Find(original, FAR_TARGET).IsVisible == Find(retimed, FAR_TARGET).IsVisible);
+        // Keys on whole frames keep every sampled fraction exact, so the moved poses match bit for bit.
+        const Overrides source = GetOverrides(before, ordinal < OFFSET_FRAMES ? 0 : ordinal - OFFSET_FRAMES);
+        CHECK(Find(source, NEAR_TARGET).LocalToWorld == Find(retimed, NEAR_TARGET).LocalToWorld);
+    }
+}
+
+TEST_CASE("Reframing a recorded action never changes its object poses", "[sequence_capture]")
+{
+    CorridorFixture fixture(OBJECT_FIXTURE);
+    SequenceCapturePlan before;
+    REQUIRE(fixture.Prepare({ .Width = 64, .Height = 36 }, before) == SequenceCaptureStatus::Success);
+    // A second camera, a cut to it and two of its own keys: only the shot is new.
+    sequence_content::SequenceContentError error;
+    constexpr uint64 CUT_TICK = uint64{2} * sequencer::FLICKS_PER_SECOND;
+    constexpr uint64 END_TICK = uint64{4} * sequencer::FLICKS_PER_SECOND;
+    sequence_content::SequenceBindingRecord shot;
+    shot.BindingId = REFRAMED_CAMERA;
+    shot.Kind = sequencer::SequenceBindingKind::SequenceCamera;
+    shot.Camera = fixture.Document.Bindings[0].Camera;
+    REQUIRE(sequence_content::TryAddSequenceBinding(shot, fixture.Document, error) ==
+            sequence_content::SequenceContentStatus::Success);
+    sequence_content::SequenceTrackRecord track;
+    track.TrackId = sequence_content::GetNextSequenceId(fixture.Document);
+    track.BindingId = REFRAMED_CAMERA;
+    track.Channel = sequencer::SequenceChannel::CameraPosition;
+    sequence_content::SequenceKey key;
+    key.Channel = track.Channel;
+    key.Tick = CUT_TICK;
+    key.PositionWorld = {2, 2, 4};
+    REQUIRE(sequence_content::TryAddSequenceTrack(track, key, fixture.Document, error) ==
+            sequence_content::SequenceContentStatus::Success);
+    key.Tick = END_TICK;
+    key.PositionWorld = {-2, 2, 4};
+    REQUIRE(sequence_content::TrySetSequenceKey(track.TrackId, key, fixture.Document, error) ==
+            sequence_content::SequenceContentStatus::Success);
+    REQUIRE(sequence_content::TrySetSequenceCameraCut(CUT_TICK, REFRAMED_CAMERA, fixture.Document, error) ==
+            sequence_content::SequenceContentStatus::Success);
+    fixture.Rebuild();
+    SequenceCapturePlan after;
+    REQUIRE(fixture.Prepare({ .Width = 64, .Height = 36 }, after) == SequenceCaptureStatus::Success);
+    CHECK(GetFrame(after, FRAME_COUNT / 2 - 1).CameraBindingId == ENTRANCE_CAMERA);
+    CHECK(GetFrame(after, FRAME_COUNT / 2).CameraBindingId == REFRAMED_CAMERA);
+    for (uint64 ordinal = 0; ordinal < FRAME_COUNT; ++ordinal)
+    {
+        const Overrides original = GetOverrides(before, ordinal);
+        const Overrides reframed = GetOverrides(after, ordinal);
+        CHECK(HashSequenceOverrides({original.GetData(), original.GetSize()}) ==
+              HashSequenceOverrides({reframed.GetData(), reframed.GetSize()}));
+    }
 }
 
 TEST_CASE("The catalog pins the World identity and digest", "[sequence_capture]")

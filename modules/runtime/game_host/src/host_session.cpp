@@ -312,6 +312,7 @@ bool HostSession::updateGame(bool shouldAdvance) noexcept
         game_api::HasCapability(mActive.Metadata().Capabilities, game_api::Capability::ScriptDebug))
     {
         mIsScriptPaused = true;
+        mHasInterruptedTick = shouldAdvance;
         return false; // Partial invocation: no simulation tick/frame/checkpoint advances.
     }
     if (status != game_api::Status::Ok)
@@ -331,7 +332,17 @@ bool HostSession::updateGame(bool shouldAdvance) noexcept
         mTiming.RecordTick();
     }
     mIsStepRequested = false;
+    mHasInterruptedTick = false;
     return true;
+}
+
+bool HostSession::settleInterruptedTick() noexcept
+{
+    if (mState == PlayState::Running && mHasInterruptedTick == true)
+    {
+        stepFrame(1);
+    }
+    return mIsScriptPaused == false && mState != PlayState::Failed;
 }
 
 bool HostSession::PumpControl() noexcept
@@ -396,6 +407,11 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
     if (ModuleHasReload() == false)
     {
         return CommandStatus::RestartRequired;
+    }
+    // The checkpoint must not carry a finished tick that the host has not counted.
+    if (settleInterruptedTick() == false)
+    {
+        return mIsScriptPaused == true ? CommandStatus::Busy : CommandStatus::InvalidRequest;
     }
 
     if (mPresenterOrNull != nullptr)
@@ -512,8 +528,9 @@ RunResult HostSession::presentFrame(FramePresenter& inoutPresenter) noexcept
         return inoutPresenter.Present(mFrames.GetRender());
     }
     // Extraction reads the completed World of this iteration's updates. A full pool defers it, and the
-    // loop keeps polling instead of waiting for a slot.
-    if (mState == PlayState::Running || mState == PlayState::Paused)
+    // loop keeps polling instead of waiting for a slot. A suspended script leaves part of a tick in the
+    // instance, so nothing is extracted until a resumed Update completes; earlier snapshots still advance.
+    if (mIsScriptPaused == false && (mState == PlayState::Running || mState == PlayState::Paused))
     {
         static_cast<void>(mWorld.Extract(mActive.Table(), *mInstanceOrNull, mActiveGeneration));
     }

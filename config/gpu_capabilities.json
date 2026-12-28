@@ -82,6 +82,12 @@
       ]
     },
     {
+      "pattern": "^ludus_renderer_reference: Reference skin (spreads light across a shadow edge|slab reflection and transmission compared|slab matches plane-parallel transport|preserves the half-space slab control|matches between CPU and GPU in a lit room)( |$)",
+      "capabilities": [
+        "compute-storage"
+      ]
+    },
+    {
       "pattern": "^ludus_renderer_render_tests$",
       "capabilities": [
         "compute-storage"
@@ -97,6 +103,12 @@
       "pattern": "^ludus_(graphics_terrain_gpu_tests|result_readback_render_tests|static_cluster_pixels|world_live_graph)$",
       "capabilities": [
         "portable-raster"
+      ]
+    },
+    {
+      "pattern": "^ludus_(sdk_)?world_data_publication_consumer$",
+      "capabilities": [
+        "compute-storage"
       ]
     },
     {
@@ -127,6 +139,12 @@
       "pattern": "^ludus_sdk_ray_storage_(lusl|slang|sensitivity)$",
       "capabilities": [
         "inline-ray-queries"
+      ]
+    },
+    {
+      "pattern": "^ludus_sdk_diffraction_(knife_edge|single_slit)$",
+      "capabilities": [
+        "compute-storage"
       ]
     },
     {

@@ -12,6 +12,8 @@ The module executes kernels that the
 compiled from the same shader sources as the GPU packages. It is a component for
 hosts, not a device choice: nothing in the player, CLI or Editor calls it yet.
 [CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) adds that consumer.
+Scene compute passes also need the frozen World, which `Ludus::GraphicsRenderer` binds for
+them. See [Run scene compute passes](#run-scene-compute-passes).
 
 ## Run a plan
 
@@ -51,6 +53,50 @@ const CpuGraphStatus status = executor.Execute(
 
 Every call returns a `CpuGraphStatus`; the example omits the checks. After a failure,
 `CpuExecutionReport` names the pass, the draw, the binding or the lowest failing group range.
+
+## Run scene compute passes
+
+A scene compute pass runs its authored launch, hit and miss callbacks and traces rays with
+ComputeBvh or TriangleLoop. `ludus/graphics/renderer/cpu_ray.hpp` prepares the same scene
+data and pass constants as the GPU path, without an RHI device:
+
+1. `CpuRayScene::Prepare` freezes, validates and packs a `RenderGraphSceneDescription`. It
+   rejects what the GPU ray scene rejects. `Publish` copies the packed scene to a store.
+2. `CpuRayPass::Initialize` takes the kernel, the camera, the launch and the callback program.
+   Copy the last two from the pass's `ray` record in the package's `plan.json`.
+3. `CpuRayPass::Encode` fills a `CpuPass`. Bind graph buffers by the kernel's parameter names
+   (`LudusPrivateGraphBuffer0` for the pass's first Buffer) with the versions that connect
+   your passes. The scene, constants and history are bound for you.
+4. List `GetOutputs()` in the plan's `Exports`. After a successful `Execute`, call `Commit`.
+   After a failure, encode the pass again: it still holds the previous history.
+5. Read `GetAccumulation` for raw linear values, `GetColors` for the image and `ReadFailures`
+   for the number of failed pixels and their reasons.
+
+```cpp
+CpuRayScene scene;
+scene.Prepare(sceneDescription);
+scene.Publish(store);
+
+CpuRayPass primary;
+primary.Initialize(store, scene, kernel,
+                   {.Camera = camera, .Width = width, .Height = height, .Program = program});
+
+const CpuRayBinding hits{"LudusPrivateGraphBuffer0", {.Resource = hitRecords, .WriteVersion = 1}};
+CpuPass pass;
+primary.Encode({&hits, 1}, pass);
+executor.Execute(store, {.Passes = {&pass, 1}, .Exports = primary.GetOutputs()}, report);
+primary.Commit();
+```
+
+Each committed execution is one sample. The sample index selects the random addresses, so the
+CPU draws the numbers that the GPU draws for the same scene generation, pixel, sample and
+dimension. A pass without an `AccumulationSamples` limit keeps only its latest sample. A
+work-item launch has no image, and its sample index is always zero, as on a GPU.
+
+The `ray` record of each pass in `plan.json` names the device, kernel, callback program,
+traversal, launch, query budgets and Buffer versions. The authored traversal is compiled
+into the kernel. A configuration that requires NativeQuery or a hardware ray pipeline is
+rejected before anything compiles, and never runs with a different traversal.
 
 ## Versions and storage
 
@@ -224,7 +270,8 @@ diagnostic names the node, the program, the required feature and a repair.
 | Raster programs without vertex and fragment schemas, which need the renderer's forward scene, light and shadow bindings | Build rejects the pass |
 | Storage writes from a vertex or fragment stage | Build rejects the program |
 | Multisampling, several color attachments, stencil, depth bias, authored `SV_Depth`, primitives other than triangles | Not available |
-| Scene and ray queries | [#4174](https://github.com/The-Ludus-Project/Ludus/issues/4174) |
+| NativeQuery traversal and hardware ray pipelines | The builder rejects the configuration. Select ComputeBvh or TriangleLoop. |
+| Accumulate, ToneMap and Export nodes, history across a whole configuration | [#4175](https://github.com/The-Ludus-Project/Ludus/issues/4175) |
 
 No gap falls back to another device or a second shader.
 
@@ -257,6 +304,13 @@ blending, conversion, equal bytes for several worker counts, and failure and can
 The compiled fixture draws with a package's vertex and fragment programs and reads both
 attachments in a compute pass.
 
+`ludus_renderer_cpu_ray_tests` runs scene compute passes that `ludus_renderer_cpu_ray_kernels`
+builds from authored packages. It compares both traversals with a binary64 full scan of the
+scene, not with each other alone: closest hits, misses, visibility, interval ends, exact ties,
+masked holes, exclusions, exhausted budgets and rejected records. It also checks hit records,
+random addresses, direct lighting and accumulated samples across two passes against closed
+forms, and requires the same bytes for every worker count.
+
 ```bash
-ctest --test-dir <build> -R ludus_render_graph_cpu --output-on-failure
+ctest --test-dir <build> -R "ludus_render_graph_cpu|ludus_renderer_cpu_ray" --output-on-failure
 ```
