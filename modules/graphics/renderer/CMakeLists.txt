@@ -477,7 +477,6 @@ if(LUDUS_BUILD_TESTS)
         tests/renderer_tests.cpp
         tests/world_grid_tests.cpp
         tests/tone_mapping_tests.cpp
-        tests/reference_backend.cpp
         tests/views_tests.cpp
         tests/static_lighting_tests.cpp
         tests/static_lighting_corners_tests.cpp
@@ -532,7 +531,8 @@ if(LUDUS_BUILD_TESTS)
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>"
     )
     target_include_directories(ludus_renderer_tests PRIVATE ../rhi/src ../rhi/tests "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
-    target_link_libraries(ludus_renderer_tests PRIVATE Ludus::GraphicsRenderer Ludus::GraphicsTerrain ludus_rhi_reference_backend ludus_renderer_test_oracles
+    target_link_libraries(ludus_renderer_tests PRIVATE Ludus::GraphicsRenderer Ludus::GraphicsTerrain ludus_rhi_reference_backend ludus_rhi_reference_device
+        ludus_renderer_test_oracles
         Ludus::FoundationStrings Ludus::FoundationContainers Ludus::FoundationThreadingProfiling
         Ludus::FoundationTime Ludus::Resources Ludus::FoundationHash Ludus::FoundationParsingJson Ludus::SceneSource ludus_test_files
         Catch2::Catch2WithMain)

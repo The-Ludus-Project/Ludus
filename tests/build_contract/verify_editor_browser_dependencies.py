@@ -12,23 +12,26 @@ def main():
     source, cmake, compiler, ninja, build_directory = sys.argv[1:]
     source = Path(source)
     editor = (source / "apps/editor/CMakeLists.txt").read_text()
-    match = re.search(r"^if\(EMSCRIPTEN\)\n\s+find_package\(Qt6 [^\n]*GuiPrivate\)[\s\S]*?^endif\(\)",
-                      editor, re.MULTILINE)
+    match = re.search(r"^if\(EMSCRIPTEN\)\n(?:(?!endif\(\)).*\n)*?\s+find_package\(Qt6 [^\n]*CorePrivate[^\n]*\)"
+                      r"[\s\S]*?^endif\(\)", editor, re.MULTILINE)
     if match is None:
         raise RuntimeError("Cannot locate the editor browser dependency block")
     browser_block = match.group()
     # The block reads editor-level variables (such as the Wasm memory limit); carry their real definitions.
     definitions = []
     for name in dict.fromkeys(re.findall(r"\$\{(\w+)\}", browser_block)):
-        if name.startswith("CMAKE_"):
+        if name.startswith(("CMAKE_", "PROJECT_")):
             continue
+        if re.search(rf"^\s+(?:set|file|string)\([^\n]*(?<!\{{)\b{re.escape(name)}\b", browser_block, re.MULTILINE):
+            continue  # The block assigns it before use.
         definition = re.search(rf"^set\({re.escape(name)} [^\n]*\)$", editor, re.MULTILINE)
         if definition is None:
             raise RuntimeError(f"Cannot locate the editor definition of {name} read by the browser block")
         definitions.append(definition.group())
     # Every browser JavaScript file the block links or depends on must exist for the build to start.
     scripts = sorted(set(re.findall(r"\$\{CMAKE_CURRENT_SOURCE_DIR\}/(browser/[\w.-]+\.js)", browser_block)))
-    version = json.loads((source / "config/editor_web_toolchain.json").read_text())["qt"]
+    toolchain = (source / "config/editor_web_toolchain.json").read_text()
+    version = json.loads(toolchain)["qt"]
     with tempfile.TemporaryDirectory(prefix="editor-browser-dependencies-", dir=build_directory) as temporary:
         root = Path(temporary)
         fixture = root / "source"
@@ -36,6 +39,9 @@ def main():
         (fixture / "browser").mkdir()
         for script in scripts:
             (fixture / script).write_text("// Link dependency fixture.\n")
+        # The block reads the pinned Qt version from the project's configuration.
+        (fixture / "config").mkdir()
+        (fixture / "config/editor_web_toolchain.json").write_text(toolchain)
         private_include = fixture / f"include/QtCore/{version}"
         header = private_include / "QtCore/private/qstdweb_p.h"
         header.parent.mkdir(parents=True)
@@ -55,8 +61,6 @@ def main():
         (package / "Qt6Config.cmake").write_text(
             "add_library(Qt6::CorePrivate INTERFACE IMPORTED)\n"
             f'set_target_properties(Qt6::CorePrivate PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "{private_include.as_posix()}")\n'
-            "add_library(Qt6::GuiPrivate INTERFACE IMPORTED)\n"
-            'set_target_properties(Qt6::GuiPrivate PROPERTIES INTERFACE_LINK_LIBRARIES Qt6::CorePrivate)\n'
             "foreach(component IN LISTS Qt6_FIND_COMPONENTS)\n"
             "  set(Qt6_${component}_FOUND TRUE)\nendforeach()\n")
         legacy_block = re.sub(r"^.*target_link_libraries\(ludus_editor_content PRIVATE Qt6::CorePrivate\).*\n",

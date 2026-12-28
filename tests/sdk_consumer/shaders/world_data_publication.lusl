@@ -1,0 +1,29 @@
+// World Data publication fixture: digests the records that one published buffer holds, so the host can compare the
+// version that the GPU read with the bytes it extracted. Host code binds the slots in
+// world_data_publication_slots.h.
+
+// WorldDataBufferHeader {ActiveCount, Capacity, VersionLow, VersionHigh}, then packed records.
+StructuredBuffer<uint32> records;
+RWStructuredBuffer<uint32> digest;
+
+static const uint32 HEADER_WORDS = 4;
+static const uint32 VERSION_WORD = 2;
+static const uint32 RECORD_WORDS = 8;
+// Odd factors keep every changed word visible in the sum. world_data_publication.cpp uses the same ones.
+static const uint32 INDEX_FACTOR = 0x9E3779B1;
+static const uint32 WORD_FACTOR = 0x85EBCA77;
+static const uint32 HASH_WORD = 2;
+
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain()
+{
+    uint32 activeCount = records[0];
+    uint32 hash = 0;
+    for (uint32 i = 0; i < activeCount * RECORD_WORDS; ++i)
+    {
+        hash += (records[HEADER_WORDS + i] ^ (i * INDEX_FACTOR)) * WORD_FACTOR;
+    }
+    digest[0] = activeCount;
+    digest[1] = records[VERSION_WORD];
+    digest[HASH_WORD] = hash;
+}

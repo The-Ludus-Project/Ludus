@@ -233,6 +233,13 @@ if(NOT EMSCRIPTEN)
     endif()
 endif()
 
+# World Data published across frames in flight, with a compute reader on two views.
+find_package(Ludus CONFIG REQUIRED COMPONENTS WorldDataPublication FoundationLogging FoundationParsing FoundationParsingJson
+    FoundationThreading)
+include(../world_data_publication.cmake)
+ludus_add_world_data_publication_consumer(ludus_sdk_world_data_publication_consumer)
+target_compile_options(ludus_sdk_world_data_publication_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
+
 if(EMSCRIPTEN)
     add_subdirectory(../terrain_readback terrain_readback)
 endif()
