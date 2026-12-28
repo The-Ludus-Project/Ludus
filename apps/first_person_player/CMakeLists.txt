@@ -26,7 +26,7 @@ ludus_apply_project_defaults(ludus_player_fluid_surface)
 add_library(ludus_player_cloud_weather STATIC player_cloud_weather.cpp)
 target_include_directories(ludus_player_cloud_weather PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_cloud_weather
-    PUBLIC Ludus::GameplayWeather Ludus::FoundationMath "$<COMPILE_ONLY:Ludus::GraphicsRenderer>")
+    PUBLIC Ludus::GameplayPlayableWorld Ludus::GameplayWeather Ludus::FoundationMath "$<COMPILE_ONLY:Ludus::GraphicsRenderer>")
 ludus_apply_project_defaults(ludus_player_cloud_weather)
 
 add_library(ludus_player_simulation STATIC player_simulation.cpp player_file.cpp player_ambience_listener.cpp)

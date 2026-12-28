@@ -82,6 +82,41 @@ struct CloudLayerTestField final
     foundation::StaticArray<CloudLayerTestRegion, REGION_COUNT> Regions{};
 };
 
+/// One sample of a regional cloud map. Geometry and optical coefficients belong to the shared layer.
+struct CloudWeatherCell final
+{
+    /// Fractional coverage in [0, 1].
+    foundation::float32 Coverage = 0;
+    /// Stratiform (0) to cumuliform (1).
+    foundation::float32 Type = 0;
+    /// Finite nonnegative local density in place of CloudLayerDescription::Density.
+    foundation::float32 Density = 1;
+
+    /// Exact equality of the resolved sample.
+    [[nodiscard]] friend constexpr bool operator==(const CloudWeatherCell&, const CloudWeatherCell&) noexcept = default;
+};
+
+/// Optional 3 by 3 control grid. Bilinear interpolation in World XZ holds the outer values past the border.
+/// The weather stays over its region while wind carries the base noise and erosion through it.
+struct CloudWeatherMap final
+{
+    /// Sample count along each axis, including the central column or row.
+    static constexpr foundation::usize SIDE = 3;
+    /// Total samples in row-major order, X varying fastest.
+    static constexpr foundation::usize CELL_COUNT = SIDE * SIDE;
+    /// False selects the layer's uniform coverage, type and density and ignores the map.
+    bool IsEnabled = false;
+    /// Finite World X and Z of the middle sample in metres.
+    foundation::math::Vector2d CenterWorld{};
+    /// Finite positive distances between adjacent samples in World X and Z, in metres.
+    foundation::math::Vector2d SpacingMetres{};
+    /// Samples from minimum Z to maximum Z, then minimum X to maximum X within each row.
+    foundation::StaticArray<CloudWeatherCell, CELL_COUNT> Cells{};
+
+    /// Exact equality, including the grid placement.
+    [[nodiscard]] friend constexpr bool operator==(const CloudWeatherMap&, const CloudWeatherMap&) noexcept = default;
+};
+
 /// @brief Weather-driven coverage and shape of a cloud layer, from a World climate's resolved weather.
 ///
 /// When enabled, CloudLayerDescription's extinction is multiplied at each layer point by a deterministic coverage
@@ -124,6 +159,10 @@ struct CloudLayerWeather final
     foundation::float64 DisplacementXMetres = 0;
     /// Finite distance in metres the map has moved along the layer frame's Z axis.
     foundation::float64 DisplacementZMetres = 0;
+    /// Fraction in [0, 1] controlling periodic erosion of partially filled columns. Zero keeps the base shape.
+    foundation::float32 Erosion = 0;
+    /// Optional regional replacement for Coverage, Type and layer density.
+    CloudWeatherMap Map{};
 };
 
 /// Optional controls for measuring the native raster cloud integral. World extraction uses the defaults.
@@ -149,6 +188,8 @@ struct CloudLayerValidation final
     /// Finite weight in [0, 1] of the camera's clear-sky table as incident light. Zero disables this term.
     /// Both incident sky terms use unattenuated radiance at the scattering point.
     foundation::float32 AtmosphereSkyStrength = 0;
+    /// Compute erosion even at zero and unit base density for comparison with the pointwise shortcut.
+    bool ShouldEvaluateAllDetail = false;
 };
 
 /// @brief One bounded, horizontal slab of homogeneous cloud in the Atmosphere's surface frame.

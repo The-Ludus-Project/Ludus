@@ -1331,6 +1331,7 @@ target_link_libraries(ludus_editor_application
         # previews it with the weather runtime.
         Ludus::ContentWeather
         Ludus::GameplayWeather
+        Ludus::GameplayPlayableWorld
         Ludus::ProceduralClimate
         # Ambience zones: generated from biomes and water, and walked by the same mixer as the player's.
         Ludus::ContentAmbience
@@ -2951,7 +2952,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         Catch2::Catch2
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayCamera>"
         "$<COMPILE_ONLY:Ludus::ContentTerrain>" "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>"
-        "$<COMPILE_ONLY:Ludus::GameplayWeather>")
+        "$<COMPILE_ONLY:Ludus::GameplayWeather>" "$<COMPILE_ONLY:Ludus::GameplayPlayableWorld>")
     ludus_apply_project_defaults(ludus_render_graph_configuration_tests)
     ludus_enable_test_exceptions(ludus_render_graph_configuration_tests)
     if(TARGET luslc)
