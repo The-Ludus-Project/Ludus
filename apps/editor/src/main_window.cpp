@@ -459,6 +459,10 @@ MainWindow::~MainWindow()
     Renderer_->SetShaderTargetWindow(nullptr);
     Renderer_->SetShaderExplorerWindow(nullptr);
     Renderer_->SetProviderLibraryWindow(nullptr);
+    // The project settings own the graph bindings the Renderer reads, and destroying a focused dock reports a focus
+    // change. Stop both before the Renderer can follow one into bindings that are already gone.
+    disconnect(qApp, nullptr, Renderer_, nullptr);
+    Renderer_->SetGraphBindings(nullptr);
     // The Search tool window borrows the scope provider by reference, so destroy
     // the dock (and with it the tool window) before the non-QObject scope it used.
     delete mSearchDockOrNull;

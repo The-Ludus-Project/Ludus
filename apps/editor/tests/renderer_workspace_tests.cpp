@@ -2003,6 +2003,21 @@ TEST_CASE("Closing the editor ignores a focused Properties field nobody edited",
     CHECK(editor.GetRenderer().GetDocument().GetRevision() == 0);
 }
 
+TEST_CASE("Destroying the editor with a focused Properties field publishes no document change",
+          "[editor][render-graph][unsaved-changes]")
+{
+    const bool isFloating = GENERATE(false, true);
+    CAPTURE(isFloating);
+    int32 changes = 0;
+    {
+        OpenGraphWindow editor;
+        static_cast<void>(editor.FocusLayoutX(isFloating));
+        QObject::connect(&editor.GetRenderer(), &RendererWorkspace::DocumentChanged, [&changes]() { ++changes; });
+    }
+    // Destroying the dock moves the focus. By then the graph bindings that a change reads may be gone.
+    CHECK(changes == 0);
+}
+
 TEST_CASE("Replacing the open graph or project asks about a typed Properties value",
           "[editor][render-graph][unsaved-changes]")
 {
