@@ -172,7 +172,7 @@ CHECKS = [
                             expected=('Graph against CPU',), rejected=('Skipped',))),
     Check('ray-storage-sdk', 'Test installed ray storage under validation', needs=('renderer-consumers',),
           env=dict(VALIDATION),
-          run=rf"""{CTEST} --test-dir {RENDERER_SDK} -V --no-tests=error -R '^ludus_sdk_ray_storage_'
+          run=rf"""{CTEST} --test-dir {RENDERER_SDK} -V --no-tests=error -R '^ludus_sdk_(ray_storage_|planar_mask$)'
 """),
     Check('patch-seam-sdk', 'Test cooked patch seams from the installed SDK', needs=('renderer-consumers',),
           run=rf"""{CTEST} --test-dir {RENDERER_SDK} --output-on-failure --no-tests=error -R '^ludus_sdk_patch_seam_(geometry|raster)$'

@@ -251,7 +251,8 @@ void WriteElementLanes(const Definition& definition,
 {
     for (usize i = 0; i < candidate.Members.GetSize(); ++i)
     {
-        const HostValue* element = cache.GetLanes(definition.Elements, candidate.Members[i], candidate.Elements[i]);
+        const HostValue* element = cache.GetLanes(definition.Elements, candidate.Members[i]) +
+                                   candidate.Elements[i] * definition.Elements.LaneCount;
         HostValue* lanes = inoutValues.GetData() + i * definition.RowWidth;
         for (usize column = 0; column < definition.ColumnCount; ++column)
         {

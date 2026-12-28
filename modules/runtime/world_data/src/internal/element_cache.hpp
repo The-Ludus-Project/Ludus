@@ -78,9 +78,8 @@ public:
     {
         return mSources[member];
     }
-    /// Lanes of one element as columns and predicates read them.
-    [[nodiscard]] const HostValue*
-    GetLanes(const ElementDefinition& definition, usize member, usize element) const noexcept;
+    /// Lanes of every element of one source, in extraction order, as columns and predicates read them.
+    [[nodiscard]] const HostValue* GetLanes(const ElementDefinition& definition, usize member) const noexcept;
 
 private:
     /// Reverse edge from a hashed entity key to a source derived from it.

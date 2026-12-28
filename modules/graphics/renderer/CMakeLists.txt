@@ -189,6 +189,7 @@ target_link_libraries(ludus_graphics_renderer PUBLIC Ludus::WorldCells Ludus::Co
     PUBLIC Ludus::FoundationMemory
     PRIVATE Ludus::GraphicsTerrain Ludus::FoundationContainers Ludus::FoundationProfiling Ludus::FoundationThreadingProfiling Ludus::FoundationTime Ludus::Resources)
 # CPU reference paths and their test oracles use the same non-contracted arithmetic.
+target_sources(ludus_graphics_renderer PRIVATE src/reference_pane_shadow.cpp)
 target_compile_options(ludus_graphics_renderer PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
 ludus_apply_project_defaults(ludus_graphics_renderer)
 if(EMSCRIPTEN)
@@ -515,6 +516,7 @@ if(LUDUS_BUILD_TESTS)
         tests/scene_edge_hit_tests.cpp
         tests/scene_edge_visibility_tests.cpp
         tests/virtual_detector_tests.cpp
+        tests/planar_mask_tests.cpp
         tests/optical_slice_tests.cpp
         tests/single_slit_visibility_tests.cpp
         tests/reference_emitter_selection_tests.cpp
@@ -647,6 +649,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/render_graph_atmosphere_environment_tests.cpp
         tests/render_graph_voxel_cloud_tests.cpp tests/wave_tracing_graph_tests.cpp
         tests/render_graph_scene_query_tests.cpp tests/render_graph_mixed_query_tests.cpp tests/render_graph_virtual_detector_tests.cpp
+        tests/render_graph_planar_mask_tests.cpp
         tests/render_graph_edge_hit_tests.cpp
         tests/render_graph_edge_visibility_tests.cpp tests/render_graph_edge_record_tests.cpp
         tests/render_graph_single_slit_visibility_tests.cpp
@@ -3100,6 +3103,15 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_mixed_query_tests.cpp)
     # The Virtual detector template (issue 3689) against its CPU reference.
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_virtual_detector_tests.cpp)
+    # Planar mask and detector frame queries (issue 4166) in a graph that does not use the field estimator.
+    set(planar_mask_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/planar_mask")
+    ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/planar_mask" "${planar_mask_staged}")
+    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_planar_mask
+        MANIFEST "${planar_mask_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_planar_mask_RUNTIME_PACKAGE PARENT_PATH planar_mask_package_directory)
+    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+        "LUDUS_RG3_PLANAR_MASK_DIRECTORY=\"${planar_mask_package_directory}\"")
+    target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_planar_mask_tests.cpp)
     # Shared primary interactions between hybrid visibility and ray-only path tracing (issue 3687).
     set(shared_primary_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/shared_primary")
     set(shared_primary_ray_only_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/shared_primary_ray_only")

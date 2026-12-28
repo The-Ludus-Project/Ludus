@@ -152,11 +152,11 @@ struct SceneShaderInputs final
     SceneGiProbeVolume ProbeVolume{};
     /// RenderGraphItem source identities that sample ProbeVolume; at most format::MAX_ITEMS. Copied on update.
     foundation::BorrowedView<const foundation::uint64> ProbeReceiverIds;
-    /// Spheres, unbounded planes and half-planes, at most MAX_ANALYTIC_SURFACES, traced by packages that declare the
-    /// "Analytic" scene query provider (RenderGraphPrograms::HasAnalyticQueries). A graph that traces rays without it
-    /// rejects the scene with RenderGraphSceneRejection::AnalyticSurfaceProvider; a graph without ray passes omits them
-    /// and reports WorldFeature::AnalyticSurfaces. They enter neither the triangle BVH nor the scene bounds. Copied on
-    /// update.
+    /// Spheres, unbounded planes, half-planes and planar masks, at most MAX_ANALYTIC_SURFACES, traced by packages that
+    /// declare the "Analytic" scene query provider (RenderGraphPrograms::HasAnalyticQueries). A graph that traces rays
+    /// without it rejects the scene with RenderGraphSceneRejection::AnalyticSurfaceProvider; a graph without ray passes
+    /// omits them and reports WorldFeature::AnalyticSurfaces. They enter neither the triangle BVH nor the scene bounds.
+    /// Copied on update.
     // Keep partial aggregate callers warning-clean when this optional field is omitted.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const AnalyticSurface> AnalyticSurfaces{};
@@ -208,6 +208,8 @@ struct SceneShaderDiagnostics final
     /// First problem with an analytic surface; ErrorSourceId names the surface and ErrorMaterial its material. Under
     /// DiagnosticColor a material problem draws the error material and keeps this value.
     AnalyticSurfaceError AnalyticError = AnalyticSurfaceError::None;
+    PlanarMaskError MaskError = PlanarMaskError::None; ///< Problem of that surface under AnalyticSurfaceError::Mask.
+    foundation::uint32 ErrorOpening = 0;               ///< Opening index that MaskError refers to.
     /// First problem with a bounded field, reported as AnalyticError reports one with an analytic surface.
     BoundedFieldError FieldError = BoundedFieldError::None;
     /// Why the scene's virtual detector was refused; ErrorSourceId names it.

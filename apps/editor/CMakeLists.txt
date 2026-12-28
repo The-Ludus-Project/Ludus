@@ -1187,6 +1187,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_foliage_scene.h src/world_foliage_scene.cpp
     src/internal/world_foliage_species.h src/world_foliage_species.cpp
     src/world_aperture.cpp
+    src/internal/world_planar_mask.h
+    src/world_planar_mask.cpp
     src/internal/world_virtual_detector.h
     src/world_virtual_detector.cpp
     src/internal/world_absorbing_medium.h
@@ -2565,6 +2567,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${virtual_detector_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_VIRTUAL_DETECTOR_FIXTURE=\"${editor_virtual_detector_RUNTIME_PACKAGE}\"")
+        # The same World's planar mask, read by a graph that does not use the detector's estimator (#4166).
+        set(planar_mask_staged "${CMAKE_CURRENT_BINARY_DIR}/planar-mask-inputs")
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/planar_mask" "${planar_mask_staged}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_planar_mask
+            MANIFEST "${planar_mask_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_EDITOR_PLANAR_MASK_FIXTURE=\"${editor_planar_mask_RUNTIME_PACKAGE}\"")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_bvh
             MANIFEST "${compute_ray_staged}/main.lushader.json" CONFIGURATION ComputeBvh RUNTIME_PACKAGE)
         # Paired TriangleLoop variant of the exact same compute ray-tracing graph for bounded experiment tests.
@@ -2861,10 +2870,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "[reference-compute][aperture]" --durations yes)
         add_test(NAME ludus_editor_reference_virtual_detector COMMAND ludus_editor_tests
             "[reference-compute][virtual-detector]" --durations yes)
+        add_test(NAME ludus_editor_reference_window_pane COMMAND ludus_editor_tests
+            "[reference-compute][pane-shadow]" --durations yes)
         set_tests_properties(ludus_editor_reference_emissive_patches ludus_editor_reference_oracle_parity
             ludus_editor_reference_sample_presets ludus_editor_reference_project_provider
             ludus_editor_reference_static_groom ludus_editor_reference_skin_bust ludus_editor_reference_aperture_power
-            ludus_editor_reference_virtual_detector
+            ludus_editor_reference_virtual_detector ludus_editor_reference_window_pane
             PROPERTIES LABELS "unit;editor;gpu" TIMEOUT "${editor_reference_case_timeout}" SKIP_RETURN_CODE 4
             ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
     endif()

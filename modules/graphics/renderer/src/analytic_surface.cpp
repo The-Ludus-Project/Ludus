@@ -13,6 +13,7 @@ namespace ludus::graphics::renderer
 using namespace foundation;
 namespace
 {
+namespace format = content::scene_format;
 /// Inverse of a surface's linear map, by rows, in binary64.
 struct WorldToShape final
 {
@@ -47,27 +48,67 @@ math::Vector3d ToShape(const WorldToShape& inverse, math::Vector3d offsetWorld) 
             math::Dot(inverse.RowY, offsetWorld),
             math::Dot(inverse.RowZ, offsetWorld)};
 }
+math::Vector3d Normalize(math::Vector3d value) noexcept
+{
+    return value * (1 / std::sqrt(math::Dot(value, value)));
+}
+/// The boundaries of a valid screen; a half-plane's one opening is x < 0. Empty for every other surface.
+format::PlanarMaskBoundaries GetScreenBoundaries(const AnalyticSurface& surface) noexcept
+{
+    format::PlanarMaskBoundaries boundaries;
+    if (surface.Kind == AnalyticSurfaceKind::HalfPlane)
+    {
+        boundaries.Count = 1;
+        boundaries.IsOpenBelow = true;
+    }
+    else if (surface.Kind == AnalyticSurfaceKind::PlanarMask)
+    {
+        boundaries = format::GetPlanarMaskBoundaries(surface.Mask);
+    }
+    return boundaries;
+}
+/// Distance in metres from a point to an edge's line.
+float64 MeasureEdgeDistance(const AnalyticEdge& edge, math::Vector3d positionWorld) noexcept
+{
+    const math::Vector3d offsetWorld = math::Cross(positionWorld - edge.PointWorld, edge.TangentWorld);
+    return std::sqrt(math::Dot(offsetWorld, offsetWorld));
+}
+/// Whether an end of the segment lies on the edge's line. The segment's end is its interval's end plus the margin that
+/// the start also leaves out.
+bool IsEndpointOnEdge(const AnalyticScreenSegment& segment, const AnalyticEdge& edge) noexcept
+{
+    const float64 marginWorld = segment.MinDistanceWorld;
+    if (MeasureEdgeDistance(edge, segment.OriginWorld) <= marginWorld)
+    {
+        return true;
+    }
+    const float64 lengthWorld = segment.MaxDistanceWorld + marginWorld;
+    return std::isfinite(lengthWorld) == true &&
+           MeasureEdgeDistance(edge, segment.OriginWorld + segment.DirectionWorld * lengthWorld) <= marginWorld;
+}
 bool IsWithin(float64 distance, float64 minimum, float64 maximum) noexcept
 {
     return distance >= minimum && distance <= maximum;
 }
 /// The nearest root over the interval, in units of the world direction.
-bool TryIntersectShape(AnalyticSurfaceKind kind,
+bool TryIntersectShape(const AnalyticSurface& surface,
                        math::Vector3d originLocal,
                        math::Vector3d directionLocal,
                        float64 minimum,
                        float64 maximum,
                        float64& outDistance) noexcept
 {
-    if (kind != AnalyticSurfaceKind::Sphere)
+    if (surface.Kind != AnalyticSurfaceKind::Sphere)
     {
         if (directionLocal.Z == 0)
         {
             return false;
         }
         const float64 distance = -originLocal.Z / directionLocal.Z;
-        const bool isOnShape = kind == AnalyticSurfaceKind::Plane || originLocal.X + directionLocal.X * distance >= 0;
-        if (IsWithin(distance, minimum, maximum) == false || isOnShape == false)
+        if (IsWithin(distance, minimum, maximum) == false ||
+            (IsAnalyticScreen(surface) == true &&
+             format::IsPlanarMaskOpen(GetScreenBoundaries(surface), originLocal.X + directionLocal.X * distance) ==
+                 true))
         {
             return false;
         }
@@ -112,7 +153,9 @@ bool IsAnalyticSurfaceValid(const AnalyticSurface& surface) noexcept
     math::Matrix3 normalMatrix;
     return surface.SourceId != 0 &&
            (surface.Kind == AnalyticSurfaceKind::Sphere || surface.Kind == AnalyticSurfaceKind::Plane ||
-            surface.Kind == AnalyticSurfaceKind::HalfPlane) &&
+            surface.Kind == AnalyticSurfaceKind::HalfPlane ||
+            (surface.Kind == AnalyticSurfaceKind::PlanarMask &&
+             format::FindPlanarMaskProblem(surface.Mask).Error == PlanarMaskError::None)) &&
            math::IsFinite(surface.ShapeToWorld) == true &&
            math::TryNormalMatrix(surface.ShapeToWorld, {}, normalMatrix) == math::MathStatus::Success;
 }
@@ -137,7 +180,7 @@ bool TryTraceAnalyticSurfaces(BorrowedView<const AnalyticSurface> surfaces,
         const math::Vector3d originLocal = ToShape(inverse, originWorld - ToDouble(surface.ShapeToWorld.Translation));
         const math::Vector3d directionLocal = ToShape(inverse, directionWorld);
         float64 distance = 0;
-        if (TryIntersectShape(surface.Kind,
+        if (TryIntersectShape(surface,
                               originLocal,
                               directionLocal,
                               minimumDistanceWorld,
@@ -169,5 +212,91 @@ bool TryTraceAnalyticSurfaces(BorrowedView<const AnalyticSurface> surfaces,
     }
     outHit = nearest;
     return true;
+}
+bool IsAnalyticScreen(const AnalyticSurface& surface) noexcept
+{
+    return surface.Kind == AnalyticSurfaceKind::HalfPlane || surface.Kind == AnalyticSurfaceKind::PlanarMask;
+}
+uint32 GetAnalyticEdgeCount(const AnalyticSurface& surface) noexcept
+{
+    return GetScreenBoundaries(surface).Count;
+}
+bool TryGetAnalyticEdge(BorrowedView<const AnalyticSurface> surfaces,
+                        // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): surface, then its edge.
+                        uint32 surfaceIndex,
+                        uint32 edgeIndex,
+                        AnalyticEdge& outEdge) noexcept
+{
+    if (surfaces.IsValid() == false || surfaceIndex >= surfaces.GetSize() ||
+        IsAnalyticSurfaceValid(surfaces[surfaceIndex]) == false)
+    {
+        return false;
+    }
+    const AnalyticSurface& surface = surfaces[surfaceIndex];
+    const format::PlanarMaskBoundaries boundaries = GetScreenBoundaries(surface);
+    if (edgeIndex >= boundaries.Count)
+    {
+        return false;
+    }
+    AnalyticEdge edge;
+    edge.SourceId = surface.SourceId;
+    edge.Index = surfaceIndex;
+    edge.BoundaryId = edgeIndex + (boundaries.IsOpenBelow == true ? 1 : 0);
+    edge.BoundaryLocal = boundaries.ValuesLocal[edgeIndex];
+    const math::Vector3d axisXWorld = ToDouble(surface.ShapeToWorld.Columns[0]);
+    edge.PointWorld =
+        ToDouble(surface.ShapeToWorld.Translation) + axisXWorld * static_cast<float64>(edge.BoundaryLocal);
+    edge.TangentWorld = Normalize(ToDouble(surface.ShapeToWorld.Columns[1]));
+    const math::Vector3d acrossWorld =
+        Normalize(axisXWorld - edge.TangentWorld * math::Dot(axisXWorld, edge.TangentWorld));
+    // The screen is opaque above an opening's upper end and below its lower end.
+    const bool isUpperEnd = edge.BoundaryId % format::PLANAR_MASK_OPENING_ENDS != 0;
+    edge.OpaqueSideWorld = isUpperEnd == true ? acrossWorld : acrossWorld * -1.0;
+    outEdge = edge;
+    return true;
+}
+bool IsAnalyticScreenSegmentBlocked(BorrowedView<const AnalyticSurface> surfaces,
+                                    const AnalyticScreenSegment& segment,
+                                    const AnalyticEdge* ownedOrNull) noexcept
+{
+    const bool isOwnerExcluded = ownedOrNull != nullptr && IsEndpointOnEdge(segment, *ownedOrNull) == true;
+    for (usize index = 0; surfaces.IsValid() == true && index < surfaces.GetSize(); ++index)
+    {
+        AnalyticSurfaceHit unusedHit;
+        if (IsAnalyticScreen(surfaces[index]) == true && (isOwnerExcluded == false || ownedOrNull->Index != index) &&
+            segment.MaxDistanceWorld >= segment.MinDistanceWorld &&
+            TryTraceAnalyticSurfaces({&surfaces[index], 1},
+                                     segment.OriginWorld,
+                                     segment.DirectionWorld,
+                                     segment.MinDistanceWorld,
+                                     segment.MaxDistanceWorld,
+                                     unusedHit) == true)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+const char* DescribePlanarMaskError(PlanarMaskError error) noexcept
+{
+    switch (error)
+    {
+        case PlanarMaskError::None:
+            return "The mask is valid.";
+        case PlanarMaskError::OpeningCount:
+            return "A mask has one or two openings. Set the count to 1 or 2.";
+        case PlanarMaskError::Coordinate:
+            return "Every end of an opening must be a finite number within 1,000,000 units of the mask's origin.";
+        case PlanarMaskError::Inverted:
+            return "An opening's end must be greater than its beginning. Swap them or widen the opening.";
+        case PlanarMaskError::Overlapping:
+            return "The openings overlap or are out of order. List them along local X, and begin each one after the "
+                   "one before it ends.";
+        case PlanarMaskError::Touching:
+            return "Two openings touch, so no opaque strip separates them. Leave a gap, or use one wider opening.";
+        case PlanarMaskError::NoBoundary:
+            return "An opening without ends leaves no screen. Give it a beginning or an end.";
+    }
+    return "Unknown planar mask error.";
 }
 } // namespace ludus::graphics::renderer

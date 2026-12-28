@@ -8,6 +8,7 @@
 #include "internal/viewport_analytic_surface.h"
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_document.h"
+#include "internal/world_planar_mask.h"
 #include "viewport_project_graph.h"
 
 #include <QFile>
@@ -15,11 +16,13 @@
 #include <ludus/content/voxel/voxel_cook.h>
 #include <ludus/content/voxel/voxel_source.h>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/runtime/resources/scene.h>
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QSize>
 #include <QTemporaryDir>
@@ -247,7 +250,7 @@ TEST_CASE("An Analytic Surface needs an entity of its own and an authored range"
     const QByteArray applied = world.Encode();
     QString error;
     CHECK(EditComponent(world, cubeId, GetAnalyticSurfaceComponentId(), surface, error) == false);
-    CHECK(error.contains(QStringLiteral("Analytic Sphere, Analytic Plane or Analytic Half-Plane")) == true);
+    CHECK(error.contains(QStringLiteral("Analytic Half-Plane or Analytic Planar Mask")) == true);
     CHECK(
         EditComponent(world, sphereId, GetAnalyticSurfaceComponentId(), {{QStringLiteral("roughness"), 0.01}}, error) ==
         false);
@@ -257,6 +260,161 @@ TEST_CASE("An Analytic Surface needs an entity of its own and an authored range"
                         {{QStringLiteral("shape"), QStringLiteral("cone")}},
                         error) == false);
     CHECK(world.Encode() == applied);
+}
+
+TEST_CASE("A planar mask keeps its openings from authoring through the cooked packet",
+          "[editor][world][analytic-surface][planar-mask]")
+{
+    WorldDocument world = MakeDefaultWorld();
+    const QString maskId = AddPreset(world, QStringLiteral("Analytic Planar Mask"));
+    QString error;
+    // Two 40 mm openings with an opaque centre, turned about the vertical and stretched along the mask's X.
+    REQUIRE(EditComponent(world,
+                          maskId,
+                          GetAnalyticSurfaceComponentId(),
+                          {{QStringLiteral("maskOpenings"), 2},
+                           {QStringLiteral("opening1Begin"), -0.12},
+                           {QStringLiteral("opening1End"), -0.08}},
+                          error) == true);
+    REQUIRE(EditComponent(world,
+                          maskId,
+                          QStringLiteral("transform"),
+                          {{QStringLiteral("ry"), 180}, {QStringLiteral("sx"), 2}},
+                          error) == true);
+    WorldDocument reopened;
+    REQUIRE(reopened.LoadSchema(ReadSchema(), error) == true);
+    REQUIRE(reopened.Load(world.Encode(), error) == true);
+    const RenderScene scene = LoadScene(reopened);
+    REQUIRE(scene.AnalyticSurfaces.size() == 1);
+    CHECK(scene.AnalyticSurfaces[0].Kind == renderer::AnalyticSurfaceKind::PlanarMask);
+    CHECK(scene.AnalyticSurfaces[0].SourceId == ComputeRenderSceneSourceId(maskId));
+
+    renderer::ViewDescription view;
+    RenderGraphExtraction extraction;
+    REQUIRE(MakeRenderGraphExtraction(scene, view, 1, extraction, error) == true);
+    REQUIRE(extraction.ShaderInputs.AnalyticSurfaces.GetSize() == 1);
+    const renderer::AnalyticSurface& surface = extraction.ShaderInputs.AnalyticSurfaces[0];
+    CHECK(renderer::IsAnalyticSurfaceValid(surface) == true);
+    REQUIRE(renderer::GetAnalyticEdgeCount(surface) == renderer::MAX_ANALYTIC_EDGES);
+    // Half a turn and the doubled scale put the first boundary, -0.12, at +0.24 with the screen beyond it.
+    const foundation::StaticArray<float64, renderer::MAX_ANALYTIC_EDGES> positions{{0.24, 0.16, -0.16, -0.24}};
+    const foundation::StaticArray<float64, renderer::MAX_ANALYTIC_EDGES> sides{{1, -1, 1, -1}};
+    for (foundation::uint32 index = 0; index < renderer::MAX_ANALYTIC_EDGES; ++index)
+    {
+        renderer::AnalyticEdge edge;
+        REQUIRE(renderer::TryGetAnalyticEdge({&surface, 1}, 0, index, edge) == true);
+        CAPTURE(index);
+        CHECK(edge.BoundaryId == index);
+        CHECK(edge.PointWorld.X == Catch::Approx(positions[index]));
+        CHECK(edge.OpaqueSideWorld.X == Catch::Approx(sides[index]));
+    }
+
+    const QJsonObject level{
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("id"), QStringLiteral("a8517f65-8127-4bf4-99c2-e53b1a6d9700")},
+        {QStringLiteral("name"), QStringLiteral("Bench")},
+        {QStringLiteral("profile"), QStringLiteral("resident-reference-v1")},
+        {QStringLiteral("imports"), QJsonArray{}},
+        {QStringLiteral("camera"),
+         QJsonObject{{QStringLiteral("eye"), QJsonArray{0, 0, 3}},
+                     {QStringLiteral("target"), QJsonArray{0, 0, 0}},
+                     {QStringLiteral("up"), QJsonArray{0, 1, 0}},
+                     {QStringLiteral("fov"), 1.0}}},
+        {QStringLiteral("objects"), QJsonArray{}},
+    };
+    // An empty scene has no material table to compose, so a cube brings one.
+    AddPreset(reopened, QStringLiteral("Cube"));
+    RenderScene composed;
+    QByteArray encoded;
+    const bool isMerged = RenderScene::Merge(LoadScene(reopened), {}, level, composed, error, {}, &encoded);
+    INFO(error.toStdString());
+    REQUIRE(isMerged == true);
+    resources::SceneDefinition definition;
+    REQUIRE(resources::SceneDefinition::Decode(reinterpret_cast<const foundation::uint8*>(encoded.constData()),
+                                               static_cast<usize>(encoded.size()),
+                                               definition) == resources::Status::Ok);
+    REQUIRE(definition.AnalyticSurfaces.GetSize() == 1);
+    CHECK(definition.AnalyticSurfaces[0].Kind == resources::SceneAnalyticSurfaceKind::PlanarMask);
+    CHECK(definition.AnalyticSurfaces[0].Mask.OpeningCount == 2);
+    CHECK(definition.AnalyticSurfaces[0].Mask.Openings[0].BeginLocal == -0.12F);
+    CHECK(definition.AnalyticSurfaces[0].Mask.Openings[1].EndLocal == 0.12F);
+}
+
+TEST_CASE("A refused planar mask names the opening, its numbers and the repair",
+          "[editor][world][analytic-surface][planar-mask]")
+{
+    WorldDocument world = MakeDefaultWorld();
+    const QString maskId = AddPreset(world, QStringLiteral("Analytic Planar Mask"));
+    const QByteArray applied = world.Encode();
+    const auto refuse = [&](const QJsonObject& changes, const QString& expected) {
+        QString error;
+        CHECK(EditComponent(world, maskId, GetAnalyticSurfaceComponentId(), changes, error) == false);
+        INFO(error.toStdString());
+        CHECK(error.startsWith(QStringLiteral("Analytic Planar Mask: ")) == true);
+        CHECK(error.contains(expected) == true);
+        CHECK(world.Encode() == applied);
+    };
+    refuse({{QStringLiteral("opening1Begin"), 0.05}}, QStringLiteral("Set Opening 1 end above 0.05"));
+    refuse({{QStringLiteral("maskOpenings"), 2}, {QStringLiteral("opening2Begin"), 0.01}},
+           QStringLiteral("Set Opening 2 begin above 0.025"));
+    refuse({{QStringLiteral("maskOpenings"), 2}, {QStringLiteral("opening2Begin"), 0.025}},
+           QStringLiteral("Openings 1 and 2 touch at 0.025"));
+    refuse({{QStringLiteral("maskOpenBelow"), true}, {QStringLiteral("maskOpenAbove"), true}},
+           QStringLiteral("leave no screen"));
+    // A disabled mask may be edited through an invalid state, and enabling it asks for the repair.
+    QString error;
+    REQUIRE(EditComponent(world,
+                          maskId,
+                          GetAnalyticSurfaceComponentId(),
+                          {{QStringLiteral("enabled"), false}, {QStringLiteral("opening1Begin"), 0.05}},
+                          error) == true);
+    CHECK(EditComponent(world, maskId, GetAnalyticSurfaceComponentId(), {{QStringLiteral("enabled"), true}}, error) ==
+          false);
+}
+
+TEST_CASE("A World saved before planar masks opens unchanged", "[editor][world][analytic-surface][planar-mask]")
+{
+    WorldDocument world = MakeDefaultWorld();
+    const QString edgeId = AddPreset(world, QStringLiteral("Analytic Half-Plane"));
+    QString error;
+    QJsonObject saved = QJsonDocument::fromJson(world.Encode()).object();
+    QJsonArray entities = saved.value(QStringLiteral("entities")).toArray();
+    qsizetype removed = 0;
+    for (qsizetype index = 0; index < entities.size(); ++index)
+    {
+        QJsonObject entity = entities[index].toObject();
+        QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+        if (components.contains(GetAnalyticSurfaceComponentId()) == false)
+        {
+            continue;
+        }
+        QJsonObject surface = components.value(GetAnalyticSurfaceComponentId()).toObject();
+        for (const QString& property : GetWorldPlanarMaskProperties())
+        {
+            removed += surface.contains(property) == true ? 1 : 0;
+            surface.remove(property);
+        }
+        components.insert(GetAnalyticSurfaceComponentId(), surface);
+        entity.insert(QStringLiteral("components"), components);
+        entities[index] = entity;
+    }
+    CHECK(removed == GetWorldPlanarMaskProperties().size());
+    saved.insert(QStringLiteral("entities"), entities);
+    WorldDocument reopened;
+    REQUIRE(reopened.LoadSchema(ReadSchema(), error) == true);
+    const bool isLoaded = reopened.Load(QJsonDocument(saved).toJson(), error);
+    INFO(error.toStdString());
+    REQUIRE(isLoaded == true);
+    const RenderScene scene = LoadScene(reopened);
+    REQUIRE(scene.AnalyticSurfaces.size() == 1);
+    CHECK(scene.AnalyticSurfaces[0].Kind == renderer::AnalyticSurfaceKind::HalfPlane);
+    // Selecting the new shape on it uses the default slit.
+    REQUIRE(EditComponent(reopened,
+                          edgeId,
+                          GetAnalyticSurfaceComponentId(),
+                          {{QStringLiteral("shape"), QStringLiteral("planarMask")}},
+                          error) == true);
+    CHECK(LoadScene(reopened).AnalyticSurfaces[0].Mask.Openings[0].EndLocal == 0.025F);
 }
 
 TEST_CASE("Picking a mixed World selects the nearer surface with the control's identity, normal and distance",
