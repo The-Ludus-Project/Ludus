@@ -150,7 +150,10 @@ Admission ceilings are inclusive. `ludus/content/limits.h` owns Content's
 persistence budget. `ludus/content/scene_format/limits.h` owns cooked mesh,
 texture and bundle ceilings shared by producers and runtime decoders.
 `ludus/content/scene_cook/limits.h` owns importer source-file, metadata,
-artifact/resident-closure and scene-catalog budgets. The original public headers
+artifact/resident-closure and scene-catalog budgets.
+`ludus/content/sprite_format/limits.h` owns the sprite atlas's page extent, page,
+frame, clip, cell and gutter ceilings, shared by its cooker and its reader. The
+original public headers
 continue to expose these names for source compatibility.
 
 The scene asset catalog (`assets/catalog.json`, an object of resource records)

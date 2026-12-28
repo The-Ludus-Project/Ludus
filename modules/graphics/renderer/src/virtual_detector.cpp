@@ -59,22 +59,8 @@ float32 PackWord(uint32 value) noexcept
 {
     return std::bit_cast<float32>(value);
 }
-/// A frozen scene with its detector and source, and the analytic surfaces split by whether they diffract.
-struct DetectorScene final
-{
-    const internal::ReferenceSceneData* MeshesOrNull = nullptr;
-    BorrowedView<const AnalyticSurface> Surfaces;
-    VirtualDetector Detector{};
-    VirtualDetectorSource Source{};
-};
-struct DetectorSample final
-{
-    VirtualDetectorStatus Status = VirtualDetectorStatus::Measured;
-    WaveField Field{};
-    WaveField DiffractedField{};
-    bool IsDirectVisible = false;
-    bool HasBlockedPath = false;
-};
+using internal::DetectorSample;
+using internal::DetectorScene;
 /// A path between two points, or with IsUnbounded from BeginWorld along the unit DirectionWorld.
 struct DetectorSegment final
 {
@@ -278,6 +264,13 @@ MeasurePoint(const DetectorScene& scene, math::Vector3d receiverWorld, DetectorP
     result.Field.Real += result.IsDirectVisible == true ? 1 : 0;
     return result;
 }
+} // namespace
+DetectorSample internal::MeasureDetectorPoint(const DetectorScene& scene, math::Vector3d receiverWorld) noexcept
+{
+    return MeasurePoint(scene, receiverWorld, nullptr);
+}
+namespace
+{
 VirtualDetectorCell MeasureCell(const DetectorScene& scene, uint32 cellIndex, DetectorPaths* pathsOrNull) noexcept
 {
     VirtualDetectorCell cell;
@@ -400,6 +393,38 @@ math::Vector3d GetVirtualDetectorSamplePosition(const VirtualDetector& detector,
     return ToDouble(detector.CenterWorld) + ToDouble(detector.AxisXWorld) * offsetXWorld +
            ToDouble(detector.AxisYWorld) * offsetYWorld;
 }
+VirtualDetectorError ValidateDetectorMeasurement(const SceneShaderInputs& inputs, float32 graphWavelengthWorld) noexcept
+{
+    if (inputs.DetectorOrNull == nullptr || inputs.Lights.IsValid() == false)
+    {
+        return VirtualDetectorError::Identity;
+    }
+    const VirtualDetectorError error = ValidateVirtualDetector(*inputs.DetectorOrNull);
+    if (error != VirtualDetectorError::None)
+    {
+        return error;
+    }
+    const float32 wavelengthWorld = inputs.DetectorOrNull->WavelengthWorld;
+    if (graphWavelengthWorld != 0 && graphWavelengthWorld != wavelengthWorld)
+    {
+        return VirtualDetectorError::WavelengthConflict;
+    }
+    SceneShaderInputs lighting;
+    lighting.Lights = inputs.Lights;
+    const VirtualDetectorSource source = ResolveVirtualDetectorSource(lighting);
+    if (source.Status == VirtualDetectorStatus::Measured)
+    {
+        for (const DirectLight& light : inputs.Lights)
+        {
+            if (light.SourceId == source.LightId && light.WavelengthWorld != 0 &&
+                light.WavelengthWorld != wavelengthWorld)
+            {
+                return VirtualDetectorError::WavelengthConflict;
+            }
+        }
+    }
+    return VirtualDetectorError::None;
+}
 VirtualDetectorSource ResolveVirtualDetectorSource(const SceneShaderInputs& inputs) noexcept
 {
     VirtualDetectorSource source;
@@ -478,8 +503,7 @@ Status MeasureVirtualDetectorPaths(const RenderGraphSceneDescription& scene,
 {
     if (outPaths.IsValid() == false || (outPaths.IsEmpty() == false && outPaths.GetSize() != outCells.GetSize()) ||
         scene.Inputs.DetectorOrNull == nullptr ||
-        ValidateVirtualDetector(*scene.Inputs.DetectorOrNull) != VirtualDetectorError::None ||
-        outCells.IsValid() == false ||
+        ValidateDetectorMeasurement(scene.Inputs) != VirtualDetectorError::None || outCells.IsValid() == false ||
         outCells.GetSize() != usize{scene.Inputs.DetectorOrNull->Columns} * scene.Inputs.DetectorOrNull->Rows)
     {
         return Status::InvalidDescription;
@@ -614,6 +638,8 @@ const char* DescribeVirtualDetectorError(VirtualDetectorError error) noexcept
             return "The detector's footprint takes one to four samples per axis.";
         case VirtualDetectorError::Samples:
             return "The detector needs more than 65,536 samples. Lower its columns, rows or footprint samples.";
+        case VirtualDetectorError::WavelengthConflict:
+            return "Match the Light, Virtual Detector and graph wavelengths in metres before measuring.";
         case VirtualDetectorError::Wavelength:
             return "The detector's wavelength must be positive.";
     }

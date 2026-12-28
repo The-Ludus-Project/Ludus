@@ -486,6 +486,34 @@ void ComputeMain()
             self.assertIn("symlinks", result.stderr)
             config.unlink()
 
+    def test_format_controls_prose_and_failed_write(self):
+        name = "comments.lusl"
+        self.write(".lusl-format", "ColumnLimit: 32\nMaxEmptyLinesToKeep: 0\n"
+                   "Ludus: {Overrides: {SkipNext: '// freeze'}}\n")
+        source = ("// Wrap this ordinary prose at the chosen width.\n\n\n"
+                  "// freeze\n  void Hold(){x=0;}\n"
+                  "#if ON\n #define X 1\n#endif\ny=2;// result\n")
+        expected = ("// Wrap this ordinary prose at\n// the chosen width.\n"
+                    "// freeze\n  void Hold(){x=0;}\n"
+                    "#if ON\n#    define X 1\n#endif\ny = 2;  // result\n")
+        self.write(name, source)
+        preview = run("format", name, root=self.root)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertEqual(preview.stdout, expected)
+        self.assertEqual(run("format", "--write", name, root=self.root).returncode, 0)
+        self.assertEqual((self.root / name).read_text(encoding="utf-8"), expected)
+        self.assertEqual(run("format", "--check", name, root=self.root).returncode, 0)
+        self.write(".lusl-format", "ColumnLimit: 32\nReflowComments: Never\n")
+        self.assertTrue(run("format", name, root=self.root).stdout.startswith("// Wrap this ordinary prose at\n// the "))
+        for marker in ("off", "on", "skip", "keep"):
+            broken = f"x=1;\n// lusl-format {marker}\n"
+            (self.root / name).write_bytes(broken.encode())
+            failed = run("format", "--write", name, root=self.root)
+            self.assertEqual(failed.returncode, 1)
+            self.assertIn("comments.lusl:2:1:", failed.stderr)
+            self.assertIn(f"lusl-format {marker}", failed.stderr)
+            self.assertEqual((self.root / name).read_bytes(), broken.encode())
+
     def test_format_shader_layout_still_checks(self):
         self.write(".lusl-format", "ColumnLimit: 44\n")
         self.write("layout.lusl", """struct Sample { float32x2 Point; float32 Weight; };
@@ -509,6 +537,21 @@ float32 Evaluate(in float32 x, in float32 y)
         self.assertEqual(run("format", "--write", "format.lusl", root=self.root).returncode, 0)
         self.assertEqual((self.root / "format.lusl").read_text(encoding="utf-8"), "static const uint32 COUNT = 4;\n")
         self.assertEqual(run("format", "--check", "format.lusl", root=self.root).returncode, 0)
+
+    def test_format_range_honors_overrides_before_writing(self):
+        name = "controlled.lusl"
+        path = self.root / name
+        prefix = b"// lusl-format off\r\na= 1;\r\n// lusl-format on\r\n"
+        path.write_bytes(prefix + b"b=2;// attached\r\n")
+        result = run("format", "--range", f"0:{path.stat().st_size}", "--write", name, root=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(path.read_bytes(), prefix + b"b = 2;  // attached\r\n")
+        broken = b"a=1;\n// lusl-format off\nb=2;\n"
+        path.write_bytes(broken)
+        failed = run("format", "--range", "0:4", "--write", name, root=self.root)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("lusl-format on", failed.stderr)
+        self.assertEqual(path.read_bytes(), broken)
 
     def test_format_range(self):
         text = "// \u00e9\nint32 a=1;\nvoid F(){a=2; b=3;}\n"
@@ -918,7 +961,7 @@ class LanguageServerTests(unittest.TestCase):
         edits = request(range=spot("b=G"))["result"]
         self.assertEqual(apply_text_edits(text, edits), text.replace("  b=G( c,\r\n       d );", "    b = G(c, d);"))
         edits = request("rangesFormatting", ranges=[spot("e=2"), spot("a=1")])["result"]
-        self.assertEqual(apply_text_edits(text, edits), text.replace("a=1", "a = 1").replace("e=2", "e = 2"))
+        self.assertEqual(apply_text_edits(text, edits), text.replace("a=1; //", "a = 1;  //").replace("e=2", "e = 2"))
         # The whole range agrees with document formatting, and a second pass has no edits.
         whole = {"start": {"line": 0, "character": 0}, "end": {"line": 7, "character": 0}}
         formatted = apply_text_edits(text, request(range=whole)["result"])

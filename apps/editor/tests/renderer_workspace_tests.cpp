@@ -1817,7 +1817,9 @@ public:
         QObject::connect(&mPoll, &QTimer::timeout, &mPoll, [this, answer]() {
             QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(dialogOrNull);
-            if (boxOrNull != nullptr && boxOrNull->windowTitle() == QStringLiteral("Unsaved render graph"))
+            // macOS ignores a message box's window title, so match the question.
+            if (boxOrNull != nullptr &&
+                boxOrNull->text() == QStringLiteral("Save the render-graph draft before continuing?"))
             {
                 ++mCount;
                 // The prompt reports the clicked button, so done() would always read as Cancel.
@@ -1825,7 +1827,7 @@ public:
             }
             else if (dialogOrNull != nullptr)
             {
-                mOthers.append(dialogOrNull->windowTitle());
+                mOthers.append(boxOrNull != nullptr ? boxOrNull->text() : dialogOrNull->windowTitle());
                 dialogOrNull->reject();
             }
         });
@@ -1835,7 +1837,7 @@ public:
     {
         return mCount;
     }
-    /// Titles of the other dialogs this cancelled.
+    /// Titles, or message box questions, of the other dialogs this cancelled.
     [[nodiscard]] QStringList GetOthers() const
     {
         return mOthers;

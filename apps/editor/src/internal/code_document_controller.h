@@ -63,9 +63,11 @@ public:
 
     /// Apply edits that change only whitespace, such as formatting, as one undo step. Every cursor in
     /// every bound view stays with its token through the edit, Undo and Redo, and folds and the first
-    /// visible line are kept. Edits that change anything else are rejected with InvalidText.
+    /// visible line are kept. Only the LUSL formatter may set hasVerifiedProse after checking that
+    /// repeated comment prefixes and whitespace are the only changes. Other changes return InvalidText.
     [[nodiscard]] CodeEditStatus ApplyWhitespaceEdits(const CodeDocumentIdentity& expected,
-                                                      foundation::BorrowedView<const CodeTextEdit> edits);
+                                                      foundation::BorrowedView<const CodeTextEdit> edits,
+                                                      bool hasVerifiedProse = false);
 
     /// Apply one multi-cursor text operation as a single CodeEditSet (CE06). The
     /// regions arrive in document order (ascending Start) in the view's UTF-16

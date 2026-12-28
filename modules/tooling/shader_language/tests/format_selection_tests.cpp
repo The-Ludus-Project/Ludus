@@ -191,7 +191,7 @@ TEST_CASE("A caret formats the innermost complete statement", "[shader-language]
     // Indentation belongs to the statement after it, and blank lines are left alone.
     RequireSelected("void F()\n{\n\n\n\n $ a=1;\n}\n", "void F()\n{\n\n\n\n    a = 1;\n}\n");
     // Trailing blanks and a trailing comment belong to the statement.
-    RequireSelected("void F()\n{\n    a=1;  // on$e\n}\n", "void F()\n{\n    a = 1; // one\n}\n");
+    RequireSelected("void F()\n{\n    a=1;  // on$e\n}\n", "void F()\n{\n    a = 1;  // one\n}\n");
     RequireSelected("void F()\n{\n    a$=1;   \n}\n", "void F()\n{\n    a = 1;\n}\n");
     RequireSelected("void F()\n{\n  /* x$ */  a=1;\n}\n", "void F()\n{\n    /* x */ a = 1;\n}\n");
     RequireSelected("void F()\n{\n    /* x */  a$=1;\n}\n", "void F()\n{\n    /* x */ a = 1;\n}\n");
@@ -335,17 +335,28 @@ TEST_CASE("Selection formatting rejects unusable requests", "[shader-language][f
     CHECK(FormatSelections(source, GetStyle(), {&whole, 1}, refusal, result) == Status::Ready);
 }
 
+TEST_CASE("LUSL selections respect controls and keep standalone prose anchored",
+          "[shader-language][formatter][selection]")
+{
+    RequireSelected("// lusl-format off\na$= 1;\n// lusl-format on\nb=2;\n",
+                    "// lusl-format off\na= 1;\n// lusl-format on\nb=2;\n");
+    RequireSelected("// lusl-format skip\n@a= 1;\nb=2;@\n", "// lusl-format skip\na= 1;\nb = 2;\n");
+    RequireSelected("// lusl-format keep\na$=F(1,\n2);\n", "// lusl-format keep\na = F(1,\n      2);\n");
+    RequireSelected("// A short sentence\n// on two lines.\na$=1;// attached\n",
+                    "// A short sentence\n// on two lines.\na = 1;  // attached\n");
+}
+
 TEST_CASE("Formatting keeps the line endings of the source", "[shader-language][formatter][selection]")
 {
     const std::string crlf = "void F(){ // open\r\na=1;b=2;\r\n\r\n\r\n  c=3; // one\r\n}\r\n";
     FormatResult result;
     REQUIRE(FormatSource(crlf, result) == Status::Ready);
     CHECK(std::string_view(result.Text.GetData(), result.Text.GetSize()) ==
-          "void F()\r\n{ // open\r\n    a = 1;\r\n    b = 2;\r\n\r\n    c = 3; // one\r\n}\r\n");
+          "void F()\r\n{  // open\r\n    a = 1;\r\n    b = 2;\r\n\r\n    c = 3;  // one\r\n}\r\n");
     RequireSelected("void F()\r\n{\r\n    // one\r\n    a=1;b$=2;\r\n}\r\n",
                     "void F()\r\n{\r\n    // one\r\n    a=1;\r\n    b = 2;\r\n}\r\n");
     // An editor cannot place a caret between the two bytes of a line break after a comment.
-    RequireSelected("void F()\r\n{\r\n  @a=1; // one@\r\n}\r\n", "void F()\r\n{\r\n    a = 1; // one\r\n}\r\n");
+    RequireSelected("void F()\r\n{\r\n  @a=1; // one@\r\n}\r\n", "void F()\r\n{\r\n    a = 1;  // one\r\n}\r\n");
     // Mixed endings stay where they are.
     REQUIRE(FormatSource("int32 a=1;\r\nint32 b=2;\nint32 c=3;\r\n", result) == Status::Ready);
     CHECK(std::string_view(result.Text.GetData(), result.Text.GetSize()) ==

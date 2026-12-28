@@ -16,6 +16,7 @@
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/materials.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
+#include <ludus/graphics/renderer/skinning.hpp>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/graph.h>
@@ -253,6 +254,16 @@ struct MeshDescription final
     // Explicit default preserves partial aggregate callers under -Wmissing-field-initializers.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     ludus::foundation::BorrowedView<const ludus::foundation::math::Vector2> MaterialTexcoords1{};
+    /// Optional influences of a skinned mesh, one per vertex; an empty view creates a rigid mesh. A skinned mesh's
+    /// other vertex data is its bind pose. Creation validates and renormalizes the weights, keeps the vertex order
+    /// and skips the rigid-only terrain preparation. Requires three vertex-stage storage buffers
+    /// (rhi::RasterStorageCapabilities), and returns Unsupported without them, for a visibility program and for a
+    /// renderer with reference path tracing enabled, which has no deformed geometry.
+    // Explicit default preserves partial aggregate callers under -Wmissing-field-initializers.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    ludus::foundation::BorrowedView<const SkinInfluence> SkinInfluences{};
+    /// Entries of the palettes this mesh is drawn with, in [1, MAX_SKIN_PALETTE_ENTRIES]; zero for a rigid mesh.
+    ludus::foundation::uint32 SkinPaletteSize = 0;
 };
 /// Ordinary scene values; renderer has no ECS, gameplay camera or UI dependency.
 struct SceneItem final
@@ -293,6 +304,17 @@ struct SceneItem final
     ludus::foundation::int32 SortLayer = 0;
     /// Optional shared World roots. Transform is then identity and Geometry denotes one mesh part.
     foundation::SharedPtr<const FoliageStand> FoliageOrNull = nullptr;
+    /// Pose of a skinned Geometry, created for exactly that mesh; null for a rigid one. A skinned item is Opaque and
+    /// needs a Surface of a skinned lit program, and its bounds follow the pose. Transform is applied once, after
+    /// skinning. Baked charts, refraction, raster water and foliage do not combine with skinning (Unsupported).
+    SkinPose Skin{};
+    /// Pose of a skinned LodGeometry, created for that mesh from its own palette; null exactly when LodGeometry is
+    /// null or rigid. Both levels are skinned or both are rigid.
+    SkinPose LodSkin{};
+    /// Transform the object had in the previously presented frame, read only by motion views.
+    ludus::foundation::math::Affine3 PreviousTransform = ludus::foundation::math::Affine3::Identity();
+    /// Whether PreviousTransform holds one. Leave false on the first frame and after a teleport or replacement.
+    bool HasPreviousTransform = false;
 };
 /// Lighting term the clustered deferred resolve draws in place of its final colour, to see where each part of the
 /// lighting comes from (render-graph-authoring.md, "Lighting views"). Radiance views keep the pass's ToneMap
@@ -360,6 +382,13 @@ struct ViewDescription final
     ludus::foundation::uint32 LodHeight = 0;
     /// Fractional transition band [0,0.5]; previous selection comes from SceneItem::PreviousLod.
     ludus::foundation::float32 LodHysteresis = 0.1F;
+    /// Also prepare DrawMotionView's per-object transforms; requires Ready InitializeMotion.
+    bool ShouldPrepareMotion = false;
+    /// Whether PreviousWorldToClip holds the previously presented frame's camera. False on the first frame and after
+    /// a camera cut: every object then reports no motion and no usable history.
+    bool HasPreviousCamera = false;
+    /// World-to-clip matrix of the previously presented frame, in the same depth convention.
+    ludus::foundation::math::Matrix4 PreviousWorldToClip = ludus::foundation::math::Matrix4::Identity();
     /// Schedule a bounded R2 upload version instead of immediate immutable creation.
     /// PrepareView then returns Pending; poll GetStatus between frames before drawing.
     /// Caller snapshots/arrays may be released immediately; accepted GPU versions never change.
@@ -535,6 +564,11 @@ struct Limits final
     /// Maximum live/retained per-draw uniform sets of a bound flat program, each one RHI
     /// buffer and binding snapshot. Unbound programs reserve the records but never use them.
     ludus::foundation::uint32 UniformSets = 8;
+    /// Default maximum of live skin poses.
+    static constexpr foundation::uint32 DEFAULT_SKIN_POSES = 64;
+    /// Maximum live/retained skin poses, each one or two palette buffers and one binding snapshot. A character
+    /// uses one per drawn level per frame, for as long as snapshots of that frame are retained.
+    foundation::uint32 SkinPoses = DEFAULT_SKIN_POSES;
     /// Positive byte ceiling for State, registry records and all reserved CPU workspaces.
     /// Excludes allocator overhead, transient mesh upload conversion, RT1's separately budgeted
     /// CPU data, RHI resources and driver allocations. Exhaustion returns CapacityExceeded.
@@ -995,6 +1029,19 @@ public:
     [[nodiscard]] rhi::RasterStatus GetStatus(Mesh handle) const noexcept;
     /// Detach mesh ownership and clear handle. Existing snapshots/views retain the old geometry.
     [[nodiscard]] rhi::RasterStatus Release(Mesh& handle) noexcept;
+    /// Upload one pose of a skinned mesh, between frames.
+    /// @param mesh Ready owned skinned mesh. The pose belongs to this incarnation and draws no other mesh.
+    /// @param description Palettes, borrowed for the call.
+    /// @param outPose Null pose receiving ownership on Ready/Pending; preserved on failure.
+    /// @return InvalidDescription for a rigid mesh, a palette of another size or nonfinite values;
+    /// CapacityExceeded when Limits::SkinPoses are live; NotReady while the mesh is pending.
+    [[nodiscard]] rhi::RasterStatus
+    CreateSkinPose(Mesh mesh, const SkinPoseDescription& description, SkinPose& outPose) noexcept;
+    /// Advance palette and binding creation without blocking; stale or foreign poses reject.
+    [[nodiscard]] rhi::RasterStatus GetStatus(SkinPose handle) noexcept;
+    /// Detach pose ownership and clear inoutHandle; existing snapshots/views retain the exact version, and the RHI
+    /// retires its buffers after submitted GPU work completes.
+    [[nodiscard]] rhi::RasterStatus Release(SkinPose& inoutHandle) noexcept;
     /// Copy all items and retain mesh incarnations; accepts zero count with null items.
     /// Visibility indices outside the RGBA8 identity range return CapacityExceeded.
     /// Invalid IDs, duplicate source IDs, nonfinite transforms/colors, capacity or unready meshes
@@ -1045,6 +1092,31 @@ public:
     /// @return Unsupported before recording when a packet lacks a prewarmed depth program.
     [[nodiscard]] rhi::RasterStatus DrawDepthView(PreparedView handle,
                                                   const rhi::RasterPassDescription& description) noexcept;
+    /// Enable motion views after Initialize is Ready, with the renderer_motion and renderer_motion_skinned recipes.
+    /// Ready/Pending owns setup resources; a failure before that leaves the renderer unchanged.
+    /// @param rigidVertex Vertex stage of renderer_motion.
+    /// @param fragment Fragment stage of renderer_motion.
+    /// @param skinnedVertexOrNull Vertex stage of renderer_motion_skinned; null when no skinned item needs motion.
+    /// @return Unsupported without HdrColor or, with a skinned stage, three vertex-stage storage buffers, and for a
+    /// renderer initialized with a visibility or transparent program.
+    [[nodiscard]] rhi::RasterStatus
+    InitializeMotion(const rhi::RasterShaderDescription& rigidVertex,
+                     const rhi::RasterShaderDescription& fragment,
+                     const rhi::RasterShaderDescription* skinnedVertexOrNull = nullptr) noexcept;
+    /// Advance motion setup on later owner turns, without blocking.
+    [[nodiscard]] rhi::RasterStatus PollMotion() noexcept;
+    /// Draw screen motion of a view prepared with ShouldPrepareMotion into an RGBA16F attachment with its own depth.
+    ///
+    /// XY is the offset in top-left UV units to add to a pixel's UV to reach the same surface point in the previous
+    /// frame, Z is zero, and W is one where the object has a usable history. Without one (SceneItem's
+    /// HasPreviousTransform, a skinned item's SkinPoseDescription::PreviousPalette or the view's HasPreviousCamera is
+    /// missing) W is zero and XY keeps the motion that is known. Pixels of the pass's clear value belong to no drawn
+    /// object. Masked materials, foliage and overlays draw nothing.
+    /// @pre Owner thread inside an acquired frame; view, attachment and PollMotion are Ready.
+    /// @return InvalidDescription for a view without motion; Unsupported before recording for another attachment
+    /// format or for a skinned item without the skinned stage.
+    [[nodiscard]] rhi::RasterStatus DrawMotionView(PreparedView handle,
+                                                   const rhi::RasterPassDescription& description) noexcept;
 
     /// Copy presentation geometry/mapping and retain the sampled linear RGBA8 attachment.
     /// Four presentation slots, one vertex buffer and binding snapshot each; shared RHI

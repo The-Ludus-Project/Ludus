@@ -65,6 +65,7 @@ enum class VirtualDetectorError : foundation::uint8
     Footprint,  ///< FootprintSamples is outside [1, MAX_VIRTUAL_DETECTOR_FOOTPRINT_SAMPLES], or Geometry is unknown.
     Samples,    ///< The cells and their footprints need more than MAX_VIRTUAL_DETECTOR_SAMPLES samples.
     Wavelength, ///< The wavelength is not positive and finite.
+    WavelengthConflict, ///< The active source and detector specify different wavelengths.
 };
 /// Whether a cell holds a field, or why it does not. Every value above Measured is unresolved: its field and power are
 /// zero and stand for no measurement. Values are the shader's LUDUS_DETECTOR_STATUS_* tags.
@@ -119,6 +120,11 @@ struct VirtualDetectorCell final
 /// Check a detector's identity, frame, window, sampling and wavelength.
 /// @return The first problem, or None.
 [[nodiscard]] VirtualDetectorError ValidateVirtualDetector(const VirtualDetector& detector) noexcept;
+/// Check the detector and reconcile its wavelength with the only active source and an optional graph value
+/// in metres. Zero means unspecified for the source and graph only. A missing detector returns Identity.
+/// Source-count and source-kind diagnostics remain with ResolveVirtualDetectorSource. Inputs are borrowed.
+[[nodiscard]] VirtualDetectorError ValidateDetectorMeasurement(const SceneShaderInputs& inputs,
+                                                               foundation::float32 graphWavelengthWorld = 0) noexcept;
 /// Field samples of each cell: one for a point footprint, otherwise the centre and FootprintSamples squared.
 [[nodiscard]] foundation::uint32 GetVirtualDetectorCellSamples(const VirtualDetector& detector) noexcept;
 /// World position in metres of one sample. Sample 0 of a cell is its centre; the footprint's samples follow by rows.

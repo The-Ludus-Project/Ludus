@@ -13,6 +13,7 @@ ludus_audio_content_worker_tests
 ludus_audio_tests
 ludus_best_effort_import_tests
 ludus_biome_cli_tests
+ludus_building_tests
 ludus_camera_allocation_tests
 ludus_climate_play
 ludus_configuration_cooker_tests
@@ -26,6 +27,7 @@ ludus_content_weather_tests
 ludus_content_world_restore_tests
 ludus_document_well_tests
 ludus_editor_biome_tests
+ludus_editor_browser_dependencies
 ludus_editor_command_line_exit
 ludus_editor_cooked_content_recovery_tests
 ludus_editor_crash_diagnostics_tests
@@ -39,6 +41,7 @@ ludus_editor_spacing_lint
 ludus_editor_ui_settings_tests
 ludus_editor_voxel_edits
 ludus_editor_world_ambience
+ludus_editor_world_bindings
 ludus_editor_world_cells
 ludus_editor_world_property_transactions
 ludus_editor_world_query
@@ -85,6 +88,7 @@ ludus_geometry_alloc_tests
 ludus_geometry_content_alloc_tests
 ludus_geometry_content_tests
 ludus_geometry_format_tests
+ludus_graphics_sprites_tests
 ludus_graphics_text_tests
 ludus_human_hair_tests
 ludus_human_population_tests
@@ -154,6 +158,8 @@ ludus_shader_interface_tests
 ludus_shader_language_tests
 ludus_smoke_lifecycle_tests
 ludus_smoke_simulation_tests
+ludus_sprite_atlas_tests
+ludus_sprite_format_tests
 ludus_static_game_host_tests
 ludus_string_dictionary_format_tests
 ludus_string_dictionary_tests

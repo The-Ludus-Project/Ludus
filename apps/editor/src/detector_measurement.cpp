@@ -7,6 +7,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
+#include <ludus/graphics/renderer/optical_slice.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 
 #include <QJsonArray>
@@ -175,6 +176,70 @@ QString FormatValue(float64 value)
 {
     return QString::number(value, 'g', READOUT_DIGITS);
 }
+QString DescribeSliceReplay(const renderer::SceneShaderInputs& inputs, const QByteArray& revision)
+{
+    using renderer::OpticalSliceStatus;
+    const OpticalSliceStatus status = renderer::ValidateOpticalSlice(inputs);
+    if (status == OpticalSliceStatus::MissingMapping)
+    {
+        return QStringLiteral(
+            "Optical slice: missing geometry mapping. Use one XY half-plane with its edge on the Y axis.\n");
+    }
+    if (status != OpticalSliceStatus::Sample)
+    {
+        return QStringLiteral(
+            "Optical slice: use one point light at x = 0, z > 0 and a detector at x = 0, z < 0 with footprint 1.\n");
+    }
+    const renderer::VirtualDetectorSource source = renderer::ResolveVirtualDetectorSource(inputs);
+    QString text =
+        QStringLiteral("Optical slice at detector centre · separate relative power · uniform incoherent rectangle\n"
+                       "Source %1 and detector %2 frozen at World revision %3 · seed %4\n")
+            .arg(FormatIdentity(source.LightId),
+                 FormatIdentity(inputs.DetectorOrNull->SourceId),
+                 QString::fromLatin1(revision.toHex()))
+            .arg(LUDUS_SLICE_KEY);
+    constexpr uint32 REPLAY_LIMIT = 64;
+    constexpr int32 DIGITS = 12;
+    const auto number = [](float64 value) { return QString::number(value, 'g', DIGITS); };
+    bool hasSample = false;
+    bool hasNull = false;
+    for (uint32 index = 0; index < REPLAY_LIMIT && (hasSample == false || hasNull == false); ++index)
+    {
+        const renderer::OpticalSliceSeed seed{ .Index = index };
+        const renderer::OpticalSliceDraw draw = renderer::DrawOpticalSlice(seed);
+        if (draw.Status == OpticalSliceStatus::Null && hasNull == false)
+        {
+            text += QStringLiteral("Draw %1 · null (u = %2), no roots, counts as zero.\n")
+                        .arg(index)
+                        .arg(number(draw.CrossingSeed));
+            hasNull = true;
+        }
+        if (draw.Status == OpticalSliceStatus::Sample && hasSample == false)
+        {
+            text += QStringLiteral(
+                        "Draw %1 · u = %2, v = %3 · X roots ±%4 m, probability %5 each · chosen offset (%6, %7) m\n"
+                        "Source area · Jacobian %8 m⁻² · density %9 m⁻²")
+                        .arg(index)
+                        .arg(number(draw.CrossingSeed),
+                             number(draw.HeightSeed),
+                             number(draw.RadiusWorld),
+                             number(draw.BranchProbability),
+                             number(draw.OffsetWorld.X),
+                             number(draw.OffsetWorld.Y),
+                             number(draw.Jacobian),
+                             number(draw.Density));
+            text += QStringLiteral(" · replay %1 m⁻²\n")
+                        .arg(number(renderer::EvaluateOpticalSliceDensity(draw.OffsetWorld)));
+            if (renderer::DrawOpticalSlice(seed, 1).Status == OpticalSliceStatus::SolverFailure)
+            {
+                text += QStringLiteral(
+                    "One-step control: solver failure, discard the estimate. Use the full iteration budget.\n");
+            }
+            hasSample = true;
+        }
+    }
+    return text;
+}
 float64 GetFootprintArea(const VirtualDetector& detector)
 {
     return static_cast<float64>(detector.WidthWorld) / detector.Columns * static_cast<float64>(detector.HeightWorld) /
@@ -204,6 +269,11 @@ QString MeasureWorldDetector(const RenderScene& scene, DetectorMeasurement& outM
     if (MakeRenderGraphExtraction(scene, {}, 1, extraction, error, {}, RenderGraphMaterialSource::World) == false)
     {
         return error;
+    }
+    const renderer::VirtualDetectorError validation = renderer::ValidateDetectorMeasurement(extraction.ShaderInputs);
+    if (validation != renderer::VirtualDetectorError::None)
+    {
+        return QString::fromUtf8(renderer::DescribeVirtualDetectorError(validation));
     }
     static_cast<void>(ExcludeFoliageItems(extraction.Items));
     DetectorMeasurement measurement;
@@ -239,6 +309,7 @@ QString MeasureWorldDetector(const RenderScene& scene, DetectorMeasurement& outM
         return QStringLiteral("The World's geometry could not be prepared for the measurement. Check that every mesh "
                               "and analytic surface has a finite, invertible Transform.");
     }
+    measurement.SliceReplay = DescribeSliceReplay(description.Inputs, scene.Identity);
     outMeasurement = foundation::Move(measurement);
     return {};
 }
@@ -336,6 +407,7 @@ QByteArray EncodeDetectorMeasurement(const DetectorMeasurement& measurement)
          measurement.Provider == DetectorProvider::RenderGraph ? QStringLiteral("render-graph")
                                                                : QStringLiteral("cpu-reference")},
         {QStringLiteral("sceneGeneration"), FormatIdentity(measurement.SourceGeneration)},
+        {QStringLiteral("sliceReplay"), measurement.SliceReplay},
         {QStringLiteral("quantity"), QUANTITY},
         {QStringLiteral("unit"), UNIT},
         {QStringLiteral("powerQuantity"), POWER_QUANTITY},
@@ -433,6 +505,7 @@ QString DecodeDetectorMeasurement(const QByteArray& bytes, DetectorMeasurement& 
         return damaged;
     }
     measurement.Source.Status = static_cast<VirtualDetectorStatus>(sourceStatus);
+    measurement.SliceReplay = root.value(QStringLiteral("sliceReplay")).toString();
     measurement.SourceName = source.value(QStringLiteral("name")).toString();
     measurement.Name = window.value(QStringLiteral("name")).toString();
     detector.WidthWorld = ReadLength(window, QStringLiteral("widthMetres"));
@@ -581,6 +654,6 @@ QString DescribeDetectorMeasurement(const DetectorMeasurement& measurement)
                               renderer::DescribeVirtualDetectorStatus(static_cast<VirtualDetectorStatus>(status))));
         }
     }
-    return report;
+    return report + measurement.SliceReplay;
 }
 } // namespace ludus::editor
