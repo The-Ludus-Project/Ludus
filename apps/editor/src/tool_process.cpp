@@ -263,6 +263,10 @@ void ToolProcess::SendRequest()
             request.insert(QStringLiteral("configuration"), Launch_.WorldGraphConfiguration);
         }
     }
+    if (Launch_.Operation == ToolOperation::BuildRun && Launch_.ConfigurationValidator.isEmpty() == false)
+    {
+        request.insert(QStringLiteral("configuration_validator"), Launch_.ConfigurationValidator);
+    }
     if (Launch_.ShouldWaitForGameWindow == true)
     {
         request.insert(QStringLiteral("wait_for_game_window"), true);
@@ -608,6 +612,12 @@ bool ToolProcess::DispatchFrame(const QByteArray& line)
             FailProtocol(QStringLiteral("unexpected callback build publication"));
             return false;
         }
+        Q_EMIT Event(event);
+        return true;
+    }
+    if (type == QStringLiteral("startup_recooked") && Launch_.Operation == ToolOperation::BuildRun)
+    {
+        event.Kind = ProtocolEvent::Type::StartupRecooked;
         Q_EMIT Event(event);
         return true;
     }
