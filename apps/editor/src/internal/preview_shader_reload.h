@@ -49,11 +49,12 @@ class PreviewShaderReload final : public QObject
 public:
     /// Use this build's engine checkout and compiler worker. inoutPreview must outlive the controller.
     explicit PreviewShaderReload(RenderPreview& inoutPreview, QObject* parentOrNull = nullptr);
-    /// Use explicit sources and compiler (tests). target selects SPIR-V or Metal artifacts.
+    /// Use explicit sources and compiler (tests). A nonempty validatorPath validates SPIR-V stages.
     PreviewShaderReload(RenderPreview& inoutPreview,
                         const PreviewShaderSources& sources,
                         foundation::UniquePtr<PreviewShaderCompiler> compiler,
                         tooling::shader_compiler::Target target,
+                        QString validatorPath = {},
                         QObject* parentOrNull = nullptr);
     ~PreviewShaderReload() override;
     PreviewShaderReload(const PreviewShaderReload&) = delete;
