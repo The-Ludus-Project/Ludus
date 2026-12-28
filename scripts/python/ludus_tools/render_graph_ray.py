@@ -517,6 +517,33 @@ def validate_native_buffer_layouts(operations, programs, named_resources, snapsh
                     build)
 
 
+def find_compute_kernel(profiles, plan, operation, build):
+    """Return the linked compute kernel that runs a scene compute pass and the pass's ray program index.
+
+    The kernel selects the callbacks by this index (Pass::RayProgram). Profiles come from prepare_sources, which
+    names one kernel, one kernel per program (kernel_linking "PerProgram") or a separate native record reader.
+    """
+    operations = [entry for entry in plan['passes'] if entry['kind'] == 'RayTracing']
+    variant = get_callback_variant(operation['pipeline'])
+    shape = {
+        'visibility_buffer': 'visibility' in operation,
+        'native_ray_queries': requires_native_queries(plan) or requires_native_pipeline(plan),
+        'sampled_texture_count': max(len(buffers.get_sampled_textures(entry)) for entry in operations),
+        'storage_texture': any(entry.get('storage_texture', False) for entry in operations),
+        'named_texture_count': max(len(entry.get('storage_textures', ())) for entry in operations),
+    }
+    matches = [profile for profile in profiles
+               if variant in profile['variants'] and all(profile[key] == value for key, value in shape.items()) and
+               (not profile['configurations'] or plan['configuration'] in profile['configurations'])]
+    build.require(len(matches) == 1, 'Package', operation['id'],
+                  f'{len(matches)} linked ray kernels match this pass; expected one')
+    profile = matches[0]
+    index = profile['variants'].index(variant)
+    if index in profile['program_computes']:
+        return profile['program_computes'][index], index
+    return profile['record_read_compute' if variant in profile['record_readers'] else 'compute'], index
+
+
 def group_profiles(plans, technique, build):
     """Group compatible callback sets, isolating lighting dependencies by configuration."""
     groups = {}

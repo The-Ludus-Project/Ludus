@@ -30,7 +30,11 @@ HELPER_ROOTS = ('cmake/shaders', 'modules/graphics/renderer/shaders',
                 'modules/content/render_graph_format/include/ludus/content/render_graph_format',
                 'modules/foundation/math/shaders', 'modules/graphics/rhi/shaders',
                 'modules/graphics/renderer/include/ludus/graphics/renderer',
-                'modules/graphics/renderer/include/ludus/graphics/renderer/detail', 'config')
+                'modules/graphics/renderer/include/ludus/graphics/renderer/detail', 'config',
+                'modules/foundation/math/include/ludus/foundation/math/detail',
+                'modules/foundation/geometry/shaders',
+                'modules/foundation/geometry/include/ludus/foundation/geometry/detail',
+                'modules/content/render_graph_format/include/ludus/content/render_graph_format/detail')
 # Authored files a ray kernel's worker request must still accept beside the engine helpers: the
 # whole former 64-file request limit, so an authored closure that once fit alone still fits.
 AUTHORED_RAY_SOURCE_ALLOWANCE = 64

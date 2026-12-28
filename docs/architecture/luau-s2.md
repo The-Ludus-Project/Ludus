@@ -91,7 +91,8 @@ JSON. `Status` reports `script_paused`. The API tail is gated by
 `Capability::ScriptDebug`, negotiated size and ABI minor 1. Providers use
 `Status::ScriptPaused` from Update to suspend the host tick; the host continues
 control/platform pumping, with no SimTicks/FrameIndex advance. Ordinary simulation
-commands and native reload are Busy until script resume or Stop. Other providers
+commands and native reload are Busy until script resume or Stop. Script resume also
+works [after a paused Step](../development/project-live-reload.md#hosted-update-timing). Other providers
 need not implement or link Luau.
 
 ## State and replacement

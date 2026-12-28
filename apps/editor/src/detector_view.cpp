@@ -299,7 +299,8 @@ private:
         {
             return;
         }
-        const RenderScene scene = mPreviewOrNull->MakeSequencePreviewScene();
+        RenderScene scene = mPreviewOrNull->MakeSequencePreviewScene();
+        scene.Objects.removeIf([](const PreviewObject& object) { return object.IsSequenceHidden == true; });
         mIdentity = mPreviewOrNull->Scene().Identity;
         mIsStale = false;
         mReport->setPlainText(QStringLiteral("Measuring…"));

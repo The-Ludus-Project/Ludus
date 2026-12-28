@@ -1064,7 +1064,7 @@ private:
     [[nodiscard]] QJsonObject getDiagnosticLocation(foundation::int32 row) const;
     [[nodiscard]] QJsonObject selectedConfiguration() const;
     [[nodiscard]] QJsonObject selectedNode() const;
-    /// The authored layout position of the selected node, or the origin when it has none.
+    /// The selected node's stored canvas position, or the origin when its graph stores none.
     [[nodiscard]] QPoint getSelectedNodePosition() const;
     [[nodiscard]] QString buildDirectory() const;
     [[nodiscard]] QString captureBuildDirectory() const;
