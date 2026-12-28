@@ -100,7 +100,7 @@ TEST_CASE("World grid cuts bound displaced detail on both diagonals", "[renderer
 {
     constexpr uint32 SIDE = 32;
     constexpr uint32 ROW = SIDE + 1;
-    constexpr usize COUNT = ROW * ROW;
+    constexpr usize COUNT = usize{ROW} * ROW;
     constexpr float32 PEAK = 0.75F;
     for (const bool isCanonical : {true, false})
     {
@@ -162,7 +162,7 @@ TEST_CASE("World grid cuts bound displaced detail on both diagonals", "[renderer
                     ++perimeter;
                 }
             }
-            CHECK(perimeter == 4 * SIDE);
+            CHECK(perimeter == usize{4} * SIDE);
         }
 
         ludus::graphics::renderer::SceneItem item;

@@ -72,8 +72,8 @@ TryAppendTerrainGridCut(foundation::BorrowedView<const foundation::math::Vector3
                         foundation::uint32 cells,
                         TerrainGridDiagonal diagonal,
                         foundation::uint32 stride,
-                        foundation::usize indexLimit,
                         foundation::Array<foundation::uint32>& inoutIndices,
+                        foundation::usize indexLimit,
                         foundation::float64& outErrorMetres) noexcept;
 
 /// Per-view selection settings for a canonical 0..w clip volume.

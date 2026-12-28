@@ -85,7 +85,7 @@ TerrainLevels BuildTerrainLevels(BorrowedView<const math::Vector3> positions,
     const auto append = [&](uint32 stride) noexcept -> TerrainRange {
         const usize start = outIndices.GetSize();
         float64 error = 0;
-        if (terrain::TryAppendTerrainGridCut(positions, cells, diagonal, stride, indexLimit, outIndices, error) !=
+        if (terrain::TryAppendTerrainGridCut(positions, cells, diagonal, stride, outIndices, indexLimit, error) !=
             terrain::TerrainRenderStatus::Success)
         {
             return {};

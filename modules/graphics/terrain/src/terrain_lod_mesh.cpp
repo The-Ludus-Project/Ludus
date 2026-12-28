@@ -159,7 +159,7 @@ struct Surface final
 // perimeter determines its level, so every pair differs by at most one.
 constexpr uint32 GRID_PATCH_CELLS = 4;
 constexpr uint32 GRID_PATCH_EDGE = GRID_PATCH_CELLS + 1;
-constexpr usize GRID_PATCH_VERTICES = GRID_PATCH_EDGE * GRID_PATCH_EDGE;
+constexpr usize GRID_PATCH_VERTICES = usize{GRID_PATCH_EDGE} * GRID_PATCH_EDGE;
 
 [[nodiscard]] uint32 GetGridStride(uint32 x, uint32 z, uint32 last, uint32 maximum) noexcept
 {
@@ -194,8 +194,8 @@ TerrainRenderStatus TryAppendTerrainGridCut(BorrowedView<const math::Vector3> po
                                             uint32 cells,
                                             TerrainGridDiagonal diagonal,
                                             uint32 stride,
-                                            usize indexLimit,
                                             Array<uint32>& inoutIndices,
+                                            usize indexLimit,
                                             float64& outErrorMetres) noexcept
 {
     if (cells == 0 || cells % GRID_PATCH_CELLS != 0 || (stride != 2 && stride != GRID_PATCH_CELLS) ||
@@ -204,7 +204,7 @@ TerrainRenderStatus TryAppendTerrainGridCut(BorrowedView<const math::Vector3> po
         return TerrainRenderStatus::InvalidArgument;
     }
     const uint32 row = cells + 1;
-    if (positions.IsValid() == false || row > ~uint32{0} / row || positions.GetSize() != row * row)
+    if (positions.IsValid() == false || row > ~uint32{0} / row || positions.GetSize() != usize{row} * row)
     {
         return TerrainRenderStatus::InvalidStorage;
     }
@@ -244,8 +244,9 @@ TerrainRenderStatus TryAppendTerrainGridCut(BorrowedView<const math::Vector3> po
                         inoutIndices.Resize(start);
                         return TerrainRenderStatus::CoordinateOutOfRange;
                     }
-                    if (point.X != origin.X + static_cast<float32>(offset % row) * spacing ||
-                        point.Z != origin.Z + static_cast<float32>(offset / row) * spacing)
+                    const Sample gridSample{offset % row, offset / row};
+                    if (point.X != origin.X + static_cast<float32>(gridSample.X) * spacing ||
+                        point.Z != origin.Z + static_cast<float32>(gridSample.Z) * spacing)
                     {
                         inoutIndices.Resize(start);
                         return TerrainRenderStatus::InvalidArgument;

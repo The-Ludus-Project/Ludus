@@ -42,7 +42,8 @@ constexpr float32 BLEND_REPEAT_METRES = 4;
 constexpr float32 BLEND_EYE_HEIGHT_METRES = 100;
 constexpr float32 BLEND_FAR_METRES = 200;
 constexpr uint32 STITCH_CELLS = 20;
-
+constexpr usize STITCH_EDGE_SAMPLES = STITCH_CELLS + 1;
+constexpr usize STITCH_PATCH_SAMPLES = STITCH_EDGE_SAMPLES * STITCH_EDGE_SAMPLES;
 constexpr uint32 STITCH_WIDTH = STITCH_PAGES * STITCH_CELLS;
 constexpr uint32 STITCH_HOLE = 5;
 constexpr float32 STITCH_EYE_DISTANCE = 80;
@@ -297,10 +298,9 @@ bool TerrainCutReplay::TryPrepare(rhi::DeviceHandle device,
     // Keep the ordinary buffers alive. Repack identical page-local vertices into one
     // slice and relocate the actual selected triangle lists without their alignment padding.
     const TerrainStaticRenderer::Revision& revision = renderer.mState.Published;
-    constexpr usize PATCH_VERTICES = (STITCH_CELLS + 1) * (STITCH_CELLS + 1);
-    constexpr usize VERTICES = PATCH_VERTICES * STITCH_PAGES;
+    constexpr usize VERTICES = STITCH_PATCH_SAMPLES * STITCH_PAGES;
     static_assert(VERTICES <= 65535);
-    if (revision.VertexCount != PATCH_VERTICES || revision.Draws.GetSize() != STITCH_PAGES ||
+    if (revision.VertexCount != STITCH_PATCH_SAMPLES || revision.Draws.GetSize() != STITCH_PAGES ||
         revision.Palettes.GetSize() != 1 || scene.Weights.GetSize() != VERTICES)
     {
         return false;
@@ -314,7 +314,7 @@ bool TerrainCutReplay::TryPrepare(rhi::DeviceHandle device,
     const BorrowedView<const uint16> patterns = revision.Detail.GetIndices();
     for (const TerrainLodDraw& draw : revision.Detail.GetDraws())
     {
-        const usize base = draw.Patch * PATCH_VERTICES;
+        const usize base = draw.Patch * STITCH_PATCH_SAMPLES;
         content_terrain::TerrainPage page;
         if (draw.Patch >= STITCH_PAGES || TryReadFixturePage(scene.Fixture, draw.Patch, page) == false ||
             TryPrepareTerrainPatchVertices(scene.Fixture.Manifest.GetLayout(),
@@ -323,15 +323,16 @@ bool TerrainCutReplay::TryPrepare(rhi::DeviceHandle device,
                                            0,
                                            scene.Mesh,
                                            scene.Anchor,
-                                           {scene.Weights.GetData() + base, PATCH_VERTICES},
-                                           {vertices.GetData() + base, PATCH_VERTICES}) != TerrainRenderStatus::Success)
+                                           {scene.Weights.GetData() + base, STITCH_PATCH_SAMPLES},
+                                           {vertices.GetData() + base, STITCH_PATCH_SAMPLES}) !=
+                TerrainRenderStatus::Success)
         {
             return false;
         }
         for (usize i = 0; i < draw.IndexCount; ++i)
         {
             const uint16 index = patterns[draw.FirstIndex + i];
-            if (index >= PATCH_VERTICES || indices.TryAdd(static_cast<uint16>(base + index)) == false)
+            if (index >= STITCH_PATCH_SAMPLES || indices.TryAdd(static_cast<uint16>(base + index)) == false)
             {
                 return false;
             }
@@ -430,9 +431,8 @@ bool TryBuildStitchScene(usize frame, TerrainScene& outScene) noexcept
         return false;
     }
     // Assign a unique palette channel to each page. Both paths bind the same four textures.
-    constexpr usize PATCH_SAMPLES = (STITCH_CELLS + 1) * (STITCH_CELLS + 1);
     if (scene.Palettes.TryResize(STITCH_PAGES) == false ||
-        scene.Weights.TryResize(STITCH_PAGES * PATCH_SAMPLES) == false)
+        scene.Weights.TryResize(STITCH_PAGES * STITCH_PATCH_SAMPLES) == false)
     {
         return false;
     }
@@ -440,9 +440,9 @@ bool TryBuildStitchScene(usize frame, TerrainScene& outScene) noexcept
     {
         scene.Palettes[patch].Count = STITCH_PAGES;
         scene.Palettes[patch].MaterialIds = STITCH_IDS;
-        for (usize sample = 0; sample < PATCH_SAMPLES; ++sample)
+        for (usize sample = 0; sample < STITCH_PATCH_SAMPLES; ++sample)
         {
-            scene.Weights[patch * PATCH_SAMPLES + sample].Channels[patch] =
+            scene.Weights[patch * STITCH_PATCH_SAMPLES + sample].Channels[patch] =
                 content_terrain::TERRAIN_MATERIAL_WEIGHT_ONE;
         }
     }
