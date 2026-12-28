@@ -7751,8 +7751,8 @@ planes keep their depths for every ray. A pixel is therefore the mean radiance o
 footprint and the aperture. Opening the aperture changes defocus alone: the reference has
 no exposure, vignetting, distortion or diffraction in this lens.
 
-The CPU oracle, GPU compute and native ray queries share the integral. Changing the lens
-restarts accumulation. A positive aperture is rejected with an orthographic camera or
+The CPU oracle, GPU compute and native ray queries share the integral, and strand captures
+use the same camera rays. Changing the lens restarts accumulation. A positive aperture is rejected with an orthographic camera or
 fixed probe rays. `CenterRays` removes pixel jitter and still samples the aperture. The
 raw capture [records the lens](#reference-workflow-and-frozen-profile).
 
@@ -7760,7 +7760,9 @@ Evidence, on lavapipe: `reference_compute_tests.cpp` (`[thin-lens]`) compares ra
 GPU means for a circular lens focused in front of the scene and for a rotated five-blade
 lens focused at infinity. It also measures how far a small emitter spreads when it is out
 of focus. The spread and total energy on both paths match the predicted circle of
-confusion within 10%, about five times the sampling error. Physical adapters are
+confusion within 10%, about five times the sampling error.
+`reference_strand_capture_tests.cpp` compares the two paths for a strand in and out of
+focus. Physical adapters are
 [gap rows](../development/gpu-coverage-ledger.md#ledger).
 
 Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys,

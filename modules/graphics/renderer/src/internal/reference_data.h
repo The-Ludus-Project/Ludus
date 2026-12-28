@@ -326,7 +326,9 @@ struct ReferenceComputeParameters final
     uint32 StrandPixelOffset = 0;
     /// One-based start of the LUDUS_REFERENCE_LENS_WORDS thin-lens words; zero for a pinhole.
     uint32 LensWord = 0;
-    StaticArray<uint32, 3> Reserved{};
+    uint32 ReservedX = 0;
+    uint32 ReservedY = 0;
+    uint32 ReservedZ = 0;
 };
 static_assert(sizeof(ReferenceComputeParameters) == LUDUS_GPU_PREVIEW_PARAMETERS_BYTES + 2 * sizeof(math::Vector4));
 
