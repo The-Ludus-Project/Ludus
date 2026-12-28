@@ -34,6 +34,8 @@ using namespace ludus::tools::luslc;
 
 /// Most `--define` values; the preprocessor admits no more.
 constexpr usize MAX_DEFINES = language::MAX_CONFIGURATION_VALUES;
+/// Most `--range` values of one format call.
+constexpr usize MAX_RANGES = 64;
 
 const std::string_view USAGE =
     "usage: luslc check  [--root DIR] [--include-directory DIR]... [--style strict|warn|off]\n"
@@ -44,6 +46,7 @@ const std::string_view USAGE =
     "                    [--max-specializations N] [--bounds-checks] [--byte-address-record STRUCT]...\n"
     "                    [--output FILE] [--report FILE] SOURCE\n"
     "       luslc format [--root DIR] [--check | --write | --show-style] FILE...\n"
+    "       luslc format [--root DIR] [--check | --write] --range OFFSET:LENGTH [--range ...] FILE\n"
     "       luslc migrate [--root DIR] [--argument-bindings compatible|directional] [--all-callers]\n"
     "                    [--check | --write] GROUP [--group GROUP]...\n"
     "                    GROUP: [--define NAME=VALUE]... [--include-directory DIR]... SOURCE...\n"
@@ -51,6 +54,8 @@ const std::string_view USAGE =
     "                    [--argument-bindings compatible|directional] [--define NAME=VALUE]...\n"
     "                    [--translation-unit SOURCE]\n"
     "format wraps shaders at ColumnLimit (default 120). Set ColumnLimit to 0 in .lusl-format to keep authored breaks.\n"
+    "--range formats the complete statements in LENGTH bytes at byte OFFSET, or the statement at OFFSET when\n"
+    "LENGTH is 0, and leaves the rest of FILE as it is; at most 64 ranges.\n"
     "--show-style lists the Ludus preset and inherited shader properties with their origins, without edits.\n"
     "SOURCE, FILE and --include-directory are '/'-separated paths relative to --root (default: the\n"
     "current directory). Calls with an out or inout parameter name every argument: 'name = input',\n"
@@ -89,6 +94,8 @@ struct Options final
     usize IncludeDirectoryCount = 0;
     StaticArray<BorrowedView<const char>, language::MAX_BYTE_ADDRESS_RECORDS> ByteAddressRecords{};
     usize ByteAddressRecordCount = 0;
+    StaticArray<language::FormatSpan, MAX_RANGES> Ranges{};
+    usize RangeCount = 0;
 };
 
 /// True for a name a struct can have: a letter or `_`, then letters, digits and `_`.
@@ -129,8 +136,8 @@ struct Options final
     return false;
 }
 
-/// A decimal budget from 1 to MAX_SPECIALIZATIONS.
-[[nodiscard]] bool ParseBudget(std::string_view text, usize& outBudget) noexcept
+/// A decimal number of at most `limit`, whose tenfold must be representable.
+[[nodiscard]] bool ParseNumber(std::string_view text, usize limit, usize& outNumber) noexcept
 {
     usize value = 0;
     for (const char character : text)
@@ -140,16 +147,43 @@ struct Options final
             return false;
         }
         value = value * DECIMAL_BASE + static_cast<usize>(character - '0');
-        if (value > language::MAX_SPECIALIZATIONS)
+        if (value > limit)
         {
             return false;
         }
     }
-    if (text.empty() == true || value == 0)
+    if (text.empty() == true)
+    {
+        return false;
+    }
+    outNumber = value;
+    return true;
+}
+
+/// A decimal budget from 1 to MAX_SPECIALIZATIONS.
+[[nodiscard]] bool ParseBudget(std::string_view text, usize& outBudget) noexcept
+{
+    usize value = 0;
+    if (ParseNumber(text, language::MAX_SPECIALIZATIONS, value) == false || value == 0)
     {
         return false;
     }
     outBudget = value;
+    return true;
+}
+
+/// `OFFSET:LENGTH` in bytes, each at most the largest source.
+[[nodiscard]] bool ParseRange(std::string_view text, language::FormatSpan& outRange) noexcept
+{
+    const usize separator = text.find(':');
+    language::FormatSpan range;
+    if (separator == std::string_view::npos ||
+        ParseNumber(text.substr(0, separator), compiler::MAX_SOURCE_BYTES, range.Offset) == false ||
+        ParseNumber(text.substr(separator + 1), compiler::MAX_SOURCE_BYTES, range.Size) == false)
+    {
+        return false;
+    }
+    outRange = range;
     return true;
 }
 
@@ -273,6 +307,17 @@ struct Options final
             outOptions.ByteAddressRecords[outOptions.ByteAddressRecordCount] = MakeView(name);
             ++outOptions.ByteAddressRecordCount;
         }
+        else if (argument == "--range" && hasValue == true && outOptions.Command == "format")
+        {
+            ++i;
+            if (outOptions.RangeCount >= MAX_RANGES ||
+                ParseRange(arguments[i], outOptions.Ranges[outOptions.RangeCount]) == false)
+            {
+                WriteError("luslc: --range takes OFFSET:LENGTH in bytes, for example 120:0; at most 64 ranges\n");
+                return false;
+            }
+            ++outOptions.RangeCount;
+        }
         else if (argument == "--show-style" && outOptions.Command == "format")
         {
             outOptions.ShouldShowStyle = true;
@@ -306,6 +351,7 @@ struct Options final
     }
     const bool hasPaths = outOptions.Command == "lsp" ? outOptions.PathCount == 0 : outOptions.PathCount > 0;
     return hasPaths == true &&
+           (outOptions.RangeCount == 0 || (outOptions.PathCount == 1 && outOptions.ShouldShowStyle == false)) &&
            (outOptions.ShouldShowStyle == false ||
             (outOptions.ShouldCheck == false && outOptions.ShouldWrite == false)) &&
            (outOptions.ShouldCheck == false || outOptions.ShouldWrite == false);
@@ -538,6 +584,43 @@ int RunLowering(const Options& options, const filesystem::Directory& root) noexc
     return EXIT_OK;
 }
 
+/// Append `--range OFFSET:LENGTH`.
+void AppendRange(const language::FormatSpan& range, Line& inoutLine) noexcept
+{
+    inoutLine.Append("--range ");
+    inoutLine.AppendUnsigned(range.Offset);
+    inoutLine.Append(":");
+    inoutLine.AppendUnsigned(range.Size);
+}
+
+/// Say why a range was refused and which ranges would format instead.
+void PrintRefusal(const Options& options, const language::FormatRefusal& refusal) noexcept
+{
+    Line line;
+    line.Append(options.Paths[0]);
+    line.Append(": ");
+    AppendRange(options.Ranges[refusal.SelectionIndex], line);
+    line.Append(": ");
+    line.Append(language::DescribeFormatRefusal(refusal.Reason));
+    line.Append("\n");
+    WriteError(line.GetView());
+    if (refusal.Reason == language::FormatRefusalReason::IncompleteUnit || refusal.Statement.Size == 0)
+    {
+        return;
+    }
+    Line repair;
+    repair.Append("luslc: use ");
+    AppendRange(refusal.Statement, repair);
+    if (refusal.Declaration.Size != 0)
+    {
+        repair.Append(" for the statement or ");
+        AppendRange(refusal.Declaration, repair);
+        repair.Append(" for its declaration");
+    }
+    repair.Append("\n");
+    WriteError(repair.GetView());
+}
+
 int RunFormat(const Options& options, const filesystem::Directory& root) noexcept
 {
     int exitCode = EXIT_OK;
@@ -598,7 +681,20 @@ int RunFormat(const Options& options, const filesystem::Directory& root) noexcep
         }
         const std::string_view text = ViewText(snapshot.GetFiles()[0].Text);
         language::FormatResult result;
-        if (language::FormatSource(MakeView(text), style, result) != language::Status::Ready)
+        language::FormatRefusal refusal;
+        const BorrowedView<const language::FormatSpan> ranges(options.Ranges.GetData(), options.RangeCount);
+        const language::Status status =
+            options.RangeCount == 0 ? language::FormatSource(MakeView(text), style, result)
+                                    : language::FormatSelections(MakeView(text), style, ranges, refusal, result);
+        if (status == language::Status::InvalidRequest && options.RangeCount != 0)
+        {
+            WriteError("luslc: a --range lies outside the file or splits a UTF-8 character\n");
+        }
+        if (refusal.Reason != language::FormatRefusalReason::None)
+        {
+            PrintRefusal(options, refusal);
+        }
+        if (status != language::Status::Ready)
         {
             for (const language::Diagnostic& diagnostic : result.Diagnostics)
             {

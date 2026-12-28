@@ -13857,7 +13857,8 @@ Ctrl is shown below (Qt's native shortcut mapping):
 | Duplicate selected lines, or current line | Ctrl+D |
 | Move selected/current lines | Alt+Up / Alt+Down |
 | Delete selected/current lines | Ctrl+Shift+K |
-| Format shader document (native desktop) | Ctrl+Shift+I |
+| Format shader document | Ctrl+Shift+I |
+| Format selection or statement (LUSL) | Alt+Shift+F |
 | Increase / decrease text size | Platform Zoom In / Zoom Out shortcuts |
 | Reset text size to 13 points | Ctrl+0 |
 | Next / previous diagnostic in the current source | F8 / Shift+F8 |
@@ -14091,6 +14092,25 @@ and restores its selection. Save publishes accepted draft text without an Apply
 step; external-file conflicts preserve it. An oversized/invalid edit restores the
 last accepted text without blocking later navigation or adding an undo item.
 Existing UTF-8 BOMs, Unicode text and CRLF line endings survive ordinary edits.
+
+#### Format shader source
+
+In a LUSL source, put the caret in a statement and press Alt+Shift+F, or choose
+**Format Selection or Statement** in the source context menu. With a selection,
+the command formats the complete statements or declarations in it. With several
+cursors, it formats each one's statement. **Format Document** formats the whole
+file. Both keymap profiles use these shortcuts, and you can change them.
+
+Only whitespace changes. Each cursor and selection stays with its code, folds
+and scroll position are kept, and one Undo restores the previous layout.
+
+When a selection starts or ends inside a statement, nothing changes and a menu
+opens at the selection. **Expand to Statement** and **Select Enclosing
+Declaration** highlight what they would format; choose one, or press Escape.
+Formatting a read-only generated source shows a button that opens the file it
+came from.
+
+LUSL formatting is built in. The rest of this section covers Slang.
 
 On native desktop, use **Format Document** in the source context menu or its
 shortcut. It requires the pinned `clang-format` version in
