@@ -249,7 +249,7 @@ First languages:
 
 | Language | Grammar | Language server | Formatter | Debugger |
 | --- | --- | --- | --- | --- |
-| Slang (`.slang`, `.slangh`) | `tree-sitter-slang` | `slangd` from the project's Slang SDK | clang-format (existing profile) | — (GPU debugging stays in [graphics debugging](graphics-debugging.md)) |
+| Slang (`.slang`, `.slangh`) | `tree-sitter-slang` | `slangd` from the project's Slang SDK | clang-format through the [Slang adapter](shader-formatting.md#slang-adapter) | — (GPU debugging stays in [graphics debugging](graphics-debugging.md)) |
 | LUSL (`.lusl`, `.luslh`) | Ludus-owned `tree-sitter-lusl` with a lexical fallback from the compiler's keyword table ([ADR 0026 amendment](../decisions/0026-tree-sitter-syntax-dependency.md#amendment-the-lusl-grammar)) | `luslc lsp` from the project SDK; in process in the browser | In-process `FormatSource` | — |
 | Luau (`.luau`) | `tree-sitter-luau` | `luau-lsp` with `contract.d.luau` | StyLua | Luau adapter over GameHost |
 | C and C++ | `tree-sitter-c`, `tree-sitter-cpp` | clangd from the pinned LLVM | clang-format | `lldb-dap` from the pinned LLVM |

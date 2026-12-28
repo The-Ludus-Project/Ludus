@@ -727,6 +727,69 @@ class RealProcessTests(unittest.TestCase):
         self.assertEqual(client.exit_code, 1)
 
     # --- build_run argument integrity -------------------------------------- #
+    @unittest.skipIf(sys.version_info < (3, 11), "TOML cooking requires Python 3.11+")
+    def test_build_run_recooks_only_the_recorded_selection_before_launch(self) -> None:
+        from ludus_tools import project_configuration as configuration
+
+        digest = self.write_project()
+        config = self.source / "config"
+        config.mkdir()
+        (config / "startup.toml").write_text(
+            'version = 1\n[profiles.preview]\nfiles = []\ndevices = ["desktop"]\nqualities = ["low"]\n'
+            '[devices]\ndesktop = []\n[qualities]\nlow = ["low.toml"]\nhigh = ["unused.toml"]\n')
+        source = config / "low.toml"
+        source.write_text("host.max_frames = 2\n")
+        validator = self.root / "ludus-config"
+        validator.write_text(
+            '#!/usr/bin/env python3\nimport json, sys\n'
+            'if "--schema" in sys.argv:\n'
+            '    print(json.dumps({"schema":"ludus.host.v1","settings":[{"key":"host.max_frames","type":"uint64"}]}))\n'
+            'else:\n    print(sys.stdin.read())\n')
+        validator.chmod(0o755)
+        configuration.cook_project(self.source.resolve(), validator, "preview", "desktop", "low")
+        startup = self.source / configuration.STARTUP
+        original = startup.read_bytes()
+        observed = self.root / "launched.json"
+        runtime = self.make_runtime(
+            "import sys\nfrom pathlib import Path\n"
+            f"Path({str(observed)!r}).write_bytes(Path(sys.argv[sys.argv.index('--startup-config') + 1]).read_bytes())\n")
+
+        def launch():
+            client = self.client(self.context(runtime))
+            client.send({**self.request("build_run", digest), "configuration_validator": str(validator)})
+            return client.events()
+
+        source.write_text("host.max_frames = 7\n")
+        with self.assertRaisesRegex(ValueError, "changed since cooking"):
+            configuration.launch_arguments(self.source, [])
+        self.assertEqual(startup.read_bytes(), original)
+        with patch.object(sys, "version_info", (3, 10)):
+            with self.assertRaisesRegex(ValueError, "Python 3.11"):
+                configuration.prepare_editor_launch(self.source, [], str(validator))
+        self.assertEqual(startup.read_bytes(), original)
+        events = launch()
+        self.assertEqual(events[-1]["outcome"], "success", events)
+        self.assertEqual(sum(event["type"] == "startup_recooked" for event in events), 1)
+        accepted = observed.read_bytes()
+        self.assertEqual(startup.read_bytes(), accepted)
+        record = json.loads(accepted)["layers"]["quality"]["values"][0]
+        self.assertEqual((record["value"], record["source"]), ("7", "low.toml"))
+        observed.unlink()
+        _, recooked = configuration.prepare_editor_launch(self.source, [], "")
+        self.assertFalse(recooked)
+        source.write_text('host.max_frames = "invalid"\n')
+        events = launch()
+        self.assertEqual(events[-1]["code"], "InvalidProject", events)
+        self.assertIn("low.toml", events[-1]["message"])
+        self.assertIn("host.max_frames", events[-1]["message"])
+        self.assertFalse(observed.exists())
+        self.assertEqual(startup.read_bytes(), accepted)
+        validator.unlink()
+        events = launch()
+        self.assertIn("ludus-config", events[-1]["message"])
+        self.assertFalse(observed.exists())
+        self.assertEqual(startup.read_bytes(), accepted)
+
     def test_build_run_preserves_exact_arguments_and_cwd(self) -> None:
         observed = self.root / "observed.json"
         args = ["", "a b", "日本語", "$(echo hi)", '"quoted"', "--flag"]

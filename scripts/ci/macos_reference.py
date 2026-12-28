@@ -22,10 +22,26 @@ out/host-tools/venv/bin/cmake --build --preset macos-clang-development --target 
 """),
     # A case that failed only by losing a pipeline to the Metal compiler service ("CompilerError 2") runs once
     # more in a new process; every other failure is final (scripts/python/ctest_rerun_compiler_failures.py).
+    # The reference cases also save their captures for the offline tool checks below.
     Check('reference-tests', 'Test CPU and GPU reference transport and wave graphs on Metal', needs=('build',),
-          run=r"""python3 scripts/python/ctest_rerun_compiler_failures.py --ctest out/host-tools/venv/bin/ctest \
+          env={'LUDUS_REFERENCE_HDR_DIRECTORY': '$RUNNER_TEMP/reference-hdr'},
+          run=r"""mkdir -p "$LUDUS_REFERENCE_HDR_DIRECTORY"
+python3 scripts/python/ctest_rerun_compiler_failures.py --ctest out/host-tools/venv/bin/ctest \
   --junit "$RUNNER_TEMP/macos-reference-tests.xml" --rerun-junit "$RUNNER_TEMP/macos-reference-rerun-tests.xml" \
   --tests-regex '^(ludus_renderer_reference|ludus_wave_graph_pixels): ' -- --preset macos-clang-development
+"""),
+    # Both offline tools read the saved Metal and CPU files back, whether or not every reference case passed.
+    Check('reference-hdr', 'Decode the saved reference captures with reference-hdr', needs=('build',),
+          run=r"""out/host-tools/venv/bin/python scripts/python/check_reference_hdr.py reference-hdr \
+  --directory "$RUNNER_TEMP/reference-hdr"
+"""),
+    # The cases enforce their own tighter pixel bounds; 0.001 also admits the one bounded outlier sample of a
+    # Fraunhofer case. The medium cases bound each pixel by 1e-5.
+    Check('compare-render', 'Compare the saved CPU and Metal captures with compare-render', needs=('build',),
+          run=r"""out/host-tools/venv/bin/python -m pip install numpy Pillow
+out/host-tools/venv/bin/python scripts/python/check_reference_hdr.py compare-render \
+  --directory "$RUNNER_TEMP/reference-hdr" --max-rmse 0.001 --require-gpu-settings \
+  --pairs 'GPU-compute_raw_AOVs*' '*medium*'
 """),
     Check('timeout-headroom', 'Report CTest timeout headroom', needs=('build',),
           run=r"""python3 scripts/python/ctest_headroom.py out/build/macos-clang-development --ctest out/host-tools/venv/bin/ctest --junit "$RUNNER_TEMP/macos-reference-tests.xml" --title "macOS GPU reference and wave-graph tests: CTest timeout headroom"

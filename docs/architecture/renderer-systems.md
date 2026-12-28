@@ -2680,8 +2680,37 @@ ray queries, interactive preview, triangle instances, analytic lights,
 atmosphere backgrounds, participating media, optical connections and active
 roulette return `Unsupported`. Geometry that exceeds its budget returns
 `CapacityExceeded`; a rejected update preserves the previously accepted
-capture and its samples. Real-time strands, groom authoring and live
-deformation remain separate work.
+capture and its samples.
+
+A [saved World](../development/editor-workspace.md#capture-a-static-groom) can
+supply the spans. `ludus::content::scene_cook::CookStaticGroom` reads a geometry include in two passes. It
+counts before allocating, converts uniform cubic B-splines to Bézier spans
+and publishes the complete array on success. The caller owns the array and
+deducts its storage from the capture's geometry allowance. Source order
+defines identity, so reordering shapes changes IDs. The include remains
+part of the project and must travel with the World.
+
+The strand compute kernel splits each row band into linear tiles of at most
+128 pixels and submits one ray segment per depth per tile.
+This bounds work between submissions on dense locks. Three extra float4
+words per pixel keep the ray, throughput and strand identities on the GPU.
+A terminated pixel retains its status until the final reduction. Only a
+complete valid path commits to the compensated sums. The CPU and GPU first
+reject spans whose projected control hull lies entirely to one side of
+the ray after expansion by the radius and rounding allowance.
+
+For the [Hair Curls comparison](../development/benchmark-scenes.md#reproduce-the-saved-groom-comparison),
+set `BacklightDirectionWorld` to a unit vector toward the backlight.
+An escaping ray multiplies the environment by the square of the positive
+part of its dot product with this vector. Zero disables the multiplier.
+With `ShouldGroupByStrand`, primary escape still goes to Emission. Direct
+collects paths that encounter one distinct strand ID, even across multiple
+spans. Indirect collects paths encountering at least two IDs. This changes
+attribution only. Both options are part of capture identity.
+
+[Raster strand reconstruction](https://github.com/The-Ludus-Project/Ludus/issues/2505)
+and [live deformation](https://github.com/The-Ludus-Project/Ludus/issues/1249)
+remain separate work.
 
 [Strand prototype #1374](https://github.com/The-Ludus-Project/Ludus/issues/1374) ·
 [Chiang et al.](https://media.disneyanimation.com/uploads/production/publication_asset/152/asset/eurographics2016Fur_Smaller.pdf) ·
@@ -4573,7 +4602,8 @@ ctest --preset macos-clang-development -R 'RT1 white furnace sphere' --verbose
 ### Raw capture and installed SDK
 
 `CopyReferencePixels` copies raw linear means and committed counts without
-exposure/tonemapping. `CopyReferencePixelRange` copies a run of the same pixels, so an
+exposure/tonemapping. Its `Radiance` is the sum of the emission, direct and indirect
+means, and a capture file stores the same bits. `CopyReferencePixelRange` copies a run of the same pixels, so an
 interactive caller can spread a large image over several frames, as the
 [Editor's Reference window](render-graph-frame-capture.md#rt1-display-refresh) does.
 [`EncodeReferenceHdr`](../../modules/graphics/renderer/src/internal/reference_services.h)
@@ -4599,7 +4629,7 @@ reverse-Z (8) and infinite far (16). Flag 32 marks a partial capture, 512 a
 bounded medium and 1024 the [multiple-scattering GGX profile](#multiple-scattering-ggx-profile).
 Samplers 1 (`UniformArea`) and 4 (`SeparateDirectional`) clear flag 128.
 Resampled modes 2 and 3 set it. `scripts/reference-hdr` checks these pairings
-and reports `light_sampling`, `center_rays` and `material_profile`.
+and reports `light_sampling`, `material_profile` and each camera flag.
 
 Flag 256 selects [optical connections](../development/render-graph-authoring.md#trace-scene-optical-connections)
 with a positive wavelength, sampler 1 and CPU oracle or GPU compute. The
@@ -4631,23 +4661,53 @@ extrema, settings, digest and capture SHA-256. Partial files remain visibly
 marked. The decoder checks header fields, sample counts and finite,
 nonnegative RGB.
 
-**Reader limitation ([#4263](https://github.com/The-Ludus-Project/Ludus/issues/4263)).** The [Python decoder](../../scripts/python/capture_hdr.py)
-shared by `scripts/reference-hdr` and `scripts/compare-render` rejects any
-bit outside the mask `0x7fff`. In a synthetic decoder check, GPU optical flags `64 | 256`
-and `64 | 256 | 2048` passed. Changing the operator to `64 | 256 | 32768`
-produced `Unsupported capture profile/header`. This check exercised the file
-reader only. Its operator labels also lack multiple-edge UTD, so widening
-the accepted mask alone would mislabel that capture as angular spectrum.
+[`reference_hdr_format.h`](../../modules/graphics/renderer/src/internal/reference_hdr_format.h)
+owns the flags and the combinations each one admits. The [Python decoder](../../scripts/python/capture_hdr.py)
+shared by `scripts/reference-hdr` and `scripts/compare-render` mirrors that
+table, and `test_ray_reference.py` fails when either side changes alone.
+The decoder names the reason for each rejection: an unknown bit, a missing
+or conflicting flag, a wrong file length, or an invalid count.
 
-**Acceptance for offline parity.** Feed both tools native CPU and GPU files
-for each supported option above, including a polarimetric medium and an
-older geometric control. Check decoded RGB and counts against
-`CopyReferencePixels` and the named settings against the capture request.
-Pair each rejected combination with a valid case carrying the same bit.
-For example, multiple-edge UTD must decode in vacuum and reject with a
-medium. Also reject unknown bits and two simultaneous connection operators.
-Keep parity unresolved if either traversal loses samples, settings or an
-entire capture during import.
+| Setting | Admitted combinations |
+| --- | --- |
+| Any optical setting | Flag 256 with CPU oracle or GPU compute, and no resampled light sampling |
+| Connection | One operator |
+| Path sampling | One choice. Longer light subpaths exclude polarimetric captures and conducting edges. |
+| Conducting edges | Single-edge or multiple-edge UTD |
+| Medium | CPU oracle or GPU compute. An optical medium admits angular-spectrum connections, one wavelength, camera subpaths and classical light sampling, scalar or polarimetric. |
+
+A polarimetric file does not record its analyzer, light polarizer or plate, and
+the scene digest excludes them. The decoder lists them in
+`unrecorded_settings`, and `compare-render --max-rmse` does not pass such a
+file. Compare the capture requests as well.
+
+**Offline round trip.** The CTests `ludus_reference_hdr_reference-hdr` and
+`ludus_reference_hdr_compare-render` capture every admitted optical
+combination with the CPU oracle, partial and complete, and feed the native files
+to each tool. They require every requested setting that the file records, with
+exact FP32 values, and the means and counts of `CopyReferencePixels`. The
+comparison check needs numpy and Pillow and is skipped without them.
+
+The [reference parity cases](#gpu-compute-reference) make the same native checks on
+CPU-oracle and GPU-compute captures, complete and partial. The
+**macOS GPU reference oracle** batch job
+([`macos_reference.py`](../../scripts/ci/macos_reference.py)) saves those files,
+decodes them with both tools and compares each CPU/Metal pair. It fails when the
+pairs miss an optical setting, an optical medium or a geometric capture. To repeat
+the check on another backend, name an existing directory:
+
+```sh
+mkdir -p out/reference-hdr
+LUDUS_REFERENCE_HDR_DIRECTORY=$PWD/out/reference-hdr \
+  out/build/linux-clang-development/modules/graphics/renderer/ludus_renderer_render_tests \
+  "GPU-compute raw AOVs*","*medium events*"
+python scripts/python/check_reference_hdr.py reference-hdr --directory out/reference-hdr
+python scripts/python/check_reference_hdr.py compare-render --directory out/reference-hdr \
+  --max-rmse 0.001 --require-gpu-settings
+```
+
+A polarimetric pair is measured, but `compare-render` never reports it as parity
+because the files omit its analyzer, light polarizer and plate.
 
 #### Advisory RT1 receiver bias trial
 

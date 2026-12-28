@@ -188,6 +188,12 @@ int main(int argc, char** argv)
     {
         LUDUS_PROFILE_MARK(EditorStartupBeforeQt);
     }
+#else
+    // Qt 6.11 routes QFileDialog to host file handles. Project paths (including New World) must
+    // stay in the mounted file system. The browser import and folder bridges own host access.
+    // Thanks to The Qt Company, QWasmFileDialogHelper::showFileDialog and QFileDialog::DontUseNativeDialog.
+    // https://code.qt.io/cgit/qt/qtbase.git/tree/src/plugins/platforms/wasm/qwasmfiledialoghelper.cpp?h=v6.11.3
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
 #endif
     QApplication app(argc, argv);
 #if !defined(Q_OS_WASM)

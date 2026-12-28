@@ -1,5 +1,7 @@
 #include "internal/format_style.hpp"
 
+#include "internal/diagnostic_sink.hpp"
+
 namespace ludus::tooling::shader_language
 {
 namespace
@@ -206,6 +208,41 @@ Status internal::RejectStyle(FormatStyle& inoutStyle, StyleProperty property, st
         inoutStyle.Diagnostics.RemoveLast();
     }
     return inoutStyle.Diagnostics.TryAdd(property) == true ? Status::Failed : Status::OutOfMemory;
+}
+
+StyleRowText DescribeStyleProperty(const StyleProperty& property) noexcept
+{
+    std::string_view disposition;
+    switch (property.Disposition)
+    {
+        case StyleDisposition::Compatible:
+            break;
+        case StyleDisposition::Translated:
+            disposition = " [translated] ";
+            break;
+        case StyleDisposition::Protected:
+            disposition = " [protected] ";
+            break;
+        case StyleDisposition::Inapplicable:
+            disposition = " [inapplicable] ";
+            break;
+        case StyleDisposition::Unsupported:
+            disposition = " [unsupported] ";
+            break;
+        case StyleDisposition::Error:
+            disposition = " [error] ";
+            break;
+    }
+    const DiagnosticMessage line = ComposeMessage(":", uint64{property.Line}, ": ");
+    StyleRowText row;
+    (void)row.TryAssign(property.Path.GetView());
+    (void)row.TryAppend(line.GetView());
+    (void)row.TryAppend(property.Key.GetView());
+    (void)row.TryAppend(" = ");
+    (void)row.TryAppend(property.Value.GetView());
+    (void)row.TryAppend(disposition);
+    (void)row.TryAppend(property.Repair.GetView());
+    return row;
 }
 
 const StyleProperty* FormatStyle::FindOrNull(BorrowedView<const char> key) const noexcept

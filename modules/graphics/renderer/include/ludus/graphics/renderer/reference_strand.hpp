@@ -1,29 +1,16 @@
 #pragma once
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
-#include <ludus/foundation/math/cubic.hpp>
+#include <ludus/foundation/geometry/strand.hpp>
 
 namespace ludus::graphics::renderer
 {
-/// Give a true strand endpoint a flat cap. Internal span joins omit both flags.
-inline constexpr foundation::uint32 REFERENCE_STRAND_START_CAP = 1;
-/// Cap at the last control point of the span.
-inline constexpr foundation::uint32 REFERENCE_STRAND_END_CAP = 2;
-
-/// A world-space cubic sweep of normal-plane discs, with radius linear in parameter.
-struct ReferenceStrandSpan final
-{
-    /// Finite cubic Bézier centerline in metres. The sweep must be regular and unfolded.
-    foundation::math::CubicBezier3 CurveWorld;
-    /// Positive finite radius at the first control point, in metres.
-    foundation::float32 StartRadiusWorld = 0;
-    /// Positive finite radius at the last control point, in metres.
-    foundation::float32 EndRadiusWorld = 0;
-    /// Stable identity shared by all spans of the same physical strand.
-    foundation::uint32 Strand = 0;
-    /// Bitwise combination of the endpoint cap flags above.
-    foundation::uint32 Caps = 0;
-};
+/// Flat disc at the start of a physical strand.
+inline constexpr foundation::uint32 REFERENCE_STRAND_START_CAP = foundation::geometry::STRAND_START_CAP;
+/// Flat disc at the end of a physical strand.
+inline constexpr foundation::uint32 REFERENCE_STRAND_END_CAP = foundation::geometry::STRAND_END_CAP;
+/// World-space sweep shared with the static groom cooker.
+using ReferenceStrandSpan = foundation::geometry::StrandSpan;
 
 /// Static, environment-lit reference capture prototype for compact cubic strands.
 struct ReferenceStrandCaptureDescription final
@@ -51,5 +38,9 @@ public:
     /// Combined incremental byte ceiling for the hierarchy build, packed geometry,
     /// and retained device input. Renderer-wide budgets also apply.
     foundation::usize GeometryByteBudget = foundation::usize{1} << GIBIBYTE_SHIFT;
+    /// Unit direction toward the peak of a cosine-squared environment multiplier, or zero to disable.
+    foundation::math::Vector3 BacklightDirectionWorld{};
+    /// Split Direct/Indirect by one versus multiple distinct strand IDs instead of scattering depth.
+    bool ShouldGroupByStrand = false;
 };
 } // namespace ludus::graphics::renderer

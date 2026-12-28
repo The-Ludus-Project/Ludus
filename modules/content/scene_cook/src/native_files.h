@@ -105,6 +105,8 @@ enum class PublishResult : uint8
     Conflict,
     /// An immutable destination exists but could not be read back.
     ReadFailure,
+    /// The target was installed, but syncing the parent directory failed.
+    DirectorySyncFailed,
     IoError,
 };
 /// scene_assets.atomic: mkstemp(".pending-") beside path (mode 0600), write,
