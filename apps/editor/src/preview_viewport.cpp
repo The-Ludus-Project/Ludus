@@ -1,4 +1,5 @@
 #include "internal/preview_viewport.h"
+#include "internal/graph_display_frames.h"
 
 #include "internal/camera_composition_preview.h"
 #include "internal/editor_icons.h"
@@ -1215,6 +1216,7 @@ struct PreviewViewport::State final
                 if (mState.isCurrentWorldLighting(next.WorldLighting) == false)
                 {
                     // Keep the active texture when an edit overtakes a leased replacement before paint.
+                    ProbeLog(QStringLiteral("dropped serial=%1").arg(next.Read.Token));
                     next.IsRetiring = true;
                     mState.Pending = -1;
                     return node;
@@ -1254,6 +1256,7 @@ struct PreviewViewport::State final
                     mState.PaintTrace.BeginPaint();
                 }
                 mState.NotePresentedImage(next.WorldLighting);
+                ProbeLog(QStringLiteral("painted serial=%1 count=%2").arg(next.Read.Token).arg(mState.Presented));
             }
             if (node != nullptr)
             {

@@ -8,6 +8,9 @@
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
+#include <QElapsedTimer>
+#include <QFile>
+
 namespace ludus::editor
 {
 using namespace foundation;
@@ -27,6 +30,20 @@ bool IsAccepted(rhi::RasterStatus status) noexcept
     return status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Pending;
 }
 } // namespace
+void ProbeLog(const QString& text)
+{
+    static QElapsedTimer clock;
+    if (clock.isValid() == false)
+    {
+        clock.start();
+    }
+    const QString path = qEnvironmentVariable("LUDUS_FOLIAGE_CAPTURE") + QStringLiteral("/events.txt");
+    QFile file(path);
+    if (qEnvironmentVariableIsSet("LUDUS_FOLIAGE_CAPTURE") == true && file.open(QIODevice::Append) == true)
+    {
+        file.write((QString::number(clock.elapsed()) + QLatin1Char(' ') + text + QLatin1Char('\n')).toUtf8());
+    }
+}
 GraphDisplayFrames::GraphDisplayFrames(QObject* parentOrNull) : ViewportFrameSource(parentOrNull) {}
 GraphDisplayFrames::~GraphDisplayFrames()
 {
@@ -286,6 +303,7 @@ rhi::RasterStatus GraphDisplayFrames::Copy(rhi::SurfaceHandle surface,
         slot.HasView = worldToClipOrNull != nullptr;
         slot.WorldToClip = worldToClipOrNull != nullptr ? *worldToClipOrNull : math::Matrix4::Identity();
         mSurface = surface;
+        ProbeLog(QStringLiteral("copy begin slot=%1 latest=%2 clean=%3").arg(i).arg(mLatest).arg(mClean));
         mCopying = static_cast<int32>(i);
         mIsSubmitted = false;
         return PollCopy();
@@ -443,6 +461,12 @@ void GraphDisplayFrames::PublishCopy(const WorldLightingFrame& lighting) noexcep
         mLatest = mCompleted;
     }
     ++mSerial;
+    ProbeLog(QStringLiteral("publish serial=%1 latest=%2 clean=%3 composedRevision=%4 outlineRevision=%5")
+                 .arg(mSerial)
+                 .arg(mLatest)
+                 .arg(mClean)
+                 .arg(mComposedRevision)
+                 .arg(mOutlineRevision));
     mCompleted = -1;
     mCompletedDisplay = -1;
 }
@@ -483,9 +507,14 @@ rhi::RasterStatus GraphDisplayFrames::TakeFrameRead(rhi::NativeDeviceLease devic
         rhi::AcquireNativeTextureRead(device, consumer, slot.Texture, slot.Producer, candidate.Read, candidate.Image);
     if (acquired != rhi::RasterStatus::Ready)
     {
+        ProbeLog(QStringLiteral("take refused status=%1 serial=%2 slot=%3")
+                     .arg(static_cast<int32>(acquired))
+                     .arg(mSerial)
+                     .arg(mLatest));
         return acquired;
     }
     ++slot.Readers;
+    ProbeLog(QStringLiteral("take serial=%1 slot=%2").arg(mSerial).arg(mLatest));
     slot.ReadProducerOrdinal = candidate.Image.ProducerOrdinal;
     candidate.Token = mSerial;
     candidate.Lighting = mLighting;
@@ -581,6 +610,9 @@ bool GraphDisplayFrames::SetSelectionOutline(const SelectionOutlineRequest& requ
     mIsOutlineWanted = true;
     if (isChanged == true)
     {
+        ProbeLog(QStringLiteral("outline request scene=%1 revision=%2")
+                     .arg(QString::fromLatin1(request.SceneIdentity.toHex().left(12)))
+                     .arg(mOutlineRevision + 1));
         ++mOutlineRevision;
         Q_EMIT SelectionOutlineWorkRequested();
     }
@@ -594,6 +626,7 @@ void GraphDisplayFrames::ClearSelectionOutline() noexcept
     {
         return;
     }
+    ProbeLog(QStringLiteral("outline cleared"));
     mIsOutlineWanted = false;
     mOutline.ClearMesh();
     mOutlineSceneIdentity.clear();
@@ -737,6 +770,10 @@ rhi::RasterStatus GraphDisplayFrames::beginCompose(int32 cleanIndex, int32 targe
     target.Producer = token;
     target.HasView = clean.HasView;
     target.WorldToClip = clean.WorldToClip;
+    ProbeLog(QStringLiteral("compose begin clean=%1 target=%2 revision=%3")
+                 .arg(cleanIndex)
+                 .arg(targetIndex)
+                 .arg(mOutlineRevision));
     mComposing = targetIndex;
     mComposingRevision = mOutlineRevision;
     return rhi::RasterStatus::Pending;
@@ -796,6 +833,7 @@ rhi::RasterStatus GraphDisplayFrames::PollSelectionOutline() noexcept
         }
         mLatest = mComposing;
         ++mSerial;
+        ProbeLog(QStringLiteral("recomposed serial=%1 latest=%2 clean=%3").arg(mSerial).arg(mLatest).arg(mClean));
         mComposedRevision = mComposingRevision;
         mComposing = -1;
         Q_EMIT FrameReady();
@@ -837,6 +875,7 @@ rhi::RasterStatus GraphDisplayFrames::PollSelectionOutline() noexcept
     {
         mLatest = mClean;
         ++mSerial;
+        ProbeLog(QStringLiteral("clean shown serial=%1 latest=%2").arg(mSerial).arg(mLatest));
         Q_EMIT FrameReady();
     }
     return rhi::RasterStatus::Ready;

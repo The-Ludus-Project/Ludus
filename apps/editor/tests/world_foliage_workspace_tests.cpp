@@ -6,6 +6,8 @@
 #include "entropy_fixture.h"
 #include "foliage_fixture.h"
 #include "internal/builtin_world.h"
+#include "internal/graph_display_frames.h"
+#include "internal/offscreen_frame_reader.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_panel.h"
@@ -29,6 +31,8 @@
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
@@ -47,8 +51,6 @@
 #include <QPushButton>
 #include <QQuickWindow>
 #include <QScreen>
-#include <QCryptographicHash>
-#include <QDateTime>
 #include <QSet>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -742,7 +744,6 @@ TEST_CASE("Painted foliage draws in the navigated and resized World viewport", "
         dock.ChooseTool(WorldFoliageTool::Erase);
         dock.Drag(centrePixel + QPointF(-20, 60), QPointF(40, 0));
         SaveCapture(dock.ReadSettledFrame(), QStringLiteral("foliage-brush.png"));
-        SaveCapture(workspace.screen()->grabWindow(0).toImage(), QStringLiteral("foliage-dock.png"));
 
         // The plants stay with the World while its view turns and changes size.
         dock.Find<QPushButton>("worldTerrainCancel")->click();
@@ -788,23 +789,59 @@ TEST_CASE("Painted foliage draws in the navigated and resized World viewport", "
                                  QStringLiteral(" late:  ") + describe() +
                                  QStringLiteral(" early-late=%1\n").arg(CountChangedPixels(early, late));
             SaveCapture(early, stamp + QLatin1Char('-') + name + QStringLiteral("-early.png"));
+            // PROBE: read the display images themselves, apart from Qt.
+            GraphDisplayFrames& display = renderer.GetPreviewOrNull()->GetDisplayFrames();
+            const auto readBack = [&](bool isClean) {
+                OffscreenFrameReader reader;
+                const QSize size = display.GetShownSize();
+                REQUIRE(reader.Begin(dock.RenderOrNull->Preview().GetDevice(),
+                                     display.ProbeTexture(isClean),
+                                     static_cast<uint32>(size.width()),
+                                     static_cast<uint32>(size.height())) == true);
+                REQUIRE(dock.Wait([&reader]() { return reader.Poll() == OffscreenReadStatus::Complete; }) == true);
+                return reader.TakeImage();
+            };
+            const QImage clean = readBack(true);
+            const QImage latest = readBack(false);
+            SaveCapture(clean, stamp + QLatin1Char('-') + name + QStringLiteral("-slot-clean.png"));
+            SaveCapture(latest, stamp + QLatin1Char('-') + name + QStringLiteral("-slot-latest.png"));
+            ProbeLog(QStringLiteral("STATE %1 painted=%2 latest=%3 clean=%4 image=%5")
+                         .arg(name)
+                         .arg(viewport.GetPresentedGraphFrameSerial())
+                         .arg(display.GetLatestSerial())
+                         .arg(QString::fromLatin1(
+                             QCryptographicHash::hash(QByteArrayView(clean.constBits(), clean.sizeInBytes()),
+                                                      QCryptographicHash::Md5)
+                                 .toHex()
+                                 .left(6)))
+                         .arg(QString::fromLatin1(
+                             QCryptographicHash::hash(QByteArrayView(latest.constBits(), latest.sizeInBytes()),
+                                                      QCryptographicHash::Md5)
+                                 .toHex()
+                                 .left(6))));
             SaveCapture(late, stamp + QLatin1Char('-') + name + QStringLiteral("-late.png"));
             QFile log(QDir(qEnvironmentVariable("LUDUS_FOLIAGE_CAPTURE")).filePath(QStringLiteral("probe.txt")));
             REQUIRE(log.open(QIODevice::Append) == true);
             log.write((stamp + QLatin1Char(' ') + text).toUtf8());
             return early;
         };
+        ProbeLog(QStringLiteral("EDIT planted"));
         static_cast<void>(probe(QStringLiteral("0-planted")));
         for (int32 round = 0; round < 4; ++round)
         {
+            ProbeLog(QStringLiteral("EDIT clear"));
             while (ReadSettings(workspace.Document(), dock.Key).Layers.isEmpty() == false)
             {
+                ProbeLog(QStringLiteral("undo"));
                 workspace.Undo();
             }
             REQUIRE(dock.Wait([&dock]() { return dock.GetShownBuild().PlacementCount == 0; }) == true);
-            CHECK(CountChangedPixels(planted, probe(QStringLiteral("%1-cleared").arg(round + 1))) >= MINIMUM_PLANT_PIXELS);
+            CHECK(CountChangedPixels(planted, probe(QStringLiteral("%1-cleared").arg(round + 1))) >=
+                  MINIMUM_PLANT_PIXELS);
+            ProbeLog(QStringLiteral("EDIT restore"));
             while (workspace.Document().Draft() != accepted)
             {
+                ProbeLog(QStringLiteral("redo"));
                 workspace.Redo();
             }
             REQUIRE(dock.Wait([&dock]() { return dock.GetShownBuild().PlacementCount > 0; }) == true);

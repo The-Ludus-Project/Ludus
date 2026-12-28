@@ -13,6 +13,8 @@
 
 namespace ludus::editor
 {
+/// PROBE ONLY.
+void ProbeLog(const QString& text);
 /// Owner-thread GPU snapshots of graph output. Graph attachments may be reused only after
 /// PollCopy completes; Qt holds independent images until its submitted sampling retires.
 ///
@@ -45,6 +47,11 @@ public:
     /// Commit only after validating the requesting output revision; superseded copies stay private.
     void PublishCopy(const WorldLightingFrame& lighting = {}) noexcept;
     void DiscardCopy() noexcept;
+    [[nodiscard]] graphics::rhi::TextureHandle ProbeTexture(bool isClean) const noexcept
+    {
+        const foundation::int32 slot = isClean == true ? mClean : mLatest;
+        return slot < 0 ? graphics::rhi::TextureHandle{} : mSlots[static_cast<foundation::usize>(slot)].Texture;
+    }
     [[nodiscard]] bool IsCopying() const noexcept;
     /// Whether the GPU can draw the selection outline: the shaders were accepted and no outline draw has failed since
     /// Initialize. A caller that needs an outline falls back to drawing it itself while this is false.

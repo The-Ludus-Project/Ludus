@@ -3295,6 +3295,13 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
         state.RenderedView.LightingView == renderer::DeferredLightingView::IndirectDiffuse &&
         inoutGraph.HasDrawableScreenSpaceDiffuse() == true;
     state.RenderedRevision = drawableRevision;
+    ProbeLog(QStringLiteral("submitted revision=%1 extraction=%2 updated=%3 items=%4 reportScene=%5 ready=%6")
+                 .arg(drawableRevision)
+                 .arg(state.Extraction.Revision)
+                 .arg(state.UpdatedRevision)
+                 .arg(state.ActiveItems.Items.size())
+                 .arg(inoutGraph.GetReport().SceneRevision)
+                 .arg(static_cast<int32>(inoutGraph.GetReport().IsReady)));
     state.Trace.SetStage("Await producer completion (observed)");
     state.IsAwaitingProducer = true;
     state.ProducerTimer.start();
