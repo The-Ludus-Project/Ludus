@@ -4,6 +4,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/gameplay/terrain/terrain_stream.h>
+#include <ludus/physics/collision/status.h>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -99,6 +100,43 @@ TEST_CASE("Stale, missing and corrupt terrain ranges cannot replace committed co
     CHECK(stream.TryCommit(generation) == Status::Stale);
     CHECK(stream.GetActiveVisual()[0]->GetRecord().Address.X == 1);
     CHECK(pin.GetMeshOrNull(west) != nullptr);
+}
+
+TEST_CASE("Rejected terrain collision admission leaves a pending visual range usable", "[terrain][t5]")
+{
+    surface::TerrainRevisionLayout layout;
+    layout.Revision = 1;
+    layout.RecipeVersion = 1;
+    layout.PagesX = 2;
+    layout.PagesZ = 1;
+    layout.CellsPerPage = CELLS;
+    layout.Codec = {surface::TerrainHeightEncoding::Signed32, 0, 1};
+    StaticArray<float32, SAMPLES> heights{};
+    heights[0] = ludus::physics::collision::MAX_COORDINATE_METERS + 1;
+    surface::TerrainCookedRevision revision;
+    REQUIRE(surface::TryCookTerrainRevision(layout, {COLUMNS, ROWS}, heights, revision) ==
+            surface::TerrainCookStatus::Success);
+    const BorrowedView<const uint8> manifest = revision.GetManifestBytes();
+    const BorrowedView<const uint8> pack = revision.GetPagePackBytes();
+    TerrainStream stream;
+    REQUIRE(stream.TryInitialize(2, CELLS) == Status::Success);
+    const usize west = 0;
+    const usize east = 1;
+    uint64 generation = 0;
+    TerrainPageRequest request;
+    REQUIRE(stream.TryBegin(manifest, {{&west, 1}, {}}, generation) == Status::Success);
+    REQUIRE(stream.GetNext(request) == Status::Pending);
+    REQUIRE(stream.TrySupply(request, {pack.GetDataOrNull(), request.Bytes}) == Status::Success);
+    REQUIRE(stream.TryCommit(generation) == Status::Success);
+    REQUIRE(stream.TryBegin(manifest, {{&east, 1}, {}}, generation) == Status::Success);
+    REQUIRE(stream.GetNext(request) == Status::Pending);
+    uint64 rejected = 0;
+    CHECK(stream.TryBegin(manifest, {{}, {&west, 1}}, rejected) == Status::CollisionFailed);
+    CHECK(rejected == 0);
+    CHECK(stream.GetTrace().CollisionNanoseconds == 0);
+    REQUIRE(stream.TrySupply(request, {pack.GetDataOrNull() + request.Offset, request.Bytes}) == Status::Success);
+    REQUIRE(stream.TryCommit(generation) == Status::Success);
+    CHECK(stream.GetActiveVisual()[0]->GetRecord().Address.X == 1);
 }
 } // namespace
 

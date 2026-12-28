@@ -140,7 +140,7 @@ private:
     foundation::uint32 mMaximumCells = 0;
     TerrainStreamTrace mTrace;
 
-    [[nodiscard]] TerrainStreamStatus prepareCollision(Slot& inoutSlot) noexcept;
+    [[nodiscard]] static TerrainStreamStatus prepareCollision(Slot& inoutSlot, TerrainStreamTrace& inoutTrace) noexcept;
 };
 
 /// Noncopyable lease on immutable collision pages. Mesh coordinates are metres from the page's

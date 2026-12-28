@@ -237,8 +237,8 @@ bool FindEdit(const surface::TerrainCookedRevision& original,
             if (outEdit.Before != outEdit.After)
             {
                 outEdit.Border = {index, index + 1};
-                outEdit.X = static_cast<float64>(cells) * layout.SpacingMetres;
-                outEdit.Z = static_cast<float64>(row) * layout.SpacingMetres;
+                outEdit.X = static_cast<float64>(cells) * static_cast<float64>(layout.SpacingMetres);
+                outEdit.Z = static_cast<float64>(row) * static_cast<float64>(layout.SpacingMetres);
                 return true;
             }
         }

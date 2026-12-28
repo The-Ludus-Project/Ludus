@@ -38,11 +38,12 @@ Status CookShape(const terrain::TerrainTile& tile, collision::TriangleMesh& outM
     {
         return Status::CollisionFailed;
     }
+    constexpr float64 MAX_COORDINATE_METRES = static_cast<float64>(collision::MAX_COORDINATE_METERS);
     for (usize index = 0; index < precise.GetSize(); ++index)
     {
         const math::Vector3d point = precise[index];
-        if (point.X > collision::MAX_COORDINATE_METERS || point.Z > collision::MAX_COORDINATE_METERS ||
-            math::Abs(point.Y) > collision::MAX_COORDINATE_METERS)
+        if (point.X > MAX_COORDINATE_METRES || point.Z > MAX_COORDINATE_METRES ||
+            math::Abs(point.Y) > MAX_COORDINATE_METRES)
         {
             return Status::CollisionFailed;
         }
@@ -79,11 +80,11 @@ Status TerrainStream::TryInitialize(usize slots, uint32 maximumCells) noexcept
     return mSlots.TryResize(slots) == true ? Status::Success : Status::AllocationFailed;
 }
 
-Status TerrainStream::prepareCollision(Slot& inoutSlot) noexcept
+Status TerrainStream::prepareCollision(Slot& inoutSlot, TerrainStreamTrace& inoutTrace) noexcept
 {
     const uint64 start = time::NowTicks();
     const Status result = CookShape(inoutSlot.Page.GetTile(), inoutSlot.Mesh);
-    mTrace.CollisionNanoseconds += time::NowTicks() - start;
+    inoutTrace.CollisionNanoseconds += time::NowTicks() - start;
     return result;
 }
 
@@ -208,6 +209,21 @@ TerrainStream::TryBegin(BorrowedView<const uint8> manifestBytes, TerrainDemand d
     {
         return Status::Stale;
     }
+    // A cached visual page can fail physics admission. Finish all fallible work while the previous
+    // generation still owns its ranges. Only enrich cache hits, never overwrite a planned victim here.
+    for (const Selection& entry : plan)
+    {
+        Slot& slot = *entry.StorageOrNull;
+        if (entry.IsPhysical == true && slot.Index == entry.Index && slot.Manifest == identity &&
+            slot.Page.IsEmpty() == false && slot.Mesh.IsCooked() == false)
+        {
+            const Status result = prepareCollision(slot, trace);
+            if (result != Status::Success)
+            {
+                return result;
+            }
+        }
+    }
     Cancel();
     mTrace = trace;
     for (usize index = 0; index < plan.GetSize(); ++index)
@@ -227,14 +243,6 @@ TerrainStream::TryBegin(BorrowedView<const uint8> manifestBytes, TerrainDemand d
         if (index < prepared.GetSize())
         {
             prepared[index] = &slot.Page;
-        }
-        if (entry.IsPhysical == true && slot.Page.IsEmpty() == false && slot.Mesh.IsCooked() == false)
-        {
-            const Status result = prepareCollision(slot);
-            if (result != Status::Success)
-            {
-                return result;
-            }
         }
     }
     mIdentity = identity;
@@ -291,7 +299,7 @@ Status TerrainStream::TrySupply(TerrainPageRequest request, BorrowedView<const u
         mTrace.Bytes += request.Bytes;
         if (entry.IsPhysical == true)
         {
-            const Status result = prepareCollision(slot);
+            const Status result = prepareCollision(slot, mTrace);
             if (result != Status::Success)
             {
                 slot.Page = {};
