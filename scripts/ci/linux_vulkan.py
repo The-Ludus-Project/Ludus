@@ -143,6 +143,10 @@ CHECKS = [
             needs=('renderer-consumers',), run=f'{RENDERER_SDK}/ludus_sdk_{name}_consumer\n')
       for name in ('renderer', 'renderer_views', 'renderer_overlays', 'ui_render', 'ui_text',
                    'renderer_materials', 'renderer_lighting', 'renderer_scaling')),
+    Check('cooked-foliage-sdk', 'Mount a cooked World with painted foliage in the installed renderer consumer',
+          needs=('renderer-consumers',),
+          run=rf"""{CTEST} --test-dir {RENDERER_SDK} --output-on-failure --no-tests=error -R '^ludus_sdk_cooked_foliage_consumer$'
+"""),
     Check('encoder-sdk', 'Test the installed encoder', needs=('renderer-consumers',),
           run=rf"""{CTEST} --test-dir {RENDERER_SDK} -R '^installed_encoder$' --no-tests=error --output-on-failure
 """),
