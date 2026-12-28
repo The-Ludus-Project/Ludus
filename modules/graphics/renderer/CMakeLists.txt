@@ -65,6 +65,7 @@ add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/l
 target_sources(ludus_graphics_renderer PRIVATE src/external_input.cpp src/render_graph_browser_selection.cpp src/dynamic_diffuse.cpp src/render_graph_screen_space_gi.cpp src/render_graph_atmosphere.cpp src/voxel_cloud.cpp src/render_graph_clear_glass.cpp src/render_graph_antialiasing.cpp src/render_graph_world_features.cpp src/world_feature.cpp src/analytic_surface.cpp src/voxel_query.cpp src/voxel_bounds.cpp src/bounded_field.cpp src/scene_participation.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/rain.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/world_optics.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/planar_screen.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
@@ -141,6 +142,7 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/scene_shader_layout.h
     include/ludus/graphics/renderer/scene_query_layout.h
     include/ludus/graphics/renderer/analytic_surface.hpp
+    include/ludus/graphics/renderer/planar_screen.hpp
     include/ludus/graphics/renderer/world_optics.hpp
     include/ludus/graphics/renderer/bounded_field.hpp
     include/ludus/graphics/renderer/virtual_detector_layout.h

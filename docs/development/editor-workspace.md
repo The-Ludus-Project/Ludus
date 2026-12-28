@@ -1422,6 +1422,61 @@ open unchanged. Changing an Analytic Surface's **Shape** to **Planar Mask** star
 the 50 mm slit. A project with its own `render.preview.json` reads masks after you add
 the mask fields of the default file; until then a World with a mask names that file.
 
+#### Save a planar construction
+
+To keep the cuts editable, save a World with the **Analytic Planar Mask** preset.
+Close the World, add the following `construction` member to the entity's
+`components.analyticSurface` object and reopen the file. Keep `shape` set to
+`planarMask`. The example cuts the double slit in the table above.
+
+```json
+{
+  "construction": {
+    "version": 1,
+    "strictSlits": true,
+    "root": 40,
+    "nodes": [
+      {"id": 20, "operation": "strip", "centreU": 0, "width": 0.04},
+      {"id": 10, "operation": "plane"},
+      {"id": 30, "operation": "linearArray", "first": 20, "enabled": true,
+       "count": 2, "pitch": 0.2, "centred": true},
+      {"id": 40, "operation": "difference", "first": 10, "second": 30, "enabled": true}
+    ]
+  }
+}
+```
+
+Transform stores the common frame. The screen lies at local Z = 0, faces +Z
+and extends along Y. U measures metres along local X before scaling. Moving or
+rotating the entity reuses the local mask. The inspector hides the preset's
+intervals while the construction supplies the shape. Remove `construction` to
+use those intervals again. Older Worlds need no changes.
+
+Version 1 preserves node order. Give each node a unique positive signed 32-bit
+`id`. Set `root` to the result ID. Operands refer to earlier IDs, independent
+of their positions in the list. Each row requires exactly the fields below
+in addition to `id` and `operation`.
+
+| Operation | Fields and meaning |
+| --- | --- |
+| `plane` | None. Covers the whole plane |
+| `strip` | `centreU` and positive `width` |
+| `halfPlane` | `centreU` and `side` (`negative` or `positive`) select the occupied side |
+| `union`, `intersection`, `difference` | `first`, `second`, `enabled`. Difference subtracts the second from the first |
+| `linearArray` | `first`, `enabled`, positive integer `count`, centre spacing `pitch` and `centred`. Use positive spacing for multiple copies. Centre the copies on the original or start there and step toward +X |
+
+Set `enabled` to false to pass through the first operand. With `strictSlits`
+true, subtract separated strips from a plane. A pitch equal to the width
+leaves no opaque gap. Increase it or set `strictSlits` to false to allow
+touching cuts to merge. For a [screen assembled from opaque pieces](../architecture/scene-source-format.md#equivalent-slit-constructions),
+use false and join the pieces with `union`.
+
+The World allows 256 nodes, 32 levels, 4,096 expanded node visits and 4 MiB
+for evaluation scratch and result arrays per construction. The result must
+fit the [mask provider](render-graph-authoring.md#read-a-planar-mask-in-a-graph).
+Even a disabled surface must have a valid construction. A rejected edit or
+reload leaves the accepted World and its mask intact.
+
 ### Place a voxel grid
 
 1. Save the bytes from [TryCookVoxelGrid](../modules/content/voxel.md) in the

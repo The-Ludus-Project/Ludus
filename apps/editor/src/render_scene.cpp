@@ -14,6 +14,7 @@
 #include "internal/world_foliage_cook.h"
 #include "internal/world_foliage_scene.h"
 #include "internal/world_planar_mask.h"
+#include "internal/world_planar_screen.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
 #include "internal/world_static_groom.h"
@@ -1041,6 +1042,8 @@ bool ReadDistanceField(const QJsonObject& values,
 }
 /// Read an analytic surface's shape, constant material and placement; its identity is the caller's.
 bool ReadAnalyticSurface(const QJsonObject& values,
+                         const QJsonValue& construction,
+                         const WorldPlanarScreens& screens,
                          const math::TransformTRS& placement,
                          PreviewAnalyticSurface& outSurface,
                          QString& outError)
@@ -1062,7 +1065,10 @@ bool ReadAnalyticSurface(const QJsonObject& values,
     else if (IsWorldPlanarMask(values) == true)
     {
         surface.Kind = rr::AnalyticSurfaceKind::PlanarMask;
-        if (ReadWorldPlanarMask(values, surface.Mask, outError) == false)
+        const bool isValid = construction.isUndefined() == true
+                                 ? ReadWorldPlanarMask(values, surface.Mask, outError)
+                                 : ReadWorldPlanarScreen(construction, screens, surface.Mask, outError);
+        if (isValid == false)
         {
             return false;
         }
@@ -2100,7 +2106,17 @@ bool RenderScene::Load(const QString& root,
                                                       "choose another Shape.")
                                            .arg(GetWorldPlanarMaskProperties().join(QStringLiteral(", "))));
                 }
-                if (ReadAnalyticSurface(values, opticalPlacement, surface, outError) == false)
+                const QJsonValue construction =
+                    hasBuiltInSchema == true && analyticBinding.value(QStringLiteral("component")).toString() ==
+                                                    GetAnalyticSurfaceComponentId()
+                        ? components.value(GetAnalyticSurfaceComponentId()).toObject().value(WORLD_PLANAR_SCREEN)
+                        : QJsonValue(QJsonValue::Undefined);
+                if (ReadAnalyticSurface(values,
+                                        construction,
+                                        world.GetPlanarScreens(),
+                                        opticalPlacement,
+                                        surface,
+                                        outError) == false)
                 {
                     return Fail(outError, name + QStringLiteral(": ") + outError);
                 }

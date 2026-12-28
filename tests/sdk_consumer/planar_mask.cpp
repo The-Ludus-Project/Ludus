@@ -1,5 +1,6 @@
 // Run a graph that reads the planar mask and detector frame queries (issue 4166) from an installed SDK, and compare its
 // raw GPU records with plane geometry written out by hand. The graph never calls the detector's field estimator.
+#include "planar_screen_fixture.h"
 #include "renderer_composite.h"
 
 #include <ludus/foundation/base/pointer.hpp>
@@ -201,7 +202,7 @@ bool CheckEdges(const StaticArray<EdgeRecord, EDGE_RECORD_COUNT>& records,
 }
 
 /// Every cell's footprint, inverse mapping and line of sight to the light.
-bool CheckCells(const StaticArray<CellRecord, CELL_COUNT>& records) noexcept
+bool CheckCells(const StaticArray<CellRecord, CELL_COUNT>& records, const renderer::AnalyticSurface& mask) noexcept
 {
     constexpr float32 CELL_WIDTH_WORLD = DETECTOR_WIDTH_WORLD / static_cast<float32>(CELL_COUNT);
     // The mask divides the segment from the detector to the light in this ratio.
@@ -216,15 +217,36 @@ bool CheckCells(const StaticArray<CellRecord, CELL_COUNT>& records) noexcept
         const uint32 query = isOpen == true ? QUERY_MISS : QUERY_SURFACE;
         const float32 depthWorld = LIGHT_Z_WORLD - DETECTOR_Z_WORLD;
         const float32 distanceWorld = TOWARD_LIGHT * math::Sqrt(centerWorld * centerWorld + depthWorld * depthWorld);
-        const bool isEqual = IsNear(record.CenterAndAreaWorld.X, centerWorld) == true &&
-                             IsNear(record.CenterAndAreaWorld.Z, DETECTOR_Z_WORLD) == true &&
-                             IsNear(record.CenterAndAreaWorld.W, CELL_WIDTH_WORLD * DETECTOR_HEIGHT_WORLD) == true &&
-                             IsNear(math::Abs(record.HalfAxisXAndWindowX.X), CELL_WIDTH_WORLD / 2) == true &&
-                             record.Mapping.X == cell && record.Mapping.Y == cell && record.Mapping.Z == 0 &&
-                             record.Mapping.W == (IsOpenAt(record.LocalAndSweep.W) == true ? 1U : 0U) &&
-                             record.Closest.X == query && record.Blocked.X == query && record.Blocked.Y == query &&
-                             record.Blocked.Z == query &&
-                             (isOpen == true || IsNear(record.LocalAndSweep.Z, distanceWorld) == true);
+        const auto toWorld = [](math::Vector4 value) noexcept -> math::Vector3d {
+            return {static_cast<float64>(value.X), static_cast<float64>(value.Y), static_cast<float64>(value.Z)};
+        };
+        const renderer::AnalyticScreenSegment segment =
+        {
+            .OriginWorld = toWorld(record.OriginAndMinimumWorld),
+            .DirectionWorld = toWorld(record.DirectionAndMaximumWorld),
+            .MinDistanceWorld = static_cast<float64>(record.OriginAndMinimumWorld.W),
+            .MaxDistanceWorld = static_cast<float64>(record.DirectionAndMaximumWorld.W),
+        };
+        renderer::AnalyticSurfaceHit hit;
+        const bool isHit = renderer::TryTraceAnalyticSurfaces({&mask, 1},
+                                                              segment.OriginWorld,
+                                                              segment.DirectionWorld,
+                                                              segment.MinDistanceWorld,
+                                                              segment.MaxDistanceWorld,
+                                                              hit);
+        const bool isEqual =
+            isHit == (isOpen == false) && renderer::IsAnalyticScreenSegmentBlocked({&mask, 1}, segment) == isHit &&
+            (isHit == false || (hit.SourceId == record.Closest.Z && record.Blocked.W == 1 &&
+                                IsNear(static_cast<float32>(hit.DistanceWorld), record.LocalAndSweep.Z) == true)) &&
+            IsNear(record.CenterAndAreaWorld.X, centerWorld) == true &&
+            IsNear(record.CenterAndAreaWorld.Z, DETECTOR_Z_WORLD) == true &&
+            IsNear(record.CenterAndAreaWorld.W, CELL_WIDTH_WORLD * DETECTOR_HEIGHT_WORLD) == true &&
+            IsNear(math::Abs(record.HalfAxisXAndWindowX.X), CELL_WIDTH_WORLD / 2) == true && record.Mapping.X == cell &&
+            record.Mapping.Y == cell && record.Mapping.Z == 0 &&
+            (cell >= EDGE_COUNT || (record.LocalAndSweep.W == BOUNDARIES_WORLD[cell] && record.Mapping.W == 0)) &&
+            record.Mapping.W == (IsOpenAt(record.LocalAndSweep.W) == true ? 1U : 0U) && record.Closest.X == query &&
+            record.Blocked.X == query && record.Blocked.Y == query && record.Blocked.Z == query &&
+            (isOpen == true || IsNear(record.LocalAndSweep.Z, distanceWorld) == true);
         if (isEqual == false)
         {
             LUDUS_LOG_ERROR(LOG_MASK,
@@ -265,9 +287,6 @@ bool RunGraph(rhi::DeviceHandle device, rhi::SurfaceHandle surface, Package pack
     renderer::AnalyticSurface mask;
     mask.SourceId = MASK_SOURCE_ID;
     mask.Kind = renderer::AnalyticSurfaceKind::PlanarMask;
-    mask.Mask.OpeningCount = 2;
-    mask.Mask.Openings[0] = {-OUTER_WORLD, -INNER_WORLD};
-    mask.Mask.Openings[1] = {INNER_WORLD, OUTER_WORLD};
     renderer::DirectLight light;
     light.SourceId = LIGHT_SOURCE_ID;
     light.Kind = renderer::LightKind::Point;
@@ -288,30 +307,44 @@ bool RunGraph(rhi::DeviceHandle device, rhi::SurfaceHandle surface, Package pack
     camera.OrthographicCamera = true;
     renderer::RenderGraphReport report;
     const BorrowedView<const renderer::RenderGraphItem> noItems{};
-    const Status updated = activation.Update({},
-                                             noItems,
-                                             {&camera, 1},
-                                             1,
-                                             renderer::RenderGraphCoveragePolicy::RejectIncomplete,
-                                             report,
-                                             &scene);
-    if (WaitUntilReady("publishing the scene", updated, [&] { return activation.Poll(); }) == false)
+    uint64 revision = 0;
+    for (const bool isCut : {false, true})
     {
-        return false;
+        if (ludus::testing::screens::BuildDoubleSlit(isCut, mask.Mask) == false)
+        {
+            return false;
+        }
+        ++revision;
+        const Status updated = activation.Update({},
+                                                 noItems,
+                                                 {&camera, 1},
+                                                 revision,
+                                                 renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                 report,
+                                                 &scene);
+        if (WaitUntilReady("publishing the scene", updated, [&] { return activation.Poll(); }) == false)
+        {
+            return false;
+        }
+        renderer::RenderGraph* graphOrNull = activation.GetActiveOrNull();
+        rhi::SubmissionToken completion;
+        if (graphOrNull == nullptr || graphOrNull->Render(surface, EXTENT, EXTENT, completion) != Status::Ready ||
+            WaitUntilReady("waiting for submission", Status::Pending, [&] {
+                return rhi::GetStatus(device, completion);
+            }) == false)
+        {
+            return false;
+        }
+        StaticArray<EdgeRecord, EDGE_RECORD_COUNT> edges{};
+        StaticArray<CellRecord, CELL_COUNT> cells{};
+        if (ReadRecords(device, *graphOrNull, resourceCount, edges) == false ||
+            ReadRecords(device, *graphOrNull, resourceCount, cells) == false || CheckEdges(edges, mask) == false ||
+            CheckCells(cells, mask) == false)
+        {
+            return false;
+        }
     }
-    renderer::RenderGraph* graphOrNull = activation.GetActiveOrNull();
-    rhi::SubmissionToken completion;
-    if (graphOrNull == nullptr || graphOrNull->Render(surface, EXTENT, EXTENT, completion) != Status::Ready ||
-        WaitUntilReady("waiting for submission", Status::Pending, [&] { return rhi::GetStatus(device, completion); }) ==
-            false)
-    {
-        return false;
-    }
-    StaticArray<EdgeRecord, EDGE_RECORD_COUNT> edges{};
-    StaticArray<CellRecord, CELL_COUNT> cells{};
-    return ReadRecords(device, *graphOrNull, resourceCount, edges) == true &&
-           ReadRecords(device, *graphOrNull, resourceCount, cells) == true && CheckEdges(edges, mask) == true &&
-           CheckCells(cells) == true;
+    return true;
 }
 
 int Run(std::string_view directory, std::string_view filename) noexcept

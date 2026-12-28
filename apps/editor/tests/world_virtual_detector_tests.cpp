@@ -8,7 +8,9 @@
 #include "internal/viewport_object_interaction.h"
 #include "internal/viewport_overlay_layer.h"
 #include "internal/world_document.h"
+#include "internal/world_planar_screen.h"
 #include "internal/world_virtual_detector.h"
+#include "planar_screen_fixture.h"
 #include "viewport_project_graph.h"
 #include "virtual_detector_world.h"
 
@@ -734,7 +736,13 @@ TEST_CASE("A graph of its own reads a saved World's double slit in the Editor",
     constexpr foundation::int32 CELL_COUNT = 64;
     constexpr foundation::int32 EDGE_RECORDS = 8;
     constexpr foundation::int32 READ_RECORDS = 4;
-    const Bench bench = MakeDoubleSlitBench(CELL_COUNT);
+    Bench bench = MakeDoubleSlitBench(CELL_COUNT);
+    QString constructionError;
+    REQUIRE(EditComponent(bench.World,
+                          bench.EdgeId,
+                          GetAnalyticSurfaceComponentId(),
+                          {{WORLD_PLANAR_SCREEN, tests::MakeSlitConstruction()}, {QStringLiteral("maskOpenings"), 1}},
+                          constructionError) == true);
     const RenderScene scene = LoadScene(Reopen(bench.World));
     RenderPreview preview;
     ShowScene(preview, scene, -4);

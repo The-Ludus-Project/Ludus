@@ -7468,6 +7468,26 @@ or another surface is added.
 (`ludus/graphics/renderer/analytic_surface.hpp`). `TryGetAnalyticEdge` and
 `IsAnalyticScreenSegmentBlocked` are the binary64 references of the shader functions.
 
+An installed host can also include `ludus/graphics/renderer/planar_screen.hpp`
+and call `renderer::TryBuildPlanarMask` with a FoundationGeometry
+`PlanarConstruction`, a destination mask and an optional diagnostic.
+Set `MaxBytes` for scratch and result arrays. C++ operands use table indices.
+The [World reader](editor-workspace.md#save-a-planar-construction) resolves the saved
+IDs to those indices. Supply placement on the analytic surface.
+
+Only the root produces a mask. It must leave opaque material and one or two
+openings, including any unbounded ends. Finite boundaries must stay within
+±1,000,000 local metres and remain strictly ordered in binary32. Over-budget,
+unsupported or collapsed results leave the destination unchanged. Publish
+one surface per screen with its entity identity and a new scene revision.
+Closest hit, direct visibility, both legs of an edge path and oriented edges
+then read the same evaluated openings. Cutters add no blockers.
+
+World composition cooks this evaluated surface into the existing LUSCN mask
+record. Installed hosts can consume that record or build the mask directly.
+The editable nodes stay in the World. Neither `.luscene.json` v1 nor finite
+mesh apertures change.
+
 **In a shader.** `scene_shader.luslh` declares these functions for any ray graph whose
 providers include `Analytic`. `SCENE_PLANAR_MASK_API_VERSION` is their version,
 now 1. A half-plane answers them as a mask with one boundary.

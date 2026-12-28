@@ -1167,6 +1167,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_aperture.cpp
     src/internal/world_planar_mask.h
     src/world_planar_mask.cpp
+    src/internal/world_planar_screen.h
+    src/world_planar_screen.cpp
     src/internal/world_virtual_detector.h
     src/world_virtual_detector.cpp
     src/internal/world_absorbing_medium.h

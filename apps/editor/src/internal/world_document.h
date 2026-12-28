@@ -10,6 +10,7 @@
 
 #include "internal/document_history.h"
 #include "internal/light_switches.h"
+#include "internal/world_planar_screen.h"
 #include "internal/world_properties.h"
 
 #include <QByteArray>
@@ -357,6 +358,11 @@ public:
     [[nodiscard]] QJsonObject MakeDraftWithoutScenePlacements() const;
     [[nodiscard]] bool
     Validate(const QJsonObject& candidate, QString& outError, QString* outInvalidEntityOrNull = nullptr) const;
+    /// Local evaluations retained with the last accepted construction edit. Always match the full construction.
+    [[nodiscard]] LUDUS_INLINE const WorldPlanarScreens& GetPlanarScreens() const noexcept
+    {
+        return mPlanarScreens;
+    }
     [[nodiscard]] QByteArray Encode() const;
     // Restored candidates must keep the open World's version and document identity.
     /// @param name Undo history name with static storage duration, such as "Paint Terrain".
@@ -370,6 +376,11 @@ public:
     ParseValue(const QJsonObject& property, const QString& text, QJsonValue& value, QString& error);
 
 private:
+    [[nodiscard]] bool validateCandidate(const QJsonObject& candidate,
+                                         QString& outError,
+                                         QString* outInvalidEntityOrNull,
+                                         WorldPlanarScreens* outScreensOrNull) const;
+    WorldPlanarScreens mPlanarScreens;
     [[nodiscard]] bool
     validateTransformParents(const QJsonArray& entities, const QString& keyMember, QString& outError) const;
     [[nodiscard]] bool commit(const QJsonObject& candidate, QString& outError, const char* name);

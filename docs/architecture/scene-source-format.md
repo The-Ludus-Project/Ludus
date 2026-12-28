@@ -368,7 +368,8 @@ can start with the first pair.
 
 ##### Equivalent slit constructions
 
-**Proposed World fixtures for [planar CSG](rendering-algorithms.md#planar-csg-for-slit-screens).**
+Use a [World construction](../development/editor-workspace.md#save-a-planar-construction)
+for [planar CSG](rendering-algorithms.md#planar-csg-for-slit-screens).
 Keep the source, detector and screen frame above fixed. These are alternative
 ways of authoring the same physical region in the
 [slit walkthrough](rendering-workflows.md#build-single-and-double-slits-in-the-viewport).
