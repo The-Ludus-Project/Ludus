@@ -35,8 +35,9 @@ void FinishReferencePaneWalk(ReferencePaneStep step,
                              ReferenceCaptureInfo& inoutInfo,
                              ReferencePath& inoutPath) noexcept;
 /// Trace `inoutPath`'s shadow segment `shadow` with the CPU oracle, through clear panes when its light is a delta
-/// light. ReferencePath::ShadowTransmittances holds the unoccluded fraction afterwards. `outVisibility` is the first
-/// query's any-hit result, which stays a hit for a segment that crossed panes.
+/// light. ReferencePath::ShadowTransmittances holds the unoccluded fraction afterwards. `outVisibility` misses when
+/// light arrives. Otherwise it holds the blocker, never a crossed pane, with its distance from the shadow ray's origin:
+/// the opaque surface that ends the segment, or else the first solid glass on it.
 [[nodiscard]] rhi::RasterStatus TraceReferenceShadow(const ReferenceSceneData& scene,
                                                      uint32 shadow,
                                                      ReferenceCaptureInfo& inoutInfo,

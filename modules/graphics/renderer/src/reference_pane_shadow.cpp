@@ -66,6 +66,17 @@ bool TryPreparePaneNormal(const ReferenceInstance& instance,
     outNormalWorld = math::Dot(geometricNormalWorld, viewWorld) < 0 ? -normalWorld : normalWorld;
     return true;
 }
+// `hit` of a later query in the walk, with its distance measured along the whole shadow segment.
+rhi::RayResult MeasureFromShadowOrigin(const ReferenceSceneData& scene,
+                                       const rhi::RayInput& shadow,
+                                       const rhi::RayResult& hit) noexcept
+{
+    const ReferenceTriangle& triangle = scene.Triangles[scene.Instances[hit.Instance].FirstTriangle + hit.Primitive];
+    rhi::RayResult measured = hit;
+    measured.Distance = math::Dot(InterpolateReferencePosition(triangle, hit.U, hit.V) - ReferenceOrigin(shadow),
+                                  ReferenceDirection(shadow));
+    return measured;
+}
 } // namespace
 
 bool HasReferenceDielectric(const ReferenceSceneData& scene) noexcept
@@ -192,22 +203,41 @@ rhi::RasterStatus TraceReferenceShadow(const ReferenceSceneData& scene,
     {
         return rhi::RasterStatus::Ready;
     }
+    const ReferencePaneWalk& walk = inoutPath.PaneWalks[shadow];
     ReferencePaneStep step = ReferencePaneStep::Continue;
+    rhi::RayResult hit;
+    rhi::RayResult solidGlassHit;
     while (step == ReferencePaneStep::Continue)
     {
-        rhi::RayResult hit;
-        const rhi::RasterStatus traced = TraceReferenceOracle(scene, inoutPath.PaneWalks[shadow].Ray, hit);
+        const bool isGlassKnown = walk.HasSolidGlass;
+        const rhi::RasterStatus traced = TraceReferenceOracle(scene, walk.Ray, hit);
         if (traced != rhi::RasterStatus::Ready)
         {
             return traced;
         }
         step = AdvanceReferencePaneWalk(scene, hit, inoutPath.PaneWalks[shadow]);
+        if (isGlassKnown == false && walk.HasSolidGlass == true)
+        {
+            solidGlassHit = hit;
+        }
     }
     if (step == ReferencePaneStep::Failed)
     {
         return rhi::RasterStatus::Failed;
     }
     FinishReferencePaneWalk(step, shadow, inoutInfo, inoutPath);
+    // The first query is an any-hit query, which can report a crossed pane.
+    if (step == ReferencePaneStep::Reached)
+    {
+        outVisibility = {};
+    }
+    else
+    {
+        const bool isSolidGlassBlocker = step == ReferencePaneStep::BlockedByGlass && walk.HasSolidGlass == true;
+        outVisibility = MeasureFromShadowOrigin(scene,
+                                                inoutPath.Shadows[shadow],
+                                                isSolidGlassBlocker == true ? solidGlassHit : hit);
+    }
     return rhi::RasterStatus::Ready;
 }
 } // namespace ludus::graphics::renderer::internal

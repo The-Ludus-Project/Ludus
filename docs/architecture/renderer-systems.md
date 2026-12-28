@@ -7496,7 +7496,10 @@ default and has no capture setting: a scene without panes keeps its previous
 result, and no other estimator covers the path, so nothing counts it twice.
 
 The route covers surface, medium and diffuse-probe lighting, static lighting bakes
-and the ray-path debugger. These cases keep their earlier results:
+and the ray-path debugger. The debugger records a segment that crossed only panes as
+visible. A blocked one names the opaque surface that stops the light, or else the
+first solid glass, and measures its distance from the receiver. These cases keep
+their earlier results:
 
 - Emissive meshes and the environment reach surfaces behind glass by specular
   continuation. Their shadow rays still stop at glass, because a second route

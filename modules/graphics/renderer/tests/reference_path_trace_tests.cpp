@@ -46,9 +46,19 @@ constexpr uint64 SOURCE_EMITTER_A = 30;
 constexpr uint64 SOURCE_EMITTER_B = 31;
 constexpr uint64 SOURCE_REFLECTOR = 40;
 constexpr uint64 SOURCE_LIGHT_A = 50;
+constexpr uint64 SOURCE_PANE = 60;
+constexpr uint64 SOURCE_SOLID_GLASS = 61;
+constexpr uint64 SOURCE_SECOND_PANE = 62;
 constexpr usize MAX_CAPTURE_STEPS = 10000;
 constexpr usize MAX_TRACE_CAPACITY = 64;
 constexpr float32 ANALYTIC_TOLERANCE = 1e-4F;
+// Planes of the shadow-through-glass control. The orthographic camera at z = 0 sees only the receiver.
+constexpr float32 GLASS_RECEIVER_Z_WORLD = 0.5F;
+constexpr float32 GLASS_FIRST_Z_WORLD = -0.4F;
+constexpr float32 GLASS_SECOND_Z_WORLD = -0.8F;
+constexpr float32 GLASS_LIGHT_Z_WORLD = -1.2F;
+constexpr float32 GLASS_INDEX = 1.5F;
+constexpr usize MAX_GLASS_CONTROL_ITEMS = 3;
 
 rhi::ShaderDescription
 MakeShaderArtifact(rhi::ShaderStage stage, std::string_view source, std::string_view entry) noexcept
@@ -249,6 +259,19 @@ struct Rt1TraceSession final
         description.Scattering.K[2] = 3.0F;
         description.Scattering.AlphaU = 0.05F;
         description.Scattering.AlphaV = 0.05F;
+        rr::MaterialVersion version{};
+        rr::LightSelection selection{};
+        REQUIRE(Renderer.CreateLitMaterial(LitProgram, description, version, selection) == rhi::RasterStatus::Ready);
+        return version;
+    }
+
+    rr::MaterialVersion CreateGlassMaterial(format::MaterialModel model)
+    {
+        rr::LitMaterialDescription description{};
+        description.Surface.Tint = {1.0F, 1.0F, 1.0F, 1.0F};
+        description.Scattering = format::MakeDielectricScattering(model, { .IndexD = GLASS_INDEX });
+        description.Scattering.AlphaU = format::MIN_MATERIAL_ALPHA;
+        description.Scattering.AlphaV = format::MIN_MATERIAL_ALPHA;
         rr::MaterialVersion version{};
         rr::LightSelection selection{};
         REQUIRE(Renderer.CreateLitMaterial(LitProgram, description, version, selection) == rhi::RasterStatus::Ready);
@@ -470,6 +493,95 @@ TEST_CASE("RT1 path trace verifies clear and occluded shadow controls and catche
     static_cast<void>(session.Renderer.Release(occludedSnapshot));
     static_cast<void>(session.Renderer.Release(receiverMaterial));
     static_cast<void>(session.Renderer.Release(blockerMaterial));
+}
+
+TEST_CASE("RT1 path trace names the surface that blocks a shadow behind a clear pane",
+          "[renderer][rt1][ray-path-trace][pane-shadow]")
+{
+    Rt1TraceSession session;
+    rr::MaterialVersion diffuse = session.CreateDiffuseMaterial({0.8F, 0.8F, 0.8F});
+    rr::MaterialVersion pane = session.CreateGlassMaterial(format::MaterialModel::ThinDielectric);
+    rr::MaterialVersion solid = session.CreateGlassMaterial(format::MaterialModel::Dielectric);
+    const auto makeItem = [&session](rr::MaterialVersion material, float32 zWorld, uint64 sourceId) {
+        return MakeQuadItem(session.QuadMesh, material, {0, 0, zWorld}, sourceId);
+    };
+    const rr::SceneItem receiver = makeItem(diffuse, GLASS_RECEIVER_Z_WORLD, SOURCE_RECEIVER);
+    const rr::SceneItem firstPane = makeItem(pane, GLASS_FIRST_Z_WORLD, SOURCE_PANE);
+    const rr::SceneItem secondPane = makeItem(pane, GLASS_SECOND_Z_WORLD, SOURCE_SECOND_PANE);
+    const rr::SceneItem firstSolid = makeItem(solid, GLASS_FIRST_Z_WORLD, SOURCE_SOLID_GLASS);
+    const rr::SceneItem secondSolid = makeItem(solid, GLASS_SECOND_Z_WORLD, SOURCE_SOLID_GLASS);
+    const rr::SceneItem secondBlocker = makeItem(diffuse, GLASS_SECOND_Z_WORLD, SOURCE_BLOCKER);
+    struct GlassControl final
+    {
+        std::string_view Name;
+        StaticArray<rr::SceneItem, MAX_GLASS_CONTROL_ITEMS> Items{};
+        PlaneExpectation Expected{};
+    };
+    const StaticArray<GlassControl, 5> controls{{
+        {"panes only", {{receiver, firstPane, secondPane}}, {0, 0, false}},
+        {"opaque behind a pane", {{receiver, firstPane, secondBlocker}}, {GLASS_SECOND_Z_WORLD, SOURCE_BLOCKER, true}},
+        {"solid glass behind a pane",
+         {{receiver, firstPane, secondSolid}},
+         {GLASS_SECOND_Z_WORLD, SOURCE_SOLID_GLASS, true}},
+        {"solid glass before a pane",
+         {{receiver, firstSolid, secondPane}},
+         {GLASS_FIRST_Z_WORLD, SOURCE_SOLID_GLASS, true}},
+        {"opaque behind solid glass",
+         {{receiver, firstSolid, secondBlocker}},
+         {GLASS_SECOND_Z_WORLD, SOURCE_BLOCKER, true}},
+    }};
+
+    rr::DirectLight light{};
+    light.SourceId = SOURCE_LIGHT_A;
+    light.Kind = rr::LightKind::Point;
+    light.Position = {0, 0, GLASS_LIGHT_Z_WORLD};
+    light.Color = {1, 1, 1};
+    light.Intensity = 4.0F;
+    light.Range = 10.0F;
+    rr::ReferenceCaptureDescription description{};
+    description.OrthographicCamera = true;
+    description.Width = 1;
+    description.Height = 1;
+    description.TargetSamples = 1;
+    description.MaxDepth = 1;
+    description.CenterRays = true;
+    description.Seed = 4085;
+    description.Lights = &light;
+    description.LightCount = 1;
+
+    for (const GlassControl& control : controls)
+    {
+        INFO(control.Name);
+        rr::Snapshot snapshot{};
+        REQUIRE(session.Renderer.CreateSnapshot(control.Items.GetData(), control.Items.GetSize(), snapshot) ==
+                rhi::RasterStatus::Ready);
+        rr::ReferenceCapture capture{};
+        REQUIRE(session.Renderer.BeginReferenceCapture(snapshot, description, capture) == rhi::RasterStatus::Ready);
+        session.FinishCapture(capture);
+        StaticArray<rr::ReferencePathSegment, MAX_TRACE_CAPACITY> segments{};
+        rr::ReferencePathTraceRequest request{};
+        request.Output = {segments.GetData(), segments.GetSize()};
+        rr::ReferencePathTraceResult result{};
+        REQUIRE(session.Renderer.TraceReferencePath(capture, request, result) == rhi::RasterStatus::Ready);
+        REQUIRE(result.RecordedSegments >= 2);
+        CHECK(segments[0].HitSourceId == SOURCE_RECEIVER);
+
+        const rr::ReferencePathSegment& shadow = segments[1];
+        REQUIRE(shadow.Kind == rr::ReferencePathSegmentKind::Shadow);
+        CHECK(shadow.Termination == (control.Expected.ShouldExpectHit == true ? rr::ReferencePathTermination::Occluded
+                                                                              : rr::ReferencePathTermination::Visible));
+        CHECK(shadow.HitSourceId == control.Expected.ExpectedSourceId);
+        CHECK(VerifySegmentAgainstPlane(shadow, control.Expected) == true);
+        const float32 endZWorld =
+            control.Expected.ShouldExpectHit == true ? control.Expected.PlaneZ : GLASS_LIGHT_Z_WORLD;
+        CHECK(shadow.EndWorld.Z == Catch::Approx(endZWorld).margin(ANALYTIC_TOLERANCE));
+
+        static_cast<void>(session.Renderer.Release(capture));
+        static_cast<void>(session.Renderer.Release(snapshot));
+    }
+    static_cast<void>(session.Renderer.Release(diffuse));
+    static_cast<void>(session.Renderer.Release(pane));
+    static_cast<void>(session.Renderer.Release(solid));
 }
 
 TEST_CASE("RT1 path trace enforces identity guards, truncation caps and cancellation",
