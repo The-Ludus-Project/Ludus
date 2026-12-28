@@ -10667,8 +10667,9 @@ surface's sky, the deferred result is darker than the forward one.
 
 
 Emissive triangles are integrated over their actual transformed geometry. The
-Lambert term uses the polygon's projected solid angle with view-dependent Schlick
-Fresnel; specular uses the renderer's [LTC table](ltc-table.md), an approximation to
+Lambert term multiplies the polygon's projected solid angle by the
+[lit profile's hemispherical diffuse weight](../architecture/renderer-systems.md#material-and-direct-light-model),
+`(1 - F0) A(n·v)`; specular uses the renderer's [LTC table](ltc-table.md), an approximation to
 GGX. The receiver horizon is clipped before transforming the polygon. Emission
 sidedness uses the inverse-transpose geometric normal, including reflected and
 nonuniform instances. Exactly collapsed triangles contribute nothing. A plane
@@ -10679,6 +10680,16 @@ each source triangle into four equal-area patches and samples fixed-mip emission
 at each centroid, including UV transforms, address/filter policy and sRGB
 decoding. This piecewise constant texture approximation can miss small features;
 it is not the reference path tracer's textured-emitter estimator.
+
+The hemispherical weight replaces the lobe's mean over the emitter, so the diffuse term
+is an approximation. Against `EvaluateLitBrdf` integrated over square emitters up to 2 m
+wide, 1 m away and up to 60 degrees from the normal, at n·v from 1 to 0.1, its relative
+error is at most 2.1%, or 16.3% (too bright) for an emitter on the side opposite the
+viewer. `lit_diffuse_transmission_tests.cpp` bounds both. The earlier view-angle Fresnel
+lost up to 59% on the same set. The error grows when the emitter and the view both graze
+from opposite sides: for a 0.2 m emitter 80 degrees from the normal it is 48% at
+n·v = 0.2 and 78% at 0.1, where the view-angle Fresnel was 1% and 25% off. Such an
+emitter adds little irradiance.
 
 Constant emission is integrated per convex polygon. Both integrals are additive
 over a partition of the emitter, and clipping to the receiver horizon distributes

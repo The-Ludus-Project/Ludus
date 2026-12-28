@@ -403,8 +403,8 @@ MeshLightReceiver MakeMeshLightReceiver(SurfaceSample surface, float3 positionWo
     float3 viewTangent = float3(dot(surface.ViewDirectionWorld, receiver.TangentWorld), dot(surface.ViewDirectionWorld, receiver.BitangentWorld), nv);
 #line 343 "renderer_mesh_lights.lusl"
     float3 f0 = lerp(float3(MESH_LIGHT_DIELECTRIC_F0), surface.BaseColor.rgb, surface.Metallic);
-    float3 fresnel = f0 + ((1.0f - f0) * ComputeFifth(1.0f - nv));
-    receiver.DiffuseAlbedo = (surface.BaseColor.rgb * (1.0f - surface.Metallic)) * (1.0f - fresnel);
+#line 345 "renderer_mesh_lights.lusl"
+    receiver.DiffuseAlbedo = ((surface.BaseColor.rgb * (1.0f - surface.Metallic)) * (1.0f - f0)) * ComputeLitDiffuseTransmission(nv);
     SpecularLtc specular = LookupSpecularLtc(surface.Roughness, viewTangent, f0);
     receiver.HasSpecular = TryMakeLinearlyTransformedCosine(specular.InverseTransform, receiver.Distribution);
     receiver.SpecularAlbedo = ComputeSpecularLtcAlbedo(specular, f0);

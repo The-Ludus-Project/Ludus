@@ -9,15 +9,15 @@
 #include <ludus/foundation/math/linearly_transformed_cosine.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/deferred_layout.h>
+#include <ludus/graphics/renderer/lighting.hpp>
 
 // Thanks to Eric Heitz, Jonathan Dupuy, Stephen Hill and David Neubelt,
 // "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines", TOG 35(4),
 // Article 41 (2016), section 3, https://doi.org/10.1145/2897824.2925895.
-// Actual transformed polygons are integrated, with a view-Fresnel Lambert term
-// and the renderer's fitted specular LTC. Both integrals are additive over a
-// partition of the emitter, so coplanar constant-emission triangles merge into
-// convex polygon records (raster_mesh_light_polygons.h). Textured or masked emission is
-// piecewise constant over unmerged triangle patches.
+// Actual transformed polygons are integrated, with the lit profile's hemispherical
+// diffuse weight (ComputeLitDiffuseTransmission) and the renderer's fitted specular LTC. Both integrals are additive
+// over a partition of the emitter, so coplanar constant-emission triangles merge into convex polygon records
+// (raster_mesh_light_polygons.h). Textured or masked emission is piecewise constant over unmerged triangle patches.
 namespace ludus::graphics::renderer::internal
 {
 using namespace foundation;
@@ -396,10 +396,8 @@ bool TryMakeReceiver(math::Vector3 normalWorld,
     receiver.BitangentWorld = math::Cross(normalWorld, receiver.TangentWorld);
     const math::Vector3 f0 =
         math::Vector3{DIELECTRIC_F0, DIELECTRIC_F0, DIELECTRIC_F0} * (1 - metallic) + baseColor * metallic;
-    const float32 complement = 1 - math::Max(math::Dot(normalWorld, viewWorld), 0.0F);
-    const float32 fifth = complement * complement * complement * complement * complement;
-    const math::Vector3 fresnel = f0 + (math::Vector3{1, 1, 1} - f0) * fifth;
-    receiver.DiffuseAlbedo = math::Hadamard(baseColor, math::Vector3{1, 1, 1} - fresnel) * (1 - metallic);
+    receiver.DiffuseAlbedo = math::Hadamard(baseColor, math::Vector3{1, 1, 1} - f0) *
+                             ((1 - metallic) * ComputeLitDiffuseTransmission(math::Dot(normalWorld, viewWorld)));
     const math::Vector3 viewTangent{math::Dot(viewWorld, receiver.TangentWorld),
                                     math::Dot(viewWorld, receiver.BitangentWorld),
                                     math::Dot(viewWorld, normalWorld)};
