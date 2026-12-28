@@ -14690,29 +14690,9 @@ private:
         Meshes[0].MaterialBindings = {Bindings.GetData(), Bindings.GetSize()};
     }
 };
-} // namespace
-
-TEST_CASE("Render graph shadow rays keep a micrometre-scale emitter's light and the shadows of nearby blockers",
-          "[render-graph][gpu][compute-ray-tracing][template][thin-emitter]")
+/// Compare the thin wire's light with the enlarged wire's, then check both nearby blockers, in one cooked graph.
+void CheckThinEmitterGraph(const PackageLocation& location, bool isNativeTraversal)
 {
-    bool isNativeTraversal = false;
-    bool isSlangOriginal = false;
-    SECTION("ComputeBvh") {}
-    SECTION("ComputeBvh, Slang original")
-    {
-        isSlangOriginal = true;
-    }
-    SECTION("NativeQuery")
-    {
-        isNativeTraversal = true;
-    }
-    const PackageLocation location =
-        isNativeTraversal == true ? PackageLocation{LUDUS_RG3_COMPUTE_RAY_TRACING_TEMPLATE_DIRECTORY,
-                                                    "rg2_compute_ray_tracing_template.lurgrt"}
-        : isSlangOriginal == true ? PackageLocation{LUDUS_RG3_COMPUTE_RAY_TRACING_BVH_SLANG_ORACLE_DIRECTORY,
-                                                    "rg2_compute_ray_tracing_bvh_slang_oracle.lurgrt"}
-                                  : PackageLocation{LUDUS_RG3_COMPUTE_RAY_TRACING_BVH_TEMPLATE_DIRECTORY,
-                                                    "rg2_compute_ray_tracing_bvh_template.lurgrt"};
     const GraphGpuFixture fixture(false, isNativeTraversal);
     constexpr uint32 SHADE_PASS = 1;
     constexpr uint64 REVISION = 1;
@@ -14747,4 +14727,29 @@ TEST_CASE("Render graph shadow rays keep a micrometre-scale emitter's light and 
     // A point light is no surface, so its ray still ends one representable step before it.
     CHECK(measure(ThinEmitterRoom(false), 1) > 0);
     CHECK(measure(ThinEmitterRoom(true), 1) == 0);
+}
+} // namespace
+
+TEST_CASE("Render graph shadow rays keep a micrometre-scale emitter's light and the shadows of nearby blockers",
+          "[render-graph][gpu][compute-ray-tracing][template][thin-emitter]")
+{
+    SECTION("LUSL")
+    {
+        CheckThinEmitterGraph(
+            {LUDUS_RG3_COMPUTE_RAY_TRACING_BVH_TEMPLATE_DIRECTORY, "rg2_compute_ray_tracing_bvh_template.lurgrt"},
+            false);
+    }
+    SECTION("Slang original")
+    {
+        CheckThinEmitterGraph({LUDUS_RG3_COMPUTE_RAY_TRACING_BVH_SLANG_ORACLE_DIRECTORY,
+                               "rg2_compute_ray_tracing_bvh_slang_oracle.lurgrt"},
+                              false);
+    }
+}
+
+TEST_CASE("Render graph native shadow rays keep a micrometre-scale emitter's light and nearby blockers' shadows",
+          "[render-graph][gpu][compute-ray-tracing][template][thin-emitter]")
+{
+    CheckThinEmitterGraph({LUDUS_RG3_COMPUTE_RAY_TRACING_TEMPLATE_DIRECTORY, "rg2_compute_ray_tracing_template.lurgrt"},
+                          true);
 }

@@ -2129,17 +2129,9 @@ MeasureOracle(rr::Renderer& inoutRenderer, rr::Snapshot snapshot, const rr::Refe
     }
     return sum / static_cast<float64>(pixels.GetSize());
 }
-} // namespace
-
-TEST_CASE("GPU preview keeps a micrometre-scale emitter's light and the shadows of nearby blockers",
-          "[renderer][gpu][gpu-preview][thin-emitter]")
+/// Compare a grid of thin wires with the CPU oracle, then check both nearby blockers, with one traversal.
+void CheckThinEmitterPreview(bool isNativeTraversal)
 {
-    bool isNativeTraversal = false;
-    SECTION("software triangle traversal") {}
-    SECTION("native ray queries")
-    {
-        isNativeTraversal = true;
-    }
     rhi::Shutdown();
     struct Guard final
     {
@@ -2166,7 +2158,7 @@ TEST_CASE("GPU preview keeps a micrometre-scale emitter's light and the shadows 
     if (isNativeTraversal == true && rhi::GetRayCapabilities(device, rayCapabilities) == S::Unsupported)
     {
         SKIP("[capability-unavailable:inline-ray-queries] Hardware raytracing is unavailable; the software traversal "
-             "section covers the shared transport");
+             "case covers the shared transport");
     }
     rr::Renderer renderer;
     REQUIRE(renderer.Initialize(device, shaders::renderer_flat::Vertex(), shaders::renderer_flat::Fragment()) ==
@@ -2244,4 +2236,17 @@ TEST_CASE("GPU preview keeps a micrometre-scale emitter's light and the shadows 
         CHECK((mean == 0) == hasBlocker);
         REQUIRE(renderer.Release(snapshot) == S::Ready);
     }
+}
+} // namespace
+
+TEST_CASE("GPU preview keeps a micrometre-scale emitter's light and the shadows of nearby blockers",
+          "[renderer][gpu][gpu-preview][thin-emitter]")
+{
+    CheckThinEmitterPreview(false);
+}
+
+TEST_CASE("GPU preview native rays keep a micrometre-scale emitter's light and the shadows of nearby blockers",
+          "[renderer][gpu][gpu-preview][thin-emitter]")
+{
+    CheckThinEmitterPreview(true);
 }
