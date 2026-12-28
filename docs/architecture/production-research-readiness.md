@@ -119,7 +119,7 @@ shared integrator and a correctness fixture.
 
 For reference transport, require [matched CPU and GPU integrals](renderer-systems.md#cpu-and-gpu-reference-implementation-requirement)
 and an independent control. Both implementations can share a bias. The
-[bare filament study](../development/benchmark-scenes.md#rt1-loses-direct-light-from-the-bare-filament)
+[bare filament study](../development/benchmark-scenes.md#rt1-and-the-bare-filament)
 shows why a repeatable frame alone is weak evidence. Judge raw linear
 values by region, sample counts and the declared error model before any
 display transform. Keep denoising and temporal reuse out of this decision.

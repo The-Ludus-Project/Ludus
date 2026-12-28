@@ -3382,7 +3382,7 @@ TEST_CASE("A micrometre-scale emitter lights a receiver metres away unless a nea
     constexpr float32 BLOCKER_HALF_EXTENT_WORLD = 5e-3F;
     constexpr uint32 IMAGE_EXTENT = 16;
     constexpr uint32 SAMPLE_COUNT = 1024;
-    // One representable step before the endpoint loses 0.8% of this light on the CPU and over 4% on the GPU.
+    // Ending one representable step before the endpoint loses 0.7% of this light on the CPU and 5% on llvmpipe.
     constexpr float64 RELATIVE_TOLERANCE = 2e-3;
     constexpr usize SCENE_QUAD_COUNT = WIRE_FACE_COUNT + 2;
     enum class WireScene : uint8
@@ -3403,14 +3403,26 @@ TEST_CASE("A micrometre-scale emitter lights a receiver metres away unless a nea
     capture.MaxDepth = 1;
     capture.RouletteDepth = 1;
     capture.Seed = 4069;
-    StaticArray<float64, 2> thinMeans{};
-    for (usize path = 0; path < thinMeans.GetSize(); ++path)
+    struct TracedPath final
     {
-        const rr::ReferenceTraversal traversal =
-            path == 0 ? rr::ReferenceTraversal::CpuOracle : rr::ReferenceTraversal::GpuCompute;
-        CAPTURE(static_cast<uint32>(traversal));
+        rr::ReferenceTraversal Traversal;
+        KernelSource Kernels;
+    };
+    const TracedPath tracedPaths[]{{rr::ReferenceTraversal::CpuOracle, KernelSource::Lusl},
+                                   {rr::ReferenceTraversal::GpuCompute, KernelSource::Lusl},
+                                   {rr::ReferenceTraversal::GpuCompute, KernelSource::SlangOriginal}};
+    float64 cpuThinMean = 0;
+    for (const TracedPath& path : tracedPaths)
+    {
+        const rr::ReferenceTraversal traversal = path.Traversal;
+        CAPTURE(static_cast<uint32>(traversal), static_cast<uint32>(path.Kernels));
         Session session;
-        const S status = Prepare(device, traversal, session);
+        const S status = Prepare(device,
+                                 traversal,
+                                 session,
+                                 false,
+                                 TraceKernels::Geometric,
+                                 GetReferenceKernels(path.Kernels, ReferenceDiagnostic::None));
         if (status == S::Unsupported && traversal == rr::ReferenceTraversal::GpuCompute)
         {
             SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
@@ -3448,7 +3460,11 @@ TEST_CASE("A micrometre-scale emitter lights a receiver metres away unless a nea
                 const float64 keptShare = mean * CONTROL_AREA_SCALE / controlMean;
                 CAPTURE(mean, controlMean, keptShare);
                 CHECK(math::Abs(keptShare - 1) <= RELATIVE_TOLERANCE);
-                thinMeans[path] = mean;
+                if (traversal == rr::ReferenceTraversal::CpuOracle)
+                {
+                    cpuThinMean = mean;
+                }
+                CHECK(math::Abs(mean / cpuThinMean - 1) <= RELATIVE_TOLERANCE);
             }
             else
             {
@@ -3456,8 +3472,6 @@ TEST_CASE("A micrometre-scale emitter lights a receiver metres away unless a nea
             }
         }
     }
-    CAPTURE(thinMeans[0], thinMeans[1]);
-    CHECK(math::Abs(thinMeans[1] / thinMeans[0] - 1) <= RELATIVE_TOLERANCE);
 }
 
 TEST_CASE("Resampled light sampling ignores emitters behind every receiver in both implementations",

@@ -3822,6 +3822,52 @@ XXH3-128 digests, never identity/reset authority. Retrying the identical failed
 request retries its uncommitted sample addresses. Release/disable cancels future
 work and retires accepted native uses through completion.
 
+#### Exclude a shadow ray's own endpoint
+
+A shadow ray aims at a point on a light. The surface that holds the point must
+not block the ray, but the computed distance to that surface carries rounding
+error. The ray therefore ends slightly early, by a bound on that error:
+
+`end = distance × (1 − 2⁻²⁰)`
+
+| Case | Where the visibility ray ends |
+| --- | --- |
+| A light with a surface: triangles, panels and one-more-vertex connections | The bound above |
+| A point or spot light | One representable step before the light, which has no surface |
+| A directional light or environment | The secondary range |
+
+The CPU oracle, both GPU kernels and native queries read the same fraction,
+`LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION`. Only the visibility test ends early.
+Medium attenuation and optical connections keep the length to one representable
+step before the endpoint.
+
+**Why this size.** The remainder is 16 units of `float32` roundoff. The hit
+distance and the segment length round about 13 times between them, and each
+error scales with the length. The CPU intersects in `float64`, but it ends at the
+same place so that both paths estimate one integral.
+
+**What it costs.** A real occluder inside the remainder is ignored with the light.
+That is 2.9 µm at 3 m and 95 µm at 100 m, measured along the ray. An occluder
+farther from the light still casts its shadow. On the bare Flower filament, coil
+turns inside the remainder add back about 0.2% of the light that they should block.
+
+**Why not skip the sampled triangle.** On that filament a quarter of the wrongly
+blocked `float32` rays hit a neighbouring emitter triangle. Skipping only the
+sampled one still lost 1.1% of the light.
+
+**What it does not fix.** `float32` positions far from the world origin cannot hold
+micrometre geometry. With the filament 7 m from the origin, shadow rays kept about
+96% of the light under every rule tested. Author such emitters near the origin.
+
+Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, *Physically Based
+Rendering*, 4th edition (2023),
+[§§6.8.6–6.8.7](https://pbr-book.org/4ed/Shapes/Managing_Rounding_Error), for ending
+shadow rays a fixed fraction before an area light and for bounding the error of a
+hit distance. PBRT uses 10⁻⁴. Ludus takes its fraction from the size of the error, so
+nearby occluders keep their shadows. The
+[bare filament results](../development/benchmark-scenes.md#rt1-and-the-bare-filament)
+give the measurements ([#4069](https://github.com/The-Ludus-Project/Ludus/issues/4069)).
+
 #### Light-sampling modes
 
 `ReferenceCaptureDescription::LightSampling` selects the direct-light
@@ -3869,7 +3915,7 @@ or require a new sampler version.
 - **Light samples.** Each technique's direction is intersected with the selected
   triangle's plane. Emission, sidedness, alpha and the secondary range are
   evaluated at that point, as `UniformArea` evaluates its area sample, and the
-  shadow segment ends one representable step before it.
+  shadow ray [ends just before it](#exclude-a-shadow-rays-own-endpoint).
 - **BSDF hits.** A continuation that reaches an emitter is weighted against the
   surrogate density `P̃ (p₀ + p₁)` of the previous vertex. The path keeps that
   vertex's frame, LTC and albedo luminances, and its `Ẑ` once computed, so both MIS
@@ -6876,7 +6922,7 @@ its budgeted scene buffer, uniformly selects among them, finite triangle emitter
 and a positive constant environment, and uses unit MIS weight for delta lights.
 Within the emitter share, both GPU kernels pick triangles from the packed
 power-weighted CDF (emitter word Y), matching the CPU proposal described above.
-Point/spot shadow segments terminate before the light endpoint. Raster, CPU reference
+Shadow rays [end before the light endpoint](#exclude-a-shadow-rays-own-endpoint). Raster, CPU reference
 and GPU reference use the same units, inverse-square floor, range window and
 squared cone. No lighting selection truncates the reference integral. Existing
 baked/shadow-atlas reference rejection remains explicit.
