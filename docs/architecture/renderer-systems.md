@@ -542,6 +542,37 @@ a fixed dielectric F0 of 0.04 and Fresnel-weighted Lambert diffuse. Metallic rem
 diffuse. The baseline has no multiscatter compensation, normal-map/tangent profile, BRDF
 LUT or environment convolution. Constant specular radiance uses a declared Fresnel
 approximation; it is a deterministic fallback, not a full image-based-lighting bake.
+
+Environment, sky and baked irradiance arrive from the whole hemisphere, so their diffuse
+weight is that lobe's directional average rather than one minus the Fresnel term at the
+view angle, which lost 58% of the light at n·v = 0.1:
+
+```text
+diffuse = baseColor (1 - metallic) (1 - F0) A(n·v) E / π
+A(μ)    = (1/π) ∫ (1 - (1 - l·h)^5) max(n·l, 0) dω_l
+```
+
+`ComputeLitDiffuseTransmission` returns `A` from a cubic whose largest error against
+independent integration over n·v in [0, 1] is 7.2e-5; it falls only from 1.000 at normal
+view to 0.972 at grazing. `renderer_environment_layout.h` owns the coefficients for both
+shader languages, the deferred baked-lighting G-buffers and the Editor's isolated
+material preview. The clear-coat trial keeps its own coat transmission. Under a unit
+environment, the raster radiance of a white dielectric's diffuse lobe compares with
+`CpuOracle` as follows (lavapipe, RGBA8 linear target, tolerance 0.01):
+
+| n·v | View-angle Fresnel (before) | `(1 - F0) A(n·v)` | `CpuOracle` |
+| --- | --- | --- | --- |
+| 1 | 0.961 | 0.961 | 0.960 |
+| 0.5 | 0.929 | 0.957 | 0.956 |
+| 0.2 | 0.647 | 0.945 | 0.946 |
+| 0.1 | 0.392 | 0.941 | 0.940 |
+
+Thanks to Yoshiharu Gotanda (tri-Ace), [*Practical Physically Based Rendering in
+Real-time*](http://research.tri-ace.com/), GDC 2012, slides 34–36, for weighting ambient
+diffuse by a precomputed hemispherical term. That profile uses the complement of its
+tabulated specular albedo. Ludus integrates the diffuse lobe it declares instead, so that
+raster and the reference estimate the same integral.
+
 `EvaluateLitBrdf` is an allocation-free independent CPU reference returning BRDF ×
 max(N·L,0); degenerate/invalid inputs preserve its output.
 

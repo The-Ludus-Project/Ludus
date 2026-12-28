@@ -6545,7 +6545,8 @@ The browser draws straight to the page canvas, so the second scene can appear th
 before its frame completes. The World and its catalog still wait for that frame.
 
 Lavapipe and SwiftShader are software adapters. Physical Vulkan, Metal, D3D12 and
-WebGPU adapters have not run these cases. To write the images again, set `LUDUS_EDITOR_IMPORT_FRAME_CAPTURE`
+WebGPU adapters have not run these cases; [#4414](https://github.com/The-Ludus-Project/Ludus/issues/4414)
+owns those runs and the browser project graph's late frame. To write the images again, set `LUDUS_EDITOR_IMPORT_FRAME_CAPTURE`
 to a directory and run `ludus_editor_tests "Import holds*"`.
 
 ## S4 scene authoring
