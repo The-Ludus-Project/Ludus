@@ -403,8 +403,10 @@ QString DescribeUnrenderedWorldFeatures(const QString& configuration, renderer::
                                                  "Render Preview shows.")
                                       .arg(functions.join(QStringLiteral(" and ")));
     const bool hasOnlyMissingFoliage = features == renderer::GetWorldFeatureBit(renderer::WorldFeature::Foliage);
+    const bool hasOnlyMissingFog = features == renderer::GetWorldFeatureBit(renderer::WorldFeature::Fog);
     const QString disableHelp =
-        hasOnlyMissingAurora == true    ? QStringLiteral("turn off Northern lights in Atmosphere Properties")
+        hasOnlyMissingFog == true ? QStringLiteral("use a perspective camera with a lit Atmosphere and no voxel cloud")
+        : hasOnlyMissingAurora == true  ? QStringLiteral("turn off Northern lights in Atmosphere Properties")
         : hasOnlyMissingFoliage == true ? QStringLiteral("turn off Dynamic GI if it is on")
                                         : QStringLiteral("disable the Atmosphere entity in the World");
     return QStringLiteral("World features not rendered: %1. %2 draws the World without them. %3%4 Turn on Force "

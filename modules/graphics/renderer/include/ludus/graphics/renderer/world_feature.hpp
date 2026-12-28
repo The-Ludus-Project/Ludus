@@ -27,9 +27,10 @@ enum class WorldFeature : foundation::uint8
     VoxelGrids,     ///< Cooked grids drawn by v2 queries.
     DistanceFields, ///< Bounded signed-distance fields marched by v2 queries.
     Foliage,        ///< Rigid cooked placement pages using direct raster instancing.
+    Fog,            ///< Excess height fog and one bounded World volume.
 };
 /// Number of WorldFeature values.
-inline constexpr foundation::usize WORLD_FEATURE_COUNT = 8;
+inline constexpr foundation::usize WORLD_FEATURE_COUNT = 9;
 /// One bit per WorldFeature, bit index equal to the enum value.
 using WorldFeatureMask = foundation::uint32;
 
@@ -146,8 +147,16 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
         .Callback = "Use the default raster graph with static species meshes and opaque or masked materials.",
         .Omission = "This graph cannot draw cooked foliage. Select the default raster graph to display the stand.",
     };
+    constexpr WorldFeatureDescription FOG
+    {
+        .Name = "Height and local fog",
+        .Callback = "Use Engine Raster with a perspective camera and an Atmosphere that lights the scene.",
+        .Omission = "Height fog, the local fog box and its light shaft are absent.",
+    };
     switch (feature)
     {
+        case WorldFeature::Fog:
+            return FOG;
         case WorldFeature::Foliage:
             return FOLIAGE;
         case WorldFeature::DistanceFields:

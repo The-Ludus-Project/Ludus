@@ -55,6 +55,17 @@ struct CloudLayerUniform final
     foundation::math::Vector4 MapTransform{};
     /// Row-major coverage threshold, type, relative density and reserved component per sample.
     foundation::StaticArray<foundation::math::Vector4, CloudWeatherMap::CELL_COUNT> MapCells{};
+    foundation::math::Vector4 FogMedium{};
+    foundation::math::Vector4 FogCenterWorld{};
+    foundation::math::Vector4 FogHalfSizeWorld{};
+    foundation::math::Vector4 ShelterCenterWorld{};
+    foundation::math::Vector4 ShelterHalfSizeWorld{};
+    foundation::math::Vector4 BlockerCenterWorld{};
+    foundation::math::Vector4 BlockerHalfSizeWorld{};
+    foundation::math::Vector4 SecondBlockerCenterWorld{};
+    foundation::math::Vector4 SecondBlockerHalfSizeWorld{};
+    foundation::math::Vector4 FogLightWorld{};
+    foundation::math::Vector4 FogLightIntensity{};
 };
 
 /// Validate the Atmosphere's Moon (AtmosphereDescription::MoonSourceId, LunarIlluminance and

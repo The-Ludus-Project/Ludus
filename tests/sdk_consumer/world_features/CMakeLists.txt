@@ -3,7 +3,7 @@ project(LudusWorldFeatureConsumer LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-find_package(Ludus CONFIG REQUIRED COMPONENTS GraphicsRenderer)
+find_package(Ludus CONFIG REQUIRED COMPONENTS GraphicsRenderer GameplayPlayableWorld FoliagePages)
 enable_testing()
 
 set(forward_source "${Ludus_DIR}/render_graph/templates/forward_lit")
@@ -18,7 +18,12 @@ else()
 endif()
 configure_file("${forward_source}/main.lushader.json.in" "${forward_staged}/main.lushader.json" @ONLY)
 add_executable(ludus_sdk_forward_lit_consumer ../forward_lit.cpp)
-target_link_libraries(ludus_sdk_forward_lit_consumer PRIVATE Ludus::GraphicsRenderer)
+set(apps "${CMAKE_CURRENT_SOURCE_DIR}/../../../apps")
+target_sources(ludus_sdk_forward_lit_consumer PRIVATE "${apps}/first_person_player/player_file.cpp"
+    "${apps}/cooked_scene/cooked_scene.cpp")
+target_include_directories(ludus_sdk_forward_lit_consumer PRIVATE "${apps}")
+target_link_libraries(ludus_sdk_forward_lit_consumer PRIVATE Ludus::GraphicsRenderer Ludus::GameplayPlayableWorld
+    Ludus::FoliagePages Ludus::FoundationFilesystem Ludus::FoundationThreading Ludus::FoundationTime)
 target_compile_options(ludus_sdk_forward_lit_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
 ludus_compile_renderer_shaders(TARGET ludus_sdk_forward_lit_consumer SHADERS renderer_composite)
 ludus_compile_render_graph(TARGET ludus_sdk_forward_lit_consumer NAME forward_lit
@@ -27,3 +32,8 @@ get_filename_component(sdk_prefix "${Ludus_DIR}/../../.." ABSOLUTE)
 ludus_compile_render_graph(TARGET ludus_sdk_forward_lit_consumer NAME default_with_clouds
     MANIFEST "${sdk_prefix}/share/Ludus/render-graphs/default/main.lushader.json" RUNTIME_PACKAGE)
 add_test(NAME ludus_sdk_world_features COMMAND ludus_sdk_forward_lit_consumer)
+
+set(LUDUS_FOG_SNAPSHOT "" CACHE FILEPATH "Playable snapshot from the native World fog test")
+if(LUDUS_FOG_SNAPSHOT)
+    add_test(NAME ludus_sdk_fog_window COMMAND ludus_sdk_forward_lit_consumer "${LUDUS_FOG_SNAPSHOT}")
+endif()

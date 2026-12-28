@@ -383,6 +383,33 @@ bool ReadSwitchBinding(JsonValue value, PlayerSwitchBinding& outBinding) noexcep
     return true;
 }
 
+bool ReadFogBox(JsonValue value, graphics::renderer::FogBox& outBox) noexcept
+{
+    return ReadVector(value.Get("centerWorld"), outBox.CenterWorld) == true &&
+           ReadVector(value.Get("halfSizeWorld"), outBox.HalfSizeWorld) == true;
+}
+
+bool ReadFog(JsonValue value, graphics::renderer::FogDescription& outFog) noexcept
+{
+    outFog = {};
+    if (value.Valid() == false)
+    {
+        return true;
+    }
+    return value.Get("shouldUseClimate").Boolean(outFog.ShouldUseClimate) == true &&
+           ReadScalar(value.Get("heightExtinctionPerMetre"), outFog.HeightExtinctionPerMetre) == true &&
+           ReadScalar(value.Get("scaleHeightMetres"), outFog.ScaleHeightMetres) == true &&
+           ReadScalar(value.Get("localExtinctionPerMetre"), outFog.LocalExtinctionPerMetre) == true &&
+           ReadScalar(value.Get("albedo"), outFog.Albedo) == true &&
+           ReadFogBox(value.Get("volume"), outFog.Volume) == true &&
+           ReadFogBox(value.Get("shelter"), outFog.Shelter) == true &&
+           ReadFogBox(value.Get("blocker"), outFog.Blocker) == true &&
+           ReadFogBox(value.Get("secondBlocker"), outFog.SecondBlocker) == true &&
+           ReadVector(value.Get("lightPositionWorld"), outFog.LightPositionWorld) == true &&
+           ReadVector(value.Get("lightIntensity"), outFog.LightIntensity) == true &&
+           ReadScalar(value.Get("lightRangeMetres"), outFog.LightRangeMetres) == true;
+}
+
 /// A snapshot written before the climate drove the cloud layer has no "weather" object and keeps it homogeneous.
 /// Play integrates the map's displacement from zero, so the snapshot carries none.
 bool ReadCloudWeather(JsonValue weather, graphics::renderer::CloudLayerWeather& outWeather) noexcept
@@ -482,7 +509,7 @@ bool ReadAtmosphere(JsonValue sky, graphics::renderer::AtmosphereDescription& ou
            ReadVector(sky.Get("galacticNorthWorld"), celestial.GalacticNorthWorld) == true &&
            ReadVector(sky.Get("galacticCenterWorld"), celestial.GalacticCenterWorld) == true &&
            ReadVector(sky.Get("toSunAtMoonWorld"), celestial.DirectionToSunAtMoonWorld) == true &&
-           ReadCloudLayer(sky.Get("clouds"), outSky.Clouds) == true &&
+           ReadFog(sky.Get("fog"), outSky.Fog) == true && ReadCloudLayer(sky.Get("clouds"), outSky.Clouds) == true &&
            ReadAuroraLayer(sky.Get("aurora"), outSky.Aurora) == true;
 }
 

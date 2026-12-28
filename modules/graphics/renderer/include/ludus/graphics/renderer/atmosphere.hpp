@@ -290,6 +290,50 @@ struct AuroraLayerDescription final
     foundation::math::Vector3 AxisXWorld{1, 0, 0};
 };
 
+/// Axis-aligned box in World metres. Zero half sizes omit the box, otherwise all must be positive.
+struct FogBox final
+{
+    /// Finite centre position.
+    foundation::math::Vector3 CenterWorld{};
+    /// Distances from the centre to the three positive faces.
+    foundation::math::Vector3 HalfSizeWorld{};
+};
+
+/// Excess extinction for the perspective clustered deferred view. Both components default to vacuum.
+/// The fixed-step profile uses isotropic single scattering. See world-environment.md for its lighting limits.
+struct FogDescription final
+{
+    /// Default e-folding height in metres.
+    static constexpr foundation::float32 DEFAULT_SCALE_HEIGHT_METRES = 100;
+    /// Let a mounted World climate replace height extinction and scale height on each weather tick.
+    bool ShouldUseClimate = false;
+    /// Finite nonnegative extinction at ground level in inverse metres.
+    foundation::float32 HeightExtinctionPerMetre = 0;
+    /// Positive e-folding height above ground in metres.
+    foundation::float32 ScaleHeightMetres = DEFAULT_SCALE_HEIGHT_METRES;
+    /// Finite nonnegative additional extinction inside Volume in inverse metres.
+    foundation::float32 LocalExtinctionPerMetre = 0;
+    /// Fraction of extinction scattered by either component, in [0,1].
+    foundation::float32 Albedo = 1;
+    /// Homogeneous local medium, additive with height fog.
+    FogBox Volume{};
+    /// Dry interior excluded from both fog components on view and light paths.
+    FogBox Shelter{};
+    /// First opaque proxy casting shadows on the local medium.
+    FogBox Blocker{};
+    /// Optional second proxy. Visibility uses the union of both shadows.
+    FogBox SecondBlocker{};
+    /// Position in metres of the local volume's optional point light.
+    foundation::math::Vector3 LightPositionWorld{};
+    /// Finite nonnegative RGB luminous intensity in candela.
+    foundation::math::Vector3 LightIntensity{};
+    /// Range in metres, zero disables local lighting.
+    foundation::float32 LightRangeMetres = 0;
+    /// Optional nonnegative stride floor for convergence tests in the local box, in metres.
+    /// Zero gives the full 32 midpoint samples per chord. Boundaries can shorten a step.
+    foundation::float32 MinimumLocalStepMetres = 0;
+};
+
 /// Spherical Earth atmosphere resolved from one World entity and directional light.
 struct AtmosphereDescription final
 {
@@ -338,6 +382,8 @@ struct AtmosphereDescription final
     /// Optional bounded voxel cloud, a prototype drawn in front of Clouds where the clustered deferred graph draws
     /// the layer; the layer remains the fallback on other graphs and views.
     VoxelCloudDescription VoxelCloud{};
+    /// Optional excess height fog and local volume. Ignored by graphs without WorldFeature::Fog.
+    FogDescription Fog{};
 };
 /// Compute the signed altitude in metres above an Earth clear-sky surface.
 /// Invalid anchor, up or eye coordinates preserve outAltitudeMetres.

@@ -1773,7 +1773,9 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                         HasBuiltInSchema() == true && c.key() == GetWorldAtmosphereComponentId() &&
                         (property == QStringLiteral("moon") || property == QStringLiteral("stars") ||
                          property == QStringLiteral("aurora") || property == QStringLiteral("auroraEmission") ||
-                         property == QStringLiteral("auroraTime") || property.startsWith(QStringLiteral("cloud")));
+                         property == QStringLiteral("auroraTime") || property.startsWith(QStringLiteral("cloud")) ||
+                         property == QStringLiteral("climateFog") || property == QStringLiteral("heightFog") ||
+                         property == QStringLiteral("localFog") || property.startsWith(QStringLiteral("fog")));
                     const bool isNewTerrainField =
                         HasBuiltInTerrain() == true && c.key() == terrainComponent &&
                         (IsTerrainSurfaceProperty(property) == true || property == GetTerrainNoiseLayoutKey());

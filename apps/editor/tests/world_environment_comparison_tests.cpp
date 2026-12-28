@@ -105,6 +105,10 @@ struct ComparisonWorld final
         QJsonObject skyComponents = world.Entity(atmosphere).value("components"_L1).toObject();
         QJsonObject sky = skyComponents.value("atmosphere"_L1).toObject();
         sky.insert("sun"_L1, sun);
+        sky.insert("climateFog"_L1, true);
+        sky.insert("localFog"_L1, 0.2);
+        sky.insert("fogVolume"_L1, atmosphere);
+        sky.insert("fogShelter"_L1, sun);
         skyComponents.insert("atmosphere"_L1, sky);
         REQUIRE(world.Edit(atmosphere, skyComponents, u"Bind Sun"_s, error) == true);
         REQUIRE(world.SetClimate(tests::MakeGoldenWorldClimate(), error) == true);
@@ -498,6 +502,13 @@ TEST_CASE("A chosen starting state is one undoable edit that Play loads", "[worl
     REQUIRE(first_person::TrySamplePlayableClouds(simulation, clouds) == true);
     REQUIRE(first_person::TryApplyPlayableClouds(clouds, simulation.GetCloudDisplacementWorld(), snapshot.Atmosphere) ==
             true);
+    CHECK(snapshot.Atmosphere.Fog.ShouldUseClimate == true);
+    CHECK(snapshot.Atmosphere.Fog.HeightExtinctionPerMetre == clouds.FogExtinctionPerMetre);
+    CHECK(snapshot.Atmosphere.Fog.HeightExtinctionPerMetre == scene.Atmosphere.Fog.HeightExtinctionPerMetre);
+    CHECK(snapshot.Atmosphere.Fog.ScaleHeightMetres == scene.Atmosphere.Fog.ScaleHeightMetres);
+    CHECK(snapshot.Atmosphere.Fog.LocalExtinctionPerMetre == 0.2F);
+    CHECK(snapshot.Atmosphere.Fog.Volume.HalfSizeWorld.X > 0);
+    CHECK(snapshot.Atmosphere.Fog.Shelter.HalfSizeWorld.Y > 0);
     const graphics::renderer::CloudLayerWeather& edited = scene.Atmosphere.Clouds.Weather;
     const graphics::renderer::CloudLayerWeather& played = snapshot.Atmosphere.Clouds.Weather;
     CHECK(played.Map == edited.Map);

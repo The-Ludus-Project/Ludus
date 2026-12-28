@@ -44,6 +44,7 @@ WorldFeatureSupport GetWorldFeatureSupport(const RenderGraphPrograms& programs, 
         case WorldFeature::AerialPerspective:
             return programs.HasAerialPerspective == true ? WorldFeatureSupport::Approximated
                                                          : WorldFeatureSupport::NotRendered;
+        case WorldFeature::Fog:
         case WorldFeature::Aurora:
         case WorldFeature::CloudLayer:
         case WorldFeature::VoxelGrids:

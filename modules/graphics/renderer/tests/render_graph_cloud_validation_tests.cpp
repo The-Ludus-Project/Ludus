@@ -11,6 +11,7 @@
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/views.hpp>
 #include <ludus/graphics/rhi/gpu_scope.h>
+#include <ludus/graphics/rhi/lifetime.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -439,63 +440,32 @@ TEST_CASE("Cloud empty-space skipping preserves clipped HDR background and a bri
     CHECK(maximumLinearDifference == 0);
 }
 
-TEST_CASE("Measure cloud traversal, view-step budgets and skylight in the native graph", "[.benchmark][cloud-layer]")
+namespace
 {
-    constexpr uint32 FRAME_WIDTH = 1920;
-    constexpr uint32 FRAME_HEIGHT = 1080;
-    constexpr usize SAMPLE_COUNT = 7;
-    CloudBackdropScene scene(FRAME_WIDTH, FRAME_HEIGHT, true, TRAVERSAL_EXPOSURE);
-    SetCloudTraversalCamera(scene.GetCamera(), FRAME_WIDTH, FRAME_HEIGHT);
-    scene.SetBackdrop(TRAVERSAL_VIEW_WORLD, TRAVERSAL_BACKDROP_FAR_METRES, TRAVERSAL_BRIGHT_BACKDROP);
-    struct TimingCase final
-    {
-        const char* Name;
-        renderer::CloudLayerDescription Clouds;
-        float32 SunUp = DAY_SUN_ELEVATION_SINE;
-    };
-    const renderer::CloudLayerDescription sparse = MakeCloudTraversalField(true);
-    renderer::CloudLayerDescription sparseSkipping = sparse;
-    sparseSkipping.Validation.ShouldSkipEmptySpace = true;
-    const renderer::CloudLayerDescription dense = MakeCloudTraversalField(false);
-    renderer::CloudLayerDescription denseSkipping = dense;
-    denseSkipping.Validation.ShouldSkipEmptySpace = true;
-    renderer::CloudLayerDescription smooth = MakeCloudLayer(0.006F);
-    smooth.SizeXMetres = 2 * CLOUD_REGION_HALF_DEPTH_METRES;
-    smooth.SizeZMetres = 2 * CLOUD_REGION_HALF_DEPTH_METRES;
-    smooth.Validation.ShouldUseSmoothDensity = true;
-    renderer::CloudLayerDescription smoothCoarse = smooth;
-    smoothCoarse.Validation.ViewSteps = 8;
-    renderer::CloudLayerDescription smoothFine = smooth;
-    smoothFine.Validation.ViewSteps = 64;
-    renderer::CloudLayerDescription sunOnly = MakeCloudLayer(0.0015F);
-    sunOnly.SizeZMetres = 2 * CLOUD_REGION_HALF_DEPTH_METRES;
-    sunOnly.Validation.ShouldUseSingleScatteringOnly = true;
-    renderer::CloudLayerDescription skylight = sunOnly;
-    skylight.Validation.AtmosphereSkyStrength = 1;
-    constexpr usize CASE_COUNT = 12;
-    const StaticArray<TimingCase, CASE_COUNT> cases{{
-        {"clear", {}},
-        {"sparse full", sparse},
-        {"sparse skip", sparseSkipping},
-        {"dense full", dense},
-        {"dense skip", denseSkipping},
-        {"smooth 8", smoothCoarse},
-        {"smooth 32", smooth},
-        {"smooth 64", smoothFine},
-        {"day Sun only", sunOnly},
-        {"day Sun and sky", skylight},
-        {"twilight Sun only", sunOnly, TWILIGHT_SUN_ELEVATION_SINE},
-        {"twilight Sun and sky", skylight, TWILIGHT_SUN_ELEVATION_SINE},
-    }};
+constexpr uint32 FRAME_WIDTH = 1920;
+constexpr uint32 FRAME_HEIGHT = 1080;
+struct TimingCase final
+{
+    const char* Name;
+    renderer::CloudLayerDescription Clouds;
+    float32 SunUp = DAY_SUN_ELEVATION_SINE;
+    renderer::FogDescription Fog{};
+};
+
+template <usize SAMPLE_COUNT, usize CASE_COUNT>
+void MeasureAtmosphere(CloudBackdropScene& inoutScene, const StaticArray<TimingCase, CASE_COUNT>& cases)
+{
     using Samples = StaticArray<uint64, SAMPLE_COUNT>;
     StaticArray<Samples, CASE_COUNT> frameNanoseconds{};
     StaticArray<Samples, CASE_COUNT> resolveNanoseconds{};
+    StaticArray<uint64, CASE_COUNT> liveBytes{};
+    uint64 peakResourceBytes = 0;
     rhi::GpuPassTimings passes;
-    const rhi::DeviceHandle device = scene.Fixture.Device;
+    const rhi::DeviceHandle device = inoutScene.Fixture.Device;
     constexpr uint64 TIMING_DEADLINE_SECONDS = 60;
     const auto render = [&]() {
         rhi::SubmissionToken submission;
-        REQUIRE(scene.Fixture.Graph.Render(scene.Fixture.Surface, FRAME_WIDTH, FRAME_HEIGHT, submission) ==
+        REQUIRE(inoutScene.Fixture.Graph.Render(inoutScene.Fixture.Surface, FRAME_WIDTH, FRAME_HEIGHT, submission) ==
                 rhi::RasterStatus::Ready);
         return submission;
     };
@@ -505,8 +475,9 @@ TEST_CASE("Measure cloud traversal, view-step budgets and skylight in the native
         {
             const usize index = sample % 2 == 0 ? order : CASE_COUNT - order - 1;
             const float32 sunUp = cases[index].SunUp;
-            scene.GetCamera().Atmosphere.DirectionToSunWorld = {std::sqrt(1 - sunUp * sunUp), sunUp, 0};
-            scene.Prepare(cases[index].Clouds);
+            inoutScene.GetCamera().Atmosphere.DirectionToSunWorld = {std::sqrt(1 - sunUp * sunUp), sunUp, 0};
+            inoutScene.GetCamera().Atmosphere.Fog = cases[index].Fog;
+            inoutScene.Prepare(cases[index].Clouds);
             // The first frame can fill the shadow atlas and sky tables. Time the same published view after that work.
             const rhi::SubmissionToken warmup = render();
             timing::Deadline deadline;
@@ -558,14 +529,106 @@ TEST_CASE("Measure cloud traversal, view-step budgets and skylight in the native
             CAPTURE(sample, index, cases[index].Name, passes.Count, passes.DroppedPasses);
             REQUIRE(resolvePassCount == 1);
             REQUIRE(resolve > 0);
+            rhi::StorageUsage storage;
+            REQUIRE(rhi::GetStorageUsage(device, storage) == rhi::RasterStatus::Ready);
+            peakResourceBytes = math::Max(peakResourceBytes, storage.PeakResourceBytes);
+            liveBytes[index] = math::Max(liveBytes[index], storage.ResourceBytes);
             frameNanoseconds[index][sample] = static_cast<uint64>(frame.DurationNanoseconds);
             resolveNanoseconds[index][sample] = resolve;
         }
     }
+    WARN("Device peak resource bytes across all cases " << peakResourceBytes);
+    // GetMedian sorts each sample array in place. Use the nearest rank for p95.
+    constexpr usize P95_INDEX = (SAMPLE_COUNT * 95 + 99) / 100 - 1;
     for (usize index = 0; index < CASE_COUNT; ++index)
     {
         WARN(cases[index].Name << " frame " << GetMedian(frameNanoseconds[index].GetData(), SAMPLE_COUNT)
                                << " ns, deferred resolve "
                                << GetMedian(resolveNanoseconds[index].GetData(), SAMPLE_COUNT) << " ns");
+        WARN(cases[index].Name << " p95 frame " << frameNanoseconds[index][P95_INDEX] << " ns, deferred resolve "
+                               << resolveNanoseconds[index][P95_INDEX] << " ns, maximum sampled live bytes "
+                               << liveBytes[index]);
     }
+}
+} // namespace
+
+TEST_CASE("Measure cloud traversal, view-step budgets and skylight in the native graph", "[.benchmark][cloud-layer]")
+{
+    constexpr usize SAMPLE_COUNT = 7;
+    CloudBackdropScene scene(FRAME_WIDTH, FRAME_HEIGHT, true, TRAVERSAL_EXPOSURE);
+    SetCloudTraversalCamera(scene.GetCamera(), FRAME_WIDTH, FRAME_HEIGHT);
+    scene.SetBackdrop(TRAVERSAL_VIEW_WORLD, TRAVERSAL_BACKDROP_FAR_METRES, TRAVERSAL_BRIGHT_BACKDROP);
+    const renderer::CloudLayerDescription sparse = MakeCloudTraversalField(true);
+    renderer::CloudLayerDescription sparseSkipping = sparse;
+    sparseSkipping.Validation.ShouldSkipEmptySpace = true;
+    const renderer::CloudLayerDescription dense = MakeCloudTraversalField(false);
+    renderer::CloudLayerDescription denseSkipping = dense;
+    denseSkipping.Validation.ShouldSkipEmptySpace = true;
+    renderer::CloudLayerDescription smooth = MakeCloudLayer(0.006F);
+    smooth.SizeXMetres = 2 * CLOUD_REGION_HALF_DEPTH_METRES;
+    smooth.SizeZMetres = 2 * CLOUD_REGION_HALF_DEPTH_METRES;
+    smooth.Validation.ShouldUseSmoothDensity = true;
+    renderer::CloudLayerDescription smoothCoarse = smooth;
+    smoothCoarse.Validation.ViewSteps = 8;
+    renderer::CloudLayerDescription smoothFine = smooth;
+    smoothFine.Validation.ViewSteps = 64;
+    renderer::CloudLayerDescription sunOnly = MakeCloudLayer(0.0015F);
+    sunOnly.SizeZMetres = 2 * CLOUD_REGION_HALF_DEPTH_METRES;
+    sunOnly.Validation.ShouldUseSingleScatteringOnly = true;
+    renderer::CloudLayerDescription skylight = sunOnly;
+    skylight.Validation.AtmosphereSkyStrength = 1;
+    constexpr usize CASE_COUNT = 12;
+    const StaticArray<TimingCase, CASE_COUNT> cases{{
+        {"clear", {}},
+        {"sparse full", sparse},
+        {"sparse skip", sparseSkipping},
+        {"dense full", dense},
+        {"dense skip", denseSkipping},
+        {"smooth 8", smoothCoarse},
+        {"smooth 32", smooth},
+        {"smooth 64", smoothFine},
+        {"day Sun only", sunOnly},
+        {"day Sun and sky", skylight},
+        {"twilight Sun only", sunOnly, TWILIGHT_SUN_ELEVATION_SINE},
+        {"twilight Sun and sky", skylight, TWILIGHT_SUN_ELEVATION_SINE},
+    }};
+    MeasureAtmosphere<SAMPLE_COUNT>(scene, cases);
+}
+
+TEST_CASE("Measure fixed-step fog with clear, lit and overlapping shadow controls", "[.benchmark][fog-cost]")
+{
+    constexpr usize SAMPLE_COUNT = 20;
+    CloudBackdropScene scene(FRAME_WIDTH, FRAME_HEIGHT, true, TRAVERSAL_EXPOSURE);
+    scene.GetCamera().CameraPosition = {0, 2, 6};
+    scene.GetCamera().Atmosphere.SolarIlluminance = {2, 2, 2};
+    SetCloudCamera(scene.GetCamera(), TRAVERSAL_VIEW_WORLD, {0, 1, 0}, FRAME_WIDTH, FRAME_HEIGHT);
+    scene.SetBackdrop(TRAVERSAL_VIEW_WORLD, 12, TRAVERSAL_BRIGHT_BACKDROP);
+    renderer::FogDescription lit
+    {
+        .LocalExtinctionPerMetre = 0.15F,
+        .Albedo = 0.8F,
+        .Volume = {{0, 2, 0}, {4, 2, 4}},
+        .LightPositionWorld = {4, 2, 0},
+        .LightIntensity = {240, 240, 240},
+        .LightRangeMetres = 16,
+    };
+    renderer::FogDescription narrow = lit;
+    narrow.Blocker = {{2, 2, 1}, {0.05F, 2, 0.8F}};
+    narrow.SecondBlocker = {{2, 2, -1}, {0.05F, 2, 0.8F}};
+    renderer::FogDescription overlap = narrow;
+    overlap.SecondBlocker.CenterWorld.Z = 0.5F;
+    renderer::FogDescription unlit = narrow;
+    unlit.LightRangeMetres = 0;
+    renderer::FogDescription height = narrow;
+    height.HeightExtinctionPerMetre = 0.01F;
+    constexpr usize CASE_COUNT = 6;
+    const StaticArray<TimingCase, CASE_COUNT> cases{{
+        {"clear", {}},
+        {"solar", {}, DAY_SUN_ELEVATION_SINE, unlit},
+        {"lit", {}, DAY_SUN_ELEVATION_SINE, lit},
+        {"narrow", {}, DAY_SUN_ELEVATION_SINE, narrow},
+        {"overlap", {}, DAY_SUN_ELEVATION_SINE, overlap},
+        {"height + shaft", {}, DAY_SUN_ELEVATION_SINE, height},
+    }};
+    MeasureAtmosphere<SAMPLE_COUNT>(scene, cases);
 }
