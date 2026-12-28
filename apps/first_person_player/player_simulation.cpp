@@ -12,6 +12,8 @@ bool PlayerSimulation::Start(const graphics::renderer::AtmosphereDescription& at
 {
     const world::TickPolicy policy{ .TicksPerSecond = content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND };
     if ((Weather.IsMounted() == true && Weather.GetClimate().GetHeader().TicksPerSecond != policy.TicksPerSecond) ||
+        (WildlifeOrNull != nullptr && (WildlifeOrNull->IsStarted() == false || CanTraverseOrNull == nullptr ||
+                                       WildlifeOrNull->GetTrace().Tick != Weather.GetTick())) ||
         mDriver.Configure(policy) != world::Status::Success)
     {
         return false;
@@ -60,6 +62,12 @@ bool PlayerSimulation::advanceTick() noexcept
             return false;
         }
         mEventCount += eventCount;
+    }
+    if (WildlifeOrNull != nullptr && WildlifeOrNull->TryAdvance({ .Tick = mTick + 1, .Budget = WildlifeBudget },
+                                                                CanTraverseOrNull,
+                                                                WildlifeContextOrNull) == false)
+    {
+        return false;
     }
     ++mTick;
     return true;

@@ -53,6 +53,12 @@ public:
         mStructural = structural;
     }
 
+    /// Payload bytes reserved by owned arrays, excluding this object and allocator overhead.
+    [[nodiscard]] LUDUS_INLINE foundation::usize GetReservedBytes() const noexcept
+    {
+        return mSlots.GetCapacity() * sizeof(Slot) + mFree.GetCapacity() * sizeof(foundation::uint32);
+    }
+
 private:
     struct Slot final
     {

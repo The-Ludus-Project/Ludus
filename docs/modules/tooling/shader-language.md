@@ -415,6 +415,14 @@ RasterVarying result =
 };
 ```
 
+The Ludus preset packs complete call arguments from left to right at 120
+columns. It tries a compact call first, then aligns continued arguments under
+the first argument. For a direct assignment it also tries a line break after
+`=`. Fewer overflows win, then fewer lines, then an inline assignment.
+When the alignment would exceed 80 columns, the formatter prefers a shallower
+continuation. A nested call splits only when its entire argument cannot fit.
+See [SampleKnife at the width boundary](../../architecture/shader-formatting.md#the-authoring-test).
+
 A call whose named arguments start their own lines aligns the `=` characters of
 their operators, so the names, directions and values read as columns:
 
@@ -424,7 +432,33 @@ return RejectKnifeSample(
     reason   = SCENE_FAILURE_INVALID_ARGUMENT);
 ```
 
-Both sides stay explicit, also when they match.
+Both sides stay explicit, also when they match. The formatter drops optional
+padding if the group would exceed the limit.
+
+With a nonzero column limit, the printer aligns consecutive declarations,
+field semantics and assignments. A blank line, comment or directive ends the
+group. Short signatures stay compact. Wrapped signatures put each parameter
+on its own line with columns for qualifiers, types and names. The printer
+drops padding when the group would exceed the limit.
+
+Long conditions use leading logical operators. A wrapped `for` header
+puts each clause on its own line. Math breaks at weaker operators first,
+and a chain can break before a method or field while indexing and swizzles
+stay attached. Wrapped attributes keep their original brackets.
+
+A matrix constructor with one argument per scalar position uses one line
+per row, even for a small matrix. The formatter recognizes built-in names
+and counts arguments without resolving their types. Conversions and shorter
+vector-based lists use ordinary call packing. For example, the two rows
+of this rectangular matrix retain their input order.
+
+```c
+x = float32x2x3(  1, -20, 300,
+                -40,   5,  -6);
+```
+
+See the [preset examples](../../architecture/shader-formatting.md#reading-the-output)
+for conditional expressions, method chains and signatures.
 
 **Only whitespace changes.**
 - The formatter works on the unpreprocessed tokens and comments, not the syntax
@@ -437,11 +471,23 @@ Both sides stay explicit, also when they match.
 - Tests check these properties on fixed and random sources.
 
 **Current limits.**
-- Line breaks inside a statement are kept as written, with continuation lines
-  aligned after their open bracket. Long lines are not wrapped.
+- A comment, blank line or directive inside a list prevents repacking across it. Calls
+  within each conditional branch can still format independently.
+- Indivisible tokens, protected text and expressions without a supported
+  break can exceed the limit. Token spelling never changes. The printer
+  rejects nesting beyond 64 delimiters and output beyond 4 MiB.
+- Layout counts Unicode scalars in the source. Common combining accents and
+  variation selectors have zero width, CJK and common emoji take two columns.
+  This deterministic approximation does not depend on the editor font.
 - Directive lines are kept as written after the `#`.
 - A source that does not lex, such as one with an unterminated comment, is not
   formatted.
+
+On success, `FormatResult::Edits` describes each changed whitespace gap in
+original UTF-8 byte coordinates. Apply edits in reverse order using the
+replacement slices of `Text`. `ProtectedSpans` locates original comment and
+directive body bytes. A failed request produces neither edits nor formatted
+text. The printer verifies token and comment spellings before publishing.
 
 ### Inspect project formatting
 
@@ -469,16 +515,20 @@ before the C++ section. See the [inheritance example and preset](../../architect
 for nested mappings and the shader-specific options.
 
 The editor, language service and CLI use the same `ResolveFormatStyle` in
-`format_style.hpp`. The current LUSL printer applies `IndentWidth`,
-`ContinuationIndentWidth` and `PPIndentWidth` (1–32 spaces). The other
-properties describe the resolved style for inspection and future layout
-passes. In particular, setting `ColumnLimit` does not yet wrap a call.
+`format_style.hpp`. Preset version 3 applies `IndentWidth`,
+`ContinuationIndentWidth`, `TabWidth` and `PPIndentWidth` (1–32 spaces),
+`ColumnLimit` and `Ludus.Wrapping.MaxAlignmentColumn`. Set `ColumnLimit: 0`
+to keep authored breaks and disable automatic wrapping, declaration alignment and
+matrix grids. The engine repository uses this setting until
+the separate package migration. For a preview outside that policy, copy a
+source to an empty project and run `luslc format --root Project sample.lusl`.
+Other settings remain available for inspection.
 A configuration error stops formatting of that source. Correct the indicated
 file and line and request formatting again. The resolver rereads searched
 paths on demand, including missing candidates. A virtual file uses its
 authored path and an untitled buffer uses Ludus.
 
-Version 1 accepts UTF-8 block mappings with space indentation, single-line
+The resolver accepts UTF-8 block mappings with space indentation, single-line
 flow mappings, simple scalars, quoted strings without escapes and column
 lists in brackets or indented with dashes. Use one mapping in a shader file and separate clang language
 sections with `---`. Duplicate keys, tags, anchors, aliases and merge keys

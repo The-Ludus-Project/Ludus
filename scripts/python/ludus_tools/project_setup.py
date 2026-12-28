@@ -6,24 +6,27 @@ runs bootstrap hooks. Repair owns marked presets and local SDK overrides only.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
-from contextlib import nullcontext
+import sys
+from contextlib import nullcontext, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 
 from .buildlock import BuildTreeLock
-from .errors import BOOTSTRAP_STALE, INVALID_PROJECT, MISSING_TOOLS, ToolingError
+from .errors import (BOOTSTRAP_STALE, INVALID_PROJECT, MANIFEST_INVALID, MISSING_TOOLS,
+                     SDK_NOT_FOUND, UNRESOLVED_LOCK, ToolingError)
 from .identity import detect_msvc_version, load_prefix_manifest
 from .lockfile import parse_local_settings_file
 from .operations import PRESET_FLAVOR, locate_project, resolve_project
-from .resolve import compute_stamp, write_stamp
+from .resolve import Resolution, compute_stamp, write_stamp
 from .sdkstore import SdkStore
 from .descriptor import parse_descriptor_file
-from .engine_pin import validate_install_prefix
 from .native import (WINDOWS_CONFIGURATIONS, WINDOWS_TARGET, is_visual_studio_profile,
                      validate_target, visual_studio_configure_fields)
 from .toolchain import PINNED_LLVM_MAJOR
@@ -113,6 +116,27 @@ def run_command(argv, *, cwd, env):
         raise ToolingError("ConfigureFailed", (result.stdout[-4096:] + result.stderr[-4096:]).strip())
     print(result.stdout, end="")
     return result.stdout
+
+
+def run_preparation(argv, *, cwd, env):
+    """Run one engine preparation step for the CLI: a full engine build has no time limit.
+
+    Output goes to stderr as it is produced, so a long build shows progress and
+    ``--json`` keeps stdout for its result.
+    """
+    sys.stderr.flush()
+    result = subprocess.run(argv, cwd=cwd, env=env, stdout=sys.stderr, stderr=sys.stderr, check=False)
+    if result.returncode:
+        raise ToolingError("BuildFailed", f"Preparing the engine failed: '{_format_command_line(argv)}' exited with "
+                                          f"{result.returncode}; its output is above. The project was not changed. "
+                                          "Fix the reported problem and run the same command again.")
+    return ""
+
+
+def _format_command_line(argv) -> str:
+    """Quote ``argv`` so that it can be pasted into this host's shell."""
+    arguments = [str(argument) for argument in argv]
+    return subprocess.list2cmdline(arguments) if os.name == "nt" else shlex.join(arguments)
 
 
 def environment(root: Path) -> dict:
@@ -406,7 +430,12 @@ def check_project(path: Path, *, tooling_root: Path, profile: str | None = None,
     store = store or SdkStore()
     paths, descriptor, source = supported_project(path, profile)
     settings = setup_for_profile(read_object(paths.project_dir / ".ludus/setup.json"), descriptor.preset)
-    if not settings:
+    return _check_setup(path, paths, descriptor, source, settings, tooling_root, runner, cancel_check, store)
+
+
+def _check_setup(path, paths, descriptor, source, settings, tooling_root, runner, cancel_check, store):
+    """Validate the saved setup or a candidate before publishing its verification signature."""
+    if not settings.get("signature"):
         raise ToolingError(MISSING_TOOLS, "Project setup is missing; use Project > Repair Project Setup")
     resolved = resolve_project(path, store=store, profile=descriptor.preset, enforce_host_toolchain=False)
     sdk = resolved.resolution.prefix.resolve()
@@ -459,33 +488,95 @@ def check_project(path: Path, *, tooling_root: Path, profile: str | None = None,
             f"{warning}")
 
 
-def select_repair_sdk(path: Path, *, tooling_root: Path, prepare=None, store: SdkStore | None = None) -> Path:
-    """Reuse selected/locked engines; prepare the editor engine when needed.
+def _resolve_automatic_selection(path: Path, *, tooling_root: Path, profile: str,
+                                 store: SdkStore) -> tuple[Resolution | None, str]:
+    """Decide what automatic repair selects, without writing or building.
 
+    Returns the engine to keep, or ``None`` when this checkout's engine is to be
+    selected, with the reason if it replaces a selection. Raises when the
+    selection requires an explicit replacement.
+    """
+    from .engine_pin import diagnose_engine_pin, should_refresh_automatically
+    pin = diagnose_engine_pin(path, tooling_root=tooling_root, profile=profile, store=store)
+    if should_refresh_automatically(pin):
+        return None, pin.message
+    try:
+        return resolve_project(path, store=store, profile=profile, enforce_host_toolchain=False).resolution, ""
+    except ToolingError as exc:
+        if exc.code == UNRESOLVED_LOCK:
+            return None, ""
+        if pin is None or exc.code == SDK_NOT_FOUND:
+            raise  # Not a local selection, or the message already names the replacement.
+        raise ToolingError(exc.code, f"{exc.message}. The engine {pin.installation} was selected explicitly, so automatic "
+                                     "repair keeps it. Select another install with Project > Repair Project Setup or "
+                                     "'ludus project repair <project> --tools <Ludus checkout> --sdk <install>'.") from exc
+
+
+def select_repair_sdk(path: Path, *, tooling_root: Path, prepare=None, store: SdkStore | None = None,
+                      profile: str | None = None, report=print) -> Path | None:
+    """Return the local SDK to select, or None to keep resolving the release lock.
+
+    ``profile`` is the native profile being repaired (default: the project's).
     Explicit local overrides and release locks retain their existing precedence
-    when they point outside this tooling checkout: a corrupt, moved or
-    incompatible external selection requires an explicit replacement, and an
-    older external install is kept (Check Setup reports it). Installs below
-    ``<tooling>/out/install`` belong to this editor, so a stale or broken one is
-    rebuilt from this checkout and selected instead (``engine_pin``).
+    when they point outside this tooling checkout: a corrupt or incompatible
+    external selection requires an explicit replacement, and an older external
+    install is kept (Check Setup reports it). Engines the tooling manages, and a
+    selected folder that no longer exists, are replaced with this checkout's
+    engine (``engine_pin.should_refresh_automatically``).
     Called only by explicit repair, never by read-only project loading.
     """
     from .creation_engine import select_creation_sdk
-    from .engine_pin import diagnose_engine_pin, should_refresh_automatically
     store = store or SdkStore()
-    _, descriptor, _ = supported_project(path)
-    pin = diagnose_engine_pin(path, tooling_root=tooling_root, profile=descriptor.preset, store=store)
-    if should_refresh_automatically(pin):
-        print(f"Refreshing this editor's engine: {pin.message}")
-        return select_creation_sdk(tooling_root, profile=descriptor.preset, prepare=prepare, environ={},
-                                   store=store)
+    _, descriptor, _ = supported_project(path, profile)
+    selected, reason = _resolve_automatic_selection(path, tooling_root=tooling_root, profile=descriptor.preset, store=store)
+    if selected is not None:
+        return selected.prefix if selected.is_override else None
+    options = dict(profile=descriptor.preset, prepare=prepare, store=store, required_version=descriptor.engine.version)
+    if reason:
+        report(f"Refreshing this editor's engine: {reason}")
+        return select_creation_sdk(tooling_root, environ={}, **options)
+    return select_creation_sdk(tooling_root, **options)
+
+
+def describe_automatic_repair(path: Path, failure: ToolingError, *, tooling_root: Path, profile: str | None = None,
+                              store: SdkStore | None = None, runner=run_command) -> str:
+    """Name the ``ludus project repair`` command that fixes a failed check, or return "" when none does.
+
+    The command can be run as printed: it carries this operation's project,
+    tooling checkout, ``--profile`` and ``--store``. It is omitted when automatic
+    repair would refuse or fail for a reason that is already known, such as an
+    incompatible engine that was selected explicitly. Read-only.
+    """
+    from .creation_engine import checkout_engine_version, has_current_engine
+    store = store or SdkStore()
+    tooling_root = Path(tooling_root).resolve()
     try:
-        return resolve_project(path, store=store, profile=descriptor.preset,
-                               enforce_host_toolchain=False).resolution.prefix
-    except ToolingError as exc:
-        if exc.code != "UnresolvedLock":
-            raise
-    return select_creation_sdk(tooling_root, profile=descriptor.preset, prepare=prepare, store=store)
+        paths, descriptor, _ = supported_project(path, profile)
+        selected, _ = _resolve_automatic_selection(path, tooling_root=tooling_root, profile=descriptor.preset, store=store)
+        if selected is not None:
+            if failure.code not in (BOOTSTRAP_STALE, MISSING_TOOLS, MANIFEST_INVALID):
+                return ""  # Repair keeps this engine and would report the same failure.
+            configured = tools(tooling_root, needs_ninja=not is_visual_studio_profile(descriptor.preset))
+            with redirect_stdout(io.StringIO()):  # Only the outcome matters; the runner echoes tool output.
+                verify_tool_versions(configured, tooling_root, runner, environment(tooling_root),
+                                     selected.identity)
+        elif checkout_engine_version(tooling_root) != descriptor.engine.version:
+            return ""
+        elif descriptor.preset.startswith("windows-msvc-") and not has_current_engine(tooling_root, descriptor.preset, store):
+            return ""  # Windows engines are installed separately and selected with --sdk.
+        settings = setup_for_profile(read_object(paths.project_dir / ".ludus/setup.json"), descriptor.preset)
+    except (ToolingError, OSError):
+        return ""
+    argv = ["ludus", "--store", store.root.resolve(),
+            "project", "repair", Path(path).resolve(), "--tools", tooling_root,
+            *(["--profile", profile] if profile else [])]
+    web_sdk = settings.get("web_sdk")
+    if web_sdk and not Path(web_sdk).is_dir():
+        return (f"The saved browser SDK {web_sdk} no longer exists. Add --web-sdk <install> to select another one, "
+                f"or repair the desktop setup only: {_format_command_line([*argv, '--no-web'])}")
+    if selected is not None and failure.code == MANIFEST_INVALID:
+        return ""  # An existing but invalid browser SDK needs an explicit replacement.
+    return f"Repair it with: {_format_command_line(argv)}"
 
 
 def prepare_local_presets(source, configured, records, build_type, *, keep_web, standalone=False):
@@ -549,18 +640,19 @@ def repair_project(path: Path, *, tooling_root: Path, sdk: Path | None = None,
 
 def _repair_project(path, paths, descriptor, source, tooling_root, sdk, web_sdk,
                     disable_web, runner, cancel_check, store):
-    if sdk is None:
-        sdk = resolve_project(path, store=store, profile=descriptor.preset, enforce_host_toolchain=False).resolution.prefix
-    sdk = sdk.resolve()
-    # Reject build folders and empty folders before any project file is touched.
-    validate_install_prefix(sdk)
-    resolved = resolve_project(path, store=store, cli_sdk_prefix=sdk, profile=descriptor.preset, enforce_host_toolchain=False)
+    resolved = resolve_project(path, store=store, cli_sdk_prefix=sdk.resolve() if sdk is not None else None,
+                               profile=descriptor.preset, enforce_host_toolchain=False)
+    sdk = resolved.resolution.prefix.resolve()
     identity = resolved.resolution.identity
     validate_native_identity(identity, descriptor)
     all_settings = read_object(paths.project_dir / ".ludus/setup.json")
     previous = setup_for_profile(all_settings, descriptor.preset)
     if not disable_web and web_sdk is None and previous.get("web_sdk"):
         web_sdk = Path(previous["web_sdk"])
+        if not web_sdk.is_dir():
+            raise ToolingError(SDK_NOT_FOUND, f"The saved browser SDK {web_sdk} no longer exists. Select another one "
+                                              "(--web-sdk <install>), or repair the desktop setup only (--no-web); "
+                                              "Project > Repair Project Setup offers both")
     if web_sdk:
         web_sdk = web_sdk.resolve()
         _validate_web_sdk(tooling_root, web_sdk, identity)
@@ -571,9 +663,10 @@ def _repair_project(path, paths, descriptor, source, tooling_root, sdk, web_sdk,
     # The library contents a verified repair builds against; they must not move while it runs.
     library_stamps = {prefix: compute_stamp(Path(prefix)) for prefix in stamps}
     local, ide = prepare_local_presets(source, configured, records, resolved.build_type,
-                                       keep_web=identity.target_triple == WINDOWS_TARGET)
-    local_settings = parse_local_settings_file(paths.local_settings_path)
-    local_settings.set_override(target=identity.target_triple, flavor=identity.flavor, prefix=str(sdk))
+                                       keep_web=not disable_web or identity.target_triple == WINDOWS_TARGET)
+    if resolved.resolution.is_override:
+        local_settings = parse_local_settings_file(paths.local_settings_path)
+        local_settings.set_override(target=resolved.target, flavor=identity.flavor, prefix=str(sdk))
     env = environment(tooling_root)
     env["LUDUS_SDK_PREFIX"] = sdk.as_posix()
     cancel_check()
@@ -583,6 +676,9 @@ def _repair_project(path, paths, descriptor, source, tooling_root, sdk, web_sdk,
     if all_settings.get("signature"):
         profiles[old_profile] = {key: all_settings.get(key, "") for key in ("signature", "web_sdk")}
     profiles.pop(descriptor.preset, None)
+    if previous.get("web_sdk"):
+        # Keep the last saved browser choice for retries, without claiming verification.
+        profiles[descriptor.preset] = {"web_sdk": previous["web_sdk"]}
     setup_path = paths.project_dir / ".ludus/setup.json"
     # Own the selected native tree for the complete configure/build/test sequence.
     with BuildTreeLock(resolved.paths.build_dir):
@@ -599,9 +695,10 @@ def _repair_project(path, paths, descriptor, source, tooling_root, sdk, web_sdk,
         # Machine CMake paths belong to ignored presets, not tracked IDE files.
         ide.pop("cmake.cmakePath", None)
         write_object(source / ".vscode/settings.json", ide)
-        # A store entry a project selects is never removed while the project selects it.
-        with store.select_engine(sdk, paths.project_dir):
-            write_object(paths.local_settings_path, json.loads(local_settings.serialize()))
+        # A locked release must keep following the committed digest on subsequent operations.
+        if resolved.resolution.is_override:
+            with store.select_engine(sdk, paths.project_dir):
+                write_object(paths.local_settings_path, local_settings.to_json())
         ignore = source / ".gitignore"
         contents = ignore.read_text() if ignore.exists() else ""
         for entry in ("/CMakeUserPresets.json", "/.ludus/", "/assets/.scene-writer.lock", ".DS_Store"):
@@ -631,9 +728,10 @@ def _repair_project(path, paths, descriptor, source, tooling_root, sdk, web_sdk,
             raise ToolingError("StampChanged", "SDK changed during repair; retry with stable inputs")
         # A verified repair replaces the old mutable-SDK stamp, allowing the
         # ordinary Editor/CLI configure path to use the updated SDK afterward.
-        write_stamp(resolved.paths.build_dir, resolved.resolution)
         state = {"signature": _signature(configured, records, stamps), "web_sdk": str(web_sdk) if web_sdk else ""}
+        message = _check_setup(path, paths, descriptor, source, state, tooling_root, runner, cancel_check, store)
+        cancel_check()
+        write_stamp(resolved.paths.build_dir, resolved.resolution)
         profiles[descriptor.preset] = state
         write_object(setup_path, dict(state, profile=descriptor.preset, profiles=profiles))
-    return check_project(path, tooling_root=tooling_root, profile=descriptor.preset, runner=runner, cancel_check=cancel_check,
-                         store=store)
+    return message

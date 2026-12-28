@@ -17,6 +17,11 @@ namespace ludus::content::environment_pack
 {
 namespace parsing = foundation::parsing;
 
+/// Canonical lowercase hexadecimal digest shared by project pins and locks.
+using DigestText = foundation::StaticString<2 * sizeof(content::Digest::Data)>;
+[[nodiscard]] DigestText FormatDigest(const content::Digest& digest) noexcept;
+[[nodiscard]] bool TryParseDigest(std::string_view text, content::Digest& outDigest) noexcept;
+
 /// Reads members of one source document and reports each problem with its path.
 class SourceReader final
 {

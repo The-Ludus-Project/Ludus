@@ -853,6 +853,9 @@ private:
     foundation::Array<JointSlot> mJoints;
     foundation::Array<JointState> mJointStates;
     usize mJointStateCount = 0;
+    // Detection scratch rebuilt from live joints and due commands, never checkpointed.
+    foundation::Array<uint64> mSuppressedBodyPairs;
+    usize mSuppressedBodyPairCount = 0;
     foundation::Array<SleepComponent> mSleepComponents;
     foundation::Array<SleepState> mSleepStates;
     usize mSleepStateCount = 0;

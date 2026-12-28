@@ -239,6 +239,7 @@ uint64 RigidWorld::ComputeStateHash() const noexcept
         hasher.Add(description.DampingRatio);
         hasher.Add(description.BreakForceNewtons);
         hasher.Add(description.BreakTorqueNewtonMeters);
+        hasher.Add(static_cast<uint64>(description.ShouldCollideConnected));
         hasher.Add(static_cast<uint64>(slot.FirstTeleportRevision));
         hasher.Add(static_cast<uint64>(slot.SecondTeleportRevision));
         hasher.Add(static_cast<uint64>(slot.RowCount));

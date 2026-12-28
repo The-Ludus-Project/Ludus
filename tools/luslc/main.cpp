@@ -50,6 +50,7 @@ const std::string_view USAGE =
     "       luslc lsp    [--root DIR] [--include-directory DIR]... [--style strict|warn|off]\n"
     "                    [--argument-bindings compatible|directional] [--define NAME=VALUE]...\n"
     "                    [--translation-unit SOURCE]\n"
+    "format wraps shaders at ColumnLimit (default 120). Set ColumnLimit to 0 in .lusl-format to keep authored breaks.\n"
     "--show-style lists the Ludus preset and inherited shader properties with their origins, without edits.\n"
     "SOURCE, FILE and --include-directory are '/'-separated paths relative to --root (default: the\n"
     "current directory). Calls with an out or inout parameter name every argument: 'name = input',\n"

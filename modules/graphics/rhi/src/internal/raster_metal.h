@@ -399,7 +399,10 @@ struct MetalShaderPreparation final : NativePreparationTask
                 options.languageVersion = MTLLanguageVersion2_4;
                 if (Shader.Info.Stage == ShaderStage::Compute)
                 {
-                    internal::ConfigureMetalComputeLibrary(options);
+                    internal::ConfigureMetalComputeLibrary(options,
+                                                           Shader.Info.ShouldUseMetalDefaultOptimization == true
+                                                               ? MTLLibraryOptimizationLevelDefault
+                                                               : MTLLibraryOptimizationLevelSize);
                 }
                 libraryOrNull = CompileMetalLibrary(DeviceOrNull, SourceOrNull, options, &errorOrNull);
             }

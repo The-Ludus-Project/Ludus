@@ -26,10 +26,12 @@ public:
     {
     }
 
-    [[nodiscard]] bool Resolve(const EnvironmentPackLibrary& library, EnvironmentResolution& outResolution) noexcept
+    [[nodiscard]] bool Resolve(const EnvironmentPackLibrary& library,
+                               EnvironmentVersionPreference preference,
+                               EnvironmentResolution& outResolution) noexcept
     {
         mPlan.Profile = mProject.Profile;
-        if (loadPacks(library) == false || readProject() == false)
+        if (loadPacks(library, preference) == false || readProject() == false)
         {
             return false;
         }
@@ -62,10 +64,11 @@ private:
         return owner == PROJECT_OWNER ? std::string_view("the project") : mPlan.Packs[owner].GetManifest().Id.GetView();
     }
 
-    [[nodiscard]] bool loadPacks(const EnvironmentPackLibrary& library) noexcept
+    [[nodiscard]] bool loadPacks(const EnvironmentPackLibrary& library,
+                                 EnvironmentVersionPreference preference) noexcept
     {
         foundation::Array<const EnvironmentPackEntry*> selection;
-        if (SelectPacks(mProject, library, selection, mFindings) == false)
+        if (SelectPacks(mProject, library, selection, preference, mFindings) == false)
         {
             return false;
         }
@@ -83,7 +86,7 @@ private:
                 return false;
             }
         }
-        return isOk;
+        return isOk == true && VerifyPins(mProject, mPlan.Packs, mFindings) == true;
     }
 
     [[nodiscard]] bool readProject() noexcept
@@ -95,7 +98,12 @@ private:
         {
             isOk = ReadPalette(mProjectRoot, mProject.Palette.View(), bytes, mOverrides, mFindings);
         }
-        if (mProject.Palette.Length > 0 || mProject.Materials.IsEmpty() == false)
+        mPlan.Seed = mProject.Seed;
+        if (ApplyPresetSources(mProject, mPlan.Packs, mOverrides, mPlan.Recipe, mFindings) == false)
+        {
+            return false;
+        }
+        if (mOverrides.Bindings.IsEmpty() == false || mProject.Materials.IsEmpty() == false)
         {
             isOk = ReadInventory(mProjectRoot, bytes, mProjectInventory, mFindings) == true && isOk == true;
         }
@@ -236,6 +244,26 @@ private:
         return PROJECT_OWNER;
     }
 
+    /// A portable override can reuse any selected pack's asset, even in a project with an empty catalog.
+    /// Attribute it to the supplying pack so its closure, notices and restrictions follow the override.
+    [[nodiscard]] usize findOverrideOwner(std::string_view id, bool isAudio = false) const noexcept
+    {
+        if (mProject.RecipeSource.IsEmpty() == false || mProject.PaletteSource.IsEmpty() == false)
+        {
+            for (usize pack = 0; pack < mPlan.Packs.GetSize(); ++pack)
+            {
+                const PackContents& contents = mPlan.Packs[pack];
+                const bool hasResource = isAudio == true ? contents.AudioCatalog.Find(id) != nullptr
+                                                         : FindInventoryRecord(contents.Inventory, id) != nullptr;
+                if (hasResource == true)
+                {
+                    return pack;
+                }
+            }
+        }
+        return PROJECT_OWNER;
+    }
+
     void rejectMissingAsset(const PackBindingPath& binding, std::string_view id, bool isProject) noexcept
     {
         if (isProject == true)
@@ -269,9 +297,9 @@ private:
         for (const procedural::BiomePaletteAsset& asset : source.Assets)
         {
             const std::string_view id = asset.Resource.View();
-            const usize owner = provider == PROJECT_OWNER ? PROJECT_OWNER : findOwner(provider, id);
-            const bool isPresent = provider == PROJECT_OWNER ? FindInventoryRecord(mProjectInventory, id) != nullptr
-                                                             : owner != PROJECT_OWNER;
+            const usize owner = provider == PROJECT_OWNER ? findOverrideOwner(id) : findOwner(provider, id);
+            const bool isPresent = owner != PROJECT_OWNER ||
+                                   (provider == PROJECT_OWNER && FindInventoryRecord(mProjectInventory, id) != nullptr);
             if (isPresent == false)
             {
                 rejectMissingAsset(binding.Name, id, provider == PROJECT_OWNER);
@@ -279,7 +307,7 @@ private:
             }
             if (check(binding.Assets.TryAdd({ .Resource = asset.Resource, .Weight = asset.Weight, .Owner = owner })) ==
                     false ||
-                check(addInventory(provider == PROJECT_OWNER ? mProjectInventory : mPlan.Packs[owner].Inventory, id)) ==
+                check(addInventory(owner == PROJECT_OWNER ? mProjectInventory : mPlan.Packs[owner].Inventory, id)) ==
                     false)
             {
                 return false;
@@ -419,7 +447,7 @@ private:
     [[nodiscard]] bool addNamedBinding(usize provider,
                                        std::string_view prefix,
                                        const PackIdentifier& id,
-                                       const content::ResourceId* resourceOrNull,
+                                       const BoundAsset* assetOrNull,
                                        bool& outIsAdded) noexcept
     {
         EnvironmentBinding binding{};
@@ -437,8 +465,7 @@ private:
             }
             return true;
         }
-        if (resourceOrNull != nullptr &&
-            check(binding.Assets.TryAdd({ .Resource = *resourceOrNull, .Weight = 1, .Owner = provider })) == false)
+        if (assetOrNull != nullptr && check(binding.Assets.TryAdd(*assetOrNull)) == false)
         {
             return false;
         }
@@ -485,48 +512,60 @@ private:
         return mFindings.IsOk();
     }
 
-    [[nodiscard]] bool bindAudio() noexcept
+    [[nodiscard]] bool bindCue(usize provider, const PackAudio& cue) noexcept
     {
+        const usize owner = provider == PROJECT_OWNER ? findOverrideOwner(cue.Resource.View(), true) : provider;
+        const BoundAsset asset{ .Resource = cue.Resource, .Owner = owner };
         bool isAdded = false;
-        mFindings.SetPack({});
-        for (const PackAudio& cue : mProject.Audio)
+        if (addNamedBinding(provider, AUDIO_PREFIX, cue.Id, &asset, isAdded) == false)
+        {
+            return false;
+        }
+        if (isAdded == false)
+        {
+            return true;
+        }
+        setPack(owner);
+        if (owner == PROJECT_OWNER)
         {
             foundation::Array<EnvironmentAudioResource> ignored;
-            if (ReadAudioClosure(mProjectRoot, {}, mProjectAudio, cue, ignored, mFindings) == true &&
-                addNamedBinding(PROJECT_OWNER, AUDIO_PREFIX, cue.Id, &cue.Resource, isAdded) == false)
+            return ReadAudioClosure(mProjectRoot, {}, mProjectAudio, cue, ignored, mFindings);
+        }
+        const PackContents& contents = mPlan.Packs[owner];
+        if (ReadAudioClosure(contents.GetEntry().Root.GetView(),
+                             contents.GetManifest().Id,
+                             contents.AudioCatalog,
+                             cue,
+                             mPlan.Audio,
+                             mFindings) == false)
+        {
+            return false;
+        }
+        while (mPlan.AudioOwners.GetSize() < mPlan.Audio.GetSize())
+        {
+            if (check(mPlan.AudioOwners.TryAdd(owner)) == false)
             {
                 return false;
             }
         }
+        return true;
+    }
+
+    [[nodiscard]] bool bindAudio() noexcept
+    {
+        bool isOk = true;
+        for (const PackAudio& cue : mProject.Audio)
+        {
+            isOk = bindCue(PROJECT_OWNER, cue) == true && isOk == true;
+        }
         for (usize pack = 0; pack < mPlan.Packs.GetSize(); ++pack)
         {
-            const PackContents& contents = mPlan.Packs[pack];
-            for (const PackAudio& cue : contents.GetManifest().Audio)
+            for (const PackAudio& cue : mPlan.Packs[pack].GetManifest().Audio)
             {
-                if (addNamedBinding(pack, AUDIO_PREFIX, cue.Id, &cue.Resource, isAdded) == false)
-                {
-                    return false;
-                }
-                setPack(pack);
-                if (isAdded == true && ReadAudioClosure(contents.GetEntry().Root.GetView(),
-                                                        contents.GetManifest().Id,
-                                                        contents.AudioCatalog,
-                                                        cue,
-                                                        mPlan.Audio,
-                                                        mFindings) == false)
-                {
-                    continue;
-                }
-                while (mPlan.AudioOwners.GetSize() < mPlan.Audio.GetSize())
-                {
-                    if (check(mPlan.AudioOwners.TryAdd(pack)) == false)
-                    {
-                        return false;
-                    }
-                }
+                isOk = bindCue(pack, cue) == true && isOk == true;
             }
         }
-        return mFindings.IsOk();
+        return isOk == true && mFindings.IsOk() == true;
     }
 
     /// Whether a binding uses a resource. One ID names the same content in every store, so the project may bind a mesh
@@ -630,13 +669,16 @@ private:
                                  {"Name a bound mesh, or remove the entry."});
                 continue;
             }
-            if (FindInventoryRecord(mProjectInventory, entry.Material.View()) == nullptr)
+            const usize owner = findOverrideOwner(entry.Material.View());
+            const foundation::Array<procedural::BiomeAssetRecord>& inventory =
+                owner == PROJECT_OWNER ? mProjectInventory : mPlan.Packs[owner].Inventory;
+            if (FindInventoryRecord(inventory, entry.Material.View()) == nullptr)
             {
                 rejectMissingAsset(binding.Name, entry.Material.View(), true);
                 continue;
             }
-            if (checkKind(mProjectInventory, binding.Name, entry.Material.View(), MATERIAL_KIND) == true &&
-                (check(binding.Assets.TryAdd({ .Resource = entry.Material })) == false ||
+            if (checkKind(inventory, binding.Name, entry.Material.View(), MATERIAL_KIND) == true &&
+                (check(binding.Assets.TryAdd({ .Resource = entry.Material, .Owner = owner })) == false ||
                  check(mPlan.Bindings.TryAdd(std::move(binding))) == false))
             {
                 return false;
@@ -1030,7 +1072,8 @@ PackStatus ResolveEnvironment(std::string_view projectRoot,
                               const EnvironmentProject& project,
                               const EnvironmentPackLibrary& library,
                               EnvironmentResolution& outResolution,
-                              PackFindings& outFindings) noexcept
+                              PackFindings& outFindings,
+                              EnvironmentVersionPreference preference) noexcept
 {
     FindingCollector findings(outFindings);
     if (projectRoot.empty() == true)
@@ -1038,7 +1081,7 @@ PackStatus ResolveEnvironment(std::string_view projectRoot,
         return PackStatus::InvalidArgument;
     }
     Resolver resolver(projectRoot, project, findings);
-    const bool isResolved = resolver.Resolve(library, outResolution);
+    const bool isResolved = resolver.Resolve(library, preference, outResolution);
     const PackStatus status = findings.GetStatus();
     // A failure without a finding can only be storage that a bounded text could not hold.
     return isResolved == false && status == PackStatus::Success ? PackStatus::AllocationFailed : status;

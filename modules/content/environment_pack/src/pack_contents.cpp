@@ -394,4 +394,68 @@ bool LoadPackContents(const EnvironmentPackEntry& entry,
     }
     return isOk;
 }
+
+bool ApplyPresetSources(const EnvironmentProject& project,
+                        foundation::Array<PackContents>& inoutPacks,
+                        procedural::BiomePalette& inoutOverrides,
+                        PackIdentifier& outRecipe,
+                        FindingCollector& inoutFindings) noexcept
+{
+    outRecipe = {};
+    procedural::BiomeSourceReport report{};
+    if (project.PaletteSource.IsEmpty() == false)
+    {
+        procedural::BiomePalette palette{};
+        const procedural::BiomeStatus status =
+            procedural::TryReadBiomePaletteSource(project.PaletteSource.GetView(), palette, report);
+        if (status != procedural::BiomeStatus::Success)
+        {
+            return IsBiomeRead(status, report, "palette_source", inoutFindings);
+        }
+        const usize localCount = inoutOverrides.Bindings.GetSize();
+        for (const procedural::BiomePaletteBinding& binding : palette.Bindings)
+        {
+            bool hasLocal = false;
+            for (usize i = 0; i < localCount; ++i)
+            {
+                const procedural::BiomePaletteBinding& local = inoutOverrides.Bindings[i];
+                hasLocal = hasLocal == true || (AreSameId(local.Biome, binding.Biome) == true &&
+                                                AreSameId(local.Slot, binding.Slot) == true);
+            }
+            if (hasLocal == false && inoutOverrides.Bindings.TryAdd(binding) == false)
+            {
+                inoutFindings.FailAllocation();
+                return false;
+            }
+        }
+    }
+    if (project.RecipeSource.IsEmpty() == true)
+    {
+        return true;
+    }
+    procedural::BiomeClassificationRecipe recipe{};
+    const procedural::BiomeStatus status =
+        procedural::TryReadBiomeRecipeSource(project.RecipeSource.GetView(), recipe, report);
+    if (status != procedural::BiomeStatus::Success)
+    {
+        return IsBiomeRead(status, report, "recipe_source", inoutFindings);
+    }
+    for (PackContents& pack : inoutPacks)
+    {
+        for (procedural::BiomeClassificationRecipe& original : pack.Recipes)
+        {
+            if (AreSameId(original.Id, recipe.Id) == true)
+            {
+                outRecipe = recipe.Id;
+                original = foundation::Move(recipe);
+                return true;
+            }
+        }
+    }
+    inoutFindings.Reject(PackFindingCode::MissingReference,
+                         {"recipe_source"},
+                         {"No selected pack supplies recipe '", recipe.Id, "'."},
+                         {"Select its pack or choose a recipe from the selected releases."});
+    return false;
+}
 } // namespace ludus::content::environment_pack

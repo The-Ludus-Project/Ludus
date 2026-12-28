@@ -1367,8 +1367,26 @@ collide in Play.
    rebuilt chunk count; while a rebuild is pending or fails, the viewport keeps
    the previously published revision, and rejected edits report their cause and
    fix directly in the panel.
-6. Save and reopen the World. Saving writes the edited cells atomically back to
-   the cooked `.luvox` asset so reopening restores the exact edited grid.
+6. Save and reopen the World. Saving writes the World and the edited cells
+   together. If either write fails, both files keep their previous versions, your
+   edits stay open and the message names the file. Fix the cause and save again.
+
+The panel lists the other saved Worlds and entities that use the same asset.
+Saving changes the grid for all of them. Choose **Private Copy** to write the
+cells to a new asset, such as `blocks-copy.luvox`, and use it for this entity
+alone. Undo returns the entity and your open cells to the shared asset; the
+copied file stays.
+
+If another Editor or program changed the asset since you opened it, Save writes
+nothing and offers **Save Private Copy**, which keeps both versions. **Cancel**
+keeps your draft open.
+
+If the Editor stops during a save, opening the World offers **Finish Save**,
+which writes the saved World and grid, or **Restore Previous**, which discards
+that save. If either file changed in the meantime, **Keep Both Versions** writes
+the unfinished save to separate `-unfinished` files. See the
+[recovery contract](../architecture/voxel-worlds.md#recovery-contract) for each
+case and its limits.
 
 The **Mixed geometry** ray template traces the grid natively and displays base
 color plus emission. Surfaces that the World's first directional light does not
@@ -2327,7 +2345,9 @@ private Qt presentation model, not an installed engine API or serialization ABI.
 
 ### Save, recovery and scope
 
-Schema loading and opening are read-only. World files must be regular files in
+Schema loading and opening are read-only, except that opening a World whose
+[save with a voxel grid](#place-a-voxel-grid) was interrupted first asks how to
+settle its `.ludus-save` record. World files must be regular files in
 the source folder; symlinks and symlinked ancestors are refused. The schema is
 frozen while a world is open. Save refuses a missing/changed schema, a changed
 world source or a cooperative editor lock, keeping edits and history available.

@@ -8,6 +8,7 @@ TEST_MODULES = (
     "test_ci",
     "test_batch_ci",
     "test_batch_evidence",
+    "test_batch_replay",
     "test_batch_start",
     "test_batch_outcome",
     "test_develop_health",

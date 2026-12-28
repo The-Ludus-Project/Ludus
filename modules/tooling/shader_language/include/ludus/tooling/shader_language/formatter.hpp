@@ -13,6 +13,21 @@
 /// The canonical LUSL source formatter; docs/modules/tooling/shader-language.md describes its rules.
 namespace ludus::tooling::shader_language
 {
+/// Half-open byte range in the original UTF-8 input.
+struct FormatSpan final
+{
+    foundation::usize Offset = 0; ///< First byte, or end of input for an insertion.
+    foundation::usize Size = 0;   ///< Number of bytes.
+};
+
+/// Replace a whitespace gap in the original snapshot with bytes borrowed from FormatResult::Text.
+struct FormatEdit final
+{
+    FormatSpan Original;                     ///< Range to remove from the original input.
+    foundation::usize ReplacementOffset = 0; ///< First replacement byte in the result.
+    foundation::usize ReplacementSize = 0;   ///< Byte count, zero for a deletion.
+};
+
 /// @brief Output of FormatSource.
 struct FormatResult final
 {
@@ -20,6 +35,10 @@ struct FormatResult final
     Status Outcome = Status::InvalidRequest;
     /// The formatted source on Ready, ending in one line break unless empty; empty otherwise.
     foundation::Array<char> Text;
+    /// Ordered, disjoint original-coordinate edits. Apply from last to first. Empty on failure or no change.
+    foundation::Array<FormatEdit> Edits;
+    /// Verbatim comment and directive body ranges in source order. Empty on failure.
+    foundation::Array<FormatSpan> ProtectedSpans;
     /// Lexical problems that prevented formatting. Locations use file index zero.
     foundation::Array<Diagnostic> Diagnostics;
     /// Number of diagnostics found after `Diagnostics` reached MAX_DIAGNOSTICS.
@@ -33,19 +52,20 @@ struct FormatResult final
 /// formatting it again changes nothing. The style follows the repository's C++ formatting:
 /// four-space indentation, braces on their own lines, indented `case` labels, single spaces around
 /// binary operators, directives indented after `#` by conditional depth, and at most one blank
-/// line. Line breaks inside statements are kept as written; long lines are not wrapped.
+/// line. At 120 columns the printer packs calls, wraps signatures and expressions, aligns declaration
+/// groups and lays out full scalar matrix constructors by row. Comments and directives constrain reflow.
 ///
 /// Deterministic and reentrant.
 /// @param text UTF-8 source without zero bytes, at most `shader_compiler::MAX_SOURCE_BYTES` bytes.
 /// @param outResult Receives the result; any previous contents are replaced.
 /// @return The same value as `outResult.Outcome`: InvalidRequest for text outside those bounds,
 /// Failed when the source does not lex (an unterminated comment or string, for example) or the
-/// formatted text would exceed the byte bound.
+/// formatted text would exceed the byte bound, nesting exceeds MAX_SYNTAX_DEPTH or verification fails.
 [[nodiscard]] Status FormatSource(std::string_view text, FormatResult& outResult) noexcept;
 
 struct FormatStyle;
-/// Format a borrowed UTF-8 source with a resolved LUSL style. The current printer consumes block,
-/// continuation and directive indentation. Other layout choices remain available for inspection.
+/// Format a borrowed UTF-8 source with a resolved LUSL style. ColumnLimit zero retains authored breaks.
+/// Otherwise layout uses the resolved column limit, alignment threshold and continuation indent.
 /// The same input limits and result guarantees as FormatSource apply. An unresolved or non-LUSL
 /// style returns InvalidRequest and clears the output. The caller retains both inputs until return.
 [[nodiscard]] Status

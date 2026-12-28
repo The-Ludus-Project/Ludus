@@ -1044,6 +1044,17 @@ class WorkflowTargetTests(unittest.TestCase):
     TARGET_NAME = re.compile(r"[A-Za-z_]\w*")
     CMAKE_NAME = re.compile(r"ludus_[\w${}]*")
 
+    # CLI executables such as luslc need not have the ludus_ prefix. Require
+    # a declaration so a reference to a removed tool cannot satisfy the check.
+    EXECUTABLE = re.compile(r"^[ \t]*add_executable\s*\(\s*([A-Za-z_]\w*)(?=\s|\))", re.MULTILINE)
+
+    def test_unprefixed_executables_need_a_complete_declaration_name(self):
+        declarations = ("  add_executable(luslc main.cpp)\n"
+                        "# add_executable(obsolete main.cpp)\n"
+                        "add_executable(another-tool main.cpp)\n"
+                        "target_link_libraries(removed PRIVATE example)\n")
+        self.assertEqual(self.EXECUTABLE.findall(declarations), ["luslc"])
+
     def defined_target_patterns(self) -> list[re.Pattern[str]]:
         listing = subprocess.run(["git", "-C", str(self.ROOT), "ls-files", "*CMakeLists.txt", "*.cmake"],
                                  capture_output=True, text=True, check=True)
@@ -1052,6 +1063,7 @@ class WorkflowTargetTests(unittest.TestCase):
             if name:
                 text = (self.ROOT / name).read_text(encoding="utf-8", errors="replace")
                 names.update(self.CMAKE_NAME.findall(text))
+                names.update(self.EXECUTABLE.findall(text))
         # Generated names such as ludus_${name}_control_child match any expansion.
         return [re.compile(re.sub(r"\\\$\\\{\w+\\\}", r"\\w+", re.escape(name)) + r"\Z") for name in names]
 

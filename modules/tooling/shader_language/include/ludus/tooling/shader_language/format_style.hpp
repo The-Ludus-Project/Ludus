@@ -13,7 +13,7 @@
 namespace ludus::tooling::shader_language
 {
 /// Increment when the Ludus defaults or the interpretation of an option changes.
-inline constexpr foundation::uint32 FORMAT_STYLE_VERSION = 1;
+inline constexpr foundation::uint32 FORMAT_STYLE_VERSION = 3;
 /// Maximum UTF-8 bytes in a dotted option name.
 inline constexpr foundation::usize MAX_STYLE_KEY_BYTES = 128;
 /// Maximum UTF-8 bytes in one scalar, serialized list or repair.

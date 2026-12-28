@@ -286,10 +286,14 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
 
     // Detection comes before any mutation. It reads the poses the last tick published and writes only scratch, so
     // a tick whose contacts do not fit the reserved tables ends here with no pose, velocity, command or cached
-    // contact changed. Commit changes velocities only, and contact geometry depends on poses alone.
+    // contact changed. Preview this tick's joint changes for both discrete detection and continuous sweeps.
+    const bool hasContacts = world.mSettings.MaxContactPairs > 0;
+    if (hasContacts == true || world.mContinuousBodyCount > 0)
+    {
+        RigidWorldJoints::PrepareContactFilter(world);
+    }
     // The solver's rows and islands are counted in the same phase, from the same contacts, so their exhaustion is
     // reported before anything changes too.
-    const bool hasContacts = world.mSettings.MaxContactPairs > 0;
     const bool isSolving = RigidWorldSolver::IsSolving(world);
     if (hasContacts == true)
     {

@@ -307,7 +307,7 @@ contract and its tests.
 | BeginTick | Accepted completion batch, previous spawn outcomes, `TickInput`, due timers if used | Clear tick-local queues, apply valid owned results, consume outcomes, snapshot due timer records, capture previous transforms. |
 | Intent | Active player/AI state, input, current positions | Movement/attack intent, timers, AI state. |
 | Motion and collision | Intents, motion, transforms, level geometry | Current transforms/velocities and typed collision/trigger events. |
-| Player pose (World Demo) | Active player, prepared clip, fixed step | Advance playback and evaluate the component pose. Stage the weapon tip for this tick. |
+| Player pose (World Demo) | Active player, prepared clip, fixed step | Advance playback and evaluate the component pose. Stage the weapon tip and its radial reach through the [native modifier pipeline](skeletal-animation.md#a4-native-modifiers). |
 | Gameplay consequences | Collision/attack events, required joints, health, objectives | Damage, rewards, outcomes, pending-destroy flags, spawn/destroy commands, presentation requests. |
 | Commit | Recorded structural commands | Preflight then publish complete spawns/removals, invalidate destroyed handles, produce next-tick spawn outcomes. |
 | EndTick | Updated world and staged presentation requests | Validate optional debug invariants, publish completed tick number, tick trace, and this tick's presentation requests. |
@@ -428,6 +428,11 @@ to gameplay. This introduces roughly one simulation tick of visual delay, a
 chosen smoothness tradeoff. Teleports, newly spawned entities, and explicit
 discontinuities use equal previous/current values. UI and cosmetic effects may
 use separate presentation state.
+
+[World Data extraction](../development/render-graph-authoring.md#refresh-world-data-after-world-transforms)
+runs here, after interpolation and before view admission, so records use the
+same poses as visibility. It reads no clock. The host reports each presented
+pose that changed, and a paused frame reports none.
 
 For the GameHost boundary, see the proposed
 [hosted World presentation contract](../decisions/0028-hosted-world-presentation.md).

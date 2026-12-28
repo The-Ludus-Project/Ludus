@@ -171,7 +171,7 @@ class DecisionTests(unittest.TestCase):
         lost = batch(42, job("native / macOS", "cancelled", runner_name=""), job(GATE, "failure"), conclusion="cancelled")
         with mock.patch("batch_ci.run_awaiting_retry", return_value=42) as awaited:
             self.assert_waits(Client(lost, annotations=[batch_ci.ACQUISITION_MESSAGE]), "about to retry", completed=42)
-            awaited.assert_called_once_with(mock.ANY, 1000)
+            awaited.assert_called_once_with(mock.ANY, 1000, now=None)
         with mock.patch("batch_ci.run_awaiting_retry", return_value=None):
             self.assertTrue(self.decide(Client(lost, annotations=[batch_ci.ACQUISITION_MESSAGE]), completed=42)[0])
             # A real failure beside the lost runner still needs its fix.

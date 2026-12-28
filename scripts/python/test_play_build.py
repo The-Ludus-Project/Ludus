@@ -134,6 +134,8 @@ class ToolingTests(unittest.TestCase):
             self.assertEqual(plan.env["LUDUS_SDK_PREFIX"], str(sdk.resolve()))
             argv = editor_tool.configure_argv(plan)
             self.assertIn(f"-DCMAKE_CXX_COMPILER={compiler}", argv)
+            self.assertIn(f"-DLudus_DIR={sdk.resolve().as_posix()}/lib/cmake/Ludus", argv)
+            self.assertIn("--fresh", argv)
             self.assertEqual(argv[argv.index("-S")+1], str(project.resolve()))
             compiler.write_text("#!/bin/sh\necho 'clang version 19.0.0'\n")
             with self.assertRaisesRegex(ToolingError, "compiler_version"):

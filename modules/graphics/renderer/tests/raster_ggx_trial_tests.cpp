@@ -1,5 +1,6 @@
 #include "../src/internal/ggx_albedo_table.h"
 #include "../src/internal/raster_mesh_lights.h"
+#include "anisotropic_ltc_trial.h"
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/array.hpp>
@@ -566,5 +567,45 @@ TEST_CASE("Measure environment highlight stretch about a fixed mirror axis", "[.
                                        << ", ideal split-sum + broad " << splitSum.Peak << " / "
                                        << splitSum.WidthDegrees << " / " << splitSum.IntegratedRadiance);
         }
+    }
+}
+
+TEST_CASE("Compare the bounded anisotropic LTC with independent area and directional quadrature", "[ltc][anisotropy]")
+{
+    using namespace ludus::renderer_tests::brush;
+    const Table table = FitTable();
+    for (const float64 view : VIEWS)
+    {
+        Sweep reference{};
+        Sweep prediction{};
+        for (usize index = 0; index < BRUSH_COUNT; ++index)
+        {
+            const Brush brush = BRUSHES[index];
+            const float64 expected = IntegrateRectangle(view, brush, 192);
+            const float64 baseline = Predict(table, brush, view, false);
+            const float64 fitted = Predict(table, brush, view, true);
+            reference[index] = expected;
+            prediction[index] = fitted;
+            const float64 baselineResidual = ComputeDirectionalResidual(table, brush, view, false);
+            const float64 fittedResidual = ComputeDirectionalResidual(table, brush, view, true);
+            CAPTURE(view, index, expected, baseline, fitted, baselineResidual, fittedResidual);
+            CHECK(math::Abs(IntegrateRectangle(view, brush, 96) - expected) < 0.0001 * expected);
+            CHECK(fitted > 0);
+            if (brush.IsEqual == true)
+            {
+                CHECK(fitted == baseline);
+            }
+            else
+            {
+                // Regression ceilings for trial v1. The stricter admission budget is a separate decision.
+                CHECK(fittedResidual < baselineResidual);
+                CHECK(fittedResidual < 0.42);
+                CHECK(math::Abs(fitted - expected) < 0.70 * expected);
+            }
+            SUCCEED("LTC " << view << " " << index << " " << expected << " " << baseline << " " << fitted << " "
+                           << baselineResidual << " " << fittedResidual);
+        }
+        CHECK(math::Abs(MeasureAxis(reference) - MeasureAxis(prediction)) < 5);
+        SUCCEED("axis " << view << " " << MeasureAxis(reference) << " " << MeasureAxis(prediction));
     }
 }

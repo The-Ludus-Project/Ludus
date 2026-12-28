@@ -40,6 +40,7 @@ ludus_editor_world_ambience
 ludus_editor_world_cells
 ludus_editor_world_property_transactions
 ludus_editor_world_query
+ludus_editor_world_sequence_rebind
 ludus_editor_world_shared_renderable
 ludus_editor_world_switch
 ludus_environment_pack_cli_tests
@@ -74,6 +75,7 @@ ludus_gameplay_camera_physics_tests
 ludus_gameplay_camera_tests
 ludus_gameplay_sequencer_tests
 ludus_gameplay_weather_tests
+ludus_gameplay_wildlife_tests
 ludus_gameplay_world_tests
 ludus_gaussian_tests
 ludus_geometry_alloc_tests
@@ -161,6 +163,7 @@ ludus_ui_allocation_tests
 ludus_ui_tests
 ludus_weather_format_tests
 ludus_weather_play
+ludus_wildlife_play
 ludus_world_agent_replay
 ludus_world_camera_view_tests
 ludus_world_cell_cook_tests
@@ -169,6 +172,7 @@ ludus_world_cell_replay
 ludus_world_cells_tests
 ludus_world_checkpoint_history
 ludus_world_checkpoint_replay
+ludus_world_data_tests
 ludus_world_demo_allocation_tests
 ludus_world_demo_pacing_tests
 ludus_world_demo_tests
