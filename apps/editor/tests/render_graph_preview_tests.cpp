@@ -61,6 +61,7 @@
 #include "internal/viewport_render_recovery.h"
 #include "internal/viewport_trace.h"
 #include "internal/world_document.h"
+#include "internal/world_environment_panel.h"
 #include "internal/world_graph_view.h"
 #include "internal/world_lighting_coverage.h"
 #include "internal/world_lights_panel.h"
@@ -71,6 +72,7 @@
 #include "renderer_composite.h"
 #include "scene_fixture.h"
 #include "viewport_fixture.h"
+#include "world_climate_fixture.h"
 
 #if defined(LUDUS_EDITOR_WORLD_DEMO)
 #    include "internal/level.h"
@@ -9903,7 +9905,10 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     QJsonObject atmosphere = components.value(atmosphereComponent).toObject();
     atmosphere.insert(QStringLiteral("sun"), sunId);
     const auto extractSavedWorld = [&](bool hasClouds, uint64 revision, RenderGraphExtraction& outExtraction) {
-        atmosphere.insert(QStringLiteral("clouds"), hasClouds);
+        const QJsonValue climate =
+            hasClouds == true ? QJsonValue(tests::MakeGoldenWorldClimate()) : QJsonValue(QJsonValue::Undefined);
+        REQUIRE(document.SetClimate(climate, error) == true);
+        atmosphere.insert(QStringLiteral("clouds"), false);
         components.insert(atmosphereComponent, atmosphere);
         REQUIRE(document.Edit(atmosphereId, components, entity.value(QStringLiteral("name")).toString(), error) ==
                 true);
@@ -9923,6 +9928,8 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     };
     RenderGraphExtraction extraction;
     extractSavedWorld(true, 1, extraction);
+    const renderer::CloudWeatherMap authoredMap = extraction.View.Atmosphere.Clouds.Weather.Map;
+    REQUIRE(authoredMap.IsEnabled == true);
     preview.SetExtraction(extraction);
     const QString forward = QStringLiteral(LUDUS_EDITOR_FORWARD_GRAPH_FIXTURE);
     const QString raster = GetDefaultRenderGraphRuntime();
@@ -9990,6 +9997,10 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     CHECK(support == renderer::WorldFeatureSupport::Supported);
     CHECK(preview.GetStatus().contains(QStringLiteral("Force raster")) == true);
     CHECK(preview.CanSwitchToRasterFallback() == false);
+    renderer::ViewDescription restored;
+    REQUIRE(preview.TryGetPresentedView(restored) == true);
+    CHECK(restored.Atmosphere.Clouds.Weather.Map == authoredMap);
+    CHECK(restored.Atmosphere.Clouds.Weather.Erosion > 0);
 
     // Reopen the valid project graph. Turning Force raster off makes it draw the World again.
     REQUIRE(preview.Load(forward, raster, source) == RenderGraphPreviewLoad::Staged);
@@ -11339,6 +11350,52 @@ TEST_CASE("The selected World viewport renders its authored Atmosphere entity",
                 return world.GetRenderPreview().Scene().Atmosphere.IsEnabled == true &&
                        graphViewOrNull->GetImage() == resizedSky;
             }) == true);
+    // Apply a climate to the same selected World. Its regional controls must reach the actual presented view.
+    WorldEnvironmentPanel* environmentOrNull =
+        world.findChild<WorldEnvironmentPanel*>(QStringLiteral("worldEnvironmentPanel"));
+    REQUIRE(environmentOrNull != nullptr);
+    environmentOrNull->ApplyRequested(tests::MakeGoldenWorldClimate());
+    const auto hasWeatherFrame = [&](float32 eyeHeightMetres) {
+        renderer::ViewDescription presented;
+        return previewOrNull->TryGetPresentedView(presented) == true &&
+               presented.Atmosphere.Clouds.Weather.Map.IsEnabled == true &&
+               presented.Atmosphere.Clouds.Weather.Erosion > 0 && presented.CameraPosition.Y == eyeHeightMetres &&
+               previewOrNull->GetUnrenderedWorldFeatures() == 0 && graphViewOrNull->GetImage().isNull() == false &&
+               graphViewOrNull->GetImage().cacheKey() == previewOrNull->GetImage().cacheKey();
+    };
+    const QString captureDirectory = qEnvironmentVariable("LUDUS_EDITOR_CLOUD_CAPTURE");
+    const auto captureWeather = [&](const QString& name, float32 heightMetres, float32 slope) {
+        math::Vector3 directionWorld;
+        REQUIRE(math::TryNormalize(math::Vector3{0, slope, -1}, directionWorld) == math::MathStatus::Success);
+        math::Quaternion rotation;
+        REQUIRE(math::TryRotationBetween({0, 0, -1}, directionWorld, rotation) == math::MathStatus::Success);
+        navigation.insert(QStringLiteral("eyeY"), static_cast<float64>(heightMetres));
+        navigation.insert(QStringLiteral("rotationX"), static_cast<float64>(rotation.X));
+        navigation.insert(QStringLiteral("rotationY"), static_cast<float64>(rotation.Y));
+        navigation.insert(QStringLiteral("rotationZ"), static_cast<float64>(rotation.Z));
+        navigation.insert(QStringLiteral("rotationW"), static_cast<float64>(rotation.W));
+        const uint64 revision = previewOrNull->GetPresentedRevision();
+        source.RestoreNavigation(navigation);
+        REQUIRE(waitFor([&]() {
+                    return previewOrNull->GetPresentedRevision() > revision && hasWeatherFrame(heightMetres) == true;
+                }) == true);
+        if (captureDirectory.isEmpty() == false)
+        {
+            REQUIRE(graphViewOrNull->GetImage().save(QDir(captureDirectory).filePath(name)) == true);
+        }
+    };
+    constexpr float32 VIEW_SLOPE = 0.45F;
+    constexpr float32 ABOVE_METRES = 1000;
+    source.SetExposureMode(ViewportExposureMode::Automatic);
+    captureWeather(QStringLiteral("below.png"), 2, VIEW_SLOPE);
+    const QImage below = graphViewOrNull->GetImage();
+    const renderer::CloudLayerDescription clouds = source.Scene().Atmosphere.Clouds;
+    captureWeather(QStringLiteral("inside.png"), clouds.BaseHeightMetres + clouds.ThicknessMetres * 0.5F, 0);
+    CHECK(graphViewOrNull->GetImage() != below);
+    captureWeather(QStringLiteral("above.png"),
+                   clouds.BaseHeightMetres + clouds.ThicknessMetres + ABOVE_METRES,
+                   -VIEW_SLOPE);
+    CHECK(graphViewOrNull->GetImage() != below);
     world.StopPreview();
     rendererWorkspace.SetPreviewSource(nullptr);
     rhi::Shutdown();

@@ -163,6 +163,8 @@ void SetAtmosphereEnvironmentFailureForTesting(bool shouldFail) noexcept
 #endif
 
 // The shaders read the layer as this many float4 rows (renderer_cloud_layer.slang).
+static_assert(CloudWeatherMap::SIDE == LUDUS_CLOUD_MAP_SIDE);
+static_assert(CloudWeatherMap::CELL_COUNT == LUDUS_CLOUD_MAP_CELLS);
 static_assert(sizeof(CloudLayerUniform) == LUDUS_CLOUD_LAYER_UNIFORM_ROWS * sizeof(math::Vector4));
 static_assert(CloudLayerWeather::NOISE_PERIOD_CELLS == LUDUS_CLOUD_WEATHER_NOISE_PERIOD);
 // The shaders wrap lattice cells with a mask, so every octave's period is a power of two.
@@ -246,8 +248,21 @@ bool IsCloudLayerWeatherValid(const CloudLayerDescription& clouds) noexcept
     const auto isFraction = [](float32 value) noexcept {
         return math::IsFinite(value) == true && value >= 0 && value <= 1;
     };
-    return clouds.TestField.IsEnabled == false && isFraction(weather.Coverage) == true &&
-           isFraction(weather.Type) == true && math::IsFinite(weather.FeatureSizeMetres) == true &&
+    if (weather.Map.IsEnabled == true)
+    {
+        for (const CloudWeatherCell& cell : weather.Map.Cells)
+        {
+            if (isFraction(cell.Coverage) == false || isFraction(cell.Type) == false ||
+                math::IsFinite(cell.Density) == false || cell.Density < 0 ||
+                math::IsFinite(cell.Density * clouds.ExtinctionPerMetre) == false)
+            {
+                return false;
+            }
+        }
+    }
+    return clouds.TestField.IsEnabled == false && isFraction(weather.Erosion) == true &&
+           isFraction(weather.Coverage) == true && isFraction(weather.Type) == true &&
+           math::IsFinite(weather.FeatureSizeMetres) == true &&
            weather.FeatureSizeMetres >= CloudLayerWeather::MINIMUM_FEATURE_SIZE_METRES &&
            weather.FeatureSizeMetres <= CloudLayerDescription::MAX_SIZE_METRES &&
            math::IsFinite(weather.DisplacementXMetres) == true && math::IsFinite(weather.DisplacementZMetres) == true;
@@ -264,20 +279,67 @@ float32 ReduceCloudWeatherOffset(float64 displacementMetres, float32 featureSize
     return reduced < PERIOD ? static_cast<float32>(reduced) : 0.0F;
 }
 
-/// Write an enabled weather map's row and its Phase.w flag; a disabled one leaves them zero.
-void PackCloudLayerWeather(const CloudLayerWeather& weather, CloudLayerUniform& inoutUniform) noexcept
+float32 GetCoverageThreshold(float64 coverage) noexcept
 {
+    constexpr float64 EDGE = LUDUS_CLOUD_WEATHER_COVERAGE_EDGE;
+    return static_cast<float32>(1 - coverage * (1 + EDGE));
+}
+
+/// Camera and light rays use the same grid. Keep a single peak extinction for the adaptive step budget and
+/// normalize local densities to it. Diffuse lighting and air shade keep their low-frequency mean cover.
+bool TryPackCloudLayerWeather(const AtmosphereDescription& atmosphere, CloudLayerUniform& inoutUniform) noexcept
+{
+    const CloudLayerDescription& clouds = atmosphere.Clouds;
+    const CloudLayerWeather& weather = clouds.Weather;
     if (weather.IsEnabled == false)
     {
-        return;
+        return true;
     }
-    constexpr float64 EDGE = LUDUS_CLOUD_WEATHER_COVERAGE_EDGE;
-    const float64 threshold = 1 - static_cast<float64>(weather.Coverage) * (1 + EDGE);
-    inoutUniform.Weather = {static_cast<float32>(threshold),
+    inoutUniform.Weather = {GetCoverageThreshold(static_cast<float64>(weather.Coverage)),
                             weather.Type,
                             ReduceCloudWeatherOffset(weather.DisplacementXMetres, weather.FeatureSizeMetres),
                             ReduceCloudWeatherOffset(weather.DisplacementZMetres, weather.FeatureSizeMetres)};
     inoutUniform.Phase.W = 1 / weather.FeatureSizeMetres;
+    inoutUniform.Detail = {weather.Erosion, clouds.Validation.ShouldEvaluateAllDetail == true ? 1.0F : 0.0F, 0, 0};
+    const CloudWeatherMap& map = weather.Map;
+    if (map.IsEnabled == false)
+    {
+        return true;
+    }
+    if (math::IsFinite(map.CenterWorld) == false || math::IsFinite(map.SpacingMetres) == false ||
+        map.SpacingMetres.X <= 0 || map.SpacingMetres.Y <= 0)
+    {
+        return false;
+    }
+    const math::Vector3 anchorWorld = atmosphere.SurfaceAnchorWorld;
+    const math::Vector4 transform{static_cast<float32>(map.CenterWorld.X - static_cast<float64>(anchorWorld.X)),
+                                  static_cast<float32>(map.CenterWorld.Y - static_cast<float64>(anchorWorld.Z)),
+                                  static_cast<float32>(1 / map.SpacingMetres.X),
+                                  static_cast<float32>(1 / map.SpacingMetres.Y)};
+    if (math::IsFinite(transform) == false || transform.Z <= 0 || transform.W <= 0)
+    {
+        return false;
+    }
+    inoutUniform.MapTransform = transform;
+    float32 peakDensity = 0;
+    float64 coverageSum = 0;
+    for (const CloudWeatherCell& cell : map.Cells)
+    {
+        peakDensity = math::Max(peakDensity, cell.Density);
+        coverageSum += static_cast<float64>(cell.Coverage);
+    }
+    inoutUniform.Weather.X = GetCoverageThreshold(coverageSum / static_cast<float64>(CloudWeatherMap::CELL_COUNT));
+    inoutUniform.Medium.Z = peakDensity * clouds.ExtinctionPerMetre;
+    inoutUniform.Medium.W = inoutUniform.Medium.Z * clouds.SingleScatteringAlbedo;
+    for (usize index = 0; index < CloudWeatherMap::CELL_COUNT; ++index)
+    {
+        const CloudWeatherCell& cell = map.Cells[index];
+        inoutUniform.MapCells[index] = {GetCoverageThreshold(static_cast<float64>(cell.Coverage)),
+                                        cell.Type,
+                                        peakDensity > 0 ? cell.Density / peakDensity : 0,
+                                        0};
+    }
+    return true;
 }
 
 // A validation march can select the weather layer's largest adaptive step count.
@@ -502,14 +564,6 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
     {
         return false;
     }
-    // Without coverage the weather-driven layer is empty and draws exactly the clear sky.
-    const bool isEmptyWeather = clouds.Weather.IsEnabled == true && clouds.Weather.Coverage <= 0;
-    if (camera.OrthographicCamera == true || altitudeMetres < 0 || altitudeMetres > GetAtmosphereTopAltitude() ||
-        isEmptyWeather == true)
-    {
-        outUniform = uniform;
-        return true;
-    }
     const math::Vector3 axisZWorld = math::Cross(axisXWorld, upWorld);
     const auto toDouble = [](math::Vector3 value) noexcept {
         return math::Vector3d{static_cast<float64>(value.X),
@@ -530,7 +584,20 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
     uniform.Medium = {halfSizeX, halfSizeZ, extinction, extinction * clouds.SingleScatteringAlbedo};
     uniform.Phase = {clouds.PhaseAsymmetry, 0, clouds.SingleScatteringAlbedo, 0};
     PackCloudLayerTestField(clouds.TestField, clouds.Density, uniform);
-    PackCloudLayerWeather(clouds.Weather, uniform);
+    if (TryPackCloudLayerWeather(atmosphere, uniform) == false)
+    {
+        return false;
+    }
+    const bool isEmptyWeather = clouds.Weather.IsEnabled == true && (uniform.Weather.X >= 1 || uniform.Medium.Z == 0);
+    if (camera.OrthographicCamera == true || altitudeMetres < 0 || altitudeMetres > GetAtmosphereTopAltitude() ||
+        isEmptyWeather == true)
+    {
+        // Validate before omitting a layer, preserving clear-air lunar inputs for every pass.
+        outUniform = {};
+        outUniform.MoonWorld = uniform.MoonWorld;
+        outUniform.LunarIlluminance = uniform.LunarIlluminance;
+        return true;
+    }
     const CloudLayerValidation& validation = clouds.Validation;
     uniform.Validation = {static_cast<float32>(validation.ViewSteps),
                           validation.ShouldUseSmoothDensity == true ? 1.0F : 0.0F,
@@ -1028,6 +1095,20 @@ Status RenderGraphAtmosphereProgram::pollDependencies() noexcept
             return status;
         }
 
+        mPhase = Phase::TableViews;
+    }
+    if (mPhase == Phase::TableViews)
+    {
+        // WebGPU validates texture views asynchronously. Binding a pending view would discard the scene.
+        Status status = rhi::GetStatus(mDevice, mTransmittanceView);
+        if (status == Status::Ready)
+        {
+            status = rhi::GetStatus(mDevice, mMultipleView);
+        }
+        if (status != Status::Ready)
+        {
+            return status;
+        }
         const rhi::RasterBindingResource transmittance{ .Binding = TRANSMITTANCE_SLOT, .Texture = mTransmittanceView };
         status = rhi::CreateBindingSet(mDevice,
                                        mPasses[static_cast<usize>(Stage::Multiple)].Layout,
@@ -1063,15 +1144,7 @@ Status RenderGraphAtmosphereProgram::pollDependencies() noexcept
         }
         mPhase = Phase::Pipelines;
     }
-    Status status = rhi::GetStatus(mDevice, mTransmittanceView);
-    if (status == Status::Ready)
-    {
-        status = rhi::GetStatus(mDevice, mTransmittanceBindings);
-    }
-    if (status == Status::Ready)
-    {
-        status = rhi::GetStatus(mDevice, mMultipleView);
-    }
+    Status status = rhi::GetStatus(mDevice, mTransmittanceBindings);
     if (status == Status::Ready)
     {
         status = rhi::GetStatus(mDevice, mMultipleBindings);

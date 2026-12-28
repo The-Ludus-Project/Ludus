@@ -13,7 +13,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/gameplay/camera/evaluation.hpp>
-#include <ludus/gameplay/weather/cloud_deck.h>
+#include <ludus/gameplay/playable_world/playable_clouds.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
@@ -155,16 +155,12 @@ struct PreviewEnvironment final
     foundation::float64 UtcDays = 0;
     /// Whether CloudDeck and CloudDisplacementWorld replace the climate's clouds.
     bool HasWeather = false;
-    gameplay::weather::CloudDeck CloudDeck;
+    first_person::PlayableClouds CloudDeck;
     /// Distance the cloud wind has carried the clouds, in World metres.
     foundation::math::Vector3d CloudDisplacementWorld{};
 
     [[nodiscard]] friend bool operator==(const PreviewEnvironment&, const PreviewEnvironment&) noexcept = default;
 };
-/// Resolve the clouds a simulation's current weather shows, at the position every cloud consumer samples.
-/// Failure preserves outDeck.
-[[nodiscard]] bool TryResolvePreviewCloudDeck(const gameplay::weather::WeatherSimulation& simulation,
-                                              gameplay::weather::CloudDeck& outDeck) noexcept;
 struct PreviewViewOptions final
 {
     foundation::int32 Camera = -1;

@@ -49,8 +49,8 @@ extern slang "renderer_atmosphere_transport.slang"
 // 1941, pp. 70-83, for the phase function. https://doi.org/10.1086/144246
 // Thanks to Andrew Schneider and Nathan Vos, The Real-time Volumetric Cloudscapes of Horizon: Zero Dawn, SIGGRAPH
 // 2015 Advances in Real-Time Rendering, modeling and weather slides: a 2D coverage map thresholded by coverage, a
-// cloud-type height profile and wind advection of the map. Ludus keeps only that weather-map structure, with value
-// noise in place of their Perlin-Worley shapes and no erosion detail.
+// cloud-type height profile, wind advection and separate fine erosion. Ludus uses periodic value noise for both
+// scales and gates erosion at a sample without inferring that the surrounding interval is empty.
 // https://advances.realtimerendering.com/s2015/The%20Real-time%20Volumetric%20Cloudscapes%20of%20Horizon%20-%20Zero%20Dawn%20-%20ARTR.pdf
 // Thanks to Chris Wellons, Prospecting for Hash Functions (2018), for the lowbias32 integer hash of the lattice.
 // https://nullprogram.com/blog/2018/07/31/
@@ -74,6 +74,7 @@ static const float32 CLOUD_LAYER_PARALLEL_EPSILON = 0.000001;
 static const float32 CLOUD_LAYER_SUPPORT_ROUNDING_MARGIN = 0.000002;
 
 static const uint32 CLOUD_LAYER_UNIFORM_ROWS = LUDUS_CLOUD_LAYER_UNIFORM_ROWS;
+static const uint32 CLOUD_MAP_CELLS = LUDUS_CLOUD_MAP_CELLS;
 static const uint32 CLOUD_LAYER_SUN_STEPS = LUDUS_CLOUD_LAYER_SUN_STEPS;
 static const uint32 CLOUD_LAYER_SHADOW_STEPS = LUDUS_CLOUD_LAYER_SHADOW_STEPS;
 static const uint32 CLOUD_SHADOW_MAP_SIZE = LUDUS_CLOUD_SHADOW_MAP_SIZE;
@@ -122,6 +123,9 @@ struct CloudLayerParameters
     float32x4 ShadowWorld; // xyz: unit world direction the cloud shadow map follows; w: one toward the Moon, zero the Sun.
     float32x4 MoonWorld; // xyz: unit world direction toward the Moon; w: one when the Moon lights the layer.
     float32x4 LunarIlluminance; // xyz: the Moon's linear RGB illuminance above the air in lux; w: unused.
+    float32x4 Detail; // x: erosion, y: evaluate even at zero and unit density.
+    float32x4 MapTransform; // xy: centre relative to the anchor in World XZ metres, zw: inverse spacing.
+    float32x4 MapCells[CLOUD_MAP_CELLS]; // threshold, type and density relative to the layer maximum.
 };
 
 // The coefficients of the layer at one point before the edge fade: extinction per metre and the test source
@@ -165,6 +169,15 @@ CloudLayerParameters UnpackCloudLayer(in float32x4 rows[CLOUD_LAYER_UNIFORM_ROWS
     cloud.ShadowWorld = rows[SHADOW_ROW];
     cloud.MoonWorld = rows[MOON_ROW];
     cloud.LunarIlluminance = rows[LUNAR_ILLUMINANCE_ROW];
+    static const uint32 DETAIL_ROW = LUNAR_ILLUMINANCE_ROW + 1;
+    static const uint32 MAP_TRANSFORM_ROW = DETAIL_ROW + 1;
+    static const uint32 FIRST_CELL_ROW = MAP_TRANSFORM_ROW + 1;
+    cloud.Detail = rows[DETAIL_ROW];
+    cloud.MapTransform = rows[MAP_TRANSFORM_ROW];
+    for (uint32 i = 0; i < CLOUD_MAP_CELLS; ++i)
+    {
+        cloud.MapCells[i] = rows[FIRST_CELL_ROW + i];
+    }
     return cloud;
 }
 
@@ -265,9 +278,8 @@ float32 SampleCloudWeatherOctave(float32x2 positionCells, uint32 octave)
 // The map's coverage density in [0, 1] at a layer point before the vertical profile. Octave k samples at 2^k times
 // the first octave's frequency with weight 2^-k; a logistic remap makes the sum close to uniformly distributed, so
 // thresholding it at 1 - coverage covers about that fraction of the area.
-float32 SampleCloudWeatherCoverage(in CloudLayerParameters cloud, in float32x3 positionLocal)
+float32 SampleCloudWeatherCoverage(in float32x2 positionCells, float32 threshold)
 {
-    float32x2 positionCells = positionLocal.xz * cloud.Phase.w - cloud.Weather.zw;
     float32 sum = 0;
     float32 weightSum = 0;
     float32 frequency = 1;
@@ -281,7 +293,56 @@ float32 SampleCloudWeatherCoverage(in CloudLayerParameters cloud, in float32x3 p
     }
     float32 noise = sum / weightSum;
     float32 uniformNoise = 1 / (1 + exp((0.5 - noise) / CLOUD_WEATHER_LOGISTIC_SCALE));
-    return saturate((uniformNoise - cloud.Weather.x) / CLOUD_WEATHER_COVERAGE_EDGE);
+    return saturate((uniformNoise - threshold) / CLOUD_WEATHER_COVERAGE_EDGE);
+}
+
+// Interpolate the two cells on either side of the middle sample. Both halves meet at the same centre value.
+float32x3 InterpolateCloudRow(in float32x3 first, in float32x3 middle, in float32x3 last, float32 coordinate)
+{
+    return lerp(middle, coordinate < 0 ? first : last, saturate(abs(coordinate)));
+}
+
+float32x3 SampleCloudMap(in CloudLayerParameters cloud, in float32x3 positionLocal)
+{
+    if (cloud.MapTransform.z == 0)
+    {
+        return float32x3(cloud.Weather.xy, 1);
+    }
+    float32x2 offsetWorld = positionLocal.x * cloud.AxisXWorld.xz + positionLocal.z * cloud.AxisZWorld.xz;
+    float32x2 grid = (offsetWorld - cloud.MapTransform.xy) * cloud.MapTransform.zw;
+    static const uint32 MIDDLE = LUDUS_CLOUD_MAP_SIDE;
+    static const uint32 LAST = 2 * LUDUS_CLOUD_MAP_SIDE;
+    float32x3 north = InterpolateCloudRow(cloud.MapCells[0].xyz, cloud.MapCells[1].xyz, cloud.MapCells[2].xyz, grid.x);
+    float32x3 center = InterpolateCloudRow(cloud.MapCells[MIDDLE].xyz, cloud.MapCells[MIDDLE + 1].xyz,
+                                         cloud.MapCells[MIDDLE + 2].xyz, grid.x);
+    float32x3 south = InterpolateCloudRow(cloud.MapCells[LAST].xyz, cloud.MapCells[LAST + 1].xyz,
+                                        cloud.MapCells[LAST + 2].xyz, grid.x);
+    return InterpolateCloudRow(north, center, south, grid.y);
+}
+
+// Trilinear filtering of a periodic lattice. Use the wrapped height as the hash's third input and the same
+// horizontal coordinates as the base field. Eight samples per feature make the tile repeat every two features.
+float32 SampleCloudDetailPlane(in int32x2 cell, uint32 slice, in float32x2 weight)
+{
+    static const uint32 PERIOD = 16;
+    uint32 wrapped = slice & (PERIOD - 1);
+    float32 north = lerp(HashCloudWeatherCell(cell, wrapped, PERIOD),
+                         HashCloudWeatherCell(cell + int32x2(1, 0), wrapped, PERIOD), weight.x);
+    float32 south = lerp(HashCloudWeatherCell(cell + int32x2(0, 1), wrapped, PERIOD),
+                         HashCloudWeatherCell(cell + int32x2(1, 1), wrapped, PERIOD), weight.x);
+    return lerp(north, south, weight.y);
+}
+
+float32 SampleCloudDetail(in float32x2 positionCells, float32 altitudeCells)
+{
+    static const float32 FREQUENCY = 8;
+    float32x3 positionDetail = float32x3(positionCells, altitudeCells) * FREQUENCY;
+    float32x3 lower = floor(positionDetail);
+    float32x3 weight = positionDetail - lower;
+    int32x2 cell = int32x2(lower.xy);
+    uint32 slice = uint32(int32(lower.z));
+    return lerp(SampleCloudDetailPlane(cell, slice, weight.xy),
+                SampleCloudDetailPlane(cell, slice + 1, weight.xy), weight.z);
 }
 
 // Weather multiplier of the layer's extinction at a point: one without weather. A column of coverage density w
@@ -293,11 +354,19 @@ float32 ComputeCloudWeatherFactor(in CloudLayerParameters cloud, in float32x3 po
     {
         return 1;
     }
-    float32 coverage = SampleCloudWeatherCoverage(cloud, positionLocal);
-    float32 columnTop = lerp(1, coverage, cloud.Weather.y);
-    float32 height = saturate((GetCloudLayerAltitude(cloud, positionLocal) - cloud.UpWorld.w) /
-                              (cloud.AxisZWorld.w - cloud.UpWorld.w));
-    return coverage * saturate((columnTop - height) / CLOUD_WEATHER_TOP_ROUNDING + 1);
+    float32x3 weather = SampleCloudMap(cloud, positionLocal);
+    float32x2 positionCells = positionLocal.xz * cloud.Phase.w - cloud.Weather.zw;
+    float32 coverage = SampleCloudWeatherCoverage(positionCells, weather.x);
+    float32 columnTop = lerp(1, coverage, weather.y);
+    float32 altitude = GetCloudLayerAltitude(cloud, positionLocal) - cloud.UpWorld.w;
+    float32 height = saturate(altitude / (cloud.AxisZWorld.w - cloud.UpWorld.w));
+    float32 base = coverage * saturate((columnTop - height) / CLOUD_WEATHER_TOP_ROUNDING + 1);
+    if (cloud.Detail.x == 0 || (cloud.Detail.y == 0 && (base == 0 || base == 1)))
+    {
+        return weather.z * base;
+    }
+    float32 erosion = cloud.Detail.x * SampleCloudDetail(positionCells, altitude * cloud.Phase.w);
+    return weather.z * base * (1 - erosion * (1 - base));
 }
 
 // Mean weather multiplier over `steps` midpoints of [0, lengthMetres] toward the Sun.

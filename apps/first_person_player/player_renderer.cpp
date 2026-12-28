@@ -5,6 +5,7 @@
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/views.hpp>
+#include <ludus/graphics/renderer/world_feature.hpp>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/graph.h>
 
@@ -417,6 +418,16 @@ Status PlayerRenderer::Present(rhi::SurfaceHandle surface, float32 fadeOpacity) 
     {
         return Status::Failed;
     }
+    // Only report a published fallback. A rejected replacement does not describe the displayed World.
+    const bool isMissingCloud =
+        (mGraph.GetReport().UnrenderedWorldFeatures & rr::GetWorldFeatureBit(rr::WorldFeature::CloudLayer)) != 0;
+    if (isMissingCloud == true && mHasReportedMissingCloud == false)
+    {
+        LUDUS_LOG_WARN(LOG_PLAYER_RENDERER,
+                       "This graph omits the World cloud layer and its shadows. The climate continues to run. "
+                       "Choose Engine Raster and prepare Play again to draw the clouds.");
+    }
+    mHasReportedMissingCloud = isMissingCloud;
     return Status::Ready;
 }
 bool PlayerRenderer::ReadFixturePixel(uint32 x, uint32 y, uint32& outRgb) noexcept

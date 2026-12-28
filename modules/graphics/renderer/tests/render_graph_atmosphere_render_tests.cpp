@@ -2135,9 +2135,8 @@ struct CloudWeatherCoordinates final
     float64 ZCells;
 };
 
-float64 HashCloudWeatherReference(int64 x, int64 z, uint32 octave)
+float64 HashCloudWeatherLattice(int64 x, int64 z, uint32 octave, uint32 period)
 {
-    const uint32 period = static_cast<uint32>(LUDUS_CLOUD_WEATHER_NOISE_PERIOD) << octave;
     const uint32 mask = period - 1;
     constexpr uint32 HASH_X = 0x8da6b343U;
     constexpr uint32 HASH_Z = 0xd8163841U;
@@ -2151,6 +2150,11 @@ float64 HashCloudWeatherReference(int64 x, int64 z, uint32 octave)
     value ^= value >> 16;
     constexpr float64 VALUE_SCALE = 1.0 / 16777216.0;
     return static_cast<float64>(value >> 8) * VALUE_SCALE;
+}
+
+float64 HashCloudWeatherReference(int64 x, int64 z, uint32 octave)
+{
+    return HashCloudWeatherLattice(x, z, octave, static_cast<uint32>(LUDUS_CLOUD_WEATHER_NOISE_PERIOD) << octave);
 }
 
 float64 SampleCloudWeatherOctaveReference(CloudWeatherCoordinates point, uint32 octave)
@@ -2187,7 +2191,255 @@ float64 SampleCloudWeatherReference(CloudWeatherCoordinates point, float64 cover
     const float64 threshold = 1 - coverage * (1 + LUDUS_CLOUD_WEATHER_COVERAGE_EDGE);
     return math::Clamp((uniform - threshold) / LUDUS_CLOUD_WEATHER_COVERAGE_EDGE, 0.0, 1.0);
 }
+
+// Independent eight-corner weighted sum, including the wrap at each of the tile's three seams.
+float64 SampleCloudErosionReference(CloudWeatherCoordinates point, float64 altitudeCells)
+{
+    constexpr uint32 PERIOD = 16;
+    constexpr float64 FREQUENCY = 8;
+    const float64 x = point.XCells * FREQUENCY;
+    const float64 z = point.ZCells * FREQUENCY;
+    const float64 y = altitudeCells * FREQUENCY;
+    float64 sum = 0;
+    for (int64 i = 0; i < 2; ++i)
+    {
+        for (int64 j = 0; j < 2; ++j)
+        {
+            for (int64 k = 0; k < 2; ++k)
+            {
+                const int64 u = static_cast<int64>(std::floor(x)) + i;
+                const int64 v = static_cast<int64>(std::floor(z)) + j;
+                const int64 w = static_cast<int64>(std::floor(y)) + k;
+                const float64 weight = (1 - std::abs(x - static_cast<float64>(u))) *
+                                       (1 - std::abs(z - static_cast<float64>(v))) *
+                                       (1 - std::abs(y - static_cast<float64>(w)));
+                sum += weight * HashCloudWeatherLattice(u, v, static_cast<uint32>(w) % PERIOD, PERIOD);
+            }
+        }
+    }
+    return sum;
+}
+
+constexpr float64 GRAZING_FEATURE_METRES = 6000;
+constexpr float64 GRAZING_DISTANCE_METRES = 32000;
+constexpr float64 GRAZING_Z_METRES = 16000;
+constexpr float64 GRAZING_HEIGHT_METRES = 100;
+constexpr float64 GRAZING_EXTINCTION = 0.004;
+constexpr float64 GRAZING_COVERAGE = 0.1;
+
+// The #1706 grazing control has stratiform weather. Only the detail lattice depends on altitude.
+float64 ComputeGrazingTransmission(uint32 steps, float64 offset, float64 displacementMetres, float64 erosion)
+{
+    constexpr float64 RADIUS_METRES = LUDUS_ATMOSPHERE_GROUND_KILOMETRES * CLOUD_METRES_PER_KILOMETRE;
+    const float64 length = GRAZING_DISTANCE_METRES / static_cast<float64>(steps);
+    float64 opticalDepth = 0;
+    for (uint32 i = 0; i < steps; ++i)
+    {
+        const float64 x = (static_cast<float64>(i) + offset) * length - GRAZING_FEATURE_METRES;
+        const CloudWeatherCoordinates point{(x - displacementMetres) / GRAZING_FEATURE_METRES,
+                                            GRAZING_Z_METRES / GRAZING_FEATURE_METRES};
+        const float64 base = SampleCloudWeatherReference(point, GRAZING_COVERAGE);
+        const float64 height =
+            GRAZING_HEIGHT_METRES + (x * x + GRAZING_Z_METRES * GRAZING_Z_METRES) / (2 * RADIUS_METRES);
+        const float64 noise = SampleCloudErosionReference(point, height / GRAZING_FEATURE_METRES);
+        opticalDepth += length * GRAZING_EXTINCTION * base * (1 - erosion * noise * (1 - base));
+    }
+    return std::exp(-opticalDepth);
+}
 } // namespace
+
+TEST_CASE("Weather detail preserves the vertical profile and support across a regional boundary",
+          "[cloud-layer][atmosphere][reference-compute]")
+{
+    constexpr usize COLUMNS = 2048;
+    constexpr usize HEIGHTS = 33;
+    constexpr float64 COVERAGE = 0.5;
+    constexpr float64 EROSION = 0.125;
+    constexpr float64 TOP_ROUNDING = LUDUS_CLOUD_WEATHER_TOP_ROUNDING;
+    constexpr float64 THICKNESS_METRES = 800;
+    constexpr float64 WIND_METRES_PER_SECOND = 10;
+    constexpr float64 TRAVEL_SECONDS = 25;
+    constexpr float64 WIDTH_CELLS = 8;
+    constexpr float64 Z_CELLS = 0.75;
+    constexpr float64 SEAM_EPSILON = 1e-8;
+    constexpr float64 SEAM_TOLERANCE = 1e-6;
+    constexpr float64 MAXIMUM_LOSS = EROSION * 0.25;
+    constexpr float64 MAXIMUM_OUTLINE_CHANGE = 0.02;
+    const auto noise = [](float64 x) { return SampleCloudErosionReference({x, Z_CELLS}, 0.5); };
+    CHECK(std::abs(noise(-SEAM_EPSILON) - noise(SEAM_EPSILON)) < SEAM_TOLERANCE);
+    CHECK(std::abs(noise(-SEAM_EPSILON) - noise(2 - SEAM_EPSILON)) < SEAM_TOLERANCE);
+    StaticArray<float64, HEIGHTS> initial{};
+    for (const float64 seconds : {0.0, TRAVEL_SECONDS, 0.0})
+    {
+        const float64 travel = seconds * WIND_METRES_PER_SECOND / GRAZING_FEATURE_METRES;
+        StaticArray<float64, HEIGHTS> profileLoss{};
+        usize changedOutline = 0;
+        usize changedSupport = 0;
+        float64 peakLoss = 0;
+        float64 peakGain = 0;
+        for (usize i = 0; i < COLUMNS; ++i)
+        {
+            // Equal cover at adjacent sample centres. Type crosses 0.5 at the boundary x = 0.
+            const float64 type = static_cast<float64>(i) / static_cast<float64>(COLUMNS - 1);
+            const CloudWeatherCoordinates point{(type - 0.5) * WIDTH_CELLS - travel, Z_CELLS};
+            const float64 column = SampleCloudWeatherReference(point, COVERAGE);
+            const float64 top = 1 - type * (1 - column);
+            for (usize j = 0; j < HEIGHTS; ++j)
+            {
+                const float64 height = static_cast<float64>(j) / static_cast<float64>(HEIGHTS - 1);
+                const float64 base = column * math::Clamp(1 + (top - height) / TOP_ROUNDING, 0.0, 1.0);
+                const float64 detail =
+                    SampleCloudErosionReference(point, height * THICKNESS_METRES / GRAZING_FEATURE_METRES);
+                const float64 eroded = base * (1 - EROSION * detail * (1 - base));
+                if (j == 0 && (base >= 0.5) != (eroded >= 0.5))
+                {
+                    ++changedOutline;
+                }
+                if ((base > 0) != (eroded > 0))
+                {
+                    ++changedSupport;
+                }
+                peakLoss = math::Max(peakLoss, base - eroded);
+                peakGain = math::Max(peakGain, eroded - base);
+                profileLoss[j] += (base - eroded) / static_cast<float64>(COLUMNS);
+            }
+        }
+        float64 worstMeanLoss = 0;
+        for (const float64 loss : profileLoss)
+        {
+            worstMeanLoss = math::Max(worstMeanLoss, loss);
+        }
+        CAPTURE(seconds, changedOutline, changedSupport, peakLoss, peakGain, worstMeanLoss);
+        CHECK(changedSupport == 0);
+        CHECK(peakGain == 0);
+        CHECK(peakLoss > 0);
+        CHECK(peakLoss <= MAXIMUM_LOSS);
+        CHECK(worstMeanLoss <= MAXIMUM_LOSS);
+        CHECK(static_cast<float64>(changedOutline) / static_cast<float64>(COLUMNS) < MAXIMUM_OUTLINE_CHANGE);
+        if (seconds == 0)
+        {
+            if (initial[0] != 0)
+            {
+                CHECK(profileLoss == initial);
+            }
+            initial = profileLoss;
+        }
+        else
+        {
+            CHECK(profileLoss != initial);
+        }
+    }
+}
+
+TEST_CASE("A coarse weather march misses the grazing feature that survives pointwise erosion",
+          "[render-graph][atmosphere][cloud-layer][gpu][reference-compute]")
+{
+    constexpr float32 THICKNESS_METRES = 800;
+    constexpr float32 DETAIL = 0.125F;
+    constexpr float32 SKY_RADIANCE = 0.5F;
+    constexpr float64 STEP_OFFSET = 0.9375754;
+    constexpr uint32 COARSE = 16;
+    constexpr uint32 FULL = 32;
+    constexpr uint32 REFERENCE_STEPS = 65536;
+    constexpr float64 CONVERGENCE = 0.00001;
+    constexpr float64 READBACK_TOLERANCE = 0.025;
+    constexpr float64 MAXIMUM_RETURN_ERROR = 0.000001;
+    constexpr float64 TRAVEL_METRES = 250;
+    constexpr float64 CODE_SCALE = 255;
+    // Keep the target, projection scales and centre offsets powers of two. A rounding residual in either
+    // transverse direction changes the hash and moves every probe, even with an otherwise identical camera.
+    constexpr uint32 PROBE_WIDTH = HEIGHT * 2;
+    constexpr float32 VERTICAL_SCALE = 32;
+    constexpr float32 NEAR_METRES = 1;
+    constexpr float32 FAR_METRES = 500000;
+    constexpr float32 FIELD_OF_VIEW = 0.05F;
+    CloudBackdropScene scene(PROBE_WIDTH, HEIGHT);
+    renderer::ViewDescription& camera = scene.GetCamera();
+    const math::Vector3 directionWorld{0, 0, -1};
+    camera.CameraPosition = {};
+    camera.CameraForward = directionWorld;
+    camera.OrthographicCamera = false;
+    camera.Depth = renderer::DepthConvention::ReverseZ;
+    camera.Atmosphere.SurfaceAnchorWorld = {-static_cast<float32>(GRAZING_Z_METRES),
+                                            -CLOUD_BASE_METRES - static_cast<float32>(GRAZING_HEIGHT_METRES),
+                                            -static_cast<float32>(GRAZING_FEATURE_METRES)};
+    REQUIRE(math::TryPerspectiveReverseZ(FIELD_OF_VIEW, 2, NEAR_METRES, FAR_METRES, camera.WorldToClip) ==
+            math::MathStatus::Success);
+    camera.WorldToClip.Columns[0].X = VERTICAL_SCALE / 2;
+    camera.WorldToClip.Columns[1].Y = VERTICAL_SCALE;
+    camera.WorldToClip.Columns[2].X = -1.0F / static_cast<float32>(PROBE_WIDTH);
+    camera.WorldToClip.Columns[2].Y = 1.0F / static_cast<float32>(HEIGHT);
+    const auto draw = [&](const renderer::CloudLayerDescription& clouds) {
+        scene.Prepare(clouds);
+        ReadGraphColorFrame(scene.Fixture, 0, PROBE_WIDTH);
+        return scene.Fixture.Pixels;
+    };
+    scene.SetBackdrop(directionWorld, static_cast<float32>(GRAZING_DISTANCE_METRES), {0, 1, 0});
+    renderer::CloudLayerDescription layer = MakeCloudLayer(static_cast<float32>(GRAZING_EXTINCTION));
+    layer.AxisXWorld = directionWorld;
+    layer.SizeXMetres = renderer::CloudLayerWeather::MAX_LAYER_SIZE_METRES;
+    layer.SizeZMetres = layer.SizeXMetres;
+    layer.ThicknessMetres = THICKNESS_METRES;
+    layer.SingleScatteringAlbedo = 1;
+    layer.Weather.IsEnabled = true;
+    layer.Weather.Coverage = static_cast<float32>(GRAZING_COVERAGE);
+    layer.Validation.ConstantSkyRadiance = {SKY_RADIANCE, 0, 0};
+    const usize pixel = GetPixel(PROBE_WIDTH / 2, HEIGHT / 2);
+    const float64 green = draw({})[pixel + 1];
+    REQUIRE(green > CODE_SCALE * 0.25);
+    for (const float32 erosion : {0.0F, DETAIL})
+    {
+        layer.Weather.Erosion = erosion;
+        float64 initial = 0;
+        for (const float64 displacement : {0.0, TRAVEL_METRES, 0.0})
+        {
+            layer.Weather.DisplacementXMetres = displacement;
+            const auto integrate = [&](uint32 steps, float64 offset) {
+                return ComputeGrazingTransmission(steps, offset, displacement, static_cast<float64>(erosion));
+            };
+            const float64 reference = integrate(2 * REFERENCE_STEPS, 0.5);
+            CHECK(std::abs(integrate(REFERENCE_STEPS, 0.5) - reference) < CONVERGENCE);
+            for (const uint32 steps : {COARSE, FULL})
+            {
+                layer.Validation.ViewSteps = steps;
+                layer.Validation.ShouldEvaluateAllDetail = true;
+                const StaticArray<uint8, PIXEL_BYTES> full = draw(layer);
+                layer.Validation.ShouldEvaluateAllDetail = false;
+                REQUIRE(draw(layer) == full);
+                const float64 expected = integrate(steps, STEP_OFFSET);
+                const float64 transmission = static_cast<float64>(full[pixel + 1]) / green;
+                const float64 radiance = static_cast<float64>(full[pixel]) / CODE_SCALE;
+                const float64 error = transmission - reference;
+                const float64 radianceError = radiance - static_cast<float64>(SKY_RADIANCE) * (1 - reference);
+                CAPTURE(erosion,
+                        displacement,
+                        steps,
+                        expected,
+                        reference,
+                        transmission,
+                        radiance,
+                        error,
+                        radianceError);
+                CHECK(std::abs(transmission - expected) < READBACK_TOLERANCE);
+                CHECK(std::abs(radiance - static_cast<float64>(SKY_RADIANCE) * (1 - expected)) < READBACK_TOLERANCE);
+                if (displacement == 0 && steps == COARSE)
+                {
+                    CHECK(expected == 1);
+                    CHECK(reference < 0.5);
+                }
+                if (displacement == 0 && steps == FULL)
+                {
+                    CHECK(std::abs(expected - reference) < 0.05);
+                    if (initial > 0)
+                    {
+                        CHECK(std::abs(initial - transmission) < MAXIMUM_RETURN_ERROR);
+                    }
+                    initial = transmission;
+                }
+            }
+        }
+    }
+}
 
 TEST_CASE("Cloud layer weather reproduces clear sky and the homogeneous layer and follows its advected map",
           "[render-graph][atmosphere][cloud-layer][gpu]")
@@ -2321,6 +2573,45 @@ TEST_CASE("Cloud layer weather reproduces clear sky and the homogeneous layer an
         CHECK(reference - actual <= CODE_TOLERANCE);
         CHECK(actual != clear[pixel + channel]);
     }
+
+    // Slide a regional boundary under the nadir ray, leaving noise coordinates and coverage unchanged.
+    // The interpolated column must reproduce each corresponding uniform intermediate type.
+    constexpr float64 SPACING_METRES = 1000;
+    constexpr float32 DETAIL = 0.125F;
+    constexpr float32 TYPE_QUARTER = 0.25F;
+    bool hasTypeEffect = false;
+    StaticArray<uint8, RGB_CHANNELS> stratiform{};
+    for (const float32 type : {0.0F, TYPE_QUARTER, 0.5F, 1 - TYPE_QUARTER, 1.0F})
+    {
+        renderer::CloudLayerDescription layer = makeWeather(PARTIAL_COVERAGE, type, displacementMetres, 0);
+        layer.Weather.Erosion = DETAIL;
+        camera.Atmosphere.Clouds = layer;
+        const StaticArray<uint8, PIXEL_BYTES> uniform = draw();
+        layer.Weather.Type = 1 - type;
+        renderer::CloudWeatherMap& grid = layer.Weather.Map;
+        grid.IsEnabled = true;
+        grid.SpacingMetres = {SPACING_METRES, SPACING_METRES};
+        grid.CenterWorld.X = -static_cast<float64>(type) * SPACING_METRES;
+        for (usize i = 0; i < grid.CELL_COUNT; ++i)
+        {
+            grid.Cells[i].Coverage = PARTIAL_COVERAGE;
+            grid.Cells[i].Type = i % grid.SIDE == grid.SIDE - 1 ? 1.0F : 0.0F;
+        }
+        camera.Atmosphere.Clouds = layer;
+        const StaticArray<uint8, PIXEL_BYTES> regional = draw();
+        for (usize channel = 0; channel < RGB_CHANNELS; ++channel)
+        {
+            if (type == 0)
+            {
+                stratiform[channel] = uniform[pixel + channel];
+            }
+            hasTypeEffect = hasTypeEffect == true || stratiform[channel] != regional[pixel + channel];
+            const int32 difference = static_cast<int32>(regional[pixel + channel]) - uniform[pixel + channel];
+            CAPTURE(type, channel, difference);
+            CHECK(std::abs(difference) <= CODE_TOLERANCE);
+        }
+    }
+    CHECK(hasTypeEffect == true);
 
     // Advection: carrying the map by the wind equals moving the camera the opposite way over a still map, and a
     // whole period of travel is the same map.
