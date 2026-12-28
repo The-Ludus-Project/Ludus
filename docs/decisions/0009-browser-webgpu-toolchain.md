@@ -112,14 +112,18 @@ passed its first checks, so the fallback candidates 6.0.13 and 5.0.7 were not bu
 
 ### Qualification runs
 
-These ran on Ubuntu 26.04 x86-64 with the new pin. Hosted runs are linked from
-[#3184](https://github.com/The-Ludus-Project/Ludus/issues/3184).
+These ran on Ubuntu 26.04 x86-64 with the new pin. The hosted
+[browser workflow](https://github.com/The-Ludus-Project/Ludus/actions/runs/52176701551)
+and [Editor workflow](https://github.com/The-Ludus-Project/Ludus/actions/runs/52179312107)
+also passed on Ubuntu 24.04, including the packaged Chromium tests with the extracted
+Release ZIP and the Editor's Chromium journeys.
 
 | Check | Result |
 | --- | --- |
 | `./scripts/webgpu-probe build`, `check` and `package`, both configurations | Pass |
 | `./scripts/test` on `web-emscripten-development` and `web-emscripten-release` | Pass, 50 of 50 on each |
 | `./scripts/check web-emscripten-development --all` | Pass |
+| `./scripts/check --analyzer` on both presets (advisory) | Unchanged: 21 development and 20 Release findings, the same with the headers of 4.0.23 |
 | Installed raster, collision, rigid-body, animation and renderer SDK consumers | Build; the three Node programs run and pass |
 | Behavior provider and visual sequence, run and check, both presets | Pass |
 | Audio package in Chromium 159 and Firefox 159 | Pass |
