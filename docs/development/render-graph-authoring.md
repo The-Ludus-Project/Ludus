@@ -2578,16 +2578,22 @@ project graph named `main.lurender.json`. Open a World too.
 4. In **Output Layout**, name the **Graph input**, choose the struct and set the
    **Capacity**. The table lists each field's type and byte offset.
 5. In **Mapping**, drag a **World source** onto a **Shader field**. With the
-   keyboard, select both and press Return. The field's context menu lists the
-   compatible sources, **Constant…** and **Clear**. **Auto Map…** proposes
+   keyboard, select both and press Return. The field's context menu has
+   **Map From**, **Constant…** and **Clear**. **Auto Map…** proposes
    sources and gives the reason for each one. It maps only the rows you accept.
 6. Check the records at the bottom of the window. Select a row and choose
-   **Locate** to find the entity, and the element, that it came from.
+   **Locate Source** to find the entity, and the element, that it came from.
 7. Choose **Apply** (Ctrl+Return, or Command+Return on a Mac). Connect a new
    Buffer to a scene compute pass, then **Build & Preview**. **Save** writes the
    declaration. Saving the project writes it as well.
 
-![The World Data window with a drag from World sources to shader fields: OriginWorld reads the position, both directions read pose axes, and two packed records are listed below](images/world-data-mapping.png)
+The Buffer's node then shows its active record count and capacity. Its context
+menu edits the declaration and finds the matched entities, so none of these
+steps needs the Properties panel.
+
+![The graph canvas with Properties hidden: the edges Buffer feeds a compute pass and is labelled World Data, 2 of 4 records](images/world-data-canvas.png)
+
+![The Mapping tab with World sources on the left and shader fields on the right: OriginWorld reads the World position, DirectionWorld the World X axis and Side a constant, with two packed records listed below](images/world-data-mapping.png)
 
 Three lines above the records tell the states apart:
 
@@ -2601,16 +2607,16 @@ The counts read **Matched sources → Extracted elements → Active records →
 Capacity**. Too many records are an error, never a truncated array. After a
 failure the window and the drawn graph keep the last valid version.
 
-![The graph canvas with Properties hidden and the World Data window on its Extraction tab: a test provider's operation, target space, coverage and one element condition, with the counts of sources, elements, records and capacity](images/world-data-extraction.png)
+![The Extraction tab with a test provider's operation, target space, coverage and one element condition, which keeps three of the six elements from two sources](images/world-data-extraction.png)
 
 #### Repair a mapping
 
 A schema or shader edit can leave a mapping that no longer fits. The field names
-the cause and offers a repair when one is known, such as **Remove Mapping** for a
-field that the struct no longer has. The confirmation lists what changes and
+the cause and offers a repair when one is known, such as **Move to PointWorld** for a
+renamed field. The confirmation lists what changes and
 **Cancel** is its default. The repair is one Undo step.
 
-![The Mapping tab after a shader edit: one field reports its changed type, and the repair button names the change](images/world-data-repair.png)
+![The Mapping tab after a shader edit renamed OriginWorld: the old mapping needs repair, and the button offers to move it to PointWorld](images/world-data-repair.png)
 
 | Message | Next step |
 | --- | --- |
@@ -2633,8 +2639,8 @@ field that the struct no longer has. The confirmation lists what changes and
   first provider is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
 - An installed player does not read `ludus.world-data.json`. The host publishes
   its own records until [#4209](https://github.com/The-Ludus-Project/Ludus/issues/4209).
-- The browser Editor opens and edits declarations. It cannot reflect a struct,
-  so it neither packs nor draws records.
+- The browser Editor cannot reflect a struct, so it neither packs nor draws
+  records.
 
 ### Access an ordered Buffer by port name
 
