@@ -16,6 +16,7 @@
 #include "world_climate_fixture.h"
 
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/gameplay/playable_world/playable_clouds.h>
 #include <ludus/gameplay/playable_world/playable_snapshot.h>
 
 #include <QAbstractButton>
@@ -611,6 +612,18 @@ TEST_CASE("A chosen starting state is one undoable edit that Play loads", "[worl
     REQUIRE(first_person::TryMountPlayableWeather(snapshot, simulation) == weather::WeatherSimulationStatus::Success);
     CHECK(simulation.GetTick() == START_TICK);
     CHECK(simulation.GetCloudDisplacementWorld() == previewed.CloudDisplacementWorld);
+    // Reconstruct from the mounted climate, including its saved overrides and accumulated wind.
+    first_person::PlayableClouds clouds;
+    REQUIRE(first_person::TrySamplePlayableClouds(simulation, clouds) == true);
+    REQUIRE(first_person::TryApplyPlayableClouds(clouds, simulation.GetCloudDisplacementWorld(), snapshot.Atmosphere) ==
+            true);
+    const graphics::renderer::CloudLayerWeather& edited = scene.Atmosphere.Clouds.Weather;
+    const graphics::renderer::CloudLayerWeather& played = snapshot.Atmosphere.Clouds.Weather;
+    CHECK(played.Map == edited.Map);
+    CHECK(played.Erosion == edited.Erosion);
+    CHECK(played.Erosion > 0);
+    CHECK(played.DisplacementXMetres == edited.DisplacementXMetres);
+    CHECK(played.DisplacementZMetres == edited.DisplacementZMetres);
     CHECK(snapshot.Earth.StartingUtcDays == utcDays);
     // A state that does not belong to the climate is refused, so a damaged file never starts in other weather.
     QByteArray damaged = bytes;

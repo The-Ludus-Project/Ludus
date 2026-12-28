@@ -155,6 +155,18 @@ bool Application::Start(rhi::BackendSelection selection,
         mState = AppState::Failed;
         return false;
     }
+    // Without a World atlas every room draws the built-in one.
+    if (mSpriteAtlas.IsValid() == false)
+    {
+        content::sprite_atlas::SpriteAtlasDiagnostic diagnostic;
+        [[maybe_unused]] const content::sprite_atlas::SpriteAtlasStatus read =
+            content::sprite_atlas::ReadSpriteAtlas(GetBuiltinSpriteAtlas(), mSpriteAtlas, diagnostic);
+        LUDUS_ASSERT(read == content::sprite_atlas::SpriteAtlasStatus::Ok);
+    }
+    if (mFrameRenderer.SetSpriteAtlas(mSpriteAtlas) == false)
+    {
+        LUDUS_LOG_WARN(logging::LOG_CORE, "The actor sprite atlas is unavailable; actors draw as flat quads");
+    }
     // A game that cannot answer recordings still plays; the editor reports its Starts as unsupported.
     if (isHosted == true &&
         mRecorder.Attach(native, {HOSTED_PRODUCER_NAME.data(), HOSTED_PRODUCER_NAME.size()}) == false)
@@ -255,6 +267,8 @@ void Application::processFlowBoundary() noexcept
     {
         mSpawnDust.Reset();
         mOverlayDrawCount = 0;
+        mSpriteAnimator.Reset();
+        mHasCheckedSpritePoses = false;
         if (mFirstWorldActivation.Nanoseconds == 0)
         {
             mFirstWorldActivation = foundation::time::Now();
@@ -283,6 +297,8 @@ void Application::Shutdown() noexcept
 #endif
     mSpawnDust.Reset();
     mOverlayDrawCount = 0;
+    mSpriteAnimator.Reset();
+    mActorSpriteCount = 0;
     // A recording in progress ends without a Stop acknowledgement; the editor marks it incomplete.
     mRecorder.Detach();
     // An active capture is cancelled before the device it records is destroyed.
@@ -382,7 +398,8 @@ Application::FramePreparation Application::prepareRender(const platform::browser
                                                             window.FramebufferWidth,
                                                             window.FramebufferHeight,
                                                             nullptr,
-                                                            {mOverlayDraws.GetData(), mOverlayDrawCount});
+                                                            {mOverlayDraws.GetData(), mOverlayDrawCount},
+                                                            {mActorSprites.GetData(), mActorSpriteCount});
     if (updated != rhi::RasterStatus::Ready && updated != rhi::RasterStatus::NotReady)
     {
         // This is a presentation failure, never an authoritative simulation fault.
@@ -691,9 +708,28 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
                            "View unavailable at tick {}. Keeping the last frame. Press R to restart.",
                            world.GetTick());
         }
-        else if (mSpawnDustFixture != SpawnDustFixture::Baseline)
+        else
         {
-            mOverlayDrawCount = mSpawnDust.WriteDraws(mOverlayDraws);
+            if (mSpawnDustFixture != SpawnDustFixture::Baseline)
+            {
+                mOverlayDrawCount = mSpawnDust.WriteDraws(mOverlayDraws);
+            }
+            // Presentation phase: the committed extraction selects the actors and the presentation clock their
+            // frames. A paused game accepts no time, so its sprites hold.
+            const bool isAdvancing = driver.GetMode() == TickMode::Playing && window.Visible == true;
+            mSpriteAnimator.Advance(mFrame, isAdvancing == true ? frameSample.Elapsed : foundation::time::Duration{});
+            if (mHasCheckedSpritePoses == false)
+            {
+                mHasCheckedSpritePoses = true;
+                if (AreSpritePosesInAtlas(mFrame, mSpriteAtlas) == false)
+                {
+                    LUDUS_LOG_WARN(logging::LOG_CORE,
+                                   "A Sprite pose in this room names a frame that this run's sprite atlas does not "
+                                   "have; the actor plays its clip instead. Start the room by itself to use its own "
+                                   "Sprite atlas, or pin a frame of the first room's atlas.");
+                }
+            }
+            mActorSpriteCount = mSpriteAnimator.WriteSprites(mFrame, mSpriteAtlas, mActorSprites);
         }
     }
 #if defined(LUDUS_WORLD_NATIVE_AUDIO)

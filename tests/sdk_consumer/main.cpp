@@ -38,6 +38,7 @@ int ExerciseInstalledPersistence() noexcept;
 bool ExerciseInstalledStrings() noexcept;
 bool ExerciseInstalledStringDictionary() noexcept;
 bool ExerciseInstalledFoliagePages() noexcept;
+bool ExerciseInstalledSprites() noexcept;
 bool ExerciseInstalledWeather() noexcept;
 bool ExerciseInstalledVoxel() noexcept;
 bool ExerciseInstalledTerrainReadback() noexcept;
@@ -241,6 +242,8 @@ constexpr int ENVIRONMENT_PACK_FAILURE = 120;
 constexpr int WORLD_CELLS_FAILURE = 121;
 /// Exit code when the installed ambience targets do not generate, encode or mix a zone.
 constexpr int AMBIENCE_FAILURE = 122;
+/// Exit code of the installed sprite check.
+constexpr int SPRITES_FAILURE = 123;
 
 constexpr bool PrimitiveContract(ludus::foundation::usize increment = 1) noexcept
 {
@@ -379,6 +382,10 @@ int main()
     if (ExerciseInstalledFoliagePages() == false)
     {
         return 109;
+    }
+    if (ExerciseInstalledSprites() == false)
+    {
+        return SPRITES_FAILURE;
     }
     if (ExerciseInstalledWeather() == false)
     {

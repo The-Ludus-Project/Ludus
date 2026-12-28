@@ -1,6 +1,7 @@
 #pragma once
 
 #include "internal/preview_geometry.h"
+#include "internal/viewport_tone_curve.h"
 #include "internal/world_coverage.h"
 #include "internal/world_foliage_build.h"
 #include "internal/world_terrain_materials.h"
@@ -14,7 +15,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/gameplay/camera/evaluation.hpp>
-#include <ludus/gameplay/weather/cloud_deck.h>
+#include <ludus/gameplay/playable_world/playable_clouds.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
@@ -25,6 +26,7 @@
 #include <ludus/graphics/renderer/rain.hpp>
 #include <ludus/graphics/renderer/virtual_detector.hpp>
 #include <ludus/graphics/renderer/voxel_query.hpp>
+#include <ludus/graphics/sprites/sprites.hpp>
 #include <ludus/runtime/resources/scene.h>
 
 #include <QHash>
@@ -113,6 +115,9 @@ struct PreviewObject final
     bool IsGeneratedAperture = false;
     /// Derived from a voxel grid's chunk mesh cache; omitted when a graph traces VoxelGrids natively.
     bool IsVoxelChunkMesh = false;
+    /// Drawn by RenderScene::Sprites in the Albedo view, where this object's mesh is omitted. Picking, bounds and
+    /// every other view keep using the mesh.
+    bool IsSprite = false;
     /// Set only in a Sequencer preview copy: the object keeps its index and identity but draws nothing.
     bool IsSequenceHidden = false;
     /// One immutable World generation per species variant shared by all its mesh parts.
@@ -120,6 +125,20 @@ struct PreviewObject final
     /// Authored coarse part, used only for a positive projected diameter threshold.
     foundation::uint32 FoliageLodMesh = 0;
     foundation::float32 FoliageLodPixels = 0;
+};
+/// Sprites drawn over the raster viewport in place of the objects marked PreviewObject::IsSprite.
+struct PreviewSprites final
+{
+    /// Complete checked sprite atlas; empty when the scene draws no sprites.
+    QByteArray Atlas;
+    /// Sprites of the extraction, at most one per object.
+    QVector<graphics::sprites::WorldSprite> Sprites;
+    /// Digest of the atlas and sprites; a prepared GPU generation is reused only while it is unchanged.
+    QByteArray Identity;
+    [[nodiscard]] LUDUS_INLINE bool IsPresent() const noexcept
+    {
+        return Atlas.isEmpty() == false;
+    }
 };
 /// One mesh of a foliage species, drawn at every placement of one set.
 struct PreviewFoliagePart final
@@ -186,17 +205,13 @@ struct PreviewEnvironment final
     foundation::float64 UtcDays = 0;
     /// Whether CloudDeck and CloudDisplacementWorld replace the climate's clouds.
     bool HasWeather = false;
-    gameplay::weather::CloudDeck CloudDeck;
+    first_person::PlayableClouds CloudDeck;
     graphics::renderer::RainDescription Rain{};
     /// Distance the cloud wind has carried the clouds, in World metres.
     foundation::math::Vector3d CloudDisplacementWorld{};
 
     [[nodiscard]] friend bool operator==(const PreviewEnvironment&, const PreviewEnvironment&) noexcept = default;
 };
-/// Resolve the clouds a simulation's current weather shows, at the position every cloud consumer samples.
-/// Failure preserves outDeck.
-[[nodiscard]] bool TryResolvePreviewCloudDeck(const gameplay::weather::WeatherSimulation& simulation,
-                                              gameplay::weather::CloudDeck& outDeck) noexcept;
 struct PreviewViewOptions final
 {
     foundation::int32 Camera = -1;
@@ -293,7 +308,9 @@ struct PreviewAnalyticSurface final
     QString Name;                    ///< Entity name, for messages.
     foundation::uint64 SourceId = 0; ///< ComputeRenderSceneSourceId of Id; kept across save and reopen.
     graphics::renderer::AnalyticSurfaceKind Kind = graphics::renderer::AnalyticSurfaceKind::Sphere;
-    foundation::math::Affine3 ShapeToWorld{};     ///< A sphere's radius is its scale.
+    foundation::math::Affine3 ShapeToWorld{}; ///< A sphere's radius is its scale.
+    bool IsCoveredSideFlipped =
+        false; ///< Already applied to ShapeToWorld. Gizmo candidates still use the authored pose.
     foundation::math::Vector3 BaseColor{1, 1, 1}; ///< Linear reflectance in [0,1].
     foundation::float32 Metallic = 0;             ///< [0,1].
     foundation::float32 Roughness = 1;            ///< Perceptual roughness in [0.045,1].
@@ -325,6 +342,8 @@ struct RenderScene final
     /// Entity names of the authored lights by source ID, for lighting-view menus and legends. Kept through Merge;
     /// imported lights have none.
     QHash<foundation::uint64, QString> LightNames;
+    /// Explicit source wavelengths in metres. The cooked light table omits them, so retain them across switches.
+    QHash<foundation::uint64, foundation::float32> LightWavelengthsWorld;
     /// Imported mesh entity by authored light source. During extraction these lights are fixture-local.
     /// Composition resolves them against the cooked mesh placement and keeps the associations for edits.
     QHash<foundation::uint64, QString> LightFixtures;
@@ -415,6 +434,9 @@ struct RenderScene final
     QSet<QString> StaticColliderEntityIds;
     QVector<PreviewSurface> Surfaces;
     QVector<PreviewCamera> Cameras;
+    PreviewSprites Sprites;
+    /// Display curve of the Albedo view. A scene that shows a game's own image uses that game's curve.
+    graphics::renderer::ToneCurve DisplayCurve = VIEWPORT_TONE_CURVE;
     /// Immutable, world-space geometry for reference capture only. Shared across frozen generations.
     foundation::SharedPtr<const PreviewGroom> GroomOrNull;
     foundation::math::Vector3 Center{};

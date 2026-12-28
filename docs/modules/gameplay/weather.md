@@ -569,9 +569,11 @@ scrubbing, changing sky speed and **Reset to World** affect the celestial clock
 only. Stop and start Play to remount the saved climate at tick zero.
 
 **Clouds.** A World with both a climate and an Atmosphere draws the climate's
-clouds. The cloud coverage, type and density of the weather at the World
-origin shape one cloud layer over the World. Cloud wind carries it during Play.
-Temperature and humidity set its base: about 125 m above the World origin for
+clouds. The viewport and Play blend coverage, type and density from a 3 × 3
+grid across the climate domain. Cloud wind moves both the large shapes and
+the fine detail through that grid. At the World origin (or the domain centre
+if the origin lies outside), temperature and humidity set a shared cloud
+base about 125 m above the World origin for
 every degree Celsius between the temperature and the dew point. Cloud type
 also sets the cloud's thickness and water content, so a full deck hides the
 Sun's disk and thin cloud only dims it. The layer
@@ -721,9 +723,10 @@ The project's render graph draws the shown channels. While a built-in view is
 selected they read **Not in this view**, because those views draw the World's
 saved light.
 
-Clouds are one layer over the whole World, sampled at the World origin.
-A preset held in a region that does not contain the origin therefore changes
-the region's values but not the drawn clouds, and the table says so.
+The Clouds row reports local coverage at the inspected position and the
+shared base height. The sky interpolates samples at the centres of nine
+equal tiles. A region too small to reach a sample can change the reading
+without changing the sky.
 
 Cloud movement is accumulated: it depends on every tick since tick zero. The
 preview rebuilds it by replaying the climate, which gives the position that Play

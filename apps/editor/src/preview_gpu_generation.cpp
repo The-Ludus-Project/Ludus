@@ -268,6 +268,29 @@ PreviewGpuGeneration::~PreviewGpuGeneration() noexcept
     }
 }
 
+rhi::RasterStatus PreviewGpuGeneration::UpdateView(const renderer::ViewDescription& view,
+                                                   uint32 width,
+                                                   uint32 height,
+                                                   renderer::ViewReport& inoutReport) noexcept
+{
+    if (Viewport.HasPendingView() == true)
+    {
+        // Replacing it before its upload is done would leave nothing drawable while the camera keeps moving.
+        return rhi::RasterStatus::NotReady;
+    }
+    if (ShouldDrawSprites() == true)
+    {
+        return Sprites.UpdateView(Viewport, GetSnapshot(), view, width, height, inoutReport);
+    }
+    if (hasSpriteLayer() == true)
+    {
+        // A posed view replaces one that drew sprites, so it also removes them.
+        renderer::PreparedOverlay none;
+        return Viewport.UpdateWithOverlay(GetSnapshot(), view, nullptr, none, inoutReport);
+    }
+    return Viewport.Update(GetSnapshot(), view, inoutReport);
+}
+
 PreviewPreparationStatus PreviewGpuGeneration::Prepare(rhi::SurfaceHandle surface, QString& outError) noexcept
 {
     if (mHasFailed == true)
@@ -807,14 +830,42 @@ bool PreviewGpuGeneration::prepareSnapshot(rhi::SurfaceHandle surface, QString& 
     {
         return prepareLighting(surface, outError);
     }
+    if (ShouldDrawSprites() == true)
+    {
+        const rhi::RasterStatus sprites = Sprites.Prepare(Device, Source.Sprites);
+        if (sprites == rhi::RasterStatus::Pending)
+        {
+            return true;
+        }
+        if (sprites == rhi::RasterStatus::Unsupported)
+        {
+            // This device's raster profile has no sprite pass; the objects keep their meshes.
+            CanDrawSprites = false;
+        }
+        else if (sprites != rhi::RasterStatus::Ready)
+        {
+            outError = QStringLiteral("The GPU could not upload the World's sprite atlas.");
+            return false;
+        }
+    }
     Array<renderer::SceneItem> items;
     rhi::RasterStatus status = makeUnlitItems(items);
     if (status == rhi::RasterStatus::Pending)
     {
         return true;
     }
-    status = status == rhi::RasterStatus::Ready ? Renderer.CreateSnapshot(items.GetData(), items.GetSize(), mSnapshot)
-                                                : status;
+    // Items share the draws' indices, so sprite objects are dropped only from the snapshot drawn under the sprites.
+    usize itemCount = 0;
+    for (usize i = 0; i < items.GetSize(); ++i)
+    {
+        if (ShouldDrawSprites() == false || getDraw(i).IsSprite == false)
+        {
+            items[itemCount] = items[i];
+            ++itemCount;
+        }
+    }
+    status =
+        status == rhi::RasterStatus::Ready ? Renderer.CreateSnapshot(items.GetData(), itemCount, mSnapshot) : status;
     if (IsAccepted(status) == false)
     {
         return false;

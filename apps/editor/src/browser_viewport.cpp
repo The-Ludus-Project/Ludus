@@ -65,8 +65,8 @@ EM_JS(int32, CreateViewportCanvas, (const char* selector), {
 });
 EM_JS(void, SyncViewportCanvas, (const char* selector, int32 x, int32 y, int32 width, int32 height,
                                 int32 screenWidth, int32 screenHeight, int32 isVisible, float64 presentedFrames,
-                                int32 drawableWidth, int32 drawableHeight, int32 isOverlayShown,
-                                int32 overlayWidth, int32 overlayHeight, int32 isGraphShown, int32 isStatusVisible), {
+                                int32 isOverlayShown, int32 overlayWidth, int32 overlayHeight,
+                                int32 isGraphShown, int32 isStatusVisible), {
     const canvas = document.querySelector(UTF8ToString(selector));
     const screen = document.getElementById('screen');
     if (canvas == null || screen == null) return;
@@ -99,12 +99,8 @@ EM_JS(void, SyncViewportCanvas, (const char* selector, int32 x, int32 y, int32 w
         }
         overlay.style.display = isVisible && isOverlayShown ? 'block' : 'none';
     }
-    // WebGL draws into the canvas's own width/height (WebGPU's surface configuration sets them).
-    // Platform does not own this canvas, so its owner matches them to the requested drawable.
-    if (canvas.dataset.api === 'webgl2' && (canvas.width !== drawableWidth || canvas.height !== drawableHeight)) {
-        canvas.width = drawableWidth;
-        canvas.height = drawableHeight;
-    }
+    // Never set canvas.width/height here: that clears the last image while its replacement prepares.
+    // The RHI sizes the drawing buffer when it draws the first frame of a new size.
     const frameCount = String(presentedFrames);
     if (presentedFrames > 0 && canvas.dataset.frames != frameCount) {
         delete canvas.dataset.error;
@@ -260,7 +256,6 @@ bool BrowserViewport::Start()
         mHasPresentedImage = false;
         mPresentedGraphFrame = 0;
         mGraphStatus.clear();
-        // Mark before the first sync: a WebGL 2 canvas is sized there, and resizing clears it.
         MarkViewportApi(mSelector.constData(), api == BrowserViewportApi::WebGl2 ? 1 : 0);
         service();
         RenderPreview::BrowserDeviceRequest request;
@@ -460,8 +455,6 @@ void BrowserViewport::service()
                        rectangleScreenLogical.height(),
                        isFrameShown == true ? 1 : 0,
                        static_cast<float64>(mPresentedFrames),
-                       mRequestedWidth,
-                       mRequestedHeight,
                        isOverlayShown == true ? 1 : 0,
                        mOverlaySizePhysical.width(),
                        mOverlaySizePhysical.height(),

@@ -231,6 +231,10 @@ void RenderPreview::SetRayPathInspection(bool isInspecting)
         {
             resetFrames();
         }
+        if (Scene_.Sprites.IsPresent() == true)
+        {
+            restartResources();
+        }
         ViewDirty_ = true;
         mFramePump.Start();
         mFramePump.Wake();
@@ -809,6 +813,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
         const bool canKeepResources =
             mResources.Get() != nullptr && mResources->IsPrepared() == true && mHasPreparationFailed == false;
         if (canKeepResources == true && mResources->Source.RasterUnshadowedLightIds == scene.RasterUnshadowedLightIds &&
+            mResources->Source.Sprites.Identity == scene.Sprites.Identity &&
             mResources->LightingKey == preview_lighting::MakeKey(scene))
         {
             ViewDirty_ = true;
@@ -842,6 +847,8 @@ bool RenderPreview::beginResourceRestart() noexcept
         fail(QStringLiteral("GPU preview staging allocation failed. Previous view retained."));
         return false;
     }
+    // Ray path inspection puts its own overlay over the scene, so the objects show as meshes there.
+    candidate->CanDrawSprites = mIsInspectingRayPaths == false;
     if (mHasPendingFrame == true)
     {
         static_cast<void>(mResources->Viewport.Release(mPendingFrame));
@@ -2555,11 +2562,17 @@ bool RenderPreview::prepare()
                                                                  lens.FarPlane,
                                                                  hasBounds == true ? &boundsWorld : nullptr);
         }
-        Description_ = description;
-        if (Accepted(mResources->Viewport.Update(mResources->GetSnapshot(), description, Report_)) == false)
+        const rhi::RasterStatus updated = mResources->UpdateView(description, Width_, Height_, Report_);
+        if (updated == rhi::RasterStatus::NotReady)
+        {
+            // An earlier view is still uploading. The view stays dirty, so a later tick shows the latest camera.
+            return true;
+        }
+        if (Accepted(updated) == false)
         {
             return false;
         }
+        Description_ = description;
         mPreparedFrameIdentity =
         {
             .ValidationRequest = mActiveValidationRequest,
@@ -2879,10 +2892,11 @@ void RenderPreview::Tick()
 #    else
             false,
 #    endif
-            VIEWPORT_TONE_CURVE,
+            mShading == PreviewShading::Albedo ? mResources->Source.DisplayCurve : VIEWPORT_TONE_CURVE,
             // Solid and Albedo show the backdrop; Lit keeps the scene's own background.
             usesLitMaterials() == false,
-            mAntialiasing);
+            // Sprites show whole source texels, as in the game; the edge filter would blend them.
+            mResources->ShouldDrawSprites() == true ? rr::SpatialAntialiasing::Off : mAntialiasing);
         mIsViewportStale = false;
         if (Accepted(created) == false)
         {

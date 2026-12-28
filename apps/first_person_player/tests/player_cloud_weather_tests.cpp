@@ -26,7 +26,7 @@ constexpr uint32 HOLD_TICKS = TICKS_PER_SECOND;
 constexpr float64 WIND_METRES_PER_SECOND = 10;
 constexpr float64 ANCHOR_DEPTH_METRES = 1000;
 
-weather::Climate MakeReversingClimate(float64 domainMinimumMetres)
+weather::Climate MakeReversingClimate(float64 domainMinimumMetres, bool hasEasternRegion = false)
 {
     const StaticArray<cook::WeatherPresetSource, 2> presets{{
         {
@@ -53,8 +53,23 @@ weather::Climate MakeReversingClimate(float64 domainMinimumMetres)
         { .PresetId = 1, .HoldTicks = HOLD_TICKS, .BlendTicks = 0 },
         { .PresetId = 2, .HoldTicks = HOLD_TICKS, .BlendTicks = 0 },
     }};
-    const cook::WeatherScheduleSource schedule{ .Id = 1, .Entries = {entries.GetData(), entries.GetSize()} };
+    const StaticArray<cook::WeatherScheduleSource, 2> schedules{{
+        { .Id = 1, .Entries = {entries.GetData(), entries.GetSize()} },
+        { .Id = 2, .Entries = {&entries[1], 1} },
+    }};
     constexpr float64 DOMAIN_SIZE_METRES = 2000;
+    const cook::WeatherRegionSource east
+    {
+        .Id = 1,
+        .ScheduleId = 2,
+        .BoundsWorld =
+        {
+            .MinimumX = domainMinimumMetres + DOMAIN_SIZE_METRES * 0.75,
+            .MinimumZ = domainMinimumMetres,
+            .MaximumX = domainMinimumMetres + DOMAIN_SIZE_METRES,
+            .MaximumZ = domainMinimumMetres + DOMAIN_SIZE_METRES,
+        },
+    };
     const cook::ClimateSource source
     {
         .Id = 1,
@@ -69,8 +84,8 @@ weather::Climate MakeReversingClimate(float64 domainMinimumMetres)
         },
         .DefaultScheduleId = 1,
         .Presets = {presets.GetData(), presets.GetSize()},
-        .Schedules = {&schedule, 1},
-        .Regions = {},
+        .Schedules = {schedules.GetData(), hasEasternRegion == true ? schedules.GetSize() : usize{1}},
+        .Regions = {&east, hasEasternRegion == true ? usize{1} : usize{0}},
     };
     Array<uint8> bytes;
     REQUIRE(cook::TryCookClimate(source, bytes).Status == cook::ClimateCookStatus::Success);
@@ -249,4 +264,40 @@ TEST_CASE("Play's cloud weather drives only a weather layer with a mounted clima
     const weather::Climate distant = MakeReversingClimate(5000);
     weather::WeatherSimulation distantSimulation = Mount(distant);
     CHECK(clouds.Start(MakeWeatherAtmosphere(), distantSimulation) == true);
+}
+
+TEST_CASE("Play publishes regional clouds and retains the accepted map when a replacement fails",
+          "[player][weather][clouds]")
+{
+    const weather::Climate climate = MakeReversingClimate(-1000, true);
+    weather::WeatherSimulation simulation = Mount(climate);
+    first_person::PlayerCloudWeather clouds;
+    rr::AtmosphereDescription view = MakeWeatherAtmosphere();
+    REQUIRE(clouds.Start(view, simulation) == true);
+    clouds.Apply(view);
+    const rr::CloudWeatherMap accepted = view.Clouds.Weather.Map;
+    REQUIRE(accepted.IsEnabled == true);
+    CHECK(accepted.CenterWorld == math::Vector2d{});
+    CHECK(accepted.SpacingMetres.X == Catch::Approx(2000.0 / 3));
+    CHECK(view.Clouds.Weather.Erosion > 0);
+    for (usize row = 0; row < rr::CloudWeatherMap::SIDE; ++row)
+    {
+        const usize west = row * rr::CloudWeatherMap::SIDE;
+        CHECK(accepted.Cells[west].Coverage == Catch::Approx(0.3));
+        CHECK(accepted.Cells[west].Type == 0);
+        CHECK(accepted.Cells[west + 1] == accepted.Cells[west]);
+        CHECK(accepted.Cells[west + 2].Coverage == Catch::Approx(0.8));
+        CHECK(accepted.Cells[west + 2].Type == 1);
+        CHECK(accepted.Cells[west + 2].Density == 2);
+    }
+    weather::WeatherSimulation unmounted;
+    CHECK(clouds.AdvanceTick(unmounted) == false);
+    rr::AtmosphereDescription invalid = view;
+    invalid.SurfaceUpWorld = invalid.Clouds.AxisXWorld;
+    CHECK(clouds.Start(invalid, simulation) == false);
+    REQUIRE(clouds.IsActive() == true);
+    rr::AtmosphereDescription replay = MakeWeatherAtmosphere();
+    clouds.Apply(replay);
+    CHECK(replay.Clouds.Weather.Map == accepted);
+    CHECK(replay.Clouds.Weather.DisplacementXMetres == view.Clouds.Weather.DisplacementXMetres);
 }

@@ -1,8 +1,28 @@
 """Reject each malformed player command line with a message that names the option and its accepted values."""
 import argparse
+import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
+import tempfile
+
+# LUSPR version 1: the header ends at byte 64 and the first page record starts with its width.
+PAGE_WIDTH_OFFSET = 64
+
+
+def write_world(directory, levels, name, atlas, frame=0):
+    """Write a copy of the first room that names a sprite atlas and holds the player on one frame."""
+    world = json.loads((levels / "first-room.world.json").read_text(encoding="utf-8"))
+    for entity in world["entities"]:
+        components = entity["components"]
+        if "player" in components:
+            components["sprite_pose"] = {"frame": frame, "mirrored": False}
+        if "settings" in components:
+            components["sprite_atlas"] = {"file": atlas}
+    path = directory / name
+    path.write_text(json.dumps(world), encoding="utf-8")
+    return str(path)
 
 
 def main():
@@ -35,9 +55,31 @@ def main():
             (["--gameplay-audio", ""], "Use --gameplay-audio DIRECTORY once"),
             (["--gameplay-audio", "audio", "--room-cues", "scan"], "in a native window without --room-cues"),
         ])
+    with tempfile.TemporaryDirectory() as directory:
+        run_cases(arguments.player, cases + make_sprite_cases(Path(directory), arguments.levels))
+
+
+def make_sprite_cases(directory, levels):
+    """Reject an absent atlas, a page over the limit and a zero-based slot 6 of six before the first tick."""
+    atlas = (levels.parent / "tests" / "sprites" / "marker.luspr").read_bytes()
+    (directory / "marker.luspr").write_bytes(atlas)
+    oversized = bytearray(atlas)
+    struct.pack_into("<I", oversized, PAGE_WIDTH_OFFSET, 2049)
+    (directory / "oversized.luspr").write_bytes(oversized)
+    absent = write_world(directory, levels, "absent.world.json", "absent.luspr")
+    large = write_world(directory, levels, "large.world.json", "oversized.luspr")
+    outside = write_world(directory, levels, "outside.world.json", "marker.luspr", frame=6)
+    return [
+        (["--headless", "--level", absent], 'Sprite atlas "absent.luspr" is missing, unreadable or too large.'),
+        (["--headless", "--level", large], "2049 texels on its longer side; the limit is 2048."),
+        (["--headless", "--level", outside], "Sprite pose / Frame: "),
+    ]
+
+
+def run_cases(player, cases):
     failures = []
     for options, expected in cases:
-        command = [arguments.player, *options]
+        command = [player, *options]
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
                                 errors="replace", timeout=30)
         output = result.stdout + result.stderr

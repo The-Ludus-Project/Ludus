@@ -364,7 +364,9 @@ region requires an authored zoom-in/letterbox/center policy and a quality flag.
 Arbitrary polygon confinement is a later cook/query service, not a per-frame
 point-in-polygon clamp that ignores the camera footprint. Pixel snapping, when
 requested for pixel art, is a final renderer mapping using actual drawable
-pixels and zoom; it must not quantize nominal follow history.
+pixels and zoom; it must not quantize nominal follow history. `TryPlaceSprite` in
+the [sprite adapter](renderer-systems.md#atlas-backed-sprites) is that mapping: it
+rounds the projected pivot and leaves the camera and actor positions fractional.
 
 ## Damping and continuity
 

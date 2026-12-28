@@ -10,6 +10,7 @@
 #include <ludus/foundation/filesystem/filesystem.hpp>
 #include <ludus/foundation/math/projection.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
+#include <ludus/gameplay/playable_world/playable_clouds.h>
 #include <ludus/gameplay/playable_world/playable_snapshot.h>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/rhi/device.h>
@@ -108,6 +109,14 @@ bool Capture(const PlayableSnapshot& snapshot,
             UseRainGraph(*rainPackageOrNull, player) == false)
         {
             LUDUS_LOG_ERROR(LOG_CLIFF, "Use the 640 by 360 rain package with its linear.lurgrt and climate.");
+            return false;
+        }
+        // Play rebuilds the regional map and erosion from the mounted climate at the saved tick.
+        PlayableClouds clouds;
+        if (TrySamplePlayableClouds(simulation, clouds) == false ||
+            TryApplyPlayableClouds(clouds, simulation.GetCloudDisplacementWorld(), view.Atmosphere) == false)
+        {
+            LUDUS_LOG_ERROR(LOG_CLIFF, "Check the saved climate and the cloud layer axes in the rain World.");
             return false;
         }
         view.Rain = MakePlayableRain(snapshot.Rain, simulation);

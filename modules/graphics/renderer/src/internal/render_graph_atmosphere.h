@@ -49,6 +49,12 @@ struct CloudLayerUniform final
     /// The Moon's linear RGB illuminance above the air (AtmosphereDescription::LunarIlluminance) when MoonWorld.w is
     /// one; w is unused.
     foundation::math::Vector4 LunarIlluminance{};
+    /// Erosion strength, full-detail validation flag and two reserved components.
+    foundation::math::Vector4 Detail{};
+    /// World XZ of the grid centre relative to the anchor and inverse grid spacing, or zero without a map.
+    foundation::math::Vector4 MapTransform{};
+    /// Row-major coverage threshold, type, relative density and reserved component per sample.
+    foundation::StaticArray<foundation::math::Vector4, CloudWeatherMap::CELL_COUNT> MapCells{};
 };
 
 /// Validate the Atmosphere's Moon (AtmosphereDescription::MoonSourceId, LunarIlluminance and
@@ -295,6 +301,7 @@ private:
     {
         Empty,
         Dependencies,
+        TableViews,
         Pipelines,
         Ready,
         Failed,

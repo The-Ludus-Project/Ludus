@@ -104,7 +104,8 @@ READ_RETRY_DELAY_SECONDS = 10
 # Repository-owned cache key families. Each key ends in input hashes and, for
 # compiler caches, the commit that saved it; older entries of a family on the
 # batch's ref can never be restored again once a newer one exists.
-PRUNED_CACHE_PREFIXES = ("ccache-", "conan-", "editor-pages-", "editor-tools-", "web-tools-", "icu-probe-", "pip-")
+PRUNED_CACHE_PREFIXES = ("ccache-", "conan-", "editor-pages-", "editor-tools-", "web-tools-", "icu-probe-", "pip-",
+                         "shader-stages-")
 # The batch prunes main; the develop compiler-cache workflow prunes develop.
 PRUNED_CACHE_REFS = ("refs/heads/main", "refs/heads/develop")
 CACHE_KEY_HASH = re.compile(r"-[0-9a-f]{40}(?:[0-9a-f]{24})?$")
