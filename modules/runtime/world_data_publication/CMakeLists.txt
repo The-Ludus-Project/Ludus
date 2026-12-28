@@ -23,7 +23,7 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
     target_include_directories(ludus_world_data_publication_tests PRIVATE src
         "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src" "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/tests")
     target_link_libraries(ludus_world_data_publication_tests PRIVATE Ludus::WorldDataPublication
-        ludus_rhi_reference_backend ludus_rhi_reference_device ludus_world_data_test_world Ludus::GameplayWorld
+        ludus_rhi_reference_backend ludus_rhi_reference_device ludus_world_data_shared_tests Ludus::GameplayWorld
         Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_world_data_publication_tests)
     ludus_enable_test_exceptions(ludus_world_data_publication_tests)

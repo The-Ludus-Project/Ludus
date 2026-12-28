@@ -526,6 +526,12 @@ TEST_CASE("Pending scene import requires a matching frame before publishing its 
         }
     };
     const ViewportEnvironmentGuard environmentGuard;
+#    if defined(Q_OS_MACOS)
+    if (QGuiApplication::platformName() != QStringLiteral("cocoa"))
+    {
+        SKIP("macOS presents only through the Metal-shared device (run with QT_QPA_PLATFORM=cocoa)");
+    }
+#    endif
     qputenv("LUDUS_EDITOR_VIEWPORT", QByteArrayLiteral("offscreen"));
     REQUIRE(PreviewViewport::CanPresent() == true);
 
@@ -582,13 +588,15 @@ TEST_CASE("Pending scene import requires a matching frame before publishing its 
     workspace.SetProject(root, 1);
     RenderPreview& preview = workspace.GetRenderPreview();
     preview.UseProjectGraph();
+    // A shared native device attaches after the wait begins, and the preview ignores frames sent before that.
+    const auto canAcceptFrame = [&]() { return workspace.IsAwaitingViewport() == true && preview.HasDevice() == true; };
     REQUIRE(workspace.Create(levelPath) == true);
     REQUIRE(workspace.Save() == true);
     Drain(workspace);
 
     QSignalSpy finished(&workspace, &LevelWorkspace::OperationFinished);
     REQUIRE(workspace.Import(sourceA) == true);
-    REQUIRE(waitFor([&]() { return workspace.IsAwaitingViewport(); }) == true);
+    REQUIRE(waitFor(canAcceptFrame) == true);
     const PreviewFrameIdentity frameA = makeCurrentIdentity(preview);
     preview.NotifyProjectFrame(frameA);
     REQUIRE(waitFor([&]() { return workspace.Busy() == false; }) == true);
@@ -605,7 +613,7 @@ TEST_CASE("Pending scene import requires a matching frame before publishing its 
     // 1. Stale A frame (both direct FrameReady and NotifyProjectFrame) cannot authorize distinct B.
     finished.clear();
     REQUIRE(workspace.Import(sourceB) == true);
-    REQUIRE(waitFor([&]() { return workspace.IsAwaitingViewport(); }) == true);
+    REQUIRE(waitFor(canAcceptFrame) == true);
     const PreviewFrameIdentity frameBAttempt1 = makeCurrentIdentity(preview);
     REQUIRE(frameBAttempt1.ValidationRequest != 0);
     REQUIRE(frameBAttempt1.SceneIdentity != identityA);
@@ -632,7 +640,7 @@ TEST_CASE("Pending scene import requires a matching frame before publishing its 
 
     finished.clear();
     REQUIRE(workspace.Import(sourceB) == true);
-    REQUIRE(waitFor([&]() { return workspace.IsAwaitingViewport(); }) == true);
+    REQUIRE(waitFor(canAcceptFrame) == true);
     const PreviewFrameIdentity frameBAttempt2 = makeCurrentIdentity(preview);
     REQUIRE(frameBAttempt2.ValidationRequest != frameBAttempt1.ValidationRequest);
     preview.NotifyProjectFrame(frameBAttempt1);
@@ -656,7 +664,7 @@ TEST_CASE("Pending scene import requires a matching frame before publishing its 
 
     finished.clear();
     REQUIRE(workspace.Import(sourceB) == true);
-    REQUIRE(waitFor([&]() { return workspace.IsAwaitingViewport(); }) == true);
+    REQUIRE(waitFor(canAcceptFrame) == true);
     const PreviewFrameIdentity frameBAttempt3 = makeCurrentIdentity(preview);
     REQUIRE(frameBAttempt3.ValidationRequest != frameBAttempt2.ValidationRequest);
     preview.NotifyProjectFrame(frameBAttempt2);
@@ -768,6 +776,12 @@ TEST_CASE("Native built-in import commits only after the pending scene frame com
         }
     };
     const ViewportEnvironmentGuard environmentGuard;
+#    if defined(Q_OS_MACOS)
+    if (QGuiApplication::platformName() != QStringLiteral("cocoa"))
+    {
+        SKIP("macOS presents only through the Metal-shared device (run with QT_QPA_PLATFORM=cocoa)");
+    }
+#    endif
     qputenv("LUDUS_EDITOR_VIEWPORT", QByteArrayLiteral("offscreen"));
     REQUIRE(PreviewViewport::CanPresent() == true);
 

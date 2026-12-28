@@ -174,6 +174,10 @@ Start(const ApplicationInfo& appInfo, const WindowInfo& windowInfo, BackendSelec
 /// Zero dimensions skip opening a frame.
 /// Call only between frames after Ready; dimensions must fit negotiated limits.
 /// Native Vulkan negotiates/clamps the requested extent against surface limits.
+/// Browser backends set the canvas width and height to a presented target when its
+/// frame begins, which clears the canvas. Platform already sizes the canvases it
+/// owns. Leave any other canvas's dimensions alone: it then keeps showing the last
+/// presented image until that frame.
 struct FrameTarget final
 {
     ludus::foundation::uint32 Width = 0;

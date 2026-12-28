@@ -79,8 +79,12 @@ and [reflects buffer records](../development/render-graph-authoring.md#size-an-o
 [SDK host packing](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values)
 and [SDK publication across frames](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
 are available. A host can also [publish packed records to a named input](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input),
-and the shader reads their active count. The World Data mapping controls and
-passive plane binding below are design targets. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
+and the shader reads their active count.
+
+The [World optical queries](../development/render-graph-authoring.md#resolve-world-optical-geometry)
+and [viewport controls](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)
+use the existing Virtual Detector as the passive frame. The World Data mapping
+controls below remain a design target. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
 and the [World Data delivery plan](render-graph-authoring.md#world-data-delivery)
 separately. This example uses one record per half-plane.
 
@@ -93,15 +97,15 @@ separately. This example uses one record per half-plane.
    source with 5 mm wavelength and zero initial phase. Start with relative
    power. The [bench convention](rendering-algorithms.md#what-the-world-owns)
    resolves the wavelength once.
-3. Place an analytic plane named `Sensor`. Drag and rotate it using the
+3. Place a **Virtual Detector** named `Sensor`. Drag and rotate it using the
    viewport handles. Refine its centre to (0, 0, −1) m with local X and Y
    along the World axes and the front facing the source. Use it only as a
    measurement frame. Bind a 0.8 m square window with 121 × 121 centre
-   samples in the measurement settings. A grid and resize handles show the
-   finite window on the infinite plane. No special sensor component is required.
+   samples in the measurement settings. The outline shows the finite window
+   on the infinite plane. No special sensor component is required.
 4. Place an analytic half-plane named `Knife` through the origin, facing +Z.
    Drag the edge and rotate the plane. Show the line, front normal and a
-   shaded occupied side even when the surface is selected edge-on. **Flip
+   hatched occupied side even when the surface is selected edge-on. **Flip
    Covered Side** switches the occupied region independently of the front.
    The screen blocks rays. Its editor outline never bounds the physical line.
    Return to local +Y along the edge and local +X covered for the packing test.

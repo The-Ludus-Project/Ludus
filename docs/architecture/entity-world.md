@@ -171,7 +171,9 @@ sequence enforces them without runtime dependency analysis.
 
 Components describe specific capabilities and state. Keep gameplay eligibility
 explicit: health/team data and `InvulnerableUntilTick`, for example, describe
-damage rules; a sprite's animation frame does not. The authored spawn kind is a
+damage rules; a sprite's animation frame does not. The World demo keeps clip time
+outside the World, and its tests compare replay hashes while the shown frame
+differs. The authored spawn kind is a
 construction choice, not a required switch in every interaction. Common immutable
 configuration can be referenced by a typed definition ID, while each component
 keeps its own mutable values. See [definition ownership](level-data.md#definitions-and-ownership).

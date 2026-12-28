@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/base/pointer.hpp>
+#include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/raster.h>
@@ -27,12 +28,31 @@ enum class OverlayStrokeFilter : foundation::uint8
     /// Convolve the stroke with a separable tent of radius one physical pixel.
     Tent,
 };
+/// How a command's premultiplied colour combines with the target. Every mode is drawn by one pipeline:
+/// additive geometry outputs zero alpha, so the target keeps its own colour underneath.
+enum class OverlayBlend : foundation::uint8
+{
+    /// Premultiplied source-over.
+    Alpha,
+    /// Add the source colour and preserve the target. Only colour-atlas vertices admit it.
+    Additive,
+};
+/// OverlayVertex::Coverage.Z of geometry without a texture.
+inline constexpr foundation::float32 OVERLAY_SOLID_TAG = 0;
+/// OverlayVertex::Coverage.Z of single-channel (R8) coverage.
+inline constexpr foundation::float32 OVERLAY_COVERAGE_TAG = 1;
+/// OverlayVertex::Coverage.Z of a premultiplied RGBA8 colour atlas.
+inline constexpr foundation::float32 OVERLAY_COLOR_ATLAS_TAG = 2;
+/// OverlayVertex::Coverage.W of a colour-atlas vertex whose style blends additively; zero for Alpha.
+inline constexpr foundation::float32 OVERLAY_ADDITIVE_TAG = 1;
 /// One generic overlay vertex, independent of fonts and native GPU objects.
 struct OverlayVertex final
 {
     /// Homogeneous canonical clip position; W must be positive, Z in [0,W].
     foundation::math::Vector4 Clip;
-    /// Z is 0 for solid geometry or 1 for coverage with top-left normalized atlas UV in XY.
+    /// Z is OVERLAY_SOLID_TAG, or OVERLAY_COVERAGE_TAG or OVERLAY_COLOR_ATLAS_TAG with top-left normalized
+    /// atlas UV in XY. A colour-atlas vertex sets W to OVERLAY_ADDITIVE_TAG exactly when its style is Additive
+    /// and to zero otherwise; its texels are premultiplied, and Color tints them.
     /// For a prefiltered stroke, XY are signed inward distances from its two ends,
     /// Z is the negative half-width and W is the signed transverse offset, all in physical pixels.
     /// Use OverlayList::Line to generate a complete stroke with these distances.
@@ -46,15 +66,22 @@ struct OverlayStyle final
     /// Depth behavior; never writes depth.
     OverlayDepth Depth = OverlayDepth::Always;
     /// Half-open physical scissor, used only when Clip is true.
-    rhi::RasterRectangle Scissor;
+    rhi::RasterRectangle Scissor{};
     /// Enable explicit scissor, including an empty rectangle.
     bool Clip = false;
+    /// How the command combines with the target.
+    OverlayBlend Blend = OverlayBlend::Alpha;
+    /// Index into the atlas pages passed to OverlayRenderer::PreparePages, below OverlayList::MAX_PAGES.
+    foundation::uint8 Page = 0;
+    /// Painter layer. It never reorders the list; a change only opens a new run, so an adapter that sorts
+    /// by layer can count and capture each layer's draws.
+    foundation::int32 Layer = 0;
 };
 /// Whether OverlayList extends the run that ends with `previous` when it appends a command styled `next`.
 ///
-/// Runs merge when depth behavior and scissor enablement agree and, for scissored commands, the
-/// scissor rectangles are equal. Coverage sampling and color never split a run, so solid quads and
-/// glyph coverage quads share one draw. Adapters use this to count draws before appending.
+/// Runs merge when depth behavior, blend mode, atlas page, layer and scissor enablement agree and, for
+/// scissored commands, the scissor rectangles are equal. Coverage sampling and color never split a run, so solid quads
+/// and glyph coverage quads share one draw. Adapters use this to count draws before appending.
 /// @param previous Style of the list's last run.
 /// @param next Style of the command being appended.
 /// @return true when no new run (draw) is opened.
@@ -71,7 +98,7 @@ struct OverlayCommand final
 };
 /// Reusable bounded CPU triangle arena. Single owner thread; no append allocations.
 /// Initialize reserves storage once; Clear resets counts, never capacity. Commands
-/// merge only when adjacent and their depth/scissor state agrees. Failure preserves
+/// merge only when adjacent and CanMergeOverlayStyles accepts their state. Failure preserves
 /// all geometry; capacity failures increment DroppedCommands. See renderer-systems.md.
 class OverlayList final
 {
@@ -80,6 +107,8 @@ public:
     static constexpr foundation::usize MAX_VERTICES = 3072;
     /// Maximum adjacent compatibility runs per prepared version.
     static constexpr foundation::usize MAX_COMMANDS = 256;
+    /// Maximum atlas pages one prepared version samples.
+    static constexpr foundation::usize MAX_PAGES = 8;
     /// Construct without allocation; Initialize before use.
     OverlayList() noexcept;
     /// Release CPU storage; GPU prepared copies are independent.
@@ -89,7 +118,8 @@ public:
     /// Empty the list and diagnostics without allocating.
     void Clear() noexcept;
     /// Append complete triangles. Copies vertices; count must be divisible by three.
-    /// Invalid/nonfinite colors, clip positions, UVs or styles preserve the list.
+    /// Invalid/nonfinite colors, clip positions, UVs, styles or a blend mode that the vertices'
+    /// colour-atlas tag contradicts preserve the list.
     [[nodiscard]] rhi::RasterStatus
     Append(const OverlayVertex* vertices, foundation::usize count, const OverlayStyle& style = {}) noexcept;
     /// Append a physical-pixel quad, top-left coordinates and top-left UVs.
@@ -156,7 +186,16 @@ private:
     /// Grants private access to incarnation identities.
     friend struct internal::OverlayAccess;
 };
-/// Renderer composition adapter for generic solid and coverage triangle lists.
+/// One immutable atlas texture that a prepared overlay samples.
+struct OverlayPage final
+{
+    /// Ready sampled texture on the renderer's device: R8Unorm coverage, or Rgba8Unorm/Rgba8Srgb holding
+    /// colour premultiplied in linear light. The prepared version keeps its own view.
+    rhi::TextureHandle Texture;
+    /// Magnification and minification filter; addressing clamps to the edge.
+    rhi::RasterFilter Filter = rhi::RasterFilter::Linear;
+};
+/// Renderer composition adapter for generic solid, coverage and colour-atlas triangle lists.
 /// Single RHI owner thread. Four owned versions and shared RHI transfer/resource
 /// quotas impose backpressure; no waits, reshaping or allocation while drawing.
 /// Shader source is installed as renderer_overlay.lusl. Reset between frames;
@@ -184,7 +223,16 @@ public:
     /// output. Retained earlier versions are never overwritten or evicted.
     [[nodiscard]] rhi::RasterStatus
     Prepare(const OverlayList& list, rhi::TextureHandle atlas, PreparedOverlay& output) noexcept;
-    /// Poll uploaded bytes and build the immutable binding between frames.
+    /// Copy a list that samples several atlas pages; otherwise as the single-atlas overload.
+    /// @param list Painter-ordered geometry; every OverlayStyle::Page used by atlas geometry indexes pages.
+    /// @param pages At most OverlayList::MAX_PAGES pages. Empty is valid for solids and strokes.
+    /// @param outOverlay Null handle, written on Ready or Pending.
+    /// @return InvalidDescription for a missing page, or for coverage geometry on a colour page and
+    /// colour geometry on a coverage page; otherwise the single-atlas overload's outcomes.
+    [[nodiscard]] rhi::RasterStatus PreparePages(const OverlayList& list,
+                                                 foundation::BorrowedView<const OverlayPage> pages,
+                                                 PreparedOverlay& outOverlay) noexcept;
+    /// Poll uploaded bytes and build the immutable bindings between frames.
     [[nodiscard]] rhi::RasterStatus GetStatus(PreparedOverlay overlay) noexcept;
     /// Compose into an already initialized acquired surface or RGBA8 linear target.
     /// All passes Load/Store color; no clear occurs. Depth-tested commands Load/Store

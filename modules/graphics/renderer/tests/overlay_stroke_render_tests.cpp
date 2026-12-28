@@ -1,105 +1,23 @@
-#include "internal/readback.h"
-#include "renderer_overlay.h"
+#include "overlay_render_fixture.h"
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
-#include <ludus/foundation/threading/thread.hpp>
-#include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/overlays.hpp>
-#include <ludus/graphics/rhi/device.h>
-#include <ludus/graphics/rhi/graph.h>
-#include <ludus/graphics/rhi/lifetime.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 namespace
 {
-using namespace ludus::foundation;
-namespace rr = ludus::graphics::renderer;
-namespace rhi = ludus::graphics::rhi;
-using Status = rhi::RasterStatus;
-constexpr uint64 TIMEOUT_TICKS = 5 * time::NANOSECONDS_PER_SECOND;
-constexpr uint32 EXTENT_PIXELS = 64;
-constexpr uint32 MAX_SCALE = 2;
-constexpr usize CHANNEL_COUNT = 4;
+using namespace ludus::renderer_tests;
 constexpr float64 UNORM_SCALE = 255;
 constexpr float64 READBACK_TOLERANCE = 1.1 / UNORM_SCALE;
-constexpr usize MAX_IMAGE_BYTES = EXTENT_PIXELS * EXTENT_PIXELS * MAX_SCALE * MAX_SCALE * CHANNEL_COUNT;
-using Image = StaticArray<uint8, MAX_IMAGE_BYTES>;
 constexpr uint32 PHASES_PER_AXIS = 4;
 constexpr usize PHASE_COUNT = PHASES_PER_AXIS * PHASES_PER_AXIS;
 constexpr uint32 TILE_PIXELS = EXTENT_PIXELS / PHASES_PER_AXIS;
 constexpr math::Vector4 WHITE{1, 1, 1, 1};
-
-struct SurfaceFixture final
-{
-    rhi::DeviceHandle Device;
-    rhi::SurfaceHandle Surface;
-    rr::OverlayRenderer Overlays;
-
-    ~SurfaceFixture()
-    {
-        Overlays.Reset();
-        rhi::Shutdown();
-    }
-
-    void Start(uint32 extent)
-    {
-        rhi::Shutdown();
-        rhi::DeviceDescription description;
-        description.Required.PortableRaster = true;
-        rhi::StartupInfo startup;
-        const rhi::DeviceStatus started =
-            rhi::CreateDevice({}, { .Width = extent, .Height = extent }, description, Device, Surface, &startup);
-#if defined(LUDUS_TEST_METAL)
-        if (started != rhi::DeviceStatus::Ready && startup.Error == rhi::StartupError::AdapterUnavailable)
-        {
-            SKIP("[capability-unavailable:portable-raster] No Metal adapter for overlay stroke readback");
-        }
-#endif
-        REQUIRE(started == rhi::DeviceStatus::Ready);
-        const Status initialized = Overlays.Initialize(Device,
-                                                       ludus::shaders::renderer_overlay::Vertex(),
-                                                       ludus::shaders::renderer_overlay::Fragment());
-        REQUIRE((initialized == Status::Ready || initialized == Status::Pending));
-        Status setup = initialized;
-        const uint64 startedAt = time::NowTicks();
-        while (setup == Status::Pending && time::NowTicks() - startedAt < TIMEOUT_TICKS)
-        {
-            threading::YieldThread();
-            setup = Overlays.Poll();
-        }
-        REQUIRE(setup == Status::Ready);
-    }
-
-    void Read(const rr::OverlayList& list, uint32 extent, Image& outImage)
-    {
-        rr::PreparedOverlay overlay;
-        Status status = Overlays.Prepare(list, {}, overlay);
-        REQUIRE((status == Status::Ready || status == Status::Pending));
-        const uint64 startedAt = time::NowTicks();
-        do
-        {
-            threading::YieldThread();
-            REQUIRE(Overlays.Poll() == Status::Ready);
-            status = Overlays.GetStatus(overlay);
-        } while (status == Status::Pending && time::NowTicks() - startedAt < TIMEOUT_TICKS);
-        REQUIRE(status == Status::Ready);
-        REQUIRE(rhi::BeginFrame(Device, Surface) == rhi::DeviceStatus::Ready);
-        rhi::RasterPassDescription pass;
-        pass.ClearDepth = .5F;
-        pass.DepthStore = rhi::RasterStore::Store;
-        REQUIRE(rhi::BeginRasterPass(Device, pass) == Status::Ready);
-        REQUIRE(Overlays.Draw(overlay, pass) == Status::Ready);
-        rhi::SubmissionToken submission;
-        REQUIRE(rhi::EndFrame(Device, submission) == Status::Ready);
-        REQUIRE(rhi::backend::ReadHeadlessPixels({outImage.GetData(), extent * extent * CHANNEL_COUNT}));
-        REQUIRE(Overlays.Release(overlay) == Status::Ready);
-    }
-};
 
 math::Vector4 ToClip(math::Vector3d positionPixel, uint32 extent, float32 depth = .5F, float32 w = 1)
 {

@@ -183,6 +183,23 @@ TEST_CASE("Device capture cooks applied unsaved World edits from the viewport ca
     CHECK(ReadBytes(worldFile) == savedBytes);
     CHECK(applied.Encode() == appliedBytes);
     const QJsonObject manifest = QJsonDocument::fromJson(ReadBytes(QDir(output).filePath("world.json"_L1))).object();
+    // The packager rejects a missing or unknown field: change WORLD_CAPTURE_FIELDS in
+    // scripts/python/ludus_tools/device_package.py with this list.
+    const QStringList expectedFields{"artifacts"_L1,
+                                     "camera"_L1,
+                                     "foliage"_L1,
+                                     "lights"_L1,
+                                     "materialSlots"_L1,
+                                     "meshes"_L1,
+                                     "objects"_L1,
+                                     "savedFileSha256"_L1,
+                                     "savedWorldSha256"_L1,
+                                     "sceneSha256"_L1,
+                                     "textures"_L1,
+                                     "version"_L1,
+                                     "world"_L1,
+                                     "worldSha256"_L1};
+    CHECK(manifest.keys() == expectedFields);
     CHECK(manifest.value("world"_L1).toString() == "room.world.json"_L1);
     CHECK(manifest.value("worldSha256"_L1).toString() == Digest(appliedBytes));
     CHECK(manifest.value("savedWorldSha256"_L1).toString() == Digest(saved.World.Encode()));
