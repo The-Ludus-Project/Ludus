@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <ludus/gameplay/playable_world/playable_rain.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 
 #include <QJsonObject>
@@ -13,6 +14,11 @@
 // docs/modules/gameplay/weather.md#choose-the-starting-weather.
 namespace ludus::editor
 {
+/// World-space rain settings. Absent means an open ground plane.
+inline constexpr QLatin1StringView WORLD_RAIN{"rain"};
+/// Validate with the same reader the installed player uses.
+[[nodiscard]] bool TryReadWorldRain(const QJsonValue& member, first_person::PlayableRain& outRain, QString& outError);
+
 /// World root member holding the starting weather. Absent means Play starts at tick 0 of the climate's schedules.
 inline constexpr QLatin1StringView WORLD_WEATHER_START{"weather_start"};
 /// Layout version of a "weather_start" member.

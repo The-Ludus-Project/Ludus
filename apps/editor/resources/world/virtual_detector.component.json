@@ -1,7 +1,7 @@
 {
   "id": "virtualDetector",
   "label": "Virtual Detector",
-  "help": "A passive window that measures the field of one light behind analytic half-planes. The Transform places its centre, its local X and Y axes are the columns and rows, and its scale multiplies the window size. Read it in Reference capture → Detector, or draw it with the Virtual detector graph. It neither blocks light nor appears in raster graphs or Play.",
+  "help": "A passive window that measures the field of one light behind analytic half-planes and planar masks. The Transform places its centre, its local X and Y axes are the columns and rows, and its scale multiplies the window size. Read it in Reference capture → Detector, or draw it with the Virtual detector graph. It neither blocks light nor appears in raster graphs or Play.",
   "required": false,
   "properties": [
     {

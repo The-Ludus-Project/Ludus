@@ -6,6 +6,7 @@
 add_library(ludus_gameplay_weather STATIC
     src/climate.cpp
     src/cloud_deck.cpp
+    src/rain.cpp
     src/weather_resolve.cpp
     src/weather_simulation.cpp
     src/weather_state_codec.cpp
@@ -17,6 +18,7 @@ target_sources(ludus_gameplay_weather PUBLIC FILE_SET public_headers TYPE HEADER
     FILES
         include/ludus/gameplay/weather/climate.h
         include/ludus/gameplay/weather/cloud_deck.h
+        include/ludus/gameplay/weather/rain.h
         include/ludus/gameplay/weather/weather_simulation.h
         include/ludus/gameplay/weather/wind.h
 )

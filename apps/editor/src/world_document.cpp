@@ -16,6 +16,7 @@
 #include "internal/world_light_flicker.h"
 #include "internal/world_map.h"
 #include "internal/world_material_creation.h"
+#include "internal/world_planar_mask.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_project_tags.h"
 #include "internal/world_renderable.h"
@@ -1299,6 +1300,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QString(WORLD_EARTH_OBSERVER),
                                                      QString(WORLD_CLIMATE),
                                                      QString(WORLD_WEATHER_START),
+                                                     QString(WORLD_RAIN),
                                                      QString(WORLD_ENVIRONMENT_COMPARISON),
                                                      QString(WORLD_MAP_AREAS),
                                                      QStringLiteral("ambience"),
@@ -1315,6 +1317,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QString(WORLD_EARTH_OBSERVER),
                                                      QString(WORLD_CLIMATE),
                                                      QString(WORLD_WEATHER_START),
+                                                     QString(WORLD_RAIN),
                                                      QString(WORLD_ENVIRONMENT_COMPARISON),
                                                      QString(WORLD_MAP_AREAS),
                                                      QStringLiteral("ambience"),
@@ -1469,6 +1472,19 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         if (TryCookWorldClimate(climate, cooked, climateError) == false)
         {
             return Fail(error, QStringLiteral("World climate: %1").arg(climateError));
+        }
+    }
+    if (candidate.contains(WORLD_RAIN) == true)
+    {
+        first_person::PlayableRain rain;
+        if (mIsBuiltInSchema == false)
+        {
+            return Fail(error,
+                        QStringLiteral("Use the built-in World schema to author rain or remove the rain member."));
+        }
+        if (TryReadWorldRain(candidate.value(WORLD_RAIN), rain, error) == false)
+        {
+            return false;
         }
     }
     if (candidate.contains(WORLD_WEATHER_START) == true)
@@ -1652,9 +1668,19 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
             return Fail(error,
                         QStringLiteral("An Analytic Surface is a shape of its own: it needs a Transform on an entity "
                                        "without Renderable, Terrain, Aperture, Absorbing Medium or imported geometry. "
-                                       "Use Add World Preset → Analytic Sphere, Analytic Plane or Analytic "
-                                       "Half-Plane, or remove those "
-                                       "components first."));
+                                       "Use Add World Preset → Analytic Sphere, Analytic Plane, Analytic Half-Plane or "
+                                       "Analytic Planar Mask, or remove those components first."));
+        }
+        const QJsonObject analytic = components.value(GetAnalyticSurfaceComponentId()).toObject();
+        if (HasBuiltInSchema() == true && analytic.value(QStringLiteral("enabled")).toBool() == true &&
+            IsWorldPlanarMask(analytic) == true)
+        {
+            graphics::renderer::PlanarMask unusedMask;
+            if (ReadWorldPlanarMask(analytic, unusedMask, error) == false)
+            {
+                error = QStringLiteral("%1: %2").arg(e.value(QStringLiteral("name")).toString(), error);
+                return false;
+            }
         }
         const QJsonObject detector = components.value(GetVirtualDetectorComponentId()).toObject();
         if (HasBuiltInSchema() == true && detector.isEmpty() == false)
@@ -1793,6 +1819,10 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                         HasBuiltInSchema() == true &&
                         c.key() == QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_BEHAVIOR.data()) &&
                         property == QString::fromLatin1(content::scene_format::PLAYABLE_BEHAVIOR_DOOR.data());
+                    // An Analytic Surface saved before planar masks has no openings; their defaults are a slit.
+                    const bool isNewPlanarMaskField = HasBuiltInSchema() == true &&
+                                                      c.key() == GetAnalyticSurfaceComponentId() &&
+                                                      IsWorldPlanarMaskProperty(property) == true;
                     // Coverage is optional; an absent value is opaque without per-draw values.
                     const bool isOptionalCoverage =
                         p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType();
@@ -1802,7 +1832,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                          property == QStringLiteral("flipCoveredSide"));
                     if (isOptionalOptics == true || isOptionalDetectorResponse == true || isOptionalCoverage == true ||
                         isNewAtmosphereField == true || isNewTerrainField == true || isNewProbeVolumeField == true ||
-                        isOptionalProceduralWater == true || isOptionalDoor == true ||
+                        isOptionalProceduralWater == true || isOptionalDoor == true || isNewPlanarMaskField == true ||
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||
                           property == QStringLiteral("bakeAlwaysOn") || property == WORLD_RASTER_SHADOWS ||
@@ -3067,6 +3097,13 @@ bool WorldDocument::SetAmbienceZones(const QJsonObject& member, QString& outErro
     }
     return commit(candidate, outError, "Edit Ambience Zones");
 }
+bool WorldDocument::SetRain(const QJsonObject& settings, QString& outError)
+{
+    QJsonObject candidate = Draft_;
+    candidate.insert(WORLD_RAIN, settings);
+    return commit(candidate, outError, "Edit Rain");
+}
+
 bool WorldDocument::SetClimate(const QJsonValue& climate, QString& outError, bool shouldRemoveWeatherStart)
 {
     QJsonObject candidate = Draft_;

@@ -16,6 +16,99 @@ path selects visible patches, changes the index stride and stitches 2:1
 edges. It also accepts finest-cell openings. Layered and painted materials
 belong to T4 and streamed pages to T5. The adapter uses public RHI entry points.
 
+## Stream a finest-detail region
+
+Link `Ludus::GameplayTerrain` and include
+`<ludus/gameplay/terrain/terrain_stream.h>`. Keep one `TerrainStream` per
+World terrain on the owner thread. Call `TryInitialize` with a slot count and
+a maximum page edge in cells. Each slot holds at most one decoded page with
+halo and one PhysicsCollision triangle mesh (two triangles per cell). Allow
+room for the active set, replacement and any older pinned pages together.
+The caller separately budgets the manifest, one read buffer, single-page
+mesh cook scratch and GPU storage.
+
+1. Call `TryBegin` with a validated source's manifest bytes and two lists of
+   page indices. The visual list covers every visible patch. The physical list
+   covers actors, swept motion and the destination of any teleport. A shared
+   page needs one read. A failed admission preserves the current region.
+2. While `GetNext` returns `Pending`, schedule its exact offset and byte count
+   against the matching immutable pack. Pass the ticket and complete bytes to
+   `TrySupply` outside simulation. Limit reads per turn at the caller.
+   Cancel on missing data or retry within an application deadline. A newer
+   accepted request invalidates old tickets. A hit on the same manifest skips
+   I/O and decoding. Replacement evicts the least recently used eligible slot.
+3. After `GetNext` succeeds, pass `GetPreparedVisual()` as
+   `TerrainRevisionInput::StreamedPages`, leave `PagePackBytes` empty and set
+   `MaximumGpuBytes` for the candidate. Supply patch palettes and weights in
+   selected page order, row-major within each page. Pass the same manifest to
+   `TryLoadRevision`. Finish or discard this renderer candidate before changing
+   the demand. Keep drawing the last published view while `Poll` is pending.
+4. On the owner thread between simulation steps, publish with `Poll` and
+   immediately `TryCommit` the matching generation before rendering or querying
+   again. Headless worlds can commit directly. Acquire `TerrainCoverage` with
+   `TryPin` for all required physical indices before moving. A missing page
+   rejects the whole lease. Query the pinned canonical tile or use
+   `GetMeshOrNull` for physics rays and sweeps relative to that tile's XZ
+   origin in metres. Collision vertices use binary32. Release the lease only
+   after readers finish and before destroying the stream.
+5. On device loss, cancel preparation and destroy the renderer. Recreate its
+   resources on the replacement device and load `GetActiveVisual()` using the
+   committed manifest. Existing CPU pins remain valid. The RHI retains submitted
+   resources until GPU completion. The GPU test replaces a submitted page,
+   checks its submission token, injects session loss during a pending
+   replacement and compares readback after recovery.
+
+This path streams fixed-resolution LUTRN pages. The caller selects the region.
+It uploads a complete selected cut on replacement. Adaptive parent selection,
+holes and stitching remain on the all-resident T3 path. World inspection still
+rebuilds the bounded preview mesh. The installed terrain camera consumer uses
+the same stream in its load and publish stages on both legs of the motion
+route. Preparation is event driven and consumes no simulation delta.
+
+## Measure an edited return
+
+Run `ludus_gameplay_terrain_tests "[.terrain-stream-timing]"` to capture 40
+trials. Each `terrain_ns` row gives the trial, phase, encode or recook, range
+I/O, decode, collision cook, install and whole visit in nanoseconds, then bytes
+read, pages retired and pages evicted. The visit includes manifest admission
+and excludes the separate cook and fixture file write. Cold means the edited
+pages were evicted from the four slots. The OS file cache is uncontrolled.
+Warm repeats the same demand. The native installed SDK consumer and the
+Editor's seam-crossing stroke test run the same file-backed return checks.
+Use Catch2 `-s` on the stroke test for the release-to-inspection publication
+and cook timings. The SDK camera route logs in-memory ranges and GPU readiness
+separately.
+
+A focused Clang 23 arm64 macOS 26.6 run at `-O2` used 4 × 4 signed 32-bit
+pages of 32 cells, a two-page seam edit and two disjoint outbound pairs.
+The table reports nearest-rank p95 in microseconds on a heavily loaded host.
+Each cold pair read 9,944 bytes. Replacement retired two pages. Each subsequent
+move retired two and displaced two. The warm visit read zero bytes.
+
+| Phase | Encode or recook | File reads | Decode | Collision | Install | Visit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial | 10261.29 | 4287.58 | 17.29 | 119660.04 | 0.92 | 120322.29 |
+| Replacement | 2595.04 | 8444.04 | 16.67 | 30105.75 | 1.12 | 129261.25 |
+| Outbound | — | 11216.38 | 27.79 | 37196.29 | 0.96 | 37238.71 |
+| Destination | — | 23.58 | 81.25 | 21155.33 | 1.54 | 21185.96 |
+| Cold return | — | 6398.17 | 47.29 | 24410.21 | 2.58 | 27082.12 |
+| Warm return | — | 0 | 0 | 0 | 0.46 | 9.92 |
+
+On Apple M5 with Metal 4 the focused native GPU case passed 80 assertions,
+including token completion and identical readback after an injected loss.
+The terrain camera consumer ran 17 frames per pass and crossed the seam twice
+at each distance with zero gaps and missing pixels. Near and 50 km cold
+loads read 1,588 bytes each and reached publication in 4.70 and 0.85 ms.
+The two warm hits per pass required zero reads and reached publication in
+1.69 and 0.67 ms. These focused runs built the changed sources and Metal RHI
+against installed dependencies. They measure application-cache residency
+with an in-memory pack.
+
+The fixture uses flat ground and an asymmetric edited edge. Collision cooking
+and scheduling dominate these tails. Separate percentiles cannot be added.
+This sample does not establish a production budget or justify a height codec
+change.
+
 ## Prepare patches
 
 `terrain_patch_mesh.h` is the CPU half and needs no device.

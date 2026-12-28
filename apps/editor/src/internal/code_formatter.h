@@ -1,6 +1,7 @@
 #pragma once
 
 #include "internal/code_document_controller.h"
+#include "internal/code_format_repair.h"
 
 #include <QList>
 #include <QObject>
@@ -36,6 +37,11 @@ struct CodeFormatterTool final
     QByteArray InputHeader{};
     /// Append the first line the tool wrote to standard error to a successful result's message.
     bool ShouldReportWarnings = false;
+    /// The tool is the Slang adapter: it has verified that only whitespace and comment layout changed, so
+    /// every cursor can keep its token.
+    bool IsSlangAdapter = false;
+    /// Publish only the statements at the cursors of the moment the request starts. Slang adapter only.
+    bool IsSelection = false;
 };
 
 /// Replacement positions refer to the captured UTF-8 source, in ascending order.
@@ -81,6 +87,9 @@ public:
 
 Q_SIGNALS:
     void Finished(bool isSuccessful, const QString& message);
+    /// A selection request was refused and its cursors have not moved since. Follows Finished, which carried
+    /// the reason. The receiver shows the repair (ShowCodeFormatRepair).
+    void RepairRequested(const CodeFormatRepair& repair);
 
 private:
     enum class Phase : foundation::uint8
@@ -96,6 +105,11 @@ private:
     void decodeSlice();
     void decodeWholeText();
     void publish();
+    void publishSelection();
+    /// Apply the whole result. Cursors keep their tokens where the change allows it.
+    [[nodiscard]] CodeEditStatus applyReplacements();
+    /// The first warning of the tool, with a leading space, or nothing.
+    [[nodiscard]] QString describeWarning() const;
     void finish(bool isSuccessful, const QString& message);
     [[nodiscard]] bool canStart(const CodeFormatterTool& tool);
     void stopProcess();
@@ -104,6 +118,8 @@ private:
     CodeFormatterTool mPendingTool;
     bool mHasPendingTool = false;
     CodeTextCapture mCapture;
+    /// Cursors when the request started; empty for a whole document.
+    QList<CodeTextSelection> mSelections;
     CodeFormatResult mResult;
     QByteArray mOutput;
     QByteArray mErrors;

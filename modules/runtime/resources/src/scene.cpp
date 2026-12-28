@@ -257,8 +257,38 @@ Status ReadLighting(Reader& inoutReader, bool hasTrailer, SceneDefinition& inout
     }
     return Status::Ok;
 }
+/// Read one planar mask's openings (LUSCN v25). Unbounded and unused ends are stored as zero, so one mask has one
+/// encoding.
+bool ReadPlanarMask(Reader& inoutReader, format::PlanarMask& outMask) noexcept
+{
+    format::PlanarMask mask;
+    if (inoutReader.Read(mask.OpeningCount) == false || inoutReader.Read(mask.Flags) == false)
+    {
+        return false;
+    }
+    for (uint32 index = 0; index < format::MAX_PLANAR_MASK_OPENINGS; ++index)
+    {
+        format::PlanarMaskOpening& opening = mask.Openings[index];
+        if (inoutReader.Read(opening.BeginLocal) == false || inoutReader.Read(opening.EndLocal) == false)
+        {
+            return false;
+        }
+        const bool isUsed = index < mask.OpeningCount;
+        if (((isUsed == false || format::HasPlanarMaskBegin(mask, index) == false) && opening.BeginLocal != 0) ||
+            ((isUsed == false || format::HasPlanarMaskEnd(mask, index) == false) && opening.EndLocal != 0))
+        {
+            return false;
+        }
+    }
+    if (format::FindPlanarMaskProblem(mask).Error != format::PlanarMaskError::None)
+    {
+        return false;
+    }
+    outMask = mask;
+    return true;
+}
 /// Read the analytic surface trailer (LUSCN v21 and later): every surface names a material and has an invertible
-/// transform and its own identity.
+/// transform and its own identity. The openings of its planar masks follow (v24).
 Status ReadAnalyticSurfaces(Reader& inoutReader, uint32 version, SceneDefinition& inoutScene) noexcept
 {
     uint32 count = 0;
@@ -301,6 +331,13 @@ Status ReadAnalyticSurfaces(Reader& inoutReader, uint32 version, SceneDefinition
             {
                 return Status::Failed;
             }
+        }
+    }
+    for (SceneAnalyticSurface& surface : inoutScene.AnalyticSurfaces)
+    {
+        if (surface.Kind == SceneAnalyticSurfaceKind::PlanarMask && ReadPlanarMask(inoutReader, surface.Mask) == false)
+        {
+            return Status::Failed;
         }
     }
     return Status::Ok;

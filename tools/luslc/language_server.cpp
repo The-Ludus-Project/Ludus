@@ -15,8 +15,6 @@ namespace
 {
 /// Largest header block of one message.
 constexpr usize MAX_HEADER_BYTES = 8192;
-/// Bytes read from standard input per call.
-constexpr usize READ_CHUNK_BYTES = 65536;
 
 [[nodiscard]] std::string_view GetView(const Array<char>& text) noexcept
 {
@@ -103,25 +101,7 @@ public:
 private:
     [[nodiscard]] bool fill() noexcept
     {
-        StaticArray<char, READ_CHUNK_BYTES> chunk{};
-        while (true)
-        {
-#if defined(LUDUS_PLATFORM_WINDOWS)
-            const isize count = ::_read(STANDARD_INPUT, chunk.GetData(), static_cast<unsigned int>(chunk.GetSize()));
-#else
-            const isize count = ::read(STANDARD_INPUT, chunk.GetData(), chunk.GetSize());
-#endif
-            if (count < 0 && errno == EINTR)
-            {
-                continue;
-            }
-            if (count <= 0)
-            {
-                return false;
-            }
-            return mInput.TryAddRange(
-                       foundation::BorrowedView<const char>(chunk.GetData(), static_cast<usize>(count))) == true;
-        }
+        return ReadStandardInput(mInput) > 0;
     }
 
     Array<char> mInput;

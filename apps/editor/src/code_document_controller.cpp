@@ -414,8 +414,9 @@ bool CodeDocumentController::synchronize(bool shouldRestoreView, const CodeDocum
 bool CodeDocumentController::projectWhitespaceChanges(const QString& before, const QString& after)
 {
     CodeWhitespaceMap map;
-    const bool isMapped = mEditor.GetLanguage() == CodeLanguage::Lusl
-                              ? CodeWhitespaceMap::MakeForLusl(before, after, map)
+    const CodeLanguage language = mEditor.GetLanguage();
+    const bool isMapped = language == CodeLanguage::Lusl || language == CodeLanguage::Slang
+                              ? CodeWhitespaceMap::MakeForShader(before, after, map)
                               : CodeWhitespaceMap::Make(before, after, map);
     if (isMapped == false || map.IsIdentity() == true)
     {
@@ -734,7 +735,7 @@ CodeEditStatus CodeDocumentController::ApplyWhitespaceEdits(const CodeDocumentId
     {
         return CodeEditStatus::InvalidText;
     }
-    const bool isMapped = hasVerifiedProse == true ? CodeWhitespaceMap::MakeForLusl(beforeText, afterText, map)
+    const bool isMapped = hasVerifiedProse == true ? CodeWhitespaceMap::MakeForShader(beforeText, afterText, map)
                                                    : CodeWhitespaceMap::Make(beforeText, afterText, map);
     if (isMapped == false)
     {
