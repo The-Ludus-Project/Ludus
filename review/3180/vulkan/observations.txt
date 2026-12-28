@@ -1,0 +1,38 @@
+#3180 · Toggle Light · December 28, 2026
+Revision 26cca88e4c7095e7076d6469617866e14de82b09
+Ubuntu 26.04.1 LTS · Mesa 26.2.4 · physical Intel UHD Graphics 620 (WHL GT2, 8086:3ea0)
+Vulkan portable raster · default player graph · 640 × 360 · offscreen
+
+Scope
+
+An independent AI reviewer received the room goal before seeing the available actions. A moderator then supplied actual control names and inspector strings in stages. Two additional AI reviewers each saw two ordered frame pairs without the run logs. No human used the UI in this exercise. Live macOS Editor Play, the standalone window, human identification times and the coordinated #1218 author journey are tracked in #4401. The earlier component rehearsal is recorded separately.
+
+First choice and transfer
+
+The first reviewer wanted to select the visible switch in the viewport and look for a press event in Properties. Given the component names, it chose On Interact and asked for a target picker and Toggle before the action list was shown. It proposed picking the lamp above the green entrance in the viewport, checking Select Target Light, keeping 2 m reach and applying. No separate On and Off actions or corrective hint were proposed. It correctly predicted the opposite result for both starting states. The UI expects Apply before locating a pending target, so the proposed verification order may need guidance.
+
+For the second room it proposed selecting by location, applying the other lamp and checking the first switch again. It would replace the broken target on the second switch only. No wrong targets or redundant first-room edits were proposed. The moderator mapped the spatial choices to authored IDs. The reviewer noted the duplicate Switch names and the distinction between Lamp B and lamp.b. No manual viewport or Hierarchy selection was executed.
+
+A local driver applied those choices to copies using WorldDocument Attach, Edit, Encode and reload. See bindings.txt, first.world.json, both.world.json and repaired.world.json. The first switch survived editing the second and repairing the missing target. The authoring trial used the default 2 m reach on both. The original control keeps 1.5 m on the second switch. All source digests stayed fixed during the replays. The reviewer correctly interpreted Previous Play and a blank new session, noting that a cleared result alone cannot prove the rules survived.
+
+Input, outcome and diagnosis
+
+Before seeing logs the reviewer predicted no change from pressing far away, approaching held or releasing, a reversal on the first close press, no repeat and a reversal on the next press. In approach.txt the tick 2 press was out of reach. In occluded.txt it was blocked. Both reported switch 16293908677585354222 and unresolved target 0. Each route moved to the clear view at tick 3 while holding E. At 4 release produced no command. At 5 the fresh press turned on lamp.a (3006180545631328043), 6 held, 7 released, and 8 turned it off. Other light intensities stayed fixed. The clear frames at 4 and 8 matched byte for byte.
+
+Before receiving either diagnosis the reviewer would check distance, face the switch, release and press again, and inspect the saved target before editing. Given the two inspector rows, it cited the tick 2 distance or collider and distinguished tick 3 held input from an attempt. It would move closer or clear the sightline. No rule edit was proposed. The precise distance was hard to read (#4403). A collider identity was requested but the trace supplies no such ID.
+
+Visual identification before the inspector
+
+Trial     Condition  First answer and cue                                      Result
+pair1a    grouped    Middle of three turned on, brighter area below             correct
+pair1b    isolated   Upper center above yellow square, white face and warm pool correct
+pair2a    isolated   Upper center above yellow panel, warm pool appeared        correct
+pair2b    grouped    Middle lit, gray face turned white, outer lights stayed on correct
+
+All four answers agreed with the entrance target and tick 2 command. Zero misses or wrong locations. Identification times were not measured. These were two AI reviewers seeing still frames, with repeat exposure within each pair. Afterward both chose Select Target Light and used the recorded tick and decision to distinguish a missed successful change from an actual rejection.
+
+Execution and files
+
+A temporary driver used PrepareSavedPlayableWorld, DecodePlayableSnapshot, PlayerScene, WalkingController, InputSystem, PlayerSwitches and the compiled PlayerRenderer. It placed the eye at the fixture poses and staged only fresh input edges. Finish used the actual renderer Update result. Present and Vulkan texture readback had to succeed. Frame files end in the controlled tick number. Each run has a raw log and a separate production WorldSwitchInspector replay with input, first switch and second switch columns. The last two inspector rows show End then Begin. The test checks light intensities and source IDs separately from image equality. See results.txt for digests and comparisons. No frame times in these logs measure author response time.
+
+The authored and other trials use the same saved two-rule World with separate fresh processes. The repair trial uses the replacement target. The approach and occluded trials and the grouped pairs use room B. The isolated pairs use C and the lit trial uses D. The session kit contains the source Worlds and a blank live record for #4401.

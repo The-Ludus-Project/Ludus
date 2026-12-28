@@ -1,0 +1,6 @@
+Switch (entrance-switch) > Toggle Light > Lamp A (lamp.a)
+Switch (neighbor-switch) > Toggle Light > Lamp B (lamp.b)
+Saved and reloaded both rules. First switch unchanged.
+Repair at neighbor-switch | Choose an enabled, non-baked Light with positive brightness. Current target: lamp.b.
+Switch (neighbor-switch) > Toggle Light > Lamp B (lamp.replacement)
+Saved and reloaded repair. First switch unchanged.

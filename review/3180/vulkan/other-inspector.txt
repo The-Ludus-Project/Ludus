@@ -1,0 +1,5 @@
+ | No attempt for this switch in this Play session. | No attempt for this switch in this Play session.
+Input tick 2 · Fresh E press | No attempt for this switch in this Play session. | E press · tick 2 · Turned off · Target Lamp B (lamp.b)
+Input tick 3 · E held. No new attempt. | No attempt for this switch in this Play session. | E press · tick 2 · Turned off · Target Lamp B (lamp.b)
+ | Start Play and press E to inspect an attempt. | Previous Play · E press · tick 2 · Turned off · Target Lamp B (lamp.b)
+ | No attempt for this switch in this Play session. | No attempt for this switch in this Play session.

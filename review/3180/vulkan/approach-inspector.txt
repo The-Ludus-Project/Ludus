@@ -1,0 +1,10 @@
+ | No attempt for this switch in this Play session. | No attempt for this switch in this Play session.
+Input tick 2 · Fresh E press | E press · tick 2 · Out of reach (2.8653097447296685 m away, 2 m allowed). Move closer, then press E again. | No attempt for this switch in this Play session.
+Input tick 3 · E held. No new attempt. | E press · tick 2 · Out of reach (2.8653097447296685 m away, 2 m allowed). Move closer, then press E again. | No attempt for this switch in this Play session.
+Input tick 4 · E released. No new attempt. | E press · tick 2 · Out of reach (2.8653097447296685 m away, 2 m allowed). Move closer, then press E again. | No attempt for this switch in this Play session.
+Input tick 5 · Fresh E press | E press · tick 5 · Turned on · Target Lamp A (lamp.a) | No attempt for this switch in this Play session.
+Input tick 6 · E held. No new attempt. | E press · tick 5 · Turned on · Target Lamp A (lamp.a) | No attempt for this switch in this Play session.
+Input tick 7 · E released. No new attempt. | E press · tick 5 · Turned on · Target Lamp A (lamp.a) | No attempt for this switch in this Play session.
+Input tick 8 · Fresh E press | E press · tick 8 · Turned off · Target Lamp A (lamp.a) | No attempt for this switch in this Play session.
+ | Previous Play · E press · tick 8 · Turned off · Target Lamp A (lamp.a) | Start Play and press E to inspect an attempt.
+ | No attempt for this switch in this Play session. | No attempt for this switch in this Play session.
