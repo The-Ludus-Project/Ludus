@@ -10,6 +10,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/geometry.hpp>
 #include <ludus/foundation/math/matrix.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/terrain/terrain_patch_mesh.h>
 
 namespace ludus::graphics::terrain
@@ -48,6 +49,32 @@ struct TerrainLodPatch final
                                                             foundation::BorrowedView<const TerrainVertex> vertices,
                                                             foundation::float32 quantizationMetres,
                                                             TerrainLodPatch& outPatch) noexcept;
+
+/// Finest triangle diagonal in a regular XZ grid.
+enum class TerrainGridDiagonal : foundation::uint8
+{
+    /// Cooked pages connect the minimum corner to the maximum corner.
+    MinimumToMaximum,
+    /// World preview meshes connect the +X corner to the +Z corner.
+    EastToSouth,
+};
+
+/// Build a single indexed cut for a solid square tile with unknown external neighbours.
+/// Retain every perimeter sample and step inward through balanced 2:1 rings. Supply
+/// (cells + 1)^2 row-major mesh positions on a regular XZ lattice in metres, with cells
+/// divisible by four. Stride is 2 or 4. The caller owns the borrowed input for this call.
+/// On success append zero-based vertex indices up to the total index limit and return the
+/// maximum vertical deviation from the supplied finest triangles, before object scaling.
+/// Return Success or report invalid lattice, storage, coordinates, capacity or allocation.
+/// Failure preserves the index sequence and error. Use exclusive output storage. No device is needed.
+[[nodiscard]] TerrainRenderStatus
+TryAppendTerrainGridCut(foundation::BorrowedView<const foundation::math::Vector3> positions,
+                        foundation::uint32 cells,
+                        TerrainGridDiagonal diagonal,
+                        foundation::uint32 stride,
+                        foundation::Array<foundation::uint32>& inoutIndices,
+                        foundation::usize indexLimit,
+                        foundation::float64& outErrorMetres) noexcept;
 
 /// Per-view selection settings for a canonical 0..w clip volume.
 struct TerrainLodView final
