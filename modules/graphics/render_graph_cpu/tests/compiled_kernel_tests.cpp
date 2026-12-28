@@ -261,39 +261,160 @@ TEST_CASE("Compiled bounds checks fail the plan instead of reading past a buffer
     }
 }
 
-TEST_CASE("A program from the complete CPU package builder runs", "[render-graph-cpu][compiled][package]")
+TEST_CASE("Authored stages from the complete CPU package builder rasterize", "[render-graph-cpu][compiled][package]")
 {
-    const LoadedKernel color({"package_color", "EvaluateStage"});
-    struct Varying final
+    constexpr uint32 EXTENT = 80;
+    const LoadedKernel vertex({"bound_Geometry", "EvaluateStage"});
+    const LoadedKernel color({"bound_Color", "EvaluateStage"});
+    const LoadedKernel masked({"masked_Color", "EvaluateStage"});
+    const LoadedKernel guarded({"guarded_Color", "EvaluateStage"});
+    const LoadedKernel unguarded({"unguarded_Color", "EvaluateStage"});
+    const LoadedKernel resample({"resample_image"});
+    CHECK(vertex.Kernel.GetHeader().Stage == CpuStage::Vertex);
+    CHECK(color.Kernel.GetHeader().Stage == CpuStage::Fragment);
+    // PositionMesh, then the rows of a clip transform with W 2, and a color whose red runs from 0 to 1.
+    struct Vertex final
     {
-        float32 PositionClip[4];
+        float32 PositionMesh[3];
         float32 Color[4];
     };
-    Harness harness(3);
-    Array<Varying> varyings;
-    REQUIRE(varyings.TryResize(50) == true);
+    Array<Vertex> vertices;
+    for (const Vertex& corner : {Vertex{{-1, 1, 0.5F}, {0, 0.25F, 0.5F, 1}},
+                                 Vertex{{-1, -1, 0.5F}, {0, 0.25F, 0.5F, 1}},
+                                 Vertex{{1, -1, 0.5F}, {1, 0.25F, 0.5F, 1}},
+                                 Vertex{{1, 1, 0.5F}, {1, 0.25F, 0.5F, 1}}})
+    {
+        REQUIRE(vertices.TryAdd(corner) == true);
+    }
+    const uint32 indexValues[] = {0, 1, 2, 0, 2, 3};
+    Array<float32> rows;
+    for (const float32 value :
+         {2.0F, 0.0F, 0.0F, 0.0F, 0.0F, 2.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 2.0F})
+    {
+        REQUIRE(rows.TryAdd(value) == true);
+    }
     Array<float32> material;
-    for (const float32 value : {0.25F, 0.5F, 1.0F, 2.0F})
+    for (const float32 value : {0.25F, 0.5F, 1.0F, 0.5F})
     {
         REQUIRE(material.TryAdd(value) == true);
     }
-    const CpuResourceVersion input = WriteBuffer(harness.Store, varyings);
-    const CpuResourceVersion constants = WriteBuffer(harness.Store, material);
-    const CpuResource result = MakeBuffer(harness.Store, usize{50} * 16);
-    CpuPassBinding bindings[MAX_CPU_BINDINGS];
-    color.Bind(bindings, "material", Read(constants));
-    color.Bind(bindings, "inputValues", Read(input));
-    color.Bind(bindings, "outputValues", { .Resource = result, .WriteVersion = 1 });
-    const CpuPass pass = color.MakePass(bindings, {50});
-    const CpuResourceVersion exports[] = {{result, 1}};
-    REQUIRE(harness.Run({&pass, 1}, exports) == CpuGraphStatus::Success);
-    const Array<float32> output = ReadVersion<float32>(harness.Store, exports[0], 200);
-    uint32 mismatchCount = 0;
-    for (uint32 index = 0; index < 50; ++index)
+    const CpuVertexAttribute attributes[] = {{ .Location = 0, .Stream = 0, .ByteOffset = 0, .ComponentCount = 3 },
+                                             { .Location = 1, .Stream = 1, .ByteOffset = 0, .ComponentCount = 4 },
+                                             { .Location = 2, .Stream = 1, .ByteOffset = 16, .ComponentCount = 4 },
+                                             { .Location = 3, .Stream = 1, .ByteOffset = 32, .ComponentCount = 4 },
+                                             { .Location = 4, .Stream = 1, .ByteOffset = 48, .ComponentCount = 4 },
+                                             { .Location = 5, .Stream = 0, .ByteOffset = 12, .ComponentCount = 4 }};
+    for (const uint32 workerCount : WORKER_COUNTS)
     {
-        const bool isExpected = output[usize{index} * 4] == 0.5F && output[usize{index} * 4 + 1] == 1.0F &&
-                                output[usize{index} * 4 + 2] == 2.0F && output[usize{index} * 4 + 3] == 1.0F;
-        mismatchCount += isExpected == true ? 0 : 1;
+        CAPTURE(workerCount);
+        Harness harness(workerCount);
+        const CpuResourceVersion vertexBuffer = WriteBuffer(harness.Store, vertices);
+        const CpuResourceVersion rowBuffer = WriteBuffer(harness.Store, rows);
+        const CpuResourceVersion indexBuffer = WriteBuffer(harness.Store, MakeWords(indexValues));
+        const CpuPassBinding constants[] = {Read(WriteBuffer(harness.Store, material))};
+        const CpuVertexStream streams[] = {
+            { .Resource = vertexBuffer.Resource, .ReadVersion = 1, .Stride = sizeof(Vertex) },
+            { .Resource = rowBuffer.Resource, .ReadVersion = 1, .Stride = 64, .IsPerInstance = true }};
+        CpuColorAttachment target;
+        CpuRasterPass raster;
+        CpuResource result;
+        REQUIRE(harness.Store.CreateTexture({ .Width = EXTENT, .Height = EXTENT }, target.Resource) ==
+                CpuGraphStatus::Success);
+        REQUIRE(
+            harness.Store.CreateTexture({ .Format = CpuTextureFormat::Depth32Float, .Width = EXTENT, .Height = EXTENT },
+                                        raster.Depth.Resource) == CpuGraphStatus::Success);
+        REQUIRE(harness.Store.CreateTexture({ .Width = EXTENT, .Height = EXTENT }, result) == CpuGraphStatus::Success);
+        target.WriteVersion = 1;
+        raster.ColorOrNull = &target;
+        raster.Depth.WriteVersion = 1;
+        raster.Viewport = { .Width = EXTENT, .Height = EXTENT };
+        CpuRasterDraw draws[] = {
+        {
+            .VertexOrNull = &vertex.Kernel,
+            .FragmentOrNull = &masked.Kernel,
+            .FragmentBindings = constants,
+            .Streams = streams,
+            .Attributes = attributes,
+            .Indices = { .Resource = indexBuffer.Resource, .ReadVersion = 1 },
+            .VertexCount = 6,
+        }};
+        raster.Draws = draws;
+        // A compute pass of the same plan reads both attachments.
+        CpuPassBinding bindings[MAX_CPU_BINDINGS];
+        resample.Bind(bindings, "sourceImage", { .Resource = target.Resource, .ReadVersion = 1 });
+        resample.Bind(bindings, "sourceDepth", { .Resource = raster.Depth.Resource, .ReadVersion = 1 });
+        resample.Bind(bindings, "linearClamp", {});
+        resample.Bind(bindings, "resultImage", { .Resource = result, .WriteVersion = 1 });
+        CpuPass passes[2];
+        passes[0].RasterOrNull = &raster;
+        passes[1] = resample.MakePass(bindings, {EXTENT / 2, EXTENT / 2});
+        const CpuResourceVersion exports[] = {{result, 1}};
+        REQUIRE(harness.Run(passes, exports) == CpuGraphStatus::Success);
+        CHECK(harness.Report.CompletedPassCount == 2);
+        CHECK(harness.Report.FragmentCount == uint64{EXTENT} * EXTENT);
+        const Array<uint8> output = ReadVersion<uint8>(harness.Store, exports[0], usize{EXTENT} * EXTENT * 4);
+        uint32 mismatchCount = 0;
+        for (uint32 pixel = 0; pixel < EXTENT * EXTENT; ++pixel)
+        {
+            // The masked program discards where red exceeds one half: the right half keeps the clear values.
+            const bool isKept = pixel % EXTENT < EXTENT / 2;
+            const uint8 expected[] = {static_cast<uint8>(isKept == true ? 32 : 0),
+                                      static_cast<uint8>(isKept == true ? 64 : 0),
+                                      static_cast<uint8>(isKept == true ? 128 : 0),
+                                      static_cast<uint8>(isKept == true ? 64 : 255)};
+            mismatchCount += std::memcmp(&output[usize{pixel} * 4], expected, sizeof(expected)) == 0 ? 0U : 1U;
+        }
+        CHECK(mismatchCount == 0);
+
+        // The unmasked program covers every pixel.
+        draws[0].FragmentOrNull = &color.Kernel;
+        target.WriteVersion = 2;
+        raster.Depth.WriteVersion = 2;
+        const CpuResourceVersion colorExport[] = {{target.Resource, 2}};
+        REQUIRE(harness.Run({passes, 1}, colorExport) == CpuGraphStatus::Success);
+        const Array<uint8> colors = ReadVersion<uint8>(harness.Store, colorExport[0], usize{EXTENT} * EXTENT * 4);
+        const uint8 expected[] = {32, 64, 128, 255};
+        CHECK(std::memcmp(&colors[0], expected, sizeof(expected)) == 0);
+        CHECK(std::memcmp(&colors[colors.GetSize() - 4], expected, sizeof(expected)) == 0);
+
+        // A discard that guards a buffer read drops the fragment and does not fail the plan.
+        Array<float32> gains;
+        REQUIRE(gains.TryAdd(0.5F) == true);
+        const CpuPassBinding gainBinding = Read(WriteBuffer(harness.Store, gains));
+        const auto bindFragment = [&](const LoadedKernel& kernel, CpuPassBinding(&outBindings)[MAX_CPU_BINDINGS]) {
+            kernel.Bind(outBindings, "gains", gainBinding);
+            kernel.Bind(outBindings, "material", constants[0]);
+            draws[0].FragmentOrNull = &kernel.Kernel;
+            draws[0].FragmentBindings = {outBindings, 2};
+        };
+        CpuPassBinding guardedBindings[MAX_CPU_BINDINGS];
+        bindFragment(guarded, guardedBindings);
+        target.WriteVersion = 3;
+        raster.Depth.WriteVersion = 3;
+        const CpuResourceVersion guardedExport[] = {{target.Resource, 3}};
+        REQUIRE(harness.Run({passes, 1}, guardedExport) == CpuGraphStatus::Success);
+        CHECK(harness.Report.AccessFailureCount == 0);
+        const Array<uint8> guardedColors =
+            ReadVersion<uint8>(harness.Store, guardedExport[0], usize{EXTENT} * EXTENT * 4);
+        uint32 guardedMismatchCount = 0;
+        for (uint32 pixel = 0; pixel < EXTENT * EXTENT; ++pixel)
+        {
+            const bool isKept = pixel % EXTENT < EXTENT / 2;
+            const uint8 value[] = {static_cast<uint8>(isKept == true ? 32 : 0),
+                                   static_cast<uint8>(isKept == true ? 64 : 0),
+                                   static_cast<uint8>(isKept == true ? 128 : 0),
+                                   static_cast<uint8>(isKept == true ? 255 : 0)};
+            guardedMismatchCount += std::memcmp(&guardedColors[usize{pixel} * 4], value, sizeof(value)) == 0 ? 0U : 1U;
+        }
+        CHECK(guardedMismatchCount == 0);
+
+        // A discarded fragment does not hide the failure of a later one on the same worker.
+        CpuPassBinding unguardedBindings[MAX_CPU_BINDINGS];
+        bindFragment(unguarded, unguardedBindings);
+        target.WriteVersion = 4;
+        raster.Depth.WriteVersion = 4;
+        const CpuResourceVersion unguardedExport[] = {{target.Resource, 4}};
+        CHECK(harness.Run({passes, 1}, unguardedExport) == CpuGraphStatus::AccessViolation);
+        CHECK(harness.Report.AccessFailureCount != 0);
     }
-    CHECK(mismatchCount == 0);
 }

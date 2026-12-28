@@ -60,6 +60,7 @@ include(EngineTargets)
 include(EnginePch)
 include(LudusShaders)
 include(LudusRenderGraph)
+include(LudusRenderCallbacks)
 include(LudusReflection)
 include(EngineSdkIdentity)
 
@@ -1052,6 +1053,7 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_variables.py
     scripts/python/ludus_tools/render_variable_header.py
     scripts/python/ludus_tools/render_callbacks.py
+    scripts/python/ludus_tools/world_data_producer.py
     scripts/python/ludus_tools/render_graph_strip.py
     scripts/python/ludus_tools/render_graph_language.py
     scripts/python/ludus_tools/render_graph_layout.py

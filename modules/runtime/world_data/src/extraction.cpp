@@ -277,14 +277,18 @@ Fail(WorldDataError& outError, WorldDataStatus status, std::string_view message,
 WorldDataStatus
 CompileDefinition(const WorldDataDeclaration& declaration, Definition& outDefinition, WorldDataError& outError) noexcept
 {
-    const usize columnCount = declaration.Columns.GetSize();
-    if (declaration.Columns.IsValid() == false || columnCount == 0 || columnCount > MAX_COLUMNS)
+    const WorldDataProducer* producerOrNull = declaration.ProducerOrNull;
+    const BorrowedView<const WorldDataColumn> columns =
+        producerOrNull == nullptr ? declaration.Columns : producerOrNull->Columns;
+    const usize columnCount = columns.GetSize();
+    if (columns.IsValid() == false || columnCount == 0 || columnCount > MAX_COLUMNS)
     {
         return Fail(outError, WorldDataStatus::InvalidPlan, "Declare 1 to 32 World Data columns");
     }
     const usize selected =
         declaration.Query.Cardinality == WorldQueryCardinality::ExactlyOne ? 1 : declaration.Query.Capacity;
-    if (selected == 0 || selected > declaration.Layout.Capacity)
+    if (selected == 0 || (selected > declaration.Layout.Capacity &&
+                          (producerOrNull == nullptr || producerOrNull->Mode != ExtractionMode::Collection)))
     {
         return Fail(outError,
                     WorldDataStatus::InvalidPlan,
@@ -293,21 +297,41 @@ CompileDefinition(const WorldDataDeclaration& declaration, Definition& outDefini
     StaticArray<render_script_staging::WorldRecordInput, MAX_COLUMNS> inputs{};
     Definition& definition = outDefinition;
     definition = {};
-    for (usize i = 0; i < columnCount; ++i)
+    if ((producerOrNull == nullptr) != (declaration.ExecutorOrNull == nullptr) ||
+        (producerOrNull != nullptr && declaration.Columns.IsEmpty() == false))
     {
-        Column& column = definition.Columns[i];
-        const WorldDataStatus status = CompileColumn(declaration.Columns[i], column, outError);
+        return Fail(outError,
+                    WorldDataStatus::InvalidPlan,
+                    "Use either direct columns or a generated World Data producer with its own executor");
+    }
+    if (producerOrNull != nullptr)
+    {
+        const WorldDataStatus status =
+            CompileProducer(*producerOrNull, selected, declaration.Layout.Capacity, definition.Producer, outError);
         if (status != WorldDataStatus::Ready)
         {
             return status;
         }
-        inputs[i] = declaration.Columns[i].Input;
+    }
+    for (usize i = 0; i < columnCount; ++i)
+    {
+        Column& column = definition.Columns[i];
+        const WorldDataStatus status = CompileColumn(columns[i], column, outError);
+        if (status != WorldDataStatus::Ready)
+        {
+            return status;
+        }
+        inputs[i] = columns[i].Input;
         column.FirstLane = definition.RowWidth;
         definition.RowWidth += column.Lanes;
         definition.HasRowPose = definition.HasRowPose == true || (IsPose(column) == true && column.Entity.Length == 0);
     }
-    const render_script_staging::WorldRecordResult compiled =
-        definition.Plan.Compile(declaration.Layout, {inputs.GetData(), columnCount}, declaration.Mappings);
+    const render_script_staging::WorldRecordResult compiled = definition.Plan.Compile(
+        declaration.Layout,
+        producerOrNull == nullptr
+            ? BorrowedView<const render_script_staging::WorldRecordInput>{inputs.GetData(), columnCount}
+            : producerOrNull->Outputs,
+        declaration.Mappings);
     if (compiled.Code != render_script_staging::Status::Ready)
     {
         return Fail(outError, WorldDataStatus::InvalidPlan, compiled.Repair);
@@ -359,7 +383,9 @@ WorldDataStatus BuildIndex(WorldDataSource& inoutSource,
     outIndex.Ancestors.Clear();
     outIndex.SharedPoses.Clear();
     const Array<WorldQueryMember>& members = outIndex.Selection.Members;
-    if (members.GetSize() > definition.Capacity)
+    const usize limit =
+        definition.Query.Cardinality == WorldQueryCardinality::ExactlyOne ? 1 : definition.Query.Capacity;
+    if (members.GetSize() > limit)
     {
         return Fail(outError, WorldDataStatus::Limit, "Narrow the selection or raise the record capacity");
     }

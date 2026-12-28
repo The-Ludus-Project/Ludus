@@ -1,6 +1,6 @@
 # Ludus::WorldData: incremental host extraction of World Data records on the presentation thread
 # (docs/architecture/render-graph-authoring.md#world-data-inputs, WD3). Host bytes only. No RHI.
-add_library(ludus_world_data STATIC src/authored_world_source.cpp src/declaration.cpp src/extraction.cpp
+add_library(ludus_world_data STATIC src/authored_world_source.cpp src/declaration.cpp src/extraction.cpp src/producer.cpp
     src/session.cpp)
 add_library(Ludus::WorldData ALIAS ludus_world_data)
 set_target_properties(ludus_world_data PROPERTIES EXPORT_NAME WorldData)
@@ -10,7 +10,7 @@ target_sources(ludus_world_data PUBLIC FILE_SET public_headers TYPE HEADERS BASE
           include/ludus/runtime/world_data/source.hpp)
 target_link_libraries(ludus_world_data
     PUBLIC Ludus::ContentIdentity Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationParsingJson
-           Ludus::RenderScriptStaging Ludus::RenderVariables
+           Ludus::RenderCallbacks Ludus::RenderScriptStaging Ludus::RenderVariables
     PRIVATE Ludus::FoundationHash)
 ludus_apply_project_defaults(ludus_world_data)
 install(TARGETS ludus_world_data EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
@@ -24,8 +24,9 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(ludus_world_data_shared_tests PUBLIC Ludus::WorldData PRIVATE Catch2::Catch2)
     ludus_apply_project_defaults(ludus_world_data_shared_tests)
     ludus_enable_test_exceptions(ludus_world_data_shared_tests)
-    add_executable(ludus_world_data_tests tests/host_loop_tests.cpp tests/session_tests.cpp)
-    target_link_libraries(ludus_world_data_tests PRIVATE ludus_world_data_shared_tests Ludus::GameplayWorld
+    ludus_add_world_data_producer(ludus_world_distance SCHEMA tests/distance.json SOURCE tests/distance.cpp PREVIEW)
+    add_executable(ludus_world_data_tests tests/host_loop_tests.cpp tests/producer_tests.cpp tests/session_tests.cpp)
+    target_link_libraries(ludus_world_data_tests PRIVATE ludus_world_data_shared_tests ludus_world_distance Ludus::GameplayWorld
         Ludus::FoundationMemory Ludus::FoundationThreading Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_world_data_tests)
     ludus_enable_test_exceptions(ludus_world_data_tests)
