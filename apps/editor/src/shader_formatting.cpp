@@ -20,10 +20,11 @@ using namespace foundation;
 ShaderFormatting::ShaderFormatting(CodeEditor& inoutEditor,
                                    CodeDocumentController& inoutDocument,
                                    LuslFormatCache& inoutCache,
-                                   std::function<ShaderFormatContext()> getContext,
+                                   const ShaderFormatHost& host,
+                                   const CodeDocumentTab* tabOrNull,
                                    QObject* parentOrNull)
-    : QObject(parentOrNull), mEditor(inoutEditor), mDocument(inoutDocument), mCache(inoutCache),
-      mGetContext(Move(getContext)), mSlangFormatter(new CodeFormatter(inoutDocument, this))
+    : QObject(parentOrNull), mEditor(inoutEditor), mDocument(inoutDocument), mCache(inoutCache), mHost(host),
+      mTabOrNull(tabOrNull), mSlangFormatter(new CodeFormatter(inoutDocument, this))
 {
     connect(&mEditor, &CodeEditor::FormatRequested, this, [this]() { format(false); });
     connect(&mEditor, &CodeEditor::FormatSelectionRequested, this, [this]() { format(true); });
@@ -68,7 +69,7 @@ void ShaderFormatting::format(bool isSelection)
         return;
     }
     // LUSL formats in process with the compiler library's formatter.
-    const ShaderFormatContext context = mGetContext();
+    const ShaderFormatContext context = mHost.GetShaderFormatContext(mTabOrNull);
     Q_EMIT MessageChanged(isSelection == true
                               ? FormatLuslSelection(mEditor, mDocument, context.ProjectRoot, context.SourcePath, mCache)
                               : FormatLuslDocument(mDocument, context.ProjectRoot, context.SourcePath, mCache));
@@ -76,7 +77,7 @@ void ShaderFormatting::format(bool isSelection)
 
 void ShaderFormatting::requestSlang(bool isSelection)
 {
-    const ShaderFormatContext context = mGetContext();
+    const ShaderFormatContext context = mHost.GetShaderFormatContext(mTabOrNull);
     const SlangFormatRequest request =
     {
         .ProjectRoot = context.ProjectRoot,
@@ -117,6 +118,18 @@ void ShaderFileFormatting::SetProjectRoot(const QString& root)
     mProjectRoot = root.isEmpty() == true ? QString() : QFileInfo(root).canonicalFilePath();
 }
 
+ShaderFormatContext ShaderFileFormatting::GetShaderFormatContext(const CodeDocumentTab* tabOrNull) const
+{
+    // Every view this service attaches is a tab, so a missing one has no file to name.
+    return ShaderFormatContext
+    {
+        .ProjectRoot = mProjectRoot,
+        .SourcePath = tabOrNull == nullptr ? QString() : QFileInfo(tabOrNull->GetPath()).canonicalFilePath(),
+        .ToolingRoot = mToolingRoot,
+        .PythonPath = mPythonPath,
+    };
+}
+
 void ShaderFileFormatting::Attach(CodeDocumentTab& inoutTab)
 {
     CodeEditor& editor = inoutTab.GetEditor();
@@ -124,17 +137,8 @@ void ShaderFileFormatting::Attach(CodeDocumentTab& inoutTab)
     {
         return;
     }
-    const auto getContext = [this, &inoutTab]() {
-        return ShaderFormatContext
-        {
-            .ProjectRoot = mProjectRoot,
-            .SourcePath = QFileInfo(inoutTab.GetPath()).canonicalFilePath(),
-            .ToolingRoot = mToolingRoot,
-            .PythonPath = mPythonPath,
-        };
-    };
     ShaderFormatting* formatting =
-        new ShaderFormatting(editor, inoutTab.GetController(), mCache, getContext, &inoutTab);
+        new ShaderFormatting(editor, inoutTab.GetController(), mCache, *this, &inoutTab, &inoutTab);
     connect(formatting, &ShaderFormatting::MessageChanged, this, &ShaderFileFormatting::MessageChanged);
     connect(&editor, &CodeEditor::UnavailableCommandRequested, this, &ShaderFileFormatting::MessageChanged);
     connect(&inoutTab, &CodeDocumentTab::OpeningFinished, formatting, [formatting]() {

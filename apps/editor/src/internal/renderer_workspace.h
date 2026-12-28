@@ -133,7 +133,8 @@ class RendererWorkspace final : public QWidget,
                                 private RenderGraphShaderExplorerHost,
                                 private RenderGraphProviderLibraryHost,
                                 private RenderGraphPreviewSourceHost,
-                                private RenderGraphReferenceHost
+                                private RenderGraphReferenceHost,
+                                private ShaderFormatHost
 {
     Q_OBJECT
 public:
@@ -1008,8 +1009,8 @@ private:
     void openNodeShader(const QString& shaderId, QWidget* editor);
     void renderEdges();
     void renderSource();
-    /// Where a file of the open package lives and which tooling formats it.
-    [[nodiscard]] ShaderFormatContext getShaderFormatContext(const QString& file) const;
+    // ShaderFormatHost: a file of the open package, from its tab or from the Source view.
+    [[nodiscard]] ShaderFormatContext GetShaderFormatContext(const CodeDocumentTab* tabOrNull) const override;
     void restoreSourceHistory(bool shouldFocusSource = true);
     void renderStatus();
     void updateActions();

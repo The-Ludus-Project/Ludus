@@ -10,6 +10,7 @@
 #    include "internal/render_graph_worker.h"
 #endif
 #include "internal/code_document_controller.h"
+#include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
 #include "internal/code_editor_panel.h"
 #include "internal/code_language_registry.h"
@@ -726,12 +727,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
       mNodeTools(new QWidget(mInspector)), mConnections(new QWidget(mInspector)),
       mConnectionsHeading(new QLabel(mConnections)), mSourceFile(new QComboBox(this)), mSource(new CodeEditor(this)),
       mSourceController(new CodeDocumentController(*mSource, this)),
-      mSourceFormatting(new ShaderFormatting(
-          *mSource,
-          *mSourceController,
-          mShaderFormatStyle,
-          [this]() { return getShaderFormatContext(mSourceFile->currentText()); },
-          this)),
+      mSourceFormatting(new ShaderFormatting(*mSource, *mSourceController, mShaderFormatStyle, *this, nullptr, this)),
       mSourceInterface(new QPlainTextEdit(this)),
       mCustomize(new QAction(QStringLiteral("&Customize in Project"), this)), mStatus(new QLabel(this)),
       mCanvas(new RenderGraphCanvas(mDocument, this)),
@@ -5348,8 +5344,9 @@ void RendererWorkspace::renderSourceStatus()
                     GetRenderProblem());
 }
 
-ShaderFormatContext RendererWorkspace::getShaderFormatContext(const QString& file) const
+ShaderFormatContext RendererWorkspace::GetShaderFormatContext(const CodeDocumentTab* tabOrNull) const
 {
+    const QString file = tabOrNull == nullptr ? mSourceFile->currentText() : tabOrNull->GetPath();
     return ShaderFormatContext
     {
         .ProjectRoot = mProjectRoot,

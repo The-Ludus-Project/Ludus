@@ -5,8 +5,6 @@
 #include <QObject>
 #include <QString>
 
-#include <functional>
-
 namespace ludus::editor
 {
 class CodeDocumentController;
@@ -23,21 +21,34 @@ struct ShaderFormatContext final
     QString PythonPath;  ///< Managed interpreter. Empty finds python3 on PATH.
 };
 
+/// Tells the formatting commands which file a view shows. GUI thread only.
+class ShaderFormatHost
+{
+public:
+    /// Read again for every request, because a view can change its file.
+    /// @param tabOrNull The code tab of the view, or null for a view outside the code editor area.
+    [[nodiscard]] virtual ShaderFormatContext GetShaderFormatContext(const CodeDocumentTab* tabOrNull) const = 0;
+
+protected:
+    ~ShaderFormatHost() = default;
+};
+
 /// @brief Format Document, Format Selection or Statement and Choose Formatter for one shader view.
 ///
 /// The render-graph source view, its shader tabs and the shader files of the Project Explorer all use it, so
 /// one source formats the same wherever it is open. LUSL runs in process; Slang runs the shared adapter
-/// (PrepareSlangFormatter) without blocking. GUI thread only. The view, its controller and the style cache
-/// must outlive this object.
+/// (PrepareSlangFormatter) without blocking. GUI thread only. The view, its controller, the style cache and
+/// the host must outlive this object.
 class ShaderFormatting final : public QObject
 {
     Q_OBJECT
 public:
-    /// @param getContext Read again for every request, so a view can change its file.
+    /// @param tabOrNull The code tab that shows `inoutEditor`, passed back to `host`, or null without one.
     ShaderFormatting(CodeEditor& inoutEditor,
                      CodeDocumentController& inoutDocument,
                      LuslFormatCache& inoutCache,
-                     std::function<ShaderFormatContext()> getContext,
+                     const ShaderFormatHost& host,
+                     const CodeDocumentTab* tabOrNull = nullptr,
                      QObject* parentOrNull = nullptr);
     ~ShaderFormatting() override;
 
@@ -60,12 +71,13 @@ private:
     CodeEditor& mEditor;
     CodeDocumentController& mDocument;
     LuslFormatCache& mCache;
-    std::function<ShaderFormatContext()> mGetContext;
+    const ShaderFormatHost& mHost;
+    const CodeDocumentTab* mTabOrNull;
     CodeFormatter* mSlangFormatter;
 };
 
 /// Formats the shader files that open in the code editor area without a render graph. GUI thread only.
-class ShaderFileFormatting final : public QObject
+class ShaderFileFormatting final : public QObject, private ShaderFormatHost
 {
     Q_OBJECT
 public:
@@ -81,6 +93,8 @@ Q_SIGNALS:
     void MessageChanged(const QString& message);
 
 private:
+    [[nodiscard]] ShaderFormatContext GetShaderFormatContext(const CodeDocumentTab* tabOrNull) const override;
+
     QString mProjectRoot;
     QString mToolingRoot;
     QString mPythonPath;

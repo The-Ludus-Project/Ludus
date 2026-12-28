@@ -325,12 +325,12 @@ void RendererWorkspace::setUpGraphCodeFormatting(CodeDocumentTab& inoutTab)
     {
         return;
     }
-    ShaderFormatting* formatting = new ShaderFormatting(
-        inoutTab.GetEditor(),
-        inoutTab.GetController(),
-        mShaderFormatStyle,
-        [this, &inoutTab]() { return getShaderFormatContext(inoutTab.GetPath()); },
-        &inoutTab);
+    ShaderFormatting* formatting = new ShaderFormatting(inoutTab.GetEditor(),
+                                                        inoutTab.GetController(),
+                                                        mShaderFormatStyle,
+                                                        *this,
+                                                        &inoutTab,
+                                                        &inoutTab);
     connect(formatting, &ShaderFormatting::MessageChanged, mSourceStatus, &QLabel::setText);
     connect(&inoutTab, &CodeDocumentTab::SessionClosed, formatting, &ShaderFormatting::Cancel);
     formatting->UpdateAvailability();

@@ -53,18 +53,10 @@ const QString SLANG_KNIFE =
                    "        visibleSensorMinWorld, visibleSensorMaxWorld, visibleSensorAreaWorld);\n");
 
 /// One view of a file document with the Undo and Redo wiring of CodeDocumentTab.
-struct SlangView final
+struct SlangView final : private ShaderFormatHost
 {
     SlangView(CodeFileDocument& inoutHost, const QString& root)
-        : Controller(Editor), Formatting(Editor, Controller, Cache, [root]() {
-              return ShaderFormatContext
-              {
-                  .ProjectRoot = root,
-                  .SourcePath = QDir(root).filePath(QStringLiteral("test.slang")),
-                  .ToolingRoot = QStringLiteral(LUDUS_TEST_TOOLING_ROOT),
-                  .PythonPath = QStringLiteral(LUDUS_TEST_PYTHON),
-              };
-          })
+        : Controller(Editor), Formatting(Editor, Controller, Cache, *this), Root(root)
     {
         Editor.SetLanguage(CodeLanguage::Slang);
         Controller.Bind(&inoutHost);
@@ -117,8 +109,21 @@ struct SlangView final
     LuslFormatCache Cache;
     ShaderFormatting Formatting;
     QString Message;
+    QString Root;
 
 private:
+    [[nodiscard]] ShaderFormatContext GetShaderFormatContext(const CodeDocumentTab* tabOrNull) const override
+    {
+        CHECK(tabOrNull == nullptr);
+        return ShaderFormatContext
+        {
+            .ProjectRoot = Root,
+            .SourcePath = QDir(Root).filePath(QStringLiteral("test.slang")),
+            .ToolingRoot = QStringLiteral(LUDUS_TEST_TOOLING_ROOT),
+            .PythonPath = QStringLiteral(LUDUS_TEST_PYTHON),
+        };
+    }
+
     void restore(CodeFileDocument& inoutHost, bool shouldRedo)
     {
         QList<CodeTextSelection> selections;
