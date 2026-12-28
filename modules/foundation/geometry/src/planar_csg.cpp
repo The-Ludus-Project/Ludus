@@ -1,31 +1,23 @@
 #include <ludus/foundation/geometry/planar_csg.hpp>
 
+#include "internal/planar_expression.hpp"
+
 #include <ludus/foundation/containers/sort.hpp>
-#include <ludus/foundation/containers/static_array.hpp>
-#include <ludus/foundation/math/scalar.hpp>
-#include <ludus/foundation/math/summation.hpp>
 
 namespace ludus::foundation::geometry
 {
 namespace
 {
 using Operation = PlanarOperation;
+using State = internal::PlanarState;
 using Status = GeometryStatus;
-constexpr float64 FRAME_DOT_TOLERANCE = 1e-12;
+using Visit = internal::PlanarVisit;
 
 struct Event final
 {
     float64 U = 0;
     float64 Residual = 0;
     PlanarSource Source{};
-};
-
-struct State final
-{
-    usize Node = 0;
-    usize OccupiedChildren = 0;
-    usize ChangeGroup = 0;
-    bool IsOccupied = false;
 };
 
 struct Sweep final
@@ -59,123 +51,6 @@ struct Plan final
     }
 };
 
-[[nodiscard]] Status Report(GeometryDiagnostic* diagnosticOrNull,
-                            Status code,
-                            const char* property,
-                            usize node,
-                            usize requested = 0,
-                            usize limit = 0) noexcept
-{
-    if (diagnosticOrNull != nullptr)
-    {
-        *diagnosticOrNull =
-        {
-            .Code = code,
-            .SourceElement = node,
-            .Property = property,
-            .RangeStart = static_cast<float64>(requested),
-            .RangeEnd = static_cast<float64>(limit),
-        };
-    }
-    return code;
-}
-
-[[nodiscard]] Status ValidateTable(const PlanarConstruction& input, GeometryDiagnostic* diagnosticOrNull) noexcept
-{
-    const PlanarFrame& frame = input.Frame;
-    if (math::IsFinite(frame.OriginWorld) == false || math::IsFinite(frame.UWorld) == false ||
-        math::IsFinite(frame.VWorld) == false)
-    {
-        return Report(diagnosticOrNull, Status::NonFiniteInput, "Frame", input.Root);
-    }
-    if (math::Abs(Dot(frame.UWorld, frame.UWorld) - 1) > FRAME_DOT_TOLERANCE ||
-        math::Abs(Dot(frame.VWorld, frame.VWorld) - 1) > FRAME_DOT_TOLERANCE ||
-        math::Abs(Dot(frame.UWorld, frame.VWorld)) > FRAME_DOT_TOLERANCE)
-    {
-        return Report(diagnosticOrNull, Status::DegenerateFrame, "Frame", input.Root);
-    }
-    if (input.Nodes.IsValid() == false || input.Root >= input.Nodes.GetSize())
-    {
-        return Report(diagnosticOrNull, Status::InvalidTopology, "Root", input.Root);
-    }
-    if (input.Nodes.GetSize() > MAX_PLANAR_NODES)
-    {
-        return Report(diagnosticOrNull,
-                      Status::BudgetExceeded,
-                      "Nodes",
-                      input.Root,
-                      input.Nodes.GetSize(),
-                      MAX_PLANAR_NODES);
-    }
-    for (usize i = 0; i < input.Nodes.GetSize(); ++i)
-    {
-        const PlanarNode& node = input.Nodes[i];
-        if (node.Id == 0)
-        {
-            return Report(diagnosticOrNull, Status::InvalidTopology, "Id", i);
-        }
-        for (usize j = 0; j < i; ++j)
-        {
-            if (node.Id == input.Nodes[j].Id)
-            {
-                return Report(diagnosticOrNull, Status::InvalidTopology, "Id", i);
-            }
-        }
-    }
-    return Status::Success;
-}
-
-enum class Role : uint8
-{
-    General,
-    Screen,
-    Support,
-    Cut,
-};
-
-[[nodiscard]] bool IsAllowed(Role role, Operation operation) noexcept
-{
-    switch (role)
-    {
-        case Role::Screen:
-            return operation == Operation::Difference;
-        case Role::Support:
-            return operation == Operation::Plane;
-        case Role::Cut:
-            return operation == Operation::Strip || operation == Operation::Union ||
-                   operation == Operation::LinearArray;
-        case Role::General:
-            return true;
-    }
-    return false;
-}
-
-[[nodiscard]] bool ComputeMembership(const PlanarNode& node, const Array<State>& states, usize index) noexcept
-{
-    const usize occupied = states[index].OccupiedChildren;
-    if (node.IsEnabled == false)
-    {
-        return occupied != 0;
-    }
-    switch (node.Operation)
-    {
-        case Operation::Difference:
-            return occupied == 1 && states[index + 1].IsOccupied == true;
-        case Operation::Intersection:
-            return occupied == 2;
-        case Operation::Union:
-        case Operation::LinearArray:
-            return occupied != 0;
-        case Operation::Plane:
-            return true;
-        case Operation::HalfPlane:
-            return node.Side == PlanarSide::Negative;
-        case Operation::Strip:
-            return false;
-    }
-    return false;
-}
-
 [[nodiscard]] Event MakeEvent(math::CompensatedSum coordinate, PlanarSource source) noexcept
 {
     const float64 u = coordinate.GetResult();
@@ -184,190 +59,48 @@ enum class Role : uint8
     return {u == 0 ? 0 : u, coordinate.GetResult(), source};
 }
 
-struct Visit final
+[[nodiscard]] Status
+Report(GeometryDiagnostic* diagnosticOrNull, Status code, const char* property, usize node) noexcept
 {
-    usize Node = 0;
-    usize Parent = 0;
-    usize Copy = 0;
-    Role Purpose = Role::General;
-    math::CompensatedSum Offset{};
-};
+    return internal::ReportPlanar(diagnosticOrNull, code, property, node);
+}
 
-// The first walk does not allocate. It checks the same translations and endpoint arithmetic
-// as the second walk, bounding even a DAG that doubles its descendants at every level.
-struct Expansion final
+// Endpoints along u of regions that never vary along v.
+struct LineLeaves final
 {
     const PlanarConstruction& Input;
     GeometryDiagnostic* DiagnosticOrNull;
     Sweep* OutputOrNull;
-    StaticArray<bool, MAX_PLANAR_NODES> Active{};
-    Plan Size{};
-    usize Depth = 0;
+    usize EventCount = 0;
 
-    [[nodiscard]] Status Expand(Visit visit) noexcept
+    [[nodiscard]] Status CheckRotation(const PlanarNode& node, usize index) const noexcept
     {
-        const usize index = visit.Node;
-        if (index >= Input.Nodes.GetSize() || Active[index] == true)
-        {
-            return Report(DiagnosticOrNull, Status::InvalidTopology, "Operand", index);
-        }
-        const usize depthLimit = Input.MaxDepth < MAX_PLANAR_DEPTH ? Input.MaxDepth : MAX_PLANAR_DEPTH;
-        const usize instanceLimit =
-            Input.MaxInstances < MAX_PLANAR_INSTANCES ? Input.MaxInstances : MAX_PLANAR_INSTANCES;
-        if (Depth >= depthLimit)
-        {
-            return Report(DiagnosticOrNull, Status::BudgetExceeded, "Depth", index, Depth + 1, depthLimit);
-        }
-        if (Size.Instances >= instanceLimit)
-        {
-            return Report(DiagnosticOrNull,
-                          Status::BudgetExceeded,
-                          "Instances",
-                          index,
-                          Size.Instances + 1,
-                          instanceLimit);
-        }
-        const usize instance = Size.Instances++;
-        const PlanarNode& node = Input.Nodes[index];
-        if (math::IsFinite(node.RotationRadians) == false)
-        {
-            return Report(DiagnosticOrNull, Status::NonFiniteInput, "RotationRadians", index);
-        }
-        if (node.RotationRadians != 0)
-        {
-            return Report(DiagnosticOrNull, Status::UnsupportedRepresentation, "RotationRadians", index);
-        }
-        if (node.IsEnabled == true && IsAllowed(visit.Purpose, node.Operation) == false)
-        {
-            return Report(DiagnosticOrNull, Status::UnsupportedRepresentation, "StrictSlits", index);
-        }
-        if (OutputOrNull != nullptr)
-        {
-            OutputOrNull->Region.Instances.Add({node.Id, visit.Parent, visit.Copy});
-            OutputOrNull->States.Add({index});
-        }
-        Active[index] = true;
-        ++Depth;
-        const Status status = expandOperands(visit, instanceLimit - Size.Instances);
-        --Depth;
-        Active[index] = false;
-        if (status == Status::Success && OutputOrNull != nullptr)
-        {
-            Array<State>& states = OutputOrNull->States;
-            states[instance].IsOccupied = ComputeMembership(node, states, instance);
-            if (instance != 0 && states[instance].IsOccupied == true)
-            {
-                ++states[visit.Parent].OccupiedChildren;
-            }
-        }
-        return status;
+        return node.RotationRadians == 0
+                   ? Status::Success
+                   : Report(DiagnosticOrNull, Status::UnsupportedRepresentation, "RotationRadians", index);
     }
 
-private:
-    [[nodiscard]] Status expandOperands(const Visit& visit, usize remaining) noexcept
+    [[nodiscard]] static internal::PlanarRepeat GetRepeat(const PlanarNode& /*node*/) noexcept
     {
-        const usize instance = Size.Instances - 1;
-        const PlanarNode& node = Input.Nodes[visit.Node];
-        Visit child{node.First, instance, 0, visit.Purpose, visit.Offset};
-        switch (node.Operation)
-        {
-            case Operation::Plane:
-            case Operation::HalfPlane:
-            case Operation::Strip:
-                if (node.IsEnabled == false)
-                {
-                    return Report(DiagnosticOrNull, Status::InvalidArgument, "IsEnabled", visit.Node);
-                }
-                return addEndpoints(visit, instance);
-            case Operation::LinearArray:
-                if (node.IsEnabled == false)
-                {
-                    return Expand(child);
-                }
-                return expandArray(child, visit.Node, remaining);
-            case Operation::Difference:
-            case Operation::Intersection:
-            case Operation::Union: {
-                if (node.IsEnabled == false)
-                {
-                    return Expand(child);
-                }
-                if (visit.Purpose == Role::Screen)
-                {
-                    child.Purpose = Role::Support;
-                }
-                const Status status = Expand(child);
-                if (status != Status::Success)
-                {
-                    return status;
-                }
-                child.Node = node.Second;
-                child.Purpose = visit.Purpose == Role::Screen ? Role::Cut : visit.Purpose;
-                return Expand(child);
-            }
-        }
-        return Report(DiagnosticOrNull, Status::InvalidArgument, "Operation", visit.Node);
+        return {};
     }
 
-    [[nodiscard]] Status expandArray(Visit child, usize index, usize remaining) noexcept
-    {
-        const PlanarNode& node = Input.Nodes[index];
-        if (math::IsFinite(node.Pitch) == false)
-        {
-            return Report(DiagnosticOrNull, Status::NonFiniteInput, "Pitch", index);
-        }
-        if (node.Count == 0 || node.Pitch < 0 || (node.Count > 1 && node.Pitch == 0))
-        {
-            return Report(DiagnosticOrNull, Status::InvalidArgument, "Count/Pitch", index);
-        }
-        if (node.Count > remaining)
-        {
-            return Report(DiagnosticOrNull, Status::BudgetExceeded, "Count", index, node.Count, remaining);
-        }
-        if (node.IsCentred == true && node.Count > 1)
-        {
-            const float64 half = node.Pitch * 0.5;
-            if (half * 2 != node.Pitch)
-            {
-                return Report(DiagnosticOrNull, Status::UnsupportedPrecision, "Pitch", index);
-            }
-            // Accumulate the same spacing in both directions so touching copies share an event.
-            for (usize i = 1; i < node.Count; ++i)
-            {
-                child.Offset.Add(-half);
-            }
-        }
-        for (; child.Copy < node.Count; ++child.Copy)
-        {
-            if (math::IsFinite(child.Offset.GetResult()) == false)
-            {
-                return Report(DiagnosticOrNull, Status::OutOfRange, "Pitch", index);
-            }
-            const Status status = Expand(child);
-            if (status != Status::Success)
-            {
-                return status;
-            }
-            if (child.Copy + 1 < node.Count)
-            {
-                child.Offset.Add(node.Pitch);
-            }
-        }
-        return Status::Success;
-    }
-
-    [[nodiscard]] Status addEndpoints(const Visit& visit, usize instance) noexcept
+    [[nodiscard]] Status AddLeaf(const Visit& visit, usize instance) noexcept
     {
         const PlanarNode& node = Input.Nodes[visit.Node];
         if (node.Operation == Operation::Plane)
         {
             return Status::Success;
         }
+        if (node.Operation == Operation::Rectangle || node.Operation == Operation::Disk)
+        {
+            return Report(DiagnosticOrNull, Status::UnsupportedRepresentation, "FiniteOperand", visit.Node);
+        }
         if (math::IsFinite(node.CentreU) == false)
         {
             return Report(DiagnosticOrNull, Status::NonFiniteInput, "CentreU", visit.Node);
         }
-        math::CompensatedSum centre = visit.Offset;
+        math::CompensatedSum centre = visit.OffsetU;
         centre.Add(node.CentreU);
         if (math::IsFinite(centre.GetResult()) == false)
         {
@@ -408,9 +141,10 @@ private:
         return Status::Success;
     }
 
+private:
     void addEvent(const Event& event) noexcept
     {
-        ++Size.Events;
+        ++EventCount;
         if (OutputOrNull != nullptr)
         {
             OutputOrNull->Events.Add(event);
@@ -464,7 +198,8 @@ void Toggle(Sweep& inoutSweep, const PlanarConstruction& input, PlanarSource sou
         {
             --parent.OccupiedChildren;
         }
-        if (ComputeMembership(input.Nodes[parent.Node], inoutSweep.States, instance) == parent.IsOccupied)
+        if (internal::ComputePlanarMembership(input.Nodes[parent.Node], inoutSweep.States, instance) ==
+            parent.IsOccupied)
         {
             return;
         }
@@ -555,7 +290,7 @@ GeometryStatus TryEvaluatePlanarRegion(const PlanarConstruction& construction,
                                        PlanarRegion& outRegion,
                                        GeometryDiagnostic* diagnosticOrNull) noexcept
 {
-    Status status = ValidateTable(construction, diagnosticOrNull);
+    Status status = internal::ValidatePlanarTable(construction, diagnosticOrNull);
     if (status != Status::Success)
     {
         return status;
@@ -563,23 +298,25 @@ GeometryStatus TryEvaluatePlanarRegion(const PlanarConstruction& construction,
     const Visit root
     {
         .Node = construction.Root,
-        .Purpose = construction.IsStrictSlitScreen == true ? Role::Screen : Role::General,
+        .Purpose =
+            construction.IsStrictSlitScreen == true ? internal::PlanarRole::Screen : internal::PlanarRole::General,
     };
-    Expansion preflight{construction, diagnosticOrNull, nullptr};
+    LineLeaves counter{construction, diagnosticOrNull, nullptr};
+    internal::PlanarExpansion<LineLeaves> preflight{construction, diagnosticOrNull, counter};
     status = preflight.Expand(root);
     if (status != Status::Success)
     {
         return status;
     }
-    const Plan& plan = preflight.Size;
+    const Plan plan{preflight.InstanceCount, counter.EventCount};
     if (plan.GetBytes() > construction.MaxBytes)
     {
-        return Report(diagnosticOrNull,
-                      Status::BudgetExceeded,
-                      "MaxBytes",
-                      construction.Root,
-                      plan.GetBytes(),
-                      construction.MaxBytes);
+        return internal::ReportPlanar(diagnosticOrNull,
+                                      Status::BudgetExceeded,
+                                      "MaxBytes",
+                                      construction.Root,
+                                      static_cast<float64>(plan.GetBytes()),
+                                      static_cast<float64>(construction.MaxBytes));
     }
     Sweep sweep;
     PlanarRegion& candidate = sweep.Region;
@@ -592,7 +329,12 @@ GeometryStatus TryEvaluatePlanarRegion(const PlanarConstruction& construction,
     {
         return Report(diagnosticOrNull, Status::OutOfMemory, "Storage", construction.Root);
     }
-    Expansion expansion{construction, diagnosticOrNull, &sweep};
+    LineLeaves leaves{construction, diagnosticOrNull, &sweep};
+    internal::PlanarExpansion<LineLeaves> expansion{construction,
+                                                    diagnosticOrNull,
+                                                    leaves,
+                                                    &candidate.Instances,
+                                                    &sweep.States};
     status = expansion.Expand(root);
     if (status != Status::Success)
     {

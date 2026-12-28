@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -652,6 +653,47 @@ class CpuArtifactBuildTests(unittest.TestCase):
                 self.assertIn('color.slang', caught.exception.message)
                 self.assertIn('Repair:', caught.exception.message)
 
+    def test_compute_admits_shared_atomics_and_respects_host_limits(self):
+        snapshot = build.Snapshot(self.package_root)
+        snapshot.files = {'compute.slang': b'groupshared Atomic<uint> count;\n'
+                          b'void Main() { count.add(1); GroupMemoryBarrierWithGroupSync(); }\n'}
+        program = {'id': 'Reduce', 'stage': 'compute', 'source': 'compute.slang', 'function': 'Main',
+                   'input': 'RayDispatch', 'output': 'Color', 'workgroup': [8, 1, 1]}
+        pipeline = {'kind': 'ComputePipeline', 'state': {'group_size': [8, 1, 1]},
+                    'invocation': {'type': 'Compute', 'traversal': 'ComputeBvh'},
+                    'shaders': [{'stage': 'compute', 'program': 'Reduce'}]}
+        plan = {'configuration': 'Default', 'passes': [{'id': 'Pass', 'kind': 'RayTracing', 'pipeline': pipeline}]}
+
+        def analyze(host):
+            return cpu.analyze_plan(plan, {'Reduce': program}, {}, {}, {'Reduce': ['compute.slang']},
+                                    snapshot, host=host)
+
+        enabled = analyze(self.host)
+        self.assertEqual(enabled['violations'], [])
+        for feature in ('group_barriers', 'group_atomics'):
+            with self.subTest(feature=feature):
+                self.assertTrue(enabled['requirements'][feature])
+                disabled = analyze(cpu.host_profile(supported_features={feature: False}))
+                self.assertEqual([item['missing_requirement'] for item in disabled['violations']], [feature])
+
+    def test_range_uses_the_host_function_pointer_signature(self):
+        output = ('void rgEntry(ComputeVaryingInput* varyingInput, void* entryPointParams, void* globalParams)\n'
+                  '{\n    ComputeVaryingInput vi = *varyingInput;\n}\n')
+        adapted = cpu._adapt_cpu_range(output, 'rgEntry', 'Reduce')
+        self.assertIn('void rgEntry(void* groupRange, void* entryPointParams, void* globalParams)', adapted)
+        self.assertIn('memcpy(&vi, groupRange, sizeof(vi))', adapted)
+        with self.assertRaisesRegex(ToolingError, 'range entry ABI'):
+            cpu._adapt_cpu_range(output.replace('ComputeVaryingInput', 'Unknown'), 'rgEntry', 'Reduce')
+
+    def test_workgroup_lowering_fails_closed_on_unsupported_emitter_shapes(self):
+        for output, reason in (
+            ('struct KernelContext_0\n{\n    uint32_t * tile_0;\n};', 'storage'),
+            ('    (&kernelContext_0)->tile_0 = &tile_1;', 'storage'),
+            ('void Helper() { ::ludus_cpu_kernel::Sync(); }\n', 'lane signature'),
+        ):
+            with self.subTest(output=output), self.assertRaisesRegex(ToolingError, reason):
+                cpu._lower_cpu_group(output, 'rgEntry', [8, 1, 1], 'Reduce', self.host)
+
     def test_rejects_hardware_ray_queries_and_resource_limits_without_fallback(self):
         snapshot = build.Snapshot(self.package_root)
         snapshot.files = {'main_shaders/ray.slang': b'float3 Shade() { return float3(0, 0, 0); }\n'}
@@ -1111,6 +1153,46 @@ class CpuArtifactRealToolchainTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_lowered_lusl_group_fixtures_compile_with_the_cpu_adapter(self):
+        if self.luslc is None:
+            self.skipTest('luslc not available locally')
+        fixtures = ROOT / 'modules/graphics/renderer/tests/lusl_shared_memory'
+        for name in ('barriers', 'atomics'):
+            with self.subTest(name=name):
+                lowered = self.root / (name + '.slang')
+                subprocess.run([sys.executable, ROOT / 'cmake/shaders/lower_lusl.py', '--luslc', self.luslc,
+                                '--root', fixtures, '--source', name + '.lusl', '--name', name,
+                                '--include-directory', MATH_SHADERS, '--output', lowered,
+                                '--slots', lowered.with_suffix('.h'), '--depfile', lowered.with_suffix('.d')],
+                               check=True, timeout=120)
+                # These standalone Renderer fixtures use Main for the graph's rgEntry.
+                source = cpu.cpu_atomic_source() + '#define Main rgEntry\n' + lowered.read_text(encoding='utf-8')
+                program = {'id': name, 'stage': 'compute', 'source': name + '.lusl'}
+                _, _, reflection = cpu._compile_cpu_stage(
+                    program, source, 'rgEntry', [64, 1, 1], (), None, self.root / name,
+                    self.slangc, self.host, None, self.helper / cpu.KERNEL_PRELUDE_NAME)
+                cpu.verify_host_reflection(json.loads(reflection.read_text(encoding='utf-8')), entry='rgEntry',
+                                           workgroup_size=[64, 1, 1], schemas={}, program=program, host=self.host)
+
+    def test_out_of_line_barrier_cannot_produce_an_executable(self):
+        source = cpu.cpu_atomic_source() + '''
+RWStructuredBuffer<uint> words;
+[noinline] void Exchange(uint index)
+{
+    words[index] = index;
+    GroupMemoryBarrierWithGroupSync();
+    words[index] = words[index ^ 1];
+}
+[numthreads(8, 1, 1)]
+void rgEntry(uint lane : SV_GroupIndex) { Exchange(lane); }
+'''
+        program = {'id': 'Exchange', 'stage': 'compute', 'source': 'exchange.slang'}
+        with self.assertRaisesRegex(ToolingError, 'out-of-line helper') as caught:
+            cpu._compile_cpu_stage(program, source, 'rgEntry', [8, 1, 1], (), None, self.root / 'stage',
+                                   self.slangc, self.host, None, self.helper / cpu.KERNEL_PRELUDE_NAME)
+        self.assertEqual(caught.exception.code, 'RenderGraphCpuAdmission')
+        self.assertFalse(list((self.root / 'stage/artifact').glob('stage.*')))
 
     def test_real_bound_slang_and_lusl_build_without_gpu_compilation(self):
         packages = ['bound']

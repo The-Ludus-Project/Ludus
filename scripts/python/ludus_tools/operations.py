@@ -86,6 +86,7 @@ def locate_project(path: Path) -> ProjectPaths:
 class ResolvedProject:
     paths: ProjectPaths
     descriptor: desc.Descriptor
+    target: str
     flavor: str
     build_type: str
     resolution: Resolution
@@ -183,17 +184,20 @@ def resolve_project(
     return ResolvedProject(
         paths=paths,
         descriptor=descriptor,
+        target=target_triple,
         flavor=flavor,
         build_type=_build_type(flavor),
         resolution=resolution,
     )
 
 
+TARGET_ALIASES = {"x86_64-linux-gnu": "linux-x64", "arm64-apple-darwin": "macos-arm64",
+                  "x86_64-apple-darwin": "macos-x64"}
+
+
 def _target_triple_for_lock(lock, flavor, target: Optional[str] = None) -> Optional[str]:
-    aliases = {"x86_64-linux-gnu": "linux-x64", "arm64-apple-darwin": "macos-arm64",
-               "x86_64-apple-darwin": "macos-x64"}
     for p in lock.packages:
-        if p.flavor == flavor and (target is None or p.target in (target, aliases.get(target))):
+        if p.flavor == flavor and (target is None or p.target in (target, TARGET_ALIASES.get(target))):
             return p.target
     return None
 
