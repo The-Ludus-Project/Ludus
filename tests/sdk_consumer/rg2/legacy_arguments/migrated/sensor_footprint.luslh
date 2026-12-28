@@ -6,9 +6,12 @@
 static const float32x2 SENSOR_EXTENT_WORLD = float32x2(0.036, 0.024);
 
 /// Map pixel corners to the sensor plane. Returns false, with zero outputs, for an empty or invalid range.
-bool TryComputeSensorFootprint(in RayLaunch launch, in float32x2 lowerPixel, in float32x2 upperPixel,
-                               out float32x2 lowerWorld = 0, out float32x2 upperWorld = 0,
-                               out float32 areaWorld = 0)
+bool TryComputeSensorFootprint(in  RayLaunch launch,
+                               in  float32x2 lowerPixel,
+                               in  float32x2 upperPixel,
+                               out float32x2 lowerWorld = 0,
+                               out float32x2 upperWorld = 0,
+                               out float32   areaWorld  = 0)
 {
     float32x2 extentPixel = float32x2(launch.ExtentPixel);
     if (any(extentPixel <= float32x2(0.0)) == true || any(upperPixel <= lowerPixel) == true)
