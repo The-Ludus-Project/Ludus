@@ -587,12 +587,16 @@ TEST_CASE("A walking World-demo guard steps from slot 2 to 3 and wraps from slot
     workspace.SetProject(project.Root, 1);
     REQUIRE(workspace.Open(project.World));
     RenderPreview& preview = workspace.GetRenderPreview();
-    // The Editor has no presentation clock while editing: it holds the clip's first frame.
-    REQUIRE(AwaitCondition([]() { return FindWalkingSlot(GrabViewport()) == 0; }));
-    SaveShot(GrabViewport(), QStringLiteral("sprites-walk-editor"));
     PreviewViewport* viewport =
         static_cast<PreviewViewport*>(workspace.findChild<QWidget*>(QStringLiteral("worldViewport")));
     REQUIRE(viewport != nullptr);
+    // Qt creates the window's GPU device with its first frame; on Metal, a capture before that can leave every
+    // later capture empty.
+    REQUIRE(
+        AwaitCondition([&]() { return preview.Running() == true && viewport->PresentedFrames() >= PRESENTED_FRAMES; }));
+    // The Editor has no presentation clock while editing: it holds the clip's first frame.
+    REQUIRE(AwaitCondition([]() { return FindWalkingSlot(GrabViewport()) == 0; }));
+    SaveShot(GrabViewport(), QStringLiteral("sprites-walk-editor"));
     QProcess game;
     StartPlayer(workspace, project.World, game);
     REQUIRE(AwaitCondition([&]() { return &viewport->GetFrameSource() != &preview; }));
