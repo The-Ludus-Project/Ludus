@@ -766,7 +766,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         tests/render_graph_depth_separation_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp)
     target_sources(ludus_renderer_render_tests PRIVATE tests/overlay_stroke_render_tests.cpp tests/raster_clear_coat_tests.cpp)
-    set_source_files_properties(tests/raster_clear_coat_tests.cpp PROPERTIES COMPILE_DEFINITIONS
+    set_source_files_properties(tests/gpu_preview_tests.cpp tests/raster_clear_coat_tests.cpp PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
     target_sources(ludus_renderer_render_tests PRIVATE tests/render_graph_clear_glass_tests.cpp tests/wave_tracing_parity_tests.cpp
         tests/large_world_sky_tests.cpp tests/render_graph_cloud_validation_tests.cpp tests/render_graph_voxel_cloud_tests.cpp

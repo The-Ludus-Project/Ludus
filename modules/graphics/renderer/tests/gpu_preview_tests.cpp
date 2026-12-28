@@ -29,6 +29,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
@@ -49,30 +50,40 @@ namespace rr = ludus::graphics::renderer;
 namespace rhi = ludus::graphics::rhi;
 namespace shaders = ludus::shaders;
 using S = rhi::RasterStatus;
+/// The renderer-owned budget for one asynchronous wait, which can include cold shader preparation.
+constexpr uint64 COLD_TIMEOUT_NANOSECONDS = LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS * time::NANOSECONDS_PER_SECOND;
+/// Call poll, yielding between calls, until its status leaves Pending or this wait's own budget ends.
+template <typename Poll>
+S WaitWhilePending(S status, const Poll& poll)
+{
+    const uint64 startedTicks = time::NowTicks();
+    while (status == S::Pending && time::NowTicks() - startedTicks < COLD_TIMEOUT_NANOSECONDS)
+    {
+        threading::YieldThread();
+        status = poll();
+    }
+    return status;
+}
 S BeginPreview(rr::Renderer& inoutRenderer,
                rr::Snapshot snapshot,
                const rr::ReferenceCaptureDescription& description,
                rr::GpuPreview& outPreview)
 {
-    S status = inoutRenderer.BeginGpuPreview(snapshot, description, outPreview);
-    const uint64 start = time::NowTicks();
-    while (status == S::Pending && time::NowTicks() - start < 10 * time::NANOSECONDS_PER_SECOND)
-    {
+    const S status = inoutRenderer.BeginGpuPreview(snapshot, description, outPreview);
+    return WaitWhilePending(status, [&inoutRenderer, &outPreview]() {
         rr::GpuPreviewInfo information;
-        status = inoutRenderer.GetGpuPreviewInfo(outPreview, information);
-    }
-    return status;
+        return inoutRenderer.GetGpuPreviewInfo(outPreview, information);
+    });
 }
 void WaitPreview(rr::Renderer& renderer, rr::GpuPreview preview, uint32 samples)
 {
     rr::GpuPreviewInfo info;
-    const uint64 start = time::NowTicks();
-    S status = S::Pending;
-    do
-    {
-        status = renderer.GetGpuPreviewInfo(preview, info);
-        REQUIRE((status == S::Ready || status == S::Pending));
-    } while (info.CompletedSamples < samples && time::NowTicks() - start < 10 * time::NANOSECONDS_PER_SECOND);
+    const S status = WaitWhilePending(S::Pending, [&renderer, &info, preview, samples]() {
+        const S polled = renderer.GetGpuPreviewInfo(preview, info);
+        REQUIRE((polled == S::Ready || polled == S::Pending));
+        return info.CompletedSamples < samples ? S::Pending : S::Ready;
+    });
+    REQUIRE(status == S::Ready);
     REQUIRE(info.CompletedSamples == samples);
 }
 void ReadImage(rhi::DeviceHandle device, rr::GpuPreviewImage image, uint8* output, usize size)
@@ -84,11 +95,7 @@ void ReadImage(rhi::DeviceHandle device, rr::GpuPreviewImage image, uint8* outpu
                                            {0, 0, 0, image.Width, image.Height},
                                            usize(image.Width) * 4,
                                            ticket);
-    const uint64 start = time::NowTicks();
-    while (status == S::Pending && time::NowTicks() - start < 10 * time::NANOSECONDS_PER_SECOND)
-    {
-        status = rhi::GetStatus(device, ticket);
-    }
+    status = WaitWhilePending(status, [device, ticket]() { return rhi::GetStatus(device, ticket); });
     REQUIRE(status == S::Ready);
     REQUIRE(rhi::CopyReadback(device, ticket, output, size) == S::Ready);
     REQUIRE(rhi::Release(device, ticket) == S::Ready);
@@ -1984,11 +1991,7 @@ rr::Mesh CreateQuadMesh(rr::Renderer& inoutRenderer, const Array<thin::ThinEmitt
     description.Normals = normals.GetData();
     rr::Mesh mesh;
     S status = inoutRenderer.CreateMesh(description, mesh);
-    const uint64 start = time::NowTicks();
-    while (status == S::Pending && time::NowTicks() - start < 10 * time::NANOSECONDS_PER_SECOND)
-    {
-        status = inoutRenderer.GetStatus(mesh);
-    }
+    status = WaitWhilePending(status, [&inoutRenderer, mesh]() { return inoutRenderer.GetStatus(mesh); });
     REQUIRE(status == S::Ready);
     return mesh;
 }
@@ -2007,11 +2010,7 @@ rr::SceneItem CreateQuadItem(rr::Renderer& inoutRenderer,
     rr::LightSelection selection;
     rr::SceneItem item;
     S status = inoutRenderer.CreateLitMaterial(program, material, item.Surface, selection);
-    const uint64 start = time::NowTicks();
-    while (status == S::Pending && time::NowTicks() - start < 10 * time::NANOSECONDS_PER_SECOND)
-    {
-        status = inoutRenderer.GetStatus(item.Surface);
-    }
+    status = WaitWhilePending(status, [&inoutRenderer, &item]() { return inoutRenderer.GetStatus(item.Surface); });
     REQUIRE(status == S::Ready);
     item.Geometry = CreateQuadMesh(inoutRenderer, quads);
     return item;
@@ -2111,12 +2110,9 @@ MeasureOracle(rr::Renderer& inoutRenderer, rr::Snapshot snapshot, const rr::Refe
 {
     rr::ReferenceCapture oracle;
     REQUIRE(inoutRenderer.BeginReferenceCapture(snapshot, capture, oracle) == S::Ready);
-    S status = S::Pending;
-    const uint64 start = time::NowTicks();
-    while (status == S::Pending && time::NowTicks() - start < 60 * time::NANOSECONDS_PER_SECOND)
-    {
-        status = inoutRenderer.AdvanceReferenceCapture(oracle);
-    }
+    const S status = WaitWhilePending(S::Pending, [&inoutRenderer, oracle]() {
+        return inoutRenderer.AdvanceReferenceCapture(oracle);
+    });
     REQUIRE(status == S::Ready);
     Array<rr::ReferencePixel> pixels;
     REQUIRE(pixels.TryResize(usize{capture.Width} * capture.Height) == true);
@@ -2150,7 +2146,7 @@ void CheckThinEmitterPreview(bool isNativeTraversal)
 #if defined(LUDUS_TEST_METAL)
     if (started != rhi::DeviceStatus::Ready && rhi::GetStartup().Error == rhi::StartupError::AdapterUnavailable)
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] No Metal adapter");
     }
 #endif
     REQUIRE(started == rhi::DeviceStatus::Ready);
@@ -2168,11 +2164,7 @@ void CheckThinEmitterPreview(bool isNativeTraversal)
                                          shaders::renderer_gpu_preview_image::Vertex(),
                                          shaders::renderer_gpu_preview_image::Fragment(),
                                          {PREVIEW_BUDGET_BYTES, PREVIEW_BUDGET_BYTES, PREVIEW_EXPOSURE});
-    const uint64 start = time::NowTicks();
-    while (status == S::Pending && time::NowTicks() - start < 60 * time::NANOSECONDS_PER_SECOND)
-    {
-        status = renderer.PollGpuPreview();
-    }
+    status = WaitWhilePending(status, [&renderer]() { return renderer.PollGpuPreview(); });
     REQUIRE(status == S::Ready);
     REQUIRE(renderer.InitializeViews(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment()) ==
             S::Ready);
@@ -2184,10 +2176,7 @@ void CheckThinEmitterPreview(bool isNativeTraversal)
                                         shaders::renderer_lit::Fragment(),
                                         shaders::renderer_lit_shadow::Fragment(),
                                         program);
-    while (status == S::Pending && time::NowTicks() - start < 60 * time::NANOSECONDS_PER_SECOND)
-    {
-        status = renderer.GetStatus(program);
-    }
+    status = WaitWhilePending(status, [&renderer, program]() { return renderer.GetStatus(program); });
     REQUIRE(status == S::Ready);
     // Parallel rays along +z over [-1, 1] squared start one metre past the wires, so they see only the receiver.
     rr::ReferenceCaptureDescription capture;
@@ -2240,13 +2229,13 @@ void CheckThinEmitterPreview(bool isNativeTraversal)
 } // namespace
 
 TEST_CASE("GPU preview keeps a micrometre-scale emitter's light and the shadows of nearby blockers",
-          "[renderer][gpu][gpu-preview][thin-emitter]")
+          "[renderer][gpu][gpu-preview][reference-compute][thin-emitter]")
 {
     CheckThinEmitterPreview(false);
 }
 
 TEST_CASE("GPU preview native rays keep a micrometre-scale emitter's light and the shadows of nearby blockers",
-          "[renderer][gpu][gpu-preview][thin-emitter]")
+          "[renderer][gpu][gpu-preview][reference-compute][thin-emitter]")
 {
     CheckThinEmitterPreview(true);
 }
