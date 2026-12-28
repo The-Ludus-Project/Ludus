@@ -2221,7 +2221,7 @@ bool PresentKnives(WorldDataSession& inoutSession, ludus::foundation::uint64 fra
 `GetRecords` then returns the bytes, the entity behind each row, the changed
 row ranges, the removed keys and whether rows moved to other entities. Patch
 the ranges only onto the version directly before it. Copy in full from any
-other base. The views last until the next `Present`, `Complete`, `Replace` or
+other base. The views last until the next `Present`, `Complete`, `CompleteProducer`, `Replace` or
 `Activate`. Use `WorldDataCapture` to keep a version longer.
 
 Choose the change kind by what happened. The session derives the affected
@@ -2262,7 +2262,123 @@ the World query does.
 loop and compares each settled version with a full extraction. The installed
 fixture is `tests/sdk_consumer/world_data.cpp`. Editor declarations have a
 [separate delivery step](../architecture/render-graph-authoring.md#world-data-delivery),
-so no Editor preview uses the session yet.
+so the preview example below uses a host-supplied declaration.
+
+### Compute World Data in project C++
+
+Keep the query, reflected record, graph port and LUSL loads when a value needs
+arithmetic. Use the ordinary column mapping for direct reads. For example,
+a direct mapping might read a knife's stored distance. A project callback can
+instead compute that distance from the presented positions of the knife and
+the light. Moving either then changes the value.
+
+In a native SDK project, save this declaration as `distance.json`. The input
+capacity must cover the query bound. The output capacity must fit the graph
+layout. For a `Record` producer the two capacities are equal.
+
+```json
+{
+  "version": 1, "name": "Distance", "mode": "Record",
+  "input_capacity": 16, "output_capacity": 16,
+  "reads": [
+    {"name":"OriginWorld","kind":"PositionWorld","type":"Float32","lanes":3,"unit":"m","space":"World"},
+    {"name":"SourceWorld","kind":"PositionWorld","entity":"light","type":"Float32","lanes":3,"unit":"m","space":"World"}
+  ],
+  "outputs": [{"name":"Distance","type":"Float32","unit":"m"}]
+}
+```
+
+Add the following to the project after `find_package(Ludus CONFIG REQUIRED)`.
+Replace `player` with your executable target. Use a distinct C++ name for
+each producer. CMake generates the header during configuration and watches
+the declaration and the project source.
+
+```cmake
+ludus_add_world_data_producer(distances SCHEMA distance.json SOURCE distance.cpp PREVIEW)
+target_link_libraries(player PRIVATE distances)
+```
+
+In `distance.cpp`, implement the generated signature. The input and writer
+last for this call only. A failed status discards the entire candidate.
+
+```cpp
+#include <ludus/foundation/math/vector.hpp>
+#include <ludus_world/Distance.hpp>
+
+namespace ludus_world::Distance
+{
+callbacks::Status Evaluate(const Input& input, Writer& inoutWriter) noexcept
+{
+    const ludus::foundation::math::Vector3 deltaWorld{
+        input.OriginWorld[0] - input.SourceWorld[0],
+        input.OriginWorld[1] - input.SourceWorld[1],
+        input.OriginWorld[2] - input.SourceWorld[2]};
+    if (inoutWriter.Emit({ludus::foundation::math::Length(deltaWorld)}) == false)
+    {
+        return callbacks::Fail(callbacks::Outcome::Failed, "Emit one distance per knife.");
+    }
+    return callbacks::Succeed();
+}
+}
+```
+
+Include the generated header in the player. Keep the executor alive for
+the session. Starting with the declaration from the previous section, keep
+the destination mapping for `Distance` with `Unit = "m"` and its source empty
+for automatic name matching. Change the source before `Activate` or `Replace`.
+
+```cpp
+ludus::runtime::render_callbacks::StaticExecutor executor(ludus_world::Distance::GetRegistry());
+declaration.Columns = {};
+declaration.ProducerOrNull = &ludus_world::Distance::PRODUCER;
+declaration.ExecutorOrNull = &executor;
+```
+
+- **Reads.** Use `Property` with `component` and `property`, or a pose kind
+  (`PositionWorld`, `AxisXWorld`, `AxisYWorld`, `AxisZWorld`). Omit `entity`
+  for a per-match value. Each list has 1–32 named fields with 1–4 lanes of
+  `Float32`, `Float64`, `Int32` or `UInt32`. Units, spaces and conversions
+  on the result follow the [packing rules](#pack-world-data-from-typed-host-values).
+  Invalid fields and missing reads fail the operation. Producers cannot read
+  other producers or their own result, so feedback cycles are rejected at generation.
+- **Record.** The adapter calls the function once per dirty match. Emit exactly
+  once. A match keeps its entity key even when its row moves.
+- **Collection.** Set `mode` to `Collection` and implement
+  `Evaluate(BorrowedView<const Input> inputs, Writer& inoutWriter)`. Any relevant
+  change supplies the complete selection in ascending entity-key order.
+  Call `inoutWriter.Emit(sourceIndex, localId, value)` zero or more times.
+  The first two arguments are unsigned 32-bit integers. Choose a stable ID
+  for each element of that source, independent of emission order. The host
+  appends `#` and eight lowercase hex digits to the source key and sorts by
+  the result. Reserve nine bytes of the entity key limit for this suffix.
+  `SourceId` continues to identify the source entity. An empty selection can
+  publish zero elements. A duplicate key, invalid index, nonfinite value or
+  overflow rejects the entire update, even if project code ignores a failed emit.
+  See `modules/runtime/world_data/tests/distance.cpp` for a variable count.
+- **Preview.** Link a native preview host to `distances_schema`. Launch
+  `distances_worker` with the [render callback worker](#write-a-render-callback-in-c),
+  the generated `PRODUCER.Digest` and one operation. Use that worker as the
+  declaration's dedicated executor. Forward its completion to
+  `CompleteProducer(run, status, outputs)` on the session thread. Use
+  `CancelProducer(declarationIndex)` to stop a pending run and resnapshot at the next
+  presentation. For a code edit, rebuild, check the new worker handshake,
+  then call `Replace` with the new producer and executor. A late reply from
+  the retired run returns Stale. During motion, a valid older reply covers
+  only its frozen revisions. Check `Prepare` before drawing. After a fault,
+  fix the producer and replace it or use `Retry` for a transient error.
+- **Limits.** Each callback direction fits 16 KiB including the full reserved
+  rows, a four-byte count, a 64-byte digest on input and eight bytes per
+  collection output identity. The worker runs trusted project code in a
+  separate process. The installed player runs it synchronously. Omit
+  `PREVIEW` to build only the static path. This is a native C++ host API.
+  There is no World Data canvas command for project code, Luau or visual
+  producer, browser worker, GPU preparation callback or device-handle access.
+  The existing publication and named input paths consume the resulting bytes.
+
+The Editor worker regression compares computed and stored distances during
+motion. The installed `tests/sdk_consumer/external_inputs` project compares
+the record producer with direct packing before submitting the project bytes
+to the unchanged directions and probe shaders.
 
 ### Publish World Data across frames in flight
 

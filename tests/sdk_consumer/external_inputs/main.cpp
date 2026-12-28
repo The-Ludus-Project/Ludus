@@ -47,7 +47,7 @@ constexpr int SKIPPED = 77;
 // Values prepare.py authors.
 constexpr uint32 WIDTH = 8;
 constexpr uint32 HEIGHT = 2;
-constexpr usize PIXEL_COUNT = WIDTH * HEIGHT;
+constexpr usize PIXEL_COUNT = static_cast<usize>(WIDTH) * HEIGHT;
 constexpr usize CAPACITY = 4;
 constexpr usize PARTIAL_COUNT = 2;
 constexpr usize VECTOR_WIDTH = 3;
@@ -407,12 +407,18 @@ private:
     }
 };
 
-math::Vector3 GetDirectionColor(usize column, usize activeCount, uint32 seed) noexcept
+struct ExpectedEdges final
+{
+    usize ActiveCount;
+    uint32 Seed;
+};
+
+math::Vector3 GetDirectionColor(usize column, ExpectedEdges expected) noexcept
 {
     constexpr float32 HALF = 0.5F;
     const usize record = column * CAPACITY / WIDTH;
-    const math::Vector3 direction = GetDirection(record, seed);
-    return record < activeCount
+    const math::Vector3 direction = GetDirection(record, expected.Seed);
+    return record < expected.ActiveCount
                ? math::Vector3{direction.X * HALF + HALF, direction.Y * HALF + HALF, direction.Z * HALF + HALF}
                : math::Vector3{};
 }
@@ -570,7 +576,13 @@ bool CheckReplacement(rhi::DeviceHandle device,
                    failed.CandidateExternalInput.Error == Error::Missing && failed.CandidateExternalInput.Input == 1 &&
                    failed.ActiveGeneration == 1,
                "the replacement names its missing input") == false ||
-        inoutConsumer.CheckPixels([](usize column) { return GetDirectionColor(column, PARTIAL_COUNT, 1); }) == false)
+        inoutConsumer.CheckPixels([](usize column) {
+            return GetDirectionColor(column,
+                                     {
+                                         .ActiveCount = PARTIAL_COUNT,
+                                         .Seed = 1,
+                                     });
+        }) == false)
     {
         return false;
     }
@@ -591,13 +603,18 @@ bool CheckReplacement(rhi::DeviceHandle device,
            inoutConsumer.CheckPixels([](usize) { return math::Vector3{static_cast<float32>(PARTIAL_COUNT), 0, 0}; }) ==
                true;
 }
+struct GraphPaths final
+{
+    std::string_view Directions;
+    std::string_view Probe;
+    std::string_view Pair;
+};
+
 /// Two graphs read the same publications, from an empty set to a full one.
 bool RunSharedPublications(rhi::DeviceHandle device,
                            rhi::SurfaceHandle surface,
                            format::ShaderTarget target,
-                           std::string_view directionsPath,
-                           std::string_view probePath,
-                           std::string_view pairPath) noexcept
+                           const GraphPaths& paths) noexcept
 {
     const WorldRecordLayout* layoutOrNull =
         FindLayoutOrNull(packages::edge_directions::WORLD_RECORDS, EDGE_BYTES, target);
@@ -611,7 +628,7 @@ bool RunSharedPublications(rhi::DeviceHandle device,
     Consumer directions{device, surface, {}};
     Consumer probe{device, surface, {}};
     probe.ImagePass = 1; // The copy runs first.
-    if (directions.Load(directionsPath) == false || probe.Load(probePath) == false)
+    if (directions.Load(paths.Directions) == false || probe.Load(paths.Probe) == false)
     {
         return false;
     }
@@ -653,7 +670,7 @@ bool RunSharedPublications(rhi::DeviceHandle device,
         // The scene never changes, so later steps replace only the view values and the records. The probe's copy has
         // work items and no camera, so only the new publication reaches that pass.
         if (directions.Draw(1) == false || probe.Draw(1) == false || directions.CheckPixels([&](usize column) {
-                return GetDirectionColor(column, activeCount, step);
+                return GetDirectionColor(column, { .ActiveCount = activeCount, .Seed = step });
             }) == false ||
             CheckProbe(probe, records, activeCount) == false || probe.CheckPixels([&](usize) {
                 return math::Vector3{static_cast<float32>(activeCount), static_cast<float32>(activeCount), 0};
@@ -667,7 +684,7 @@ bool RunSharedPublications(rhi::DeviceHandle device,
     {
         return false;
     }
-    return CheckReplacement(device, directions, target, pairPath);
+    return CheckReplacement(device, directions, target, paths.Pair);
 }
 /// One pass reads two arrays with separate counts.
 bool RunPair(rhi::DeviceHandle device,
@@ -717,7 +734,7 @@ bool RunPair(rhi::DeviceHandle device,
                return math::Vector3{static_cast<float32>(PARTIAL_COUNT), static_cast<float32>(SAMPLE_COUNT), sum};
            }) == true;
 }
-int Run(std::string_view directions, std::string_view probe, std::string_view pair) noexcept
+int Run(const GraphPaths& paths) noexcept
 {
     rhi::DeviceDescription description;
     description.Required.PortableRaster = true;
@@ -742,8 +759,8 @@ int Run(std::string_view directions, std::string_view probe, std::string_view pa
     LUDUS_LOG_INFO(LOG_INPUTS, "Adapter {}", info.Adapter.Name.GetData());
     const format::ShaderTarget target =
         info.Adapter.Identity.Api == rhi::Backend::Metal ? format::ShaderTarget::Metal : format::ShaderTarget::Spirv;
-    return RunSharedPublications(device, surface, target, directions, probe, pair) == true &&
-                   RunPair(device, surface, target, pair) == true
+    return RunSharedPublications(device, surface, target, paths) == true &&
+                   RunPair(device, surface, target, paths.Pair) == true
                ? 0
                : 1;
 }
@@ -757,7 +774,7 @@ int main(int argumentCount, char** arguments)
         return 1;
     }
     static_cast<void>(logging::LogSystem::Initialize({ .EnableFile = false, .Directory = {} }));
-    const int result = Run(arguments[1], arguments[2], arguments[ARGUMENTS - 1]);
+    const int result = Run({ .Directions = arguments[1], .Probe = arguments[2], .Pair = arguments[ARGUMENTS - 1] });
     rhi::Shutdown();
     static_cast<void>(logging::LogSystem::Shutdown());
     return result;

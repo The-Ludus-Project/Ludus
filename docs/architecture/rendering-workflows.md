@@ -79,7 +79,9 @@ and [reflects buffer records](../development/render-graph-authoring.md#size-an-o
 [SDK host packing](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values)
 and [SDK publication across frames](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
 are available. A host can also [publish packed records to a named input](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input),
-and the shader reads their active count.
+and the shader reads their active count. For a distance that follows both
+the knife and the source, [compute the field in project C++](../development/render-graph-authoring.md#compute-world-data-in-project-c)
+without changing the graph input.
 
 The [World optical queries](../development/render-graph-authoring.md#resolve-world-optical-geometry)
 and [viewport controls](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)

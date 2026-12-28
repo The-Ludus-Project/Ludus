@@ -925,12 +925,15 @@ combining revisions or waiting for all streams to settle.
 
 ### Extend the producer
 
-A custom CPU function receives only declared typed snapshot fields and
-bounded output writers. Support one record per match first, then a collection
-operation for variable output counts, reductions or related buffers. Keep
-one writer per version and commit related outputs together. Reuse the
-isolated C++ worker and installed host boundary. Luau and visual transforms
-can later implement that same contract. Reject hidden reads and cycles.
+WD9 supplies [native project C++ extraction](../development/render-graph-authoring.md#compute-world-data-in-project-c).
+The generated adapter runs in the preview worker or through the player's static
+registry. The plan copies column metadata and the producer digest. A host owns
+the executor separately. A record producer keeps incremental row selection.
+A collection producer reads the whole affected selection and writes keyed
+elements. Its source dependency index stays separate from the published element
+keys so a removed output cannot hide a later source change. Both use the usual
+checked packing plan and publish atomically. Only World columns can be inputs.
+Luau, visual producers and related multi-buffer writes remain future work.
 
 For expensive dynamic data, compare CPU packing with a GPU preparation
 subgraph that reads static local geometry and changing transforms. Schedule

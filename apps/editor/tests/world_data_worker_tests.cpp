@@ -54,7 +54,9 @@ TEST_CASE("World Data preview runs the project worker and matches a direct prope
                              status,
                              {reinterpret_cast<const uint8*>(outputs.constData()), static_cast<usize>(outputs.size())});
                      });
-    worker.Launch(QString::fromUtf8(LUDUS_DISTANCE_WORKER), QByteArray(producer.Digest.data()), 1);
+    worker.Launch(QString::fromUtf8(LUDUS_DISTANCE_WORKER),
+                  QByteArray(producer.Digest.data(), static_cast<qsizetype>(producer.Digest.size())),
+                  1);
     constexpr int WAIT_MILLISECONDS = 15000;
     REQUIRE(QTest::qWaitFor([&]() { return worker.IsReady(); }, WAIT_MILLISECONDS) == true);
     for (uint64 frame = 1; frame <= 2; ++frame)
