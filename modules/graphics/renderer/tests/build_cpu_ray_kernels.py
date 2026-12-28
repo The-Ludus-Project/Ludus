@@ -2,14 +2,15 @@
 """Build the scene compute fixtures that ludus_renderer_cpu_ray_tests runs on the CPU.
 
 Each package goes through the complete CPU builder, as an author's graph does. Every ray pass then gets one directory,
-<output>/<package>/<node>, holding its kernel library, its layout and `launch.txt`: the callback program index and the
-work item count that the package's plan records for the pass.
+<output>/<package>/<node>, holding its kernel library, its layout and `launch.bin`: the callback program index and the
+work item count that the package's plan records for the pass, as two little-endian uint32 values.
 """
 import argparse
 import json
 from pathlib import Path
 import re
 import shutil
+import struct
 import sys
 import tempfile
 
@@ -46,8 +47,8 @@ def build_package(cpu, name, source, configuration, traversal, options):
                 raise SystemExit(f"{name}/{operation['node']}: expected {traversal}, built {launch['traversal']}")
             directory = options.output / name / operation['node'].rsplit('/', 1)[-1]
             shutil.copytree(generation / 'programs' / operation['artifact_keys'][launch['kernel']], directory)
-            (directory / 'launch.txt').write_text(
-                f"{launch['program']} {launch['launch'].get('work_items', 0)}\n", encoding='ascii')
+            (directory / 'launch.bin').write_bytes(
+                struct.pack('<2I', launch['program'], launch['launch'].get('work_items', 0)))
 
 
 def main():

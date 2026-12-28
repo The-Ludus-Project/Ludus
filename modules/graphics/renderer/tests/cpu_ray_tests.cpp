@@ -10,6 +10,7 @@
 #include "scene_query_oracle.h"
 #include "scene_query_scene.h"
 
+#include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -69,12 +70,16 @@ struct PackagePass final
         const char* rootOrNull = std::getenv("LUDUS_CPU_KERNEL_DIRECTORY");
         REQUIRE(rootOrNull != nullptr);
         char path[1024] = {};
-        REQUIRE(std::snprintf(path, sizeof(path), "%s/%s/launch.txt", rootOrNull, directory) <
+        REQUIRE(std::snprintf(path, sizeof(path), "%s/%s/launch.bin", rootOrNull, directory) <
                 static_cast<int>(sizeof(path)));
         std::FILE* fileOrNull = std::fopen(path, "rb");
         REQUIRE(fileOrNull != nullptr);
-        REQUIRE(std::fscanf(fileOrNull, "%u %u", &Program, &WorkItemCount) == 2);
+        StaticArray<uint8, 2 * sizeof(uint32)> bytes{};
+        REQUIRE(std::fread(bytes.GetData(), 1, bytes.GetSize(), fileOrNull) == bytes.GetSize());
         REQUIRE(std::fclose(fileOrNull) == 0);
+        REQUIRE(TryReadLittleEndian(BorrowedView<const uint8>{bytes.GetData(), sizeof(uint32)}, Program) == true);
+        REQUIRE(TryReadLittleEndian(BorrowedView<const uint8>{bytes.GetData() + sizeof(uint32), sizeof(uint32)},
+                                    WorkItemCount) == true);
     }
     [[nodiscard]] renderer::CpuRayPassDescription Describe(const renderer::ViewDescription& camera = {}) const
     {
@@ -283,7 +288,7 @@ struct TraversalScene final
 
 /// Trace one launch of a traversal_parity configuration and return its accumulation.
 [[nodiscard]] Array<math::Vector4>
-TraceTraversal(const char* directory, const TraversalScene& source, usize itemCount, uint32 workerCount)
+TraceTraversal(const char* directory, uint32 workerCount, const TraversalScene& source, usize itemCount)
 {
     const PackagePass kernel(directory);
     Harness harness(workerCount);
@@ -303,9 +308,10 @@ TraceTraversal(const char* directory, const TraversalScene& source, usize itemCo
 
 /// The fixture's color for one pixel, from the oracle: identities of the camera ray's and the secondary ray's triangle,
 /// then the visibility of a fixed direction.
-[[nodiscard]] math::Vector3
-ComputeTraversalColor(const renderer::internal::ReferenceSceneData& scene, uint32 x, uint32 y)
+[[nodiscard]] math::Vector3 ComputeTraversalColor(const renderer::internal::ReferenceSceneData& scene, uint32 pixel)
 {
+    const uint32 x = pixel % WIDTH;
+    const uint32 y = pixel / WIDTH;
     constexpr float64 FOCAL_LENGTH = 2.2;
     constexpr float64 SUBPIXEL_X = 0.3125;
     constexpr float64 SUBPIXEL_Y = 0.5625;
@@ -360,12 +366,12 @@ TEST_CASE("CPU traversals agree with the oracle on hits, misses and visibility",
     const TraversalScene source;
     const usize itemCount = GENERATE(usize{0}, TRAVERSAL_ITEM_COUNT);
     CAPTURE(itemCount);
-    const Array<math::Vector4> hierarchy = TraceTraversal("traversal_bvh/trace", source, itemCount, 0);
-    const Array<math::Vector4> loop = TraceTraversal("traversal_loop/trace", source, itemCount, 0);
+    const Array<math::Vector4> hierarchy = TraceTraversal("traversal_bvh/trace", 0, source, itemCount);
+    const Array<math::Vector4> loop = TraceTraversal("traversal_loop/trace", 0, source, itemCount);
     for (const uint32 workerCount : WORKER_COUNTS)
     {
         CAPTURE(workerCount);
-        CHECK(AreBytesEqual(TraceTraversal("traversal_bvh/trace", source, itemCount, workerCount), hierarchy) == true);
+        CHECK(AreBytesEqual(TraceTraversal("traversal_bvh/trace", workerCount, source, itemCount), hierarchy) == true);
     }
 
     renderer::ReferenceCaptureDescription camera;
@@ -385,7 +391,7 @@ TEST_CASE("CPU traversals agree with the oracle on hits, misses and visibility",
         {
             const usize pixel = (usize{y} * WIDTH + x) * renderer::RENDER_GRAPH_ACCUMULATION_WORDS;
             const math::Vector4& actual = hierarchy[pixel];
-            const math::Vector3 expected = ComputeTraversalColor(oracle->Scene, x, y);
+            const math::Vector3 expected = ComputeTraversalColor(oracle->Scene, y * WIDTH + x);
             primaryHits += expected.X != 0 ? 1 : 0;
             secondaryHits += expected.Y != 0 ? 1 : 0;
             occluded += expected.X != 0 && expected.Z != 1 ? 1 : 0;

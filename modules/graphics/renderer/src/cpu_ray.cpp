@@ -86,7 +86,7 @@ void ReleaseBuffer(CpuResourceStore& inoutStore, CpuResourceVersion& inoutVersio
 }
 /// A World-feature table inside the scene words, or the zero header when the scene has none.
 [[nodiscard]] CpuPassBinding
-ReadTable(const CpuResourceVersion& words, const CpuResourceVersion& zeroTable, usize offset, usize bytes) noexcept
+ReadTable(const CpuResourceVersion& words, usize offset, usize bytes, const CpuResourceVersion& zeroTable) noexcept
 {
     if (bytes == 0)
     {
@@ -366,9 +366,9 @@ CpuGraphStatus CpuRayPass::createConstantInputs(const void* uniform, usize unifo
         {FindParameterIndex(*mKernelOrNull, "sceneWords"), ReadWhole(scene.Words)},
         {FindParameterIndex(*mKernelOrNull, "textureWords"), ReadWhole(scene.Texels)},
         {FindParameterIndex(*mKernelOrNull, "LudusAtmosphereSky"),
-         ReadTable(scene.Words, scene.ZeroTable, tables.AtmosphereSkyOffset, tables.AtmosphereSkyBytes)},
+         ReadTable(scene.Words, tables.AtmosphereSkyOffset, tables.AtmosphereSkyBytes, scene.ZeroTable)},
         {FindParameterIndex(*mKernelOrNull, "LudusAerialPerspective"),
-         ReadTable(scene.Words, scene.ZeroTable, tables.AerialPerspectiveOffset, tables.AerialPerspectiveBytes)},
+         ReadTable(scene.Words, tables.AerialPerspectiveOffset, tables.AerialPerspectiveBytes, scene.ZeroTable)},
         {tableIndex, ReadWhole(mLtcTable)},
     }};
     return status;
