@@ -542,6 +542,37 @@ a fixed dielectric F0 of 0.04 and Fresnel-weighted Lambert diffuse. Metallic rem
 diffuse. The baseline has no multiscatter compensation, normal-map/tangent profile, BRDF
 LUT or environment convolution. Constant specular radiance uses a declared Fresnel
 approximation; it is a deterministic fallback, not a full image-based-lighting bake.
+
+Environment, sky and baked irradiance arrive from the whole hemisphere, so their diffuse
+weight is that lobe's directional average rather than one minus the Fresnel term at the
+view angle, which lost 58% of the light at n·v = 0.1:
+
+```text
+diffuse = baseColor (1 - metallic) (1 - F0) A(n·v) E / π
+A(μ)    = (1/π) ∫ (1 - (1 - l·h)^5) max(n·l, 0) dω_l
+```
+
+`ComputeLitDiffuseTransmission` returns `A` from a cubic whose largest error against
+independent integration over n·v in [0, 1] is 7.2e-5; it falls only from 1.000 at normal
+view to 0.972 at grazing. `renderer_environment_layout.h` owns the coefficients for both
+shader languages, the deferred baked-lighting G-buffers and the Editor's isolated
+material preview. The clear-coat trial keeps its own coat transmission. Under a unit
+environment, the raster radiance of a white dielectric's diffuse lobe compares with
+`CpuOracle` as follows (lavapipe, RGBA8 linear target, tolerance 0.01):
+
+| n·v | View-angle Fresnel (before) | `(1 - F0) A(n·v)` | `CpuOracle` |
+| --- | --- | --- | --- |
+| 1 | 0.961 | 0.961 | 0.960 |
+| 0.5 | 0.929 | 0.957 | 0.956 |
+| 0.2 | 0.647 | 0.945 | 0.946 |
+| 0.1 | 0.392 | 0.941 | 0.940 |
+
+Thanks to Yoshiharu Gotanda (tri-Ace), [*Practical Physically Based Rendering in
+Real-time*](http://research.tri-ace.com/), GDC 2012, slides 34–36, for weighting ambient
+diffuse by a precomputed hemispherical term. That profile uses the complement of its
+tabulated specular albedo. Ludus integrates the diffuse lobe it declares instead, so that
+raster and the reference estimate the same integral.
+
 `EvaluateLitBrdf` is an allocation-free independent CPU reference returning BRDF ×
 max(N·L,0); degenerate/invalid inputs preserve its output.
 
@@ -3851,6 +3882,52 @@ XXH3-128 digests, never identity/reset authority. Retrying the identical failed
 request retries its uncommitted sample addresses. Release/disable cancels future
 work and retires accepted native uses through completion.
 
+#### Exclude a shadow ray's own endpoint
+
+A shadow ray aims at a point on a light. The surface that holds the point must
+not block the ray, but the computed distance to that surface carries rounding
+error. The ray therefore ends slightly early, by a bound on that error:
+
+`end = distance × (1 − 2⁻²⁰)`
+
+| Case | Where the visibility ray ends |
+| --- | --- |
+| A light with a surface: triangles, panels and one-more-vertex connections | The bound above |
+| A point or spot light | One representable step before the light, which has no surface |
+| A directional light or environment | The secondary range |
+
+The CPU oracle, both GPU kernels and native queries read the same fraction,
+`LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION`. Only the visibility test ends early.
+Medium attenuation and optical connections keep the length to one representable
+step before the endpoint.
+
+**Why this size.** The remainder is 16 units of `float32` roundoff. The hit
+distance and the segment length round about 13 times between them, and each
+error scales with the length. The CPU intersects in `float64`, but it ends at the
+same place so that both paths estimate one integral.
+
+**What it costs.** A real occluder inside the remainder is ignored with the light.
+That is 2.9 µm at 3 m and 95 µm at 100 m, measured along the ray. An occluder
+farther from the light still casts its shadow. On the bare Flower filament, coil
+turns inside the remainder add back about 0.2% of the light that they should block.
+
+**Why not skip the sampled triangle.** On that filament a quarter of the wrongly
+blocked `float32` rays hit a neighbouring emitter triangle. Skipping only the
+sampled one still lost 1.1% of the light.
+
+**What it does not fix.** `float32` positions far from the world origin cannot hold
+micrometre geometry. With the filament 7 m from the origin, shadow rays kept about
+96% of the light under every rule tested. Author such emitters near the origin.
+
+Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, *Physically Based
+Rendering*, 4th edition (2023),
+[§§6.8.6–6.8.7](https://pbr-book.org/4ed/Shapes/Managing_Rounding_Error), for ending
+shadow rays a fixed fraction before an area light and for bounding the error of a
+hit distance. PBRT uses 10⁻⁴. Ludus takes its fraction from the size of the error, so
+nearby occluders keep their shadows. The
+[bare filament results](../development/benchmark-scenes.md#rt1-and-the-bare-filament)
+give the measurements ([#4069](https://github.com/The-Ludus-Project/Ludus/issues/4069)).
+
 #### Light-sampling modes
 
 `ReferenceCaptureDescription::LightSampling` selects the direct-light
@@ -3898,7 +3975,7 @@ or require a new sampler version.
 - **Light samples.** Each technique's direction is intersected with the selected
   triangle's plane. Emission, sidedness, alpha and the secondary range are
   evaluated at that point, as `UniformArea` evaluates its area sample, and the
-  shadow segment ends one representable step before it.
+  shadow ray [ends just before it](#exclude-a-shadow-rays-own-endpoint).
 - **BSDF hits.** A continuation that reaches an emitter is weighted against the
   surrogate density `P̃ (p₀ + p₁)` of the previous vertex. The path keeps that
   vertex's frame, LTC and albedo luminances, and its `Ẑ` once computed, so both MIS
@@ -4571,7 +4648,8 @@ ctest --preset macos-clang-development -R 'RT1 white furnace sphere' --verbose
 ### Raw capture and installed SDK
 
 `CopyReferencePixels` copies raw linear means and committed counts without
-exposure/tonemapping. `CopyReferencePixelRange` copies a run of the same pixels, so an
+exposure/tonemapping. Its `Radiance` is the sum of the emission, direct and indirect
+means, and a capture file stores the same bits. `CopyReferencePixelRange` copies a run of the same pixels, so an
 interactive caller can spread a large image over several frames, as the
 [Editor's Reference window](render-graph-frame-capture.md#rt1-display-refresh) does.
 [`EncodeReferenceHdr`](../../modules/graphics/renderer/src/internal/reference_services.h)
@@ -4597,7 +4675,7 @@ reverse-Z (8) and infinite far (16). Flag 32 marks a partial capture, 512 a
 bounded medium and 1024 the [multiple-scattering GGX profile](#multiple-scattering-ggx-profile).
 Samplers 1 (`UniformArea`) and 4 (`SeparateDirectional`) clear flag 128.
 Resampled modes 2 and 3 set it. `scripts/reference-hdr` checks these pairings
-and reports `light_sampling`, `center_rays` and `material_profile`.
+and reports `light_sampling`, `material_profile` and each camera flag.
 
 Flag 256 selects [optical connections](../development/render-graph-authoring.md#trace-scene-optical-connections)
 with a positive wavelength, sampler 1 and CPU oracle or GPU compute. The
@@ -4629,23 +4707,53 @@ extrema, settings, digest and capture SHA-256. Partial files remain visibly
 marked. The decoder checks header fields, sample counts and finite,
 nonnegative RGB.
 
-**Reader limitation ([#4263](https://github.com/The-Ludus-Project/Ludus/issues/4263)).** The [Python decoder](../../scripts/python/capture_hdr.py)
-shared by `scripts/reference-hdr` and `scripts/compare-render` rejects any
-bit outside the mask `0x7fff`. In a synthetic decoder check, GPU optical flags `64 | 256`
-and `64 | 256 | 2048` passed. Changing the operator to `64 | 256 | 32768`
-produced `Unsupported capture profile/header`. This check exercised the file
-reader only. Its operator labels also lack multiple-edge UTD, so widening
-the accepted mask alone would mislabel that capture as angular spectrum.
+[`reference_hdr_format.h`](../../modules/graphics/renderer/src/internal/reference_hdr_format.h)
+owns the flags and the combinations each one admits. The [Python decoder](../../scripts/python/capture_hdr.py)
+shared by `scripts/reference-hdr` and `scripts/compare-render` mirrors that
+table, and `test_ray_reference.py` fails when either side changes alone.
+The decoder names the reason for each rejection: an unknown bit, a missing
+or conflicting flag, a wrong file length, or an invalid count.
 
-**Acceptance for offline parity.** Feed both tools native CPU and GPU files
-for each supported option above, including a polarimetric medium and an
-older geometric control. Check decoded RGB and counts against
-`CopyReferencePixels` and the named settings against the capture request.
-Pair each rejected combination with a valid case carrying the same bit.
-For example, multiple-edge UTD must decode in vacuum and reject with a
-medium. Also reject unknown bits and two simultaneous connection operators.
-Keep parity unresolved if either traversal loses samples, settings or an
-entire capture during import.
+| Setting | Admitted combinations |
+| --- | --- |
+| Any optical setting | Flag 256 with CPU oracle or GPU compute, and no resampled light sampling |
+| Connection | One operator |
+| Path sampling | One choice. Longer light subpaths exclude polarimetric captures and conducting edges. |
+| Conducting edges | Single-edge or multiple-edge UTD |
+| Medium | CPU oracle or GPU compute. An optical medium admits angular-spectrum connections, one wavelength, camera subpaths and classical light sampling, scalar or polarimetric. |
+
+A polarimetric file does not record its analyzer, light polarizer or plate, and
+the scene digest excludes them. The decoder lists them in
+`unrecorded_settings`, and `compare-render --max-rmse` does not pass such a
+file. Compare the capture requests as well.
+
+**Offline round trip.** The CTests `ludus_reference_hdr_reference-hdr` and
+`ludus_reference_hdr_compare-render` capture every admitted optical
+combination with the CPU oracle, partial and complete, and feed the native files
+to each tool. They require every requested setting that the file records, with
+exact FP32 values, and the means and counts of `CopyReferencePixels`. The
+comparison check needs numpy and Pillow and is skipped without them.
+
+The [reference parity cases](#gpu-compute-reference) make the same native checks on
+CPU-oracle and GPU-compute captures, complete and partial. The
+**macOS GPU reference oracle** batch job
+([`macos_reference.py`](../../scripts/ci/macos_reference.py)) saves those files,
+decodes them with both tools and compares each CPU/Metal pair. It fails when the
+pairs miss an optical setting, an optical medium or a geometric capture. To repeat
+the check on another backend, name an existing directory:
+
+```sh
+mkdir -p out/reference-hdr
+LUDUS_REFERENCE_HDR_DIRECTORY=$PWD/out/reference-hdr \
+  out/build/linux-clang-development/modules/graphics/renderer/ludus_renderer_render_tests \
+  "GPU-compute raw AOVs*","*medium events*"
+python scripts/python/check_reference_hdr.py reference-hdr --directory out/reference-hdr
+python scripts/python/check_reference_hdr.py compare-render --directory out/reference-hdr \
+  --max-rmse 0.001 --require-gpu-settings
+```
+
+A polarimetric pair is measured, but `compare-render` never reports it as parity
+because the files omit its analyzer, light polarizer and plate.
 
 #### Advisory RT1 receiver bias trial
 
@@ -6905,7 +7013,7 @@ its budgeted scene buffer, uniformly selects among them, finite triangle emitter
 and a positive constant environment, and uses unit MIS weight for delta lights.
 Within the emitter share, both GPU kernels pick triangles from the packed
 power-weighted CDF (emitter word Y), matching the CPU proposal described above.
-Point/spot shadow segments terminate before the light endpoint. Raster, CPU reference
+Shadow rays [end before the light endpoint](#exclude-a-shadow-rays-own-endpoint). Raster, CPU reference
 and GPU reference use the same units, inverse-square floor, range window and
 squared cone. No lighting selection truncates the reference integral. Existing
 baked/shadow-atlas reference rejection remains explicit.
@@ -7035,6 +7143,77 @@ Microfacet-Based BRDFs*, §§3.4 and 5.4](https://jcgt.org/published/0003/02/03/
 for tangent-frame Smith masking and the weak white furnace.
 See [Mehdi NS, *Introduction to the Jacobian and its use in graphics*, example 2](https://web.archive.org/web/20170911052112/https://mehdins.wordpress.com/2017/09/04/introduction-to-the-jacobian-and-its-use-in-graphics/)
 and [Walter et al., *Microfacet Models for Refraction through Rough Surfaces*, Eq. 14](https://www.graphics.cornell.edu/~bjw/microfacetbsdf.pdf).
+
+#### Controlled anisotropic surfaces
+
+The regression above fixes the shading frame and tests the lobe. Three more
+RT1 cases fix the surface and test the frame that reaches the lobe. Each uses a
+white pure metal with widths 0.4 along the brush and 0.15 across it, and
+compares the CPU oracle and the GPU path tracer with binary64 frames and
+quadrature that call no renderer code
+(`modules/graphics/renderer/tests/anisotropic_surface_oracle.h`).
+
+| Surface | Expected frame | Controls |
+| --- | --- | --- |
+| Smooth cylinder, no normal map | Radial normal, axial tangent, circumferential bitangent | A second mesh with the brush turned 90°, and the same two meshes under a turned, unequally stretched and mirrored texture chart |
+| Flat patch with a smooth tilt map | Authored tangent projected into the plane of the mapped normal, then turned by the material rotation | Orthogonal brushes side by side, both without the map, equal widths under the map, and a mirrored tangent frame |
+| Flat patches tilted 4° and 55° | Constant along the patch | Brushes at 0°, 30° and 90°, and equal widths |
+
+Fixed probe rays aim every pixel at a chosen surface point from a chosen view.
+On the cylinder those points lie where the radial line meets a facet, so the
+interpolated normal is exactly radial. On the patch they are texel centers,
+where bilinear filtering returns the stored normal. Two independent
+measurements follow from each probe:
+
+- **Evaluation.** Seven directional lights sweep the lobe with one
+  deterministic sample each. The brush angle that best explains the seven
+  responses is the evaluated tangent frame.
+- **Sampling.** Environments that hold a constant, two linear and three
+  second-order gradients return the energy, mean and second moment of the
+  sampled raw lobe. Every sampled direction is weighted by the evaluated
+  density, so a frame that sampling and evaluation did not share would bias
+  the moments. Each view places the mirror direction on +Z, which keeps the
+  mean small and the second moment well conditioned.
+
+A second moment is an ellipse. Its axis lengths are *moment widths* in units of
+projected direction, not GGX alpha, and its axis is defined modulo 180°. The
+tests therefore bound the moment widths, their ratio and the axis separately,
+and compare all of them with a 256 × 256 directional quadrature at the same
+view. At the 55° view an equal-width lobe is no longer round, so the
+equal-eigenvalue control applies only near the normal. One further case drives
+the sampling and evaluation helpers directly at eight cylinder azimuths, both
+handednesses and three brush angles. It recovers each frame from a ring of
+sixteen samples and sixteen densities.
+
+Largest errors on an Apple M5 with Metal. Each entry is the larger of the CPU
+and GPU errors, and the sampled errors of the two differ by at most 1%:
+
+| Surface | Evaluated response | Evaluated axis | Sampled energy | Moment width | Width² ratio | Sampled axis |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cylinder | 6.7e-5 | 0.003° | 0.59% | 0.62% | 2.0% | 0.37° |
+| Patch | 1.4e-6 | < 0.001° | 0.81% | 0.59% | 1.4% | 0.35° |
+| Tilted patches | 9.4e-7 | < 0.001° | 0.30% | 0.44% | 0.93% | 0.31° |
+
+The first two surfaces use 32,768 samples per probe and the third 131,072, so
+the last four columns are sampling noise. The tests allow 0.2% and 0.05° for
+evaluation. For sampling they allow 1% energy, 4% width, 8% ratio and 1.5° on
+the first two surfaces, and half to two thirds of that on the third. At the
+near-normal view, the 0.4 and 0.15 brush has moment widths 0.485 and 0.252,
+which is why the tests never compare a moment width with an authored alpha.
+
+The World and installed SDK receive the same surfaces through glTF. See
+[controlled brushed surfaces](../development/best-effort-scene-import.md#controlled-brushed-surfaces).
+
+Thanks to Song De Ma and Andre Gagalowicz,
+[*Determination of Local Coordinate Systems for Texture Synthesis on 3-D Surfaces*, §3(a), Eurographics '85](https://diglib.eg.org/items/559d548b-55bf-4474-a137-315a8029d61d),
+for separating a surface's parametric directions from its orthonormal frame;
+to Jan Kautz and Hans-Peter Seidel,
+[*Towards Interactive Bump Mapping with Anisotropic Shift-Variant BRDFs*, §§3 and 6, Graphics Hardware 2000](https://jankautz.com/publications/towardsHWWS00.pdf),
+for varying the frame and the normal per pixel; and to Abhijeet Ghosh,
+Tongbo Chen, Pieter Peers, Cyrus A. Wilson and Paul Debevec,
+[*Estimating Specular Roughness and Anisotropy from Second Order Spherical Gradient Illumination*, §§4 and 5, EGSR 2009](https://vgl.ict.usc.edu/Research/SpecularRoughness/egsr2009-final.pdf),
+for measuring a lobe's second moment from spherical gradients. Ludus measures
+its own evaluated lobe with them and fits no captured material.
 
 CPU/native-query reference transport evaluates the CPU implementation;
 GPU-compute reference transport evaluates the corresponding Slang implementation.

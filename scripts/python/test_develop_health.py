@@ -641,6 +641,8 @@ class WorkflowContractTests(unittest.TestCase):
             return develop_health.dispatch_command(suite, "codex/fix", job, self.ROOT)
         full = "gh workflow run ci.yml --ref codex/fix -f validation_tier=full"
         for job, job_id in (("ASan and UBSan (2/4)", "sanitizers"), ("Source formatting", "formatting"),
+                            ("Clang static analysis", "analysis"),
+                            # A batch on an earlier main names the two former shards.
                             ("Clang static analysis (1)", "analysis"), ("macOS ASan and UBSan", "macos-sanitizers"),
                             ("Assertion policy (linux-clang-debug)", "assertion-policy")):
             with self.subTest(job=job):
@@ -656,6 +658,8 @@ class WorkflowContractTests(unittest.TestCase):
                          "gh workflow run webgpu-probe.yml --ref codex/fix")
         self.assertEqual(command("windows", "MSVC host and D3D12 / Editor ASan"),
                          "gh workflow run windows-direct3d12.yml --ref codex/fix -f editor_only=true")
+        self.assertEqual(command("windows", "MSVC host and D3D12 / Ninja"),
+                         "gh workflow run windows-direct3d12.yml --ref codex/fix -f ninja_only=true")
         self.assertEqual(command("windows", "MSVC host and D3D12 / MSVC ASan"),
                          "gh workflow run windows-direct3d12.yml --ref codex/fix -f runtime_asan_only=true")
         self.assertEqual(command("windows", "MSVC host and D3D12 / Runtime SDK (Development)"),
@@ -665,6 +669,20 @@ class WorkflowContractTests(unittest.TestCase):
                          "gh workflow run windows-direct3d12.yml --ref codex/fix")
         self.assertEqual(command("sdk", "Host tooling (ludus_tools) unit tests"),
                          "gh workflow run project-sdk.yml --ref codex/fix")
+
+    def test_each_windows_lane_option_runs_that_lane_in_its_own_group(self):
+        workflow = (self.ROOT / ".github/workflows/windows-direct3d12.yml").read_text(encoding="utf-8")
+        options = re.findall(r"(?m)^      (\w+_only):$", workflow)
+        self.assertIn("ninja_only", options)
+        group = re.search(r"(?m)^  group: (.*)$", workflow).group(1)
+        lanes = re.search(r"(?s)include: >-\n(.*?)\n    defaults:", workflow).group(1)
+        bring_up = re.search(r"(?m)^  windows:\n    if: (.*)$", workflow).group(1)
+        for option in options:
+            with self.subTest(option=option):
+                self.assertRegex(group, rf"inputs\.{option} && '-[a-z-]+'")
+                self.assertRegex(lanes, rf"inputs\.{option} &&\s+'\[")
+                self.assertIn(f"!inputs.{option}", bring_up)
+        self.assertRegex(lanes, r"""inputs\.ninja_only && '\[\{"generator":"Ninja"\}\]' \|\|""")
 
     def test_gate_runs_alone_for_develop_pull_requests_and_reads_only(self):
         workflow = (self.ROOT / ".github/workflows" / develop_health.GATE_WORKFLOW).read_text(encoding="utf-8")

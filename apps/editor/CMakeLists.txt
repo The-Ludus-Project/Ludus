@@ -687,6 +687,8 @@ add_library(ludus_editor_code STATIC
     src/internal/code_multi_cursor.h src/code_multi_cursor.cpp
     src/internal/code_document_controller.h src/code_document_controller.cpp
     src/internal/code_formatter.h src/code_formatter.cpp
+    src/internal/code_whitespace_map.h src/code_whitespace_map.cpp
+    src/internal/code_format_repair.h src/code_format_repair.cpp
     src/internal/lusl_formatting.h src/lusl_formatting.cpp
     src/internal/slang_formatting.h src/slang_formatting.cpp
     src/internal/language_profiles.h src/language_profiles.cpp
@@ -1106,6 +1108,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_project_tags.cpp
     src/world_query.cpp
     src/internal/world_renderable.h src/world_renderable.cpp
+    src/internal/world_import_plan.h src/world_import_plan.cpp
     src/internal/world_visibility.h src/world_visibility.cpp
     src/world_properties.cpp
     src/world_property_editor.cpp
@@ -1149,6 +1152,13 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_materials.cpp
     src/internal/world_terrain_cook.h
     src/world_terrain_cook.cpp
+    src/internal/world_terrain_foliage_editor.h
+    src/world_terrain_foliage_editor.cpp
+    src/internal/world_foliage.h src/world_foliage.cpp
+    src/internal/world_foliage_build.h
+    src/internal/world_foliage_cook.h src/world_foliage_cook.cpp
+    src/internal/world_foliage_scene.h src/world_foliage_scene.cpp
+    src/internal/world_foliage_species.h src/world_foliage_species.cpp
     src/world_aperture.cpp
     src/internal/world_planar_mask.h
     src/world_planar_mask.cpp
@@ -1177,8 +1187,17 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/content_world_usages.h
     src/content_world_usages.cpp
     src/world_viewport_editing.cpp
-    src/world_rotation_timeline.cpp
-    src/internal/world_rotation_timeline.h
+    src/world_sequence_timeline.cpp
+    src/world_sequence_editing.cpp
+    src/sequence_document_session.cpp
+    src/sequence_scene_adapter.cpp
+    src/sequence_time_text.cpp
+    src/sequence_timeline_view.cpp
+    src/internal/world_sequence_timeline.h
+    src/internal/sequence_document_session.h
+    src/internal/sequence_scene_adapter.h
+    src/internal/sequence_time_text.h
+    src/internal/sequence_timeline_view.h
     src/internal/controller.h
     src/internal/configuration_workspace.h
     src/internal/main_window.h
@@ -1304,6 +1323,8 @@ target_link_libraries(ludus_editor_application
         # Scene source apertures import as editable World aperture entities.
         Ludus::SceneSource
         Ludus::ContentTerrain
+        # Painted World foliage cooks into the page sets a cooked scene carries.
+        Ludus::FoliageCook
         # The Terrain panel states the cooked revision's cost against the landscape budget table.
         Ludus::WorldBudget
         # World cells: the partition cook and its manifest reader.
@@ -1839,7 +1860,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_accessibility_tests PROPERTIES LABELS "unit;editor;native;accessibility"
             TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
     endif()
-    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_completion_ranking_tests.cpp tests/code_literal_tests.cpp tests/lusl_argument_binding_tests.cpp tests/code_reference_tests.cpp tests/debug_inspection_tests.cpp tests/code_m9_tests.cpp tests/code_editor_benchmark.cpp)
+    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_completion_ranking_tests.cpp tests/code_literal_tests.cpp tests/lusl_argument_binding_tests.cpp tests/lusl_formatting_tests.cpp tests/code_reference_tests.cpp tests/debug_inspection_tests.cpp tests/code_m9_tests.cpp tests/code_editor_benchmark.cpp)
     target_include_directories(ludus_code_editor_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(ludus_code_editor_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
     configure_file(tests/formatter_fixture.py generated/formatter_fixture.py COPYONLY)
@@ -2011,15 +2032,19 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/graphics_capture_tests.cpp
         tests/viewport_trace_tests.cpp
         tests/import_report_tests.cpp
+        tests/world_import_plan_tests.cpp
         tests/playable_world_tests.cpp
         tests/device_world_capture_tests.cpp
         tests/world_ambience_picker_tests.cpp
         tests/world_ambience_zones_tests.cpp
+        tests/world_sequence_timeline_tests.cpp
         tests/world_workspace_tests.cpp
         tests/world_terrain_tests.cpp
         tests/world_terrain_layers_tests.cpp
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
+        tests/world_foliage_tests.cpp
+        tests/world_foliage_workspace_tests.cpp
         tests/world_terrain_stroke_tests.cpp
         tests/world_terrain_routes_tests.cpp
         tests/world_terrain_waterways_tests.cpp
@@ -2159,6 +2184,15 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_EDITOR_TEST_SPIRV_VALIDATOR=\"${LUDUS_SPIRV_VALIDATOR}\"")
     target_compile_definitions(ludus_editor_tests PRIVATE
         "LUDUS_EDITOR_SDK_MANIFEST=\"${PROJECT_BINARY_DIR}/cmake/LudusSdkManifest.json\"")
+    # The cooked World that the installed SDK's foliage consumer mounts (tests/sdk_consumer/cooked_foliage).
+    add_custom_target(ludus_generate_cooked_foliage
+        COMMAND "${CMAKE_COMMAND}" -E env ${editor_test_environment} LUDUS_UPDATE_COOKED_FOLIAGE=1
+            "$<TARGET_FILE:ludus_editor_tests>" "[sdk-scene]"
+        COMMENT "Cooking the SDK consumer's foliage scene and its export manifest"
+        VERBATIM)
+    add_test(NAME ludus_sdk_foliage_scene_current COMMAND ludus_editor_tests "[sdk-scene]")
+    set_tests_properties(ludus_sdk_foliage_scene_current PROPERTIES LABELS "editor;generated-source" TIMEOUT 60
+        ENVIRONMENT "${editor_test_environment}")
     # TOML authoring is an optional Python 3.11+ native tools workflow.
     if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND Python3_VERSION VERSION_GREATER_EQUAL "3.11")
         target_compile_definitions(ludus_editor_tests PRIVATE
@@ -2359,6 +2393,22 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_SOFTWARE_RAY_GRAPH_FIXTURE=\"${editor_software_ray_RUNTIME_PACKAGE}\""
             "LUDUS_EDITOR_SOFTWARE_RAY_CAPTURE_FIXTURE=\"${editor_software_ray_capture_RAY_PATH_CAPTURE_PACKAGE}\"")
+        # A graph that reads host-published World Data, which the preview has no producer for.
+        set(editor_external_inputs "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/external_inputs")
+        set(editor_external_inputs_staged "${CMAKE_CURRENT_BINARY_DIR}/external-input-fixture")
+        set(editor_external_inputs_profile spirv)
+        if(APPLE)
+            set(editor_external_inputs_profile metal)
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${editor_external_inputs}/prepare.py"
+            "${editor_external_inputs}/directions.lusl"
+            "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_records/records.luslh")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${editor_external_inputs}/prepare.py"
+            "${editor_external_inputs_staged}" ${editor_external_inputs_profile} COMMAND_ERROR_IS_FATAL ANY)
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_external_inputs
+            MANIFEST "${editor_external_inputs_staged}/main.lushader.json" CONFIGURATION Directions RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_FIXTURE=\"${editor_external_inputs_RUNTIME_PACKAGE}\"")
         # The saved World label baseline's package: an exact visibility label export and the matching
         # flat colour export. The Linux CI raster baseline copies it beside the relocated SDK app, so the
         # Editor and the app capture the same bytes.
@@ -2658,9 +2708,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
-    string(APPEND editor_shard_filter "~[ambience]~[world-switch]~[world-cells]~[world-query]~[sequence-rebind]")
+    string(APPEND editor_shard_filter "~[ambience]~[world-switch]~[world-cells]~[world-query]~[sequence-rebind]~[sequence-timeline]")
     add_test(NAME ludus_editor_world_sequence_rebind COMMAND ludus_editor_tests "[sequence-rebind]")
     set_tests_properties(ludus_editor_world_sequence_rebind PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    add_test(NAME ludus_editor_world_sequence_timeline COMMAND ludus_editor_tests "[sequence-timeline]")
+    set_tests_properties(ludus_editor_world_sequence_timeline PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_query COMMAND ludus_editor_tests "[world-query]")
     set_tests_properties(ludus_editor_world_query PROPERTIES LABELS "unit;editor"

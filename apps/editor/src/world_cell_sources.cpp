@@ -613,6 +613,8 @@ void WorldCellSources::collectEntityAssets(const WorldDocument& world,
     slot.remove("parent"_L1);
     slot.remove("material"_L1);
     slot.remove("project_brdf"_L1);
+    // The import that an instance came from is history, not something it needs in order to load.
+    slot.remove("source_node"_L1);
     // Materials and coatings are World state, but a cell has to change when one of its objects uses an edited one.
     const QJsonObject coating = world.GetSharedCoating(material);
     if (definition.isEmpty() == false || coating.isEmpty() == false)

@@ -3800,9 +3800,9 @@ iris. A rejected value leaves the viewport at its last accepted material and
 shows the repair next to the eye controls. A valid edit clears that message.
 Assignment, editing and **Use Inherited Material** each support undo and redo.
 **Save World** retains the override on the original slot when reopening or
-reimporting. Reimport refreshes the original slot's logical resources and
-also adds fresh placements that inherit their source materials. See
-[What World saves on reimport](best-effort-scene-import.md#what-world-saves-on-reimport).
+reimporting. Reimport refreshes the original slot's resources and keeps the
+slot's overrides. See
+[Precedence of World edits](best-effort-scene-import.md#precedence-of-world-edits).
 
 Use an opaque spherical eyeball with the [front-projected UV layout](../architecture/renderer-systems.md#raster-eye).
 The eye keeps its imported texture and normal map. The separately rendered lids
@@ -6330,6 +6330,9 @@ For HDR captures, metrics cover only pixels with a committed sample on both side
 The report flags partial or failed captures and differences in recorded cameras.
 For comparisons across capture formats, verify that both captures used the same
 World. The formats record different kinds of scene identity.
+For two reference captures, the report names each setting that changes the
+image and differs between them, such as the optical connection, and
+polarimetric settings that [the files do not record](../architecture/renderer-systems.md#raw-capture-and-installed-sdk).
 
 For a regression check, add `--max-rmse` with a finite, nonnegative tolerance
 chosen for the fixture. RMSE is measured in raw scene-linear RGB for captures
@@ -6343,7 +6346,8 @@ python scripts/compare-render expected.png actual.png --max-rmse 0.002 -o regres
 ```
 
 The command exits with 0 when every candidate meets the bound, and with 1 if
-any exceeds it or an HDR capture is partial or failed. Both outcomes write JSON
+any exceeds it, an HDR capture is partial or failed, or reference captures differ
+in or omit a setting that changes the image. Both outcomes write JSON
 and an HTML report with each candidate's verdict. Input and usage errors, including
 a pair with no jointly sampled pixels, exit with 2.
 
@@ -6549,6 +6553,39 @@ label JSON and the heatmaps.
 The phases follow Mark and Proudfoot's distinction between the intermediate
 results of a raster fragment and the values stored at its screen address
 ([*The F-Buffer*, GH '01, sections 1 and 3](https://graphics.stanford.edu/projects/shading/pubs/hwws2001-fbuffer/fbuffer.pdf)).
+
+### Import frame evidence
+
+An import publishes its catalog only after the viewport completes a frame of the
+imported scene. [Which completion may accept an import](../architecture/editor-gui-systems.md#which-completion-may-accept-an-import)
+owns that rule. The images come from the regression that finishes a frame of the
+first scene after the second import was requested, on Linux with lavapipe Vulkan.
+
+![One square: the first scene, held while the second import waits](../assets/editor/import-held-first.png)
+
+*Held image. The first scene has one square. Its late frame has completed, and
+the document, catalog and image are unchanged.*
+
+![Two squares: the second scene, after its own frame completed](../assets/editor/import-committed-second.png)
+
+*Committed image. The second scene has two squares. Its own first frame published
+the catalog once.*
+
+| Producer | Evidence |
+| --- | --- |
+| Built-in raster view, native | lavapipe Vulkan: `preview_generation_tests.cpp` and `level_workspace_tests.cpp` cover a late frame with and without a resource restart, reopening the first scene, and release of the shown image's lease |
+| Project graph, native | lavapipe Vulkan: `render_graph_preview_tests.cpp` covers a late frame, reopening, an empty World and a late extraction failure |
+| Import transaction | `level_workspace_tests.cpp` drives cancel, failure, retry, identical content and a viewport that cannot present |
+| Built-in raster view, browser | SwiftShader WebGPU in Chromium: [`editor_viewport.mjs --import-frames`](tools/web-browser-tests.md#browser-editor-viewport) holds a frame of the first scene, starts a second import and releases only that frame |
+| Project graph, browser | SwiftShader WebGPU and WebGL 2: the authored-graph journey opens and edits a World through this producer; no run has held its frame past a later request |
+
+The browser draws straight to the page canvas, so the second scene can appear there
+before its frame completes. The World and its catalog still wait for that frame.
+
+Lavapipe and SwiftShader are software adapters. Physical Vulkan, Metal, D3D12 and
+WebGPU adapters have not run these cases; [#4414](https://github.com/The-Ludus-Project/Ludus/issues/4414)
+owns those runs and the browser project graph's late frame. To write the images again, set `LUDUS_EDITOR_IMPORT_FRAME_CAPTURE`
+to a directory and run `ludus_editor_tests "Import holds*"`.
 
 ## S4 scene authoring
 

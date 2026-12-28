@@ -1,0 +1,34 @@
+// Copy what this shader observes into a graph-owned Buffer for an exact comparison on the host. This is a test, not a
+// pattern to follow: it loads past the active count on purpose, where each generated load must return zero. The pass has
+// work items and no image.
+#include "scene_shader.luslh"
+#include "graph_resources.luslh"
+
+float32x3 ProbeRecords(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                       in ProbeRecordsResources resources)
+{
+    if (launch.WorkItemIndex == 0)
+    {
+        const uint32 capacity = resources.Edges.GetCount();
+        const uint32 activeCount = resources.Edges.GetActiveCount();
+        const uint32 stride = resources.Edges.GetByteSize() / capacity;
+        resources.Records.Store(0, uint32x4(capacity, activeCount, stride,
+                                            resources.Edges.LoadWord(activeCount * stride)));
+        for (uint32 index = 0; index < capacity; ++index)
+        {
+            KnifeEdgeData edge = resources.Edges.Load(index);
+            resources.Records.Store(1 + index * 3, uint32x4(asuint(edge.OriginWorld), 0));
+            resources.Records.Store(2 + index * 3, uint32x4(asuint(edge.DirectionWorld), 0));
+            resources.Records.Store(3 + index * 3, uint32x4(asuint(edge.CoveredDirectionWorld),
+                                                            resources.Edges.LoadWord(index * stride)));
+        }
+    }
+    return float32x3(0.0);
+}
+
+// Show the active count that the copy observed beside the one this pass reads. Both read the same publication.
+float32x3 ShadeProbe(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                     in ShadeProbeResources resources)
+{
+    return float32x3(float32(resources.Records.Load(0).y), float32(resources.Edges.GetActiveCount()), 0.0);
+}

@@ -61,6 +61,7 @@
 #include "internal/renderer_workspace.h"
 #include "internal/slang_formatting.h"
 #include "internal/theme_colour.h"
+#include "internal/window_teardown.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -119,6 +120,7 @@
 #include <QPair>
 #include <QPalette>
 #include <QPlainTextEdit>
+#include <QPoint>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -1764,14 +1766,15 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
             &ViewportFramePump::Wake);
 #endif
     connect(mLayoutX, &QSpinBox::editingFinished, this, [this]() {
-        if (mSelectedNode.isEmpty() == false)
+        // Focus loss finishes editing even when nothing was typed. Storing the shown position then would add a layout
+        // entry to a node that has none, and mark the graph as changed.
+        const QPoint position(mLayoutX->value(), mLayoutY->value());
+        if (mSelectedNode.isEmpty() == true || position == getSelectedNodePosition())
         {
-            documentEdited(mDocument.MoveNode(mSelectedFile,
-                                              mSelectedConfiguration,
-                                              mSelectedNode,
-                                              mLayoutX->value(),
-                                              mLayoutY->value()));
+            return;
         }
+        documentEdited(
+            mDocument.MoveNode(mSelectedFile, mSelectedConfiguration, mSelectedNode, position.x(), position.y()));
     });
     connect(mLayoutY, &QSpinBox::editingFinished, mLayoutX, &QSpinBox::editingFinished);
     connect(remove, &QPushButton::clicked, this, &RendererWorkspace::RemoveSelectedNodes);
@@ -1825,6 +1828,13 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         const QString sourcePath = QDir(mDocument.GetPackageRoot()).filePath(mSourceFile->currentText());
         mStatus->setText(requestSlangFormatting(*mSourceFormatter, sourcePath));
     });
+    connect(mSource, &CodeEditor::FormatSelectionRequested, this, [this]() {
+        mStatus->setText(FormatLuslSelection(*mSource,
+                                             *mSourceController,
+                                             mProjectRoot,
+                                             QDir(mDocument.GetPackageRoot()).filePath(mSourceFile->currentText()),
+                                             mShaderFormatStyle));
+    });
     connect(mSourceFormatter, &CodeFormatter::Finished, mStatus, [this](bool, const QString& message) {
         mStatus->setText(message);
     });
@@ -1849,6 +1859,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
             if (mPreviewSourceOrNull != nullptr && mPreviewOrNull->GetPresentedRevision() == mPreviewRevision &&
                 mPreviewSourceOrNull->Scene().Identity == mPreviewSceneIdentity &&
                 mPreviewSourceOrNull->GetWorldRevision() == mPreviewWorldRevision &&
+                mExtractedWorldRevision == mPreviewWorldRevision &&
                 mPreviewSourceOrNull->GetDeviceSerial() == mPreviewDeviceSerial)
             {
                 const PreviewFrameIdentity frame
@@ -2084,6 +2095,12 @@ bool RendererWorkspace::RestoreSourceViewState(const QJsonObject& state)
 
 RendererWorkspace::~RendererWorkspace()
 {
+    // ~QWidget closes a workspace shown as its own window after the members are gone, and a focused field would then
+    // commit into them. Hide it first, so that commit reaches a whole workspace.
+    if (isWindow() == true)
+    {
+        hide();
+    }
     // The panel and actions read the controller, which reads the document and preview.
     delete mLogicPanelOrNull;
     mLogicPanelOrNull = nullptr;
@@ -2415,8 +2432,20 @@ void RendererWorkspace::showDocument(const RenderGraphDocument& document)
     }
 }
 
+void RendererWorkspace::commitFocusedField()
+{
+    // Properties may be docked or float in its own window; the application's focus widget covers both.
+    QWidget* focusedControlOrNull = QApplication::focusWidget();
+    if (IsNodeFieldControl(*this, *mInspector, focusedControlOrNull) == true)
+    {
+        focusedControlOrNull->clearFocus();
+    }
+}
+
 bool RendererWorkspace::ConfirmDiscard()
 {
+    // Closing a window does not move focus before asking, so a typed value may not be in the draft yet.
+    commitFocusedField();
     if (IsDirty() == false)
     {
         return true;
@@ -2454,12 +2483,8 @@ bool RendererWorkspace::CanSave() const
 
 bool RendererWorkspace::Save()
 {
-    // Keyboard Save does not move focus. Finish the active delegate/property edit first.
-    QWidget* focusedControlOrNull = QApplication::focusWidget();
-    if (IsNodeFieldControl(*this, *mInspector, focusedControlOrNull) == true)
-    {
-        focusedControlOrNull->clearFocus();
-    }
+    // Keyboard Save does not move focus.
+    commitFocusedField();
     mSourceController->BreakUndoGroup();
     if (isUneditedBuiltIn() == true)
     {
@@ -2910,7 +2935,12 @@ QString RendererWorkspace::GetRenderProblem() const
 }
 QString RendererWorkspace::GetScenePreparationProblem() const
 {
-    if (mExtractionProblem.isEmpty() == false)
+    // A problem of the scene before the current one says nothing about the scene now being prepared.
+    const bool hasCurrentExtractionProblem =
+        mExtractionProblem.isEmpty() == false &&
+        (mPreviewSourceOrNull == nullptr ||
+         mPreviewSourceOrNull->GetWorldRevision() == mExtractionProblemWorldRevision);
+    if (hasCurrentExtractionProblem == true)
     {
         return mExtractionProblem;
     }
@@ -2937,7 +2967,9 @@ QString RendererWorkspace::GetScenePreparationProblem() const
         }
     }
 #endif
-    return GetRenderProblem();
+    // An extraction problem still set here belongs to an earlier scene; report the build problem behind it.
+    const QString problem = GetRenderProblem();
+    return mExtractionProblem.isEmpty() == false && problem == mExtractionProblem ? mBuildProblem : problem;
 }
 void RendererWorkspace::prepareDefaultPreview()
 {
@@ -3146,6 +3178,19 @@ void RendererWorkspace::setProblem(QString& inoutProblem, const QString& text)
     {
         inoutProblem = text;
         renderStatus();
+        Q_EMIT RenderProblemChanged();
+    }
+}
+void RendererWorkspace::setExtractionProblem(const QString& text)
+{
+    const uint64 worldRevision = mPreviewSourceOrNull != nullptr ? mPreviewSourceOrNull->GetWorldRevision() : 0;
+    // The same text for another scene is a new failure: an operation waiting for that scene needs its signal.
+    const bool isRepeatedForNewScene =
+        text.isEmpty() == false && mExtractionProblem == text && mExtractionProblemWorldRevision != worldRevision;
+    mExtractionProblemWorldRevision = worldRevision;
+    setProblem(mExtractionProblem, text);
+    if (isRepeatedForNewScene == true)
+    {
         Q_EMIT RenderProblemChanged();
     }
 }
@@ -4041,6 +4086,11 @@ void RendererWorkspace::documentEdited(RenderGraphDocumentStatus status,
         mStatus->setText(DescribeStatus(status));
         return;
     }
+    // The document already holds the edit, and a window that is being destroyed deletes these views: skip the refresh.
+    if (IsWindowBeingDestroyed(*this) == true)
+    {
+        return;
+    }
     if (mDocument.GetFiles().contains(mSelectedFile) == false)
     {
         mSelectedFile = mDocument.GetRootGraph();
@@ -4251,6 +4301,11 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
 
 void RendererWorkspace::renderInspector()
 {
+    // TakeInspectorPanel lets another window own the panel, and that window can be destroyed while a field has focus.
+    if (IsWindowBeingDestroyed(*mInspector) == true)
+    {
+        return;
+    }
     // A field's own commit (Return, focus loss, activation, Apply) re-renders the inspector
     // from inside that widget's event handler. Deleting the widget there is a use-after-free,
     // so detach and hide the old rows now and let the event loop delete them.
@@ -4317,24 +4372,29 @@ void RendererWorkspace::renderInspector()
     populateGraphSettings(*mFields, *mInspector);
     populateLightTransport(*mFields, *mInspector);
     FitPropertiesToWidth(*mInspector);
-    int32 x = 0;
-    int32 y = 0;
-    const QJsonObject layout = selectedConfiguration().value(QStringLiteral("layout")).toObject();
-    const QJsonArray positions = layout.value(QStringLiteral("positions")).toArray();
-    for (const QJsonValueConstRef position : positions)
-    {
-        if (position.toObject().value(QStringLiteral("node")).toString() == mSelectedNode)
-        {
-            x = position.toObject().value(QStringLiteral("x")).toInt();
-            y = position.toObject().value(QStringLiteral("y")).toInt();
-        }
-    }
+    const QPoint position = getSelectedNodePosition();
     mLayoutX->blockSignals(true);
     mLayoutY->blockSignals(true);
-    mLayoutX->setValue(x);
-    mLayoutY->setValue(y);
+    mLayoutX->setValue(position.x());
+    mLayoutY->setValue(position.y());
     mLayoutX->blockSignals(false);
     mLayoutY->blockSignals(false);
+}
+
+QPoint RendererWorkspace::getSelectedNodePosition() const
+{
+    const QJsonObject layout = selectedConfiguration().value(QStringLiteral("layout")).toObject();
+    const QJsonArray entries = layout.value(QStringLiteral("positions")).toArray();
+    QPoint position;
+    for (const QJsonValueConstRef value : entries)
+    {
+        const QJsonObject entry = value.toObject();
+        if (entry.value(QStringLiteral("node")).toString() == mSelectedNode)
+        {
+            position = QPoint(entry.value(QStringLiteral("x")).toInt(), entry.value(QStringLiteral("y")).toInt());
+        }
+    }
+    return position;
 }
 
 void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inoutParent)
@@ -4683,8 +4743,14 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                 QStringLiteral("Linear exposure multiplier, then the selected curve and sRGB encoding. "
                                "Connect after Accumulate or a clustered deferred raster pass; disable to "
                                "clamp raw linear RGB."));
-            connect(exposure, &QDoubleSpinBox::editingFinished, this, [this, exposure]() {
-                replaceSelectedField(QStringLiteral("exposure"), exposure->value());
+            // The box rounds the authored value for display. Leaving it untouched must not author the rounded one;
+            // every accepted or rejected edit rebuilds this box.
+            const float64 shownExposure = exposure->value();
+            connect(exposure, &QDoubleSpinBox::editingFinished, this, [this, exposure, shownExposure]() {
+                if (exposure->value() != shownExposure)
+                {
+                    replaceSelectedField(QStringLiteral("exposure"), exposure->value());
+                }
             });
             outFields.addRow(QStringLiteral("Exposure multiplier"), exposure);
         }
@@ -5361,6 +5427,7 @@ void RendererWorkspace::renderSource()
     mSource->GetNavigation().EndSource();
     mSource->setEnabled(file.isEmpty() == false);
     mSource->SetCanFormat(canFormatSource());
+    mSource->SetFormatSelectionUnavailableReason(DescribeRangeFormatting(mSource->GetLanguage()));
     updateSourceInterfaceVisibility();
     updateSourceInterfaceContents();
     updateSourceDiagnostics(false);
@@ -5678,11 +5745,7 @@ bool RendererWorkspace::RemoveUnusedShaders()
     {
         return false;
     }
-    QWidget* focusedControlOrNull = QApplication::focusWidget();
-    if (IsNodeFieldControl(*this, *mInspector, focusedControlOrNull) == true)
-    {
-        focusedControlOrNull->clearFocus();
-    }
+    commitFocusedField();
     mSourceEditDebounce.stop();
     mSourceController->BreakUndoGroup();
     QStringList programs;
@@ -7083,8 +7146,10 @@ void RendererWorkspace::SetPreviewSource(RenderPreview* sourceOrNull)
     refreshDeviceProfile();
     mPreviewDeviceSerial = 0;
     mPreviewSceneIdentity.clear();
+    mExtractionProblemWorldRevision = 0;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     mPreviewWorldRevision = 0;
+    mExtractedWorldRevision = 0;
     mPreviewValidationRequest = 0;
 #endif
     mArePreviewInputsDirty = true;
@@ -7481,7 +7546,7 @@ void RendererWorkspace::ServicePreview()
             // problem: the World viewport draws the empty World with its built-in view meanwhile.
             if (scene.Identity != mPreviewSceneIdentity || worldRevision != mPreviewWorldRevision)
             {
-                setProblem(mExtractionProblem, {});
+                setExtractionProblem({});
                 mPreviewStatus->setText(
                     QStringLiteral("The World has no objects yet; the graph renders once it has some."));
                 mPreviewSceneIdentity = scene.Identity;
@@ -7495,10 +7560,11 @@ void RendererWorkspace::ServicePreview()
                                                                          static_cast<uint32>(target.height()),
                                                                          view,
                                                                          error);
-            if (hasView == false && scene.Identity != mPreviewSceneIdentity)
+            if (hasView == false && scene.Identity.isEmpty() == false &&
+                (scene.Identity != mPreviewSceneIdentity || worldRevision != mPreviewWorldRevision))
             {
                 mPreviewStatus->setText(error);
-                setProblem(mExtractionProblem, error);
+                setExtractionProblem(error);
             }
             view.RasterExposureStops = mPreviewSourceOrNull->GetRasterExposureStops();
             const ViewportExposure exposure = mPreviewSourceOrNull->ResolveExposure();
@@ -7544,14 +7610,15 @@ void RendererWorkspace::ServicePreview()
                                                   RenderGraphMaterialSource::Preview,
                                                   shouldOmitVoxelChunkMeshes) == true)
                     {
-                        setProblem(mExtractionProblem, {});
+                        setExtractionProblem({});
                         extraction.ContentRevision = mPreviewRevision;
+                        extraction.SequenceRevision = sequenceRevision;
                         preview.SetExtraction(extraction);
                         hasUpdatedInputs = true;
                     }
                     else
                     {
-                        setProblem(mExtractionProblem, error);
+                        setExtractionProblem(error);
                         mPreviewStatus->setText(error);
                     }
                 }
@@ -7567,6 +7634,7 @@ void RendererWorkspace::ServicePreview()
                                                   hasMovedCamera);
                     mPreviewSceneIdentity = scene.Identity;
                     mPreviewWorldRevision = worldRevision;
+                    mExtractedWorldRevision = worldRevision;
                     mPreviewValidationRequest = validationRequest;
                     mPreviewSurfaceBake = surfaceBake;
                     mSequencePreviewRevision = sequenceRevision;

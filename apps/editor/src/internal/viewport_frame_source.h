@@ -24,6 +24,8 @@ struct WorldLightingFrame final
     foundation::usize ProbeReceiverDraws = 0;
     /// This image is the graph's Final output or the built-in Lit view.
     bool HasProbeLightingOutput = false;
+    /// RenderPreview::GetSequencePreviewRevision of the sample drawn in this image; zero before any sample.
+    foundation::uint64 SequenceRevision = 0;
 };
 
 /// One displayed image as the viewport holds it: a native texture the Qt scene graph samples,

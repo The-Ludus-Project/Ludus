@@ -422,7 +422,10 @@ TEST_CASE("Coated conductors store a coat and a conductor alpha in LUSCN v15 and
     CHECK(format::IsSupportedVersion(format::VERSION_22) == true);
     CHECK(format::IsSupportedVersion(format::VERSION_23) == true);
     CHECK(format::IsSupportedVersion(format::VERSION_24) == true);
-    CHECK(format::IsSupportedVersion(format::VERSION_24 + 1) == false);
+    CHECK(format::IsSupportedVersion(format::VERSION_25) == true);
+    CHECK(format::IsSupportedVersion(format::VERSION_25 + 1) == false);
+    CHECK(format::HasFoliage(format::VERSION_23) == false);
+    CHECK(format::HasFoliage(format::VERSION_24) == true);
     CHECK(format::HasTerrainLayerMaps(format::VERSION_21) == false);
     CHECK(format::HasTerrainLayerMaps(format::VERSION_22) == true);
     CHECK(format::HasAnalyticSurfaces(format::VERSION_20) == false);
@@ -432,9 +435,9 @@ TEST_CASE("Coated conductors store a coat and a conductor alpha in LUSCN v15 and
     CHECK(format::IsAnalyticSurfaceKind(format::VERSION_22, format::ANALYTIC_HALF_PLANE) == false);
     CHECK(format::IsAnalyticSurfaceKind(format::VERSION_23, format::ANALYTIC_HALF_PLANE) == true);
     CHECK(format::IsAnalyticSurfaceKind(format::VERSION_23, format::ANALYTIC_HALF_PLANE + 1) == false);
-    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_23, format::ANALYTIC_PLANAR_MASK) == false);
-    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_24, format::ANALYTIC_PLANAR_MASK) == true);
-    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_24, format::ANALYTIC_PLANAR_MASK + 1) == false);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_24, format::ANALYTIC_PLANAR_MASK) == false);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_25, format::ANALYTIC_PLANAR_MASK) == true);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_25, format::ANALYTIC_PLANAR_MASK + 1) == false);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_17, format::EMISSION_DISPLAY_ONLY, 0, true) == false);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_18, format::EMISSION_DISPLAY_ONLY, 0, true) == true);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_18, format::EMISSION_DISPLAY_ONLY, 1, true) == false);

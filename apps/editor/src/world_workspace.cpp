@@ -1,11 +1,12 @@
 #include "internal/world_workspace.h"
+#include "internal/world_import_plan.h"
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/viewport_graph_binding.h"
 #endif
 
 #include "internal/world_play_behavior.h"
-#include "internal/world_rotation_timeline.h"
+#include "internal/world_sequence_timeline.h"
 
 #include "internal/document_save.h"
 #include "internal/world_parent_conflict.h"
@@ -1250,7 +1251,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     files->addWidget(mImportReportToggleOrNull);
     header->addLayout(files);
     header->addLayout(playNotice);
-    initializeRotationTimeline(*files, *header);
+    initializeSequenceTimeline(*files, *header);
     QHBoxLayout* previewRow = new QHBoxLayout;
     ImportPreview_ = new QPlainTextEdit(this);
     ImportPreview_->setObjectName(QStringLiteral("worldImportPreview"));
@@ -2622,8 +2623,16 @@ void WorldWorkspace::ShowImportPreview(bool isAccepted)
         Changed(Scene_->StatusText());
     }
     const QString notice = isShown == true ? describeReimportNotice() : QString();
-    const QString plan = isShown == true ? DescribeImportPreview(Scene_->ImportPreview()) : QString();
-    ImportPreview_->setPlainText(notice.isEmpty() == true ? plan : notice + QStringLiteral("\n") + plan);
+    QStringList sections;
+    if (isShown == true)
+    {
+        const QJsonObject preview = Scene_->ImportPreview();
+        sections = {notice,
+                    DescribeImportPlan(Document_, preview.value(QStringLiteral("import_plan")).toObject()),
+                    DescribeImportPreview(preview)};
+        sections.removeAll(QString());
+    }
+    ImportPreview_->setPlainText(sections.join(QLatin1Char('\n')));
     ImportPreview_->setVisible(isShown);
     ConfirmImport_->setVisible(isShown);
     mChooseImportEnvironmentOrNull->setVisible(isShown);
@@ -2980,7 +2989,7 @@ void WorldWorkspace::SceneCompleted(bool accepted)
     if (isImporting == true && isConverting == false)
     {
         QString error;
-        if (Document_.ImportScene(Scene_->Document(), error, Scene_->ImportedEntities()) == false)
+        if (Document_.ImportScene(Scene_->Document(), error, Scene_->ImportedEntities(), Scene_->ImportPlan()) == false)
         {
             invalidateScene();
             RefreshScene();
@@ -3030,9 +3039,9 @@ void WorldWorkspace::SceneVerified(bool accepted)
 void WorldWorkspace::SaveAndRequestPlay(PlayMode mode)
 {
     mComparisonPanel->StopPreview();
-    if (mRotationTimelineOrNull != nullptr)
+    if (mSequenceTimelineOrNull != nullptr)
     {
-        mRotationTimelineOrNull->StopPreview();
+        mSequenceTimelineOrNull->StopPreview();
     }
     mPlaySaveGeneration = DocumentGeneration_;
     mPlaySaveMode = mode;
@@ -8066,7 +8075,7 @@ bool WorldWorkspace::Recover()
 }
 WorldWorkspace::WorldCloseDecision WorldWorkspace::requestCloseDecision()
 {
-    if (mRotationTimelineOrNull != nullptr && mRotationTimelineOrNull->ConfirmDiscard() == false)
+    if (mSequenceTimelineOrNull != nullptr && mSequenceTimelineOrNull->ConfirmDiscard() == false)
     {
         return WorldCloseDecision::Cancel;
     }
@@ -8178,9 +8187,9 @@ RenderPreview& WorldWorkspace::GetRenderPreview() noexcept
 PlayViewportStartResult WorldWorkspace::beginPlayInViewport()
 {
     mComparisonPanel->StopPreview();
-    if (mRotationTimelineOrNull != nullptr)
+    if (mSequenceTimelineOrNull != nullptr)
     {
-        mRotationTimelineOrNull->StopPreview();
+        mSequenceTimelineOrNull->StopPreview();
     }
     if (Document_.Loaded() == true && Document_.HasBuiltInSchema() == true && Render_->isHidden() == true &&
         Scene_->PreviewRunning() == true)

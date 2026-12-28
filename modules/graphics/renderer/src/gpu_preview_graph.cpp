@@ -360,7 +360,8 @@ Status AppendGpuGraph(rhi::DeviceHandle device,
                 LUDUS_GRAPH_COMPUTE_BINDING_COUNT + 1 + LUDUS_GRAPH_LTC_TABLE_BINDING_COUNT +
                     LUDUS_GRAPH_FAILURE_BINDING_COUNT + RAY_SCENE_USE_COUNT +
                     content::render_graph_format::MAX_SHADER_TEXTURES +
-                    content::render_graph_format::MAX_SAMPLED_TEXTURES + 1>
+                    content::render_graph_format::MAX_SAMPLED_TEXTURES +
+                    content::render_graph_format::MAX_PASS_EXTERNAL_INPUTS + 1>
         computeUses{{{versions[0], rhi::GraphAccessMode::StorageRead, 0, job.DataBytes, rhi::RasterVisibility::Compute},
                      {versions[1],
                       rhi::GraphAccessMode::Uniform,
@@ -415,6 +416,31 @@ Status AppendGpuGraph(rhi::DeviceHandle device,
                                                                  : rhi::GraphAccessMode::StorageReadWrite,
                                           0,
                                           buffer.Size,
+                                          rhi::RasterVisibility::Compute};
+    }
+    // Host publications are only read, so every pass of the sequence uses the imported version.
+    for (uint32 slot = 0; slot < state.ExternalInputCount; ++slot)
+    {
+        const GpuPreviewGraphBuffer& input = job.ExternalInputs[slot];
+        bool isAlreadyRead = false;
+        for (uint32 earlier = 0; earlier < slot; ++earlier)
+        {
+            isAlreadyRead = isAlreadyRead == true || job.ExternalInputs[earlier].Buffer == input.Buffer;
+        }
+        if (isAlreadyRead == true)
+        {
+            continue;
+        }
+        rhi::GraphVersion published;
+        status = inoutResources.ImportBuffer(device, graph, input.Buffer, published);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        computeUses[computeUseCount++] = {published,
+                                          rhi::GraphAccessMode::StorageRead,
+                                          0,
+                                          input.Size,
                                           rhi::RasterVisibility::Compute};
     }
     status = job.Storage.AppendUses(graph,

@@ -9,7 +9,7 @@
 #include "internal/world_play_behavior.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
-#include "internal/world_rotation_timeline.h"
+#include "internal/world_sequence_timeline.h"
 #include "internal/world_visibility.h"
 #include "internal/world_voxel_panel.h"
 #include "internal/world_workspace.h"
@@ -86,12 +86,12 @@ void WorldWorkspace::bindViewportInteraction()
         connect(viewport, &PreviewViewport::WorldContextMenuRequested, this, &WorldWorkspace::showEntityMenu);
         ViewportObjectInteraction& interaction = viewport->GetObjectInteraction();
         connect(&interaction,
-                &ViewportObjectInteraction::RotationGestureChanged,
+                &ViewportObjectInteraction::PlacementGestureChanged,
                 this,
-                [this](const QString& id, const QJsonArray& degrees) {
-                    if (mRotationTimelineOrNull != nullptr)
+                [this](const QString& id, const QJsonObject& placement) {
+                    if (mSequenceTimelineOrNull != nullptr)
                     {
-                        mRotationTimelineOrNull->UpdateGesture(id, degrees);
+                        mSequenceTimelineOrNull->UpdateGesture(id, placement);
                     }
                 });
         connect(&interaction,
@@ -239,7 +239,7 @@ void WorldWorkspace::populateTransformParents(QMenu& inoutMenu)
         action->setData(parent);
         connect(action, &QAction::triggered, this, [this, parent]() {
             if (Pending_ == true || SceneBusy() == true ||
-                (mRotationTimelineOrNull != nullptr && mRotationTimelineOrNull->IsPreviewing() == true))
+                (mSequenceTimelineOrNull != nullptr && mSequenceTimelineOrNull->IsPreviewing() == true))
             {
                 Changed(tr("Finish the current edit and stop Sequencer preview before changing parents."));
                 return;
@@ -346,49 +346,53 @@ void WorldWorkspace::updateEntityVisibilityAction()
                                               : QStringLiteral("Only meshes can be hidden. Switch lights in the "
                                                                "Lights list."));
 }
-void WorldWorkspace::initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader)
+void WorldWorkspace::initializeSequenceTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader)
 {
     if (PreviewViewport::GetPresentation() == ViewportPresentation::BrowserCanvas ||
         PreviewViewport::CanPresent() == false)
     {
         return;
     }
-    mRotationTimelineOrNull = new WorldRotationTimeline(this);
+    mSequenceTimelineOrNull = new WorldSequenceTimeline(this);
     mSequencerToggleOrNull = new QPushButton(tr("Sequencer"), this);
     mSequencerToggleOrNull->setCheckable(true);
     mSequencerToggleOrNull->setProperty("density", QStringLiteral("compact"));
     mSequencerToggleOrNull->setObjectName(QStringLiteral("worldSequencerToggle"));
     inoutFiles.addWidget(mSequencerToggleOrNull);
-    inoutHeader.addWidget(mRotationTimelineOrNull);
-    mRotationTimelineOrNull->hide();
-    connect(mRotationTimelineOrNull,
-            &WorldRotationTimeline::BrowseSequencesRequested,
+    inoutHeader.addWidget(mSequenceTimelineOrNull);
+    mSequenceTimelineOrNull->hide();
+    connect(mSequenceTimelineOrNull,
+            &WorldSequenceTimeline::BrowseSequencesRequested,
             this,
             &WorldWorkspace::BrowseSequencesRequested);
-    connect(mRotationTimelineOrNull, &WorldRotationTimeline::SequenceSaved, this, &WorldWorkspace::SequenceSaved);
+    connect(mSequenceTimelineOrNull, &WorldSequenceTimeline::SequenceSaved, this, &WorldWorkspace::SequenceSaved);
+    connect(mSequenceTimelineOrNull,
+            &WorldSequenceTimeline::ApplyPoseRequested,
+            this,
+            &WorldWorkspace::commitViewportPlacement);
     connect(mSequencerToggleOrNull, &QPushButton::toggled, this, [this](bool isOpen) {
-        mRotationTimelineOrNull->setVisible(isOpen);
+        mSequenceTimelineOrNull->setVisible(isOpen);
         if (isOpen == false)
         {
-            mRotationTimelineOrNull->StopPreview();
+            mSequenceTimelineOrNull->StopPreview();
         }
     });
 }
 void WorldWorkspace::OpenProjectSequence(const QString& path)
 {
-    if (mRotationTimelineOrNull == nullptr)
+    if (mSequenceTimelineOrNull == nullptr)
     {
         Q_EMIT StatusMessage(tr("Open this project in the native Editor to preview sequences."), true);
         return;
     }
     EditorSequenceSource source;
     QString error;
-    if (WorldRotationTimeline::ReadProjectSequence(Root_, path, source, error) == false)
+    if (WorldSequenceTimeline::ReadProjectSequence(Root_, path, source, error) == false)
     {
         Q_EMIT StatusMessage(tr("%1 — %2").arg(QFileInfo(path).completeBaseName(), error), true);
         return;
     }
-    if (mRotationTimelineOrNull->IsForCurrentWorld(source) == false)
+    if (mSequenceTimelineOrNull->IsForCurrentWorld(source) == false)
     {
         const std::string_view locator = source.Document.WorldPath.View();
         if (locator.empty() == false)
@@ -408,30 +412,30 @@ void WorldWorkspace::OpenProjectSequence(const QString& path)
         }
     }
     mSequencerToggleOrNull->setChecked(true);
-    static_cast<void>(mRotationTimelineOrNull->OpenSequence(path, source));
+    static_cast<void>(mSequenceTimelineOrNull->OpenSequence(path, source));
 }
 
 void WorldWorkspace::CreateProjectSequence()
 {
-    if (mRotationTimelineOrNull == nullptr || Document_.Loaded() == false)
+    if (mSequenceTimelineOrNull == nullptr || Document_.Loaded() == false)
     {
         Q_EMIT StatusMessage(tr("Open a World in the native Editor before creating a sequence."), true);
         return;
     }
     mSequencerToggleOrNull->setChecked(true);
-    mRotationTimelineOrNull->CreateSequence();
+    mSequenceTimelineOrNull->CreateSequence();
 }
 
-void WorldWorkspace::refreshRotationTimeline(bool canEdit)
+void WorldWorkspace::refreshSequenceTimeline(bool canEdit)
 {
-    if (mRotationTimelineOrNull == nullptr)
+    if (mSequenceTimelineOrNull == nullptr)
     {
         return;
     }
     RenderPreview& preview = GetRenderPreview();
     PreviewViewport& viewport =
         &preview == &Scene_->GetRenderPreview() ? Scene_->GetViewport() : Render_->GetViewport();
-    mRotationTimelineOrNull->SetWorld(Document_,
+    mSequenceTimelineOrNull->SetWorld(Document_,
                                       Path_,
                                       Root_,
                                       viewport,
@@ -447,11 +451,12 @@ void WorldWorkspace::updateViewportInteraction()
         // The stroke's release, cancellation or failure refreshes the interaction.
         return;
     }
-    const bool canEdit =
-        Document_.Loaded() == true && Pending_ == false && SceneBusy() == false && mSelectedEntities.size() == 1;
+    const bool isEditable = Document_.Loaded() == true && Pending_ == false && SceneBusy() == false;
+    const bool canEdit = isEditable == true && mSelectedEntities.size() == 1;
     Render_->GetViewport().GetObjectInteraction().SetWorld(Document_, Selected_, canEdit);
     Scene_->GetViewport().GetObjectInteraction().SetWorld(Document_, Selected_, canEdit);
-    refreshRotationTimeline(canEdit);
+    // Cameras, cuts and existing keys need no selected entity.
+    refreshSequenceTimeline(isEditable);
     QAction& saveStartView = Scene_->GetViewport().GetStartViewSaveAction();
     saveStartView.setVisible(Document_.Loaded() == true && Document_.Draft().contains(QStringLiteral("scene")) == true);
     saveStartView.setEnabled(Pending_ == false && SceneBusy() == false);
@@ -626,18 +631,9 @@ const char* WorldWorkspace::getPlacementEditName() const
 }
 void WorldWorkspace::commitViewportPlacement(const QString& id, const QJsonObject& placement)
 {
-    if (mRotationTimelineOrNull != nullptr && mRotationTimelineOrNull->IsPreviewing() == true)
+    if (mSequenceTimelineOrNull != nullptr && mSequenceTimelineOrNull->IsPreviewing() == true)
     {
-        PreviewViewport& viewport =
-            &GetRenderPreview() == &Scene_->GetRenderPreview() ? Scene_->GetViewport() : Render_->GetViewport();
-        if (viewport.GetObjectInteraction().GetTool() == ViewportObjectInteraction::Tool::Rotate)
-        {
-            mRotationTimelineOrNull->StageRotation(id, placement);
-        }
-        else
-        {
-            Changed(tr("Stop Sequencer preview before moving or scaling World entities."));
-        }
+        mSequenceTimelineOrNull->StagePlacement(id, placement);
         return;
     }
     if (tryPlaceTerrainDraft(id, placement) == true)

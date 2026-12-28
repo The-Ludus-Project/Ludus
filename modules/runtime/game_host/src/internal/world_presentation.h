@@ -21,6 +21,11 @@ namespace ludus::runtime::game_host
 {
 class FramePresenter;
 
+namespace tests
+{
+struct HostedFrameTraceAccess;
+} // namespace tests
+
 /// What the last extraction opportunity did.
 enum class WorldExtraction : foundation::uint8
 {
@@ -109,6 +114,7 @@ public:
     [[nodiscard]] const WorldRejection& GetLastRejection() const noexcept;
 
 private:
+    friend struct tests::HostedFrameTraceAccess;
     static void releaseLease(void* contextOrNull,
                              const RenderFrameTicket& ticket,
                              const RenderFrameIdentity& identity,

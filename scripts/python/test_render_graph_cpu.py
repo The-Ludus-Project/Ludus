@@ -785,6 +785,12 @@ class CpuArtifactBuildTests(unittest.TestCase):
         }]
         portable = cpu.analyze_plan(plan, programs, techniques, {}, closures, snapshot, host=self.host)
         self.assertEqual(portable['violations'], [])
+        # No CPU host can publish into a graph, so an external input never reads as an empty set by accident.
+        plan['passes'][0]['external_inputs'] = [{'port': 'edges', 'slot': 0, 'resource': 'Main/edges'}]
+        external = cpu.analyze_plan(plan, programs, techniques, {}, closures, snapshot, host=self.host)['violations']
+        self.assertEqual(['external_input'], [item['missing_requirement'] for item in external])
+        self.assertIn("port 'edges'", external[0]['repair'])
+        del plan['passes'][0]['external_inputs']
         self.assertTrue(portable['requirements']['software_ray_queries'])
         self.assertFalse(portable['requirements']['hardware_ray_queries'])
 
@@ -1238,6 +1244,54 @@ void rgEntry(uint lane : SV_GroupIndex) { Exchange(lane); }
                 self.assertEqual(warm['cache_hits'], 2)
                 self.assertEqual(warm['cache_misses'], 0)
                 self.assertEqual(warm['artifact_keys'], report['artifact_keys'])
+
+    def _build_scene_fixture(self, name, configuration):
+        # The engine's scene recipes are LUSL.
+        if self.luslc is None:
+            self.skipTest('luslc not available locally')
+        source = self.root / name
+        shutil.copytree(SDK_FIXTURES / name, source)
+        manifest = source / 'main.lushader.json'
+        manifest.write_text((source / 'main.lushader.json.in').read_text(encoding='utf-8')
+                            .replace('@RG2_TEST_PROFILES@', '["wgsl"]'), encoding='utf-8')
+        report = cpu.build_cpu_package(manifest, self.root / f'{name}-{configuration}', helper=self.helper,
+                                       compiler=self.slangc, luslc=self.luslc, configuration=configuration)
+        generation = Path(report['package'])
+        return generation, json.loads((generation / 'plan.json').read_text(encoding='utf-8'))
+
+    def test_scene_compute_passes_name_their_kernel_launch_and_traversal(self):
+        for configuration, traversal in (('Bvh', 'ComputeBvh'), ('Loop', 'TriangleLoop')):
+            with self.subTest(configuration=configuration):
+                shutil.rmtree(self.root / 'scene_query_v2', ignore_errors=True)
+                generation, plan = self._build_scene_fixture('scene_query_v2', configuration)
+                rays = {operation['node'].rsplit('/', 1)[-1]: operation['ray'] for operation in plan['passes']
+                        if 'ray' in operation}
+                self.assertEqual({'cases', 'resolve'}, set(rays))
+                self.assertEqual({'work_items': 50}, rays['cases']['launch'])
+                self.assertEqual({'dimensions': [96, 64, 1]}, rays['resolve']['launch'])
+                self.assertNotEqual(rays['cases']['program'], rays['resolve']['program'])
+                workgroups = {program['id']: program['workgroup_size'] for program in plan['programs']}
+                for ray in rays.values():
+                    self.assertEqual(traversal, ray['traversal'])
+                    self.assertEqual(cpu.CPU_TARGET, ray['device'])
+                    # A pass records the shape its shared kernel was compiled with, not its own unset state.
+                    self.assertEqual(workgroups[ray['kernel']], ray['group_size'])
+                    self.assertEqual(4, ray['query_budgets']['surface_queries'])
+                    self.assertEqual(2, ray['query_budgets']['visibility_queries'])
+                # The resolve pass reads the version that the case pass wrote.
+                (written,), (read,) = rays['cases']['buffers'], rays['resolve']['buffers']
+                self.assertEqual(written['resource'], read['resource'])
+                self.assertEqual(written['output_version'], read['input_version'])
+
+    def test_scene_record_accessors_come_from_reflection(self):
+        # The editor's placeholder accessors load zeros and store nothing, so a kernel that kept them would build and
+        # silently lose every record.
+        generation, plan = self._build_scene_fixture('scene_query_v2', 'Bvh')
+        wrappers = [path.read_text(encoding='utf-8') for path in generation.glob('programs/*/wrapper.slang')]
+        self.assertTrue(wrappers)
+        for wrapper in wrappers:
+            self.assertNotIn('placeholders in this editor context', wrapper)
+            self.assertIn('SceneQueryCaseRecord record; record.Diagnostics', wrapper)
 
     @unittest.skipIf(os.name == 'nt', 'uses POSIX shell drivers')
     def test_real_downstream_compiler_change_misses_cache(self):

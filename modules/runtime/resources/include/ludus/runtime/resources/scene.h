@@ -128,7 +128,7 @@ enum class SceneAnalyticSurfaceKind : uint32
     Sphere = content::scene_format::ANALYTIC_SPHERE, ///< Unit sphere around the local origin; its outside is the front.
     Plane = content::scene_format::ANALYTIC_PLANE,   ///< Unbounded local plane z = 0; its +Z side is the front.
     HalfPlane = content::scene_format::ANALYTIC_HALF_PLANE,   ///< The half x >= 0 of that plane (LUSCN v23).
-    PlanarMask = content::scene_format::ANALYTIC_PLANAR_MASK, ///< That plane outside Mask's openings (LUSCN v24).
+    PlanarMask = content::scene_format::ANALYTIC_PLANAR_MASK, ///< That plane outside Mask's openings (LUSCN v25).
 };
 /// Exact sphere, unbounded plane, half-plane or planar mask (LUSCN v21 and later). It has no mesh, and planes have no
 /// bounds.
@@ -139,6 +139,28 @@ struct SceneAnalyticSurface final
     uint32 Material = 0;                                              ///< Index into SceneDefinition::Materials.
     foundation::math::Affine3 Transform{};    ///< Invertible local-to-world map; a sphere's radius is its scale.
     content::scene_format::PlanarMask Mask{}; ///< Valid openings of a PlanarMask; empty for every other kind.
+};
+/// Cooked foliage of one terrain (LUSCN v24). Its placements draw through SceneFoliagePart, never as SceneObject.
+struct SceneFoliageSet final
+{
+    uint64 SourceId = 0;                     ///< Stable nonzero identity unique among FoliageSets.
+    uint64 DomainId = 0;                     ///< Lattice domain Pages carries; part of every placement's identity.
+    uint64 TerrainRevision = 0;              ///< Terrain revision Pages was cooked against.
+    float32 SampleMetres = 1;                ///< Horizontal metres per terrain sample.
+    foundation::math::Vector3 OriginWorld{}; ///< World position of the lattice origin at height zero, in metres.
+    foundation::Array<uint8> Pages;          ///< One LUFOL page set, already validated against the two IDs above.
+};
+/// Mesh part drawn at every placement of one species variant (LUSCN v24).
+struct SceneFoliagePart final
+{
+    uint64 SpeciesKey = 0;   ///< Species key in the set's page set.
+    uint32 Set = 0;          ///< Index into SceneDefinition::FoliageSets.
+    uint32 Variant = 0;      ///< Variant index of the species.
+    uint32 Mesh = 0;         ///< Index into SceneDefinition::Meshes.
+    uint32 Material = 0;     ///< Index into SceneDefinition::Materials.
+    uint32 LodMesh = 0;      ///< Coarse mesh index; equals Mesh when LodPixels is zero.
+    float32 LodPixels = 0;   ///< Projected diameter in pixels below which LodMesh is drawn; zero keeps Mesh.
+    bool IsCosmetic = false; ///< Whether camera density may thin the placements.
 };
 /// Fully resident initial reference profile. Independent of Qt, source formats and GPU handles.
 /// Decode on a worker, then publish immutable storage on the Manager control owner.
@@ -153,12 +175,14 @@ struct SceneDefinition final
     foundation::Array<SceneObject> Objects;     ///< Independent instances; at most 128 (v1-v4) or 1024 (v5).
     foundation::Array<SceneLight> Lights;       ///< At most 128 analytic sources; empty for legacy bundles.
     foundation::Array<SceneAnalyticSurface> AnalyticSurfaces; ///< At most MAX_ANALYTIC_SURFACES; empty before v21.
+    foundation::Array<SceneFoliageSet> FoliageSets;           ///< At most MAX_FOLIAGE_SETS; empty before v24.
+    foundation::Array<SceneFoliagePart> FoliageParts;         ///< At most MAX_FOLIAGE_PARTS; empty before v24.
     SceneEnvironment Environment;                             ///< Authored environment; black for legacy bundles.
     foundation::math::Vector3 Eye;                            ///< Authored perspective pinhole in world units.
     foundation::math::Vector3 Target;                         ///< Finite look-at target distinct from Eye.
     foundation::math::Vector3 Up; ///< Camera up direction not parallel to its forward direction.
     float32 VerticalFov = 1;      ///< Perspective vertical field of view in radians, in (0,pi).
-    /// Decode LUSCN01 versions one through twenty-one little-endian interchange, at most 64 MiB for versions one to
+    /// Decode LUSCN01 versions one through twenty-four little-endian interchange, at most 64 MiB for versions one to
     /// four and 576 MiB for later versions (BundleLimits::BundleBytes). No file I/O or source
     /// import. Failure preserves output; allocation failures return OutOfMemory. The caller owns all resulting arrays
     /// and must keep them immutable while any adapter/lease references them.

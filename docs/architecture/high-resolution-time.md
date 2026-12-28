@@ -66,7 +66,8 @@ global atomic clamp to this architecture without measured evidence and a complet
 migration/ordering contract. A clock timestamp is not a synchronization primitive;
 use sequence numbers and actual happens-before edges for causal event order.
 
-Browser `NowTicks()` preserves `emscripten_get_now()` from the pinned 4.0.23 SDK.
+Browser `NowTicks()` preserves `emscripten_get_now()` from the pinned Emscripten SDK
+(checked in 7.0.5).
 Its main-thread implementation uses `performance.now()`; integer conversion
 cannot recover precision removed by browser privacy settings. Verified against
 `src/lib/libcore.js` in the local SDK and the

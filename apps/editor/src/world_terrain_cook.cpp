@@ -398,6 +398,9 @@ QString DescribeReduction(const world_budget::WorldBudgetReduction& reduction)
             return QStringLiteral("An extent of %1 m along the longer side fits.")
                 .arg(reduction.ProposedValue, 0, 'g', EXTENT_DIGITS);
         case world_budget::WorldReductionKind::LowerFoliageDensity:
+            return QStringLiteral("An average of %1 plants per square metre fits. Lower the Density of the layers "
+                                  "under Paint Foliage.")
+                .arg(reduction.ProposedValue, 0, 'g', EXTENT_DIGITS);
         case world_budget::WorldReductionKind::SmallerResidentRadius:
             break;
     }
@@ -405,7 +408,7 @@ QString DescribeReduction(const world_budget::WorldBudgetReduction& reduction)
 }
 } // namespace
 
-QString DescribeTerrainBudget(const TerrainCookedInspection& inspection)
+QString DescribeTerrainBudget(const TerrainCookedInspection& inspection, uint32 foliagePlacements)
 {
     const terrain::TerrainRevisionLayout& layout = inspection.Layout;
     const world_budget::WorldBudget& row =
@@ -420,8 +423,8 @@ QString DescribeTerrainBudget(const TerrainCookedInspection& inspection)
     workload.Encoding = layout.Codec.Encoding == terrain::TerrainHeightEncoding::Signed32
                             ? content::terrain_format::HeightEncodingTag::Signed32
                             : content::terrain_format::HeightEncodingTag::Unsigned16;
-    // World terrain carries no cooked foliage yet.
-    workload.FoliagePlacementsPerSquareMetre = 0;
+    workload.FoliagePlacementsPerSquareMetre =
+        static_cast<float64>(foliagePlacements) / (workload.ExtentXMetres * workload.ExtentZMetres);
     world_budget::WorldValues values{};
     world_budget::WorldBudgetReport report;
     if (world_budget::CheckWorldBudget(workload, row, values, report) != world_budget::WorldBudgetStatus::Success)
@@ -451,6 +454,6 @@ QString DescribeTerrainBudget(const TerrainCookedInspection& inspection)
     {
         return QStringLiteral("%1 %2").arg(text, DescribeReduction(reduction));
     }
-    return QStringLiteral("%1 Reduce the extent or the sample count.").arg(text);
+    return QStringLiteral("%1 Reduce the extent, the sample count or the foliage density.").arg(text);
 }
 } // namespace ludus::editor

@@ -14,7 +14,7 @@ extern foundation::uint32 PendingToken;
 extern StartupError ImmediateError;
 extern FrameStatus NextFrame;
 extern Backend ActiveKind;
-extern bool SelectionSupported;
+extern bool IsSelectionSupported;
 } // namespace ludus::graphics::rhi::backend
 using namespace ludus::foundation;
 using namespace ludus::graphics::rhi;
@@ -31,7 +31,7 @@ struct ComputeSession final
         backend::ImmediateError = StartupError::None;
         backend::NextFrame = FrameStatus::Ready;
         backend::ActiveKind = Backend::WebGPU;
-        backend::SelectionSupported = true;
+        backend::IsSelectionSupported = true;
         DeviceDescription description;
         description.Required.Compute = true;
         REQUIRE(CreateDevice({}, {}, description, Device, Surface) == DeviceStatus::Pending);
@@ -510,6 +510,38 @@ TEST_CASE("R18c layout entry and per-stage descriptor limits reject before publi
     REQUIRE(GetStorageUsage(session.Device, after) == RasterStatus::Ready);
     CHECK(after.ResourceBytes == before.ResourceBytes);
     CHECK(reference::Creates[static_cast<usize>(internal::RasterKind::Layout)] == 2);
+}
+
+TEST_CASE("Compute-only slots accept read-only storage without a dynamic offset", "[rhi][compute]")
+{
+    ComputeSession session;
+    constexpr uint32 LAST_SLOT = static_cast<uint32>(RASTER_COMPUTE_BINDING_COUNT) - 1;
+    RasterBinding binding;
+    binding.Binding = LAST_SLOT;
+    binding.Kind = RasterBindingKind::StorageRead;
+    binding.Visibility = RasterVisibility::Compute;
+    binding.MinSize = 16;
+    BindingLayoutHandle layout;
+    REQUIRE(CreateBindingLayout(session.Device, {&binding, 1}, layout) == RasterStatus::Ready);
+    REQUIRE(Destroy(session.Device, layout) == RasterStatus::Ready);
+    const auto isRejected = [&](const RasterBinding& changed) {
+        BindingLayoutHandle rejected;
+        return CreateBindingLayout(session.Device, {&changed, 1}, rejected) == RasterStatus::InvalidDescription;
+    };
+    RasterBinding changed = binding;
+    changed.HasDynamicOffset = true;
+    CHECK(isRejected(changed));
+    changed = binding;
+    changed.Kind = RasterBindingKind::StorageReadWrite;
+    CHECK(isRejected(changed));
+    changed.Kind = RasterBindingKind::UniformBuffer;
+    CHECK(isRejected(changed));
+    changed = binding;
+    changed.Visibility = RasterVisibility::Fragment;
+    CHECK(isRejected(changed));
+    changed = binding;
+    changed.Binding = LAST_SLOT + 1;
+    CHECK(isRejected(changed));
 }
 
 TEST_CASE("Compute texture loads track raster color and depth initialization", "[rhi][compute][visibility]")

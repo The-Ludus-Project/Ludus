@@ -8,7 +8,7 @@
 // integration and single-ray inside/outside classification are not used. Design review:
 // docs/architecture/camera-systems-gems-review.md#third-person-camera-navigation.
 
-#include <ludus/gameplay/camera/collision.hpp>
+#include "internal/visibility.h"
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/dynamics.hpp>
@@ -30,8 +30,6 @@ namespace
 constexpr float64 MIN_SWEEP_LENGTH = 1.0e-9;
 /// Recovery snaps to the safe length once within this many world units, so a clear boom reaches its full length.
 constexpr float64 RECOVERY_SNAP_DISTANCE = 1.0e-6;
-/// Squared-norm tolerance of a unit orientation, matching ValidateCameraSample.
-constexpr float32 UNIT_ORIENTATION_TOLERANCE = 1.0e-4F;
 
 [[nodiscard]] bool IsNonnegative(float32 value) noexcept
 {
@@ -57,7 +55,8 @@ public:
         }
         ++mCount;
         CameraSweepResult result;
-        if (mQueries->TrySweepSphere(sweep, result) != CameraQueryStatus::Success || isValid(result) == false)
+        if (mQueries->TrySweepSphere(sweep, result) != CameraQueryStatus::Success ||
+            IsSweepResultValid(result) == false)
         {
             return CameraStatus::QueryUnavailable;
         }
@@ -87,14 +86,6 @@ public:
     }
 
 private:
-    /// A malformed adapter answer is treated as unavailable rather than trusted.
-    [[nodiscard]] static bool isValid(const CameraSweepResult& result) noexcept
-    {
-        return math::IsFinite(result.Fraction) == true && result.Fraction >= 0 && result.Fraction <= 1 &&
-               (result.Outcome == CameraSweepOutcome::Clear || result.Outcome == CameraSweepOutcome::Hit ||
-                result.Outcome == CameraSweepOutcome::StartedOverlapping);
-    }
-
     const CameraCollisionQueries* mQueries;
     usize mCount = 0;
 };
@@ -125,18 +116,6 @@ struct CandidatePlacement final
     uint64 BlockerId = 0;
     CameraDetourOutcome Detour = CameraDetourOutcome::NotTried;
 };
-
-[[nodiscard]] bool IsUnitOrientation(const math::Quaternion& orientation) noexcept
-{
-    if (math::IsFinite(orientation.X) == false || math::IsFinite(orientation.Y) == false ||
-        math::IsFinite(orientation.Z) == false || math::IsFinite(orientation.W) == false)
-    {
-        return false;
-    }
-    const float32 norm = orientation.X * orientation.X + orientation.Y * orientation.Y + orientation.Z * orientation.Z +
-                         orientation.W * orientation.W;
-    return math::Abs(norm - 1.0F) <= UNIT_ORIENTATION_TOLERANCE;
-}
 
 /// Boom lengths of one candidate, in world units.
 struct BoomLengths final
@@ -471,6 +450,130 @@ TryBuildCandidates(const CameraCollisionInput& input,
     outCount = count;
     return CameraStatus::Success;
 }
+
+/// Publish one accepted placement, keeping the solve-wide fields of the result.
+void ApplyPlacement(CameraCollisionCandidate kind,
+                    const CandidatePlacement& placement,
+                    CameraCollisionState& outState,
+                    CameraCollisionResult& inoutResult) noexcept
+{
+    inoutResult.Pose.Position = placement.EyeWorld;
+    inoutResult.Candidate = kind;
+    inoutResult.SafeBoomScale = placement.SafeBoomScale;
+    inoutResult.BoomScale = placement.BoomScale;
+    inoutResult.IsBoomCompressed = placement.IsBoomCompressed;
+    inoutResult.IsMovementBlocked = placement.IsMovementBlocked;
+    inoutResult.IsCut = placement.IsCut;
+    inoutResult.BlockerId = placement.BlockerId;
+    outState =
+    {
+        .IsPrimed = true,
+        .SafeEyeWorld = placement.EyeWorld,
+        .BoomScale = placement.BoomScale,
+        .Candidate = kind,
+    };
+}
+
+/// Spend part of the visibility allowance on one eye and add the casts to the trace.
+[[nodiscard]] CameraVisibilityMeasurement MeasureEye(const CameraCollisionInput& input,
+                                                     const CameraCollisionQueries& queries,
+                                                     math::Vector3d eyeWorld,
+                                                     CameraVisibilityTrace& inoutTrace) noexcept
+{
+    const usize remaining = static_cast<usize>(input.Parameters.Visibility.MaximumCasts) - inoutTrace.CastCount;
+    const CameraVisibilityMeasurement measurement =
+        MeasureVisibility({ .Position = eyeWorld, .Orientation = input.Desired.Orientation },
+                          input.VisibilityTargets,
+                          queries,
+                          remaining);
+    inoutTrace.CastCount += measurement.CastCount;
+    return measurement;
+}
+
+/// Record the visible weight of the eye that the solve currently intends to publish.
+void ApplyMeasurement(const CameraVisibilityParameters& parameters,
+                      const CameraVisibilityMeasurement& measurement,
+                      CameraVisibilityTrace& inoutTrace) noexcept
+{
+    inoutTrace.VisibleWeight = measurement.VisibleWeight;
+    inoutTrace.UnknownWeight = measurement.UnknownWeight;
+    inoutTrace.IsTargetMet = IsVisibleWeightMet(parameters, measurement.VisibleWeight);
+}
+
+/// Candidates the mandatory solve has not tried yet, in trial order.
+using RemainingCandidates = foundation::BorrowedView<const Candidate>;
+
+/// Optional stage: measure the accepted base and, while it is below target, score the remaining safe candidates.
+/// No outcome here fails the solve. Anything incomplete keeps the base and is reported in the trace.
+void SelectVisibleCandidate(const CameraCollisionInput& input,
+                            const CameraCollisionQueries& queries,
+                            const CameraCollisionState& previous,
+                            RemainingCandidates remaining,
+                            QueryCounter& inoutQueries,
+                            CameraCollisionState& inoutState,
+                            CameraCollisionResult& inoutResult) noexcept
+{
+    const CameraVisibilityParameters& parameters = input.Parameters.Visibility;
+    CameraVisibilityTrace& trace = inoutResult.Visibility;
+    const CameraVisibilityMeasurement base = MeasureEye(input, queries, inoutResult.Pose.Position, trace);
+    trace.Status = base.Status;
+    ApplyMeasurement(parameters, base, trace);
+    if (base.Status != CameraVisibilityStatus::Complete)
+    {
+        return;
+    }
+    trace.Scores[0] =
+        ScoreCandidate(input, previous, inoutResult.Candidate, inoutResult.Pose.Position, base.VisibleWeight);
+    trace.ScoreCount = 1;
+    if (trace.IsTargetMet == true)
+    {
+        return;
+    }
+    const bool isBaseCut = inoutResult.IsCut;
+    float64 lowestCost = trace.Scores[0].Cost;
+    for (const Candidate& candidate : remaining)
+    {
+        CandidateOutcome outcome = CandidateOutcome::Rejected;
+        CandidatePlacement placement;
+        if (TryPlaceCandidate(input,
+                              candidate,
+                              previous,
+                              inoutResult.GuardRadius,
+                              inoutQueries,
+                              outcome,
+                              inoutResult.IsAnchorObstructed,
+                              placement) != CameraStatus::Success)
+        {
+            trace.Status = CameraVisibilityStatus::Unavailable;
+            return;
+        }
+        if (outcome == CandidateOutcome::Rejected || (placement.IsCut == true && isBaseCut == false))
+        {
+            continue;
+        }
+        const CameraVisibilityMeasurement measurement = MeasureEye(input, queries, placement.EyeWorld, trace);
+        if (measurement.Status != CameraVisibilityStatus::Complete)
+        {
+            trace.Status = measurement.Status;
+            return;
+        }
+        const CameraCandidateScore score =
+            ScoreCandidate(input, previous, candidate.Kind, placement.EyeWorld, measurement.VisibleWeight);
+        trace.Scores[trace.ScoreCount] = score;
+        ++trace.ScoreCount;
+        if (score.Cost < lowestCost)
+        {
+            lowestCost = score.Cost;
+            if (inoutResult.Detour == CameraDetourOutcome::Waypoint)
+            {
+                // The base's waypoint is not what this update publishes.
+                inoutResult.Detour = CameraDetourOutcome::NotTried;
+            }
+            ApplyPlacement(candidate.Kind, placement, inoutState, inoutResult);
+            ApplyMeasurement(parameters, measurement, trace);
+        }
+    }
+}
 } // namespace
 
 CameraStatus ValidateCameraCollisionParameters(const CameraCollisionParameters& parameters) noexcept
@@ -481,7 +584,8 @@ CameraStatus ValidateCameraCollisionParameters(const CameraCollisionParameters& 
         IsNonnegative(parameters.RecoveryHalfLifeSeconds) == false ||
         IsNonnegative(parameters.RecoveryHysteresis) == false || math::IsFinite(bounds.MinimumWorld) == false ||
         math::IsFinite(bounds.MaximumWorld) == false || bounds.MinimumWorld.X > bounds.MaximumWorld.X ||
-        bounds.MinimumWorld.Y > bounds.MaximumWorld.Y || bounds.MinimumWorld.Z > bounds.MaximumWorld.Z)
+        bounds.MinimumWorld.Y > bounds.MaximumWorld.Y || bounds.MinimumWorld.Z > bounds.MaximumWorld.Z ||
+        AreVisibilityParametersValid(parameters.Visibility) == false)
     {
         return CameraStatus::InvalidInput;
     }
@@ -547,6 +651,15 @@ CameraStatus TrySolveCameraCollision(const CameraCollisionInput& input,
     {
         return guardStatus;
     }
+    const bool isVisibilityEnabled = input.Parameters.Visibility.IsEnabled;
+    if (isVisibilityEnabled == true)
+    {
+        const CameraStatus targetStatus = ValidateVisibilityTargets(input.VisibilityTargets);
+        if (targetStatus != CameraStatus::Success)
+        {
+            return targetStatus;
+        }
+    }
     foundation::StaticArray<Candidate, MAX_CAMERA_COLLISION_CANDIDATES> candidates{};
     usize candidateCount = 0;
     const CameraStatus buildStatus = TryBuildCandidates(input, candidates, candidateCount);
@@ -563,6 +676,11 @@ CameraStatus TrySolveCameraCollision(const CameraCollisionInput& input,
         .GuardRadius = guardRadius,
         .SceneRevision = queries.GetSceneRevision(),
     };
+    const bool shouldMeasure = isVisibilityEnabled == true && input.VisibilityTargets.IsEmpty() == false;
+    if (isVisibilityEnabled == true && shouldMeasure == false)
+    {
+        result.Visibility.Status = CameraVisibilityStatus::NoTargets;
+    }
     CameraCollisionState state = inoutState;
     bool isAccepted = false;
     for (usize index = 0; index < candidateCount && isAccepted == false; ++index)
@@ -588,21 +706,14 @@ CameraStatus TrySolveCameraCollision(const CameraCollisionInput& input,
         if (outcome == CandidateOutcome::Accepted)
         {
             isAccepted = true;
-            result.Pose.Position = placement.EyeWorld;
-            result.Candidate = candidates[index].Kind;
-            result.SafeBoomScale = placement.SafeBoomScale;
-            result.BoomScale = placement.BoomScale;
-            result.IsBoomCompressed = placement.IsBoomCompressed;
-            result.IsMovementBlocked = placement.IsMovementBlocked;
-            result.IsCut = placement.IsCut;
-            result.BlockerId = placement.BlockerId;
-            state =
+            ApplyPlacement(candidates[index].Kind, placement, state, result);
+            if (shouldMeasure == true)
             {
-                .IsPrimed = true,
-                .SafeEyeWorld = placement.EyeWorld,
-                .BoomScale = placement.BoomScale,
-                .Candidate = candidates[index].Kind,
-            };
+                const usize firstRemaining = index + 1;
+                const RemainingCandidates remaining(candidates.GetData() + firstRemaining,
+                                                    candidateCount - firstRemaining);
+                SelectVisibleCandidate(input, queries, inoutState, remaining, counter, state, result);
+            }
         }
     }
     if (isAccepted == false)
@@ -629,6 +740,13 @@ CameraStatus TrySolveCameraCollision(const CameraCollisionInput& input,
         result.SafeBoomScale = 0;
         result.BoomScale = 0;
         state.Candidate = CameraCollisionCandidate::HeldPose;
+        if (shouldMeasure == true)
+        {
+            const CameraVisibilityMeasurement measurement =
+                MeasureEye(input, queries, result.Pose.Position, result.Visibility);
+            result.Visibility.Status = measurement.Status;
+            ApplyMeasurement(input.Parameters.Visibility, measurement, result.Visibility);
+        }
     }
     result.QueryCount = counter.GetCount();
     inoutState = state;

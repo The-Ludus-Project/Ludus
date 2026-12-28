@@ -129,6 +129,19 @@ struct PlaySnapshot
     bool TuningDocumentDirty = false;
     bool TuningCanUndo = false;
     bool TuningCanRedo = false;
+
+    /// Whether Editor Pause holds a session whose script is suspended, for example by a breakpoint that a Step
+    /// reached. GameHost then answers Step and Resume with Busy until the debugger resumes the script.
+    [[nodiscard]] LUDUS_INLINE bool IsPausedInScript() const noexcept
+    {
+        return Phase == PlayPhase::Paused && ScriptPaused == true;
+    }
+    /// Whether GameHost accepts ScriptDebug commands: while Play runs, or under Editor Pause only for a suspended
+    /// script. An outstanding request (ScriptBusy) is a separate condition.
+    [[nodiscard]] LUDUS_INLINE bool CanDebugScripts() const noexcept
+    {
+        return DebuggerStopped == false && (Phase == PlayPhase::Running || IsPausedInScript() == true);
+    }
 };
 
 /// Undo history name of a project-settings edit from before to after: the field that changed ("Rename Project",
@@ -246,6 +259,8 @@ public:
         return Watch_.Active();
     }
     void PlayCommand(const QString& command);
+    /// Whether Step and Resume can act: Play is paused and no suspended script holds its tick.
+    [[nodiscard]] bool CanAdvancePausedPlay() const noexcept;
     [[nodiscard]] bool CanSetPlayFastForward() const;
     void TogglePlayFastForward();
     void CookScripts();
@@ -365,6 +380,8 @@ private:
     QString ScriptRequest_;
     QString PropertyRequest_;
     QString TimingRequest_;
+    /// Latest Step request; its Busy reply asks for the Status that reports a suspended script.
+    QString mStepRequest;
     QString mFastForwardRequest;
     QJsonArray PropertyChunks_;
     uint64 PropertyCount_ = 0;

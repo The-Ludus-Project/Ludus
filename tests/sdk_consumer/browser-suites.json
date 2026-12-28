@@ -10,6 +10,8 @@
      "script": "raster-browser-test.mjs", "results": "raster"},
     {"title": "Check addressed-random GPU parity on WebGPU against the Wasm CPU reference",
      "script": "random-parity-browser-test.mjs", "results": "random-parity"},
+    {"title": "Compare World Data that two views read on WebGPU with the extracted records",
+     "script": "world-data-publication-browser-test.mjs", "results": "world-data-publication"},
     {"title": "Check R12a indirect draws and dispatches on WebGPU, without indirect-first-instance and through the WebGL 2 direct variant",
      "script": "indirect-browser-test.mjs", "results": "indirect"},
     {"title": "Render the installed LUSL fullscreen diagnostic on forced WebGPU, forced WebGL 2, Auto and Auto without WebGPU",
@@ -18,6 +20,8 @@
   "renderer-baseline": [
     {"title": "Test installed L0/L1/L2/L3/L4 renderer against direct and cross-backend image oracles",
      "script": "renderer-browser-test.mjs", "results": "renderer"},
+    {"title": "Mount a cooked World with painted foliage and match its placements with the Editor export on WebGPU and WebGL 2",
+     "script": "cooked-foliage-browser-test.mjs", "results": "cooked-foliage"},
     {"title": "Qualify U1 UiRender paint and hit clipping on WebGPU and WebGL 2 at two scales and after a resize",
      "script": "ui-render-browser-test.mjs", "results": "ui-render"},
     {"title": "Qualify U1 UiText labels inside UiRender's clipped runs on WebGPU and WebGL 2 at two scales and after a resize, with horizontal-origin and baseline-phase sweeps",

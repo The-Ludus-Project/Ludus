@@ -62,7 +62,7 @@ class RenderPreview;
 class RendererWorkspace;
 struct RenderScene;
 struct TerrainRouteJob;
-class WorldRotationTimeline;
+class WorldSequenceTimeline;
 class LevelWorkspace;
 class InspectorLabelColumn;
 class InspectorSection;
@@ -471,7 +471,8 @@ private:
     /// Selected entities that can receive component as one edit; empty unless a multiple selection can add it.
     [[nodiscard]] QStringList getComponentTargets(const QString& component) const;
     void initializeTerrainAuthoring();
-    void showTerrainAuthoring(const QString& key = {});
+    /// @param isPaintingFoliage Open the panel as the Paint Foliage dock of an existing terrain.
+    void showTerrainAuthoring(const QString& key = {}, bool isPaintingFoliage = false);
     void updateTerrainActions();
     void queueTerrainPreview();
     void prepareTerrainPreview();
@@ -486,6 +487,10 @@ private:
     /// Preview the dragged stroke on the terrain while the button is held; only release commits it.
     void previewTerrainStroke(const QJsonArray& points);
     void queueTerrainStroke(const QJsonArray& points);
+    /// Prepare and commit the layer or plant change the Paint Foliage dock asked for, as one undoable edit.
+    void queueTerrainFoliageStep();
+    /// Show the ready view's plants in the Paint Foliage dock and explain the last stroke.
+    void updateTerrainFoliage();
     /// Discard a live stroke and show the surface it started from again.
     void abandonTerrainStroke();
     void cancelTerrainBrushGesture();
@@ -678,8 +683,8 @@ private:
     /// The World's Renderable binding from the shown preview (RenderScene::RenderableBinding).
     [[nodiscard]] QJsonObject getRenderableBinding();
     void updateViewportInteraction();
-    void initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
-    void refreshRotationTimeline(bool canEdit);
+    void initializeSequenceTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
+    void refreshSequenceTimeline(bool canEdit);
     void exploreFirstPerson();
     void commitViewportPlacement(const QString& id, const QJsonObject& placement);
     /// Undo history name for a viewport placement, from the active gizmo tool ("Move Entity", ...).
@@ -871,7 +876,7 @@ private:
     QByteArray ConversionSchema_;
     foundation::uint64 SceneGeneration_ = 0;
 
-    WorldRotationTimeline* mRotationTimelineOrNull = nullptr;
+    WorldSequenceTimeline* mSequenceTimelineOrNull = nullptr;
     QPushButton* mSequencerToggleOrNull = nullptr;
     QString Root_;
     QString Path_;

@@ -1,8 +1,8 @@
 {
-  "emscripten": "4.0.23",
-  "emsdk_archive": "https://github.com/emscripten-core/emsdk/archive/refs/tags/4.0.23.tar.gz",
-  "emsdk_archive_sha256": "a91a4c1f42dbb0345faac093161e27d43e9b6964840d8c8d80976ab8d3eaf2d3",
-  "sdk_revision": "aaa43392544d695232b70eda706d751f18980c2a",
+  "emscripten": "7.0.5",
+  "emsdk_archive": "https://github.com/emscripten-core/emsdk/archive/refs/tags/7.0.5.tar.gz",
+  "emsdk_archive_sha256": "919b7bfd409fcf53f1f438c94b6247b3331c33c0e92e51f8000d1bbe9441795f",
+  "sdk_revision": "0c579737e35d4ae5609d3984dbda51ac113f7dff",
   "font_sources": {
     "freetype": {
       "version": "2.14.3",
@@ -21,6 +21,6 @@
       "sha256": "7e2fa4e8c7c98e8d8140671f5772542afaaa6acccfbd746506886b6d85f7f8d6"
     }
   },
-  "emdawnwebgpu": "v20251002.162335",
-  "emdawnwebgpu_sha512": "ed15672c2c495a77c764929e6979f4e155bf8b9c46dee5b0f234f3208a708bc2b846d89eef345b725d03454b56d549531f48fc84ff2afe7627d14115893b0fb0"
+  "emdawnwebgpu": "v20261105.214757",
+  "emdawnwebgpu_sha512": "ad5cfd55ee87d4b878360a180295e368eca53677c97029e7ab40f6a1b655b41d40579f3290edc9d4ba4d48246367860c893dd475bb0a71dd78c491a0e69a364c"
 }

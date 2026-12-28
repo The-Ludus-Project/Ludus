@@ -42,7 +42,7 @@
 #include "internal/world_play_sequence.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
-#include "internal/world_rotation_timeline.h"
+#include "internal/world_sequence_timeline.h"
 #include "internal/world_surface_bake.h"
 #include "internal/world_workspace.h"
 #include "mouse_fixture.h"
@@ -3121,7 +3121,7 @@ TEST_CASE("A project sequence opens its World and enters preview", "[editor][wor
     author.SetProject(directory.path(), 1);
     REQUIRE(author.Open(worldPath) == true);
     author.CreateProjectSequence();
-    WorldRotationTimeline* authorTimelineOrNull = author.findChild<WorldRotationTimeline*>();
+    WorldSequenceTimeline* authorTimelineOrNull = author.findChild<WorldSequenceTimeline*>();
     REQUIRE(authorTimelineOrNull != nullptr);
     REQUIRE(authorTimelineOrNull->SaveSequence(sequencePath) == true);
 
@@ -3130,7 +3130,7 @@ TEST_CASE("A project sequence opens its World and enters preview", "[editor][wor
     CHECK(reopened.Path().isEmpty() == true);
     reopened.OpenProjectSequence(sequencePath);
     REQUIRE(reopened.Path() == worldPath);
-    WorldRotationTimeline* reopenedTimelineOrNull = reopened.findChild<WorldRotationTimeline*>();
+    WorldSequenceTimeline* reopenedTimelineOrNull = reopened.findChild<WorldSequenceTimeline*>();
     REQUIRE(reopenedTimelineOrNull != nullptr);
     CHECK(reopenedTimelineOrNull->isHidden() == false);
     CHECK(reopenedTimelineOrNull->IsPreviewing() == true);
@@ -3184,7 +3184,7 @@ TEST_CASE("Sequencer repairs only a stale saved legacy rotation binding", "[edit
     PreviewViewport viewport(&preview, nullptr, false);
     ViewportObjectInteraction& interaction = viewport.GetObjectInteraction();
     interaction.SetWorld(world, target, true);
-    WorldRotationTimeline timeline(nullptr);
+    WorldSequenceTimeline timeline(nullptr);
     timeline.SetWorld(world, worldPath, root, viewport, preview, target, true);
     timeline.CreateSequence();
     QPushButton* keyOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceKey"));
@@ -3194,7 +3194,9 @@ TEST_CASE("Sequencer repairs only a stale saved legacy rotation binding", "[edit
     REQUIRE(keyOrNull->isEnabled() == true);
     keyOrNull->click();
     scrubberOrNull->setValue(60);
-    interaction.SetSequenceRotation({0, 90, 0});
+    QJsonObject quarterTurn = interaction.GetCurrentPlacement();
+    quarterTurn.insert("rotation"_L1, QJsonArray{0, 90, 0});
+    interaction.SetSequencePose(quarterTurn, {});
     keyOrNull->click();
     scrubberOrNull->setValue(30);
     const ludus::foundation::math::Affine3 halfOpen = preview.MakeSequencePreviewScene().Objects[0].Transform;
@@ -3202,7 +3204,7 @@ TEST_CASE("Sequencer repairs only a stale saved legacy rotation binding", "[edit
     REQUIRE(timeline.SaveSequence(clipPath) == true);
     timeline.StopPreview();
     EditorSequenceSource original;
-    REQUIRE(WorldRotationTimeline::ReadProjectSequence(root, clipPath, original, error) == true);
+    REQUIRE(WorldSequenceTimeline::ReadProjectSequence(root, clipPath, original, error) == true);
     REQUIRE(original.Document.RotationKeys.GetSize() == 2);
     REQUIRE(timeline.IsForCurrentWorld(original) == true);
 
@@ -3213,7 +3215,7 @@ TEST_CASE("Sequencer repairs only a stale saved legacy rotation binding", "[edit
     world.AcknowledgeSave();
     interaction.SetWorld(world, other, true);
     timeline.SetWorld(world, worldPath, root, viewport, preview, other, true);
-    QSignalSpy saves(&timeline, &WorldRotationTimeline::SequenceSaved);
+    QSignalSpy saves(&timeline, &WorldSequenceTimeline::SequenceSaved);
     if (hasUuidBinding == true)
     {
         REQUIRE(original.Document.Bindings[0].Kind == sequencer::SequenceBindingKind::WorldObject);
@@ -3369,16 +3371,16 @@ TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly 
     interaction.SetActive(true);
     interaction.SetTool(ViewportObjectInteraction::Tool::Rotate);
 
-    WorldRotationTimeline timeline(nullptr);
+    WorldSequenceTimeline timeline(nullptr);
     timeline.SetWorld(document, worldPath, root, viewport, preview, hinge, true);
     QObject::connect(&interaction,
                      &ViewportObjectInteraction::PlacementCommitted,
                      &timeline,
-                     &WorldRotationTimeline::StageRotation);
+                     &WorldSequenceTimeline::StagePlacement);
     QObject::connect(&interaction,
-                     &ViewportObjectInteraction::RotationGestureChanged,
+                     &ViewportObjectInteraction::PlacementGestureChanged,
                      &timeline,
-                     &WorldRotationTimeline::UpdateGesture);
+                     &WorldSequenceTimeline::UpdateGesture);
     QPushButton* createOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceNew"));
     QPushButton* keyOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceKey"));
     QSlider* scrubberOrNull = timeline.findChild<QSlider*>(QStringLiteral("worldSequenceScrubber"));
@@ -3432,11 +3434,11 @@ TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly 
     CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == halfOpen.Objects[1].Transform);
 
     const QString path = QDir(root).filePath(QStringLiteral("door.luseq.json"));
-    QSignalSpy saves(&timeline, &WorldRotationTimeline::SequenceSaved);
+    QSignalSpy saves(&timeline, &WorldSequenceTimeline::SequenceSaved);
     REQUIRE(timeline.SaveSequence(path) == true);
     REQUIRE(saves.size() == 1);
     EditorSequenceSource saved;
-    REQUIRE(WorldRotationTimeline::ReadProjectSequence(root, path, saved, error) == true);
+    REQUIRE(WorldSequenceTimeline::ReadProjectSequence(root, path, saved, error) == true);
     CHECK(timeline.IsForCurrentWorld(saved) == true);
     CHECK(saved.Document.WorldPath.View() == "room.world.json");
     timeline.StopPreview();
@@ -4016,16 +4018,16 @@ TEST_CASE("One meshless hinge keys two existing World primitives and preserves t
     interaction.SetWorld(document, hinge, true);
     interaction.SetActive(true);
     interaction.SetTool(ViewportObjectInteraction::Tool::Rotate);
-    WorldRotationTimeline timeline(nullptr);
+    WorldSequenceTimeline timeline(nullptr);
     timeline.SetWorld(document, worldPath, root, viewport, preview, hinge, true);
     QObject::connect(&interaction,
                      &ViewportObjectInteraction::PlacementCommitted,
                      &timeline,
-                     &WorldRotationTimeline::StageRotation);
+                     &WorldSequenceTimeline::StagePlacement);
     QObject::connect(&interaction,
-                     &ViewportObjectInteraction::RotationGestureChanged,
+                     &ViewportObjectInteraction::PlacementGestureChanged,
                      &timeline,
-                     &WorldRotationTimeline::UpdateGesture);
+                     &WorldSequenceTimeline::UpdateGesture);
     timeline.CreateSequence();
     QPushButton* keyOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceKey"));
     QSlider* scrubberOrNull = timeline.findChild<QSlider*>(QStringLiteral("worldSequenceScrubber"));
@@ -4045,7 +4047,7 @@ TEST_CASE("One meshless hinge keys two existing World primitives and preserves t
     REQUIRE(timeline.SaveSequence(path) == true);
     timeline.StopPreview();
     EditorSequenceSource saved;
-    REQUIRE(WorldRotationTimeline::ReadProjectSequence(root, path, saved, error) == true);
+    REQUIRE(WorldSequenceTimeline::ReadProjectSequence(root, path, saved, error) == true);
     REQUIRE(saved.Document.Tracks.GetSize() == 1);
     REQUIRE(saved.Document.RotationKeys.GetSize() == 2);
     REQUIRE(timeline.OpenSequence(path, saved) == true);
@@ -7662,54 +7664,17 @@ TEST_CASE("A built-in World uses one Renderable inspector and draw per placed me
     REQUIRE(originalImports.size() == 1);
     REQUIRE(workspace.ImportScene(QDir(source).filePath(QStringLiteral("scene.gltf"))) == true);
     WaitForValidatedScene(workspace);
-    // Importing a source again adds a new placement and retains the existing entity's edits.
-    constexpr qsizetype REIMPORTED_ENTITY_COUNT = 3;
-    CHECK(scene.PreviewScene().Objects.size() == REIMPORTED_ENTITY_COUNT);
-    CHECK(workspace.Document().Draft().value(QStringLiteral("entities")).toArray().size() == REIMPORTED_ENTITY_COUNT);
-    CHECK(getDrawId(prop) == propDraw);
-    CHECK(getDrawId(cube) == cubeDraw);
-    CHECK(scene.PreviewScene().GiProbeReceiverIds == QVector<uint64>{propDraw, cubeDraw});
+    // Importing an unchanged source again finds its entity, keeps the author's edits and adds no undo step.
+    checkDraws();
+    CHECK(workspace.Document().Draft().value(QStringLiteral("entities")).toArray().size() == 2);
     CHECK(workspace.Document().Entity(prop) == propBefore);
     CHECK(workspace.Document().GetMaterialResourceId(workspace.Document().ScenePlacement(propBefore)) == material);
-    // The new placement uses the canonical record beside the legacy one, and draws with its own ID.
-    QString reimported;
-    for (const QJsonValue value : workspace.Document().Draft().value(QStringLiteral("entities")).toArray())
-    {
-        const QString key = value.toObject().value(QStringLiteral("id")).toString();
-        if (key != prop && key != cube)
-        {
-            reimported = key;
-        }
-    }
-    REQUIRE(reimported.isEmpty() == false);
-    const QJsonObject reimportedEntity = workspace.Document().Entity(reimported);
-    CHECK(GetWorldSceneSlotRecord(reimportedEntity) == WorldSceneSlotRecord::Renderable);
-    CHECK(reimportedEntity.value(componentsKey)
+    CHECK(ReadWorldSceneSlot(propBefore)
+              .value(QStringLiteral("source_node"))
               .toObject()
-              .value(renderable)
-              .toObject()
-              .value(QStringLiteral("visible")) == QJsonValue(true));
-    CHECK(getDrawId(reimported) != propDraw);
-    CHECK(getDrawId(reimported) != cubeDraw);
-    CHECK(ReadWorldSceneSlot(reimportedEntity).value(QStringLiteral("mesh")) ==
-          ReadWorldSceneSlot(propBefore).value(QStringLiteral("mesh")));
-    // One Renderable section edits the canonical slot, and Undo restores its record.
-    REQUIRE(workspace.SelectEntity(reimported) == true);
-    CHECK(workspace.findChildren<InspectorSection*>(section).size() == 1);
-    CHECK(workspace.findChild<QAction*>(QStringLiteral("worldAttach:renderable")) == nullptr);
-    Type(Field(workspace, QStringLiteral("scene/position0")), QStringLiteral("3"));
-    REQUIRE(workspace.Apply() == true);
-    WaitForValidatedScene(workspace);
-    CHECK(GetPresentedX(workspace, reimported) == 3);
-    const QJsonObject movedRenderable =
-        workspace.Document().Entity(reimported).value(componentsKey).toObject().value(renderable).toObject();
-    CHECK(movedRenderable.value(QStringLiteral("position")).toArray().at(0) == QJsonValue(3));
-    CHECK(movedRenderable.value(QStringLiteral("visible")) == QJsonValue(true));
-    CHECK(workspace.Document().Entity(reimported).contains(QStringLiteral("scene")) == false);
-    REQUIRE(workspace.CanUndo() == true);
-    workspace.Undo();
-    WaitForValidatedScene(workspace);
-    CHECK(workspace.Document().Entity(reimported) == reimportedEntity);
+              .value(QStringLiteral("import")) == originalImports[0]);
+    CHECK(GetPresentedX(workspace, prop) == 2);
+    CHECK(workspace.CanUndo() == false);
     CHECK(workspace.Document().SceneLevel().value(QStringLiteral("imports")).toArray().contains(originalImports[0]) ==
           true);
 }
@@ -11666,13 +11631,15 @@ TEST_CASE("World eye assignments and optical edits survive save, reopen and reim
         WaitForValidatedScene(reopened);
         CHECK(format::GetEyeParameters(getScattering(reopened, eye)) == edited);
         CHECK(getScattering(reopened, slots.last()).Model == format::MaterialModel::MetallicRoughness);
-        CHECK(ReadWorldSceneSlot(reopened.Document().Entity(eye)) == originalSlot);
+        const QJsonObject refreshedSlot = ReadWorldSceneSlot(reopened.Document().Entity(eye));
+        CHECK(refreshedSlot.value(QStringLiteral("eye")) == originalSlot.value(QStringLiteral("eye")));
+        CHECK(refreshedSlot.value(QStringLiteral("material")).toString() == originalMaterial);
 
         const RenderScene& scene = GetLevel(reopened).PreviewScene();
         const ludus::resources::SceneMaterial* refreshedOrNull = GetSceneObjectMaterialOrNull(scene, eye);
         REQUIRE(refreshedOrNull != nullptr);
         CHECK(refreshedOrNull->Roughness == 0.42F);
-        // Reimport publishes to the same resource ID and adds new, unedited placements.
+        // Reimport publishes to the same resource ID and updates the edited placement instead of adding one.
         qsizetype matchingSlots = 0;
         for (const PreviewObject& object : scene.Objects)
         {
@@ -11683,7 +11650,7 @@ TEST_CASE("World eye assignments and optical edits survive save, reopen and reim
                 CHECK(placement.contains(QStringLiteral("eye")) == (object.Id == eye));
             }
         }
-        CHECK(matchingSlots == 2);
+        CHECK(matchingSlots == 1);
     }
     else
     {

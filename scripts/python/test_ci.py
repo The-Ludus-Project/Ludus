@@ -1120,6 +1120,49 @@ class AnalysisTests(unittest.TestCase):
                 engine.run_tidy_sources(self.root, "macos-clang-development", ["apps/editor/src/controller.cpp"])
             runner.assert_not_called()
 
+    def test_generated_sources_come_from_custom_commands_only(self):
+        listing = "\n".join((
+            "modules/a/generated/table.hpp: CUSTOM_COMMAND",
+            "/checkout/out/build/modules/a/generated/table.hpp: CUSTOM_COMMAND",
+            "/checkout/generated/registry.cpp: CUSTOM_COMMAND",
+            "assets/world.lupak: CUSTOM_COMMAND",
+            "CMakeFiles/a.dir/a.cpp.o: CXX_COMPILER__a_RelWithDebInfo",
+            "generate_tables: phony",
+            "build.ninja: RERUN_CMAKE"))
+        self.assertEqual(engine.generated_cxx_files(listing, Path("/checkout/out/build")),
+                         ["/checkout/generated/registry.cpp", "modules/a/generated/table.hpp"])
+
+    def build_generated(self, stdout, returncode=0):
+        listing = subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="ninja: error: loading 'build.ninja'")
+        with patch.object(engine.subprocess, "run", return_value=listing), \
+                patch.object(engine, "cmake_build") as build, contextlib.redirect_stdout(io.StringIO()):
+            engine.build_generated_sources(self.root, "linux-clang-development")
+        return [call.args[2] for call in build.call_args_list]
+
+    def test_generated_source_build_names_every_file_in_bounded_commands(self):
+        names = [f"generated/{index:04}.h" for index in range(engine.MAX_GENERATED_TARGETS_PER_BUILD + 1)]
+        commands = self.build_generated("".join(f"{name}: CUSTOM_COMMAND\n" for name in names))
+        self.assertEqual(len(commands), 2)
+        self.assertTrue(all(command[0] == "--target" for command in commands))
+        self.assertEqual([name for command in commands for name in command[1:]], names)
+
+    def test_generated_source_build_fails_without_a_usable_build_graph(self):
+        with self.assertRaisesRegex(engine.EngineError, "loading 'build.ninja'"):
+            self.build_generated("", returncode=1)
+        with self.assertRaisesRegex(engine.EngineError, "generates no C\\+\\+ file"):
+            self.build_generated("a.o: CXX_COMPILER__a\n")
+
+    def test_generated_source_option_selects_the_targets_itself(self):
+        arguments = engine.make_parser().parse_args(["build", "--generated-sources", "linux-clang-development"])
+        self.assertTrue(arguments.generated_sources)
+        self.assertEqual((arguments.preset, arguments.extra), ("linux-clang-development", []))
+        arguments.extra = ["--target", "ludus_editor"]
+        with patch.object(engine, "ensure_bootstrap_for_preset"), patch.object(engine, "cmake_configure"), \
+                patch.object(engine, "cmake_build") as build:
+            with self.assertRaisesRegex(engine.EngineError, "selects its own targets"):
+                engine.command_build(arguments)
+        build.assert_not_called()
+
     def test_listed_source_process_failure_preserves_all_diagnostics(self):
         self.listed_source_fixture()
         analyzer = self.root / "fake-tidy"
@@ -1735,6 +1778,21 @@ class MacosReferencePlanTests(unittest.TestCase):
         # Same configure as the native job, so both use one compiler cache.
         configure = native["build"].run.split("out/host-tools/venv/bin/cmake --build", 1)[0]
         self.assertTrue(reference["build"].run.startswith(configure))
+
+    def test_offline_tools_read_the_reference_captures_back(self):
+        plan = {check.id: check for check in ci_checks.load_plan(self.ROOT / "scripts/ci/macos_reference.py")}
+        directory = plan["reference-tests"].env["LUDUS_REFERENCE_HDR_DIRECTORY"]
+        self.assertIn('mkdir -p "$LUDUS_REFERENCE_HDR_DIRECTORY"', plan["reference-tests"].run)
+        for tool in ("reference-hdr", "compare-render"):
+            with self.subTest(tool=tool):
+                self.assertIn(f"scripts/python/check_reference_hdr.py {tool} ", plan[tool].run)
+                self.assertIn(f'--directory "{directory}"', plan[tool].run)
+                # A failed reference case must not hide the result for the files that were saved.
+                self.assertEqual(plan[tool].needs, ("build",))
+        # Without the coverage check, skipped optical cases would leave a passing comparison of geometric files.
+        self.assertIn("--require-gpu-settings", plan["compare-render"].run)
+        # compare-render reports a skip without them, which this job must not accept.
+        self.assertIn("pip install numpy Pillow", plan["compare-render"].run)
 
     def test_reference_job_runs_its_plan_and_never_saves_the_shared_cache(self):
         workflow = (self.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")

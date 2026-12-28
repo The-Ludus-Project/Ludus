@@ -186,6 +186,11 @@ public:
     [[nodiscard]] QString GetHierarchyParent(const QJsonObject& entity) const;
     /// Resolve an accepted transform-only hinge chain. An empty key gives identity.
     [[nodiscard]] foundation::math::TransformTRS GetHingeToWorld(QString key) const;
+    /// Placement of an entity whose transform component the World's preview descriptor names.
+    /// @param binding The descriptor's transform binding: its `component` and semantic `properties` names.
+    /// @param components The entity's component values.
+    /// @return Position, rotation, scale and an identity basis, or an empty object when either input has none.
+    [[nodiscard]] static QJsonObject MakeBoundPlacement(const QJsonObject& binding, const QJsonObject& components);
     /// Local gizmo and sequence placement for a scene slot, built-in primitive or hinge.
     [[nodiscard]] QJsonObject GetObjectPlacement(const QJsonObject& entity) const;
     [[nodiscard]] static QJsonArray MakeGizmoDegrees(foundation::math::Quaternion rotationMesh);
@@ -219,9 +224,16 @@ public:
     /// @param generatedEntities Complete authored entity records the import adds beside the cooked
     /// objects in the same transaction, such as MakeImportedApertures' apertures. A record whose ID
     /// an entity already has is skipped, so a reimport keeps that entity and its edits.
-    [[nodiscard]] bool
-    ImportScene(const QJsonObject& level, QString& outError, const QJsonArray& generatedEntities = {});
+    /// @param importPlan SceneCook's import_plan for a glTF source, or empty. It refreshes the mesh, material and
+    /// source record of the entities it matched, hidden ones included, and adds the components the source declares;
+    /// see ApplyImportPlan.
+    [[nodiscard]] bool ImportScene(const QJsonObject& level,
+                                   QString& outError,
+                                   const QJsonArray& generatedEntities = {},
+                                   const QJsonObject& importPlan = {});
     [[nodiscard]] QJsonObject SceneLevel() const;
+    /// Level objects of the hidden instances that SceneLevel() leaves out, so an import can match them too.
+    [[nodiscard]] QJsonArray GetHiddenSceneObjects() const;
     /// Map all current and future slots of a logical source material in one World history entry.
     [[nodiscard]] bool MapSceneMaterial(const QString& source, const QString& replacement, QString& outError);
     /// Create or replace the material that stands in for an imported material in every current and future slot that

@@ -4915,7 +4915,8 @@ Status Renderer::PrepareView(Snapshot handle,
     {
         return Status::InvalidDescription;
     }
-    if (math::IsFinite(description.LodHysteresis) == false || description.LodHysteresis < 0 ||
+    if (math::IsFinite(description.MaximumTerrainErrorMetres) == false || description.MaximumTerrainErrorMetres < 0 ||
+        math::IsFinite(description.LodHysteresis) == false || description.LodHysteresis < 0 ||
         description.LodHysteresis > 0.5F ||
         (description.EnableLod && (description.LodWidth == 0 || description.LodHeight == 0)))
     {
@@ -5135,13 +5136,12 @@ Status Renderer::PrepareView(Snapshot handle,
                 }
             }
             else if (pass == Layer::Opaque && description.Reference == false && description.ShadowCasters == false &&
-                     description.EnableLod == true && description.OrthographicCamera == false &&
-                     mState->IsTransparent == false)
+                     description.EnableLod == true && mState->IsTransparent == false)
             {
                 candidate.Terrain = internal::SelectTerrainRange(mState->MeshRecords[item.MeshSlot].Levels,
                                                                  item.Bounds,
-                                                                 description.CameraPosition,
-                                                                 description.LodHeight);
+                                                                 item.Input,
+                                                                 description);
                 candidate.Coarse = candidate.Terrain.Count != 0;
             }
         }
@@ -5231,6 +5231,8 @@ Status Renderer::PrepareView(Snapshot handle,
         const auto& item = snapshot->Items[candidate.Item].Input;
         instances[i] = candidate.Data;
         result.LodObjects += candidate.Coarse ? 1U : 0U;
+        result.TerrainErrorMetres = math::Max(result.TerrainErrorMetres, candidate.Terrain.ErrorMetres);
+        result.TerrainErrorPixels = math::Max(result.TerrainErrorPixels, candidate.Terrain.ErrorPixels);
         if (candidate.MaterialSlot != NO_MATERIAL && mState->Materials[candidate.MaterialSlot].Lit)
         {
             const auto& material = mState->Materials[candidate.MaterialSlot];
@@ -7058,9 +7060,9 @@ Status Renderer::Release(ShadowAtlas& handle) noexcept
 
 namespace ludus::graphics::renderer
 {
-namespace
+namespace internal
 {
-void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPreparation) noexcept
+void RunGpuPreviewScenePreparation(GpuPreviewScenePreparation& inoutPreparation) noexcept
 {
     LUDUS_PROFILE_SCOPE(GpuPreviewScenePreparation);
     if (inoutPreparation.IsSourcePending == true)
@@ -7155,7 +7157,7 @@ void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPr
     }
     inoutPreparation.Result = status;
 }
-} // namespace
+} // namespace internal
 
 Status Renderer::prepareGpuPreviewCamera(GpuPreview handle,
                                          const ViewDescription& camera,
@@ -7170,9 +7172,22 @@ Status Renderer::prepareGpuPreviewCamera(GpuPreview handle,
         return Status::NotReady;
     }
     internal::GpuPreviewRecord& job = *jobOrNull;
+    if (AreExternalInputsBindable(*mState->GpuPreview,
+                                  inputs.ExternalInputs,
+                                  {job.GraphBuffers.GetData(), job.GraphBuffers.GetSize()},
+                                  job.RayPathCapture) == false)
+    {
+        return Status::InvalidDescription;
+    }
     StaticArray<rhi::RasterBindingResource, internal::GPU_PREVIEW_COMPUTE_BINDING_CAPACITY> bindings{};
-    // The camera update replaces the uniform and the failure summary; every other binding is the job's.
-    static_cast<void>(MakeGpuComputeBindings(*mState->GpuPreview, job, job.Parameters, job.Failures, bindings));
+    // The camera update replaces the uniform, the failure summary and the external inputs; every other binding is the
+    // job's.
+    static_cast<void>(MakeGpuComputeBindings(*mState->GpuPreview,
+                                             job,
+                                             job.Parameters,
+                                             job.Failures,
+                                             inputs.ExternalInputs,
+                                             bindings));
     if (sizeof(internal::GpuPreviewUniform) > mState->GpuPreview->Options.GpuByteBudget - mState->GpuPreview->GpuBytes)
     {
         return Status::CapacityExceeded;
@@ -7189,6 +7204,7 @@ Status Renderer::prepareGpuPreviewCamera(GpuPreview handle,
     job.HasPendingCamera = status == Status::Ready || status == Status::Pending;
     if (job.HasPendingCamera == true)
     {
+        job.PendingExternalInputs = inputs.ExternalInputs;
         job.GpuBytes += sizeof(internal::GpuPreviewUniform);
         mState->GpuPreview->GpuBytes += sizeof(internal::GpuPreviewUniform);
     }
@@ -7209,6 +7225,8 @@ void Renderer::commitGpuPreviewCamera(GpuPreview handle) noexcept
     static_cast<void>(rhi::Destroy(mState->Device, job.Parameters));
     static_cast<void>(rhi::Destroy(mState->Device, job.Failures));
     job.CameraUpdate.Commit(job.Uniform, job.Parameters, job.ComputeBindings, job.Failures);
+    job.ExternalInputs = job.PendingExternalInputs;
+    job.PendingExternalInputs = {};
     // The bands copied the previous camera's uniform; RenderGraph prepares them again for the new one.
     internal::ReleaseGpuPreviewTiles(mState->Device, *mState->GpuPreview, job);
     job.HasPendingCamera = false;
@@ -7228,6 +7246,7 @@ void Renderer::discardGpuPreviewCamera(GpuPreview handle) noexcept
         mState->GpuPreview->GpuBytes -= sizeof(internal::GpuPreviewUniform);
         job.HasPendingCamera = false;
     }
+    job.PendingExternalInputs = {};
     job.CameraUpdate.Reset();
 }
 Status Renderer::prepareGpuPreviewTile(GpuPreview handle,
@@ -7308,7 +7327,8 @@ Status Renderer::prepareGpuPreviewTile(GpuPreview handle,
             return ready;
         }
         StaticArray<rhi::RasterBindingResource, internal::GPU_PREVIEW_COMPUTE_BINDING_CAPACITY> bindings{};
-        const usize bindingCount = MakeGpuComputeBindings(state, job, tiles.Parameters, job.Failures, bindings);
+        const usize bindingCount =
+            MakeGpuComputeBindings(state, job, tiles.Parameters, job.Failures, job.ExternalInputs, bindings);
         const Status bound = rhi::CreateBindingSet(mState->Device,
                                                    GetGpuComputeLayout(state, job),
                                                    {bindings.GetData(), bindingCount},

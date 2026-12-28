@@ -1,5 +1,7 @@
 #include "cooked_scene.h"
 
+#include <ludus/content/foliage_format/limits.h>
+#include <ludus/content/foliage_pages/foliage_pages.h>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/transform.hpp>
@@ -25,7 +27,95 @@ rhi::TextureCpuContent GetTexture(const resources::SceneDefinition& scene, uint3
             texture.Height,
             texture.IsLinear == true ? rhi::RasterFormat::Rgba8Unorm : rhi::RasterFormat::Rgba8Srgb};
 }
+/// Ceiling of one species variant's resident page and placement arrays. The decoder already bounds the page set.
+constexpr usize MAX_FOLIAGE_STAND_BYTES = usize{256} * 1024 * 1024;
+/// Highest unused source ID at or below the candidate, so a foliage item never repeats an object's identity.
+uint64 FindFreeSourceId(const resources::SceneDefinition& scene, uint64 candidate) noexcept
+{
+    bool isUsed = true;
+    while (isUsed == true)
+    {
+        isUsed = false;
+        for (const resources::SceneObject& object : scene.Objects)
+        {
+            if (object.SourceId == candidate)
+            {
+                isUsed = true;
+                --candidate;
+                break;
+            }
+        }
+    }
+    return candidate;
+}
 } // namespace
+bool CookedSceneInputs::appendFoliage(const resources::SceneDefinition& scene) noexcept
+{
+    namespace foliage_pages = content::foliage_pages;
+    if (FoliageStands.TryResize(scene.FoliageParts.GetSize()) == false)
+    {
+        return false;
+    }
+    uint64 sourceId = ~uint64{0};
+    for (usize index = 0; index < scene.FoliageParts.GetSize(); ++index)
+    {
+        const resources::SceneFoliagePart& part = scene.FoliageParts[index];
+        for (usize previous = 0; previous < index && FoliageStands[index].Get() == nullptr; ++previous)
+        {
+            const resources::SceneFoliagePart& other = scene.FoliageParts[previous];
+            if (other.Set == part.Set && other.SpeciesKey == part.SpeciesKey && other.Variant == part.Variant &&
+                other.IsCosmetic == part.IsCosmetic)
+            {
+                FoliageStands[index] = FoliageStands[previous];
+            }
+        }
+        if (FoliageStands[index].Get() == nullptr)
+        {
+            const resources::SceneFoliageSet& set = scene.FoliageSets[part.Set];
+            foliage_pages::FoliagePageSetView pages;
+            foliage_pages::FoliagePageDiagnostic diagnostic;
+            if (foliage_pages::ReadFoliagePageSet(set.Pages.AsView(),
+                                                  { .DomainId = set.DomainId, .TerrainRevision = set.TerrainRevision },
+                                                  {},
+                                                  pages,
+                                                  diagnostic) != foliage_pages::FoliagePageStatus::Ok)
+            {
+                return false;
+            }
+            const rr::FoliageExtraction extraction
+            {
+                .SpeciesKey = part.SpeciesKey,
+                .Variant = static_cast<uint16>(part.Variant),
+                .SampleMetres = set.SampleMetres,
+                .OriginWorld = set.OriginWorld,
+                .MaximumBytes = MAX_FOLIAGE_STAND_BYTES,
+                .MaximumPages = content::foliage_format::MAX_PAGES,
+                .IsCosmetic = part.IsCosmetic,
+            };
+            rr::FoliageResidency residency;
+            if (rr::ExtractFoliage(pages, extraction, FoliageStands[index], residency) != rhi::RasterStatus::Ready)
+            {
+                return false;
+            }
+            FoliagePlacements += residency.Placements;
+        }
+        uint32& materialIndex = MaterialBindings[scene.Objects.GetSize() + index];
+        materialIndex = part.Material;
+        rr::RenderGraphItem item;
+        sourceId = FindFreeSourceId(scene, sourceId);
+        item.SourceId = sourceId--;
+        item.MeshIndex = part.Mesh;
+        item.MaterialOverrides = {&materialIndex, 1};
+        item.FoliageOrNull = &FoliageStands[index];
+        item.FoliageLodMesh = part.LodPixels > 0 ? part.LodMesh : 0;
+        item.FoliageLodPixels = part.LodPixels;
+        if (Items.TryAdd(item) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 bool CookedSceneInputs::Build(const resources::SceneDefinition& scene,
                               BorrowedView<const uint64> rasterUnshadowedLightIds) noexcept
 {
@@ -75,7 +165,7 @@ bool CookedSceneInputs::Build(const resources::SceneDefinition& scene,
             return false;
         }
     }
-    if (MaterialBindings.TryResize(scene.Objects.GetSize()) == false)
+    if (MaterialBindings.TryResize(scene.Objects.GetSize() + scene.FoliageParts.GetSize()) == false)
     {
         return false;
     }
@@ -128,6 +218,10 @@ bool CookedSceneInputs::Build(const resources::SceneDefinition& scene,
         {
             return false;
         }
+    }
+    if (appendFoliage(scene) == false)
+    {
+        return false;
     }
     for (const resources::SceneLight& source : scene.Lights)
     {

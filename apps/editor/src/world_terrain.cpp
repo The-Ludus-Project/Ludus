@@ -9,6 +9,7 @@
 
 #include "internal/preview_geometry.h"
 #include "internal/world_document.h"
+#include "internal/world_foliage.h"
 #include "internal/world_terrain_stroke.h"
 #include "internal/world_terrain_surface.h"
 #include "internal/world_terrain_waterways.h"
@@ -44,6 +45,7 @@ constexpr int32 WATERWAYS_TERRAIN_VERSION = 7;
 constexpr int32 ROUTES_TERRAIN_VERSION = 8;
 constexpr int32 LANDFORMS_TERRAIN_VERSION = 9;
 constexpr int32 LAYERED_TERRAIN_VERSION = 10;
+constexpr int32 FOLIAGE_TERRAIN_VERSION = 11;
 constexpr QLatin1StringView PAINT_STROKES_FIELD("paintStrokes");
 constexpr qsizetype MAX_TERRAIN_STROKES = 16;
 constexpr int64 MAX_TERRAIN_HEIGHTMAP_FILE_BYTES = int64{64} * 1024;
@@ -152,6 +154,10 @@ QLatin1StringView GetTerrainStrokeField(const QJsonObject& recipe)
 
 int32 GetTerrainRecipeVersion(const QJsonObject& recipe)
 {
+    if (recipe.contains(TERRAIN_FOLIAGE_FIELD) == true)
+    {
+        return FOLIAGE_TERRAIN_VERSION;
+    }
     if (recipe.contains(TERRAIN_LAYERS_FIELD) == true)
     {
         return LAYERED_TERRAIN_VERSION;
@@ -369,8 +375,11 @@ bool ReadTerrainPayload(const QJsonObject& recipe, TerrainPayload& inoutPayload,
         }
     }
     // The build ignores planned routes; reading them here only refuses a payload the editor cannot show.
+    // Foliage grows on the finished build, so only its payload is checked here as well.
     TerrainRouteSettings routes;
-    return ReadTerrainLandforms(recipe, inoutPayload.Landforms, outError) == true &&
+    WorldFoliageSettings foliage;
+    return ReadWorldFoliage(recipe, foliage, outError) == true &&
+           ReadTerrainLandforms(recipe, inoutPayload.Landforms, outError) == true &&
            ReadTerrainWaterways(recipe, inoutPayload.Waterways, outError) == true &&
            ReadTerrainRoutes(recipe, routes, outError) == true &&
            ReadTerrainRules(recipe, inoutPayload.Materials, outError) == true &&
@@ -560,6 +569,7 @@ qsizetype CountTerrainPayloadFields(const QJsonObject& recipe)
            static_cast<qsizetype>(recipe.contains(SCULPT_STROKES_FIELD)) +
            static_cast<qsizetype>(recipe.contains(PAINT_STROKES_FIELD)) +
            static_cast<qsizetype>(recipe.contains(TERRAIN_RULES_FIELD)) +
+           static_cast<qsizetype>(recipe.contains(TERRAIN_FOLIAGE_FIELD)) +
            static_cast<qsizetype>(recipe.contains(TERRAIN_LAYERS_FIELD)) +
            static_cast<qsizetype>(recipe.contains(TERRAIN_WATERWAYS_FIELD)) +
            static_cast<qsizetype>(recipe.contains(TERRAIN_LANDFORMS_FIELD)) +
@@ -906,12 +916,14 @@ bool BuildTerrainParts(const QJsonObject& recipe,
             {
                 const uint32 corner = z * columns + x;
                 const uint32 nextRow = corner + columns;
+                // The (0,0)-(1,1) diagonal of docs/architecture/terrain.md, so contact queries, foliage roots and
+                // the drawn ground agree between samples as well as on them.
                 mesh.Indices.append(corner);
                 mesh.Indices.append(nextRow);
-                mesh.Indices.append(corner + 1);
-                mesh.Indices.append(corner + 1);
-                mesh.Indices.append(nextRow);
                 mesh.Indices.append(nextRow + 1);
+                mesh.Indices.append(corner);
+                mesh.Indices.append(nextRow + 1);
+                mesh.Indices.append(corner + 1);
             }
         }
     }

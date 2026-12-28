@@ -60,7 +60,7 @@ binding order, reflection or render-graph execution.
 | --- | --- | --- |
 | LUSL | `FormatSource` in `modules/tooling/shader_language/src/formatter.cpp` packs calls and returns verified whitespace edits and protected spans. `formatter_tests.cpp` checks repeat formatting. | Extend the shared library with layout choices, ranges, diagnostics and an edit map. Use it from `luslc format`, LSP and the editor. |
 | Slang | `scripts/python/ludus_tools/slang_format.py` holds the style translation and syntax guards. The editor, repository checks and installed SDK run it. `tests/slang_format/cases.json` checks that they agree. | Add ranges with SF6. Keep C++ policy independent. |
-| Editor | `FormatLuslDocument` in `apps/editor/src/lusl_formatting.cpp` replaces the entire buffer and clamps offsets. | Send both shader paths through the same revision-checked edit transaction. |
+| Editor | `FormatLuslDocument` in `apps/editor/src/lusl_formatting.cpp` publishes whitespace edits and maps each view's cursors and folds by token. Slang edits still use the clang-format replacements. | Send both shader paths through the same revision-checked edit transaction. |
 | SDK and CI | The installed `luslc` can check or write sources. Projects can include generated views and copied templates. | Ship the resolver with the tools. Resolve from each authored file and avoid mass rewrites of existing packages. |
 
 A local probe with clang-format 23.1.3 reproduced the three-line layout
@@ -551,6 +551,14 @@ view and a non-ASCII prefix. Check the main workspace and shader tabs.
 Expose equivalent range edits over LSP with the negotiated position encoding.
 The CLI, editor and LSP must agree for the same language, contents, root,
 style, range and tool version.
+
+**Delivered for LUSL (SF6).** The commands, both default shortcuts, `luslc format
+--range` and the LSP range requests are implemented; see
+[Format a selection or statement](../modules/tooling/shader-language.md#format-a-selection-or-statement)
+and [Format shader source](../development/render-graph-authoring.md#format-shader-source).
+`CodeWhitespaceMap` pairs the two texts token by token, so each view maps its own
+cursors, folds and scroll position on the edit, Undo and Redo. **Remaining.** Slang
+ranges need a range request in the [Slang adapter](#slang-adapter).
 
 ## Automatic formatting
 

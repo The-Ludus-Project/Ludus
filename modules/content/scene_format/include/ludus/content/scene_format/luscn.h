@@ -114,9 +114,11 @@ inline constexpr uint32 VERSION_22 = 22;
 inline constexpr usize TERRAIN_LAYER_MAP_COUNT = 3;
 /// Version 23 admits analytic half-planes (ANALYTIC_HALF_PLANE) in the version 21 trailer.
 inline constexpr uint32 VERSION_23 = 23;
-/// Version 24 admits planar masks (ANALYTIC_PLANAR_MASK) in the version 21 trailer and ends with a PlanarMaskRecord for
-/// each of them, in surface order.
+/// Version 24 appends cooked foliage (FoliageTableRecord) after the version 21 trailer.
 inline constexpr uint32 VERSION_24 = 24;
+/// Version 25 admits planar masks (ANALYTIC_PLANAR_MASK) in the version 21 trailer. A PlanarMaskRecord for each of
+/// them, in surface order, follows the analytic surfaces and precedes the version 24 foliage, which may be empty.
+inline constexpr uint32 VERSION_25 = 25;
 /// Earliest typed bundle version that can store a validated material model.
 [[nodiscard]] constexpr uint32 GetMaterialModelBundleVersion(MaterialModel model) noexcept
 {
@@ -241,7 +243,7 @@ inline constexpr float32 MAX_EMISSION = 10000.0F;
 struct Header final
 {
     char Magic[8];        ///< MAGIC.
-    uint32 Version;       ///< VERSION_1 through VERSION_24.
+    uint32 Version;       ///< VERSION_1 through VERSION_25.
     uint32 MeshCount;     ///< 1..BundleLimits::Meshes of the version.
     uint32 MaterialCount; ///< 1..BundleLimits::Materials of the version.
     uint32 TextureCount;  ///< 0..BundleLimits::Textures of the version.
@@ -461,13 +463,53 @@ struct AnalyticSurfaceRecord final
     float32 Linear[ANALYTIC_LINEAR_COMPONENTS];
     float32 Translation[ANALYTIC_TRANSLATION_COMPONENTS]; ///< World translation in metres.
 };
-/// Version 24 openings of one planar mask. The decoded PlanarMask must be valid (FindPlanarMaskProblem).
+/// Version 25 openings of one planar mask. The decoded PlanarMask must be valid (FindPlanarMaskProblem).
 struct PlanarMaskRecord final
 {
     uint32 OpeningCount; ///< PlanarMask::OpeningCount.
     uint32 Flags;        ///< PlanarMask::Flags.
     /// Lower and upper end of each opening in local units; zero for an unbounded end and an unused opening.
     float32 Ends[MAX_PLANAR_MASK_BOUNDARIES];
+};
+/// Number of float32 components in FoliageSetRecord::OriginWorld.
+inline constexpr usize FOLIAGE_ORIGIN_COMPONENTS = 3;
+/// FoliagePartRecord::Flags bit: camera density may thin these placements. Shadow views keep every caster.
+inline constexpr uint32 FOLIAGE_PART_COSMETIC = 1;
+/// Version 24 trailer after the analytic surfaces: SetCount sets, each followed by its page bytes, then PartCount
+/// FoliagePartRecords.
+struct FoliageTableRecord final
+{
+    uint32 SetCount;  ///< 0..MAX_FOLIAGE_SETS.
+    uint32 PartCount; ///< 0..MAX_FOLIAGE_PARTS.
+};
+/// Version 24 cooked foliage of one terrain, followed by PageBytes bytes of one canonical LUFOL page set
+/// (ludus/content/foliage_format/lufol.h). The set names the terrain generation its pages must match.
+struct FoliageSetRecord final
+{
+    uint64 SourceId;                                ///< Stable nonzero identity unique among foliage sets.
+    uint64 DomainId;                                ///< Nonzero lattice domain the page set must carry.
+    uint64 TerrainRevision;                         ///< Terrain revision the page set must carry.
+    float32 SampleMetres;                           ///< Positive horizontal metres per terrain sample.
+    float32 OriginWorld[FOLIAGE_ORIGIN_COMPONENTS]; ///< World position of the lattice origin at height zero, metres.
+    uint32 PageBytes;                               ///< Bytes of the page set that follows, at least one.
+};
+/// Serialized bytes of a FoliageSetRecord, without host padding.
+inline constexpr usize FOLIAGE_SET_RECORD_BYTES =
+    3 * sizeof(uint64) + (1 + FOLIAGE_ORIGIN_COMPONENTS) * sizeof(float32) + sizeof(uint32);
+/// 32-bit fields of a FoliagePartRecord after its species key.
+inline constexpr usize FOLIAGE_PART_WORD_COUNT = 8;
+/// Version 24 mesh part drawn at every placement of one species variant.
+struct FoliagePartRecord final
+{
+    uint64 SpeciesKey; ///< Species key the set's page set lists.
+    uint32 Set;        ///< Index into the foliage sets.
+    uint32 Variant;    ///< Variant below the species' variant count.
+    uint32 Mesh;       ///< Index into the meshes.
+    uint32 Material;   ///< Index into the materials.
+    uint32 LodMesh;    ///< Coarse mesh index; equals Mesh when LodPixels is zero.
+    float32 LodPixels; ///< Projected diameter below which LodMesh replaces Mesh; zero keeps Mesh.
+    uint32 Flags;      ///< FOLIAGE_PART_COSMETIC or zero.
+    uint32 Reserved;   ///< Zero.
 };
 
 /// Fixed triangle chart tile width: a two-texel interior and one-texel gutter.
@@ -588,12 +630,19 @@ static_assert(offsetof(AnalyticSurfaceRecord, Kind) == sizeof(uint64) &&
                   offsetof(AnalyticSurfaceRecord, Translation) + sizeof(AnalyticSurfaceRecord::Translation));
 static_assert(offsetof(PlanarMaskRecord, Ends) == 2 * sizeof(uint32) &&
               sizeof(PlanarMaskRecord) == offsetof(PlanarMaskRecord, Ends) + sizeof(PlanarMaskRecord::Ends));
+static_assert(sizeof(FoliageTableRecord) == 2 * sizeof(uint32));
+static_assert(offsetof(FoliageSetRecord, SampleMetres) == sizeof(FoliageSetRecord::SourceId) +
+                                                              sizeof(FoliageSetRecord::DomainId) +
+                                                              sizeof(FoliageSetRecord::TerrainRevision) &&
+              offsetof(FoliageSetRecord, PageBytes) + sizeof(uint32) == FOLIAGE_SET_RECORD_BYTES);
+static_assert(offsetof(FoliagePartRecord, Set) == sizeof(uint64) &&
+              sizeof(FoliagePartRecord) == sizeof(uint64) + FOLIAGE_PART_WORD_COUNT * sizeof(uint32));
 static_assert(MAGIC.size() == sizeof(Header::Magic));
 
 /// True for a version this header describes.
 [[nodiscard]] constexpr bool IsSupportedVersion(uint32 version) noexcept
 {
-    return version >= VERSION_1 && version <= VERSION_24;
+    return version >= VERSION_1 && version <= VERSION_25;
 }
 /// True when the version carries version 3 material emission terms, object source
 /// IDs and the lighting trailer (versions 3 through 15).
@@ -634,12 +683,17 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 {
     return version >= VERSION_21;
 }
+/// True when the bundle ends with cooked foliage (FoliageTableRecord).
+[[nodiscard]] constexpr bool HasFoliage(uint32 version) noexcept
+{
+    return version >= VERSION_24;
+}
 /// True for an AnalyticSurfaceRecord::Kind that a bundle version admits.
 [[nodiscard]] constexpr bool IsAnalyticSurfaceKind(uint32 version, uint32 kind) noexcept
 {
     return (HasAnalyticSurfaces(version) == true && (kind == ANALYTIC_SPHERE || kind == ANALYTIC_PLANE)) ||
            (version >= VERSION_23 && kind == ANALYTIC_HALF_PLANE) ||
-           (version >= VERSION_24 && kind == ANALYTIC_PLANAR_MASK);
+           (version >= VERSION_25 && kind == ANALYTIC_PLANAR_MASK);
 }
 /// Decode and assembly ceilings for a supported version. Versions 5-11 admit
 /// combined World bundles. A single-source best-effort cook uses IMPORT_LIMITS.

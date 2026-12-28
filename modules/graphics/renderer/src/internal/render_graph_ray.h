@@ -10,6 +10,19 @@ class RenderGraph;
 
 namespace ludus::graphics::renderer::internal
 {
+/// Extent and accumulation of one graph ray launch, for the GPU job and the CPU dispatch alike.
+struct GraphRayLaunch final
+{
+    foundation::uint32 Width = 0;               ///< Image pixels per row; one for work items.
+    foundation::uint32 Height = 0;              ///< Image rows; one for work items.
+    foundation::uint32 WorkItemCount = 0;       ///< Buffer-only launch items; zero for an image launch.
+    foundation::uint32 AccumulationSamples = 0; ///< Sample limit; zero accumulates without an authored limit.
+};
+/// Describe the view of a graph ray launch to the shared scene packing. The caller sets Seed.
+/// @return Whether the camera has a supported (conventional, finite) depth range; outDescription is unchanged if not.
+[[nodiscard]] bool TryMakeGraphRayCapture(const ViewDescription& camera,
+                                          const GraphRayLaunch& launch,
+                                          ReferenceCaptureDescription& outDescription) noexcept;
 /// One immutable ray invocation's scene inputs and owned GPU job.
 /// The borrowed renderer context outlives this owner. All calls use the RHI owner
 /// thread between frames. Sequence command ownership belongs to the graph Scene.
@@ -65,11 +78,15 @@ public:
     [[nodiscard]] foundation::uint32 GetLightCount() const noexcept;
     // Borrow the job's failure summary for the current camera history. Unsupported when the kernel declares none.
     [[nodiscard]] rhi::RasterStatus GetFailures(rhi::BufferHandle& outBuffer) const noexcept;
-    // Stage a camera with the pass's effective display exposure and sample limit; zero disables either.
-    [[nodiscard]] rhi::RasterStatus PrepareCamera(const ViewDescription& camera,
-                                                  foundation::uint64 revision,
-                                                  foundation::float32 toneMappingExposure,
-                                                  foundation::uint32 accumulationSamples) noexcept;
+    // Stage a camera with the pass's effective display exposure and sample limit; zero disables either. The camera's
+    // samples read externalInputs, which fill the slots that Initialize's invocation filled.
+    [[nodiscard]] rhi::RasterStatus PrepareCamera(
+        const ViewDescription& camera,
+        foundation::uint64 revision,
+        foundation::float32 toneMappingExposure,
+        foundation::uint32 accumulationSamples,
+        const foundation::StaticArray<GpuPreviewGraphBuffer, content::render_graph_format::MAX_PASS_EXTERNAL_INPUTS>&
+            externalInputs) noexcept;
     [[nodiscard]] rhi::RasterStatus PollCamera() noexcept;
     void CommitCamera() noexcept;
     void DiscardCamera() noexcept;

@@ -84,9 +84,10 @@ records source evidence and explicit departures.
 [Roadmap #3947](https://github.com/The-Ludus-Project/Ludus/issues/3947) covers ordinary rendering,
 headless jobs and debugging. This section is the execution contract. The offline package
 builder and [`Ludus::RenderGraphCpu`](../modules/graphics/render-graph-cpu.md), which runs
-ordered compute passes over host memory, are available today. Rasterization, scene queries
-and whole configurations are not, and there is no CPU device selector in the shipping
-player, CLI or Editor yet.
+ordered compute passes over host memory, are available today. So are
+[scene compute passes](../modules/graphics/render-graph-cpu.md#run-scene-compute-passes) with
+ComputeBvh or TriangleLoop queries. Rasterization and whole configurations are not, and there
+is no CPU device selector in the shipping player, CLI or Editor yet.
 
 ### One graph across devices
 
@@ -184,6 +185,7 @@ rasterizer nor the graph scheduler.
 - **Scene compute and rays.** Bind the same frozen scene records. Dispatch the existing
   launch, intersection, miss, visibility and shading logic with ComputeBvh or TriangleLoop
   as permitted. Preserve failures and query limits. Record traversal and device in evidence.
+  Reflect Buffer record layouts for the CPU exactly as for a GPU, so both address the same bytes.
 - **Frames.** Join producers before consumers and reuse storage only after the final reader.
   Implement operations such as Accumulate and ToneMap with the specified formats. Stage
   next-frame writes separately from committed history. Cancel between bounded chunks,
@@ -608,7 +610,9 @@ Reuse [graph assignments](#world-and-scene-graph-bindings),
 and [named buffer access](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name).
 WD1 resolves queries and WD2 [packs typed host rows](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values).
 WD3 [refreshes host records](../development/render-graph-authoring.md#refresh-world-data-after-world-transforms)
-from committed changes. GPU publication, named ports and Editor authoring remain planned.
+from committed changes. WD4 [publishes them to the GPU](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
+across frames in flight. WD5 [binds published records to named inputs](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input).
+Binding a WD4 snapshot to a named input and Editor authoring remain planned.
 A resource grant authorizes access. A variable can name a revision, but it
 cannot carry an RHI handle into project code.
 
@@ -616,8 +620,8 @@ cannot carry an RHI handle into project code.
 
 WD1 provides selection in the [World Query window](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches)
 and through `Ludus::ContentIdentity`. `Ludus::WorldData` schedules extraction for
-one record per match. Element expansion and GPU publication below remain separate
-delivery steps.
+one record per match, and `Ludus::WorldDataPublication` uploads the records.
+Element expansion below remains a separate delivery step.
 
 Include `<ludus/content/identity_records/world_query.h>` and use
 `ludus::content::identity_records::ResolveWorldQuery`. Supply borrowed
@@ -697,8 +701,8 @@ and need no separate GPU pass or intermediate buffer per step.
    Write fields explicitly, initialize padding and test sentinel values
    through shader loads. Never infer compatibility from host size or names.
 6. **Publish** one immutable version with element type, active count,
-   capacity, packed storage and source identities. The proposed
-   `GetActiveCount()` travels with the binding. `GetCount()` remains allocated
+   capacity, packed storage and source identities.
+   [`GetActiveCount()`](#bind-a-named-read-only-input) travels with the binding. `GetCount()` remains allocated
    capacity. Bound loops and checked loads by the active range. For an empty
    set, bind a valid empty view with zero active elements. Reject overflow
    without truncation and offer to narrow the selection or explicitly raise
@@ -770,6 +774,46 @@ checked revision dependencies. A late or failed corner upload must never
 pair new edges with old corners. Retain the last complete view with its
 revision and report the pending or failed replacement. A frozen capture
 keeps its original bindings until its last reader finishes.
+
+### Bind a named read-only input
+
+**Implemented by WD5.** The package declares an external input, and the host
+[publishes its records](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input).
+A `RenderGraphExternalInput` is one immutable upload. It does not select, watch
+or patch anything: extraction and coherent multi-input publication sit above it.
+
+One storage buffer holds a 16-byte header and the packed records. The header is
+`ExternalInputHeader`: active count, capacity and the revision's two words.
+Keeping the count in the same buffer means a frame can never pair new records
+with an old count. The generated view clamps the count to the declared capacity
+and compares every index with it. Shaders that name the binding directly fail to
+build, because that would skip the comparison.
+
+Two compute slots, 18 and 19, hold the inputs of a pass. They are read-only in
+the shader, the binding layout and the graph plan. The plan marks the resource as
+imported, so the graph never allocates, clears or versions it. Passes with a
+different number of inputs use separate kernels.
+
+| Checked at | What |
+| --- | --- |
+| Apply and cook | Declaration version, World Data record, read-only port, compute invocation, inputs per pass and per configuration, WebGPU storage limit |
+| Package load | Table bounds, a layout digest for each cooked kernel target, unique names, no unread row or slot gap |
+| `Publish` | Whole records, active count, buffer range, nonzero revision |
+| `SetExternalInput` | Device, target, layout digest, capacity, expected revision, storage readiness |
+| `Update` | Every declared input has a publication before any pass is recorded |
+
+The digest covers the contract version, record type, stride and fields for one
+shader target. It leaves out the Buffer's name, the header path and the capacity,
+so graphs that name the input differently can share a publication. Capacity is
+compared separately. The host interface identity also leaves external inputs out:
+a running host can accept a graph with a new input and learn from the rejection
+which publication it needs.
+
+Graphs and hosts share ownership of a publication. An accepted `Update` retains
+the publications it prepared, and the RHI retires the buffer after the last
+submission that read it completes. The activation keeps publications by name and
+layout, so a hot-reloaded graph receives the current records without a new
+upload.
 
 ### Schedule construction and updates
 
@@ -852,6 +896,32 @@ combine it with an earlier knife or its earlier visibility geometry.
    capture holds its exact inputs until completion or explicit failure.
    Reset accumulation when a physical input or estimator changes. Display
    and diagnostic reads leave it intact.
+
+`WorldDataPublisher` in `Ludus::WorldDataPublication` implements this for
+record buffers. See the [usage guide](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight).
+Accumulation resets and scene input preparation stay with the host. The RHI
+remains the only lifetime ledger.
+
+| State | Held | Ends when |
+| --- | --- | --- |
+| Waiting | At most one submission, copied to host memory | A newer complete submission replaces it, or it is frozen |
+| Preparing | At most one frozen submission and its uploads | It is published, fails or is cancelled |
+| Drawable | The last complete snapshot | A newer one replaces it. Views and captures keep their own owners |
+
+Each buffer records which rows it is missing. A row stays recorded until an
+upload into that buffer completes, so a buffer two versions behind receives both
+changes. A cancelled upload returns its rows to the record, and a failed one
+discards its buffer.
+The active count is in the same buffer as the records, so a reader cannot pair
+one version's count with another's rows.
+
+Before writing, the publisher skips buffers that a snapshot owns. The RHI then
+refuses any that a binding, graph, transfer or unfinished frame still uses, and
+the publisher tries another. It polls and never waits for the device.
+
+Streams that pack on a worker can lag behind the others. The publisher then
+gathers records for one older revision that every stream represents, instead of
+combining revisions or waiting for all streams to settle.
 
 ### Extend the producer
 
@@ -2948,6 +3018,12 @@ layout and is written when the graph's authored lit shaders reflect that support
 A graph from an earlier package, or one whose ray passes read scene materials,
 rejects a World with layered terrain as `RenderGraphSceneRejection::TerrainLayers`
 and keeps the shown frame. Worlds without layers still draw with earlier packages.
+
+Runtime package version 58 appends the external input table: a contract version,
+stride, capacity, target mask, layout digests and qualified name per input, then
+two input slots per pass. It is written only when a pass reads an
+[external input](#bind-a-named-read-only-input), so other graphs keep their
+package version and bytes.
 
 A [Switch](../development/render-graph-authoring.md#switch-between-color-inputs)
 selects a one-based color input during graph compilation. Structural validation

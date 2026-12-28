@@ -2123,8 +2123,8 @@ Inspect `Code`, `Repair`, `Field` and `Row` before retrying. Pass the active
 target key on every pack. Rebuild the host when the interface identity
 changes, even for a reorder that preserves stride. This operation ends at
 host bytes. To keep them current, [refresh World Data after World transforms](#refresh-world-data-after-world-transforms).
-Live upload and active-count ports have
-[separate delivery steps](../architecture/render-graph-authoring.md#world-data-delivery).
+To draw them, [publish them to the GPU](#publish-world-data-across-frames-in-flight)
+or [bind them to a named graph input](#publish-world-data-to-a-named-graph-input).
 
 The installed SDK regression in `tests/sdk_consumer/world_records` checks
 the exact bytes of two edges and a mixed record. After building that
@@ -2217,9 +2217,243 @@ the World query does.
 
 `modules/runtime/world_data/tests` drives the session from a fixed-tick host
 loop and compares each settled version with a full extraction. The installed
-fixture is `tests/sdk_consumer/world_data.cpp`. Editor declarations and GPU
-upload have [separate delivery steps](../architecture/render-graph-authoring.md#world-data-delivery),
+fixture is `tests/sdk_consumer/world_data.cpp`. Editor declarations have a
+[separate delivery step](../architecture/render-graph-authoring.md#world-data-delivery),
 so no Editor preview uses the session yet.
+
+### Publish World Data across frames in flight
+
+Use `WorldDataPublisher` to draw the records of a `WorldDataSession` while
+earlier frames still read older ones. It uploads into buffers that nothing
+reads and exposes a snapshot only when all of its inputs are complete. Link
+`Ludus::WorldDataPublication` and include
+`<ludus/runtime/world_data_publication/publisher.hpp>`. The device must admit
+compute storage.
+
+Between frames, call `Submit` after every `Present`, then `Advance`. Draw every
+view from `GetSnapshot`.
+
+```cpp
+using namespace ludus::runtime::world_data;
+using ludus::runtime::variables::Progress;
+using SnapshotOwner = ludus::foundation::SharedPtr<const WorldDataSnapshot>;
+
+bool PublishKnives(const WorldDataSession& session, WorldDataPublisher& inoutPublisher, SnapshotOwner& outSnapshot)
+{
+    const WorldDataRecords records = session.GetRecords(0);
+    if (inoutPublisher.Submit({.Revision = session.GetRevision(), .Records = {&records, 1}}) == Progress::Denied)
+    {
+        return false;
+    }
+    if (inoutPublisher.Advance() == Progress::Blocked)
+    {
+        ReportToUser(inoutPublisher.GetStatus().Message);
+    }
+    outSnapshot = inoutPublisher.GetSnapshot();
+    return outSnapshot.Get() != nullptr;
+}
+```
+
+`ReportToUser` stands for the host's own error display. A Blocked result
+keeps the previous snapshot, so the function still returns something to draw.
+
+Import `GetStream(i).Buffer` with `ImportGraphBuffer` and bind it as read-only
+storage. It starts with the 16-byte `WorldDataBufferHeader`, then the packed
+records. Bound shader loops by its active count. Later rows can hold bytes of an
+older version. An empty selection still has a valid buffer with a count of zero.
+Never write the buffer.
+
+A browser validates new bindings asynchronously, so `CreateBindingSet` can return
+Pending. Keep the snapshot together with the bindings that name its buffer, poll
+them and draw both once they are Ready. Publication continues meanwhile.
+
+Hold the snapshot until the view has submitted its frame. The device keeps the
+buffer alive for the GPU after that. A capture that must repeat keeps its own
+owner. `GetRevision` returns the World revision of the snapshot, and `FindRow`
+maps an entity to its row in that version.
+
+#### Match the scene inputs
+
+A snapshot also carries versions of the visibility, light and sensor inputs of
+the same World revision. The host prepares them.
+
+1. Pass the versions that already represent the revision in `SceneInputs`, in
+   `WorldSceneInput` order.
+2. Read `GetPreparation` and start the work for each input it marks as missing.
+3. Report each result with `CompleteSceneInput` or `FailSceneInput` and the
+   preparation's `Id`. A result for a replaced preparation returns Stale. A
+   version that does not represent the revision returns Denied.
+
+Derive from `WorldSceneInputResource` to keep an input's resources alive as long
+as its snapshots. In `IsSceneInputRequired`, turn off inputs that no graph reads.
+All three are required by default.
+
+#### Read the outcome
+
+| `Advance` | Meaning | Next step |
+| --- | --- | --- |
+| Ready | The newest submission is drawable | Draw |
+| Pending | `GetStatus().Wait` names what is missing | Draw the last snapshot and call again next frame |
+| Blocked | `GetStatus()` has the cause, stream, byte counts and repair | Draw the last snapshot. Repair, then submit again or call `Retry` |
+
+At most two submissions are held. The one being prepared always finishes, and
+newer ones replace the one that waits. Continuous edits therefore cannot starve
+publication. After a lost device there is nothing to draw. Create a new device,
+call `Restore` and submit again.
+
+#### Choose the bounds
+
+- Keep `BackingsPerStream` at least one above the number of different versions
+  that views and captures hold at once. With fewer, publication waits for one to
+  be released.
+- `MaxBufferBytes` covers all buffers, including pinned ones.
+- `MergeBytes` trades bytes for latency. Changes closer than this share a
+  transfer, because transfers into one buffer run one after another. Zero writes
+  only changed rows.
+- `MaxTransfers` leaves upload ring slots for other work.
+
+`GetCounters` reports bytes written, the bytes that full uploads would write,
+transfers, waits and the latency in polls and nanoseconds. Set
+`ShouldUploadInFull` to compare the two paths.
+
+These runs move eight of 2,048 records of 32 bytes per World frame, delete one
+and restore it, and draw 90 frames. `MergeBytes` is 1,024. Vulkan runs on
+llvmpipe (Mesa 25.2.8) and polls once per millisecond. WebGPU runs on SwiftShader
+in Chromium 159 and polls once per animation frame.
+
+| Backend | Upload | Submissions | Snapshots | Bytes written | Same snapshots in full | Transfers | Longest latency |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Vulkan | Full | 90 | 29 | 1,900,752 | 1,900,752 | 26 | 5 polls, 8.2 ms |
+| Vulkan | Changed rows | 90 | 27 | 473,808 | 1,769,680 | 59 | 7 polls, 8.9 ms |
+| WebGPU | Full | 181 | 34 | 2,228,640 | 2,228,640 | 31 | 9 polls, 134 ms |
+| WebGPU | Changed rows | 181 | 31 | 551,216 | 2,032,016 | 72 | 10 polls, 153 ms |
+
+Changed rows write 27% of the bytes and need more transfers. The times describe
+these loops on software adapters, not a physical GPU.
+
+`tests/sdk_consumer/world_data_publication.cpp` is that run. Two views digest
+the buffers in a compute shader, and the host compares each digest with the
+bytes that it extracted. The browser runs the same source through
+`tests/sdk_consumer/world-data-publication-browser-test.mjs`. `modules/runtime/world_data_publication/tests` controls
+when each transfer and frame completes, so it covers late completion,
+cancellation, exhausted buffers and device loss without a GPU.
+[Hardware coverage](gpu-coverage-ledger.md#ledger) is tracked per backend.
+
+### Publish World Data to a named graph input
+
+A shader can read records that the host publishes without a compute pass that
+writes them first. Declare the Buffer as an external input. It must use World
+Data, a shared `.luslh` record and packed words.
+
+```json
+{
+  "id": "edges",
+  "kind": "Buffer",
+  "shader_struct": {
+    "source": "main_shaders/knife_edge.luslh",
+    "type": "KnifeEdgeData",
+    "count": 16,
+    "world_data": true,
+    "external_input": { "version": 1 }
+  }
+}
+```
+
+Connect `edges.buffer` to a Buffer port of a scene compute pass and do not add
+a Writable Resource for that port. Read it through the
+[named member](#access-an-ordered-buffer-by-port-name):
+
+```text
+for (uint32 index = 0; index < resources.Edges.GetActiveCount(); ++index)
+{
+    KnifeEdgeData edge = resources.Edges.Load(index);
+    // Use edge.OriginWorld and edge.DirectionWorld.
+}
+```
+
+`GetActiveCount()` is the number of published records. `GetCount()` is the
+declared capacity, 16 here, and never a loop bound over the records. `Load`,
+`LoadWord` and the element accessors return zero at or beyond the active count,
+so unused records stay unreachable. **Shader API** and completion after
+`resources.Edges.` list the same members.
+
+The `external_inputs` SDK sample paints each active edge's direction as a color.
+The unused part of the capacity stays black:
+
+![Four strips of raw pixels from the external input sample with 0, 1, 2 and 4 of 4 active records: each active record fills one colored block from the left, and the rest of the strip is black](images/world-data-external-input.png)
+
+On the host, pack the records, publish them and bind the publication by name.
+`layout` is the `WORLD_RECORDS` entry from
+[host packing](#pack-world-data-from-typed-host-values) and `revision` is a nonzero number that changes whenever the records do.
+
+```cpp
+using namespace ludus::graphics;
+renderer::RenderGraphExternalInput edges;
+rhi::RasterStatus status = edges.Publish(device, {
+    .Target = layout.Key.Target,
+    .LayoutDigest = layout.Key.Digest,
+    .Stride = layout.Stride,
+    .Capacity = layout.Capacity,
+    .Revision = revision,
+    .ActiveCount = activeCount,
+    .Records = packedBytes,
+});
+while (status == rhi::RasterStatus::Pending)
+{
+    status = edges.GetStatus(); // Return to the frame loop here on WebGPU.
+}
+if (status == rhi::RasterStatus::Ready)
+{
+    status = activation.SetExternalInput(layout.Resource, edges, revision);
+}
+```
+
+Call these between frames on the RHI owner thread. The next `Update` binds the
+records and their count together and restarts accumulation. `RenderGraph` has the
+same call by input index. Include
+`<ludus/graphics/renderer/external_input.hpp>` for the publication type.
+
+- **Follow the World.** Publish the `Bytes` of `WorldDataSession::GetRecords`
+  again when their `Version` or `Activation` changes. A named input does not accept a
+  [`WorldDataPublisher` snapshot](#publish-world-data-across-frames-in-flight) yet,
+  so each publication uploads every record.
+- **Share it.** Two graphs, or two instances of one subgraph, can bind the same
+  publication when their record type, stride, fields and `count` agree. The
+  graph's name for the Buffer does not matter. Each binding keeps the storage
+  alive until its frames finish.
+- **Publish an empty set.** Zero active records is a valid publication. An input
+  with no publication is not: `Update` returns `InvalidDescription` before any
+  dispatch and draws nothing new.
+- **Without a producer.** Call `SetMissingExternalInput(UseEmpty)` on the
+  activation, or `BindEmptyExternalInputs()` on a graph. The Editor preview, the
+  browser Editor and the sample players do this. The Editor's viewport status
+  names each input that it draws with 0 records.
+
+| Rejection | Repair |
+| --- | --- |
+| `Missing`, `Uninitialized` | Publish the records, or bind an empty set. |
+| `NotReady` | Retry when the publication's `GetStatus()` is `Ready`. |
+| `StaleRevision` | Publish the records of the revision that the caller expects. |
+| `LayoutMismatch`, `TargetMismatch` | Rebuild the host with the graph's generated header and select the active target's layout. |
+| `CapacityMismatch` | Use the same `count` in the graph and the publication. |
+| `DeviceMismatch` | Publish again on the graph's device. |
+| `CapacityExceeded` from `Publish` | Raise `count` in every graph that reads the input. Records are never truncated. |
+
+`GetLastExternalInputRejection()` names the cause and the input. A rejected call
+keeps the previous publication. While another graph draws,
+`RenderGraphActivationReport::CandidateExternalInput` describes the replacement.
+The build rejects a writable port, a hardware ray pipeline, a third external
+input in one pass and more than eight in one configuration.
+
+A pass can read two external inputs and two graph-owned Buffers. WebGPU
+guarantees eight storage buffers per stage, so a `wgsl` build admits one external
+input per pass and reports the limit for a second one. CPU graph execution
+rejects external inputs. The Editor has no control for `external_input`: add it
+to the graph file as shown. **Edit buffer sizing** keeps it.
+
+`tests/sdk_consumer/external_inputs` is a complete host. One graph paints each
+active edge's direction as a color, a second stores what every accessor returned,
+and both read one publication with 0, 2 and 4 of 4 records active.
 
 ### Access an ordered Buffer by port name
 
@@ -7012,7 +7246,7 @@ count here. Test them with `TestRayVisibility`.
 | Consumer | Support |
 | --- | --- |
 | Saved Worlds and their cells | Yes. A mask is unbounded, so it stays loaded in every cell |
-| Cooked scenes | Yes, from [LUSCN v24](../architecture/content-resources.md#typed-source-materials-luscn-v7). A scene without a mask keeps its earlier version and bytes |
+| Cooked scenes | Yes, from [LUSCN v25](../architecture/content-resources.md#typed-source-materials-luscn-v7). A scene without a mask keeps its earlier version and bytes |
 | Ray graphs with the `Analytic` provider | Yes, through interface v2. Graphs built before masks refuse the World and ask for a build |
 | Virtual detector, CPU and GPU | Yes, up to four edges in the scene. The detector itself exists only in the Editor and is not cooked |
 | Raster passes, CPU reference capture, wave power | No, as for [every analytic surface](#trace-analytic-spheres-and-planes) |
@@ -10764,8 +10998,9 @@ surface's sky, the deferred result is darker than the forward one.
 
 
 Emissive triangles are integrated over their actual transformed geometry. The
-Lambert term uses the polygon's projected solid angle with view-dependent Schlick
-Fresnel; specular uses the renderer's [LTC table](ltc-table.md), an approximation to
+Lambert term multiplies the polygon's projected solid angle by the
+[lit profile's hemispherical diffuse weight](../architecture/renderer-systems.md#material-and-direct-light-model),
+`(1 - F0) A(n·v)`; specular uses the renderer's [LTC table](ltc-table.md), an approximation to
 GGX. The receiver horizon is clipped before transforming the polygon. Emission
 sidedness uses the inverse-transpose geometric normal, including reflected and
 nonuniform instances. Exactly collapsed triangles contribute nothing. A plane
@@ -10776,6 +11011,16 @@ each source triangle into four equal-area patches and samples fixed-mip emission
 at each centroid, including UV transforms, address/filter policy and sRGB
 decoding. This piecewise constant texture approximation can miss small features;
 it is not the reference path tracer's textured-emitter estimator.
+
+The hemispherical weight replaces the lobe's mean over the emitter, so the diffuse term
+is an approximation. Against `EvaluateLitBrdf` integrated over square emitters up to 2 m
+wide, 1 m away and up to 60 degrees from the normal, at n·v from 1 to 0.1, its relative
+error is at most 2.1%, or 16.3% (too bright) for an emitter on the side opposite the
+viewer. `lit_diffuse_transmission_tests.cpp` bounds both. The earlier view-angle Fresnel
+lost up to 59% on the same set. The error grows when the emitter and the view both graze
+from opposite sides: for a 0.2 m emitter 80 degrees from the normal it is 48% at
+n·v = 0.2 and 78% at 0.1, where the view-angle Fresnel was 1% and 25% off. Such an
+emitter adds little irradiance.
 
 Constant emission is integrated per convex polygon. Both integrals are additive
 over a partition of the emitter, and clipping to the receiver horizon distributes
@@ -13952,7 +14197,8 @@ Ctrl is shown below (Qt's native shortcut mapping):
 | Duplicate selected lines, or current line | Ctrl+D |
 | Move selected/current lines | Alt+Up / Alt+Down |
 | Delete selected/current lines | Ctrl+Shift+K |
-| Format shader document (native desktop) | Ctrl+Shift+I |
+| Format shader document | Ctrl+Shift+I |
+| Format selection or statement (LUSL) | Alt+Shift+F |
 | Increase / decrease text size | Platform Zoom In / Zoom Out shortcuts |
 | Reset text size to 13 points | Ctrl+0 |
 | Next / previous diagnostic in the current source | F8 / Shift+F8 |
@@ -14186,6 +14432,25 @@ and restores its selection. Save publishes accepted draft text without an Apply
 step; external-file conflicts preserve it. An oversized/invalid edit restores the
 last accepted text without blocking later navigation or adding an undo item.
 Existing UTF-8 BOMs, Unicode text and CRLF line endings survive ordinary edits.
+
+#### Format shader source
+
+In a LUSL source, put the caret in a statement and press Alt+Shift+F, or choose
+**Format Selection or Statement** in the source context menu. With a selection,
+the command formats the complete statements or declarations in it. With several
+cursors, it formats each one's statement. **Format Document** formats the whole
+file. Both keymap profiles use these shortcuts, and you can change them.
+
+Only whitespace changes. Each cursor and selection stays with its code, folds
+and scroll position are kept, and one Undo restores the previous layout.
+
+When a selection starts or ends inside a statement, nothing changes and a menu
+opens at the selection. **Expand to Statement** and **Select Enclosing
+Declaration** highlight what they would format; choose one, or press Escape.
+Formatting a read-only generated source shows a button that opens the file it
+came from.
+
+LUSL formatting is built in. The rest of this section covers Slang.
 
 On native desktop, use **Format Document** in the source context menu or its
 shortcut. It requires the pinned `clang-format` version in
@@ -19810,8 +20075,8 @@ kernel: cook it beside `renderer_reference` and pass it to the four-argument
 [GPU-compute reference](../architecture/renderer-systems.md#gpu-compute-reference).
 Changing the wavelength, operator or spectrum resets progressive accumulation.
 Before comparing [bidirectional](#bidirectional-optical-connections) or
-multiple-edge captures, check the [LUHDR01 settings and reader limitations](../architecture/renderer-systems.md#raw-capture-and-installed-sdk).
-A renderer can write settings the offline tools cannot yet decode.
+multiple-edge captures, check the [LUHDR01 settings](../architecture/renderer-systems.md#raw-capture-and-installed-sdk)
+that each file records and the polarimetric ones it omits.
 
 The existing scene benchmark accepts an optional final wavelength in nanometres:
 

@@ -4,7 +4,7 @@ set_target_properties(ludus_resources PROPERTIES EXPORT_NAME Resources)
 target_sources(ludus_resources PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
     FILES include/ludus/runtime/resources/manager.h include/ludus/runtime/resources/mesh.h include/ludus/runtime/resources/scene.h)
 target_link_libraries(ludus_resources PUBLIC Ludus::Content Ludus::FoundationMath Ludus::FoundationContainers Ludus::SceneFormat
-    PRIVATE Ludus::FoundationParsingJson)
+    PRIVATE Ludus::FoliagePages Ludus::FoundationParsingJson)
 ludus_apply_project_defaults(ludus_resources)
 if(EMSCRIPTEN)
     # Leave room for callers and bounded DAG recursion in the default 64 KiB stack.
@@ -19,8 +19,10 @@ if(LUDUS_BUILD_TESTS)
     # Compile the exact production mesh implementation with a private allocation
     # injector. The production archive has no hook; no global allocator is replaced.
     target_compile_definitions(ludus_resources_tests PRIVATE LUDUS_RESOURCE_MESH_TEST_ALLOCATIONS=1)
-    target_include_directories(ludus_resources_tests PRIVATE src)
-    target_link_libraries(ludus_resources_tests PRIVATE Ludus::Resources Catch2::Catch2WithMain)
+    # The LUSCN v24 cases embed the FoliagePages golden page set.
+    target_include_directories(ludus_resources_tests PRIVATE src
+        "${PROJECT_SOURCE_DIR}/modules/content/foliage_pages/tests")
+    target_link_libraries(ludus_resources_tests PRIVATE Ludus::FoliagePages Ludus::Resources Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_resources_tests)
     ludus_enable_test_exceptions(ludus_resources_tests)
     add_test(NAME ludus_resources_tests COMMAND ludus_resources_tests)

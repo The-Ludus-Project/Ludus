@@ -1,5 +1,5 @@
 // Token-based formatter. Like clang-format it works on the unpreprocessed token stream, so it keeps
-// macros, conditional groups and comments; it never adds, removes or reorders a token.
+// macros and conditional groups. Only verified standalone prose can change comment boundaries.
 
 #include <ludus/tooling/shader_language/formatter.hpp>
 
@@ -9,7 +9,10 @@
 #include <ludus/tooling/shader_language/limits.hpp>
 
 #include "internal/call_layout.hpp"
+#include "internal/comment_layout.hpp"
 #include "internal/diagnostic_sink.hpp"
+#include "internal/format_controls.hpp"
+#include "internal/format_selection.hpp"
 #include "internal/format_style.hpp"
 #include "internal/keywords.hpp"
 #include "internal/lexer.hpp"
@@ -25,8 +28,10 @@ using internal::ComposeMessage;
 
 struct Indentation final
 {
+    const FormatStyle* StyleOrNull;
     usize Block;
     usize Directive;
+    bool ShouldKeepBlankLines;
     internal::CallStyle Calls;
 };
 /// Most line breaks kept between two tokens: one blank line.
@@ -90,6 +95,13 @@ struct AlignedBinding final
     usize EqualsColumn = 0;
 };
 
+/// What FormatSelections adds to a whole-source request.
+struct SelectionRequest final
+{
+    foundation::BorrowedView<const FormatSpan> Selections;
+    FormatRefusal& Refusal;
+};
+
 class Formatter final
 {
 public:
@@ -98,7 +110,7 @@ public:
               BindingLayout& inoutLayout,
               FormatResult& outResult) noexcept
         : mText(text), mIndentation(indentation), mLayout(inoutLayout), mResult(outResult),
-          mSink(outResult.Diagnostics, outResult.DroppedDiagnosticCount)
+          mHasCrLf(isCrLf(text, false)), mSink(outResult.Diagnostics, outResult.DroppedDiagnosticCount)
     {
     }
 
@@ -173,6 +185,10 @@ public:
         {
             return finish(Status::OutOfMemory);
         }
+        if (mLayout.Paddings.IsEmpty() == true && resolveControls() == false)
+        {
+            return finish(mSink.HasOutOfMemory() == true ? Status::OutOfMemory : Status::Failed);
+        }
         usize index = 0;
         while (index < mTokens.GetSize() && mHasFailed == false)
         {
@@ -188,40 +204,66 @@ public:
         {
             return finish(mSink.HasOutOfMemory() == true ? Status::OutOfMemory : Status::Failed);
         }
-        if (mOutput.IsEmpty() == false && append("\n") == false)
+        if (mOutput.IsEmpty() == false && appendLineBreaks(false, mTokens.GetSize()) == false)
         {
             return finish(mSink.HasOutOfMemory() == true ? Status::OutOfMemory : Status::Failed);
         }
         return finish(Status::Ready);
     }
 
-    [[nodiscard]] Status Publish() noexcept
+    [[nodiscard]] Status Publish(const SelectionRequest* requestOrNull) noexcept
     {
-        const std::string_view printed(mOutput.GetData(), mOutput.GetSize());
-        internal::LexInput input;
-        input.Text = printed;
-        input.FileIndex = 0;
-        input.ShouldKeepComments = true;
+        std::string_view printed(mOutput.GetData(), mOutput.GetSize());
         Array<Token> check;
-        const internal::LexOutcome lexed = internal::LexText(input, check, mSink);
-        if (lexed == internal::LexOutcome::OutOfMemory || mSink.HasOutOfMemory() == true)
+        if (verifyLayout(printed, check) == false)
         {
-            return finish(Status::OutOfMemory);
+            return finish(mSink.HasOutOfMemory() == true ? Status::OutOfMemory : Status::Failed);
         }
-        if (lexed != internal::LexOutcome::Complete || check.GetSize() != mTokens.GetSize())
+        Array<internal::ProseChange> changes;
+        Array<char> revised;
+        const FormatStyle* styleOrNull = mIndentation.StyleOrNull;
+        const Status comments = internal::FormatComments({printed, check, styleOrNull},
+                                                         mLayout.Cells,
+                                                         mIndentation.Calls,
+                                                         requestOrNull == nullptr,
+                                                         revised,
+                                                         changes);
+        if (comments != Status::Ready)
         {
-            return rejectChange({});
+            if (comments == Status::Failed)
+            {
+                mSink.ReportError(DiagnosticCode::FormattedSourceLimit,
+                                  {},
+                                  {},
+                                  ComposeMessage("Comment layout exceeds the source limit. Shorten the file."));
+            }
+            return finish(comments);
+        }
+        if (revised.IsEmpty() == false)
+        {
+            mOutput = static_cast<Array<char>&&>(revised);
+            printed = {mOutput.GetData(), mOutput.GetSize()};
+            check.Clear();
+            if (lexOutput(printed, check) == false)
+            {
+                return finish(mSink.HasOutOfMemory() == true ? Status::OutOfMemory : Status::Failed);
+            }
         }
         usize original = 0;
         usize replacement = 0;
+        usize nextChange = 0;
+        usize target = 0;
         for (usize i = 0; i <= mTokens.GetSize(); ++i)
         {
             const bool isEnd = i == mTokens.GetSize();
+            if ((target == check.GetSize()) != isEnd)
+            {
+                return rejectChange({});
+            }
             const usize before = isEnd == true ? mText.size() : mTokens[i].SpellingOffset;
-            const usize after = isEnd == true ? printed.size() : check[i].SpellingOffset;
-            if (mText.substr(original, before - original) != printed.substr(replacement, after - replacement) &&
-                mResult.Edits.TryAdd(FormatEdit{{original, before - original}, replacement, after - replacement}) ==
-                    false)
+            const usize after = isEnd == true ? printed.size() : check[target].SpellingOffset;
+            if (requestOrNull == nullptr &&
+                addEdit(printed, {original, before - original}, {replacement, after - replacement}) == false)
             {
                 return finish(Status::OutOfMemory);
             }
@@ -229,18 +271,150 @@ public:
             {
                 break;
             }
-            if (check[i].Kind != mTokens[i].Kind || printed.substr(after, check[i].SpellingSize) != spell(i))
+            const internal::LayoutCell& cell = mLayout.Cells[i];
+            if (nextChange < changes.GetSize() && changes[nextChange].First == i)
             {
-                return rejectChange(mTokens[i].Location);
+                const internal::ProseChange& change = changes[nextChange++];
+                if (internal::HasSameWords({mText, mTokens, styleOrNull},
+                                           {printed, check, styleOrNull},
+                                           change,
+                                           target) == false)
+                {
+                    return rejectChange(mTokens[i].Location);
+                }
+                i = change.End - 1;
+                target += change.Lines - 1;
+                const usize oldEnd = mTokens[i].SpellingOffset + mTokens[i].SpellingSize;
+                const usize newEnd = check[target].SpellingOffset + check[target].SpellingSize;
+                if (addEdit(printed, {before, oldEnd - before}, {after, newEnd - after}) == false)
+                {
+                    return finish(Status::OutOfMemory);
+                }
             }
-            original = before + mTokens[i].SpellingSize;
-            replacement = after + check[i].SpellingSize;
+            else
+            {
+                if (check[target].Kind != mTokens[i].Kind ||
+                    printed.substr(after, check[target].SpellingSize) != spell(i))
+                {
+                    return rejectChange(mTokens[i].Location);
+                }
+                if (cell.IsVerbatim == true)
+                {
+                    if (mText.substr(original, before - original) != printed.substr(replacement, after - replacement))
+                    {
+                        return rejectChange(mTokens[i].Location);
+                    }
+                    protect(original, before - original + mTokens[i].SpellingSize);
+                }
+                else if (isComment(i) == true || cell.IsDirective == true)
+                {
+                    protect(before, mTokens[i].SpellingSize);
+                }
+                if (mHasFailed == true)
+                {
+                    return finish(Status::OutOfMemory);
+                }
+            }
+            original = mTokens[i].SpellingOffset + mTokens[i].SpellingSize;
+            replacement = check[target].SpellingOffset + check[target].SpellingSize;
+            ++target;
+        }
+        if (requestOrNull != nullptr)
+        {
+            return publishSelections(*requestOrNull, printed, check);
         }
         mResult.Text = static_cast<Array<char>&&>(mOutput);
         return finish(Status::Ready);
     }
 
 private:
+    /// Select from the verified gap layout and recheck the partial result before publishing it.
+    [[nodiscard]] Status
+    publishSelections(const SelectionRequest& request, std::string_view printed, const Array<Token>& check) noexcept
+    {
+        const internal::PrintedSource source =
+        {
+            .Original = mText,
+            .OriginalTokens = mTokens,
+            .Printed = printed,
+            .PrintedTokens = check,
+            .Cells = mLayout.Cells,
+        };
+        if (internal::PublishSelections(source, request.Selections, request.Refusal, mResult) == false)
+        {
+            return finish(Status::OutOfMemory);
+        }
+        if (request.Refusal.Reason != FormatRefusalReason::None)
+        {
+            return finish(Status::Failed);
+        }
+        if (mResult.Text.GetSize() > shader_compiler::MAX_SOURCE_BYTES)
+        {
+            reportSourceLimit();
+            return finish(Status::Failed);
+        }
+        Array<Token> partial;
+        if (verifyLayout({mResult.Text.GetData(), mResult.Text.GetSize()}, partial) == false)
+        {
+            return finish(mSink.HasOutOfMemory() == true ? Status::OutOfMemory : Status::Failed);
+        }
+        return finish(Status::Ready);
+    }
+
+    [[nodiscard]] bool addEdit(std::string_view printed, FormatSpan original, FormatSpan replacement) noexcept
+    {
+        const internal::GapEdit edit = internal::TrimGapEdit(mText, printed, {original, replacement});
+        return (edit.Original.Size == 0 && edit.Printed.Size == 0) ||
+               mResult.Edits.TryAdd(FormatEdit{edit.Original, edit.Printed.Offset, edit.Printed.Size}) == true;
+    }
+
+    [[nodiscard]] bool lexOutput(std::string_view printed, Array<Token>& outTokens) noexcept
+    {
+        internal::LexInput input;
+        input.Text = printed;
+        input.FileIndex = 0;
+        input.ShouldKeepComments = true;
+        const internal::LexOutcome lexed = internal::LexText(input, outTokens, mSink);
+        if (lexed == internal::LexOutcome::OutOfMemory)
+        {
+            mSink.ReportOutOfMemory();
+        }
+        return lexed == internal::LexOutcome::Complete && mSink.HasErrors() == false && mSink.HasOutOfMemory() == false;
+    }
+
+    [[nodiscard]] bool verifyLayout(std::string_view printed, Array<Token>& outTokens) noexcept
+    {
+        if (lexOutput(printed, outTokens) == false)
+        {
+            return false;
+        }
+        if (outTokens.GetSize() != mTokens.GetSize())
+        {
+            (void)rejectChange({});
+            return false;
+        }
+        for (usize i = 0; i < outTokens.GetSize(); ++i)
+        {
+            const Token& token = outTokens[i];
+            if (token.Kind != mTokens[i].Kind || printed.substr(token.SpellingOffset, token.SpellingSize) != spell(i))
+            {
+                (void)rejectChange(mTokens[i].Location);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void reportSourceLimit() noexcept
+    {
+        mSink.ReportError(DiagnosticCode::FormattedSourceLimit,
+                          SourceLocation{},
+                          SourceLocation{},
+                          ComposeMessage("the formatted source would exceed ",
+                                         foundation::uint64{shader_compiler::MAX_SOURCE_BYTES},
+                                         " bytes"));
+    }
+
     [[nodiscard]] Status rejectChange(const SourceLocation& location) noexcept
     {
         mSink.ReportError(
@@ -574,12 +748,7 @@ private:
         {
             if (mHasFailed == false)
             {
-                mSink.ReportError(DiagnosticCode::FormattedSourceLimit,
-                                  SourceLocation{},
-                                  SourceLocation{},
-                                  ComposeMessage("the formatted source would exceed ",
-                                                 foundation::uint64{shader_compiler::MAX_SOURCE_BYTES},
-                                                 " bytes"));
+                reportSourceLimit();
             }
             mHasFailed = true;
             return false;
@@ -602,18 +771,63 @@ private:
         }
     }
 
-    /// End the current output line, adding one blank line when `isBlankLineKept`.
-    void breakLine(bool isBlankLineKept) noexcept
+    /// True when the first line break of `text` is CRLF, or `isCrLfAssumed` when it has none.
+    [[nodiscard]] static bool isCrLf(std::string_view text, bool isCrLfAssumed) noexcept
+    {
+        const usize lineBreak = text.find('\n');
+        return lineBreak == std::string_view::npos ? isCrLfAssumed : lineBreak > 0 && text[lineBreak - 1] == '\r';
+    }
+
+    /// End the line before token `next`, adding one blank line when `isBlankLineKept`, in the style of the
+    /// authored line break there. A new line break follows the first one of the source.
+    [[nodiscard]] bool appendLineBreaks(bool isBlankLineKept, usize next) noexcept
+    {
+        const usize count = isBlankLineKept == true ? MAX_LINE_BREAKS : 1;
+        const Token* previousOrNull = next > 0 ? &mTokens[next - 1] : nullptr;
+        // A `//` comment keeps the carriage return of its own CRLF.
+        const bool isReturnKept = mOutput.GetLast() == '\r';
+        const usize begin =
+            previousOrNull == nullptr ? 0 : usize{previousOrNull->SpellingOffset} + previousOrNull->SpellingSize;
+        const usize end = next < mTokens.GetSize() ? mTokens[next].SpellingOffset : mText.size();
+        const bool hasReturn = isReturnKept == true || isCrLf(mText.substr(begin, end - begin), mHasCrLf) == true;
+        for (usize i = 0; i < count; ++i)
+        {
+            if (append(hasReturn == true && (i > 0 || isReturnKept == false) ? "\r\n" : "\n") == false)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// End the current output line before token `next`, adding one blank line when `isBlankLineKept`.
+    void breakLine(bool isBlankLineKept, usize next) noexcept
     {
         if (mOutput.IsEmpty() == true)
         {
             return;
         }
-        (void)append(isBlankLineKept == true ? "\n\n" : "\n");
+        (void)appendLineBreaks(isBlankLineKept, next);
         mIsLineEmpty = true;
     }
 
     // ----- Directives ----------------------------------------------------------------------------
+
+    [[nodiscard]] bool resolveControls() noexcept
+    {
+        for (usize i = 0; i < mTokens.GetSize(); ++i)
+        {
+            if (isDirectiveStart(i) == true)
+            {
+                mLayout.Cells[i].IsDirective = true;
+                while (i + 1 < mTokens.GetSize() && mTokens[i + 1].IsAtLineStart == false)
+                {
+                    mLayout.Cells[++i].IsDirective = true;
+                }
+            }
+        }
+        return internal::ResolveControls({mText, mTokens, mIndentation.StyleOrNull}, mLayout.Cells, mSink);
+    }
 
     /// A `#` that is the first code on its line starts a directive.
     [[nodiscard]] bool isDirectiveStart(usize index) const noexcept
@@ -658,19 +872,28 @@ private:
         {
             mDirectiveDepth = mDirectiveDepth > 0 ? mDirectiveDepth - 1 : 0;
         }
-        for (usize i = start; i < end; ++i)
-        {
-            mLayout.Cells[i].IsDirective = true;
-        }
         mLayout.Cells[start].ShouldStartLine = true;
-        startLine(mTokens[start], 0);
+        if (mLayout.Cells[start].IsVerbatim == true)
+        {
+            appendOriginalGap(start);
+        }
+        else
+        {
+            startLine(start, 0);
+        }
         (void)append("#");
         if (end > start + 1)
         {
-            appendSpaces(mDirectiveDepth * mIndentation.Directive);
-            const usize from = mTokens[start + 1].SpellingOffset;
+            const usize hashEnd = mTokens[start].SpellingOffset + 1;
+            const usize nameStart = mTokens[start + 1].SpellingOffset;
+            const bool isRaw = mLayout.Cells[start].IsVerbatim == true || hasName == false ||
+                               mTokens[start].Location.Line != mTokens[start + 1].Location.Line;
+            if (isRaw == false)
+            {
+                appendSpaces(mDirectiveDepth * mIndentation.Directive);
+            }
+            const usize from = isRaw == true ? hashEnd : nameStart;
             const usize to = mTokens[last].SpellingOffset + mTokens[last].SpellingSize;
-            protect(from, to - from);
             (void)append(mText.substr(from, to - from));
         }
         if (name == "if" || name == "ifdef" || name == "ifndef" || name == "else" || name == "elif")
@@ -740,17 +963,25 @@ private:
                mPreviousCode == mLastAttributeClose || mIsGeneric[mPreviousCode] == TEMPLATE_HEADER_CLOSE;
     }
 
-    /// Start a new output line for `token` at `indent` columns.
-    void startLine(const Token& token, usize indent) noexcept
+    /// Start a new output line for token `index` at `indent` columns.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a token, then its column, as in the layout cells.
+    void startLine(usize index, usize indent) noexcept
     {
-        bool isBlankLineKept = false;
-        if (mPreviousToken != NO_TOKEN_INDEX && mIsBlockJustOpened == false &&
-            (token.Kind != TokenKind::Punctuator || token.Symbol != Punctuator::RightBrace))
+        const Token& token = mTokens[index];
+        const uint32 gap = mPreviousToken == NO_TOKEN_INDEX ? 0 : token.Location.Line - mEndLines[mPreviousToken];
+        if (mLayout.Cells[index].ShouldKeepBreaks == true)
         {
-            const uint32 gap = token.Location.Line - mEndLines[mPreviousToken];
-            isBlankLineKept = gap >= MAX_LINE_BREAKS;
+            for (uint32 i = 0; i < gap && mHasFailed == false; ++i)
+            {
+                breakLine(false, index);
+            }
         }
-        breakLine(isBlankLineKept);
+        else
+        {
+            const bool isBlankLineKept = mIndentation.ShouldKeepBlankLines == true && gap >= MAX_LINE_BREAKS &&
+                                         mIsBlockJustOpened == false && token.Symbol != Punctuator::RightBrace;
+            breakLine(isBlankLineKept, index);
+        }
         appendSpaces(indent);
         mLineIndent = indent;
         mIsLineEmpty = true;
@@ -1001,6 +1232,13 @@ private:
         }
     }
 
+    void appendOriginalGap(usize index) noexcept
+    {
+        const Token& previous = mTokens[index - 1];
+        const usize start = previous.SpellingOffset + previous.SpellingSize;
+        (void)append(mText.substr(start, mTokens[index].SpellingOffset - start));
+    }
+
     void emitToken(usize index) noexcept
     {
         const Token& token = mTokens[index];
@@ -1061,18 +1299,17 @@ private:
             mBrackets.RemoveLast();
         }
         internal::LayoutCell& cell = mLayout.Cells[index];
-        if (isCode == false)
-        {
-            protect(token.SpellingOffset, token.SpellingSize);
-        }
+        cell.IsBlockOpen = isBlockOpen;
+        cell.IsLabelColon = index == mLastLabelColon;
         if (cell.IsPlanned == true)
         {
             isNewLine = cell.ShouldStartLine;
         }
         else
         {
-            cell.IsBarrier = isCode == false || (isOriginalBreak == true &&
-                                                 token.Location.Line - mEndLines[mPreviousToken] >= MAX_LINE_BREAKS);
+            cell.IsBarrier = cell.IsVerbatim == true || cell.ShouldKeepBreaks == true || isCode == false ||
+                             (mIndentation.ShouldKeepBlankLines == true && isOriginalBreak == true &&
+                              token.Location.Line - mEndLines[mPreviousToken] >= MAX_LINE_BREAKS);
             cell.IsGeneric = isGeneric(index);
             cell.IsBlock = isBlockOpen == true || isBlockClose == true;
             cell.IsStatementStart = isAtStatementBoundary();
@@ -1090,13 +1327,27 @@ private:
             }
             cell.HasSpace = needsSpace(index) == true || isJoinSafe(index) == false;
         }
-        if (isNewLine == true)
+        if (cell.IsVerbatim == true || cell.ShouldKeepBreaks == true)
+        {
+            isNewLine = isOriginalBreak;
+            cell.ShouldStartLine = isNewLine;
+        }
+        if (cell.IsVerbatim == true)
+        {
+            appendOriginalGap(index);
+            if (isNewLine == true)
+            {
+                mLineIndent = mColumn;
+                cell.Indent = mColumn;
+            }
+        }
+        else if (isNewLine == true)
         {
             const usize indent = cell.HasFixedIndent == true ? cell.Indent
                                  : isMultilineInitializer == true
                                      ? mLineIndent
                                      : getLineIndent(index, isBlockOpen, isBlockClose, isCaseLabelStart);
-            startLine(token, indent);
+            startLine(index, indent);
             cell.ShouldStartLine = true;
             cell.Indent = indent;
         }
@@ -1270,6 +1521,8 @@ private:
     Indentation mIndentation;
     BindingLayout& mLayout;
     FormatResult& mResult;
+    /// The source's first line break is CRLF, so added ones are too.
+    bool mHasCrLf;
     internal::DiagnosticSink mSink;
     Array<Token> mTokens;
     Array<uint32> mEndLines;
@@ -1304,13 +1557,18 @@ private:
     bool mHasFailed = false;
 };
 
-Status PrintSource(std::string_view text, const FormatStyle* styleOrNull, FormatResult& outResult) noexcept
+Status PrintSource(std::string_view text,
+                   const FormatStyle* styleOrNull,
+                   const SelectionRequest* requestOrNull,
+                   FormatResult& outResult) noexcept
 {
     outResult = FormatResult{};
     const Indentation indentation =
     {
+        .StyleOrNull = styleOrNull,
         .Block = internal::ReadStyleWidth(styleOrNull, "IndentWidth"),
         .Directive = internal::ReadStyleWidth(styleOrNull, "PPIndentWidth"),
+        .ShouldKeepBlankLines = internal::ReadStyleWidth(styleOrNull, "MaxEmptyLinesToKeep") != 0,
         .Calls =
         {
             .Limit = internal::ReadStyleWidth(styleOrNull, "ColumnLimit"),
@@ -1337,32 +1595,76 @@ Status PrintSource(std::string_view text, const FormatStyle* styleOrNull, Format
         }
         if (shouldRender == false)
         {
-            return status == Status::Ready ? formatter.Publish() : status;
+            return status == Status::Ready ? formatter.Publish(requestOrNull) : status;
         }
     }
     outResult = FormatResult{};
     Formatter aligned(text, indentation, layout, outResult);
     const Status status = aligned.Run();
-    return status == Status::Ready ? aligned.Publish() : status;
+    return status == Status::Ready ? aligned.Publish(requestOrNull) : status;
+}
+
+[[nodiscard]] bool IsUsable(foundation::BorrowedView<const char> text, const FormatStyle& style) noexcept
+{
+    return text.IsValid() == true && style.Outcome == Status::Ready && style.Dialect == ShaderDialect::Lusl;
+}
+
+[[nodiscard]] std::string_view ViewText(foundation::BorrowedView<const char> text) noexcept
+{
+    return text.IsEmpty() == true ? std::string_view{} : std::string_view(text.GetDataOrNull(), text.GetSize());
+}
+
+/// True when `offset` is within `text` and does not split a UTF-8 sequence.
+[[nodiscard]] bool IsBoundary(std::string_view text, usize offset) noexcept
+{
+    constexpr foundation::uint8 SEQUENCE_MASK = 0xC0U;
+    constexpr foundation::uint8 CONTINUATION = 0x80U;
+    return offset == text.size() ||
+           (offset < text.size() && (static_cast<foundation::uint8>(text[offset]) & SEQUENCE_MASK) != CONTINUATION);
 }
 } // namespace
 
 Status FormatSource(std::string_view text, FormatResult& outResult) noexcept
 {
-    return PrintSource(text, nullptr, outResult);
+    return PrintSource(text, nullptr, nullptr, outResult);
 }
 
 Status
 FormatSource(foundation::BorrowedView<const char> text, const FormatStyle& style, FormatResult& outResult) noexcept
 {
-    if (text.IsValid() == false || style.Outcome != Status::Ready || style.Dialect != ShaderDialect::Lusl)
+    if (IsUsable(text, style) == false)
     {
         outResult = FormatResult{};
         return Status::InvalidRequest;
     }
-    return PrintSource(text.IsEmpty() == true ? std::string_view{}
-                                              : std::string_view(text.GetDataOrNull(), text.GetSize()),
-                       &style,
-                       outResult);
+    return PrintSource(ViewText(text), &style, nullptr, outResult);
+}
+
+Status FormatSelections(foundation::BorrowedView<const char> text,
+                        const FormatStyle& style,
+                        foundation::BorrowedView<const FormatSpan> selections,
+                        FormatRefusal& outRefusal,
+                        FormatResult& outResult) noexcept
+{
+    outRefusal = FormatRefusal{};
+    bool isValid = IsUsable(text, style) == true && selections.IsValid() == true && selections.IsEmpty() == false;
+    const std::string_view source = isValid == true ? ViewText(text) : std::string_view{};
+    for (usize i = 0; isValid == true && i < selections.GetSize(); ++i)
+    {
+        const FormatSpan& selection = selections[i];
+        isValid = IsBoundary(source, selection.Offset) == true && selection.Size <= source.size() - selection.Offset &&
+                  IsBoundary(source, selection.Offset + selection.Size) == true;
+    }
+    if (isValid == false)
+    {
+        outResult = FormatResult{};
+        return Status::InvalidRequest;
+    }
+    const SelectionRequest request =
+    {
+        .Selections = selections,
+        .Refusal = outRefusal,
+    };
+    return PrintSource(source, &style, &request, outResult);
 }
 } // namespace ludus::tooling::shader_language

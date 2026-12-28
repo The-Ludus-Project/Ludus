@@ -32,6 +32,7 @@ from . import render_graph_build as build
 from . import render_graph_language as language
 from . import render_graph_ray as ray
 from . import render_graph_ray_invocation as invocation
+from . import render_graph_scene as scene_bundle
 from .buildlock import BuildTreeLock
 from .errors import ToolingError
 
@@ -82,6 +83,8 @@ TRUST_FILE_NAME = 'trust.json'
 STAGE_TIMEOUT_SECONDS = 120
 HEX_DIGEST_PATTERN = re.compile(r'^[a-f0-9]{64}$')
 PROGRAM_REQUIREMENTS = ('float64', 'group_barriers', 'storage_atomics', 'group_atomics', 'derivatives')
+# scene_interface limits that the kernel enforces per launch item.
+RAY_QUERY_BUDGETS = ('surface_queries', 'visibility_queries', 'line_queries')
 PORTABLE_BUILT_INS = frozenset(('Clear', 'Accumulate', 'ToneMap', 'Upscale', 'Antialias', 'Raster', 'RayTracing',
                                 'Present', 'Export'))
 
@@ -577,12 +580,39 @@ def _check_feature_requirement(violations, *, configuration, node, program_id, s
             program=program_id, line=evidence.get('line')))
 
 
-def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, host, settings=()):
+def describe_ray_pass(plan, operation, technique, programs, ray_profiles):
+    """Describe what one portable ray pass dispatches, in the values CpuRayPassDescription takes.
+
+    The kernel identity and program index select the authored callbacks. The traversal and query budgets are
+    compiled into that kernel and recorded for inspection; a CPU build never substitutes either.
+    """
+    kernel, program = ray.find_compute_kernel(ray_profiles, plan, operation, build)
+    interface = (technique or {}).get('scene_interface', {})
+    launch = {key: operation[key] for key in ('work_items', 'dimensions') if key in operation}
+    return {
+        'device': CPU_TARGET,
+        'kernel': kernel,
+        'program': program,
+        'traversal': invocation.resolve_traversal(operation['pipeline']),
+        'group_size': list(_program_workgroup_size(programs[kernel])),
+        'launch': launch,
+        'accumulation_samples': operation.get('accumulation', {}).get('samples', 0),
+        'tone_mapping_exposure': float(operation.get('tone_mapping', {}).get('exposure', 0)),
+        'scene_data': operation.get('scene_data', scene_bundle.ALL_DATA),
+        'query_budgets': {key: interface.get(key, 0) for key in RAY_QUERY_BUDGETS},
+        'buffers': [{'resource': use['resource'], 'slot': use.get('binding_slot', use['slot']),
+                     'input_version': use.get('input_version'), 'output_version': use.get('output_version')}
+                    for use in operation.get('persistent_buffers', ())],
+    }
+
+
+def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, host, settings=(), ray_profiles=()):
     """Derive requirements, source mappings and whole-plan admission against one CPU profile.
 
     Validates every reachable pass and program before any compilation or dispatch.
     Never modifies the plan, never falls back to another device or lower precision,
-    and collects all violations into the returned report.
+    and collects all violations into the returned report. ray_profiles, the linked ray kernels
+    from prepare_sources, adds the kernel, callback program and traversal of each portable ray pass.
     """
     configuration = plan['configuration']
     violations = []
@@ -645,6 +675,7 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
             'derivatives': False,
         }
         pass_programs = []
+        ray_launch = None
 
         if kind not in PORTABLE_BUILT_INS:
             violations.append(_make_violation(
@@ -708,11 +739,8 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                         configuration, node_id, source, 'resource_limit.max_local_payload_bytes',
                         local_payload, host['max_local_payload_bytes'],
                         f"reduce scene_interface.local_payload_bytes to at most {host['max_local_payload_bytes']}"))
-                for field, limit_key in (
-                    ('surface_queries', 'max_surface_queries'),
-                    ('visibility_queries', 'max_visibility_queries'),
-                    ('line_queries', 'max_line_queries'),
-                ):
+                for field in RAY_QUERY_BUDGETS:
+                    limit_key = f'max_{field}'
                     requested = interface.get(field, 0)
                     if requested > host[limit_key]:
                         violations.append(_make_violation(
@@ -720,6 +748,9 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                             requested, host[limit_key],
                             f"reduce scene_interface.{field} to at most {host[limit_key]}"))
 
+            if ray_profiles and pass_requirements['software_ray_queries']:
+                ray_launch = describe_ray_pass(plan, operation, technique, programs, ray_profiles)
+                pass_programs.append(ray_launch['kernel'])
             assigned_programs = [shader['program'] for shader in pipeline.get('shaders', [])]
             for pid in assigned_programs:
                 if pid in programs:
@@ -732,6 +763,11 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
             for stage in ('vertex', 'fragment'):
                 if stage in technique and technique[stage] in programs:
                     pass_programs.append(technique[stage])
+
+        for use in operation.get('external_inputs', ()):
+            violations.append(_make_violation(
+                configuration, node_id, source, 'external_input', use['resource'], 'unsupported on CPU',
+                f"replace the external Buffer on port '{use['port']}' with graph-owned storage, or select a GPU"))
 
         # Check pass binding count against host budget.
         pass_bindings = (len(operation.get('persistent_buffers', ())) +
@@ -813,6 +849,7 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
             'source': source,
             'programs': pass_programs,
             'requirements': pass_requirements,
+            **({'ray': ray_launch} if ray_launch is not None else {}),
         })
 
     return {
@@ -1521,7 +1558,8 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
                       luslc=None, lusl_style=None, bounds_checks=False, host=None, saved_buffer_layouts=()):
     """Build and atomically publish CPU artifacts for one selected configuration.
 
-    Does not run any GPU compiler or enumerate GPU devices. Rejects unmet requirements
+    Does not run any GPU compiler or enumerate GPU devices; slangc only reflects the layout of Buffer records, so
+    that CPU and GPU kernels address the same bytes. Rejects unmet requirements
     for the whole configuration plan before compiling any stage. Preserves the prior
     `current.json` pointer on any error, stale input or cancellation.
     """
@@ -1534,7 +1572,7 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
     lusl_style = lusl_style or os.environ.get('LUDUS_LUSL_STYLE') or 'strict'
 
     build.checkpoint(cancel)
-    snapshot, value, schemas, programs, techniques, counts, closures, plans, library, graph_path, _ = (
+    snapshot, value, schemas, programs, techniques, counts, closures, plans, library, graph_path, ray_profiles = (
         build.prepare_sources(
             manifest, helper, root=root, luslc=luslc, lusl_style=lusl_style, bounds_checks=bounds_checks,
             compiler=compiler, cancel=cancel, saved_buffer_layouts=saved_buffer_layouts,
@@ -1544,7 +1582,8 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
     settings = value.get('settings', [])
 
     # Whole-plan admission BEFORE any stage compilation or output writes.
-    analysis = analyze_plan(plan, programs, techniques, schemas, closures, snapshot, host=resolved_host, settings=settings)
+    analysis = analyze_plan(plan, programs, techniques, schemas, closures, snapshot, host=resolved_host,
+                            settings=settings, ray_profiles=ray_profiles)
     _raise_if_violations(analysis)
 
     hash_file = build.ToolFileHashes()
@@ -1573,6 +1612,8 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
         generations.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='.cpu-', dir=output) as stage_dir:
             stage_root = Path(stage_dir)
+            _, record_layouts = buffers.resolve_record_layouts(plans, snapshot, stage_root, compiler, cancel, build,
+                                                               programs, closures, schemas)
             hits = 0
             misses = 0
             loaded_keys = set()
@@ -1583,6 +1624,9 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
                 build.checkpoint(cancel)
                 program = programs[pid]
                 closure = closures[pid]
+                if program.get('native_graph_records'):
+                    program = {**program, 'ray_wrapper': buffers.define_record_storage(program, record_layouts, build,
+                                                                                       CPU_TARGET)}
                 wrapper_source, entry, workgroup_size = cpu_stage_wrapper(program, schemas)
                 used = {program['input'], *(binding['schema'] for binding in program.get('bindings', ()))}
                 if program['stage'] == 'vertex':

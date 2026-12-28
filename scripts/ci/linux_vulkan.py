@@ -13,6 +13,7 @@ from ci_checks import Check
 BUILD = 'out/build/linux-clang-development'
 RHI = f'{BUILD}/modules/graphics/rhi'
 RENDERER = f'{BUILD}/modules/graphics/renderer'
+PUBLICATION = f'{BUILD}/modules/runtime/world_data_publication'
 RASTER_SDK = 'out/r11-raster-sdk'
 RENDERER_SDK = 'out/renderer-sdk'
 CTEST = 'out/host-tools/venv/bin/ctest'
@@ -73,7 +74,7 @@ CHECKS = [
   ludus_rhi_render_tests ludus_renderer_render_tests ludus_native_float64_tests ludus_light_transformer_render_tests \
   ludus_point_neighbors_render_tests ludus_render_graph_ray_tests ludus_rhi_ray_tests \
   ludus_rhi_native_interop_consumer ludus_rhi_r11_consumer ludus_rhi_r9_consumer ludus_rhi_r18c_consumer \
-  ludus-shader-worker ludus_shader_compiler_tests --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
+  ludus_world_data_publication_consumer ludus-shader-worker ludus_shader_compiler_tests --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
 """),
     Check('shader-worker', 'Test the shader compiler, worker protocol and GPU reload', needs=('build',),
           env=dict(VALIDATION),
@@ -100,18 +101,26 @@ CHECKS = [
     check_validated('r18c', 'Validate the R18c consumer',
                     f'{RHI}/ludus_rhi_r18c_consumer', 'out/r18c-vulkan-validation.log', 'build',
                     expected=('R18c passed true', 'GPU result 20')),
+    check_validated('world-data-publication', 'Validate World Data published across frames in flight',
+                    f'{PUBLICATION}/ludus_world_data_publication_consumer',
+                    'out/world-data-publication-vulkan-validation.log', 'build',
+                    expected=('World Data publication passed true', '360 digests compared')),
     check_validated('r9', 'Validate the R9 consumer and BC5 sampling',
                     f'{RHI}/ludus_rhi_r9_consumer', 'out/r18-vulkan-validation.log', 'build',
                     expected=('R18 BC5 enabled true; sampled width 8240', 'R18 BC5 unaligned edges enabled true')),
     Check('raster-consumers', 'Build the installed raster consumers', needs=('sdk-install', 'shader-tools'),
           run=configure_consumer('tests/sdk_consumer/raster', RASTER_SDK)
-          + rf"""out/host-tools/venv/bin/cmake --build {RASTER_SDK} --target ludus_sdk_r11_consumer ludus_sdk_r9_consumer ludus_sdk_r18c_consumer --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
+          + rf"""out/host-tools/venv/bin/cmake --build {RASTER_SDK} --target ludus_sdk_r11_consumer ludus_sdk_r9_consumer ludus_sdk_r18c_consumer ludus_sdk_world_data_publication_consumer --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
 """),
     check_validated('r11-sdk', 'Validate the installed R11 raster consumer',
                     f'{RASTER_SDK}/ludus_sdk_r11_consumer', 'out/r11-sdk-vulkan-validation.log', 'raster-consumers'),
     check_validated('r18c-sdk', 'Validate the installed R18c consumer',
                     f'{RASTER_SDK}/ludus_sdk_r18c_consumer', 'out/r18c-sdk-vulkan-validation.log', 'raster-consumers',
                     expected=('R18c passed true', 'GPU result 20')),
+    check_validated('world-data-publication-sdk', 'Validate installed World Data publication',
+                    f'{RASTER_SDK}/ludus_sdk_world_data_publication_consumer',
+                    'out/world-data-publication-sdk-vulkan-validation.log', 'raster-consumers',
+                    expected=('World Data publication passed true', '360 digests compared')),
     check_validated('r9-sdk', 'Validate the installed R9 consumer and BC5 sampling',
                     f'{RASTER_SDK}/ludus_sdk_r9_consumer', 'out/r18-sdk-vulkan-validation.log', 'raster-consumers',
                     expected=('R18 BC5 enabled true; sampled width 8240', 'R18 BC5 unaligned edges enabled true')),
@@ -143,6 +152,10 @@ CHECKS = [
             needs=('renderer-consumers',), run=f'{RENDERER_SDK}/ludus_sdk_{name}_consumer\n')
       for name in ('renderer', 'renderer_views', 'renderer_overlays', 'ui_render', 'ui_text',
                    'renderer_materials', 'renderer_lighting', 'renderer_scaling')),
+    Check('cooked-foliage-sdk', 'Mount a cooked World with painted foliage in the installed renderer consumer',
+          needs=('renderer-consumers',),
+          run=rf"""{CTEST} --test-dir {RENDERER_SDK} --output-on-failure --no-tests=error -R '^ludus_sdk_cooked_foliage_consumer$'
+"""),
     Check('encoder-sdk', 'Test the installed encoder', needs=('renderer-consumers',),
           run=rf"""{CTEST} --test-dir {RENDERER_SDK} -R '^installed_encoder$' --no-tests=error --output-on-failure
 """),

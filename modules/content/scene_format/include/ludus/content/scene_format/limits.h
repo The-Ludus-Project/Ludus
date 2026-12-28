@@ -32,6 +32,10 @@ inline constexpr uint32 MAX_ANALYTIC_SURFACES = 256;
 /// Most openings of one planar mask (planar_mask.h). Two leave a central strip and four boundaries, the most edges that
 /// one virtual detector adds and the most that fit the renderer's packed surface record.
 inline constexpr uint32 MAX_PLANAR_MASK_OPENINGS = 2;
+/// Most cooked foliage sets, one per terrain, in a version 24 bundle.
+inline constexpr uint32 MAX_FOLIAGE_SETS = 64;
+/// Most mesh parts drawn from the foliage sets of a version 24 bundle.
+inline constexpr uint32 MAX_FOLIAGE_PARTS = 256;
 /// Most vertices per mesh and combined across all meshes.
 inline constexpr uint32 MAX_VERTICES = 500000;
 /// Most indices per mesh.

@@ -340,6 +340,9 @@ QString DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection re
         case renderer::RenderGraphSceneRejection::TerrainLayers:
             return QStringLiteral("The graph's shaders cannot draw layered terrain. Rebuild the graph, use Raster, or "
                                   "turn off Layered materials on the Terrain to draw its baked surface.");
+        case renderer::RenderGraphSceneRejection::Foliage:
+            return QStringLiteral("The graph cannot draw painted foliage. Use Raster, or remove the layers under Paint "
+                                  "Foliage on the Terrain.");
         case renderer::RenderGraphSceneRejection::MaskedDepthPrepass:
             return QStringLiteral("This World has alpha-masked materials, and the graph's opaque depth-only prepass "
                                   "would seal their cut-out holes. Remove the depth-only prepass from the graph "
@@ -404,9 +407,11 @@ QString DescribeUnrenderedWorldFeatures(const QString& configuration, renderer::
                                 : QStringLiteral(" Call %1 from a ray callback, as the World features table in "
                                                  "Render Preview shows.")
                                       .arg(functions.join(QStringLiteral(" and ")));
-    const QString disableHelp = hasOnlyMissingAurora == true
-                                    ? QStringLiteral("turn off Northern lights in Atmosphere Properties")
-                                    : QStringLiteral("disable the Atmosphere entity in the World");
+    const bool hasOnlyMissingFoliage = features == renderer::GetWorldFeatureBit(renderer::WorldFeature::Foliage);
+    const QString disableHelp =
+        hasOnlyMissingAurora == true    ? QStringLiteral("turn off Northern lights in Atmosphere Properties")
+        : hasOnlyMissingFoliage == true ? QStringLiteral("turn off Dynamic GI if it is on")
+                                        : QStringLiteral("disable the Atmosphere entity in the World");
     return QStringLiteral("World features not rendered: %1. %2 draws the World without them. %3%4 Turn on Force "
                           "raster in the viewport toolbar to use the engine's default raster graph, or %5.")
         .arg(names.join(QStringLiteral(", ")), graph, omissions.join(QLatin1Char(' ')), rayHelp, disableHelp);
@@ -467,8 +472,32 @@ QString DescribeRenderGraphFailureStage(renderer::RenderGraphFailureStage stage)
                                   "could not be packed for ray tracing. Hide objects or disable lights to find which "
                                   "one, or turn on Force raster to draw the World with the engine's default raster "
                                   "graph.");
+        case Stage::ExternalInputs:
+            return QStringLiteral("while binding its external World Data inputs. Build the graph again so its record "
+                                  "layouts match the published ones, and publish each input before drawing.");
     }
     return {};
+}
+
+QString DescribeEmptyExternalInputs(const renderer::RenderGraph& graph)
+{
+    QStringList names;
+    for (uint32 input = 0; input < graph.GetExternalInputCount(); ++input)
+    {
+        renderer::RenderGraphExternalInputState declared;
+        if (graph.GetExternalInputState(input, declared) == true && declared.IsPlaceholder == true)
+        {
+            names.append(
+                QString::fromUtf8(declared.Name.GetDataOrNull(), static_cast<qsizetype>(declared.Name.GetSize())));
+        }
+    }
+    if (names.isEmpty() == true)
+    {
+        return {};
+    }
+    return QStringLiteral("No World Data is published here for %1, so the graph reads 0 active records. Run the "
+                          "project's host to publish them with RenderGraphActivation::SetExternalInput.")
+        .arg(names.join(QStringLiteral(", ")));
 }
 
 QString DescribeRenderGraphInterfaceMismatch()
@@ -592,6 +621,8 @@ struct PackedGenerationItems final
 {
     QVector<renderer::RenderGraphItem> Items;
     QVector<float32> Values;
+    /// Whether the generation draws the World without its cooked foliage.
+    bool HasOmittedFoliage = false;
     /// Empty when every drawn item has its values; otherwise names the objects and fields and the repair.
     QString Problem;
     /// What the Add values repair completes; EntityIds is empty when it cannot, as for an unnamed sidecar.
@@ -605,10 +636,17 @@ constexpr qsizetype MAX_NAMED_UNIFORM_OBJECTS = 3;
 /// Items that lack values keep none, so the generation rejects the extraction at ItemValues and keeps its frame.
 void PackGenerationItems(const RenderGraphExtraction& extraction,
                          const RenderGraphTargetCatalogue& catalogue,
+                         renderer::WorldFeatureSupport foliageSupport,
                          PackedGenerationItems& outPacked)
 {
     PackedGenerationItems packed;
     packed.Items = extraction.Items;
+    // Such a graph would reject the whole World. Draw it without its plants and report them as not rendered.
+    if (foliageSupport == renderer::WorldFeatureSupport::NotRendered ||
+        extraction.View.DiffuseBounce == renderer::ScreenSpaceDiffuse::DynamicProbes)
+    {
+        packed.HasOmittedFoliage = ExcludeFoliageItems(packed.Items);
+    }
     const qsizetype valueCount = static_cast<qsizetype>(catalogue.UniformValueCount);
     QVector<qsizetype> firstValues(packed.Items.size(), -1);
     QStringList objects;
@@ -950,6 +988,7 @@ struct RenderGraphPreview::State final
         renderer::ViewDescription View{};
         QByteArray BakeKey{};
         WorldSurfaceBakeMode BakeMode{};
+        uint64 SequenceRevision = 0;
         RenderGraphWorldMembers Members{};
     };
     [[nodiscard]] static RenderGraphWorldMembers MakeMembers(const RenderGraphExtraction& extraction)
@@ -991,7 +1030,13 @@ struct RenderGraphPreview::State final
     void RecordSubmittedView(const RenderGraphExtraction& extraction, const renderer::ViewDescription& view)
     {
         const uint64 revision = extraction.Revision;
-        SubmittedView submitted{ .Revision = revision, .View = view, .Members = MakeMembers(extraction) };
+        SubmittedView submitted
+        {
+            .Revision = revision,
+            .View = view,
+            .SequenceRevision = extraction.SequenceRevision,
+            .Members = MakeMembers(extraction),
+        };
         if (extraction.SurfaceBake.isNull() == false && extraction.SurfaceBake->ProbeAtlas.Pixels.isEmpty() == false)
         {
             submitted.BakeKey = extraction.SurfaceBake->LightingKey;
@@ -1167,6 +1212,8 @@ bool RenderGraphPreview::initializeActivation(rhi::DeviceHandle device)
                       .arg(DescribeRasterStatus(initialized)));
         return false;
     }
+    // The preview has no producer for World Data yet. An empty set keeps the graph drawable; GetDisplayStatus says so.
+    state.Activation.SetMissingExternalInput(renderer::RenderGraphMissingExternalInput::UseEmpty);
     // Later generations adopt the requested recording mode when they activate.
     static_cast<void>(state.Activation.SetExecution(state.Execution));
     state.IsExecutionPending = state.Execution != renderer::RenderGraphExecution::Direct;
@@ -2952,14 +2999,23 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         shaderInputs.Luminaires = {state.Extraction.Scene.Luminaires.Luminaires,
                                    state.Extraction.Scene.Luminaires.Count};
         // Each generation reads its own uniform fields, so each receives items packed by name for its layout.
-        PackGenerationItems(state.Extraction, state.Active.Catalogue, state.ActiveItems);
+        const renderer::RenderGraph* activeOrNull = state.Activation.GetActiveOrNull();
+        PackGenerationItems(state.Extraction,
+                            state.Active.Catalogue,
+                            activeOrNull != nullptr
+                                ? activeOrNull->GetWorldFeatureSupport(renderer::WorldFeature::Foliage)
+                                : renderer::WorldFeatureSupport::NotRendered,
+                            state.ActiveItems);
         // A failed replacement keeps the packing that names its missing values for the Add values repair; the
         // activation reads no candidate table then, so the drawing one stands in.
         const bool hasLiveCandidate = report.Candidate == renderer::RenderGraphCandidateState::Preparing ||
                                       report.Candidate == renderer::RenderGraphCandidateState::NeedsUpdate;
         if (hasLiveCandidate == true)
         {
-            PackGenerationItems(state.Extraction, state.Candidate.Catalogue, state.CandidateItems);
+            PackGenerationItems(state.Extraction,
+                                state.Candidate.Catalogue,
+                                state.Activation.GetCandidateWorldFeatureSupport(renderer::WorldFeature::Foliage),
+                                state.CandidateItems);
         }
         const PackedGenerationItems& candidateItems =
             hasLiveCandidate == true ? state.CandidateItems : state.ActiveItems;
@@ -3235,6 +3291,7 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
         state.RenderedMembers = Move(submitted.Members);
         state.RenderedLighting.BakeKey = Move(submitted.BakeKey);
         state.RenderedLighting.BakeMode = submitted.BakeMode;
+        state.RenderedLighting.SequenceRevision = submitted.SequenceRevision;
     }
     state.RenderedLighting.ProbeReceiverDraws =
         state.RenderedLighting.BakeKey.isEmpty() == false ? inoutGraph.GetReport().Resources.ProbeReceiverDraws : 0;
@@ -3636,7 +3693,14 @@ usize RenderGraphPreview::GetProbeReceiverDrawCount() const noexcept
 renderer::WorldFeatureMask RenderGraphPreview::GetUnrenderedWorldFeatures() const noexcept
 {
     const renderer::RenderGraph* activeOrNull = mState->Activation.GetActiveOrNull();
-    return activeOrNull != nullptr ? activeOrNull->GetReport().UnrenderedWorldFeatures : 0;
+    if (activeOrNull == nullptr)
+    {
+        return 0;
+    }
+    const renderer::WorldFeatureMask omitted = mState->ActiveItems.HasOmittedFoliage == true
+                                                   ? renderer::GetWorldFeatureBit(renderer::WorldFeature::Foliage)
+                                                   : renderer::WorldFeatureMask{0};
+    return activeOrNull->GetReport().UnrenderedWorldFeatures | omitted;
 }
 
 QString RenderGraphPreview::GetWorldFeatureWarning() const
@@ -3744,6 +3808,9 @@ QString RenderGraphPreview::GetDisplayStatus() const
     const auto withFailures = [this](const QString& progress) {
         return mFailureText.isEmpty() == true ? progress : QStringLiteral("%1 %2").arg(progress, mFailureText);
     };
+    const renderer::RenderGraph* activeOrNull = mState->Activation.GetActiveOrNull();
+    QStringList drawn{activeOrNull != nullptr ? DescribeEmptyExternalInputs(*activeOrNull) : QString{}, mFailureText};
+    drawn.removeAll(QString{});
     switch (mState->Activation.GetReport().Candidate)
     {
         case renderer::RenderGraphCandidateState::Preparing:
@@ -3755,9 +3822,9 @@ QString RenderGraphPreview::GetDisplayStatus() const
         case renderer::RenderGraphCandidateState::None:
             return mImage.isNull() == true && mState->HasGpuFrame == false
                        ? withFailures(QStringLiteral("Preparing renderer…"))
-                       : mFailureText;
+                       : drawn.join(QLatin1Char(' '));
     }
-    return mFailureText;
+    return drawn.join(QLatin1Char(' '));
 }
 
 void RenderGraphPreview::pollFailures()

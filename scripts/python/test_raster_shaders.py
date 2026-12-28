@@ -563,6 +563,18 @@ class RasterReflectionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'one descriptor'):
             raster_interface(data, 'compute', metal=True)
 
+    def test_compute_only_slots_read_storage_but_never_write_it(self):
+        from compile_raster import RASTER_BINDING_COUNT, RASTER_COMPUTE_BINDING_COUNT
+        for index in range(RASTER_BINDING_COUNT, RASTER_COMPUTE_BINDING_COUNT):
+            with self.subTest(slot=index):
+                data = self.compute_fixture()
+                data['parameters'][0]['binding']['index'] = index
+                with self.assertRaisesRegex(RuntimeError, 'outside the bounded profile'):
+                    raster_interface(data, 'compute')
+                data['parameters'][0]['type']['access'] = 'read'
+                entry = raster_interface(data, 'compute')['entries'][0]
+                self.assertEqual((index, 'StorageRead', 8), (entry['binding'], entry['kind'], entry['size']))
+
     def test_fragment_storage_is_read_only_and_keeps_element_stride(self):
         data = self.compute_fixture()
         data['parameters'][0]['type']['access'] = 'read'

@@ -77,7 +77,7 @@ constexpr float32 SNOW_WEIGHT = 4;
 
 /// Two triangles over a cell's corners (x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1), wound like the terrain mesh.
 constexpr usize WATER_CELL_INDEX_COUNT = 6;
-constexpr StaticArray<uint32, WATER_CELL_INDEX_COUNT> WATER_CELL_INDICES = {0, 2, 1, 1, 2, 3};
+constexpr StaticArray<uint32, WATER_CELL_INDEX_COUNT> WATER_CELL_INDICES = {0, 2, 3, 0, 3, 1};
 
 constexpr usize RULE_COUNT = 5;
 using RuleSet = StaticArray<terrain::TerrainMaterialRule, RULE_COUNT>;
