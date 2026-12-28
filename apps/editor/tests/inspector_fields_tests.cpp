@@ -1,3 +1,4 @@
+#include "internal/editor_style.h"
 #include "internal/inspector_fields.h"
 #include "internal/world_workspace.h"
 
@@ -364,6 +365,9 @@ TEST_CASE("Linear and display colours convert both ways", "[editor][inspector]")
 
 TEST_CASE("The world inspector shows compact transform rows and short identifiers", "[editor][inspector][world]")
 {
+    // The main window installs the Editor style before it builds World. Without it, the native fields can be too wide
+    // for one line in the narrower window of a small screen.
+    InstallEditorStyle();
     QTemporaryDir dir;
     const QString path = MakeStarterProject(dir);
     WorldWorkspace view;
@@ -387,6 +391,7 @@ TEST_CASE("The world inspector shows compact transform rows and short identifier
     const QRect x = GetRectangleIn(*window, *find("transform/x"));
     const QRect y = GetRectangleIn(*window, *find("transform/y"));
     const QRect z = GetRectangleIn(*window, *find("transform/z"));
+    CAPTURE(view.width(), x.width(), find("transform/x")->minimumWidth());
     CHECK(x.top() < y.bottom());
     CHECK(y.top() < x.bottom());
     CHECK(y.top() < z.bottom());
