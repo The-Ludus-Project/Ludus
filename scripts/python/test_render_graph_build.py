@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from ludus_tools import render_graph as graph
 from ludus_tools import render_graph_build as build
+from ludus_tools import render_graph_stage_cache as stage_cache
 from ludus_tools.errors import ToolingError
 from ludus_tools.cli import main
 
@@ -110,6 +111,7 @@ class BuildTests(unittest.TestCase):
         self.compiler = self.root / 'slangc'
         self.compiler.write_text('test tool identity')
         self.output = self.root / 'build'
+        self.shared = None
         self.calls = []
         self.debug_options = []
         self.invalid_layout = False
@@ -175,7 +177,8 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(self.debug_options, [])
 
     def run_build(self, **kwargs):
-        return build.build_package(self.manifest, self.output, helper=self.helper, compiler=self.compiler, **kwargs)
+        return build.build_package(self.manifest, self.output, helper=self.helper, compiler=self.compiler,
+                                   shared_stages=self.shared, **kwargs)
 
     def pointer(self):
         return (self.output / 'current.json').read_bytes()
@@ -714,6 +717,97 @@ class BuildTests(unittest.TestCase):
         second = self.run_build()
         self.assertEqual(second['cache_misses'], 1)
         self.assertEqual(first['generation'], second['generation'])
+
+    def share_stages(self):
+        """Make later builds of this test share stages; return the store's directory."""
+        self.shared = self.root / 'shared-stages'
+        return self.shared
+
+    def test_shared_stages_reproduce_the_generation_in_another_tree_without_compiling(self):
+        alone = self.run_build()
+        self.assertNotIn('shared_cache_hits', alone)
+        shared = self.share_stages()
+        self.output = self.root / 'first'
+        first = self.run_build()
+        self.assertEqual((first['cache_misses'], first['shared_cache_hits']), (alone['cache_misses'], 0))
+        self.assertEqual(len(list(shared.iterdir())), first['cache_misses'])
+        self.calls.clear()
+        self.output = self.root / 'second'
+        second = self.run_build()
+        self.assertEqual(self.calls, [])
+        self.assertEqual((second['cache_misses'], second['shared_cache_hits']), (0, first['cache_misses']))
+        self.assertEqual({alone['generation'], first['generation']}, {second['generation']})
+        build.verify_package(Path(second['package']))
+        # The copied entries carry the tree's own identities, so the next build needs no shared store.
+        third = self.run_build()
+        self.assertEqual((third['cache_misses'], third['shared_cache_hits']), (0, 0))
+
+    def test_changed_source_or_tool_never_reads_a_shared_stage(self):
+        self.share_stages()
+        built = self.run_build()['cache_misses']
+        source = self.manifest.parent / 'main_shaders/color.slang'
+        source.write_text(source.read_text() + '// edited\n')
+        self.output = self.root / 'edited'
+        edited = self.run_build()
+        self.assertGreater(edited['cache_misses'], 0)
+        self.assertEqual(edited['cache_misses'] + edited['shared_cache_hits'], built)
+        for changed in (self.compiler, self.helper / 'compile_shader.py'):
+            changed.write_text(changed.read_text() + '\n# changed tool\n')
+            self.output = self.root / ('tool-' + changed.name)
+            report = self.run_build()
+            self.assertEqual((report['cache_misses'], report['shared_cache_hits']), (built, 0))
+
+    def test_damaged_shared_stage_is_compiled_and_replaced(self):
+        shared = self.share_stages()
+        built = self.run_build()
+        damaged = sorted(shared.iterdir())
+        (damaged[0] / 'artifact.txt').write_text('other shader\n')
+        (damaged[1] / 'cache.json').write_text('{broken')
+        for attempt, misses in (('repair', 2), ('repaired', 0)):
+            self.output = self.root / attempt
+            report = self.run_build()
+            self.assertEqual(report['cache_misses'], misses)
+            self.assertEqual(report['generation'], built['generation'])
+
+    def test_unusable_shared_directory_does_not_fail_the_build(self):
+        self.share_stages().write_text('a file, not a directory')
+        self.assertGreater(self.run_build()['cache_misses'], 0)
+
+    def test_tool_change_during_a_build_removes_its_shared_stages(self):
+        shared = self.share_stages()
+        self.after_compile = lambda: self.compiler.write_text('replaced during the build')
+        with self.assertRaisesRegex(ToolingError, 'toolchain changed'):
+            self.run_build()
+        self.assertEqual(list(shared.iterdir()), [])
+
+    def test_shared_identity_ignores_only_the_luslc_binary(self):
+        tools = {'tool/luslc': 'a', 'tool/slangc': 'b', 'generator/render_graph_language.py': 'c'}
+        key_data = {'sources': {'main.lusl.slang': 'lowered'}, 'tools': tools}
+        self.assertEqual(stage_cache.shared_identity(key_data),
+                         {'sources': {'main.lusl.slang': 'lowered'},
+                          'tools': {'tool/slangc': 'b', 'generator/render_graph_language.py': 'c'}})
+        self.assertIn('tool/luslc', key_data['tools'])
+
+    def test_cmake_shares_stages_only_when_a_directory_is_named(self):
+        rule = (ROOT / 'cmake/LudusRenderGraph.cmake').read_text(encoding='utf-8')
+        self.assertIn('    if(LUDUS_SHADER_STAGE_CACHE)\n'
+                      '        list(APPEND arguments --shared-stages "${LUDUS_SHADER_STAGE_CACHE}")\n    endif()\n', rule)
+        # Python never reads the environment: tests and tools in a CI job must not inherit its store.
+        for name in ('render_graph_build.py', 'render_graph_stage_cache.py'):
+            source = (ROOT / 'scripts/python/ludus_tools' / name).read_text(encoding='utf-8')
+            self.assertNotRegex(source, r"environ[^\n]*LUDUS_SHADER_STAGE_CACHE")
+
+    def test_pruning_keeps_the_most_recently_used_stages(self):
+        shared = self.share_stages()
+        self.run_build()
+        entries = sorted(shared.iterdir())
+        for age, entry in enumerate(entries):
+            os.utime(entry, (1_000_000 - age, 1_000_000 - age))
+        (shared / '.stage-interrupted').mkdir()
+        size = stage_cache.entry_bytes(entries[0])
+        self.assertEqual(stage_cache.prune(shared, size), (1, size, len(entries) - 1))
+        self.assertEqual(list(shared.iterdir()), [entries[0]])
+        self.assertEqual(stage_cache.prune(self.root / 'absent', size), (0, 0, 0))
 
     def test_corrupt_cache_descriptor_rebuilds(self):
         self.run_build()

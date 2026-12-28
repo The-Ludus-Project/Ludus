@@ -29,6 +29,7 @@ from .errors import ToolingError
 from . import render_graph as graph
 from . import render_graph_diagnostics as diagnostics
 from . import render_graph_build_inventory
+from . import render_graph_stage_cache
 from . import render_graph_sampled_resources as sampled_resources
 from . import render_graph_ray as ray
 from . import render_graph_compute as compute
@@ -1669,7 +1670,8 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
 
 def build_package(manifest, output, *, helper, compiler, validator=None, spirv_cross=None, root=None, cancel=None, worker_socket=None,
                   ray_path_capture=False, capture_profile=False, luslc=None, lusl_style=None, dxc=None,
-                  trace_shader_stages=False, bounds_checks=False, saved_buffer_layouts=(), shader_debug=False):
+                  trace_shader_stages=False, bounds_checks=False, saved_buffer_layouts=(), shader_debug=False,
+                  shared_stages=None):
     """Build every authored technique/profile and atomically publish current.json.
 
     Sources/tools must remain identical to their captured snapshot at publication.
@@ -1692,6 +1694,9 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
     saved_buffer_layouts identifies LUSL Buffer headers lowered in the verified source generation.
     dxc names the directory holding the pinned dxcompiler.dll and dxil.dll; a dxil profile
     requires it and a Windows host.
+    shared_stages names a directory of compiled stages to read and extend together with other
+    output trees (render_graph_stage_cache.py). It never changes the generation, and an unusable
+    directory or entry only means compiling.
     """
     started = time.monotonic()
     manifest = Path(manifest).resolve()
@@ -1752,6 +1757,7 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
     output = Path(output).resolve()
     require(not snapshot.root.is_relative_to(output), 'Source', str(output), 'output must not contain source root')
     output.mkdir(parents=True, exist_ok=True)
+    shared = render_graph_stage_cache.SharedStages(shared_stages, sys.modules[__name__]) if shared_stages else None
     with BuildTreeLock(output), cache_writes(tool_paths, tool_hashes, hash_file) as written_cache:
         checkpoint(cancel)
         cache = output / 'cache'
@@ -1821,6 +1827,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                         requests[(pid, target)] = 'reuse'
                         continue
                     result = checked_cache(cache / key, key_data)
+                    if result is None and shared is not None:
+                        result = shared.load(key_data, cache / key)
                     if result is None:
                         pending_keys.add(key)
                         pending.append((program, closures[pid], target, key, key_data))
@@ -1854,6 +1862,10 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                     shutil.rmtree(saved)
                 os.replace(artifacts, saved)
                 written_cache.append(saved)
+                if shared is not None:
+                    published = shared.store(saved, key_data)
+                    if published is not None:
+                        written_cache.append(published)
                 misses += 1
                 built[key] = result
             for (pid, target), key in entries.items():
@@ -2022,6 +2034,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             checkpoint(cancel)
             report = {'package': str(generation), 'generation': generation_key, 'cache_hits': hits, 'cache_misses': misses,
                       'elapsed_seconds': time.monotonic() - started, 'counts': counts, 'inventory': build_inventory}
+            if shared is not None:
+                report['shared_cache_hits'] = shared.hits
             if sampled_report:
                 report['sampled_resources'] = sampled_report
             if shader_buffer_layouts:

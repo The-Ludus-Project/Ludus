@@ -1102,6 +1102,27 @@ class DevelopCompilerCacheTests(unittest.TestCase):
             self.assertIsNotNone(value, name)
             self.assertIn(f"  {name}: {value.group(1)}\n", warm)
 
+    def test_shader_stages_have_one_writer_and_every_compile_job_reads_them(self):
+        setup = (self.ROOT / ".github/actions/native-setup/action.yml").read_text()
+        steps = {step.split("\n", 1)[0]: step for step in setup.split("\n    - name: ")[1:]}
+        save, restore = steps["Cache shader stages"], steps["Restore shader stages without saving"]
+        # The two conditions are complementary, so exactly one of the steps runs.
+        writer = "inputs.compiler-cache-writer == 'true' && inputs.cache-variant == 'editor'"
+        reads = "inputs.prerequisites-only != 'true' && inputs.compiler-cache == 'true'"
+        self.assertIn(f"if: {reads} && {writer}\n", save)
+        self.assertIn(f"if: {reads} && !({writer})\n", restore)
+        self.assertIn("uses: actions/cache@v4\n", save)
+        self.assertIn("uses: actions/cache/restore@v4\n", restore)
+        self.assertEqual(save.split("      with:\n", 1)[1], restore.split("      with:\n", 1)[1])
+        # The store is bounded and named before setup configures or builds anything.
+        order = list(steps)
+        self.assertLess(order.index("Restore shader stages without saving"), order.index("Configure shared shader stages"))
+        self.assertLess(order.index("Configure shared shader stages"), order.index("Prepare selected locked preset"))
+        self.assertIn("--max-megabytes", steps["Configure shared shader stages"])
+        ci = (self.ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertEqual(ci.count("path: out/shader-stages\n"), 1)
+        self.assertIn("path: out/shader-stages\n", self.job(ci, "macos-compile"))
+
     def test_warm_runs_one_at_a_time_on_develop_and_prunes_only_with_cache_privilege(self):
         warm = (self.ROOT / ".github/workflows/develop-cache.yml").read_text()
         self.assertIn("\nconcurrency:\n  group: develop-compiler-cache\n  cancel-in-progress: false\n", warm)

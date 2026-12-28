@@ -468,6 +468,7 @@ class CachePruningTests(unittest.TestCase):
                  "ccache-v2-Linux-X64-linux-clang-asan-ubsan-native"),
                 (f"conan-macos-v1-macOS-ARM64-native-{self.TOOLS}", "conan-macos-v1-macOS-ARM64-native"),
                 (f"icu-probe-v1-Linux-{self.TOOLS}", "icu-probe-v1-Linux"),
+                (f"shader-stages-v1-Linux-X64-{CANDIDATE}", "shader-stages-v1-Linux-X64"),
                 ("editor-pages-v1-Linux-", "editor-pages-v1-Linux")):
             with self.subTest(key=key):
                 self.assertEqual(batch_ci.cache_family(key), family)

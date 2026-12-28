@@ -323,6 +323,12 @@ jobs:
         with:
           path: out/ccache
           key: ${{ steps.setup.outputs.compiler-cache-key }}
+      - name: Save macOS shader stages
+        if: ${{ !cancelled() && steps.checks.outputs.build == 'success' && steps.setup.outputs.shader-stages-hit != 'true' && steps.setup.outputs.shader-stages-key != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: out/shader-stages
+          key: ${{ steps.setup.outputs.shader-stages-key }}
 
   # The CPU/GPU reference oracle cases, 30 minutes of the native job, run here beside it.
   # Together with the native job and the sanitizers this holds three ARM runners, all

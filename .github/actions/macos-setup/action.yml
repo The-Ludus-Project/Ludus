@@ -50,6 +50,20 @@ runs:
         key: ccache-macos-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-variant }}-${{ hashFiles('config/tool_versions.json', 'config/conan/**', 'config/luau_toolchain.json') }}-${{ env.LUDUS_CI_COMMIT_SHA || github.sha }}
         restore-keys: |
           ccache-macos-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-variant }}-${{ hashFiles('config/tool_versions.json', 'config/conan/**', 'config/luau_toolchain.json') }}-
+    # Shared by both presets, as in native-setup; the macOS native job is the one writer.
+    - name: Restore shader stages
+      id: shader-stages
+      uses: actions/cache/restore@v4
+      with:
+        path: out/shader-stages
+        key: shader-stages-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.LUDUS_CI_COMMIT_SHA || github.sha }}
+        restore-keys: |
+          shader-stages-v1-${{ runner.os }}-${{ runner.arch }}-
+    - name: Configure shared shader stages
+      shell: bash
+      run: |
+        PYTHONPATH=scripts/python python3 -m ludus_tools.render_graph_stage_cache "$GITHUB_WORKSPACE/out/shader-stages" --max-megabytes 400
+        echo "LUDUS_SHADER_STAGE_CACHE=$GITHUB_WORKSPACE/out/shader-stages" >> "$GITHUB_ENV"
     - name: Configure compiler caching
       shell: bash
       run: |
@@ -99,3 +113,9 @@ outputs:
   compiler-cache-hit:
     description: Whether the exact compiler snapshot already exists
     value: ${{ steps.compiler.outputs.cache-hit }}
+  shader-stages-key:
+    description: Exact rolling shader stage snapshot key to save after builds
+    value: ${{ steps.shader-stages.outputs.cache-primary-key }}
+  shader-stages-hit:
+    description: Whether the exact shader stage snapshot already exists
+    value: ${{ steps.shader-stages.outputs.cache-hit }}

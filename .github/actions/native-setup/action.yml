@@ -136,6 +136,32 @@ runs:
         key: ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-${{ inputs.cache-variant }}-${{ hashFiles('config/tool_versions.json', 'config/conan/**') }}-${{ env.LUDUS_CI_COMMIT_SHA || github.sha }}
         restore-keys: |
           ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-${{ inputs.cache-variant }}-${{ hashFiles('config/tool_versions.json', 'config/conan/**') }}-
+    # Compiled shader stages of the render graphs, shared by every preset: an entry's key covers
+    # its sources, tools and options, not the C++ configuration. The Editor job is the one writer.
+    # docs/development/continuous-integration.md#shared-shader-stages
+    - name: Cache shader stages
+      if: inputs.prerequisites-only != 'true' && inputs.compiler-cache == 'true' && inputs.compiler-cache-writer == 'true' && inputs.cache-variant == 'editor'
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ludus-shader-stages
+        key: shader-stages-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.LUDUS_CI_COMMIT_SHA || github.sha }}
+        restore-keys: |
+          shader-stages-v1-${{ runner.os }}-${{ runner.arch }}-
+    - name: Restore shader stages without saving
+      if: inputs.prerequisites-only != 'true' && inputs.compiler-cache == 'true' && !(inputs.compiler-cache-writer == 'true' && inputs.cache-variant == 'editor')
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.cache/ludus-shader-stages
+        key: shader-stages-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.LUDUS_CI_COMMIT_SHA || github.sha }}
+        restore-keys: |
+          shader-stages-v1-${{ runner.os }}-${{ runner.arch }}-
+    - name: Configure shared shader stages
+      if: inputs.prerequisites-only != 'true' && inputs.compiler-cache == 'true'
+      shell: bash
+      run: |
+        # Bounding the store before the build also bounds what this job saves.
+        PYTHONPATH=scripts/python python3 -m ludus_tools.render_graph_stage_cache "$HOME/.cache/ludus-shader-stages" --max-megabytes 400
+        echo "LUDUS_SHADER_STAGE_CACHE=$HOME/.cache/ludus-shader-stages" >> "$GITHUB_ENV"
     - name: Configure compiler caching
       if: inputs.prerequisites-only != 'true'
       shell: bash
