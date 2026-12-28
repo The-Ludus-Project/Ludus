@@ -1175,8 +1175,17 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/content_world_usages.h
     src/content_world_usages.cpp
     src/world_viewport_editing.cpp
-    src/world_rotation_timeline.cpp
-    src/internal/world_rotation_timeline.h
+    src/world_sequence_timeline.cpp
+    src/world_sequence_editing.cpp
+    src/sequence_document_session.cpp
+    src/sequence_scene_adapter.cpp
+    src/sequence_time_text.cpp
+    src/sequence_timeline_view.cpp
+    src/internal/world_sequence_timeline.h
+    src/internal/sequence_document_session.h
+    src/internal/sequence_scene_adapter.h
+    src/internal/sequence_time_text.h
+    src/internal/sequence_timeline_view.h
     src/internal/controller.h
     src/internal/configuration_workspace.h
     src/internal/main_window.h
@@ -2013,6 +2022,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/device_world_capture_tests.cpp
         tests/world_ambience_picker_tests.cpp
         tests/world_ambience_zones_tests.cpp
+        tests/world_sequence_timeline_tests.cpp
         tests/world_workspace_tests.cpp
         tests/world_terrain_tests.cpp
         tests/world_terrain_layers_tests.cpp
@@ -2649,9 +2659,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
-    string(APPEND editor_shard_filter "~[ambience]~[world-switch]~[world-cells]~[world-query]~[sequence-rebind]")
+    string(APPEND editor_shard_filter "~[ambience]~[world-switch]~[world-cells]~[world-query]~[sequence-rebind]~[sequence-timeline]")
     add_test(NAME ludus_editor_world_sequence_rebind COMMAND ludus_editor_tests "[sequence-rebind]")
     set_tests_properties(ludus_editor_world_sequence_rebind PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    add_test(NAME ludus_editor_world_sequence_timeline COMMAND ludus_editor_tests "[sequence-timeline]")
+    set_tests_properties(ludus_editor_world_sequence_timeline PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_query COMMAND ludus_editor_tests "[world-query]")
     set_tests_properties(ludus_editor_world_query PROPERTIES LABELS "unit;editor"

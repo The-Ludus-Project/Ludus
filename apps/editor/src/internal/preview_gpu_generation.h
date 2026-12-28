@@ -29,6 +29,8 @@
 #include "internal/render_scene_limits.h"
 
 #include <QByteArray>
+#include <QHash>
+#include <QSet>
 #include <QSharedPointer>
 #include <QString>
 
@@ -120,8 +122,20 @@ public:
     }
     [[nodiscard]] LUDUS_INLINE graphics::renderer::Snapshot GetSnapshot() const noexcept
     {
-        return mPublishedBake.Source.isNull() == false ? mPublishedBake.Snapshot : mSnapshot;
+        return mHasPose == true                          ? mPosedSnapshot
+               : mPublishedBake.Source.isNull() == false ? mPublishedBake.Snapshot
+                                                         : mSnapshot;
     }
+    /// Draw a sequence sample over the prepared scene, or the authored scene again when both sets are empty.
+    /// Light baked onto unmoved objects stays; the renderer omits shadows whose casters no longer match.
+    /// @param revision Identity of the sample; repeating one costs nothing.
+    /// @param transforms Mesh-to-World transform by object ID.
+    /// @param hiddenObjects IDs of the objects to leave out.
+    /// @return Ready once GetSnapshot draws this sample. On Pending or a failure it draws the previous one.
+    /// @pre IsPrepared() is true.
+    [[nodiscard]] graphics::rhi::RasterStatus PoseObjects(foundation::uint64 revision,
+                                                          const QHash<QString, foundation::math::Affine3>& transforms,
+                                                          const QSet<QString>& hiddenObjects) noexcept;
     // Generation-local handles used by viewport and shadow preparation.
     const graphics::rhi::DeviceHandle Device;
     graphics::renderer::Renderer Renderer;
@@ -208,6 +222,12 @@ private:
     [[nodiscard]] graphics::rhi::RasterStatus prepareBake() noexcept;
     [[nodiscard]] graphics::rhi::RasterStatus prepareBakedSnapshot() noexcept;
     [[nodiscard]] graphics::rhi::RasterStatus
+    makeUnlitItems(foundation::Array<graphics::renderer::SceneItem>& outItems) noexcept;
+    [[nodiscard]] graphics::rhi::RasterStatus
+    makeLitItems(foundation::BorrowedView<const graphics::renderer::MaterialVersion> materials,
+                 bool shouldUseBake,
+                 foundation::Array<graphics::renderer::SceneItem>& outItems) noexcept;
+    [[nodiscard]] graphics::rhi::RasterStatus
     createLitSnapshot(foundation::BorrowedView<const graphics::renderer::MaterialVersion> materials,
                       bool shouldUseBake,
                       graphics::renderer::Snapshot& outSnapshot) noexcept;
@@ -241,6 +261,9 @@ private:
     foundation::Array<foundation::usize> mLightingMaterialOwners;
     graphics::renderer::MaterialProgram mProgram{};
     graphics::renderer::Snapshot mSnapshot{};
+    graphics::renderer::Snapshot mPosedSnapshot{};
+    foundation::uint64 mPoseRevision = 0;
+    foundation::uint64 mPoseBakePublication = 0;
     PreviewReferenceSetup mReference{};
 
     PreparationStage mStage = PreparationStage::Renderer;
@@ -250,5 +273,6 @@ private:
     bool mAreAssetsCreated = false;
 #endif
     bool mHasFailed = false;
+    bool mHasPose = false;
 };
 } // namespace ludus::editor
