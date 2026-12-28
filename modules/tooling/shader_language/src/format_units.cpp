@@ -26,6 +26,9 @@ enum class UnitScope : uint8
     Enumerators,
 };
 
+// Every parse function takes the unit or parent it fills, then the token where it starts: separate usize
+// index spaces whose parameter names say which is which.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
 class UnitBuilder final
 {
 public:
@@ -44,7 +47,7 @@ public:
         usize index = 0;
         while (index < mTokens.GetSize() && mHasFailed == false)
         {
-            index = parseSiblings(index, NO_FORMAT_UNIT, UnitScope::Declarations, 0);
+            index = parseSiblings(NO_FORMAT_UNIT, index, UnitScope::Declarations, 0);
             if (index < mTokens.GetSize())
             {
                 // A `}` that closes nothing.
@@ -120,7 +123,7 @@ private:
     }
 
     /// Parse units until a `}` that this level does not open, or the end.
-    [[nodiscard]] usize parseSiblings(usize index, usize parent, UnitScope scope, usize depth) noexcept
+    [[nodiscard]] usize parseSiblings(usize parent, usize index, UnitScope scope, usize depth) noexcept
     {
         bool hasSibling = false;
         while (index < mTokens.GetSize() && mHasFailed == false)
@@ -153,7 +156,7 @@ private:
                 ++index;
                 continue;
             }
-            index = parseUnit(index, parent, scope, depth);
+            index = parseUnit(parent, index, scope, depth);
             hasSibling = true;
         }
         return index;
@@ -175,7 +178,7 @@ private:
     }
 
     /// Parse one unit that starts at `index`; return the token after it.
-    [[nodiscard]] usize parseUnit(usize index, usize parent, UnitScope scope, usize depth) noexcept
+    [[nodiscard]] usize parseUnit(usize parent, usize index, UnitScope scope, usize depth) noexcept
     {
         const usize unit = addUnit(index, parent, scope);
         if (mHasFailed == true)
@@ -185,7 +188,7 @@ private:
         usize cursor = skipTrivia(index);
         while (isPunctuator(cursor, Punctuator::LeftBracket) == true)
         {
-            cursor = skipTrivia(skipBrackets(cursor, unit));
+            cursor = skipTrivia(skipBrackets(unit, cursor));
         }
         if (depth >= MAX_UNIT_DEPTH)
         {
@@ -205,7 +208,7 @@ private:
             }
             if (isWord(cursor, "for") == true || isWord(cursor, "while") == true || isWord(cursor, "switch") == true)
             {
-                const usize end = parseBody(unit, skipCondition(cursor + 1, unit), depth);
+                const usize end = parseBody(unit, skipCondition(unit, cursor + 1), depth);
                 close(unit, end - 1, true);
                 return end;
             }
@@ -222,7 +225,7 @@ private:
     }
 
     /// Return the token after the bracket pair at `index`, or the end when it is not closed.
-    [[nodiscard]] usize skipBrackets(usize index, usize unit) noexcept
+    [[nodiscard]] usize skipBrackets(usize unit, usize index) noexcept
     {
         usize nesting = 0;
         while (index < mTokens.GetSize())
@@ -262,12 +265,12 @@ private:
     }
 
     /// Return the token after the parenthesized header that follows a control keyword.
-    [[nodiscard]] usize skipCondition(usize index, usize unit) noexcept
+    [[nodiscard]] usize skipCondition(usize unit, usize index) noexcept
     {
         const usize open = skipTrivia(index);
         if (isPunctuator(open, Punctuator::LeftParenthesis) == true)
         {
-            return skipBrackets(open, unit);
+            return skipBrackets(unit, open);
         }
         mResult.Units[unit].IsComplete = false;
         return index;
@@ -286,7 +289,7 @@ private:
             mResult.Units[unit].IsComplete = false;
             return index;
         }
-        return parseUnit(body, unit, UnitScope::Statements, depth + 1);
+        return parseUnit(unit, body, UnitScope::Statements, depth + 1);
     }
 
     [[nodiscard]] usize parseConditional(usize unit, usize index, usize depth) noexcept
@@ -301,7 +304,7 @@ private:
             {
                 ++condition;
             }
-            end = parseBody(unit, skipCondition(condition, unit), depth);
+            end = parseBody(unit, skipCondition(unit, condition), depth);
             const usize next = skipTrivia(end);
             isChained = isWord(next, "else") == true;
             if (isChained == true)
@@ -332,7 +335,7 @@ private:
         bool isComplete = false;
         if (isWord(condition, "while") == true)
         {
-            end = skipCondition(condition + 1, unit);
+            end = skipCondition(unit, condition + 1);
             const usize terminator = skipTrivia(end);
             isComplete = isPunctuator(terminator, Punctuator::Semicolon) == true;
             end = isComplete == true ? terminator + 1 : end;
@@ -358,7 +361,7 @@ private:
     /// Parse `{ ... }` as the braces of `unit` itself; return the token after them.
     [[nodiscard]] usize parseBraces(usize unit, usize open, UnitScope scope, usize depth) noexcept
     {
-        const usize end = parseSiblings(open + 1, unit, scope, depth + 1);
+        const usize end = parseSiblings(unit, open + 1, scope, depth + 1);
         if (mHasFailed == true)
         {
             return mTokens.GetSize();
@@ -512,6 +515,7 @@ private:
     FormatUnits& mResult;
     bool mHasFailed = false;
 };
+// NOLINTEND(bugprone-easily-swappable-parameters)
 } // namespace
 
 bool BuildFormatUnits(std::string_view text,

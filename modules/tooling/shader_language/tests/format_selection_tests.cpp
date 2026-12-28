@@ -170,6 +170,13 @@ Trace(scene,ray=r,
  outRadiance=out radiance);
 do{sum-=1;}while(sum>0);
 }
+float32 Evaluate(in float32x3 positionWorld,in float32x3 normalWorld,in float32x2 samplePrimary,out float32 pdf,out bool isSpecular){
+float32 a=1;
+  const float32x3 longer = float32x3(1,2,3);
+     uint32x2 c=2;
+const float32x2x3 basis=float32x2x3(1.0,-20.0,300.0,-40.0,5.0,-6.0);
+return a>0&&longer.x>0?a:c.x;
+}
 )";
 } // namespace
 
@@ -210,6 +217,14 @@ TEST_CASE("A caret on a header or brace formats the construct", "[shader-languag
     // A header of statements for an including function.
     RequireSelected("if$(a){b=1;}else{b=2;}\nc=3;\n", "if (a)\n{\n    b = 1;\n}\nelse\n{\n    b = 2;\n}\nc=3;\n");
     RequireSelected("#if A\n#$define B 1\n#endif\n", "#if A\n#    define B 1\n#endif\n");
+}
+
+TEST_CASE("A caret in an aligned group takes the columns of Format Document", "[shader-language][formatter][selection]")
+{
+    RequireSelected("void F()\n{\nfloat32 $a=1;\n  const float32x3 longer=b;\n}\n",
+                    "void F()\n{\n    float32         a      = 1;\n  const float32x3 longer=b;\n}\n");
+    RequireSelected("void F()\n{\n    float32         a      = 1;\n  const float32x3 $longer=b;\n}\n",
+                    "void F()\n{\n    float32         a      = 1;\n    const float32x3 longer = b;\n}\n");
 }
 
 TEST_CASE("Whitespace between statements chooses nothing", "[shader-language][formatter][selection]")

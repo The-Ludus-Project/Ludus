@@ -53,8 +53,9 @@ struct FormatResult final
 /// formatting it again changes nothing. The style follows the repository's C++ formatting:
 /// four-space indentation, braces on their own lines, indented `case` labels, single spaces around
 /// binary operators, directives indented after `#` by conditional depth, and at most one blank
-/// line. Calls pack whole arguments at 120 columns. Comments and directives constrain reflow. Line
-/// breaks keep their LF or CRLF; an added one follows the first line break of the source.
+/// line. At 120 columns the printer packs calls, wraps signatures and expressions, aligns declaration
+/// groups and lays out full scalar matrix constructors by row. Comments and directives constrain reflow.
+/// Line breaks keep their LF or CRLF; an added one follows the first line break of the source.
 ///
 /// Deterministic and reentrant.
 /// @param text UTF-8 source without zero bytes, at most `shader_compiler::MAX_SOURCE_BYTES` bytes.
@@ -65,8 +66,8 @@ struct FormatResult final
 [[nodiscard]] Status FormatSource(std::string_view text, FormatResult& outResult) noexcept;
 
 struct FormatStyle;
-/// Format a borrowed UTF-8 source with a resolved LUSL style. ColumnLimit zero retains authored call breaks.
-/// Otherwise call packing uses the resolved column limit, alignment threshold and continuation indent.
+/// Format a borrowed UTF-8 source with a resolved LUSL style. ColumnLimit zero retains authored breaks.
+/// Otherwise layout uses the resolved column limit, alignment threshold and continuation indent.
 /// The same input limits and result guarantees as FormatSource apply. An unresolved or non-LUSL
 /// style returns InvalidRequest and clears the output. The caller retains both inputs until return.
 [[nodiscard]] Status

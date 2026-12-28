@@ -435,6 +435,31 @@ return RejectKnifeSample(
 Both sides stay explicit, also when they match. The formatter drops optional
 padding if the group would exceed the limit.
 
+With a nonzero column limit, the printer aligns consecutive declarations,
+field semantics and assignments. A blank line, comment or directive ends the
+group. Short signatures stay compact. Wrapped signatures put each parameter
+on its own line with columns for qualifiers, types and names. The printer
+drops padding when the group would exceed the limit.
+
+Long conditions use leading logical operators. A wrapped `for` header
+puts each clause on its own line. Math breaks at weaker operators first,
+and a chain can break before a method or field while indexing and swizzles
+stay attached. Wrapped attributes keep their original brackets.
+
+A matrix constructor with one argument per scalar position uses one line
+per row, even for a small matrix. The formatter recognizes built-in names
+and counts arguments without resolving their types. Conversions and shorter
+vector-based lists use ordinary call packing. For example, the two rows
+of this rectangular matrix retain their input order.
+
+```c
+x = float32x2x3(  1, -20, 300,
+                -40,   5,  -6);
+```
+
+See the [preset examples](../../architecture/shader-formatting.md#reading-the-output)
+for conditional expressions, method chains and signatures.
+
 **Only whitespace changes.**
 - The formatter works on the unpreprocessed tokens and comments, not the syntax
   tree. Macros, conditional groups and comments therefore survive.
@@ -446,8 +471,7 @@ padding if the group would exceed the limit.
 - Tests check these properties on fixed and random sources.
 
 **Current limits.**
-- Parameter lists and other expressions keep authored breaks. A comment,
-  blank line or directive inside a list prevents repacking across it. Calls
+- A comment, blank line or directive inside a list prevents repacking across it. Calls
   within each conditional branch can still format independently.
 - Indivisible tokens, protected text and expressions without a supported
   break can exceed the limit. Token spelling never changes. The printer
@@ -475,6 +499,9 @@ name, and leaves every other line as written. Ranges are UTF-8 byte offsets.
 - A selection must hold complete statements, members or declarations. Blank
   space at either end does not matter.
 - Several ranges are resolved together. If one is refused, nothing changes.
+- The result is what formatting the whole source gives those lines. A
+  declaration in an aligned group therefore takes the group's columns, even
+  while its neighbors are not aligned yet.
 
 A refusal says why, names the range, and gives the enclosing statement and
 declaration as ranges that would format. The editor and `luslc` offer those
@@ -491,8 +518,8 @@ the same project root the editor opens. The command reads the project without
 writing it. It prints the preset version and each assignment in application
 order, with the file and one-based line. Line zero means a built-in default.
 The last compatible or translated assignment wins. Protected, inapplicable
-and unsupported requests leave the previous value in force. The command can
-also inspect Slang sources. The Slang printer remains separate.
+and unsupported requests leave the previous value in force. The command also
+inspects Slang sources, which [clang-format formats](#format-slang).
 
 For example, put this in `Project/.lusl-format` to give the project two-space
 blocks while keeping the remaining Ludus defaults.
@@ -510,10 +537,11 @@ before the C++ section. See the [inheritance example and preset](../../architect
 for nested mappings and the shader-specific options.
 
 The editor, language service and CLI use the same `ResolveFormatStyle` in
-`format_style.hpp`. Preset version 2 applies `IndentWidth`,
+`format_style.hpp`. Preset version 3 applies `IndentWidth`,
 `ContinuationIndentWidth`, `TabWidth` and `PPIndentWidth` (1–32 spaces),
 `ColumnLimit` and `Ludus.Wrapping.MaxAlignmentColumn`. Set `ColumnLimit: 0`
-to keep authored call breaks. The engine repository uses this setting until
+to keep authored breaks and disable automatic wrapping, declaration alignment and
+matrix grids. The engine repository uses this setting until
 the separate package migration. For a preview outside that policy, copy a
 source to an empty project and run `luslc format --root Project sample.lusl`.
 Other settings remain available for inspection.
@@ -521,6 +549,58 @@ A configuration error stops formatting of that source. Correct the indicated
 file and line and request formatting again. The resolver rereads searched
 paths on demand, including missing candidates. A virtual file uses its
 authored path and an untitled buffer uses Ludus.
+
+#### Format Slang
+
+Slang keeps using the pinned clang-format, never the LUSL printer. The editor's
+**Format Document**, the repository checks and the installed SDK run the same
+adapter, `ludus_tools/slang_format.py`, so they give the same result. From an
+SDK, use its copy. It needs Python 3.10 or later and finds the SDK's `luslc`.
+
+```bash
+python3 <sdk>/lib/cmake/Ludus/render_graph/ludus_tools/slang_format.py --root Project --check Shaders/Water.slang
+```
+
+`--write` replaces the files, and without either option the result is printed.
+`--clang-format` chooses an executable. Without it the adapter uses
+`clang-format-23` or `clang-format` on `PATH` and checks the version. When
+several files are listed, a file that cannot be formatted is reported and left
+unchanged, and the exit code is 1.
+
+The style is the first of these that applies.
+
+1. The nearest `.lusl-format` up to the root, as resolved above.
+2. The nearest `.clang-format` up to the root, used as written.
+3. The [Ludus preset](../../architecture/shader-formatting.md#preset-examples).
+
+To keep Slang on a `.clang-format` when a `.lusl-format` also covers it, hand
+Slang back with this option. The default is `Shader`.
+
+```yaml
+BasedOnStyle: Ludus
+Ludus:
+  Slang: {StyleSource: ClangFormat}
+```
+
+Whatever the style says, the adapter keeps every token, the include order,
+qualifier order, attributes such as `[noinline]` and `spirv_asm` blocks. It
+changes only the space between tokens, and refuses a result that would do more.
+Three cases need attention.
+
+- **A shader rule clang-format lacks.** Setting a `Ludus` layout option such as
+  `Ludus.Wrapping.NestedCalls` reports the option's file and line with the
+  nearest clang-format option. `Ludus.Inheritance.UnsupportedOptions` turns the
+  warning off (`Ignore`) or into an error (`Error`).
+- **Override comments.** `// lusl-format off` and `// lusl-format on`, or the
+  project's own markers, keep a region as written. So do clang-format's. The
+  `skip` and `keep` markers are unavailable for Slang and stop with an error.
+- **Generated Slang.** A file whose leading comment says it is generated is
+  skipped. Change its source instead.
+
+Unbalanced braces stop with the line of the brace. Complete the code and format
+again, or put the marked region between `off` and `on`.
+
+#### Style file limits
 
 The resolver accepts UTF-8 block mappings with space indentation, single-line
 flow mappings, simple scalars, quoted strings without escapes and column

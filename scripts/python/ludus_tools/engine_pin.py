@@ -212,7 +212,7 @@ def selected_override_prefix(project_path: Path, profile: Optional[str] = None) 
     from .descriptor import parse_descriptor_file
     from .lockfile import parse_local_settings_file
     from .native import PRESET_FLAVOR, target_for_profile
-    from .operations import locate_project
+    from .operations import TARGET_ALIASES, locate_project
 
     paths = locate_project(Path(project_path))
     preset = profile or parse_descriptor_file(paths.descriptor_path).preset
@@ -220,10 +220,11 @@ def selected_override_prefix(project_path: Path, profile: Optional[str] = None) 
     if flavor is None:
         raise ToolingError(INVALID_PROJECT, f"unknown profile/preset {preset!r}")
     settings = parse_local_settings_file(paths.local_settings_path)
-    override = settings.find(target_for_profile(preset), flavor)
-    if override is None:
-        # Older local settings may carry a lock alias target; match the flavor alone.
-        override = next((entry for entry in settings.overrides if entry.flavor == flavor), None)
+    target = target_for_profile(preset)
+    override = settings.find(target, flavor)
+    if override is None and target in TARGET_ALIASES:
+        # A missing install for another platform must not displace this profile's release lock.
+        override = settings.find(TARGET_ALIASES[target], flavor)
     return Path(override.prefix) if override is not None else None
 
 

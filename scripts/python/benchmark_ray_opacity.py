@@ -1,77 +1,86 @@
 #!/usr/bin/env python3
-"""Run paired native opacity benchmarks, alternating layouts for each scene.
-
-The baseline uses the test-only original single-BLAS layout with unchanged CPU
-BVH primitive order. Both modes execute the same compiled production integrator;
-builds with tests disabled omit the private control and raw readback accessor.
-"""
+"""Run the native opacity oracle and balanced A/A, A/B and B/A comparisons."""
 import argparse
 import json
-import hashlib
 import os
-import shutil
 from pathlib import Path
+import shutil
 import subprocess
+import uuid
 
-from compare_ray_opacity import SCENES, compare
+from compare_ray_opacity import compare, quality_failed
+from opacity_evidence import POLICY, digest, inspect_run, plan, run_id
+
+
+def invoke(executable, directory, layout, scene, identity):
+    environment = {key: value for key, value in os.environ.items() if not key.startswith('LUDUS_OPACITY_')}
+    if layout == 'A':
+        environment['LUDUS_OPACITY_BASELINE'] = '1'
+    if identity is not None:
+        environment['LUDUS_OPACITY_RUN'] = identity
+        environment['LUDUS_OPACITY_RECEIPTS'] = str(directory)
+    if scene is not None or identity is None:
+        environment['LUDUS_OPACITY_BENCHMARK_DIRECTORY'] = str(directory)
+    if scene is not None:
+        environment['LUDUS_OPACITY_SCENE'] = scene
+    print(f'{directory.name} {scene or "all scenes"} layout {layout}', flush=True)
+    subprocess.run([str(executable), '[opacity]', '--reporter', 'compact'], env=environment, check=True)
+
+
+def capture(root, executable, runs):
+    session = uuid.uuid4().hex
+    metadata = {'session': session, 'executable_sha256': digest(executable),
+                'runs': runs, 'policy': POLICY, 'records': {}}
+    for directory, layout, scene in plan(runs):
+        destination = root / directory
+        destination.mkdir(exist_ok=True)
+        identity = run_id(session, directory, scene)
+        if digest(executable) != metadata['executable_sha256']:
+            raise ValueError('Benchmark executable changed during capture')
+        invoke(executable, destination, layout, scene, identity)
+        adapter, hashes = inspect_run(root, session, directory, layout, scene)
+        if metadata.setdefault('adapter', adapter) != adapter:
+            raise ValueError(f'{identity}: the fixture changed adapters')
+        metadata['records'][identity] = hashes
+    (root / 'measurement.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--executable', type=Path, required=True)
-    parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--baseline-executable', type=Path, help='Saved unmodified test executable; compares whole-scene batches for legacy harness compatibility')
-    parser.add_argument('--runs', type=int, default=3)
+    parser.add_argument('--output', type=Path, required=True, help='New directory for this attempt')
+    parser.add_argument('--baseline-executable', type=Path,
+                        help='Legacy display-only comparison against a saved executable, without timing claims')
+    parser.add_argument('--runs', type=int, default=4, help='Even number of paired runs per scene (default 4)')
     options = parser.parse_args()
-    if options.runs < 1:
-        parser.error('--runs must be positive')
-    options.output.mkdir(parents=True, exist_ok=True)
-    executable = options.output / 'benchmark-tests'
-    shutil.copy2(options.executable.resolve(), executable)
-    baseline_executable = executable
-    if options.baseline_executable is not None:
-        baseline_executable = options.output / 'baseline-tests'
-        shutil.copy2(options.baseline_executable.resolve(), baseline_executable)
-    metadata = {'executable_sha256': hashlib.sha256(executable.read_bytes()).hexdigest(),
-                'baseline_executable_sha256': hashlib.sha256(baseline_executable.read_bytes()).hexdigest(),
-                'comparison_mode': 'original-build' if options.baseline_executable is not None else 'same-kernel-layout',
-                'runs': options.runs, 'scenes': SCENES}
-    (options.output / 'measurement.json').write_text(json.dumps(metadata, indent=2) + '\n')
-    before = [options.output / f'before-{run + 1}' for run in range(options.runs)]
-    after = [options.output / f'after-{run + 1}' for run in range(options.runs)]
-    scenes = (None,) if options.baseline_executable is not None else SCENES
-    for scene in scenes:
-        for run in range(options.runs):
-            modes = (False, True) if run % 2 == 0 else (True, False)
-            for should_partition in modes:
-                directory = (after if should_partition else before)[run]
-                directory.mkdir(parents=True, exist_ok=True)
-                environment = dict(os.environ)
-                environment['LUDUS_OPACITY_BENCHMARK_DIRECTORY'] = str(directory.resolve())
-                if scene is None:
-                    environment.pop('LUDUS_OPACITY_SCENE', None)
-                else:
-                    environment['LUDUS_OPACITY_SCENE'] = scene
-                if should_partition:
-                    environment.pop('LUDUS_OPACITY_BASELINE', None)
-                else:
-                    environment['LUDUS_OPACITY_BASELINE'] = '1'
-                label = 'partitioned' if should_partition else 'baseline'
-                print(f'{scene or "all scenes"}: run {run + 1}/{options.runs}, {label}', flush=True)
-                selected_executable = executable if should_partition else baseline_executable
-                subprocess.run([str(selected_executable.resolve()), '[opacity]', '--reporter', 'compact'],
-                               env=environment, check=True)
-    results = compare(before, after)
-    report = options.output / 'comparison.json'
-    report.write_text(json.dumps(results, indent=2) + '\n')
-    print(f'Report: {report}', flush=True)
-    for scene, result in results.items():
-        gpu = result['gpu']
-        print(f"{scene}: GPU median {gpu['before']['median_ms']:.3f} -> {gpu['after']['median_ms']:.3f} ms "
-              f"({gpu['speedup']:.3f}x), GPU p95 {gpu['before']['p95_ms']:.3f} -> {gpu['after']['p95_ms']:.3f} ms, "
-              f"maximum display-channel difference "
-              f"{result['maximum_channel_difference']}", flush=True)
-    return 0
+    legacy = options.baseline_executable is not None
+    if options.runs < 1 or (not legacy and options.runs % 2):
+        parser.error('Use a positive even --runs value for balanced A/B and B/A measurements')
+    root = options.output.absolute()
+    before = [root / f'before-{n + 1}' for n in range(options.runs)]
+    after = [root / f'after-{n + 1}' for n in range(options.runs)]
+    try:
+        root.mkdir(parents=True)
+        executable = root / 'benchmark-tests'
+        shutil.copy2(options.executable, executable)
+        if legacy:
+            baseline = root / 'baseline-tests'
+            shutil.copy2(options.baseline_executable, baseline)
+            for original, changed in zip(before, after):
+                original.mkdir()
+                changed.mkdir()
+                invoke(baseline, original, 'A', None, None)
+                invoke(executable, changed, 'B', None, None)
+        else:
+            capture(root, executable, options.runs)
+        results = compare(before, after, legacy=legacy)
+        report = root / 'comparison.json'
+        report.write_text(json.dumps(results, indent=2, allow_nan=False) + '\n', encoding='utf-8')
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        parser.error(f'{error}. Check the native fixture and retry in a new --output directory.')
+    print(f'Report: {report}')
+    print(results['decision'])
+    return int(quality_failed(results))
 
 
 if __name__ == '__main__':

@@ -2710,6 +2710,7 @@ def verify_sdk_install(root: Path, prefix: Path, build_dir: Path) -> None:
         prefix / "lib" / "cmake" / "Ludus" / "LudusRendererShaders.cmake",
         prefix / "lib" / "cmake" / "Ludus" / "shaders" / "compile_shader.py",
         prefix / "lib" / "cmake" / "Ludus" / "shaders" / "shader_toolchain.json",
+        prefix / "lib" / "cmake" / "Ludus" / "render_graph" / "ludus_tools" / "slang_format.py",
         prefix / "lib" / "cmake" / "Ludus" / "shaders" / "spirv_cross_toolchain.json",
         prefix / "share" / "Ludus" / "licenses" / "LICENSE",
         prefix / "share" / "Ludus" / "licenses" / "THIRD_PARTY_NOTICES.md",
@@ -2947,6 +2948,8 @@ def command_install_sdk(args: argparse.Namespace) -> int:
     bundle_sdk_dependencies(root, preset, prefix)
 
     verify_sdk_install(root, prefix, build_dir)
+    run([sys.executable, root / "tests/sdk_consumer/verify_slang_format.py", "--prefix", prefix, "--clang-format",
+         find_system_tool(root, "clang-format", load_tool_versions(root))], cwd=root, env=tool_env(root))
 
     consumer_source = root / "tests" / "sdk_consumer"
     consumer_build = root / "out" / "build" / "sdk-consumer" / preset
@@ -3218,6 +3221,21 @@ def command_profile_engine(args: argparse.Namespace) -> int:
     Writes report.json, summary.md, Perfetto traces and per-run logs. Fails on
     scenario correctness failures only; timings are report-only."""
     import runtime_profile
+
+    if args.review_drift:
+        import runtime_profile_history
+
+        if not args.baseline:
+            raise EngineError("--review-drift requires --baseline PATH to a monthly report.json")
+        if (args.preset or args.list or args.output or args.scenario or args.capability or args.device
+                or args.manifest or args.repetitions or args.no_build):
+            raise EngineError("use --review-drift only with nightly report paths and --baseline PATH")
+        try:
+            review = runtime_profile_history.review([Path(path) for path in args.review_drift], Path(args.baseline))
+        except runtime_profile.ProfileError as error:
+            raise EngineError(str(error)) from error
+        print(json.dumps(review, indent=2, sort_keys=True))
+        return 0
 
     root = repo_root()
     preset = args.preset or NATIVE_PRESET_PREFIX + "-profile"
@@ -3611,6 +3629,8 @@ def make_parser() -> argparse.ArgumentParser:
     runtime_parser.add_argument("--repetitions", type=int, choices=range(1, 51), metavar="1..50",
                                 help="override each scenario's measured repetitions")
     runtime_parser.add_argument("--output", help="report directory (default: out/runtime-profile/<preset>)")
+    runtime_parser.add_argument("--review-drift", nargs="+", metavar="REPORT",
+                                help="compare the newest comparable hosted report with a 4+ week --baseline, without building")
     runtime_parser.add_argument("--baseline", help="earlier report.json to compare medians against")
     runtime_parser.add_argument("--manifest", help="scenario manifest (default: config/runtime_profile_scenarios.json)")
     runtime_parser.add_argument("--no-build", action="store_true", help="run already-built executables")

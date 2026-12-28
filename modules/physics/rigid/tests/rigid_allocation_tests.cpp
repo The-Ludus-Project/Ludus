@@ -20,6 +20,7 @@
 #include <ludus/physics/rigid/commands.h>
 #include <ludus/physics/rigid/contacts.h>
 #include <ludus/physics/rigid/continuous.h>
+#include <ludus/physics/rigid/joints.h>
 #include <ludus/physics/rigid/mass_properties.h>
 #include <ludus/physics/rigid/rigid_world.h>
 #include <ludus/physics/rigid/status.h>
@@ -176,6 +177,7 @@ TEST_CASE("Rigid world initialization fails every allocation without installing 
         .MaxSurfaceMaterials = CAPACITY,
         .MaxMaterialPairOverrides = CAPACITY,
         .MaxContinuousBodies = CAPACITY,
+        .MaxJoints = CAPACITY,
     };
     RigidWorld world;
     int64 failedAllocation = 0;
@@ -193,7 +195,7 @@ TEST_CASE("Rigid world initialization fails every allocation without installing 
         REQUIRE(world.GetCollisionWorld().IsInitialized() == false);
     }
     // Five body and command tables, two generations of three contact tables, the candidate scratch, four solver
-    // tables, two material tables, three continuous tables, and the collision world's four.
+    // tables, two material tables, three continuous tables, joint tables and the collision world's four.
     CHECK(failedAllocation >= 21);
     CHECK(world.GetPhase() == WorldPhase::Idle);
 }
@@ -524,12 +526,19 @@ TEST_CASE("Joint reservations, sleep and their exports allocate nothing in an ac
                                     .MaxColliders = CAPACITY,
                                     .MaxPendingCommands = CAPACITY,
                                     .GravityWorld = {},
+                                    .MaxContactPairs = 1,
+                                    .MaxContactPoints = 1,
+                                    .MaxSolverRows = CONTACT_POINT_ROW_COUNT,
+                                    .MaxIslands = CAPACITY,
                                     .MaxJoints = CAPACITY,
                                     .Sleep = { .IsEnabled = true, .DwellSeconds = DEFAULT_TICK_SECONDS },
                                 }) == Status::Success);
     const BodyColliderDescription collider{ .Shape = shape };
     BodyHandle dynamic;
     REQUIRE(world.TryCreateBody({ .Colliders = {&collider, 1} }, dynamic) == Status::Success);
+    BodyHandle anchor;
+    REQUIRE(world.TryCreateBody({ .Motion = MotionType::Static, .Colliders = {&collider, 1} }, anchor) ==
+            Status::Success);
     gCounters = {};
     isTrackingAllocations = true;
     JointHandle joint;
@@ -539,12 +548,14 @@ TEST_CASE("Joint reservations, sleep and their exports allocate nothing in an ac
             {
                 .Kind = JointKind::Fixed,
                 .FirstBody = dynamic,
-                .IsSecondWorld = true,
+                .SecondBody = anchor,
+                .ShouldCollideConnected = false,
             },
         },
         joint);
     const StepResult joined = world.Step();
     const StepResult settled = world.Step();
+    const usize suppressed = world.GetContactDiagnostics().JointSuppressedPairCount;
     JointState jointState{};
     JointExportResult jointExport{};
     const Status exportedJoint = world.TryExportJoints({&jointState, 1}, jointExport);
@@ -564,6 +575,8 @@ TEST_CASE("Joint reservations, sleep and their exports allocate nothing in an ac
     CHECK(created == Status::Success);
     CHECK(joined.Result == Status::Success);
     CHECK(settled.Result == Status::Success);
+    CHECK(suppressed == 1);
+    CHECK(world.GetContactDiagnostics().PairCount == 1);
     CHECK(exportedJoint == Status::Success);
     CHECK(jointExport.IsComplete == true);
     CHECK(jointState.Joint == joint);

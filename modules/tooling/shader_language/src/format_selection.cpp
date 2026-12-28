@@ -38,9 +38,29 @@ using foundation::uint8;
 using foundation::usize;
 
 /// Which part of a gap changes. A gap without a line break only changes as a whole.
-constexpr uint8 GAP_HEAD = 1;  ///< Blanks that end the preceding line.
-constexpr uint8 GAP_TAIL = 2;  ///< Indentation of the following line.
-constexpr uint8 GAP_WHOLE = 4; ///< Line breaks and blank lines too.
+enum class GapPart : uint8
+{
+    None = 0,
+    Head = 1,  ///< Blanks that end the preceding line.
+    Tail = 2,  ///< Indentation of the following line.
+    Whole = 4, ///< Line breaks and blank lines too.
+};
+
+/// Parts of one gap that several targets asked for.
+struct GapParts final
+{
+    uint8 Bits = 0;
+
+    void Add(GapPart part) noexcept
+    {
+        Bits |= static_cast<uint8>(part);
+    }
+
+    [[nodiscard]] bool Has(GapPart part) const noexcept
+    {
+        return (Bits & static_cast<uint8>(part)) != 0;
+    }
+};
 
 /// Tokens that one selection asks to format.
 struct Target final
@@ -101,7 +121,7 @@ public:
         mResult.Text.Clear();
         mResult.Edits.Clear();
         if (BuildFormatUnits(mSource.Original, mTokens, mSource.Cells, mUnits) == false ||
-            mGaps.TryResize(mTokens.GetSize() + 1, 0) == false)
+            mGaps.TryResize(mTokens.GetSize() + 1, GapParts{}) == false)
         {
             return false;
         }
@@ -129,17 +149,17 @@ private:
     // ----- Gaps ----------------------------------------------------------------------------------
 
     /// The change that `parts` of gap `index` needs; empty when it is already canonical.
-    [[nodiscard]] GapEdit getGapEdit(usize index, uint8 parts) const noexcept
+    [[nodiscard]] GapEdit getGapEdit(usize index, GapPart part) const noexcept
     {
         GapEdit edit;
         edit.Original = GetGap(mSource.Original, mTokens, index);
         edit.Printed = GetGap(mSource.Printed, mSource.PrintedTokens, index);
-        if (parts == GAP_HEAD)
+        if (part == GapPart::Head)
         {
             edit.Original.Size = findHeadSize(mSource.Original, edit.Original);
             edit.Printed.Size = findHeadSize(mSource.Printed, edit.Printed);
         }
-        else if (parts == GAP_TAIL)
+        else if (part == GapPart::Tail)
         {
             edit.Original = findTail(mSource.Original, edit.Original);
             edit.Printed = findTail(mSource.Printed, edit.Printed);
@@ -174,31 +194,31 @@ private:
 
     /// Which part of the gap on one side of a target belongs to it. The other part, with its line
     /// breaks, belongs to the space between statements. Zero when the target owns nothing there.
-    [[nodiscard]] uint8 getOwnedPart(usize index, uint8 part) const noexcept
+    [[nodiscard]] GapPart getOwnedPart(usize index, GapPart part) const noexcept
     {
         const bool isBroken = hasLineBreak(mSource.Original, GetGap(mSource.Original, mTokens, index));
         const bool isCanonicalBroken =
             hasLineBreak(mSource.Printed, GetGap(mSource.Printed, mSource.PrintedTokens, index));
         if (index == mTokens.GetSize())
         {
-            return isBroken == true ? part : 0;
+            return isBroken == true ? part : GapPart::None;
         }
         if (index == 0)
         {
-            return isBroken == true ? part : GAP_WHOLE;
+            return isBroken == true ? part : GapPart::Whole;
         }
         if (isCanonicalBroken == false)
         {
-            return 0;
+            return GapPart::None;
         }
-        return isBroken == true ? part : GAP_WHOLE;
+        return isBroken == true ? part : GapPart::Whole;
     }
 
     /// Bytes that a selection must contain before `part` of gap `index` can change: the changed bytes, or
     /// the whole gap where a statement moves to its own line. Empty when nothing changes.
-    [[nodiscard]] FormatSpan getNeededSpan(usize index, uint8 part) const noexcept
+    [[nodiscard]] FormatSpan getNeededSpan(usize index, GapPart part) const noexcept
     {
-        if (part == 0)
+        if (part == GapPart::None)
         {
             return FormatSpan{};
         }
@@ -207,7 +227,7 @@ private:
         {
             return FormatSpan{};
         }
-        return part == GAP_WHOLE ? GetGap(mSource.Original, mTokens, index) : edit.Original;
+        return part == GapPart::Whole ? GetGap(mSource.Original, mTokens, index) : edit.Original;
     }
 
     /// Change every gap between the tokens of `target`.
@@ -215,7 +235,7 @@ private:
     {
         for (usize index = target.First + 1; index <= target.Last; ++index)
         {
-            mGaps[index] = GAP_WHOLE;
+            mGaps[index].Add(GapPart::Whole);
         }
     }
 
@@ -406,8 +426,8 @@ private:
             return false;
         }
         addInterior(target);
-        mGaps[target.First] |= getOwnedPart(target.First, GAP_TAIL);
-        mGaps[target.Last + 1] |= getOwnedPart(target.Last + 1, GAP_HEAD);
+        mGaps[target.First].Add(getOwnedPart(target.First, GapPart::Tail));
+        mGaps[target.Last + 1].Add(getOwnedPart(target.Last + 1, GapPart::Head));
         return true;
     }
 
@@ -424,8 +444,8 @@ private:
     {
         const usize begin = mTokens[target.First].SpellingOffset;
         const usize end = getVisibleEnd(target.Last);
-        const FormatSpan leading = getNeededSpan(target.First, getOwnedPart(target.First, GAP_TAIL));
-        const FormatSpan trailing = getNeededSpan(target.Last + 1, getOwnedPart(target.Last + 1, GAP_HEAD));
+        const FormatSpan leading = getNeededSpan(target.First, getOwnedPart(target.First, GapPart::Tail));
+        const FormatSpan trailing = getNeededSpan(target.Last + 1, getOwnedPart(target.Last + 1, GapPart::Head));
         return MakeSpan(leading.Size == 0 ? begin : leading.Offset, trailing.Size == 0 ? end : GetEnd(trailing));
     }
 
@@ -554,9 +574,9 @@ private:
             refuseIncomplete(target);
             return false;
         }
-        const uint8 leading = getOwnedPart(target.First, GAP_TAIL);
-        const uint8 trailing = getOwnedPart(target.Last + 1, GAP_HEAD);
-        if (leading != 0 && isEditable(target.First, leading, selection) == false &&
+        const GapPart leading = getOwnedPart(target.First, GapPart::Tail);
+        const GapPart trailing = getOwnedPart(target.Last + 1, GapPart::Head);
+        if (leading != GapPart::None && isEditable(target.First, leading, selection) == false &&
             isPrintedOnOneLine(target) == false)
         {
             refuseCrossing(target, FormatRefusalReason::IndentationOutside);
@@ -568,22 +588,22 @@ private:
         return true;
     }
 
-    [[nodiscard]] bool isEditable(usize index, uint8 parts, const FormatSpan& selection) const noexcept
+    [[nodiscard]] bool isEditable(usize index, GapPart part, const FormatSpan& selection) const noexcept
     {
-        const GapEdit edit = getGapEdit(index, parts);
-        return IsEmpty(edit) == true || IsInside(getNeededSpan(index, parts), selection) == true;
+        const GapEdit edit = getGapEdit(index, part);
+        return IsEmpty(edit) == true || IsInside(getNeededSpan(index, part), selection) == true;
     }
 
     /// Change as much of a gap at the edge of a selection as lies inside it.
-    void addEdge(usize index, uint8 owned, const FormatSpan& selection) noexcept
+    void addEdge(usize index, GapPart owned, const FormatSpan& selection) noexcept
     {
         if (IsInside(GetGap(mSource.Original, mTokens, index), selection) == true)
         {
-            mGaps[index] |= GAP_WHOLE;
+            mGaps[index].Add(GapPart::Whole);
         }
-        else if (owned != 0 && isEditable(index, owned, selection) == true)
+        else if (owned != GapPart::None && isEditable(index, owned, selection) == true)
         {
-            mGaps[index] |= owned;
+            mGaps[index].Add(owned);
         }
     }
 
@@ -594,9 +614,9 @@ private:
         return mResult.Text.TryAddRange(BorrowedView<const char>(text.data(), text.size()));
     }
 
-    [[nodiscard]] bool appendEdit(usize index, uint8 parts, usize& inoutCopied) noexcept
+    [[nodiscard]] bool appendEdit(usize index, GapPart part, usize& inoutCopied) noexcept
     {
-        const GapEdit edit = getGapEdit(index, parts);
+        const GapEdit edit = getGapEdit(index, part);
         if (IsEmpty(edit) == true)
         {
             return true;
@@ -616,17 +636,17 @@ private:
         usize copied = 0;
         for (usize index = 0; index < mGaps.GetSize(); ++index)
         {
-            const uint8 parts = mGaps[index];
-            if ((parts & GAP_WHOLE) != 0)
+            const GapParts parts = mGaps[index];
+            if (parts.Has(GapPart::Whole) == true)
             {
-                if (appendEdit(index, GAP_WHOLE, copied) == false)
+                if (appendEdit(index, GapPart::Whole, copied) == false)
                 {
                     return false;
                 }
                 continue;
             }
-            if (((parts & GAP_HEAD) != 0 && appendEdit(index, GAP_HEAD, copied) == false) ||
-                ((parts & GAP_TAIL) != 0 && appendEdit(index, GAP_TAIL, copied) == false))
+            if ((parts.Has(GapPart::Head) == true && appendEdit(index, GapPart::Head, copied) == false) ||
+                (parts.Has(GapPart::Tail) == true && appendEdit(index, GapPart::Tail, copied) == false))
             {
                 return false;
             }
@@ -640,7 +660,7 @@ private:
     FormatResult& mResult;
     FormatUnits mUnits;
     /// Per gap, which of its parts change.
-    Array<uint8> mGaps;
+    Array<GapParts> mGaps;
 };
 } // namespace
 

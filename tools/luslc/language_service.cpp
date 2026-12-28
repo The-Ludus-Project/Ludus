@@ -1650,7 +1650,8 @@ private:
         Line reason;
         if (mFormatStyle.Diagnostics.IsEmpty() == false)
         {
-            reason = DescribeStyleProperty(mFormatStyle.Diagnostics[0]);
+            const language::StyleRowText row = language::DescribeStyleProperty(mFormatStyle.Diagnostics[0]);
+            reason.Append(row.GetView());
         }
         else
         {

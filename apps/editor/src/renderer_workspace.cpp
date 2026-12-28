@@ -59,6 +59,7 @@
 #include "internal/render_script_controller.h"
 #include "internal/render_script_panel.h"
 #include "internal/renderer_workspace.h"
+#include "internal/slang_formatting.h"
 #include "internal/theme_colour.h"
 
 #include <ludus/foundation/base/core.h>
@@ -1640,6 +1641,10 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         mJob.Cancel();
         mHasPendingWorkerBuild = false;
         mPreviewSceneIdentity.clear();
+#    if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        mPreviewWorldRevision = 0;
+        mPreviewValidationRequest = 0;
+#    endif
         mPreviewInputIdentity.clear();
         mArePreviewInputsDirty = true;
         mIsDefaultPreview = false;
@@ -1818,12 +1823,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
             return;
         }
         const QString sourcePath = QDir(mDocument.GetPackageRoot()).filePath(mSourceFile->currentText());
-        const bool hasStarted = mSourceFormatter->Start(MakeShaderFormatter(FindShaderFormatter(), sourcePath));
-        mStatus->setText(mSourceFormatter->GetMessage());
-        if (hasStarted == true)
-        {
-            mSource->SetCanFormat(false);
-        }
+        mStatus->setText(requestSlangFormatting(*mSourceFormatter, sourcePath));
     });
     connect(mSource, &CodeEditor::FormatSelectionRequested, this, [this]() {
         mStatus->setText(FormatLuslSelection(*mSource,
@@ -1832,9 +1832,8 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
                                              QDir(mDocument.GetPackageRoot()).filePath(mSourceFile->currentText()),
                                              mShaderFormatStyle));
     });
-    connect(mSourceFormatter, &CodeFormatter::Finished, this, [this](bool, const QString& message) {
+    connect(mSourceFormatter, &CodeFormatter::Finished, mStatus, [this](bool, const QString& message) {
         mStatus->setText(message);
-        mSource->SetCanFormat(canFormatSource());
     });
     connect(mSource, &CodeEditor::ChooseFormatterRequested, this, [this]() {
         const QString program =
@@ -1856,9 +1855,17 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         connect(mPreviewOrNull, &RenderGraphPreview::FramePresented, this, [this]() {
             if (mPreviewSourceOrNull != nullptr && mPreviewOrNull->GetPresentedRevision() == mPreviewRevision &&
                 mPreviewSourceOrNull->Scene().Identity == mPreviewSceneIdentity &&
+                mPreviewSourceOrNull->GetWorldRevision() == mPreviewWorldRevision &&
                 mPreviewSourceOrNull->GetDeviceSerial() == mPreviewDeviceSerial)
             {
-                mPreviewSourceOrNull->NotifyProjectFrame();
+                const PreviewFrameIdentity frame
+                {
+                    .ValidationRequest = mPreviewValidationRequest,
+                    .WorldRevision = mPreviewWorldRevision,
+                    .DeviceSerial = mPreviewDeviceSerial,
+                    .SceneIdentity = mPreviewSceneIdentity,
+                };
+                mPreviewSourceOrNull->NotifyProjectFrame(frame);
             }
         });
     }
@@ -2374,6 +2381,10 @@ void RendererWorkspace::showDocument(const RenderGraphDocument& document)
     mActivationProblem.clear();
     mUniformProblem.clear();
     mPreviewSceneIdentity.clear();
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mPreviewWorldRevision = 0;
+    mPreviewValidationRequest = 0;
+#endif
     mArePreviewInputsDirty = true;
     prepareDefaultPreview();
     mSelectedFile = mDocument.GetRootGraph();
@@ -5307,10 +5318,29 @@ void RendererWorkspace::renderSourceStatus()
 
 bool RendererWorkspace::canFormatSource() const
 {
-    // LUSL formats in process; Slang needs the clang-format process and no run in progress.
+    // LUSL formats in process; Slang needs the clang-format process. A request during a run stays pending.
     return mSource->GetLanguage() == CodeLanguage::Lusl ||
-           (CodeFormatter::IsAvailable() == true && mSourceFormatter->IsRunning() == false &&
-            mSource->GetLanguage() == CodeLanguage::Slang);
+           (CodeFormatter::IsAvailable() == true && mSource->GetLanguage() == CodeLanguage::Slang);
+}
+
+QString RendererWorkspace::requestSlangFormatting(CodeFormatter& inoutFormatter, const QString& sourcePath)
+{
+    const SlangFormatRequest request =
+    {
+        .ProjectRoot = mProjectRoot,
+        .SourcePath = sourcePath,
+        .ClangFormat = FindShaderFormatter(),
+        .ToolingRoot = mTooling.ToolingRoot,
+        .PythonPath = mTooling.PythonPath,
+    };
+    CodeFormatterTool tool;
+    QString problem;
+    if (PrepareSlangFormatter(request, mShaderFormatStyle, tool, problem) == false)
+    {
+        return problem;
+    }
+    static_cast<void>(inoutFormatter.Request(tool));
+    return inoutFormatter.GetMessage();
 }
 
 void RendererWorkspace::renderSource()
@@ -7061,6 +7091,10 @@ void RendererWorkspace::SetPreviewSource(RenderPreview* sourceOrNull)
     refreshDeviceProfile();
     mPreviewDeviceSerial = 0;
     mPreviewSceneIdentity.clear();
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mPreviewWorldRevision = 0;
+    mPreviewValidationRequest = 0;
+#endif
     mArePreviewInputsDirty = true;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     if (mPreviewSourceOrNull != nullptr && mPreviewOrNull != nullptr)
@@ -7396,6 +7430,8 @@ void RendererWorkspace::ServicePreview()
         {
             mPreviewDeviceSerial = mPreviewSourceOrNull->GetDeviceSerial();
             mPreviewSceneIdentity.clear();
+            mPreviewWorldRevision = 0;
+            mPreviewValidationRequest = 0;
             mArePreviewInputsDirty = true;
             refreshDeviceProfile();
         }
@@ -7424,9 +7460,12 @@ void RendererWorkspace::ServicePreview()
         : preview.IsScreenSpaceGiEnabled() == true && preview.CanShowWorkLight() == true
             ? renderer::ScreenSpaceDiffuse::Half
             : renderer::ScreenSpaceDiffuse::Off;
-    mArePreviewInputsDirty = mArePreviewInputsDirty == true || target != mPreviewTargetSize ||
-                             diffuseBounce != mPreviewDiffuseBounce || surfaceBake != mPreviewSurfaceBake ||
-                             shouldShowWorkLight != mShouldShowPreviewWorkLight ||
+    const uint64 validationRequest =
+        mPreviewSourceOrNull != nullptr ? mPreviewSourceOrNull->GetActiveValidationRequest() : 0;
+    const bool hasNewValidationRequest = validationRequest != 0 && validationRequest != mPreviewValidationRequest;
+    mArePreviewInputsDirty = mArePreviewInputsDirty == true || hasNewValidationRequest == true ||
+                             target != mPreviewTargetSize || diffuseBounce != mPreviewDiffuseBounce ||
+                             surfaceBake != mPreviewSurfaceBake || shouldShowWorkLight != mShouldShowPreviewWorkLight ||
                              glassThicknessMetres != mPreviewGlassThicknessMetres;
     mPreviewTargetSize = target;
     if (mPreviewSourceOrNull != nullptr && preview.IsAttached() == true && target.isEmpty() == false &&
@@ -7439,19 +7478,23 @@ void RendererWorkspace::ServicePreview()
         graphics::renderer::ViewDescription view;
         QString error;
         const RenderScene& scene = mPreviewSourceOrNull->Scene();
+        const uint64 worldRevision = mPreviewSourceOrNull->GetWorldRevision();
         const uint64 sequenceRevision = mPreviewSourceOrNull->GetSequencePreviewRevision();
         const bool hasChangedScene = scene.Identity != mPreviewSceneIdentity ||
+                                     worldRevision != mPreviewWorldRevision ||
                                      sequenceRevision != mSequencePreviewRevision || surfaceBake != mPreviewSurfaceBake;
         if (scene.ShouldUseEmptyWorldView() == true)
         {
             // Nothing to extract, and no geometry to bound a finite projection. This is not a
             // problem: the World viewport draws the empty World with its built-in view meanwhile.
-            if (scene.Identity != mPreviewSceneIdentity)
+            if (scene.Identity != mPreviewSceneIdentity || worldRevision != mPreviewWorldRevision)
             {
                 setProblem(mExtractionProblem, {});
                 mPreviewStatus->setText(
                     QStringLiteral("The World has no objects yet; the graph renders once it has some."));
                 mPreviewSceneIdentity = scene.Identity;
+                mPreviewWorldRevision = worldRevision;
+                mPreviewValidationRequest = validationRequest;
             }
         }
         else
@@ -7475,7 +7518,8 @@ void RendererWorkspace::ServicePreview()
             view.LightingView = lightingView;
             view.LightingViewSourceId = mPreviewSourceOrNull->GetLightingViewSourceId();
             if (hasView == true &&
-                (hasChangedScene == true || AreMatricesEqual(view.WorldToClip, mPreviewWorldToClip) == false ||
+                (hasChangedScene == true || hasNewValidationRequest == true ||
+                 AreMatricesEqual(view.WorldToClip, mPreviewWorldToClip) == false ||
                  view.LodWidth != mScriptView.LodWidth || view.LodHeight != mScriptView.LodHeight ||
                  view.RasterExposureStops != mPreviewExposureStops || view.Exposure != mPreviewExposureMode ||
                  view.ExposureValue100 != mPreviewExposureValue100 || view.LightingView != mPreviewLightingView ||
@@ -7530,6 +7574,8 @@ void RendererWorkspace::ServicePreview()
                                                                            : QStringLiteral("View settings changed"),
                                                   hasMovedCamera);
                     mPreviewSceneIdentity = scene.Identity;
+                    mPreviewWorldRevision = worldRevision;
+                    mPreviewValidationRequest = validationRequest;
                     mPreviewSurfaceBake = surfaceBake;
                     mSequencePreviewRevision = sequenceRevision;
                     mPreviewWorldToClip = view.WorldToClip;

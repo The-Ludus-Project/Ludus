@@ -651,7 +651,8 @@ class WatchTests(unittest.TestCase):
         real = [*gate, watched_job("native / Build-time budget", conclusion="failure", completed=START)]
         self.assertEqual(batch_ci.watch_decision(real, late), "stop")
 
-    def run_watch(self, listings, *, limit_seconds=batch_ci.WATCH_LIMIT_SECONDS, waiting=lambda now: True, attempt=None):
+    def run_watch(self, listings, *, limit_seconds=batch_ci.WATCH_LIMIT_SECONDS, waiting=lambda now: True, attempt=None,
+                  unfixed=lambda now: []):
         now = [START]
         sleeps = []
 
@@ -670,7 +671,8 @@ class WatchTests(unittest.TestCase):
             sleeps.append(seconds)
             now[0] += timedelta(seconds=seconds)
 
-        with mock.patch("batch_ci.has_waiting_batch", side_effect=lambda client, run_id: waiting(now[0])):
+        with mock.patch("batch_ci.has_waiting_batch", side_effect=lambda client, run_id: waiting(now[0])), \
+                mock.patch("batch_ci.unfixed_failures", side_effect=lambda client, jobs, failed: unfixed(now[0])):
             result = batch_ci.watch(client, 42, clock=lambda: now[0], sleep=sleep, limit_seconds=limit_seconds,
                                     attempt=attempt)
         return result, client.paths, sleeps
@@ -747,6 +749,51 @@ class WatchTests(unittest.TestCase):
         with mock.patch("sys.stderr"):
             (should_stop, _), _, _ = self.run_watch([failed] * (grace_polls + 3) + [done], waiting=unavailable)
         self.assertFalse(should_stop)
+
+    def test_a_waiting_batch_stops_only_one_whose_failures_are_all_declared_fixed(self):
+        # A scheduled run stopped batch 52074660303 with no fix merged, then failed the same way.
+        name = "native / Build-time budget"
+        failed = [watched_job("native / ASan and UBSan (3/4)", "in_progress"),
+                  watched_job(name, conclusion="failure", completed=START)]
+        done = [*failed, watched_job(batch_ci.COMPLETION_JOB, "queued")]
+        grace_polls = self.GRACE // batch_ci.WATCH_INTERVAL_SECONDS
+        with mock.patch("sys.stdout") as stdout:
+            (should_stop, names), _, _ = self.run_watch([failed] * (grace_polls + 60) + [done], unfixed=lambda now: [name])
+        self.assertEqual((should_stop, names), (False, [name]))
+        text = "".join(call.args[0] for call in stdout.write.call_args_list)
+        self.assertEqual(text.count(f"declares a Batch-Fix for: {name}."), 1)
+        # Merging the last fix stops it at the next poll.
+        merge = START + timedelta(seconds=2 * self.GRACE)
+        with mock.patch("sys.stdout"):
+            (should_stop, _), _, sleeps = self.run_watch([failed] * 100, unfixed=lambda now: [] if now >= merge else [name])
+        self.assertTrue(should_stop)
+        self.assertEqual(sum(sleeps), 2 * self.GRACE)
+
+    def test_the_stop_reads_declarations_merged_after_the_capture(self):
+        jobs = [watched_job(batch_ci.CAPTURE_JOB, completed=START),
+                watched_job("native / A", conclusion="failure", completed=START),
+                watched_job("windows / B", conclusion="failure", completed=START)]
+        after = (START + timedelta(hours=1)).isoformat()
+
+        def decide(*pulls, waits=True, listing=jobs):
+            client = mock.Mock()
+            client.request.return_value = [{"merged_at": merged_at, "updated_at": after, "body": body}
+                                           for merged_at, body in pulls]
+            with mock.patch("batch_ci.has_waiting_batch", return_value=waits):
+                result = batch_ci.should_free_slot(client, 42, listing, ["native / A", "windows / B"])
+            return result, client.request.call_count
+        first, second = (after, "Batch-Fix: native / A"), (after, "Text\r\nBatch-Fix: windows / B\r\n")
+        self.assertEqual(decide(first, second)[0], (True, ""))
+        (should_stop, reason), _ = decide(first)
+        self.assertFalse(should_stop)
+        self.assertTrue(reason.endswith("Batch-Fix for: windows / B."), reason)
+        before = (START - timedelta(minutes=1)).isoformat()
+        self.assertFalse(decide(first, (before, second[1]))[0][0])
+        self.assertFalse(decide(first, (None, second[1]))[0][0])
+        # Pull requests are read only when a batch waits, and an unknown capture time decides nothing.
+        self.assertEqual(decide(first, second, waits=False), ((False, ""), 0))
+        with self.assertRaises(batch_ci.BatchError):
+            decide(first, second, listing=jobs[1:])
 
     def test_only_a_newer_run_with_new_changes_counts_as_waiting(self):
         def waits(*runs, develop="d" * 40):
@@ -932,6 +979,7 @@ class WorkflowContractTests(unittest.TestCase):
         workflow = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
         watch = workflow.split("\n  watch:\n", 1)[1].split("\n\n  ", 1)[0]
         self.assertIn("checks: read", watch)
+        self.assertIn("pull-requests: read", watch)
         self.assertIn("actions: write", watch)
         self.assertIn("    needs: snapshot\n", watch)
         self.assertIn("    if: needs.snapshot.outputs.should_run == 'true'\n", watch)
@@ -962,7 +1010,14 @@ class WorkflowContractTests(unittest.TestCase):
         job = workflow.split("\n  prune-caches:\n", 1)[1].split("\n\n  ", 1)[0]
         dependencies = re.search(r"needs: \[([^\]]+)\]", job)
         self.assertCountEqual(dependencies.group(1).split(", "), ["snapshot", "recovery", *batch_ci.VALIDATION_JOBS])
-        self.assertIn("    if: always() && needs.snapshot.outputs.should_run == 'true'\n", job)
+        # A cancelled batch prunes nothing: waiting for a runner would hold the promotion slot.
+        # The next batch's watcher prunes in its place, on the runner it already has.
+        self.assertIn("    if: ${{ !cancelled() && needs.snapshot.outputs.should_run == 'true' }}\n", job)
+        watch = split_jobs(workflow)["watch"]
+        prune = watch.split("      - name: Prune caches that a cancelled batch left\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("        continue-on-error: true\n", prune)
+        self.assertIn("run: python3 scripts/python/batch_ci.py prune-caches", prune)
+        self.assertLess(watch.index("prune-caches"), watch.index("batch_ci.py watch"))
         self.assertIn("    permissions:\n      contents: read\n      actions: write\n", job)
         self.assertNotIn("batch_sha", job)
         self.assertNotIn("environment:", job)
@@ -973,6 +1028,46 @@ class WorkflowContractTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertNotIn("prune-caches", section)
                 self.assertNotIn("actions: write", section)
+
+    def test_a_cancelled_batch_queues_no_job_except_its_follow_ups(self):
+        # On 2026-12-27 the gate, pruning and follow-ups of batch 52074660303 each waited for a
+        # runner in turn and held the promotion slot for 45 minutes after the batch was stopped.
+        jobs = split_jobs((self.ROOT / ".github/workflows/batch-ci.yml").read_text())
+        for name, job in jobs.items():
+            condition = re.search(r"(?m)^    if: (.*(?:\n      .*)*)", job)
+            if name != "follow-ups" and condition is not None and "always()" in condition.group(1):
+                with self.subTest(job=name):
+                    self.assertIn("!cancelled()", condition.group(1))
+        called = {re.search(r"uses: \./\.github/workflows/(\S+)", jobs[name]).group(1) for name in batch_ci.SUITE_JOBS}
+        for workflow in sorted(called):
+            for name, job in split_jobs((self.ROOT / ".github/workflows" / workflow).read_text()).items():
+                condition = re.search(r"(?m)^    if: (.*)$", job.split("\n    steps:", 1)[0])
+                if condition is not None and "always()" in condition.group(1):
+                    with self.subTest(workflow=workflow, job=name):
+                        self.assertIn("(!inputs.batch_sha || !cancelled())", condition.group(1))
+
+    def test_only_a_promoted_commit_is_recorded_as_validated(self):
+        client = mock.Mock(repository="example/engine")
+        client.head.return_value = CANDIDATE
+        batch_ci.record_validation(client, CANDIDATE, 42)
+        path, method, data = client.request.call_args.args
+        self.assertEqual((path, method), (f"statuses/{CANDIDATE}", "POST"))
+        self.assertEqual((data["state"], data["context"]), ("success", batch_ci.VALIDATION_STATUS))
+        self.assertEqual(data["target_url"], "https://github.com/example/engine/actions/runs/42")
+        client.request.reset_mock()
+        for candidate in (BASE, "main", ""):
+            with self.subTest(candidate=candidate), self.assertRaises(batch_ci.BatchError):
+                batch_ci.record_validation(client, candidate, 42)
+        client.request.assert_not_called()
+
+    def test_promotion_records_the_validated_commit_without_depending_on_it(self):
+        promote = split_jobs((self.ROOT / ".github/workflows/batch-ci.yml").read_text())["promote"]
+        self.assertEqual(read_permissions(promote, "    "), {"contents": "read", "statuses": "write"})
+        record = promote.split("      - name: Record the validated commit for the nightly run\n", 1)[1]
+        self.assertIn("        continue-on-error: true\n", record)
+        self.assertIn("GH_TOKEN: ${{ github.token }}\n", record)
+        self.assertIn('batch_ci.py record-validation --candidate "$BATCH_CANDIDATE_SHA"', record)
+        self.assertLess(promote.index("batch_ci.py promote "), promote.index("batch_ci.py record-validation "))
 
     def test_promotion_requests_sdk_publication_without_holding_the_batch(self):
         workflow = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
@@ -1044,6 +1139,17 @@ class WorkflowTargetTests(unittest.TestCase):
     TARGET_NAME = re.compile(r"[A-Za-z_]\w*")
     CMAKE_NAME = re.compile(r"ludus_[\w${}]*")
 
+    # CLI executables such as luslc need not have the ludus_ prefix. Require
+    # a declaration so a reference to a removed tool cannot satisfy the check.
+    EXECUTABLE = re.compile(r"^[ \t]*add_executable\s*\(\s*([A-Za-z_]\w*)(?=\s|\))", re.MULTILINE)
+
+    def test_unprefixed_executables_need_a_complete_declaration_name(self):
+        declarations = ("  add_executable(luslc main.cpp)\n"
+                        "# add_executable(obsolete main.cpp)\n"
+                        "add_executable(another-tool main.cpp)\n"
+                        "target_link_libraries(removed PRIVATE example)\n")
+        self.assertEqual(self.EXECUTABLE.findall(declarations), ["luslc"])
+
     def defined_target_patterns(self) -> list[re.Pattern[str]]:
         listing = subprocess.run(["git", "-C", str(self.ROOT), "ls-files", "*CMakeLists.txt", "*.cmake"],
                                  capture_output=True, text=True, check=True)
@@ -1052,6 +1158,7 @@ class WorkflowTargetTests(unittest.TestCase):
             if name:
                 text = (self.ROOT / name).read_text(encoding="utf-8", errors="replace")
                 names.update(self.CMAKE_NAME.findall(text))
+                names.update(self.EXECUTABLE.findall(text))
         # Generated names such as ludus_${name}_control_child match any expansion.
         return [re.compile(re.sub(r"\\\$\\\{\w+\\\}", r"\\w+", re.escape(name)) + r"\Z") for name in names]
 

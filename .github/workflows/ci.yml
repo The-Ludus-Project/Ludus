@@ -4,7 +4,8 @@ run-name: ${{ (inputs.sanitizer_experiment == 'rebuild' || inputs.sanitizer_expe
 on:
   # The batch coordinator owns periodic full validation. Promotion does not
   # trigger another full build; batch runs on main also warm its shared caches.
-  # A night whose main commit already has a passing nightly run skips the native jobs.
+  # A night whose main commit already has a passing nightly run skips the native jobs;
+  # one whose commit a batch validated runs only the analysis that batches leave out.
   schedule:
     - cron: '17 9 * * *'
   pull_request:
@@ -98,12 +99,14 @@ jobs:
       contents: read
       packages: read
       actions: read
+      statuses: read
     outputs:
       native_image: ${{ steps.image.outputs.image }}
       image_recipe_changed: ${{ steps.image.outputs.recipe_changed }}
       camera_pilot: ${{ steps.scope.outputs.camera_pilot }}
       native_required: ${{ steps.scope.outputs.native_required }}
       validation_tier: ${{ steps.scope.outputs.validation_tier }}
+      advisory_only: ${{ steps.scope.outputs.advisory_only }}
       objcxx_changed: ${{ steps.scope.outputs.objcxx_changed }}
       objcxx_editor: ${{ steps.scope.outputs.objcxx_editor }}
     steps:
@@ -112,7 +115,7 @@ jobs:
           ref: ${{ inputs.batch_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      # A scheduled run looks up an earlier passing nightly run of the same commit.
+      # A scheduled run looks up an earlier passing nightly run, or batch, of the same commit.
       - uses: ./.github/actions/change-scope
         id: scope
         env:
@@ -220,6 +223,16 @@ jobs:
       - name: Run macOS native checks
         id: checks
         run: out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/macos_native.py
+      - name: Preserve the packaged World frame and Raster comparison
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-release-metal
+          path: |
+            ${{ runner.temp }}/world-release-graph/*/metal/
+            ${{ runner.temp }}/world-release-graph/*/play.log
+          if-no-files-found: warn
+          retention-days: 14
       - name: Preserve per-test macOS timings
         if: always()
         uses: actions/upload-artifact@v4
@@ -504,7 +517,7 @@ jobs:
 
   macos-analysis:
     needs: [changes, macos-sanitizers]
-    if: ${{ !cancelled() && needs.changes.outputs.native_required == 'true' && needs.changes.outputs.validation_tier == 'nightly' && ((inputs.evidence_job || 'all') == 'all' || inputs.evidence_job == 'macos-analysis') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.native_required == 'true' || needs.changes.outputs.advisory_only == 'true') && needs.changes.outputs.validation_tier == 'nightly' && ((inputs.evidence_job || 'all') == 'all' || inputs.evidence_job == 'macos-analysis') }}
     name: macOS analyzer baseline
     runs-on: macos-15
     env:
@@ -1354,7 +1367,8 @@ jobs:
     needs: changes
     # Runs on integration pull requests too: an analysis failure found only by the
     # batch blocks promotion of every change merged with it.
-    if: needs.changes.outputs.native_required == 'true' && ((inputs.evidence_job || 'all') == 'all' || inputs.evidence_job == 'analysis')
+    # A night on a batch-validated commit runs only the advisory analyzer step.
+    if: (needs.changes.outputs.native_required == 'true' || needs.changes.outputs.advisory_only == 'true') && ((inputs.evidence_job || 'all') == 'all' || inputs.evidence_job == 'analysis')
     name: Clang static analysis (${{ matrix.shard }})
     strategy:
       fail-fast: false
@@ -1394,11 +1408,12 @@ jobs:
       - name: Build analysis inputs
         run: ./scripts/build linux-clang-development
       - name: Analyze every project translation unit
+        if: needs.changes.outputs.advisory_only != 'true'
         run: ./scripts/check linux-clang-development --tidy
       # Naming, magic-number and implicit-bool rules apply to changed lines only
       # (AGENTS.md "Naming enforcement"); one shard analyzes the whole change.
       - name: Analyze changed lines with naming and magic-number rules
-        if: matrix.shard == 0
+        if: matrix.shard == 0 && needs.changes.outputs.advisory_only != 'true'
         env:
           LUDUS_TIDY_SHARD_COUNT: "1"
           LUDUS_TIDY_SHARD_INDEX: "0"
@@ -1473,6 +1488,14 @@ jobs:
       # The configured editor and test graph must compile each source in one target.
       - name: Check that each source compiles once
         run: out/host-tools/venv/bin/python tools/check_build_graph.py out/build/linux-clang-development --summary "$GITHUB_STEP_SUMMARY" --report out/build-graph/linux-clang-development.json
+      # Build the candidate target first in the same Ninja tree. The normal build
+      # reuses it, and the complete luslc_tests check below remains authoritative.
+      - name: Check LUSL formatting early (advisory)
+        if: needs.changes.outputs.validation_tier == 'integration'
+        continue-on-error: true
+        run: |
+          out/host-tools/venv/bin/cmake --build --preset linux-clang-development --target luslc
+          out/host-tools/venv/bin/python tools/luslc/check_format.py --luslc out/build/linux-clang-development/tools/luslc/luslc
       - name: Build every default target with the Editor and shader worker
         run: out/host-tools/venv/bin/cmake --build --preset linux-clang-development
       # The Editor application, GameHost, the World provider and the Renderer build
@@ -1678,9 +1701,11 @@ jobs:
     # https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions
     # A cancelled pull-request run passes only when a newer, uncancelled run of
     # this workflow covers the same head commit; that run's gate owns the result.
+    # A cancelled batch needs no gate: it cannot promote, and the gate would hold the
+    # promotion slot until a runner accepts it (20 to 45 minutes on 2026-12-27).
     name: ${{ (inputs.sanitizer_experiment == 'rebuild' || inputs.sanitizer_experiment == 'shared') && 'Sanitizer experiment dispatch' || github.event_name == 'workflow_dispatch' && inputs.mcmc_vulkan_parity_only == true && 'Focused Vulkan dispatch (not integration)' || inputs.evidence_job && inputs.evidence_job != 'all' && format('Evidence gate ({0})', inputs.evidence_job) || 'Ubuntu Clang' }}
     needs: [changes, macos-compile, macos-reference, macos-sanitizers, macos-analysis, macos-objcxx-analysis, formatting, debug-runtime, development, vulkan-pixels, sanitizers, filesystem-fuzz, threading-races, analysis, editor, assertion-policy, pch, build-budget, scripting-qualification]
-    if: always() && (github.event_name != 'workflow_dispatch' || (inputs.mcmc_vulkan_parity_only != true && inputs.sanitizer_experiment != 'rebuild' && inputs.sanitizer_experiment != 'shared'))
+    if: always() && (!inputs.batch_sha || !cancelled()) && (github.event_name != 'workflow_dispatch' || (inputs.mcmc_vulkan_parity_only != true && inputs.sanitizer_experiment != 'rebuild' && inputs.sanitizer_experiment != 'shared'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
