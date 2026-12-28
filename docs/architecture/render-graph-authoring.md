@@ -614,7 +614,8 @@ Reuse [graph assignments](#world-and-scene-graph-bindings),
 and [named buffer access](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name).
 WD1 resolves queries and WD2 [packs typed host rows](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values).
 WD3 [refreshes host records](../development/render-graph-authoring.md#refresh-world-data-after-world-transforms)
-from committed changes. WD4 [publishes them to the GPU](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
+from committed changes. WD11 [expands one entity into several elements](../development/render-graph-authoring.md#expand-entities-into-elements)
+before packing. WD4 [publishes the records to the GPU](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
 across frames in flight. WD5 [binds published records to named inputs](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input).
 Binding a WD4 snapshot to a named input and Editor authoring remain planned.
 A resource grant authorizes access. A variable can name a revision, but it
@@ -624,8 +625,8 @@ cannot carry an RHI handle into project code.
 
 WD1 provides selection in the [World Query window](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches)
 and through `Ludus::ContentIdentity`. `Ludus::WorldData` schedules extraction for
-one record per match, and `Ludus::WorldDataPublication` uploads the records.
-Element expansion below remains a separate delivery step.
+one record per match, or for the elements that a provider extracts from each match.
+`Ludus::WorldDataPublication` uploads the records.
 
 Include `<ludus/content/identity_records/world_query.h>` and use
 `ludus::content::identity_records::ResolveWorldQuery`. Supply borrowed
@@ -681,6 +682,11 @@ and yields four lines. The same typed port can consume either result.
 Compile these six operations into one plan. They describe data dependencies
 and need no separate GPU pass or intermediate buffer per step.
 
+`WorldDataSession` runs all six for host records. Providers implement
+`WorldElementProvider`. The evaluated screen adapter is
+[#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217). The Editor controls
+below are [#4207](https://github.com/The-Ludus-Project/Ludus/issues/4207).
+
 1. **Select** entities by component predicate, collection or explicit list.
    Resolve stable IDs and deduplicate instances. A zero-field tag tests
    membership only. Reject a missing explicit reference with **Rebind**.
@@ -734,6 +740,20 @@ Rigid motion can reuse local elements but must refresh world-space filters
 and mapped values. A filter edit can reuse the transformed set. Declare
 every field read by a custom operation. If the provider exposes only a
 coarse revision, reevaluate conservatively.
+
+The host session keeps one cache entry per matched entity. Each part names
+the inputs that it was derived from, so a failed or dropped extraction leaves
+nothing to undo.
+
+| Part | Reused while | Repeated by |
+| --- | --- | --- |
+| Inspection | No committed change reaches the source or an entity it derives from | An edit to a component that the operation declares, a moved dependency, or any entity added or removed |
+| Local elements | The provider returns the same revision | A new revision |
+| Placed elements | The local elements and the resolved pose are the same | Motion of the source or an ancestor |
+| Kept elements | The placed elements and the filter are the same | New elements, motion or a replaced declaration |
+
+A row is identified by its entity and element key. Rows of an unaffected source
+are copied from the published version, even when they shift.
 
 Show **Matched entities → Extracted elements → Active records → Capacity**
 and explain any reduction. Keep a **Locate** path from a packed row to the
@@ -855,6 +875,7 @@ identity are unchanged. Record the accepted input revisions even on reuse.
 records. Each declaration is one Inputs Changed operation in a
 [render variable schedule](../development/render-graph-authoring.md#schedule-operations-from-changes-and-render-events).
 It caches four things separately, so each change repeats only its own work.
+An expanding declaration also caches [elements](#keep-identity-across-expansion).
 
 | Cache | Contents | Rebuilt by |
 | --- | --- | --- |
@@ -952,8 +973,9 @@ host transfer.
 
 The first end-to-end milestone ends at WD8. GitHub **Blocked by** tracks
 prerequisites. WD9 and WD10 extend the producer choices. WD11 adds bounded
-expansion for the [evaluated screen adapter](https://github.com/The-Ludus-Project/Ludus/issues/4217)
-without requiring a custom script.
+expansion without requiring a custom script. It works on host records with any
+provider. The [evaluated screen adapter](https://github.com/The-Ludus-Project/Ludus/issues/4217)
+is the first planned one.
 
 | Issue | Review boundary |
 | --- | --- |

@@ -6,6 +6,19 @@
 
 namespace ludus::runtime::world_data
 {
+namespace
+{
+/// Row owners of one stream, for the lookups that records provide.
+[[nodiscard]] WorldDataRecords GetOwners(const WorldDataBufferView& view) noexcept
+{
+    WorldDataRecords records;
+    records.Members = view.Members;
+    records.IsExpanded = view.IsExpanded;
+    records.Elements = view.Elements;
+    return records;
+}
+} // namespace
+
 uint64 WorldDataSnapshot::GetId() const noexcept
 {
     return mId;
@@ -39,6 +52,8 @@ WorldDataBufferView WorldDataSnapshot::GetStream(usize stream) const noexcept
         .Version = lease.Identity.Version,
         .Activation = lease.Identity.Activation,
         .Members = lease.Members->Members,
+        .IsExpanded = lease.Members->IsExpanded,
+        .Elements = lease.Members->Elements,
     };
 }
 
@@ -49,8 +64,16 @@ const WorldSceneInputVersion& WorldDataSnapshot::GetSceneInput(WorldSceneInput i
 
 bool WorldDataSnapshot::FindRow(usize stream, std::string_view key, usize& outRow) const noexcept
 {
-    WorldDataRecords records;
-    records.Members = GetStream(stream).Members;
-    return records.FindRow(key, outRow);
+    return GetOwners(GetStream(stream)).FindRow(key, outRow);
+}
+
+bool WorldDataSnapshot::FindRows(usize stream, std::string_view key, WorldDataRange& outRows) const noexcept
+{
+    return GetOwners(GetStream(stream)).FindRows(key, outRows);
+}
+
+bool WorldDataSnapshot::FindElement(usize stream, const WorldElementId& element, usize& outRow) const noexcept
+{
+    return GetOwners(GetStream(stream)).FindElement(element, outRow);
 }
 } // namespace ludus::runtime::world_data
