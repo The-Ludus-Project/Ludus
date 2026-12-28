@@ -423,6 +423,8 @@ TEST_CASE("The World viewport shows the World-demo game's sprite pixels at two s
     Project project;
     MakeProject(project, MakeWorld(2, "art/marker.luspr"));
     WorldWorkspace workspace;
+    // Windows limits a window with a frame to the size of the screen, and a hosted runner's screen is 1024x768.
+    workspace.setWindowFlag(Qt::FramelessWindowHint);
     workspace.resize(1200, 850);
     workspace.show();
     workspace.SetProject(project.Root, 1);
@@ -442,11 +444,18 @@ TEST_CASE("The World viewport shows the World-demo game's sprite pixels at two s
         int32 Height = 0;
     };
     const WindowSize sizes[]{{1200, 850}, {1000, 520}};
+    const auto showSize = [&workspace, &awaitFrames](const WindowSize& size) {
+        workspace.resize(size.Width, size.Height);
+        awaitFrames();
+        // Both captures of one size must come from windows of that size.
+        REQUIRE(workspace.windowHandle() != nullptr);
+        CAPTURE(workspace.windowHandle()->width(), workspace.windowHandle()->height());
+        REQUIRE(workspace.windowHandle()->size() == QSize(size.Width, size.Height));
+    };
     QImage edited[2];
     for (usize i = 0; i < 2; ++i)
     {
-        workspace.resize(sizes[i].Width, sizes[i].Height);
-        awaitFrames();
+        showSize(sizes[i]);
         edited[i] = GrabViewport();
         REQUIRE(edited[i].isNull() == false);
         SaveShot(edited[i], QStringLiteral("sprites-editor-%1").arg(i));
@@ -460,9 +469,9 @@ TEST_CASE("The World viewport shows the World-demo game's sprite pixels at two s
     REQUIRE(AwaitCondition([&]() { return &viewport->GetFrameSource() != &preview; }));
     for (usize i = 2; i-- > 0;)
     {
-        workspace.resize(sizes[i].Width, sizes[i].Height);
-        awaitFrames();
+        showSize(sizes[i]);
         const QImage played = GrabViewport();
+        CAPTURE(i, played.width(), played.height(), edited[i].width(), edited[i].height());
         REQUIRE(played.size() == edited[i].size());
         SaveShot(played, QStringLiteral("sprites-play-%1").arg(i));
         INFO("size " << played.width() << "x" << played.height());
