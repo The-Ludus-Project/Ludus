@@ -141,6 +141,36 @@ LUDUS_INLINE void SetGpuPreviewTile(GpuPreviewUniform& inoutUniform, const GpuPr
     inoutUniform.Tile[GPU_PREVIEW_TILE_END_X] = static_cast<uint32>(width * region.ColumnEnd / region.Columns);
     inoutUniform.Tile[GPU_PREVIEW_TILE_END_Y] = static_cast<uint32>(height * region.RowEnd / region.Rows);
 }
+/// Write the uniform fields that follow a capture's view rather than its scene: the camera (WorldToClip through
+/// clipToEye, CameraPosition, OrthographicCamera), the extent with the dispatched band derived from it, and the
+/// target samples. PackGpuScene writes them for the capture it packs; a job reusing a scene packed for another
+/// capture writes its own over the packed uniform.
+/// @param clipToEye Eye-relative clip inverse of description's camera (ReferenceJob::ClipToEye after
+/// PrepareReferenceCamera).
+void WriteGpuPreviewCaptureUniform(const ReferenceCaptureDescription& description,
+                                   const math::Matrix4& clipToEye,
+                                   GpuPreviewUniform& inoutUniform) noexcept;
+/// Fields that one graph pass sets on its scene's uniform, for a GPU job and a CPU dispatch alike.
+struct GraphInvocationUniform final
+{
+    uint32 Program = 0;             ///< Pass::RayProgram, which selects the callback set in the linked kernel.
+    uint32 AccumulationSamples = 0; ///< Sample limit; zero writes individual samples.
+    uint32 WorkItemCount = 0;       ///< Buffer-only launch items; zero for an image launch.
+    float32 ToneMappingExposure = 0;
+};
+/// Select a graph pass on a packed scene uniform whose program and work fields are still zero.
+LUDUS_INLINE void WriteGraphInvocationUniform(const GraphInvocationUniform& invocation,
+                                              GpuPreviewUniform& inoutUniform) noexcept
+{
+    inoutUniform.Sampling[2] |= invocation.Program << LUDUS_GRAPH_PASS_INDEX_SHIFT;
+    inoutUniform.Sampling[GPU_PREVIEW_SAMPLE_LIMIT_COMPONENT] = invocation.AccumulationSamples;
+    inoutUniform.Options.Y = invocation.ToneMappingExposure;
+    if (invocation.WorkItemCount != 0)
+    {
+        inoutUniform.Sampling[2] |= LUDUS_GPU_PREVIEW_SCENE_WORK_FLAG;
+        inoutUniform.Dimensions[LUDUS_GPU_PREVIEW_ROULETTE_OR_WORK_COUNT_COMPONENT] = invocation.WorkItemCount;
+    }
+}
 /// The band a tiled ray sample (RenderGraph::SetRayTileGrid) dispatches next: a copy of the job's uniform whose
 /// Tile selects Region, and compute bindings that read that copy. Each band is dispatched in its own
 /// submission, so a long sample stays under the GPU watchdog. Only the next band is held: the RHI bounds live
@@ -294,6 +324,9 @@ struct GpuPreviewScenePreparation final
     /// Owner thread only: no job holds the preparation any longer, so its completion destroys it.
     bool IsAbandoned = false;
 };
+/// Run a preparation's CPU stages on the calling thread: freeze a pending source, finish and fingerprint a graph scene,
+/// then pack the scene words and append the World-feature tables. It touches no device. Writes Result.
+void RunGpuPreviewScenePreparation(GpuPreviewScenePreparation& inoutPreparation) noexcept;
 /// Hand an unfinished preparation to the worker's completion, which destroys it, or destroy a finished one.
 LUDUS_INLINE void
 ReleaseGpuPreviewScenePreparation(foundation::core::UniquePtr<GpuPreviewScenePreparation>& inoutPreparation) noexcept

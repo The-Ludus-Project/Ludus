@@ -7060,9 +7060,9 @@ Status Renderer::Release(ShadowAtlas& handle) noexcept
 
 namespace ludus::graphics::renderer
 {
-namespace
+namespace internal
 {
-void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPreparation) noexcept
+void RunGpuPreviewScenePreparation(GpuPreviewScenePreparation& inoutPreparation) noexcept
 {
     LUDUS_PROFILE_SCOPE(GpuPreviewScenePreparation);
     if (inoutPreparation.IsSourcePending == true)
@@ -7157,7 +7157,7 @@ void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPr
     }
     inoutPreparation.Result = status;
 }
-} // namespace
+} // namespace internal
 
 Status Renderer::prepareGpuPreviewCamera(GpuPreview handle,
                                          const ViewDescription& camera,
