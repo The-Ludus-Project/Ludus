@@ -245,6 +245,7 @@ float32 FollowWorldCameraFov(const FittedStartView& previous, const FittedStartV
                            math::DegreesToRadians(MAXIMUM_EDITOR_VERTICAL_FOV_DEGREES));
     };
     const float32 currentFov = getShownFov(current);
+    // A restored view already has the new field of view when the window reaches its saved size after the World loads.
     if (AreFovsEqual(getShownFov(previous), visibleFov) == true || AreFovsEqual(currentFov, visibleFov) == true)
     {
         return currentFov;

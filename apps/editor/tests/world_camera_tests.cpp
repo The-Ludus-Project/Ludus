@@ -231,13 +231,13 @@ TEST_CASE("The viewport keeps the World camera's lens when it is resized or the 
     CHECK(getFov() == Catch::Approx(2 * std::atan(12.0 / 100)));
     CHECK(getFocalLength() == 50.0F);
 
-    // A zoom stays a zoom: 100 mm remains 100 mm at the other aspect and back.
-    const float32 zoomedFov = 2 * std::atan(12.0F / 200);
+    // A zoom stays a zoom: 80 mm remains 80 mm at the other aspect and back.
+    const float32 zoomedFov = 2 * std::atan(12.0F / 160);
     preview.SetVerticalFovDegrees(math::RadiansToDegrees(zoomedFov));
-    REQUIRE(getFocalLength() == Catch::Approx(100));
+    REQUIRE(getFocalLength() == Catch::Approx(80));
     preview.Resize(NARROW_WIDTH, HEIGHT, 1);
-    CHECK(getFov() == Catch::Approx(2 * std::atan(24.0 / 200)));
-    CHECK(getFocalLength() == Catch::Approx(100));
+    CHECK(getFov() == Catch::Approx(2 * std::atan(24.0 / 160)));
+    CHECK(getFocalLength() == Catch::Approx(80));
     preview.Resize(WIDE_WIDTH, HEIGHT, 1);
     CHECK(getFov() == Catch::Approx(zoomedFov));
 
@@ -258,7 +258,7 @@ TEST_CASE("The viewport keeps the World camera's lens when it is resized or the 
     // A camera without physical settings has no gate, so neither change moves its field of view.
     scene.StartView = {};
     scene.StartView.EyeWorld = {0, 0, 3};
-    preview.SetScene({});
+    REQUIRE(preview.SetScene({}) == true);
     REQUIRE(preview.SetScene(scene) == true);
     const float32 plainFov = getFov();
     preview.Resize(NARROW_WIDTH, HEIGHT, 1);
@@ -492,7 +492,7 @@ TEST_CASE("Camera edits are undoable World edits and the start view keeps them",
     CHECK(showsFov(imported.VerticalFov) == true);
     workspace.Redo();
     WaitForWorld(workspace);
-    CHECK(showsFov(math::DegreesToRadians(FIFTY_MILLIMETRE_FOV_DEGREES)) == true);
+    CHECK(showsFov(static_cast<float32>(math::DegreesToRadians(FIFTY_MILLIMETRE_FOV_DEGREES))) == true);
     CHECK(preview.GetVisibleCameraSample().Pose.Position == eyeWorld);
 
     // The document rejects a hand-edited block and says what to change.
