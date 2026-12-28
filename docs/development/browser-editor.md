@@ -94,7 +94,7 @@ The browser Editor builds the [Qt 6.11.3 qtbase archive](https://download.qt.io/
 with Emscripten 7.0.5 and Emdawnwebgpu v20261105.214757. The bootstrap
 checks the [published SHA-256](https://download.qt.io/official_releases/qt/6.11/6.11.3/submodules/qtbase-everywhere-src-6.11.3.tar.xz.sha256).
 `NOTICE.txt` identifies the source and names `licenses/Qt-source-changes.diff`,
-which records the one Ludus change below. The package
+which records the two Ludus changes below. The package
 check compares that notice and the Qt pin in `build-info.json` with the
 checkout and rejects leftover `licenses/Qt-source-changes.diff` files.
 
@@ -113,11 +113,14 @@ hover events have queued with empty
 paths, then resumes and verifies that the Editor drains the events and saves
 an edit to the folder.
 
-One change remains, listed in `QT_SOURCE_CHANGES` in `scripts/python/editor_web.py`.
-The SDK manager of Emscripten 7.0.5 writes its configuration file with paths relative
-to `$CFGDIR`, the directory of that file. Qt read the prefix as part of the path and
-could not find the compiler when an application configures. The change edits a CMake
-helper, `cmake/QtPublicWasmToolchainHelpers.cmake`, and no compiled Qt source.
+Emscripten 7.0.5 needs two changes, listed in `QT_SOURCE_CHANGES` in
+`scripts/python/editor_web.py`:
+
+- `src/corelib/compat/removed_api.cpp` includes `<exception>` for `std::terminate`,
+  which the SDK's libc++ no longer includes indirectly.
+- `cmake/QtPublicWasmToolchainHelpers.cmake` accepts `$CFGDIR`. The SDK manager writes
+  its configuration file with paths relative to that directory. Qt read the prefix as
+  part of the path and could not find the compiler when an application configures.
 
 The build applies each change to the extracted source by replacing one exact excerpt.
 A source that matches neither the pinned excerpt nor the change stops the build;
@@ -131,9 +134,8 @@ To roll back, restore `qt`, `qtbase_archive` and `qtbase_sha256` in
 `config/editor_web_toolchain.json` and both 6.10.3 entries of
 `QT_SOURCE_CHANGES` in `scripts/python/editor_web.py` together. Rerun
 `--bootstrap` and the checks above. The version selects separate source,
-build and installation directories. With Emscripten 7.0.5, Qt 6.10.3 also needs two
-standard headers; `git show f8f6d06ed:scripts/python/editor_web.py` has all five
-6.10.3 entries for that combination.
+build and installation directories. With Emscripten 7.0.5, Qt 6.10.3 needs the
+five entries in `git show f8f6d06ed:scripts/python/editor_web.py`.
 
 ### Qt security patch inventory
 

@@ -37,6 +37,19 @@ QT_SOURCE_CHANGES_NOTICE = "Qt-source-changes.diff"
 # Qt 6.11.3 includes both Wasm event fixes that 6.10.3 needed.
 QT_SOURCE_CHANGES = (
     {
+        # Ludus change. The libc++ of Emscripten 7.0.5 no longer includes <exception> for this
+        # file, so std::terminate() is undeclared.
+        "path": "src/corelib/compat/removed_api.cpp",
+        "original": "#include \"qexceptionhandling.h\"\n"
+                    "\n"
+                    "QT_BEGIN_NAMESPACE\n",
+        "replacement": "#include \"qexceptionhandling.h\"\n"
+                       "\n"
+                       "#include <exception>\n"
+                       "\n"
+                       "QT_BEGIN_NAMESPACE\n",
+    },
+    {
         # Ludus change. Qt reads the compiler directory from the SDK's .emscripten file and expects
         # emsdk_path + '/upstream/emscripten'. The emsdk of 7.0.5 writes '$CFGDIR/upstream/emscripten',
         # where $CFGDIR is that file's directory, and Qt then runs a compiler path that does not
