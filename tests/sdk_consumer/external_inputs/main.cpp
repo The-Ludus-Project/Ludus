@@ -22,6 +22,8 @@
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/runtime/render_script_staging/world_record.hpp>
+#include <ludus/runtime/world_data/authored_world_source.hpp>
+#include <ludus_world/EdgeProjection.hpp>
 
 #include <bit>
 #include <new>
@@ -45,7 +47,7 @@ constexpr int SKIPPED = 77;
 // Values prepare.py authors.
 constexpr uint32 WIDTH = 8;
 constexpr uint32 HEIGHT = 2;
-constexpr usize PIXEL_COUNT = WIDTH * HEIGHT;
+constexpr usize PIXEL_COUNT = static_cast<usize>(WIDTH) * HEIGHT;
 constexpr usize CAPACITY = 4;
 constexpr usize PARTIAL_COUNT = 2;
 constexpr usize VECTOR_WIDTH = 3;
@@ -92,6 +94,67 @@ math::Vector3 GetDirection(usize record, uint32 seed) noexcept
     const float32 offset = static_cast<float32>(record + seed) * STEP;
     return {offset, -offset, 1.0F - offset};
 }
+namespace data = ludus::runtime::world_data;
+namespace identity = ludus::content::identity_records;
+namespace projection = ludus_world::EdgeProjection;
+
+// Supply the very same sentinel values through the World adapter and the generated project callback.
+class EdgeSource final : public data::AuthoredWorldSource
+{
+public:
+    explicit EdgeSource(BorrowedView<const HostValue> values) noexcept : mValues(values) {}
+
+    identity::IdentityRecordStatus Select(const identity::WorldQuery&,
+                                          identity::WorldQueryResult& outResult,
+                                          identity::IdentityRecordError&) noexcept override
+    {
+        if (outResult.Members.TryResize(CAPACITY) == false)
+        {
+            return identity::IdentityRecordStatus::OutOfMemory;
+        }
+        for (usize row = 0; row < CAPACITY; ++row)
+        {
+            const char key = static_cast<char>('a' + row);
+            if (outResult.Members[row].Key.Set({&key, 1}) == false)
+            {
+                return identity::IdentityRecordStatus::Malformed;
+            }
+        }
+        return identity::IdentityRecordStatus::Success;
+    }
+
+    data::WorldDataStatus ReadPose(std::string_view, math::Affine3&) noexcept override
+    {
+        return data::WorldDataStatus::Unresolved;
+    }
+
+    data::WorldDataStatus
+    ReadProperty(const data::WorldPropertyPath& path, HostType type, BorrowedView<HostValue> outLanes) noexcept override
+    {
+        if (path.Entity.size() != 1 || path.Component != "edge" || type != HostType::Float32 ||
+            outLanes.GetSize() != VECTOR_WIDTH)
+        {
+            return data::WorldDataStatus::InvalidValue;
+        }
+        const usize row = static_cast<usize>(path.Entity[0] - 'a');
+        for (usize field = 0; row < CAPACITY && field < EDGE_FIELDS; ++field)
+        {
+            if (projection::COLUMNS[field].Property == path.Property)
+            {
+                for (usize lane = 0; lane < VECTOR_WIDTH; ++lane)
+                {
+                    outLanes[lane] = mValues[row * EDGE_VALUES + field * VECTOR_WIDTH + lane];
+                }
+                return data::WorldDataStatus::Ready;
+            }
+        }
+        return data::WorldDataStatus::Unresolved;
+    }
+
+private:
+    BorrowedView<const HostValue> mValues;
+};
+
 /// Pack CAPACITY records whose values differ in every lane, record and seed. Active or not, none is zero.
 bool PackEdges(const WorldRecordLayout& layout, uint32 seed, EdgeBytes& outBytes) noexcept
 {
@@ -118,9 +181,34 @@ bool PackEdges(const WorldRecordLayout& layout, uint32 seed, EdgeBytes& outBytes
         }
     }
     WorldRecordPlan plan;
-    return layout.Stride == EDGE_BYTES && layout.Capacity == CAPACITY &&
-           plan.Compile(layout, FIELDS).Code == Status::Ready &&
-           plan.Pack(layout.Key, CAPACITY, values, outBytes).Code == Status::Ready;
+    EdgeBytes direct{};
+    EdgeSource source(values);
+    ludus::runtime::render_callbacks::StaticExecutor executor(projection::GetRegistry());
+    data::WorldDataDeclaration declaration;
+    declaration.Query.Capacity = CAPACITY;
+    declaration.Layout = layout;
+    declaration.ProducerOrNull = &projection::PRODUCER;
+    declaration.ExecutorOrNull = &executor;
+    data::WorldDataSession session;
+    data::WorldDataError error;
+    if (layout.Stride != EDGE_BYTES || layout.Capacity != CAPACITY ||
+        plan.Compile(layout, FIELDS).Code != Status::Ready ||
+        plan.Pack(layout.Key, CAPACITY, values, direct).Code != Status::Ready ||
+        session.Activate({&declaration, 1}, source, nullptr, error) != data::WorldDataStatus::Ready ||
+        session.Present(1) != ludus::runtime::variables::Progress::Ready)
+    {
+        return false;
+    }
+    const data::WorldDataRecords custom = session.GetRecords(0);
+    if (custom.Bytes.GetSize() != direct.GetSize() || custom.LayoutKey != layout.Key)
+    {
+        return false;
+    }
+    for (usize i = 0; i < direct.GetSize(); ++i)
+    {
+        outBytes[i] = custom.Bytes[i];
+    }
+    return outBytes == direct;
 }
 /// Find the generated layout of one record type for the running backend. Strides differ between this example's types.
 const WorldRecordLayout*
@@ -319,12 +407,18 @@ private:
     }
 };
 
-math::Vector3 GetDirectionColor(usize column, usize activeCount, uint32 seed) noexcept
+struct ExpectedEdges final
+{
+    usize ActiveCount;
+    uint32 Seed;
+};
+
+math::Vector3 GetDirectionColor(usize column, ExpectedEdges expected) noexcept
 {
     constexpr float32 HALF = 0.5F;
     const usize record = column * CAPACITY / WIDTH;
-    const math::Vector3 direction = GetDirection(record, seed);
-    return record < activeCount
+    const math::Vector3 direction = GetDirection(record, expected.Seed);
+    return record < expected.ActiveCount
                ? math::Vector3{direction.X * HALF + HALF, direction.Y * HALF + HALF, direction.Z * HALF + HALF}
                : math::Vector3{};
 }
@@ -482,7 +576,13 @@ bool CheckReplacement(rhi::DeviceHandle device,
                    failed.CandidateExternalInput.Error == Error::Missing && failed.CandidateExternalInput.Input == 1 &&
                    failed.ActiveGeneration == 1,
                "the replacement names its missing input") == false ||
-        inoutConsumer.CheckPixels([](usize column) { return GetDirectionColor(column, PARTIAL_COUNT, 1); }) == false)
+        inoutConsumer.CheckPixels([](usize column) {
+            return GetDirectionColor(column,
+                                     {
+                                         .ActiveCount = PARTIAL_COUNT,
+                                         .Seed = 1,
+                                     });
+        }) == false)
     {
         return false;
     }
@@ -503,13 +603,18 @@ bool CheckReplacement(rhi::DeviceHandle device,
            inoutConsumer.CheckPixels([](usize) { return math::Vector3{static_cast<float32>(PARTIAL_COUNT), 0, 0}; }) ==
                true;
 }
+struct GraphPaths final
+{
+    std::string_view Directions;
+    std::string_view Probe;
+    std::string_view Pair;
+};
+
 /// Two graphs read the same publications, from an empty set to a full one.
 bool RunSharedPublications(rhi::DeviceHandle device,
                            rhi::SurfaceHandle surface,
                            format::ShaderTarget target,
-                           std::string_view directionsPath,
-                           std::string_view probePath,
-                           std::string_view pairPath) noexcept
+                           const GraphPaths& paths) noexcept
 {
     const WorldRecordLayout* layoutOrNull =
         FindLayoutOrNull(packages::edge_directions::WORLD_RECORDS, EDGE_BYTES, target);
@@ -523,7 +628,7 @@ bool RunSharedPublications(rhi::DeviceHandle device,
     Consumer directions{device, surface, {}};
     Consumer probe{device, surface, {}};
     probe.ImagePass = 1; // The copy runs first.
-    if (directions.Load(directionsPath) == false || probe.Load(probePath) == false)
+    if (directions.Load(paths.Directions) == false || probe.Load(paths.Probe) == false)
     {
         return false;
     }
@@ -565,7 +670,7 @@ bool RunSharedPublications(rhi::DeviceHandle device,
         // The scene never changes, so later steps replace only the view values and the records. The probe's copy has
         // work items and no camera, so only the new publication reaches that pass.
         if (directions.Draw(1) == false || probe.Draw(1) == false || directions.CheckPixels([&](usize column) {
-                return GetDirectionColor(column, activeCount, step);
+                return GetDirectionColor(column, { .ActiveCount = activeCount, .Seed = step });
             }) == false ||
             CheckProbe(probe, records, activeCount) == false || probe.CheckPixels([&](usize) {
                 return math::Vector3{static_cast<float32>(activeCount), static_cast<float32>(activeCount), 0};
@@ -579,7 +684,7 @@ bool RunSharedPublications(rhi::DeviceHandle device,
     {
         return false;
     }
-    return CheckReplacement(device, directions, target, pairPath);
+    return CheckReplacement(device, directions, target, paths.Pair);
 }
 /// One pass reads two arrays with separate counts.
 bool RunPair(rhi::DeviceHandle device,
@@ -629,7 +734,7 @@ bool RunPair(rhi::DeviceHandle device,
                return math::Vector3{static_cast<float32>(PARTIAL_COUNT), static_cast<float32>(SAMPLE_COUNT), sum};
            }) == true;
 }
-int Run(std::string_view directions, std::string_view probe, std::string_view pair) noexcept
+int Run(const GraphPaths& paths) noexcept
 {
     rhi::DeviceDescription description;
     description.Required.PortableRaster = true;
@@ -654,8 +759,8 @@ int Run(std::string_view directions, std::string_view probe, std::string_view pa
     LUDUS_LOG_INFO(LOG_INPUTS, "Adapter {}", info.Adapter.Name.GetData());
     const format::ShaderTarget target =
         info.Adapter.Identity.Api == rhi::Backend::Metal ? format::ShaderTarget::Metal : format::ShaderTarget::Spirv;
-    return RunSharedPublications(device, surface, target, directions, probe, pair) == true &&
-                   RunPair(device, surface, target, pair) == true
+    return RunSharedPublications(device, surface, target, paths) == true &&
+                   RunPair(device, surface, target, paths.Pair) == true
                ? 0
                : 1;
 }
@@ -669,7 +774,7 @@ int main(int argumentCount, char** arguments)
         return 1;
     }
     static_cast<void>(logging::LogSystem::Initialize({ .EnableFile = false, .Directory = {} }));
-    const int result = Run(arguments[1], arguments[2], arguments[ARGUMENTS - 1]);
+    const int result = Run({ .Directions = arguments[1], .Probe = arguments[2], .Pair = arguments[ARGUMENTS - 1] });
     rhi::Shutdown();
     static_cast<void>(logging::LogSystem::Shutdown());
     return result;

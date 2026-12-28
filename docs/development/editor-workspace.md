@@ -118,6 +118,44 @@ Applying to a session does not save a file; copying a live value to a tuning dra
 requires a separate save. See [configuration](../wiki/guides/configuration.md)
 and [native live editing](project-live-reload.md).
 
+## Edit a character animation
+
+Open a project in the native editor and choose **Tools > Character Animation**.
+The dialog owns one derived take on the [A5 neutral character](../examples/character-demo.md).
+**Save** writes `character-animation.json` beside the selected project descriptor.
+The rig and source clips stay in the engine checkout or SDK. This tool previews
+the character independently of the World camera and does not add a World entity.
+
+![The blue wrist handle and sampled path on the neutral rig, with an orange elbow axis and a green planted sole](images/animation-reach.png)
+
+*At 1 s the blue dot marks the evaluated left wrist. The path covers 0.6–1.4 s.
+The orange line follows the elbow’s local X axis. The green square marks the
+right sole through the two-second reach.*
+
+1. Choose **Reach**, pause and use **Go to pose**. Drag the wrist in the plane
+   parallel to the view. Use **Orbit** to change the viewing angle or type
+   world displacements in metres. For a small test, set ΔZ to −0.04 m.
+   The target is relative to the source wrist at **Pose time**.
+2. Set the half-window in seconds. The correction falls smoothly to zero
+   at both ends. The whole window must fit inside 0–2 s. Toggle **Show wrist
+   path while paused** to compare the same seek with and without the trail.
+   **Frame elbow** changes only the preview framing.
+3. Keep **Pin right sole** on to check the planted interval. An unreachable
+   wrist or a conflicting bend leaves the accepted take intact. Move the wrist
+   closer or **Clear correction** before trying a separate **Elbow X** bend in
+   radians. Escape during a drag restores the accepted take.
+4. For locomotion, choose **Walk**, then raise **Carry weight** from zero to
+   one. Only the chest subtree blends towards the action. Enable **Turn** and
+   toggle **Align to foot strikes** to compare the two timing modes.
+5. Use **Undo** or **Redo**, then **Save**. Reopen the tool to read the saved
+   take or [replay it in the native demo](../examples/character-demo.md#replay-an-editor-take).
+   If another writer changes the file, the editor preserves both the disk
+   version and your open draft. Reconcile the changes before replacing either.
+
+The timeline runs on elapsed time. It samples absolute clip times, so scrubbing
+does not need to rebuild the previous simulation ticks. See the
+[editing limits and checks](../architecture/skeletal-animation.md#editing-the-a5-take).
+
 ## Selection and keyboard shortcuts
 
 Selectable lists, tables and trees support the host platform's usual gestures:
@@ -5913,6 +5951,63 @@ short one-step solve. A null counts as zero. An exhausted solve invalidates
 the estimate. Opening the slit instead reports a missing geometry mapping.
 See [the integral and limits](render-graph-authoring.md#qualify-an-incoherent-source-at-a-knife-edge)
 before interpreting the draw.
+
+#### Inspect a detector row and sweep the opening
+
+In the native Editor, measure the [shipped single slit](#measure-the-shipped-knife-edge-and-slit).
+Select a cell in **Reference… → Detector** and press Enter or choose **Inspect row & sweep…**.
+Without a selection the inspector starts at the middle column and row. The inspector
+keeps a snapshot. Use **Column** and **Row** to move the marker with the arrow keys.
+Columns increase along the displayed world X axis of the detector, rows along its Y
+axis. The selected coordinate is in world metres.
+
+![Single-slit inspector showing the centre of row 60 at the 50 mm opening, with the left edge selected and both legs clear](../assets/editor/detector-slit-sweep.png)
+
+Read the plots from top to bottom as real field, imaginary field, wrapped phase in
+degrees and relative power. The first three describe the centre. Power uses the
+reported footprint. Each plot has its own vertical scale. A zero complex field has
+**undefined** phase even when area power is positive. Gaps mark missing values or
+a phase wrap. An unresolved cell shows the cause instead of a measurement.
+
+Use the path selector below the plots to inspect the direct term or either leg
+through an edge. Each candidate shows its screen ID, diffraction point in
+metres and complex amplitude before blocking. Edges of a planar mask share a
+screen ID. Use their diffraction points to tell them apart. An earlier rejection
+can leave a later leg untested. The centre records do not describe every area sample.
+New CPU `.ludetector` files keep these records. Older measurements still open.
+
+To isolate a blocker, select column 60, row 60 in the supplied slit. Set **Other
+geometry** to **Block Only**. Add a cube with scale 0.004 on each axis and position
+(1, 0, −0.5) m. Measure, then move the cube to (−0.0125, 0, −0.5) m and measure
+again. The path from the left edge to the detector is blocked. The direct and
+right-edge terms survive. At z = 0.25 m the cube instead blocks the incident leg.
+Orbit the viewport and measure again to compare the same coordinate. Remove the
+cube before sweeping.
+
+1. Return to the clean slit and measure. Inspect its middle cell. Keep the default
+   alternate grid of 61 × 61. **Save recipe…** writes a detector-specific
+   `.luexperiment.json` with the scene revision, wavelength, position, grids,
+   widths, measurement space and sample count. Use the Detector inspector to
+   replay this recipe. Camera captures have different units.
+2. Choose **Run sweep**. The CPU reference moves the two screens symmetrically
+   in a copy of the World. It measures a 25, 50 and 100 mm opening on both grids
+   at 5 mm wavelength. The slit has finite width and unbounded edges parallel to
+   world Y. Use two outward-facing half-planes along world X at the same Z with
+   one coherent light and no other geometry.
+3. Switch trials at the top to compare power and the full row. Column and row
+   60 on the original grid correspond to 30 on the alternate grid. Off-centre
+   selections must also land exactly on both grids. Each normalized centre
+   fraction `(index + 0.5) / count` must match. The inspector refuses a mismatch.
+4. The last two trials remove the screens on the alternate grid. A point at
+   the centre and the mean of four midpoint powers over the area both give 1
+   under this uniform relative field. The area mean is neither the integral
+   over the cell nor the squared magnitude of a mean amplitude.
+5. **Save results…** writes the recipe and every raw measurement to a new JSON
+   file. **Open / replay…** opens those results without a World or GPU. Opening
+   a recipe runs it against the matching World snapshot. Reopen the original
+   World if its revision changed. Relative power has unit 1. Comparing it with
+   camera radiance requires a sensor response and conversion, which this
+   inspector does not supply.
 
 #### Measure the shipped knife edge and slit
 

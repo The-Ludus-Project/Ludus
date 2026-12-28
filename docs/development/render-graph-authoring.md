@@ -2221,7 +2221,7 @@ bool PresentKnives(WorldDataSession& inoutSession, ludus::foundation::uint64 fra
 `GetRecords` then returns the bytes, the entity behind each row, the changed
 row ranges, the removed keys and whether rows moved to other entities. Patch
 the ranges only onto the version directly before it. Copy in full from any
-other base. The views last until the next `Present`, `Complete`, `Replace` or
+other base. The views last until the next `Present`, `Complete`, `CompleteProducer`, `Replace` or
 `Activate`. Use `WorldDataCapture` to keep a version longer.
 
 Choose the change kind by what happened. The session derives the affected
@@ -2258,11 +2258,228 @@ no selection and no allocation once earlier edits have sized the arrays. Moving
 a parent of half the records visits 5,000 rows. A selection allocates, because
 the World query does.
 
+To get several rows from one entity, [expand entities into elements](#expand-entities-into-elements).
+
 `modules/runtime/world_data/tests` drives the session from a fixed-tick host
 loop and compares each settled version with a full extraction. The installed
-fixture is `tests/sdk_consumer/world_data.cpp`. Editor declarations have a
-[separate delivery step](../architecture/render-graph-authoring.md#world-data-delivery),
-so no Editor preview uses the session yet.
+fixture is `tests/sdk_consumer/world_data.cpp`. The Editor packs its previews with
+the same session. See [Map World fields in the Editor](#map-world-fields-in-the-editor).
+
+### Compute World Data in project C++
+
+Keep the query, reflected record, graph port and LUSL loads when a value needs
+arithmetic. Use the ordinary column mapping for direct reads. For example,
+a direct mapping might read a knife's stored distance. A project callback can
+instead compute that distance from the presented positions of the knife and
+the light. Moving either then changes the value.
+
+In a native SDK project, save this declaration as `distance.json`. The input
+capacity must cover the query bound. The output capacity must fit the graph
+layout. For a `Record` producer the two capacities are equal.
+
+```json
+{
+  "version": 1, "name": "Distance", "mode": "Record",
+  "input_capacity": 16, "output_capacity": 16,
+  "reads": [
+    {"name":"OriginWorld","kind":"PositionWorld","type":"Float32","lanes":3,"unit":"m","space":"World"},
+    {"name":"SourceWorld","kind":"PositionWorld","entity":"light","type":"Float32","lanes":3,"unit":"m","space":"World"}
+  ],
+  "outputs": [{"name":"Distance","type":"Float32","unit":"m"}]
+}
+```
+
+Add the following to the project after `find_package(Ludus CONFIG REQUIRED)`.
+Replace `player` with your executable target. Use a distinct C++ name for
+each producer. CMake generates the header during configuration and watches
+the declaration and the project source.
+
+```cmake
+ludus_add_world_data_producer(distances SCHEMA distance.json SOURCE distance.cpp PREVIEW)
+target_link_libraries(player PRIVATE distances)
+```
+
+In `distance.cpp`, implement the generated signature. The input and writer
+last for this call only. A failed status discards the entire candidate.
+
+```cpp
+#include <ludus/foundation/math/vector.hpp>
+#include <ludus_world/Distance.hpp>
+
+namespace ludus_world::Distance
+{
+callbacks::Status Evaluate(const Input& input, Writer& inoutWriter) noexcept
+{
+    const ludus::foundation::math::Vector3 deltaWorld{
+        input.OriginWorld[0] - input.SourceWorld[0],
+        input.OriginWorld[1] - input.SourceWorld[1],
+        input.OriginWorld[2] - input.SourceWorld[2]};
+    if (inoutWriter.Emit({ludus::foundation::math::Length(deltaWorld)}) == false)
+    {
+        return callbacks::Fail(callbacks::Outcome::Failed, "Emit one distance per knife.");
+    }
+    return callbacks::Succeed();
+}
+}
+```
+
+Include the generated header in the player. Keep the executor alive for
+the session. Starting with the declaration from the previous section, keep
+the destination mapping for `Distance` with `Unit = "m"` and its source empty
+for automatic name matching. Change the source before `Activate` or `Replace`.
+
+```cpp
+ludus::runtime::render_callbacks::StaticExecutor executor(ludus_world::Distance::GetRegistry());
+declaration.Columns = {};
+declaration.ProducerOrNull = &ludus_world::Distance::PRODUCER;
+declaration.ExecutorOrNull = &executor;
+```
+
+- **Reads.** Use `Property` with `component` and `property`, or a pose kind
+  (`PositionWorld`, `AxisXWorld`, `AxisYWorld`, `AxisZWorld`). Omit `entity`
+  for a per-match value. Each list has 1–32 named fields with 1–4 lanes of
+  `Float32`, `Float64`, `Int32` or `UInt32`. Units, spaces and conversions
+  on the result follow the [packing rules](#pack-world-data-from-typed-host-values).
+  Invalid fields and missing reads fail the operation. Producers cannot read
+  other producers or their own result, so feedback cycles are rejected at generation.
+- **Record.** The adapter calls the function once per dirty match. Emit exactly
+  once. A match keeps its entity key even when its row moves.
+- **Collection.** Set `mode` to `Collection` and implement
+  `Evaluate(BorrowedView<const Input> inputs, Writer& inoutWriter)`. Any relevant
+  change supplies the complete selection in ascending entity-key order.
+  Call `inoutWriter.Emit(sourceIndex, localId, value)` zero or more times.
+  The first two arguments are unsigned 32-bit integers. Choose a stable ID
+  for each element of that source, independent of emission order. The host
+  appends `#` and eight lowercase hex digits to the source key and sorts by
+  the result. Reserve nine bytes of the entity key limit for this suffix.
+  `SourceId` continues to identify the source entity. An empty selection can
+  publish zero elements. A duplicate key, invalid index, nonfinite value or
+  overflow rejects the entire update, even if project code ignores a failed emit.
+  See `modules/runtime/world_data/tests/distance.cpp` for a variable count.
+- **Preview.** Link a native preview host to `distances_schema`. Launch
+  `distances_worker` with the [render callback worker](#write-a-render-callback-in-c),
+  the generated `PRODUCER.Digest` and one operation. Use that worker as the
+  declaration's dedicated executor. Forward its completion to
+  `CompleteProducer(run, status, outputs)` on the session thread. Use
+  `CancelProducer(declarationIndex)` to stop a pending run and resnapshot at the next
+  presentation. For a code edit, rebuild, check the new worker handshake,
+  then call `Replace` with the new producer and executor. A late reply from
+  the retired run returns Stale. During motion, a valid older reply covers
+  only its frozen revisions. Check `Prepare` before drawing. After a fault,
+  fix the producer and replace it or use `Retry` for a transient error.
+- **Limits.** Each callback direction fits 16 KiB including the full reserved
+  rows, a four-byte count, a 64-byte digest on input and eight bytes per
+  collection output identity. The worker runs trusted project code in a
+  separate process. The installed player runs it synchronously. Omit
+  `PREVIEW` to build only the static path. This is a native C++ host API.
+  There is no World Data canvas command for project code, Luau or visual
+  producer, browser worker, GPU preparation callback or device-handle access.
+  The existing publication and named input paths consume the resulting bytes.
+
+The Editor worker regression compares computed and stored distances during
+motion. The installed `tests/sdk_consumer/external_inputs` project compares
+the record producer with direct packing before submitting the project bytes
+to the unchanged directions and probe shaders.
+
+### Expand entities into elements
+
+Use an element plan when one selected entity should yield zero, one or many
+rows, such as the edges of every slot in a rack. A provider supplies the
+elements. The session places, filters and packs them. Without a plan each
+entity stays one row, and existing declarations need no change.
+
+Use a [producer collection](#compute-world-data-in-project-c) instead when
+project C++ computes the rows. One declaration uses either an element plan or
+a producer, not both. `Replace` can switch between them.
+
+The engine does not include a provider yet. The adapter for evaluated CSG
+screens is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
+A host can implement `WorldElementProvider` from
+`<ludus/runtime/world_data/elements.hpp>` today.
+
+```cpp
+using namespace ludus::runtime::world_data;
+
+void SelectRightEdges(WorldElementProvider& inoutRacks, WorldDataDeclaration& inoutDeclaration)
+{
+    static constexpr WorldElementPredicate IS_RIGHT{.Field = "Edge.Side", .Value = 1};
+    constexpr ludus::foundation::usize MAX_EDGES = 64;
+    inoutDeclaration.Elements.ProviderOrNull = &inoutRacks;
+    inoutDeclaration.Elements.Operation = "slot-edges";
+    inoutDeclaration.Elements.InputDomain = "rack";
+    inoutDeclaration.Elements.ElementType = "edge";
+    inoutDeclaration.Elements.MaxElements = MAX_EDGES;
+    inoutDeclaration.Elements.Filter.Predicates = {&IS_RIGHT, 1};
+}
+```
+
+Map an element field with an `Element` column whose `Property` names the field.
+Every other column reads the source entity or a shared entity as before.
+
+| Step | Contract |
+| --- | --- |
+| Select | The query matches entities. Its capacity and cardinality count entities, not rows. |
+| Extract | `Inspect` returns a revision and an upper bound. `Extract` runs only for a new revision, in the entity's own space. |
+| Transform | With `Space` World, the session applies the resolved pose once. Points follow the full pose. Directions follow the rotation. Values pass through. |
+| Filter | Every predicate must pass, and a saved subset keeps only its elements. Predicates read placed values. |
+| Pack | The columns and mappings of `WorldRecordPlan` apply to each kept element. |
+| Publish | Bytes, row owners and counts change together. An empty result is a valid version. |
+
+**Write a provider.** List each operation with its input domain, element type,
+fields, the components that affect it and a bound per source. Follow these rules:
+
+- Derive each element key from what generates it, such as a slot ID and side.
+  An array position is not an identity.
+- Change the revision whenever the elements, their order, dependencies or omissions
+  change. Leave out the entity's own pose.
+- Call `TryAddDependency` for every other entity that you read, such as a cutter,
+  and for each parent that can move it relative to the source.
+- Return Ready without elements for an empty source, Unsupported for geometry
+  without this operation and Unresolved for a missing entity.
+- Call `AddOmission` for each part that has no element. Set `CanProveCoverage`
+  only if every such part is reported.
+
+**Read the result.** `GetActiveCount` returns the rows. `Members` holds the
+matched entities, and `Elements` the entity and element key behind each row.
+`FindElement` locates a row by that pair, and `FindRows` the rows of one entity.
+Compare `Members`, `ExtractedCount`, `GetActiveCount` and `Capacity` to see where
+elements were dropped. Store the entity and element key to save a selection, then
+pass the pairs as `Filter.Subset`.
+
+| Failure | Cause | Repair |
+| --- | --- | --- |
+| `Unsupported` | The provider lacks the operation, cannot prove coverage, or an entity has other geometry | Choose another operation, accept partial coverage or exclude the entity |
+| `Unresolved` | A saved element or a dependency is gone, or exactly one row was required | Rebind the element or pick one |
+| `Incomplete` | Coverage is Complete and a source reported an omission | Repair the entity or accept partial coverage |
+| `Limit` | The inspected bounds exceed `MaxElements`, or the kept elements exceed the record capacity | Narrow the selection or raise the bound |
+| `InvalidValue` | A pose that mirrors, shears or scales unevenly moves directions, or the provider wrote invalid lanes | Repair the transform or the provider |
+
+`GetError` names the entity, and the element if there is one. The last complete
+version stays published. `MaxElements` is checked against the inspected bounds
+before any source is extracted. A filter that would discard the excess does
+not relax it.
+
+Commit changes as in the table above. Name a changed component by the ID that the
+operation declares. Moving an entity places its elements again without extraction.
+Replacing only the filter reuses the extracted and placed elements. Any affected
+declaration visits all of its matched entities to compact the rows. It reads
+and packs only the affected ones.
+
+These cases are not supported:
+
+- Custom filters or transforms in code, sorting by value, merging elements and
+  reductions. A provider can only add its own fields.
+- Directions under mirroring, shear or uneven scale. Points accept any finite pose.
+- Lengths that follow scale. Send two points instead.
+- World-space points from a provider. Write them in the entity's own space.
+- Two related element arrays in one version. Declare each one and compare revisions.
+- Extraction on a worker. `DeferredRows` moves only the packing.
+- An element plan together with a [project C++ producer](#compute-world-data-in-project-c)
+  in one declaration. Activation rejects it.
+
+The tests in `modules/runtime/world_data/tests` use a synthetic fence provider.
+They compare edits, motion, failures and repairs with a full extraction.
+The installed fixture is `tests/sdk_consumer/world_elements.cpp`.
 
 ### Publish World Data across frames in flight
 
@@ -2313,7 +2530,10 @@ them and draw both once they are Ready. Publication continues meanwhile.
 Hold the snapshot until the view has submitted its frame. The device keeps the
 buffer alive for the GPU after that. A capture that must repeat keeps its own
 owner. `GetRevision` returns the World revision of the snapshot, and `FindRow`
-maps an entity to its row in that version.
+maps an entity to its row in that version. When the declaration
+[expands entities](#expand-entities-into-elements), use `FindRows` for an entity
+and `FindElement` for one element. The active count is then the number of
+elements, which `Elements` of the stream names row by row.
 
 #### Match the scene inputs
 
@@ -2457,7 +2677,8 @@ same call by input index. Include
 `<ludus/graphics/renderer/external_input.hpp>` for the publication type.
 
 - **Follow the World.** Publish the `Bytes` of `WorldDataSession::GetRecords`
-  again when their `Version` or `Activation` changes. A named input does not accept a
+  again when their `Version` or `Activation` changes, with `GetActiveCount` as
+  the count. A named input does not accept a
   [`WorldDataPublisher` snapshot](#publish-world-data-across-frames-in-flight) yet,
   so each publication uploads every record.
 - **Share it.** Two graphs, or two instances of one subgraph, can bind the same
@@ -2491,12 +2712,103 @@ input in one pass and more than eight in one configuration.
 A pass can read two external inputs and two graph-owned Buffers. WebGPU
 guarantees eight storage buffers per stage, so a `wgsl` build admits one external
 input per pass and reports the limit for a second one. CPU graph execution
-rejects external inputs. The Editor has no control for `external_input`: add it
-to the graph file as shown. **Edit buffer sizing** keeps it.
+rejects external inputs. [Map World fields in the Editor](#map-world-fields-in-the-editor)
+adds the Buffer for you. **Edit buffer sizing** keeps its `external_input`.
 
 `tests/sdk_consumer/external_inputs` is a complete host. One graph paints each
 active edge's direction as a color, a second stores what every accessor returned,
 and both read one publication with 0, 2 and 4 of 4 records active.
+
+### Map World fields in the Editor
+
+The **World Data** window fills a named graph input from entities of the open
+World, without host code. It saves `ludus.world-data.json` beside
+`ludus.project.json`. The graph package keeps the shader struct and capacity,
+so it stays free of World IDs and project tags.
+
+Before you start, save the record struct in a
+[shared `.luslh` file](#create-a-shared-shader-file) of the package and open a
+project graph named `main.lurender.json`. Open a World too.
+
+1. Right-click the empty canvas and choose **World Data → New World Data…**, or
+   use **Tools → World Data**. For a Buffer that is already an external input,
+   right-click its node and choose **Map World Data…**.
+2. In **Selection**, choose a **Component** and optionally a **Required tag**,
+   **Kind or shape** and **State**. **Listed entities** with **Use World
+   Selection** binds exact entities of this World instead. **Locate** selects
+   one match in the World and **Highlight All** selects every match.
+3. In **Extraction**, keep **Read Component** for one record per entity. An
+   operation of a registered provider yields several elements per entity. Set
+   its target space, coverage, limit and conditions before mapping.
+4. In **Output Layout**, name the **Graph input**, choose the struct and set the
+   **Capacity**. The table lists each field's type and byte offset.
+5. In **Mapping**, drag a **World source** onto a **Shader field**. With the
+   keyboard, select both and press Return. The field's context menu has
+   **Map From**, **Constant…** and **Clear**. **Auto Map…** proposes
+   sources and gives the reason for each one. It maps only the rows you accept.
+6. Check the records at the bottom of the window. Select a row and choose
+   **Locate Source** to find the entity, and the element, that it came from.
+7. Choose **Apply** (Ctrl+Return, or Command+Return on a Mac). Connect a new
+   Buffer to a scene compute pass, then **Build & Preview**. **Save** writes the
+   declaration. Saving the project writes it as well.
+
+The Buffer's node then shows its active record count and capacity. Its context
+menu edits the declaration and finds the matched entities, so none of these
+steps needs the Properties panel.
+
+![The graph canvas with Properties hidden: the edges Buffer feeds a compute pass and is labelled World Data, 2 of 4 records](images/world-data-canvas.png)
+
+![The Mapping tab with World sources on the left and shader fields on the right: OriginWorld reads the World position, DirectionWorld the World X axis and Side a constant, with two packed records listed below](images/world-data-mapping.png)
+
+Three lines above the records tell the states apart:
+
+| Line | What it describes |
+| --- | --- |
+| **Draft** | Whether your edits are applied and saved |
+| **Packed preview** | The version, active count, bytes and reason for the last pack of the draft |
+| **Admitted render** | The version, active count and upload size that the drawn graph reads |
+
+The counts read **Matched sources → Extracted elements → Active records →
+Capacity**. Too many records are an error, never a truncated array. After a
+failure the window and the drawn graph keep the last valid version.
+
+![The Extraction tab with a test provider's operation, target space, coverage and one element condition, which keeps three of the six elements from two sources](images/world-data-extraction.png)
+
+#### Repair a mapping
+
+A schema or shader edit can leave a mapping that no longer fits. The field names
+the cause and offers a repair when one is known, such as **Move to PointWorld** for a
+renamed field. The confirmation lists what changes and
+**Cancel** is its default. The repair is one Undo step.
+
+![The Mapping tab after a shader edit renamed OriginWorld: the old mapping needs repair, and the button offers to move it to PointWorld](images/world-data-repair.png)
+
+| Message | Next step |
+| --- | --- |
+| The drawn graph was built with another capacity or record layout | **Build & Preview Graph** in **Output Layout**. The previous image stays until then. |
+| More records than the capacity | Raise **Capacity**, or narrow the selection. |
+| The file changed on disk or cannot be read | **Reload** to use the file, or **Replace File** to keep the declarations open here. |
+
+#### Know the limits
+
+- Every declaration has **World** scope and follows **Inputs Changed**. The
+  Editor packs after an edit has resolved parents and poses. Poses of a playing
+  Sequence are not included.
+- **Apply** can change the graph's Buffer and the declaration. Each document
+  keeps its own Undo step, and the window says when both changed.
+- The window selects by component or by listed entities. Named collections and
+  sources on a second entity need [host packing](#pack-world-data-from-typed-host-values).
+- A vector field needs a vector source. The window does not combine three number
+  properties into one vector.
+- The World axes are those of the Transform. A half-plane with **Flip Covered
+  Side** covers the opposite of its **World X axis**, so map `flipCoveredSide`
+  as well and negate the axis in the shader.
+- No production provider ships yet, so projects see only **Read Component**. The
+  first provider is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
+- An installed player does not read `ludus.world-data.json`. The host publishes
+  its own records until [#4209](https://github.com/The-Ludus-Project/Ludus/issues/4209).
+- The browser Editor cannot reflect a struct, so it neither packs nor draws
+  records.
 
 ### Access an ordered Buffer by port name
 
@@ -7326,6 +7638,12 @@ Detector tab compares its cells with the CPU reference.
 (`ludus/graphics/renderer/virtual_detector.hpp`). It sets the window's centre, two
 unit axes, size in metres, columns and rows, footprint samples, response and wavelength.
 `MeasureVirtualDetector` is the binary64 CPU reference.
+`MeasureVirtualDetectorPaths` can also write one `DetectorPaths` per cell.
+It records the existing centre queries in order, including untested legs after
+an early exit. An edge field is the candidate before visibility. Both legs
+must pass for it to contribute. These optional CPU diagnostics leave the GPU
+record layout and the power quadrature unchanged. See
+[Inspect a detector row](editor-workspace.md#inspect-a-detector-row-and-sweep-the-opening).
 
 **In a shader.** `scene_shader.luslh` declares the same measurement for any ray graph
 whose providers include `Analytic`:

@@ -41,6 +41,22 @@ out/build/linux-clang-development/examples/character-demo/character_demo
 
 `DIRECTORY` for `--capture` must exist.
 
+## Replay an editor take
+
+After [saving a character animation](../development/editor-workspace.md#edit-a-character-animation),
+pass the project **directory** to the native executable. Use the neutral build.
+
+```bash
+character_demo --animation /path/to/project
+character_demo --animation /path/to/project --inspect-animation
+```
+
+The first command loops the selected take at 60 ticks per second in place of
+keyboard locomotion. The second prints the wrist and sole positions in world
+metres at the window boundaries, the pose time and two nearby off-key times,
+then exits without opening a window. Both use the same file and evaluator in
+an engine build or the installed SDK sample.
+
 ## Build against an installed SDK
 
 The SDK installs the project and its character documents under

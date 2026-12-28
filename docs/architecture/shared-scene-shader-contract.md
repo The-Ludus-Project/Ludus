@@ -409,6 +409,11 @@ With a `SurfaceHit`, it offsets the ray origin using that triangle's error bound
 With a world-space ray origin, it starts at that point. For a mesh
 light it offsets the endpoint against the sample's direction, toward the position
 the sample was taken from, and excludes the numerical endpoint from the segment.
+Any endpoint with a valid `TriangleIndex` lies on a surface, and its segment ends
+at the [surface endpoint bound](renderer-systems.md#exclude-a-shadow-rays-own-endpoint).
+Another surface within that bound of the endpoint is ignored with it. Point and
+spot lights, and any other endpoint without a triangle, end one representable
+step early.
 Offsetting toward the already offset ray origin would put both points on the same
 side when the endpoint lies on the origin's own surface, leaving no unit direction. Other triangles of the same emitter can occlude.
 An infinite endpoint traces to a conservative scene exit distance; this shadow
@@ -498,7 +503,8 @@ direction, sidedness and distance must be evaluated for its actual start.
 | Diffracted Q–R | Use `TestVisibilityToEdge` from R toward Q. Spawn at R with `SpawnSurfaceRay` toward the geometric Q, then aim at Q. Q is the terminal edge. No artificial emitter or light PDF is required. |
 
 For finite segments recompute direction and length from the numerical
-endpoints, excluding the terminal point as in `MakeSceneShadowRay`.
+endpoints, excluding the terminal point as in `MakeSceneShadowRay`: S on a mesh
+ends at the surface bound, while a point source and Q end one step early.
 Keep Q on the edge. Handle residual self-hits at either end by identity.
 For each incident face bound the signed distance of Q from its plane
 and the directional dot product with its geometric normal, including

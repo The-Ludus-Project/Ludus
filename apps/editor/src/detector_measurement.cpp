@@ -29,8 +29,6 @@ namespace
 {
 /// Host memory for the frozen scene of one CPU measurement.
 constexpr usize SCENE_BYTE_BUDGET = usize{512} * 1024 * 1024;
-/// The largest detector takes under 3 MiB as JSON.
-constexpr qsizetype MAX_FILE_BYTES = qsizetype{8} * 1024 * 1024;
 constexpr int32 FILE_VERSION = 2;
 const QString FILE_FORMAT = QStringLiteral("ludus.detector-measurement");
 const QString QUANTITY = QStringLiteral("complex scalar field relative to the unobstructed source");
@@ -71,6 +69,72 @@ bool TryParseIdentity(const QJsonValue& value, uint64& outIdentity)
         return false;
     }
     outIdentity = identity;
+    return true;
+}
+QJsonArray EncodePaths(const QVector<renderer::DetectorPaths>& paths)
+{
+    QJsonArray records;
+    for (const renderer::DetectorPaths& cell : paths)
+    {
+        QJsonArray record{static_cast<int32>(cell.Direct)};
+        for (uint32 index = 0; index < cell.EdgeCount; ++index)
+        {
+            const renderer::DetectorEdgePath& edge = cell.Edges[index];
+            record.append(QJsonArray{FormatIdentity(edge.SourceId),
+                                     static_cast<int32>(edge.Incident),
+                                     static_cast<int32>(edge.Outgoing),
+                                     edge.PointWorld.X,
+                                     edge.PointWorld.Y,
+                                     edge.PointWorld.Z,
+                                     edge.Field.Real,
+                                     edge.Field.Imaginary});
+        }
+        records.append(record);
+    }
+    return records;
+}
+bool TryDecodeLeg(const QJsonValue& value, renderer::DetectorLeg& outLeg)
+{
+    const int32 tag = value.toInt(-1);
+    if (tag < 0 || tag > static_cast<int32>(renderer::DetectorLeg::Geometry))
+    {
+        return false;
+    }
+    outLeg = static_cast<renderer::DetectorLeg>(tag);
+    return true;
+}
+bool TryDecodePaths(const QJsonArray& record, renderer::DetectorPaths& outPaths)
+{
+    constexpr qsizetype X = 3;
+    constexpr qsizetype Y = 4;
+    constexpr qsizetype Z = 5;
+    constexpr qsizetype REAL = 6;
+    constexpr qsizetype IMAGINARY = 7;
+    if (record.isEmpty() == true || record.size() > 1 + renderer::MAX_VIRTUAL_DETECTOR_EDGES ||
+        TryDecodeLeg(record.first(), outPaths.Direct) == false)
+    {
+        return false;
+    }
+    for (qsizetype index = 1; index < record.size(); ++index)
+    {
+        const QJsonArray values = record[index].toArray();
+        renderer::DetectorEdgePath& edge = outPaths.Edges[outPaths.EdgeCount++];
+        if (values.size() != IMAGINARY + 1 || TryParseIdentity(values.first(), edge.SourceId) == false ||
+            edge.SourceId == 0 || TryDecodeLeg(values[1], edge.Incident) == false ||
+            TryDecodeLeg(values[2], edge.Outgoing) == false)
+        {
+            return false;
+        }
+        for (qsizetype component = X; component <= IMAGINARY; ++component)
+        {
+            if (values[component].isDouble() == false)
+            {
+                return false;
+            }
+        }
+        edge.PointWorld = {values[X].toDouble(), values[Y].toDouble(), values[Z].toDouble()};
+        edge.Field = {values[REAL].toDouble(), values[IMAGINARY].toDouble()};
+    }
     return true;
 }
 QJsonArray EncodeVector(math::Vector3 value)
@@ -228,8 +292,11 @@ QString MeasureWorldDetector(const RenderScene& scene, DetectorMeasurement& outM
     description.DiagnosticsOrNull = &diagnostics;
     const usize cellCount = usize{measurement.Detector.Columns} * measurement.Detector.Rows;
     measurement.Cells.resize(static_cast<qsizetype>(cellCount));
-    const rhi::RasterStatus status =
-        renderer::MeasureVirtualDetector(description, SCENE_BYTE_BUDGET, {measurement.Cells.data(), cellCount});
+    measurement.Paths.resize(measurement.Cells.size());
+    const rhi::RasterStatus status = renderer::MeasureVirtualDetectorPaths(description,
+                                                                           SCENE_BYTE_BUDGET,
+                                                                           {measurement.Cells.data(), cellCount},
+                                                                           {measurement.Paths.data(), cellCount});
     if (diagnostics.DetectorError != renderer::VirtualDetectorError::None)
     {
         return QString::fromUtf8(renderer::DescribeVirtualDetectorError(diagnostics.DetectorError));
@@ -258,6 +325,7 @@ DecodeGraphDetector(const QByteArray& bytes, const DetectorMeasurement& referenc
         return QStringLiteral("The graph's detector buffer is smaller than the detector's grid.");
     }
     DetectorMeasurement measurement = reference;
+    measurement.Paths.clear();
     measurement.Provider = DetectorProvider::RenderGraph;
     for (qsizetype index = 0; index < cellCount; ++index)
     {
@@ -339,7 +407,7 @@ QByteArray EncodeDetectorMeasurement(const DetectorMeasurement& measurement)
                                 cell.DiffractedField.Imaginary,
                                 cell.RelativePower});
     }
-    const QJsonObject root{
+    QJsonObject root{
         {QStringLiteral("format"), FILE_FORMAT},
         {QStringLiteral("version"), FILE_VERSION},
         {QStringLiteral("provider"),
@@ -392,13 +460,17 @@ QByteArray EncodeDetectorMeasurement(const DetectorMeasurement& measurement)
                     QStringLiteral("relativePower")}},
         {QStringLiteral("cells"), cells},
     };
+    if (measurement.Paths.isEmpty() == false)
+    {
+        root.insert(QStringLiteral("centrePaths"), EncodePaths(measurement.Paths));
+    }
     return QJsonDocument(root).toJson(QJsonDocument::Compact);
 }
 
 QString DecodeDetectorMeasurement(const QByteArray& bytes, DetectorMeasurement& outMeasurement)
 {
     QString damaged = QStringLiteral("This is not a readable detector measurement file.");
-    if (bytes.size() > MAX_FILE_BYTES)
+    if (bytes.size() > MAX_DETECTOR_FILE_BYTES)
     {
         return damaged;
     }
@@ -466,6 +538,22 @@ QString DecodeDetectorMeasurement(const QByteArray& bytes, DetectorMeasurement& 
     {
         return damaged;
     }
+    if (root.contains(QStringLiteral("centrePaths")) == true)
+    {
+        const QJsonArray paths = root.value(QStringLiteral("centrePaths")).toArray();
+        if (paths.size() != cells.size() || measurement.Provider != DetectorProvider::CpuReference)
+        {
+            return damaged;
+        }
+        measurement.Paths.resize(paths.size());
+        for (qsizetype index = 0; index < paths.size(); ++index)
+        {
+            if (TryDecodePaths(paths[index].toArray(), measurement.Paths[index]) == false)
+            {
+                return damaged;
+            }
+        }
+    }
     measurement.Cells.reserve(cells.size());
     for (const QJsonValueConstRef value : cells)
     {
@@ -497,6 +585,21 @@ QString DecodeDetectorMeasurement(const QByteArray& bytes, DetectorMeasurement& 
     }
     outMeasurement = foundation::Move(measurement);
     return {};
+}
+
+QString DescribeDetectorPhase(const VirtualDetectorCell& cell)
+{
+    constexpr int32 PHASE_DIGITS = 6;
+    constexpr float64 DEGREES_PER_RADIAN = 180 / math::kPi;
+    if (cell.Status != VirtualDetectorStatus::Measured)
+    {
+        return QStringLiteral("—");
+    }
+    return cell.Field.Real == 0 && cell.Field.Imaginary == 0
+               ? QStringLiteral("undefined")
+               : QString::number(math::Atan2(cell.Field.Imaginary, cell.Field.Real) * DEGREES_PER_RADIAN,
+                                 'g',
+                                 PHASE_DIGITS);
 }
 
 QString DescribeDetectorMeasurement(const DetectorMeasurement& measurement)

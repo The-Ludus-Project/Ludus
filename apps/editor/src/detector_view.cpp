@@ -1,4 +1,5 @@
 #include "internal/detector_measurement.h"
+#include "internal/detector_sweep.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
@@ -33,7 +34,6 @@ namespace
 {
 constexpr int32 TABLE_DIGITS = 6;
 constexpr int32 REPORT_MINIMUM_HEIGHT = 140;
-constexpr float64 DEGREES_PER_RADIAN = 180 / math::kPi;
 
 enum class Column : uint8
 {
@@ -69,6 +69,10 @@ public:
         mReference = reference;
         mGraph = graph;
         endResetModel();
+    }
+    [[nodiscard]] LUDUS_INLINE const DetectorMeasurement& GetMeasurement() const noexcept
+    {
+        return mReference;
     }
     [[nodiscard]] int rowCount(const QModelIndex& parent = {}) const override
     {
@@ -155,7 +159,7 @@ public:
             case Column::Imaginary:
                 return FormatNumber(cell.Field.Imaginary);
             case Column::Phase:
-                return FormatNumber(math::Atan2(cell.Field.Imaginary, cell.Field.Real) * DEGREES_PER_RADIAN);
+                return DescribeDetectorPhase(cell);
             default:
                 return FormatNumber(cell.RelativePower);
         }
@@ -233,6 +237,8 @@ public:
         actions->addWidget(mMeasure);
         actions->addWidget(mSave);
         actions->addWidget(mOpen);
+        mInspect->setObjectName(QStringLiteral("inspectDetector"));
+        actions->addWidget(mInspect);
         actions->addStretch();
         layout->addLayout(actions);
         mReport->setReadOnly(true);
@@ -249,6 +255,8 @@ public:
         mTable->verticalHeader()->hide();
         mTable->horizontalHeader()->setStretchLastSection(true);
         layout->addWidget(mTable, 2);
+        connect(mInspect, &QPushButton::clicked, this, [this]() { inspect(); });
+        connect(mTable, &QTableView::activated, this, [this]() { inspect(); });
         connect(mMeasure, &QPushButton::clicked, this, [this]() { measure(); });
         connect(mSave, &QPushButton::clicked, this, [this]() { save(); });
         connect(mOpen, &QPushButton::clicked, this, [this]() { open(); });
@@ -287,10 +295,22 @@ public:
     }
 
 private:
+    void inspect()
+    {
+        if (mWatcher.isRunning() == true)
+        {
+            return;
+        }
+        const bool hasLive =
+            mIsStale == false && mReference.Cells.isEmpty() == false && mPreviewOrNull.isNull() == false;
+        const RenderScene scene = hasLive == true ? mPreviewOrNull->MakeSequencePreviewScene() : RenderScene{};
+        OpenDetectorInspector(*this, scene, mModel->GetMeasurement(), mTable->currentIndex().row());
+    }
     void updateActions()
     {
         const bool isBusy = mWatcher.isRunning();
         mMeasure->setEnabled(isBusy == false && mPreviewOrNull.isNull() == false);
+        mInspect->setEnabled(isBusy == false);
         mOpen->setEnabled(isBusy == false);
         mSave->setEnabled(isBusy == false && mReference.Cells.isEmpty() == false && mIsStale == false);
     }
@@ -335,8 +355,18 @@ private:
                              : QStringLiteral("Graph: none is open. Create the Virtual detector graph to compare.\n");
             showReport();
         }
-        mModel->Show(mReference, mGraph);
+        showCells();
         updateActions();
+    }
+    void showCells()
+    {
+        const int32 selected = mTable->currentIndex().row();
+        const bool hasSameGrid = AreDetectorsEqual(mModel->GetMeasurement().Detector, mReference.Detector);
+        mModel->Show(mReference, mGraph);
+        if (hasSameGrid == true && selected >= 0 && selected < mReference.Cells.size())
+        {
+            mTable->selectRow(selected);
+        }
     }
     void requestGraph()
     {
@@ -375,7 +405,7 @@ private:
             mGraphText = DescribeDifference(
                 CompareDetectors(mReference, graph),
                 QStringLiteral("Graph (scene generation %1) against the CPU reference").arg(graph.SourceGeneration));
-            mModel->Show(mReference, mGraph);
+            showCells();
         }
         showReport();
     }
@@ -448,7 +478,7 @@ private:
         QFile file(path);
         DetectorMeasurement saved;
         const QString problem = file.open(QIODevice::ReadOnly) == true
-                                    ? DecodeDetectorMeasurement(file.readAll(), saved)
+                                    ? DecodeDetectorMeasurement(file.read(MAX_DETECTOR_FILE_BYTES + 1), saved)
                                     : file.errorString();
         if (problem.isEmpty() == false)
         {
@@ -468,6 +498,7 @@ private:
 
     QPointer<RenderPreview> mPreviewOrNull;
     QPointer<RenderGraphPreview> mGraphOrNull;
+    QPushButton* mInspect = new QPushButton(QStringLiteral("Inspect row && sweep…"), this);
     QPushButton* mMeasure = new QPushButton(QStringLiteral("Measure"), this);
     QPushButton* mSave = new QPushButton(QStringLiteral("Save…"), this);
     QPushButton* mOpen = new QPushButton(QStringLiteral("Open…"), this);

@@ -93,11 +93,11 @@ struct Candidate final
 [[nodiscard]] bool AreWellFormed(const WorldDataRecords& records) noexcept
 {
     constexpr uint64 MAX_ROWS = ~uint32{0};
-    const usize count = records.Members.GetSize();
+    const usize count = records.GetActiveCount();
     return records.Version == 0 ||
            (records.Bytes.IsValid() == true && records.Members.IsValid() == true &&
-            records.ChangedRows.IsValid() == true && records.Stride != 0 && records.Stride % sizeof(uint32) == 0 &&
-            count <= records.Capacity && records.Capacity <= MAX_ROWS &&
+            records.Elements.IsValid() == true && records.ChangedRows.IsValid() == true && records.Stride != 0 &&
+            records.Stride % sizeof(uint32) == 0 && count <= records.Capacity && records.Capacity <= MAX_ROWS &&
             records.Bytes.GetSize() / records.Stride == count && records.Bytes.GetSize() % records.Stride == 0);
 }
 

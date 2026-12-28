@@ -1,4 +1,5 @@
 #include "internal/detector_measurement.h"
+#include "internal/detector_sweep.h"
 #include "internal/light_switches.h"
 #include "internal/render_graph_extraction.h"
 #include "internal/render_graph_preview.h"
@@ -17,15 +18,20 @@
 #include <ludus/graphics/renderer/virtual_detector.hpp>
 
 #include <QAbstractItemModel>
+#include <QComboBox>
+#include <QDialog>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPainter>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopedPointer>
 #include <QSize>
 #include <QTableView>
+#include <QTemporaryDir>
 #include <QTest>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -140,6 +146,28 @@ TEST_CASE("A saved double slit lights two bands of the detector and shades its c
     interaction.SetWorld(bench.World, bench.EdgeId, true);
     interaction.BuildOverlay(FRAME_PIXEL, outline);
     CHECK(outline.OutlineLinesPixel.GetSize() == 11);
+}
+
+TEST_CASE("Detector evidence keeps the four paths through a double slit's edges",
+          "[editor][world][virtual-detector][detector-sweep][planar-mask]")
+{
+    const Bench bench = MakeDoubleSlitBench(1);
+    const DetectorMeasurement measured = Measure(LoadScene(Reopen(bench.World)));
+    DetectorMeasurement reopened;
+    REQUIRE(DecodeDetectorMeasurement(EncodeDetectorMeasurement(measured), reopened).isEmpty() == true);
+    REQUIRE(reopened.Paths.size() == 1);
+    const renderer::DetectorPaths& paths = reopened.Paths.first();
+    CHECK(paths.Direct == renderer::DetectorLeg::Screen);
+    REQUIRE(paths.EdgeCount == 4);
+    foundation::uint32 index = 0;
+    for (const float64 x : {-0.12, -0.08, 0.08, 0.12})
+    {
+        const renderer::DetectorEdgePath& edge = paths.Edges[index++];
+        CHECK(edge.SourceId == ComputeRenderSceneSourceId(bench.EdgeId));
+        CHECK(edge.PointWorld.X == Catch::Approx(x).margin(1e-6));
+        CHECK(edge.Incident == renderer::DetectorLeg::Clear);
+        CHECK(edge.Outgoing == renderer::DetectorLeg::Clear);
+    }
 }
 
 TEST_CASE("Three World presets make a bench with one-quarter power on the shadow boundary",
@@ -828,4 +856,208 @@ TEST_CASE("A graph of its own reads a saved World's double slit in the Editor",
     CHECK(openCells < CELL_COUNT);
 }
 #endif
+
+namespace
+{
+WorldDocument OpenSlit()
+{
+    QFile file(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT
+                              "/tests/scenes/diffraction/virtual-detector/authoring/single-slit.world.json"));
+    REQUIRE(file.open(QIODevice::ReadOnly) == true);
+    WorldDocument world = MakeDefaultWorld();
+    QString error;
+    const bool isLoaded = world.Load(file.readAll(), error);
+    INFO(error.toStdString());
+    REQUIRE(isLoaded == true);
+    return world;
+}
+constexpr foundation::uint32 SLIT_CENTRE = 5 * 11 + 5;
+} // namespace
+
+TEST_CASE("The slit experiment replays exact detector centres and keeps point and area controls distinct",
+          "[editor][world][virtual-detector][detector-sweep]")
+{
+    WorldDocument world = OpenSlit();
+    const RenderScene full = LoadScene(world);
+    // 5.5 / 121 == 0.5 / 11, on both axes. Matching indices would compare different points.
+    const DetectorSweep offset = PlanDetectorSweep(full, 5 * 121 + 5, QSize(11, 11));
+    REQUIRE(offset.Error.isEmpty() == true);
+    CHECK(offset.Trials[1].Cell == 0);
+    CHECK(PlanDetectorSweep(full, 5 * 121 + 6, QSize(11, 11)).Error.isEmpty() == false);
+    // Keep the raw JSON round-trip small. The tab journey exercises the complete authored grid.
+    const renderer::VirtualDetectorResponse response =
+        GENERATE(renderer::VirtualDetectorResponse::UniformV1, renderer::VirtualDetectorResponse::LinearXV1);
+    QString error;
+    REQUIRE(EditComponent(world,
+                          full.Detector.Id,
+                          GetVirtualDetectorComponentId(),
+                          {{QStringLiteral("columns"), 11},
+                           {QStringLiteral("rows"), 11},
+                           {QStringLiteral("response"), GetDetectorResponseName(response)}},
+                          error) == true);
+    const RenderScene scene = LoadScene(world);
+    const DetectorSweep plan = PlanDetectorSweep(scene, SLIT_CENTRE, QSize(7, 7));
+    INFO(plan.Error.toStdString());
+    REQUIRE(plan.Error.isEmpty() == true);
+    REQUIRE(plan.Trials.size() == DETECTOR_TRIAL_COUNT);
+    CHECK(PlanDetectorSweep(scene, SLIT_CENTRE, QSize(6, 6)).Error.contains(QStringLiteral("exact")) == true);
+    CHECK(PlanDetectorSweep(scene, SLIT_CENTRE, QSize(11, 11)).Error.isEmpty() == false);
+    CHECK(PlanDetectorSweep(scene, SLIT_CENTRE, QSize(16384, 2)).Error.isEmpty() == false);
+
+    const QByteArray recipe = EncodeDetectorSweep(plan, false);
+    const RenderScene reopened = LoadScene(Reopen(world));
+    const DetectorSweep loaded = DecodeDetectorSweep(recipe, reopened);
+    INFO(loaded.Error.toStdString());
+    REQUIRE(loaded.Error.isEmpty() == true);
+    RenderScene changed = reopened;
+    changed.Identity.append('x');
+    CHECK(DecodeDetectorSweep(recipe, changed).Error.isEmpty() == false);
+    QJsonObject camera = plan.Recipe;
+    camera.insert(QStringLiteral("measurementSpace"), QStringLiteral("linear_radiance"));
+    CHECK(DecodeDetectorSweep(QJsonDocument(camera).toJson(), scene).Error.contains(QStringLiteral("radiance")) ==
+          true);
+    const DetectorSweep results = RunDetectorSweep(reopened, loaded);
+    INFO(results.Error.toStdString());
+    REQUIRE(results.Error.isEmpty() == true);
+    REQUIRE(results.Trials.size() == DETECTOR_TRIAL_COUNT);
+    CHECK(results.Trials[0].OpeningWorld == Catch::Approx(0.025));
+    CHECK(results.Trials[2].OpeningWorld == Catch::Approx(0.05));
+    CHECK(results.Trials[4].OpeningWorld == Catch::Approx(0.1));
+    CHECK(results.Trials[0].Measurement.Cells[SLIT_CENTRE].RelativePower !=
+          results.Trials[2].Measurement.Cells[SLIT_CENTRE].RelativePower);
+    CHECK(results.Trials[6].Measurement.Detector.FootprintSamples == 1);
+    CHECK(results.Trials[7].Measurement.Detector.FootprintSamples == 2);
+    for (qsizetype index = 0; index < DETECTOR_TRIAL_COUNT; ++index)
+    {
+        const DetectorTrial& trial = results.Trials[index];
+        const renderer::VirtualDetectorCell& cell = trial.Measurement.Cells[trial.Cell];
+        CHECK(trial.Measurement.Detector.WavelengthWorld == scene.Detector.Detector.WavelengthWorld);
+        CHECK(cell.PositionWorld == math::Vector3d{0, 0, -1});
+        REQUIRE(cell.Status == VirtualDetectorStatus::Measured);
+        if (trial.OpeningWorld == 0)
+        {
+            CHECK(cell.RelativePower == 1);
+            CHECK(trial.Measurement.Paths[trial.Cell].EdgeCount == 0);
+        }
+        else if (index % 2 == 1)
+        {
+            CHECK(cell.RelativePower == results.Trials[index - 1].Measurement.Cells[SLIT_CENTRE].RelativePower);
+        }
+    }
+    RequireEqualCells(Measure(scene), results.Trials[2].Measurement);
+    const QTemporaryDir folder;
+    REQUIRE(folder.isValid() == true);
+    QFile file(folder.filePath(QStringLiteral("slit.results.json")));
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    const QByteArray evidence = EncodeDetectorSweep(results, true);
+    REQUIRE(file.write(evidence) == evidence.size());
+    file.close();
+    REQUIRE(file.open(QIODevice::ReadOnly) == true);
+    const DetectorSweep offline = DecodeDetectorSweep(file.readAll(), {});
+    INFO(offline.Error.toStdString());
+    REQUIRE(offline.Error.isEmpty() == true);
+    REQUIRE(offline.Trials.size() == DETECTOR_TRIAL_COUNT);
+    for (qsizetype index = 0; index < offline.Trials.size(); ++index)
+    {
+        const DetectorTrial& trial = offline.Trials[index];
+        CHECK(trial.Measurement.Detector.Response == response);
+        REQUIRE(trial.Measurement.Paths.size() == trial.Measurement.Cells.size());
+        CHECK(trial.Measurement.Paths[trial.Cell].EdgeCount == (trial.OpeningWorld == 0 ? 0U : 2U));
+        RequireEqualCells(results.Trials[index].Measurement, trial.Measurement);
+    }
+    CHECK(DecodeDetectorSweep(evidence.left(evidence.size() / 2), {}).Error.isEmpty() == false);
+}
+
+TEST_CASE("A moving mesh removes only the intercepted slit term", "[editor][world][virtual-detector][detector-sweep]")
+{
+    WorldDocument world = OpenSlit();
+    const QString id = LoadScene(world).Detector.Id;
+    QString error;
+    REQUIRE(EditComponent(world,
+                          id,
+                          GetVirtualDetectorComponentId(),
+                          {{QStringLiteral("columns"), 1},
+                           {QStringLiteral("rows"), 1},
+                           {QStringLiteral("geometry"), QStringLiteral("blockOnly")}},
+                          error) == true);
+    const QString cube = AddPreset(world, QStringLiteral("Cube"));
+    REQUIRE(EditComponent(world,
+                          cube,
+                          QStringLiteral("transform"),
+                          {{QStringLiteral("x"), 1},
+                           {QStringLiteral("y"), 0},
+                           {QStringLiteral("z"), -0.5},
+                           {QStringLiteral("sx"), 0.004},
+                           {QStringLiteral("sy"), 0.004},
+                           {QStringLiteral("sz"), 0.004}},
+                          error) == true);
+    const DetectorMeasurement original = Measure(LoadScene(world));
+    REQUIRE(original.Paths.first().EdgeCount == 2);
+    const foundation::usize left = original.Paths.first().Edges[0].PointWorld.X < 0 ? 0 : 1;
+    const foundation::usize right = 1 - left;
+    REQUIRE(original.Paths.first().Edges[left].Outgoing == renderer::DetectorLeg::Clear);
+    REQUIRE(EditComponent(world, cube, QStringLiteral("transform"), {{QStringLiteral("x"), -0.0125}}, error) == true);
+    RenderPreview preview;
+    ShowScene(preview, LoadScene(Reopen(world)), 10);
+    const DetectorMeasurement blocked = Measure(preview.MakeSequencePreviewScene());
+    preview.Navigate(0, {120, 45}, 0.5F, false);
+    RequireEqualCells(blocked, Measure(preview.MakeSequencePreviewScene()));
+    const renderer::DetectorPaths& paths = blocked.Paths.first();
+    REQUIRE(paths.EdgeCount == 2);
+    REQUIRE(paths.Direct == renderer::DetectorLeg::Clear);
+    CHECK(paths.Edges[left].Incident == renderer::DetectorLeg::Clear);
+    CHECK(paths.Edges[left].Outgoing == renderer::DetectorLeg::Geometry);
+    CHECK(paths.Edges[right].Outgoing == renderer::DetectorLeg::Clear);
+    REQUIRE(blocked.Cells.first().Status == VirtualDetectorStatus::Measured);
+    CHECK(blocked.Cells.first().DiffractedField.Real == original.Paths.first().Edges[right].Field.Real);
+    CHECK(blocked.Cells.first().DiffractedField.Imaginary == original.Paths.first().Edges[right].Field.Imaginary);
+    DetectorMeasurement decoded;
+    REQUIRE(DecodeDetectorMeasurement(EncodeDetectorMeasurement(blocked), decoded).isEmpty() == true);
+    CHECK(decoded.Paths.first().Edges[left].Outgoing == renderer::DetectorLeg::Geometry);
+    REQUIRE(EditComponent(world, cube, QStringLiteral("transform"), {{QStringLiteral("z"), 0.25}}, error) == true);
+    const DetectorMeasurement incident = Measure(LoadScene(world));
+    CHECK(incident.Paths.first().Edges[left].Incident == renderer::DetectorLeg::Geometry);
+    CHECK(incident.Paths.first().Edges[left].Outgoing == renderer::DetectorLeg::Untested);
+    renderer::VirtualDetectorCell zero;
+    zero.Status = VirtualDetectorStatus::Measured;
+    zero.RelativePower = 1;
+    CHECK(DescribeDetectorPhase(zero) == QStringLiteral("undefined"));
+    zero.Status = VirtualDetectorStatus::NearEdge;
+    CHECK(DescribeDetectorPhase(zero) == QStringLiteral("—"));
+}
+
+TEST_CASE("Inspect a slit row and select a diffraction leg from the Detector tab",
+          "[editor][world][virtual-detector][detector-sweep]")
+{
+    RenderPreview preview;
+    ShowScene(preview, LoadScene(OpenSlit()), 10);
+    const QScopedPointer<QWidget> view(CreateDetectorView(&preview, nullptr));
+    view->findChild<QPushButton*>(QStringLiteral("measureDetector"))->click();
+    QPushButton* inspect = view->findChild<QPushButton*>(QStringLiteral("inspectDetector"));
+    REQUIRE(inspect != nullptr);
+    REQUIRE(QTest::qWaitFor([inspect]() { return inspect->isEnabled(); }, WAIT_MILLISECONDS) == true);
+    inspect->click();
+    QDialog* inspector = view->findChild<QDialog*>(QStringLiteral("detectorInspector"));
+    REQUIRE(inspector != nullptr);
+    QComboBox* path = inspector->findChild<QComboBox*>(QStringLiteral("detectorPath"));
+    REQUIRE(path != nullptr);
+    REQUIRE(path->count() == 5);
+    QTest::keyClick(path, Qt::Key_Down);
+    CHECK(path->currentText().contains(QStringLiteral("Source → edge")) == true);
+    QPushButton* run = inspector->findChild<QPushButton*>(QStringLiteral("runDetectorSweep"));
+    REQUIRE(run != nullptr);
+    REQUIRE(run->isEnabled() == true);
+    run->click();
+    QComboBox* trial = inspector->findChild<QComboBox*>(QStringLiteral("detectorTrial"));
+    REQUIRE(trial != nullptr);
+    REQUIRE(QTest::qWaitFor([trial]() { return trial->count() == DETECTOR_TRIAL_COUNT + 1; }, WAIT_MILLISECONDS) ==
+            true);
+    trial->setCurrentIndex(3);
+    CHECK(trial->currentText().contains(QStringLiteral("Power")) == true);
+    const QString capture = qEnvironmentVariable("LUDUS_DETECTOR_CAPTURE");
+    if (capture.isEmpty() == false)
+    {
+        REQUIRE(inspector->grab().save(capture) == true);
+    }
+}
 } // namespace ludus::editor

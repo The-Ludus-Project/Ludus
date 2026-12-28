@@ -272,6 +272,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     list(APPEND editor_viewport_sources src/internal/render_graph_preview.h src/render_graph_preview.cpp
          src/internal/render_graph_world_members.h src/render_graph_world_members.cpp
          src/internal/render_graph_result_reader.h src/render_graph_result_reader.cpp
+         src/internal/world_data_render_feed.h src/world_data_render_feed.cpp
          src/internal/graph_buffer_reader.h src/graph_buffer_reader.cpp
         src/internal/graph_preview_size.h src/graph_preview_size.cpp
         src/internal/render_graph_device_profile.h src/render_graph_device_profile.cpp
@@ -772,8 +773,8 @@ endif()
 # A source belongs here only when it preprocesses identically for all of its
 # consumers. Sources whose configuration differs between executables stay in
 # each of them: main_window.cpp (crash capture), renderer_workspace.cpp,
-# renderer_workspace_resources.cpp, renderer_workspace_scene_domains.cpp and render_graph_defaults.cpp in the
-# configuration tests (no GPU preview), and the browser scheduler's content jobs.
+# renderer_workspace_resources.cpp, renderer_workspace_scene_domains.cpp, renderer_workspace_world_data.cpp and
+# render_graph_defaults.cpp in the configuration tests (no GPU preview), and the browser scheduler's content jobs.
 # Object libraries pass their objects only to targets that link them directly,
 # so each executable names every library it uses. The build-graph check
 # (tools/check_build_graph.py) rejects a source compiled by several targets.
@@ -822,6 +823,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/internal/render_graph_provider_binding.h src/render_graph_provider_binding.cpp
     src/internal/render_graph_provider_inventory.h src/render_graph_provider_inventory.cpp
     src/internal/render_graph_shader_interface.h src/render_graph_shader_interface.cpp
+    src/internal/render_graph_shader_structs.h src/render_graph_shader_structs.cpp
     src/internal/render_graph_shader_edits.h src/render_graph_shader_edits.cpp)
 target_link_libraries(ludus_editor_render_graph_model PUBLIC Qt6::Core Qt6::Widgets
     Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationStrings Ludus::RenderGraphFormat
@@ -883,6 +885,25 @@ ludus_editor_add_objects(ludus_editor_presentation
     src/internal/theme_fonts.h src/theme_fonts.cpp
     src/internal/tooltip_text.h src/tooltip_text.cpp)
 target_link_libraries(ludus_editor_presentation PUBLIC Qt6::Widgets Ludus::FoundationBase Ludus::FoundationContainers)
+
+# World Data authoring: the project's declarations, their packed preview and window. It reads the World through
+# WorldDataWorld, so tests link this library without the World workspace.
+ludus_editor_add_objects(ludus_editor_world_data
+    src/internal/world_data_declaration.h src/world_data_declaration.cpp
+    src/internal/world_data_document.h src/world_data_document.cpp
+    src/internal/world_data_editor.h src/world_data_editor.cpp
+    src/internal/world_data_graph_host.h src/world_data_graph_host.cpp
+    src/internal/world_data_host.h
+    src/internal/world_data_live_set.h src/world_data_live_set.cpp
+    src/internal/world_data_mapping.h src/world_data_mapping.cpp
+    src/internal/world_data_pages.h src/world_data_pages.cpp src/world_data_mapping_page.cpp
+    src/internal/world_data_preview.h src/world_data_preview.cpp
+    src/internal/world_data_render_state.h src/internal/world_data_world.h)
+target_link_libraries(ludus_editor_world_data
+    PUBLIC ludus_editor_render_graph_canvas ludus_editor_render_graph_model ludus_editor_presentation ludus_editor_core
+           Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationParsingJson
+           Ludus::RenderScriptStaging Ludus::WorldData
+    PRIVATE ludus_editor_file_write Ludus::SceneFormat "$<COMPILE_ONLY:Ludus::GameplayWeather>")
 
 # The Renderer tab's authoring panels that need no viewport device. The
 # workspace class itself (renderer_workspace.cpp) compiles with each preview
@@ -1112,6 +1133,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_transform_parent.cpp
     src/world_project_tags.cpp
     src/world_query.cpp
+    src/internal/world_document_data.h src/world_document_data.cpp
     src/internal/world_renderable.h src/world_renderable.cpp
     src/internal/world_import_plan.h src/world_import_plan.cpp
     src/internal/world_visibility.h src/world_visibility.cpp
@@ -1220,6 +1242,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/renderer_workspace.cpp
     src/renderer_workspace_resources.cpp
     src/renderer_workspace_scene_domains.cpp
+    src/renderer_workspace_world_data.cpp
     src/internal/render_graph_defaults.h
     src/render_graph_defaults.cpp
     src/configuration_workspace.cpp
@@ -1238,6 +1261,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/play_sky_controls.cpp
     src/main_window_project_files.cpp
     src/main_window_graph_bindings.cpp
+    src/main_window_world_data.cpp
     src/internal/graph_bindings_settings.h
     src/graph_bindings_settings.cpp
     src/internal/graph_binding_dialog.h
@@ -1290,6 +1314,7 @@ target_link_libraries(ludus_editor_application
     PUBLIC
         ludus_editor_viewport_trace
         ludus_editor_render_graph_authoring
+        ludus_editor_world_data
         ludus_editor_content
         ludus_editor_project_explorer
         ludus_editor_document_well
@@ -1396,6 +1421,9 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/wave_power.h
         src/detector_measurement.cpp
         src/detector_view.cpp
+        src/detector_sweep.cpp
+        src/detector_inspector.cpp
+        src/internal/detector_sweep.h
         src/internal/detector_measurement.h
         src/world_power_budget.cpp
         src/world_power_budget_view.cpp
@@ -1508,7 +1536,7 @@ endif()
 set(editor_application_objects
     ludus_editor_application ludus_editor_render_graph_model ludus_editor_render_graph_canvas
     ludus_editor_render_graph_authoring ludus_editor_presentation ludus_editor_content ludus_editor_content_jobs
-    ludus_editor_project_explorer ludus_editor_document_well ludus_editor_geometry_model)
+    ludus_editor_project_explorer ludus_editor_document_well ludus_editor_geometry_model ludus_editor_world_data)
 if(TARGET ludus_editor_texture_display AND LUDUS_EDITOR_RENDER_PREVIEW)
     list(APPEND editor_application_objects ludus_editor_texture_display)
 endif()
@@ -1596,6 +1624,19 @@ if(NOT EMSCRIPTEN)
     list(APPEND editor_application_objects ludus_editor_render_callbacks)
     target_sources(ludus_editor_application PRIVATE src/main_window_render_callbacks.cpp)
     target_link_libraries(ludus_editor_application PUBLIC Ludus::RenderCallbacks)
+endif()
+
+if(TARGET character_demo_simulation)
+    add_library(ludus_editor_animation STATIC src/animation_workflow.cpp src/animation_preview.cpp)
+    target_include_directories(ludus_editor_animation PRIVATE src)
+    target_compile_definitions(ludus_editor_animation PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+    target_link_libraries(ludus_editor_animation PUBLIC Qt6::Widgets character_demo_simulation)
+    find_package(Qt6 6.4 QUIET COMPONENTS OpenGLWidgets)
+    if(TARGET Qt6::OpenGLWidgets)
+        target_link_libraries(ludus_editor_animation PRIVATE Qt6::OpenGLWidgets)
+    endif()
+    ludus_apply_project_defaults(ludus_editor_animation)
+    target_link_libraries(ludus_editor_application PUBLIC ludus_editor_animation)
 endif()
 
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
@@ -1834,6 +1875,18 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_test_main PUBLIC Qt6::Widgets Catch2::Catch2 Ludus::FoundationBase
         Ludus::FoundationContainers Ludus::FoundationProfiling ludus_editor_viewport_trace)
     ludus_enable_test_exceptions(ludus_editor_test_main)
+    if(TARGET ludus_editor_animation)
+        add_executable(ludus_animation_editor_tests tests/animation_editor_tests.cpp)
+        target_include_directories(ludus_animation_editor_tests PRIVATE src)
+        target_compile_definitions(ludus_animation_editor_tests PRIVATE
+            "LUDUS_EDITOR_PROJECT_ROOT=\"${PROJECT_SOURCE_DIR}\"")
+        target_link_libraries(ludus_animation_editor_tests PRIVATE ludus_editor_animation Qt6::Test Catch2::Catch2)
+        ludus_apply_project_defaults(ludus_animation_editor_tests)
+        ludus_enable_test_exceptions(ludus_animation_editor_tests)
+        add_test(NAME ludus_animation_editor_tests COMMAND ludus_animation_editor_tests)
+        set_tests_properties(ludus_animation_editor_tests PROPERTIES LABELS "unit;editor;animation" TIMEOUT 60
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
     add_executable(ludus_document_well_tests tests/document_pair_tests.cpp tests/rendering_layout_tests.cpp)
     set_target_properties(ludus_document_well_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_document_well_tests PRIVATE src)
@@ -1982,19 +2035,22 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             ENVIRONMENT "${editor_test_environment}")
     endif()
     if(TARGET ludus_editor_render_callbacks AND TARGET ludus_render_callbacks_fixture_worker)
-        add_executable(ludus_editor_render_callback_tests tests/render_callback_tests.cpp)
+        add_executable(ludus_editor_render_callback_tests tests/render_callback_tests.cpp
+            tests/world_data_worker_tests.cpp)
         set_target_properties(ludus_editor_render_callback_tests PROPERTIES AUTOMOC ON)
         target_include_directories(ludus_editor_render_callback_tests PRIVATE src)
         get_target_property(callback_fixture ludus_render_callbacks BINARY_DIR)
         target_compile_definitions(ludus_editor_render_callback_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
             LUDUS_SOURCE_DIR="${PROJECT_SOURCE_DIR}" LUDUS_CALLBACK_FIXTURE_DIR="${callback_fixture}/fixture"
+            LUDUS_DISTANCE_WORKER="$<TARGET_FILE:ludus_world_distance_worker>"
             LUDUS_CALLBACK_FIXTURE_WORKER="$<TARGET_FILE:ludus_render_callbacks_fixture_worker>"
             LUDUS_CALLBACK_FIXTURE_REPLAY="$<TARGET_FILE:ludus_render_callbacks_fixture_replay>")
         # Objects do not propagate through an object library, so the executable names the ones the panel uses.
         target_link_libraries(ludus_editor_render_callback_tests PRIVATE ludus_editor_render_callbacks
+            ludus_world_distance_schema ludus_world_data_shared_tests
             ludus_editor_render_graph_canvas ludus_editor_render_graph_model ludus_editor_presentation
             ludus_editor_icon_resources ludus_editor_test_main Qt6::Test)
-        add_dependencies(ludus_editor_render_callback_tests ludus_render_callbacks_fixture_worker
+        add_dependencies(ludus_editor_render_callback_tests ludus_render_callbacks_fixture_worker ludus_world_distance_worker
             ludus_render_callbacks_fixture_replay)
         ludus_apply_project_defaults(ludus_editor_render_callback_tests)
         ludus_enable_test_exceptions(ludus_editor_render_callback_tests)
@@ -2108,6 +2164,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/viewport_screenshot_tests.cpp
         tests/world_identity_tests.cpp
         tests/world_query_tests.cpp
+        tests/world_data_authoring_tests.cpp tests/world_data_canvas_tests.cpp tests/world_data_fixture.cpp
+        tests/world_data_window_tests.cpp
         tests/browser_import_tests.cpp
         tests/configuration_workspace_tests.cpp
         tests/audio_content_tests.cpp
@@ -2276,6 +2334,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::FoundationFilesystem)
     endif()
     target_link_libraries(ludus_editor_tests PRIVATE Ludus::SceneCook Ludus::FoundationThreading ludus_stb_image)
+    # The runtime's synthetic element provider stands in for a production adapter in the World Data tests.
+    target_link_libraries(ludus_editor_tests PRIVATE ludus_world_data_shared_tests)
     # The tests also replay committed migration manifests to produce version-2 World fixtures.
     target_link_libraries(ludus_editor_tests PRIVATE Ludus::ContentIdentity Ludus::GameplayPlayableWorld)
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT APPLE)
@@ -2399,7 +2459,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_SOFTWARE_RAY_GRAPH_FIXTURE=\"${editor_software_ray_RUNTIME_PACKAGE}\""
             "LUDUS_EDITOR_SOFTWARE_RAY_CAPTURE_FIXTURE=\"${editor_software_ray_capture_RAY_PATH_CAPTURE_PACKAGE}\"")
-        # A graph that reads host-published World Data, which the preview has no producer for.
+        # A graph that reads host-published World Data: unpublished in the preview tests, mapped in the Editor in
+        # world_data_canvas_tests.cpp.
         set(editor_external_inputs "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/external_inputs")
         set(editor_external_inputs_staged "${CMAKE_CURRENT_BINARY_DIR}/external-input-fixture")
         set(editor_external_inputs_profile spirv)
@@ -2414,7 +2475,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_external_inputs
             MANIFEST "${editor_external_inputs_staged}/main.lushader.json" CONFIGURATION Directions RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
-            "LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_FIXTURE=\"${editor_external_inputs_RUNTIME_PACKAGE}\"")
+            "LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_FIXTURE=\"${editor_external_inputs_RUNTIME_PACKAGE}\""
+            "LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_SOURCE=\"${editor_external_inputs_staged}\"")
         # The saved World label baseline's package: an exact visibility label export and the matching
         # flat colour export. The Linux CI raster baseline copies it beside the relocated SDK app, so the
         # Editor and the app capture the same bytes.
@@ -2755,6 +2817,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_measurement_filter
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
+        string(APPEND editor_shard_filter "~[detector-sweep]")
+        add_test(NAME ludus_editor_detector_sweep COMMAND ludus_editor_tests "[detector-sweep]" --durations yes)
+        set_tests_properties(ludus_editor_detector_sweep PROPERTIES LABELS "unit;editor"
+            TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
         add_test(NAME ludus_editor_voxel_edits COMMAND ludus_editor_tests "[voxel-edit]~[world-grid-save]")
         set_tests_properties(ludus_editor_voxel_edits PROPERTIES LABELS "unit;editor"
             TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
@@ -2952,6 +3018,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # The workspace class and default graph compile here without the GPU preview; the
         # shared render-graph objects below are the same objects the editor links.
         src/internal/renderer_workspace.h src/renderer_workspace.cpp src/renderer_workspace_scene_domains.cpp
+        src/renderer_workspace_world_data.cpp
         src/internal/render_graph_defaults.h src/render_graph_defaults.cpp
         tests/render_graph_shader_assistance_tests.cpp tests/render_graph_lusl_context_tests.cpp
         tests/render_graph_shader_target_tests.cpp
@@ -2972,6 +3039,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # https://cmake.org/cmake/help/v3.29/manual/cmake-generator-expressions.7.html#genex:COMPILE_ONLY
     target_link_libraries(ludus_render_graph_configuration_tests PRIVATE
         ludus_editor_render_graph_model ludus_editor_render_graph_canvas ludus_editor_render_graph_authoring
+        ludus_editor_world_data
         ludus_editor_presentation ludus_editor_render_graph_resources ludus_editor_shader_api_resources
         ludus_editor_icon_resources Ludus::RenderGraphFormat ludus_editor_core ludus_editor_code
         Qt6::Widgets Qt6::Test Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationProfiling
@@ -3108,7 +3176,7 @@ ludus_editor_apply_precompiled_headers(
 )
 
 # Every editor test executable links the one compiled Catch2 entry point.
-foreach(target IN ITEMS ludus_document_well_tests ludus_editor_accessibility_tests ludus_code_editor_tests
+foreach(target IN ITEMS ludus_animation_editor_tests ludus_document_well_tests ludus_editor_accessibility_tests ludus_code_editor_tests
         ludus_editor_browser_content_tests ludus_project_explorer_tests ludus_editor_tests
         ludus_texture_display_conversion_tests ludus_render_graph_pipeline_tests ludus_shader_interface_tests
         ludus_render_graph_configuration_tests ludus_render_graph_live_build_tests)

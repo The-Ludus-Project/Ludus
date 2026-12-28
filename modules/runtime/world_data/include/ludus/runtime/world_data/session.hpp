@@ -1,6 +1,6 @@
 #pragma once
 
-// Incremental World Data extraction (WD3). The design is in
+// Incremental World Data extraction (WD3) with optional element expansion (WD11). The design is in
 // docs/architecture/render-graph-authoring.md#world-data-inputs and the host guide in
 // docs/development/render-graph-authoring.md#refresh-world-data-after-world-transforms.
 
@@ -12,8 +12,10 @@
 
 #include <ludus/content/content.h>
 #include <ludus/content/identity_records/world_query.h>
+#include <ludus/runtime/render_callbacks/session.hpp>
 #include <ludus/runtime/render_script_staging/world_record.hpp>
 #include <ludus/runtime/render_variables/schedule.hpp>
+#include <ludus/runtime/world_data/elements.hpp>
 #include <ludus/runtime/world_data/source.hpp>
 
 #include <string_view>
@@ -35,6 +37,7 @@ enum class WorldDataColumnKind : uint8
     AxisXWorld,    ///< Three lanes: unit World direction of the entity's X axis. Declare space `World` and no unit.
     AxisYWorld,    ///< As AxisXWorld for the Y axis.
     AxisZWorld,    ///< As AxisXWorld for the Z axis.
+    Element,       ///< A field of the extracted element. Property names the field.
 };
 
 /// One typed column and the World field behind it. Text is borrowed for the declaring call only.
@@ -46,10 +49,35 @@ struct WorldDataColumn final
     WorldDataColumnKind Kind = WorldDataColumnKind::Property;
     /// Component ID for Property, otherwise empty.
     std::string_view Component = "";
-    /// Property ID for Property, otherwise empty.
+    /// Property ID for Property, field name for Element, otherwise empty.
     std::string_view Property = "";
-    /// Stable key of a shared entity, such as the light every row reads. Empty reads the row's own entity.
+    /// Stable key of a shared entity, such as the light every row reads. Empty reads the row's own entity,
+    /// which is the source entity of an extracted element. Leave it empty for Element.
     std::string_view Entity = "";
+};
+
+/// How project C++ transforms the declared columns.
+enum class ExtractionMode : uint8
+{
+    Record,     ///< One result per dirty match, with the original key.
+    Collection, ///< Evaluate all matches together and emit zero or more keyed elements.
+};
+
+/// Generated contract for a project C++ producer. All views are borrowed only during Activate or Replace.
+struct WorldDataProducer final
+{
+    /// Digest announced by this producer's preview worker.
+    std::string_view Digest;
+    /// Per-match or whole-selection callback.
+    ExtractionMode Mode{};
+    /// Largest snapshot the adapter accepts.
+    usize InputCapacity = 0;
+    /// Maximum emitted records per invocation.
+    usize OutputCapacity = 0;
+    /// The only World reads available to project code.
+    BorrowedView<const WorldDataColumn> Columns;
+    /// Typed result columns supplied to the usual record mapping.
+    BorrowedView<const render_script_staging::WorldRecordInput> Outputs;
 };
 
 /// Selection and packing of one record array.
@@ -57,7 +85,8 @@ struct WorldDataDeclaration final
 {
     /// Selection. Keep the document behind Bindings alive and unchanged until Replace, Activate or destruction.
     content::identity_records::WorldQuery Query;
-    /// Generated layout. Its capacity must hold the query's.
+    /// Generated layout. Its capacity must hold the query's, the filtered elements of an expansion, or the bounded
+    /// output of a producer collection.
     render_script_staging::WorldRecordLayout Layout;
     /// Source columns in mapping order.
     BorrowedView<const WorldDataColumn> Columns;
@@ -65,6 +94,15 @@ struct WorldDataDeclaration final
     BorrowedView<const render_script_staging::WorldRecordMapping> Mappings;
     /// Rows from which packing may move to a WorldDataJobRunner. Zero always packs on the owner thread.
     usize DeferredRows = 0;
+    /// Optional generated producer. Leave Columns empty when this supplies the reads. Custom packing
+    /// completes on the owner thread after evaluation, independently of DeferredRows.
+    const WorldDataProducer* ProducerOrNull = nullptr;
+    /// Dedicated host executor for ProducerOrNull. Keep it alive until replacement, reactivation or
+    /// destruction. A preview forwards deferred results to CompleteProducer on the owner thread.
+    render_callbacks::Executor* ExecutorOrNull = nullptr;
+    /// Optional expansion of each selected entity into elements. By default each entity is one row. Do not combine
+    /// it with ProducerOrNull.
+    WorldElementPlan Elements{};
 };
 
 /// What the host committed for one entity.
@@ -100,6 +138,10 @@ struct WorldDataError final
     usize Declaration = 0;
     /// Entity that needs the repair, or empty.
     content::ResourceId Entity{};
+    /// Element of Entity that needs the repair when HasElement is true.
+    content::Digest Element{};
+    /// Whether Element names an element.
+    bool HasElement = false;
     /// Cause and next step.
     content::MessageText Message{};
 };
@@ -113,8 +155,8 @@ struct WorldDataRange final
     usize Count = 0;
 };
 
-/// One complete published version. Views stay valid until the session's next Present, Complete, Replace or
-/// Activate, or until a capture that owns them changes.
+/// One complete published version. Views stay valid until the session's next Present, Complete, CompleteProducer,
+/// Replace or Activate, or until a capture that owns them changes.
 struct WorldDataRecords final
 {
     /// Zero before the first publication, then one higher per published change within an activation.
@@ -133,22 +175,53 @@ struct WorldDataRecords final
     usize Capacity = 0;
     /// Packed rows. Its size is the active count times Stride.
     BorrowedView<const uint8> Bytes;
-    /// Identity of each row, in ascending key order. Its size is the active count. A FieldRevision dates from
-    /// the last selection, so compare Version or ChangedRows to detect later value changes.
+    /// Matched entities in ascending key order. Without expansion these are the rows, and its size is the active
+    /// count. The rows of a producer collection append '#' and eight lowercase hex digits for the local ID to the
+    /// entity key, and SourceId still names the entity. A FieldRevision dates from the last selection, so compare
+    /// Version or ChangedRows to detect later value changes.
     BorrowedView<const content::identity_records::WorldQueryMember> Members;
+    /// Whether the version expands entities into elements. Its rows are then Elements instead of Members.
+    bool IsExpanded = false;
+    /// Identity of each row of an expanded version, by member and then in the provider's order.
+    BorrowedView<const WorldElementRow> Elements;
+    /// Elements extracted before filtering. Zero without expansion.
+    usize ExtractedCount = 0;
+    /// Parts that the operation left out. Zero proves nothing unless the operation can prove coverage.
+    usize OmittedCount = 0;
     /// Rows whose bytes differ from version Version - 1, ascending and disjoint. Refresh in full from any other
     /// base.
     BorrowedView<const WorldDataRange> ChangedRows;
-    /// Keys in version Version - 1 that this version no longer has.
+    /// Entities in version Version - 1 that this version no longer matches.
     BorrowedView<const content::ResourceId> Removed;
-    /// Whether any row now belongs to another entity. The count can change only together with this flag.
+    /// Elements in version Version - 1 that this version no longer has, for any reason. Empty when either version
+    /// has no expansion.
+    BorrowedView<const WorldRemovedElement> RemovedElements;
+    /// Whether any row now belongs to another entity or element. The active count can change only together with
+    /// this flag.
     bool IsRemapped = false;
 
-    /// Find the row of an entity.
+    /// Active row count.
+    [[nodiscard]] LUDUS_INLINE usize GetActiveCount() const noexcept
+    {
+        return IsExpanded == true ? Elements.GetSize() : Members.GetSize();
+    }
+    /// Find the row of an entity in a version without expansion.
     /// @param key Stable key.
     /// @param outRow Row index, unchanged when the entity has no row.
-    /// @return Whether the entity has a row.
+    /// @return Whether the entity has a row. Always false for an expanded version, so use FindRows there.
     [[nodiscard]] bool FindRow(std::string_view key, usize& outRow) const noexcept;
+    /// Find the consecutive rows of an entity.
+    /// @param key Stable key.
+    /// @param outRows Rows of the entity. Count is zero when all of its elements were filtered out or it has none.
+    /// Unchanged when the entity does not match.
+    /// @return Whether the entity matches the query.
+    [[nodiscard]] bool FindRows(std::string_view key, WorldDataRange& outRows) const noexcept;
+    /// Find the row of one element in an expanded version.
+    /// @param element Source entity and element key.
+    /// @param outRow Row index, unchanged when the element has no row.
+    /// @return Whether the element has a row. False for an element that was removed or filtered out.
+    /// @note Searches the source's rows one by one.
+    [[nodiscard]] bool FindElement(const WorldElementId& element, usize& outRow) const noexcept;
 };
 
 /// Owned copy of one version, unaffected by later work in its session.
@@ -168,6 +241,8 @@ private:
     foundation::Array<content::identity_records::WorldQueryMember> mMembers;
     foundation::Array<WorldDataRange> mChangedRows;
     foundation::Array<content::ResourceId> mRemoved;
+    foundation::Array<WorldElementRow> mElements;
+    foundation::Array<WorldRemovedElement> mRemovedElements;
 };
 
 /// One packing job. It owns every input it reads, so a World edit cannot reach it.
@@ -221,6 +296,11 @@ struct WorldDataCounters final
     uint64 FineChanges = 0;        ///< Committed changes that affected a declaration, counted once for each.
     uint64 BroadInvalidations = 0; ///< Invalidate calls, counted once per declaration.
     uint64 Jobs = 0;               ///< Packing jobs started.
+    uint64 Inspections = 0;        ///< Sources whose element revision was read.
+    uint64 Expansions = 0;         ///< Sources whose elements were extracted.
+    uint64 ExtractedElements = 0;  ///< Elements written by those extractions.
+    uint64 PlacedElements = 0;     ///< Elements transformed to World space.
+    uint64 FilteredElements = 0;   ///< Elements tested by a filter.
 };
 
 /// Presentation owner of World Data for one World activation.
@@ -247,7 +327,7 @@ public:
     /// @param inoutSource World adapter. Keep it alive until the next Activate or destruction.
     /// @param inoutRunnerOrNull Job adapter with the same lifetime, or null to pack on the owner thread.
     /// @param outError Reset on success. On failure names the declaration and repair.
-    /// @return Ready, or InvalidPlan, Limit or OutOfMemory with the previous activation unchanged.
+    /// @return Ready, or InvalidPlan, Unsupported, Limit or OutOfMemory with the previous activation unchanged.
     [[nodiscard]] WorldDataStatus Activate(BorrowedView<const WorldDataDeclaration> declarations,
                                            WorldDataSource& inoutSource,
                                            WorldDataJobRunner* inoutRunnerOrNull,
@@ -257,7 +337,7 @@ public:
     /// @param declaration Index passed to Activate.
     /// @param replacement Complete new declaration.
     /// @param outError Reset on success. On failure names the repair.
-    /// @return Ready, or InvalidPlan with the accepted declaration unchanged.
+    /// @return Ready, or a status of Activate with the accepted declaration unchanged.
     [[nodiscard]] WorldDataStatus
     Replace(usize declaration, const WorldDataDeclaration& replacement, WorldDataError& outError) noexcept;
 
@@ -297,6 +377,14 @@ public:
     /// declaration or an earlier activation. The last complete version survives Blocked and Stale.
     [[nodiscard]] variables::Progress Complete(WorldDataJob& inoutJob) noexcept;
 
+    /// Deliver one deferred project evaluation. Borrow outputs only for this call. A fault or invalid
+    /// result blocks publication and keeps the old records. Returns Stale for a cancelled or repeated run.
+    [[nodiscard]] variables::Progress
+    CompleteProducer(uint64 run, const render_callbacks::Status& status, BorrowedView<const uint8> outputs) noexcept;
+    /// Stop this declaration's pending project evaluation and request a fresh snapshot at the next
+    /// presentation. Returns Stale if there is no pending producer at this index.
+    [[nodiscard]] variables::Progress CancelProducer(usize declaration) noexcept;
+
     /// Newest committed World revision. Activate starts at one.
     [[nodiscard]] uint64 GetRevision() const noexcept;
     /// Last complete version of one declaration, or an empty one with Version zero.
@@ -307,7 +395,8 @@ public:
     [[nodiscard]] WorldDataError GetError(usize declaration) const noexcept;
     /// Work since Activate.
     [[nodiscard]] WorldDataCounters GetCounters() const noexcept;
-    /// Whether an accepted job has not been reported yet, including jobs of earlier activations.
+    /// Whether a packing runner still owes a Complete, including jobs of earlier activations.
+    /// Deferred producer evaluations are stopped automatically on replacement or destruction.
     [[nodiscard]] bool HasJobs() const noexcept;
 
 private:

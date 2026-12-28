@@ -16,6 +16,8 @@ class RenderGraphPreview;
 class RenderPreview;
 struct RenderScene;
 
+/// Bounded JSON including up to four path candidates per centre.
+inline constexpr qsizetype MAX_DETECTOR_FILE_BYTES = qsizetype{24} * 1024 * 1024;
 /// Which implementation measured a detector's cells.
 enum class DetectorProvider : foundation::uint8
 {
@@ -34,6 +36,7 @@ struct DetectorMeasurement final
     QString SliceReplay; ///< Separate proposal evidence from the frozen World, never part of its coherent field.
     QString SourceName;  ///< Entity name of the light, or empty.
     foundation::uint64 SourceGeneration = 0; ///< Scene generation of a graph measurement; zero for the CPU reference.
+    QVector<graphics::renderer::DetectorPaths> Paths;       ///< Optional CPU centre diagnostics, one per cell.
     QVector<graphics::renderer::VirtualDetectorCell> Cells; ///< Row by row, Detector.Columns per row.
 };
 /// How far one measurement is from another of the same detector.
@@ -75,6 +78,8 @@ DecodeGraphDetector(const QByteArray& bytes, const DetectorMeasurement& referenc
 /// @param outMeasurement Unchanged on failure.
 /// @return Cause of a failure, or empty.
 [[nodiscard]] QString DecodeDetectorMeasurement(const QByteArray& bytes, DetectorMeasurement& outMeasurement);
+/// Wrapped phase in degrees. A zero field has no phase, and unresolved cells have no value.
+[[nodiscard]] QString DescribeDetectorPhase(const graphics::renderer::VirtualDetectorCell& cell);
 /// Report a measurement's source, sampling, power range and unresolved cells with their repairs.
 [[nodiscard]] QString DescribeDetectorMeasurement(const DetectorMeasurement& measurement);
 /// Create the Detector tab: measure, compare with the drawing graph, save and open.

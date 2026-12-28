@@ -7,6 +7,9 @@
 
 #include <ludus/runtime/world_data/session.hpp>
 
+#include "element_definition.hpp"
+#include "failure.hpp"
+
 #include <string_view>
 
 namespace ludus::runtime::world_data::internal
@@ -30,25 +33,50 @@ struct Column final
     HostType Type{};
     usize Lanes = 0;
     usize FirstLane = 0;
+    /// First lane within the element, for an Element column.
+    usize ElementLane = 0;
     ResourceId Component;
     ResourceId Property;
     ResourceId Entity;
 };
 
+/// Value-only wire layout for one RV4 operation. The executor belongs to the host, outside the plan.
+struct ProducerPlan final
+{
+    StaticArray<uint8, render_callbacks::DIGEST_BYTES> Digest{};
+    usize InputBytes = 0;
+    usize OutputBytes = 0;
+    usize InputCapacity = 0;
+    usize OutputCapacity = 0;
+    usize OutputWidth = 0;
+    StaticArray<HostType, render_script_staging::MAX_RECORD_FIELDS * render_script_staging::MAX_VECTOR_LANES> Types{};
+    bool IsCollection = false;
+};
+
+[[nodiscard]] WorldDataStatus CompileProducer(const WorldDataProducer& producer,
+                                              usize selected,
+                                              usize capacity,
+                                              ProducerPlan& outPlan,
+                                              WorldDataError& outError) noexcept;
+
 /// Compiled declaration.
 struct Definition final
 {
     WorldQuery Query;
+    ProducerPlan Producer;
     WorldRecordPlan Plan;
     WorldRecordKey LayoutKey;
     usize Stride = 0;
     usize Capacity = 0;
+    /// Largest number of selected entities.
+    usize MaxMembers = 0;
     usize RowWidth = 0;
     usize DeferredRows = 0;
     usize ColumnCount = 0;
     StaticArray<Column, MAX_COLUMNS> Columns{};
-    /// Whether a column reads the pose of the row's own entity.
+    /// Whether a column or an extracted element follows the pose of the row's own entity.
     bool HasRowPose = false;
+    ElementDefinition Elements;
 };
 
 /// Reverse edge from a hashed ancestor key to a row that inherits its pose. Equal hashes of different keys
@@ -70,10 +98,6 @@ struct Index final
 
     void Swap(Index& inoutOther) noexcept;
 };
-
-/// Fill in a failure and return its status.
-WorldDataStatus
-Fail(WorldDataError& outError, WorldDataStatus status, std::string_view message, std::string_view entity = {}) noexcept;
 
 /// Compile a declaration. A failure leaves a partial definition to discard.
 [[nodiscard]] WorldDataStatus CompileDefinition(const WorldDataDeclaration& declaration,
@@ -98,11 +122,12 @@ Fail(WorldDataError& outError, WorldDataStatus status, std::string_view message,
                                          Array<HostValue>& outLanes,
                                          WorldDataError& outError) noexcept;
 
-/// Read the listed rows into consecutive source rows.
+/// Read consecutive source rows, except their Element columns.
+/// @param rowMembers The member behind each row to read. Consecutive rows of one member read it once.
 [[nodiscard]] WorldDataStatus ReadRows(WorldDataSource& inoutSource,
                                        const Definition& definition,
                                        BorrowedView<const content::identity_records::WorldQueryMember> members,
-                                       BorrowedView<const uint32> rows,
+                                       BorrowedView<const uint32> rowMembers,
                                        BorrowedView<const HostValue> shared,
                                        Array<HostValue>& outValues,
                                        WorldDataError& outError) noexcept;
