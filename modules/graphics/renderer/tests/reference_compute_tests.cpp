@@ -3369,7 +3369,7 @@ TEST_CASE("A micrometre-scale emitter lights a receiver metres away unless a nea
     rhi::SurfaceHandle surface;
     if (StartComputeDevice(device, surface) == false)
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] No Metal adapter");
     }
     // The wire enlarged this much is ordinary geometry. A convex tube does not occlude itself, and both sizes are tiny
     // beside the receiver distance, so equal random draws light the receiver in proportion to the emitting area.
