@@ -13,6 +13,7 @@ ludus_audio_content_worker_tests
 ludus_audio_tests
 ludus_best_effort_import_tests
 ludus_biome_cli_tests
+ludus_building_tests
 ludus_camera_allocation_tests
 ludus_climate_play
 ludus_configuration_cooker_tests
