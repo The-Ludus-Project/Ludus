@@ -67,6 +67,7 @@
 #include "internal/world_lights_panel.h"
 #include "internal/world_surface_bake.h"
 #include "internal/world_terrain.h"
+#include "internal/world_weather_start.h"
 #include "internal/world_workspace.h"
 #include "orbital_atmosphere_probes.hpp"
 #include "renderer_composite.h"
@@ -94,6 +95,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/profiling/profiling_config.hpp>
 #include <ludus/foundation/threading/jobs.hpp>
+#include <ludus/gameplay/playable_world/playable_clouds.h>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
@@ -11355,9 +11357,23 @@ TEST_CASE("The selected World viewport renders its authored Atmosphere entity",
         world.findChild<WorldEnvironmentPanel*>(QStringLiteral("worldEnvironmentPanel"));
     REQUIRE(environmentOrNull != nullptr);
     environmentOrNull->ApplyRequested(tests::MakeGoldenWorldClimate());
+    // The stars and aurora cases used midnight. Compare the actual cloud pixels under the same midday Sun.
+    ludus::gameplay::weather::WeatherSimulation simulation;
+    QString weatherError;
+    REQUIRE(TryMountWorldStartWeather(world.Document().Draft(), simulation, weatherError) == true);
+    PreviewEnvironment noonEnvironment;
+    noonEnvironment.HasCalendar = true;
+    noonEnvironment.UtcDays = 1;
+    noonEnvironment.HasWeather = true;
+    REQUIRE(ludus::first_person::TrySamplePlayableClouds(simulation, noonEnvironment.CloudDeck) == true);
+    REQUIRE(noonEnvironment.CloudDeck.Map.IsEnabled == true);
+    REQUIRE(waitFor([&]() { return noonEnvironment.CloudDeck.Map == source.Scene().Atmosphere.Clouds.Weather.Map; }) ==
+            true);
+    source.SetEnvironmentPreview(noonEnvironment);
     const auto hasWeatherFrame = [&](float32 eyeHeightMetres) {
         renderer::ViewDescription presented;
         return previewOrNull->TryGetPresentedView(presented) == true &&
+               presented.Atmosphere.DirectionToSunWorld.Y > 0 &&
                presented.Atmosphere.Clouds.Weather.Map.IsEnabled == true &&
                presented.Atmosphere.Clouds.Weather.Erosion > 0 && presented.CameraPosition.Y == eyeHeightMetres &&
                previewOrNull->GetUnrenderedWorldFeatures() == 0 && graphViewOrNull->GetImage().isNull() == false &&
@@ -11389,6 +11405,27 @@ TEST_CASE("The selected World viewport renders its authored Atmosphere entity",
     source.SetExposureMode(ViewportExposureMode::Automatic);
     captureWeather(QStringLiteral("below.png"), 2, VIEW_SLOPE);
     const QImage below = graphViewOrNull->GetImage();
+    const auto showWeather = [&](const PreviewEnvironment& environment) {
+        const uint64 revision = previewOrNull->GetPresentedRevision();
+        source.SetEnvironmentPreview(environment);
+        REQUIRE(waitFor([&]() {
+                    return previewOrNull->GetPresentedRevision() > revision && hasWeatherFrame(2) == true;
+                }) == true);
+    };
+    PreviewEnvironment empty = noonEnvironment;
+    for (renderer::CloudWeatherCell& cell : empty.CloudDeck.Map.Cells)
+    {
+        cell.Coverage = 0;
+    }
+    showWeather(empty);
+    CHECK(graphViewOrNull->GetImage() != below);
+    PreviewEnvironment moved = noonEnvironment;
+    constexpr math::Vector3d WIND_TRAVEL_METRES{-800, 0, -400};
+    moved.CloudDisplacementWorld = WIND_TRAVEL_METRES;
+    showWeather(moved);
+    CHECK(graphViewOrNull->GetImage() != below);
+    showWeather(noonEnvironment);
+    CHECK(graphViewOrNull->GetImage() == below);
     const renderer::CloudLayerDescription clouds = source.Scene().Atmosphere.Clouds;
     captureWeather(QStringLiteral("inside.png"), clouds.BaseHeightMetres + clouds.ThicknessMetres * 0.5F, 0);
     CHECK(graphViewOrNull->GetImage() != below);

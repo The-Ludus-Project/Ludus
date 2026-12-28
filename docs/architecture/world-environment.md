@@ -789,6 +789,21 @@ Only the standard sRGB display encoding was applied to these 320 × 180
 linear exports. The broad flat bases and visible grain are limits of this
 single-layer model.
 
+**Selected World viewport.** The Editor test
+`The selected World viewport renders its authored Atmosphere entity`
+uses the same golden climate. It waits for the sampled map and presented
+revision, previews noon with the authored Earth Sun and holds the camera
+fixed. Emptying the map or shifting the field by (−800, −400) m in
+World XZ changed the image. Returning the displacement to zero recovered
+the original pixels. The test also navigates inside and above the layer.
+Set `LUDUS_EDITOR_CLOUD_CAPTURE` to an existing directory to save the
+three presented views. These Vulkan captures use the offscreen Qt test
+window and the live project graph.
+
+| Looking up from below | Looking down from above |
+| --- | --- |
+| ![World viewport below the layer](../assets/renderer/cloud-world-below.png) | ![World viewport above the layer](../assets/renderer/cloud-world-above.png) |
+
 **Native Vulkan.** Intel UHD Graphics 620 (WHL GT2), Mesa 26.2.4, Ubuntu
 26.04.1, Clang 23 development build. A fixed tick including extraction
 cost 0.0077 ms p95 over 1,000 ticks. Each row uses one published warm-up
