@@ -377,9 +377,9 @@ edges. The tests require a miss above 0.1 in each World, so a detector that drop
 interference would fail.
 
 **Paraxial comparison, reported separately.** Fresnel–Kirchhoff openings keep only the
-quadratic phase of each path. Along the double slit's middle row that field differs
-from the measurement by up to 0.10. It is another approximation, so no tolerance above
-uses it.
+quadratic phase of each path. At every tenth cell of the double slit's middle row that
+field differs from the measurement by up to 0.10. It is another approximation, so no
+tolerance above uses it.
 
 **Separate observable.** The detector measures relative power on a passive window. The
 brightness of the wall in the finite `.luscene.json` scenes includes the wall's
