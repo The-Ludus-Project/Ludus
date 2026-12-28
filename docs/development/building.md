@@ -978,6 +978,11 @@ contents, and fully staged files also receive the formatting in the working
 tree. Custom hook paths and existing hooks are preserved. CI checks the same
 formatter in a separate job before starting builds.
 
+Changed Slang is formatted by the
+[adapter the editor and SDK share](../modules/tooling/shader-language.md#format-slang),
+with the repository's `.clang-format`. Many existing Slang files predate it.
+Reformat a file when you change it, not in unrelated work.
+
 The hook also stages the regenerated LUSL view of every staged
 [shared layout owner](../modules/tooling/shader-language.md#shared-layout-headers),
 rendered from the owner's staged bytes, so a commit that changes only
