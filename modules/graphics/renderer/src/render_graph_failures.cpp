@@ -1,4 +1,5 @@
 #include "../shaders/wave_scene_layout.h"
+#include "internal/render_graph_failure_words.h"
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/scene_shader_layout.h>
 
@@ -57,6 +58,19 @@ static_assert(ToCode(RenderGraphFailureReason::WaveInterface) == LUDUS_SCENE_FAI
 static_assert(ToCode(RenderGraphFailureReason::WaveOperatorSettings) == LUDUS_SCENE_FAILURE_WAVE_OPERATOR_SETTINGS);
 static_assert(ToCode(RenderGraphFailureReason::HitRecord) == LUDUS_SCENE_FAILURE_HIT_RECORD);
 static_assert(LUDUS_GRAPH_FAILURE_WORDS == MAX_RENDER_GRAPH_FAILURE_REASONS + 1);
+
+RenderGraphRayFailures internal::DecodeGraphFailures(const GraphFailureWords& words) noexcept
+{
+    RenderGraphRayFailures result;
+    result.LuslBoundsLine = words[LUDUS_GRAPH_FAILURE_BOUNDS_LINE_WORD];
+    for (uint32 reason = 0; reason < MAX_RENDER_GRAPH_FAILURE_REASONS; ++reason)
+    {
+        result.Pixels[reason] = words[reason];
+        result.TotalPixels += words[reason];
+        result.MainReason = words[reason] > words[result.MainReason] ? reason : result.MainReason;
+    }
+    return result;
+}
 
 const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
 {

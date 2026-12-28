@@ -14,7 +14,7 @@ extern foundation::uint32 PendingToken;
 extern StartupError ImmediateError;
 extern FrameStatus NextFrame;
 extern Backend ActiveKind;
-extern bool SelectionSupported;
+extern bool IsSelectionSupported;
 } // namespace ludus::graphics::rhi::backend
 using namespace ludus::foundation;
 using namespace ludus::graphics::rhi;
@@ -31,7 +31,7 @@ struct ComputeSession final
         backend::ImmediateError = StartupError::None;
         backend::NextFrame = FrameStatus::Ready;
         backend::ActiveKind = Backend::WebGPU;
-        backend::SelectionSupported = true;
+        backend::IsSelectionSupported = true;
         DeviceDescription description;
         description.Required.Compute = true;
         REQUIRE(CreateDevice({}, {}, description, Device, Surface) == DeviceStatus::Pending);

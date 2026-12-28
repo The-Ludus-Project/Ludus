@@ -656,6 +656,7 @@ endif()
 if(EMSCRIPTEN)
     add_subdirectory(modules/platform)
     add_subdirectory(modules/graphics/rhi)
+    add_subdirectory(modules/runtime/world_data_publication)
     add_subdirectory(modules/graphics/renderer)
     # Cooked first-person playable World decoder; needs Renderer description types.
     add_subdirectory(modules/gameplay/playable_world)
@@ -688,6 +689,7 @@ if(EMSCRIPTEN)
 else()
     add_subdirectory(modules/platform)
     add_subdirectory(modules/graphics/rhi)
+    add_subdirectory(modules/runtime/world_data_publication)
     add_subdirectory(modules/graphics/renderer)
     # Cooked first-person playable World decoder; needs Renderer description types.
     add_subdirectory(modules/gameplay/playable_world)
@@ -868,7 +870,7 @@ if(LUDUS_BUILD_UNICODE)
     ludus_sdk_register_dependency(ICU4C "78.3" "Unicode-3.0" bundled)
 endif()
 if(NOT EMSCRIPTEN)
-    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText UiRender UiText)
+    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText UiRender UiText)
         ludus_sdk_register_component(${_component})
         ludus_sdk_register_feature(${_component})
     endforeach()
@@ -879,7 +881,7 @@ if(NOT EMSCRIPTEN)
         ludus_sdk_register_feature(ShaderDevelopment)
     endif()
 else()
-    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText UiRender UiText)
+    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText UiRender UiText)
         ludus_sdk_register_component(${_component})
         ludus_sdk_register_feature(${_component})
     endforeach()
@@ -1032,6 +1034,7 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_graph_buffers.py scripts/python/ludus_tools/render_graph_scene.py
     scripts/python/ludus_tools/render_graph_settings.py scripts/python/ludus_tools/render_graph_templates.py
     scripts/python/ludus_tools/render_graph_template_update.py
+    scripts/python/ludus_tools/slang_format.py
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/render_graph/ludus_tools")
 foreach(template_directory IN ITEMS default forward_lit restir_di visibility_buffer visibility_secondary_rays hybrid_shadows
         hybrid_reflections hybrid_indirect_diffuse tiled_vbuffer_nee compute_ray_tracing simple_compute_ray_tracing mixed_geometry

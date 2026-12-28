@@ -167,6 +167,31 @@ RenderGraphRayPass::~RenderGraphRayPass() noexcept
         static_cast<void>(mContextOrNull->Release(mJob));
     }
 }
+bool TryMakeGraphRayCapture(const ViewDescription& camera,
+                            const GraphRayLaunch& launch,
+                            ReferenceCaptureDescription& outDescription) noexcept
+{
+    if (camera.Depth != DepthConvention::Conventional || camera.InfiniteFar == true)
+    {
+        return false;
+    }
+    ReferenceCaptureDescription description;
+    description.WorldToClip = camera.WorldToClip;
+    description.CameraPosition = camera.CameraPosition;
+    // Scene packing still validates the shared camera record. Buffer-only launches use its neutral
+    // orthographic projection and the shader leaves all camera fields zero.
+    description.OrthographicCamera = camera.OrthographicCamera == true || launch.WorkItemCount != 0;
+    description.Width = launch.Width;
+    description.Height = launch.Height;
+    description.TargetSamples = launch.AccumulationSamples != 0
+                                    ? launch.AccumulationSamples
+                                    : content::render_graph_format::MAX_ACCUMULATION_SAMPLES;
+    description.MaxDepth = 1;
+    description.RouletteDepth = 1;
+    description.CenterRays = true;
+    outDescription = description;
+    return true;
+}
 rhi::RasterStatus RenderGraphRayPass::Initialize(Renderer& inoutContext,
                                                  Snapshot snapshot,
                                                  const ViewDescription& camera,
@@ -180,25 +205,19 @@ rhi::RasterStatus RenderGraphRayPass::Initialize(Renderer& inoutContext,
     {
         return rhi::RasterStatus::InvalidState;
     }
-    if (camera.Depth != DepthConvention::Conventional || camera.InfiniteFar == true)
+    ReferenceCaptureDescription description;
+    if (TryMakeGraphRayCapture(
+            camera,
+            {
+                .Width = width,
+                .Height = height,
+                .WorkItemCount = invocationOrNull != nullptr ? invocationOrNull->WorkItemCount : 0,
+                .AccumulationSamples = invocationOrNull != nullptr ? invocationOrNull->AccumulationSamples : 0,
+            },
+            description) == false)
     {
         return rhi::RasterStatus::Unsupported;
     }
-    ReferenceCaptureDescription description;
-    description.WorldToClip = camera.WorldToClip;
-    description.CameraPosition = camera.CameraPosition;
-    // Scene packing still validates the shared camera record. Buffer-only launches use its neutral
-    // orthographic projection and the shader leaves all camera fields zero.
-    description.OrthographicCamera =
-        camera.OrthographicCamera == true || (invocationOrNull != nullptr && invocationOrNull->WorkItemCount != 0);
-    description.Width = width;
-    description.Height = height;
-    description.TargetSamples = invocationOrNull != nullptr && invocationOrNull->AccumulationSamples != 0
-                                    ? invocationOrNull->AccumulationSamples
-                                    : content::render_graph_format::MAX_ACCUMULATION_SAMPLES;
-    description.MaxDepth = 1;
-    description.RouletteDepth = 1;
-    description.CenterRays = true;
     // A camera/scene edit restarts accumulation, but must not replay the same per-pixel stream.
     description.Seed = sceneOrNull != nullptr ? sceneOrNull->SourceGeneration : 0;
     const rhi::RasterStatus status =

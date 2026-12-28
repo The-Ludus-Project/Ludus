@@ -39,6 +39,9 @@ constexpr usize MAX_DOCUMENTS = compiler::MAX_SOURCE_FILES;
 /// JSON-RPC error codes.
 constexpr std::string_view METHOD_NOT_FOUND_CODE = "-32601";
 constexpr std::string_view INVALID_REQUEST_CODE = "-32600";
+constexpr std::string_view REQUEST_FAILED_CODE = "-32803";
+/// Most ranges one formatting request takes.
+constexpr usize MAX_FORMAT_RANGES = 4096;
 /// LSP DiagnosticSeverity.
 constexpr uint64 SEVERITY_ERROR = 1;
 constexpr uint64 SEVERITY_WARNING = 2;
@@ -318,6 +321,8 @@ enum class ErrorCode : uint8
 {
     InvalidRequest,
     MethodNotFound,
+    /// The request is valid but cannot be carried out; the client shows the message.
+    RequestFailed,
 };
 
 /// One open document.
@@ -481,6 +486,10 @@ public:
         {
             respondFormatting(request);
         }
+        else if (method == "textDocument/rangeFormatting" || method == "textDocument/rangesFormatting")
+        {
+            respondRangeFormatting(request);
+        }
         else if (method == "textDocument/completion")
         {
             respondCompletion(request);
@@ -550,7 +559,9 @@ private:
 
     void respondError(parsing::JsonValue id, ErrorCode error, std::string_view message) noexcept
     {
-        const std::string_view code = error == ErrorCode::MethodNotFound ? METHOD_NOT_FOUND_CODE : INVALID_REQUEST_CODE;
+        const std::string_view code = error == ErrorCode::MethodNotFound  ? METHOD_NOT_FOUND_CODE
+                                      : error == ErrorCode::RequestFailed ? REQUEST_FAILED_CODE
+                                                                          : INVALID_REQUEST_CODE;
         parsing::JsonWriter writer = makeWriter();
         writer.Raw("{\"jsonrpc\":\"2.0\",\"id\":");
         writeId(writer, id);
@@ -647,7 +658,8 @@ private:
         writer.Integer(SYNC_INCREMENTAL);
         writer.Raw(
             "},\"definitionProvider\":true,\"hoverProvider\":true,\"documentSymbolProvider\":true,"
-            "\"documentFormattingProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},"
+            "\"documentFormattingProvider\":true,\"documentRangeFormattingProvider\":{\"rangesSupport\":true},"
+            "\"completionProvider\":{\"triggerCharacters\":[\".\"]},"
             "\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\")\",\"=\"]},"
             "\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"refactor.rewrite\"]},"
             "\"semanticTokensProvider\":{\"full\":true,\"legend\":");
@@ -887,6 +899,11 @@ private:
         const Position end = last >= first && first <= text.size()
                                  ? AdvancePosition(text.substr(first, last - first), start)
                                  : GetPosition(text, last);
+        writePositions(inoutWriter, start, end);
+    }
+
+    static void writePositions(parsing::JsonWriter& inoutWriter, const Position& start, const Position& end) noexcept
+    {
         inoutWriter.Raw("{\"start\":{\"line\":");
         inoutWriter.Integer(start.Line);
         inoutWriter.Raw(",\"character\":");
@@ -1619,31 +1636,127 @@ private:
         writeMessage(writer);
     }
 
+    /// Resolve the style of `document` into mFormatStyle, or answer request `id` with the reason it failed.
+    [[nodiscard]] bool resolveStyle(parsing::JsonValue id, usize document) noexcept
+    {
+        const std::string_view path = document != MAX_DOCUMENTS && mDocuments[document].IsInsideRoot == true
+                                          ? GetView(mDocuments[document].Path)
+                                          : std::string_view{};
+        if (language::ResolveFormatStyle(mRoot, MakeView(path), language::ShaderDialect::Lusl, mFormatStyle) ==
+            language::Status::Ready)
+        {
+            return true;
+        }
+        Line reason;
+        if (mFormatStyle.Diagnostics.IsEmpty() == false)
+        {
+            const language::StyleRowText row = language::DescribeStyleProperty(mFormatStyle.Diagnostics[0]);
+            reason.Append(row.GetView());
+        }
+        else
+        {
+            reason.Append("Cannot resolve shader style. Free memory and retry.");
+        }
+        respondError(id, ErrorCode::InvalidRequest, reason.GetView());
+        return false;
+    }
+
+    /// Read `range`, or each of `ranges`, as byte spans of `text`.
+    [[nodiscard]] static bool readFormatSpans(parsing::JsonValue parameters,
+                                              std::string_view text,
+                                              Array<language::FormatSpan>& outSpans) noexcept
+    {
+        const parsing::JsonValue ranges = parameters.Get("ranges");
+        const bool hasRanges = ranges.Array();
+        const usize count = hasRanges == true ? ranges.Count() : 1;
+        if (count == 0 || count > MAX_FORMAT_RANGES)
+        {
+            return false;
+        }
+        for (usize i = 0; i < count; ++i)
+        {
+            const parsing::JsonValue range = hasRanges == true ? ranges.At(i) : parameters.Get("range");
+            Position start;
+            Position end;
+            if (readPosition(range.Get("start"), start) == false || readPosition(range.Get("end"), end) == false)
+            {
+                return false;
+            }
+            const usize first = GetOffset(text, start);
+            const usize last = GetOffset(text, end);
+            if (outSpans.TryAdd(language::FormatSpan{first, last < first ? 0 : last - first}) == false)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Format the complete statements in the requested ranges with minimal edits. A range that cuts a
+    /// statement gets an error that names the repair, because the protocol has no other way to say it.
+    void respondRangeFormatting(const Message& message) noexcept
+    {
+        const usize document = getDocument(message.Parameters);
+        if (resolveStyle(message.Id, document) == false)
+        {
+            return;
+        }
+        const bool isUsable = document != MAX_DOCUMENTS && mDocuments[document].IsTextCurrent == true;
+        const std::string_view text = isUsable == true ? GetView(mDocuments[document].Text) : std::string_view{};
+        Array<language::FormatSpan> spans;
+        if (isUsable == true && readFormatSpans(message.Parameters, text, spans) == false)
+        {
+            respondError(message.Id, ErrorCode::InvalidRequest, "range formatting takes 1 to 4096 document ranges");
+            return;
+        }
+        language::FormatRefusal refusal;
+        language::FormatResult result;
+        if (isUsable == true)
+        {
+            // A source that does not lex has no edits; its diagnostics say why.
+            (void)language::FormatSelections(MakeView(text), mFormatStyle, spans, refusal, result);
+        }
+        if (refusal.Reason != language::FormatRefusalReason::None &&
+            refusal.Reason != language::FormatRefusalReason::NoTarget)
+        {
+            respondError(message.Id, ErrorCode::RequestFailed, language::DescribeFormatRefusal(refusal.Reason));
+            return;
+        }
+        parsing::JsonWriter writer = makeWriter();
+        beginResponse(writer, message.Id);
+        writer.Raw("[");
+        const std::string_view formatted(result.Text.GetData(), result.Text.GetSize());
+        usize offset = 0;
+        Position position;
+        for (usize i = 0; i < result.Edits.GetSize(); ++i)
+        {
+            // Edits are in source order: continue from the last one rather than rescanning the document.
+            const language::FormatEdit& edit = result.Edits[i];
+            position = AdvancePosition(text.substr(offset, edit.Original.Offset - offset), position);
+            offset = edit.Original.Offset + edit.Original.Size;
+            const Position end = AdvancePosition(text.substr(edit.Original.Offset, edit.Original.Size), position);
+            writer.Raw(i == 0 ? "{\"range\":" : ",{\"range\":");
+            writePositions(writer, position, end);
+            writer.Raw(",\"newText\":");
+            writer.String(formatted.substr(edit.ReplacementOffset, edit.ReplacementSize));
+            writer.Raw("}");
+            position = end;
+        }
+        writer.Raw("]}");
+        writeMessage(writer);
+    }
+
     void respondFormatting(const Message& message) noexcept
     {
         const parsing::JsonValue id = message.Id;
         const parsing::JsonValue parameters = message.Parameters;
         const usize document = getDocument(parameters);
-        parsing::JsonWriter writer = makeWriter();
-        beginResponse(writer, id);
-        const std::string_view path = document != MAX_DOCUMENTS && mDocuments[document].IsInsideRoot == true
-                                          ? GetView(mDocuments[document].Path)
-                                          : std::string_view{};
-        if (language::ResolveFormatStyle(mRoot, MakeView(path), language::ShaderDialect::Lusl, mFormatStyle) !=
-            language::Status::Ready)
+        if (resolveStyle(id, document) == false)
         {
-            Line reason;
-            if (mFormatStyle.Diagnostics.IsEmpty() == false)
-            {
-                reason = DescribeStyleProperty(mFormatStyle.Diagnostics[0]);
-            }
-            else
-            {
-                reason.Append("Cannot resolve shader style. Free memory and retry.");
-            }
-            respondError(id, ErrorCode::InvalidRequest, reason.GetView());
             return;
         }
+        parsing::JsonWriter writer = makeWriter();
+        beginResponse(writer, id);
         language::FormatResult result;
         if (document == MAX_DOCUMENTS ||
             language::FormatSource(MakeView(GetView(mDocuments[document].Text)), mFormatStyle, result) !=

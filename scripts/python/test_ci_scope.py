@@ -12,6 +12,7 @@ import unittest
 import urllib.error
 from unittest import mock
 
+import batch_ci
 import ci_scope
 import pull_request_tests
 
@@ -233,7 +234,7 @@ class GitComparisonTests(unittest.TestCase):
                 )
                 self.assertEqual(output.read_text(),
                                  f"camera_pilot=false\nnative_required={required}\nvalidation_tier={tier}\n"
-                                 "objcxx_changed=false\nobjcxx_editor=false\n")
+                                 "advisory_only=false\nobjcxx_changed=false\nobjcxx_editor=false\n")
                 self.assertIn(f"Native validation required: {required}. Validation tier: {tier}.", summary.read_text())
         # An integration PR changing Objective-C++ selects the macOS job; a full-tier PR leaves it to the batch.
         self.write("modules/platform/src/window_cocoa.mm", "Changed Cocoa")
@@ -865,7 +866,7 @@ class CancelledRunTests(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
         gate = workflow.split("\n  linux:\n", 1)[1]
         header = gate.split("\n    steps:", 1)[0]
-        self.assertIn("    if: always() && (github.event_name != 'workflow_dispatch' || (inputs.mcmc_vulkan_parity_only != true && inputs.sanitizer_experiment != 'rebuild' && inputs.sanitizer_experiment != 'shared'))\n", header)
+        self.assertIn("    if: always() && (!inputs.batch_sha || !cancelled()) && (github.event_name != 'workflow_dispatch' || (inputs.mcmc_vulkan_parity_only != true && inputs.sanitizer_experiment != 'rebuild' && inputs.sanitizer_experiment != 'shared'))\n", header)
         self.assertIn("    permissions:\n      contents: read\n      actions: read", header)
         self.assertIn("          GITHUB_TOKEN: ${{ github.token }}\n        run: python3 scripts/python/ci_scope.py gate",
                       gate)
@@ -914,6 +915,8 @@ class RepeatedNightlyTests(unittest.TestCase):
         def read(path):
             if isinstance(runs, Exception):
                 raise runs
+            if runs is None:
+                return self.read(path)
             return dict(self.CURRENT) if path == "actions/runs/900" else {"workflow_runs": runs}
 
         with tempfile.TemporaryDirectory() as directory:
@@ -957,6 +960,76 @@ class RepeatedNightlyTests(unittest.TestCase):
         for error in (urllib.error.URLError("offline"), ValueError("bounded"), KeyError("GITHUB_TOKEN")):
             with self.subTest(error=error):
                 self.assertEqual(self.classify(error)[0]["native_required"], "true")
+
+    def classify_validated(self, status=None, run=None, runs=(), **overrides):
+        """Classify a night on a commit whose combined status and linked run GitHub reports."""
+        status = {"context": batch_ci.VALIDATION_STATUS, "state": "success",
+                  "target_url": "https://github.com/The-Ludus-Project/Ludus/actions/runs/700", **(status or {})}
+        run = {"path": ".github/workflows/batch-ci.yml", "head_branch": "main", **(run or {})}
+
+        def read(path):
+            if path == f"commits/{self.SHA}/status?per_page=100":
+                return {"statuses": [{"context": "other", "state": "success"}, status]}
+            return {"actions/runs/900": dict(self.CURRENT), "actions/runs/700": run}.get(
+                path, {"workflow_runs": list(runs)})
+
+        with mock.patch.object(self, "read", read, create=True):
+            return self.classify(None, GITHUB_SHA=self.SHA, **overrides)
+
+    def test_a_commit_a_batch_validated_runs_only_the_advisory_analysis(self):
+        outputs, text, _ = self.classify_validated()
+        self.assertEqual((outputs["native_required"], outputs["advisory_only"]), ("false", "true"))
+        self.assertEqual(outputs["validation_tier"], ci_scope.NIGHTLY_TIER)
+        self.assertIn("Batch 700 already validated this commit", text)
+        results = RequiredGateTests().results(False, ci_scope.NIGHTLY_TIER)
+        results["changes"]["outputs"]["advisory_only"] = "true"
+        # Skipping the analysis too would leave the night with nothing to report.
+        self.assertTrue(ci_scope.gate_failures(results))
+        for name in ci_scope.ADVISORY_JOBS:
+            results[name]["result"] = "success"
+        self.assertEqual(ci_scope.gate_failures(results), [])
+        for name, result in (("analysis", "failure"), ("macos-analysis", "cancelled"), ("editor", "success")):
+            with self.subTest(job=name):
+                changed = {**results, name: {"result": result}}
+                self.assertTrue(ci_scope.gate_failures(changed))
+        # A night that already passed on the commit leaves nothing at all.
+        outputs, _, _ = self.classify_validated(runs=[self.PASSED])
+        self.assertEqual((outputs["native_required"], outputs["advisory_only"]), ("false", "false"))
+
+    def test_only_a_batch_on_main_vouches_for_a_commit(self):
+        for options in ({"status": {"state": "failure"}}, {"status": {"context": "Another check"}},
+                        {"status": {"target_url": None}}, {"status": {"target_url": "https://example.test/700"}},
+                        {"run": {"path": ".github/workflows/ci.yml"}}, {"run": {"head_branch": "codex/topic"}},
+                        {"GITHUB_EVENT_NAME": "workflow_dispatch"}, {"LUDUS_CI_BATCH_SHA": self.SHA}):
+            with self.subTest(**options):
+                outputs, _, _ = self.classify_validated(**options)
+                self.assertEqual((outputs["native_required"], outputs["advisory_only"]), ("true", "false"))
+
+    def test_advisory_only_never_replaces_required_validation(self):
+        for required, tier, advisory in ((True, ci_scope.NIGHTLY_TIER, "true"), (False, ci_scope.FULL_TIER, "true"),
+                                         (False, ci_scope.INTEGRATION_TIER, "true"),
+                                         (False, ci_scope.NIGHTLY_TIER, "invalid")):
+            with self.subTest(required=required, tier=tier, advisory=advisory):
+                results = RequiredGateTests().results(required, tier)
+                results["changes"]["outputs"]["advisory_only"] = advisory
+                for name in ci_scope.ADVISORY_JOBS:
+                    results[name]["result"] = "success"
+                self.assertTrue(ci_scope.gate_failures(results))
+
+    def test_advisory_nights_reach_exactly_the_jobs_with_analysis_batches_leave_out(self):
+        workflow = self.ROOT.joinpath(".github/workflows/ci.yml").read_text()
+        selected = "needs.changes.outputs.advisory_only == 'true'"
+        for name in ci_scope.NATIVE_JOBS:
+            with self.subTest(job=name):
+                condition = re.search(r"(?m)^    if: (.*)$", workflow.split(f"\n  {name}:\n", 1)[1]).group(1)
+                self.assertEqual(selected in condition, name in ci_scope.ADVISORY_JOBS)
+        analysis = workflow.split("\n  analysis:\n", 1)[1].split("\n  editor:\n", 1)[0]
+        for title, runs in (("Analyze every project translation unit", False),
+                            ("Analyze changed lines with naming and magic-number rules", False),
+                            ("Review complete stable analyzer baseline", True)):
+            step = analysis.split(f"      - name: {title}\n", 1)[1].split("\n        run:", 1)[0]
+            with self.subTest(step=title):
+                self.assertEqual("needs.changes.outputs.advisory_only != 'true'" in step, not runs)
 
     def test_batches_manual_and_pull_request_runs_never_look_for_an_earlier_night(self):
         for overrides in ({"LUDUS_CI_BATCH_SHA": self.SHA}, {"GITHUB_EVENT_NAME": "workflow_dispatch"},

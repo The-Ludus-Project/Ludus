@@ -18,8 +18,14 @@ install(TARGETS ludus_world_data EXPORT LudusTargets ARCHIVE DESTINATION "${CMAK
 
 if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
     find_package(Catch2 3 REQUIRED CONFIG)
-    add_executable(ludus_world_data_tests tests/host_loop_tests.cpp tests/knife_world.cpp tests/session_tests.cpp)
-    target_link_libraries(ludus_world_data_tests PRIVATE Ludus::WorldData Ludus::GameplayWorld
+    # The host World that the extraction and publication tests share.
+    add_library(ludus_world_data_test_world OBJECT tests/knife_world.cpp)
+    target_include_directories(ludus_world_data_test_world INTERFACE tests)
+    target_link_libraries(ludus_world_data_test_world PUBLIC Ludus::WorldData PRIVATE Catch2::Catch2)
+    ludus_apply_project_defaults(ludus_world_data_test_world)
+    ludus_enable_test_exceptions(ludus_world_data_test_world)
+    add_executable(ludus_world_data_tests tests/host_loop_tests.cpp tests/session_tests.cpp)
+    target_link_libraries(ludus_world_data_tests PRIVATE ludus_world_data_test_world Ludus::GameplayWorld
         Ludus::FoundationMemory Ludus::FoundationThreading Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_world_data_tests)
     ludus_enable_test_exceptions(ludus_world_data_tests)

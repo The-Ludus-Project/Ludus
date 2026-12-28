@@ -6,8 +6,12 @@
 #include <ludus/tooling/shader_language/formatter.hpp>
 
 #include "internal/code_document_controller.h"
+#include "internal/code_editor.h"
+#include "internal/code_format_repair.h"
 
+#include <QByteArray>
 #include <QDir>
+#include <QList>
 
 #include <new>
 #include <string_view>
@@ -19,62 +23,124 @@ namespace
 using namespace foundation;
 namespace language = tooling::shader_language;
 
-[[nodiscard]] CodeTextSelection ClampSelection(CodeTextSelection selection, usize size) noexcept
+QString DescribeFailure(const language::FormatResult& result)
 {
-    selection.AnchorBytes = selection.AnchorBytes < size ? selection.AnchorBytes : size;
-    selection.CaretBytes = selection.CaretBytes < size ? selection.CaretBytes : size;
-    return selection;
+    const QString reason = result.Diagnostics.IsEmpty() == true
+                               ? QStringLiteral("it does not lex")
+                               : QString::fromUtf8(result.Diagnostics[0].Message.GetData(),
+                                                   static_cast<isize>(result.Diagnostics[0].Message.GetSize()));
+    return QStringLiteral("LUSL could not format this source (%1); the source was retained. Fix the error and "
+                          "format again.")
+        .arg(reason);
 }
-QString ApplyFormatting(CodeDocumentController& inoutDocument, const language::FormatStyle& style)
+
+/// Publish the formatter's edits as one undo step and describe the outcome.
+QString Publish(CodeDocumentController& inoutDocument,
+                const CodeTextCapture& capture,
+                const language::FormatResult& result,
+                const QString& subject)
 {
-    if (inoutDocument.IsBound() == false)
+    if (result.Edits.IsEmpty() == true)
     {
-        return QStringLiteral("Open a LUSL source to format it.");
+        return QStringLiteral("%1 is already formatted.").arg(subject);
     }
+    QList<CodeTextEdit> edits;
+    edits.reserve(static_cast<isize>(result.Edits.GetSize()));
+    for (const language::FormatEdit& edit : result.Edits)
+    {
+        edits.append(CodeTextEdit
+        {
+            .StartBytes = edit.Original.Offset,
+            .RemovedBytes = edit.Original.Size,
+            .Inserted = {result.Text.GetData() + edit.ReplacementOffset, edit.ReplacementSize},
+        });
+    }
+    switch (inoutDocument.ApplyWhitespaceEdits(capture.Identity, {edits.constData(), static_cast<usize>(edits.size())}))
+    {
+        case CodeEditStatus::Ok:
+            return QStringLiteral("%1 formatted; Save publishes the draft.").arg(subject);
+        case CodeEditStatus::Capacity:
+            return QStringLiteral("The formatted source would exceed the file limit; the source was retained.");
+        case CodeEditStatus::Conflict:
+            return QStringLiteral("Formatting was rejected because the source changed; the source was retained.");
+        case CodeEditStatus::InvalidText:
+            return QStringLiteral("Formatting was rejected because it would change more than whitespace; the source "
+                                  "was retained. Report this source as a formatter defect.");
+        case CodeEditStatus::Unavailable:
+            return QStringLiteral("This source is read-only. Open the editable source to format it.");
+    }
+    LUDUS_UNREACHABLE();
+}
+
+QString FormatWhole(CodeDocumentController& inoutDocument, const language::FormatStyle& style)
+{
     const CodeTextCapture capture = inoutDocument.Capture();
-    const std::string_view text(capture.Text.constData(), static_cast<usize>(capture.Text.size()));
     language::FormatResult result;
-    if (language::FormatSource({text.data(), text.size()}, style, result) != language::Status::Ready)
+    if (language::FormatSource({capture.Text.constData(), static_cast<usize>(capture.Text.size())}, style, result) !=
+        language::Status::Ready)
     {
-        const QString reason = result.Diagnostics.IsEmpty() == true
-                                   ? QStringLiteral("it does not lex")
-                                   : QString::fromUtf8(result.Diagnostics[0].Message.GetData(),
-                                                       static_cast<isize>(result.Diagnostics[0].Message.GetSize()));
-        return QStringLiteral("LUSL could not format this source (%1); the source was retained. Fix the error and "
-                              "format again.")
-            .arg(reason);
+        return DescribeFailure(result);
     }
-    const std::string_view formatted(result.Text.GetData(), result.Text.GetSize());
-    if (formatted == text)
+    return Publish(inoutDocument, capture, result, QStringLiteral("Source"));
+}
+
+QString
+FormatSelected(CodeEditor& inoutEditor, CodeDocumentController& inoutDocument, const language::FormatStyle& style)
+{
+    const CodeTextCapture capture = inoutDocument.Capture();
+    const QList<CodeTextSelection> selections = inoutDocument.CaptureSelectionSet();
+    QList<language::FormatSpan> spans;
+    spans.reserve(selections.size());
+    bool hasSelection = false;
+    for (const CodeTextSelection& selection : selections)
     {
-        return QStringLiteral("Source is already formatted.");
+        const usize low = qMin(selection.AnchorBytes, selection.CaretBytes);
+        const usize high = qMax(selection.AnchorBytes, selection.CaretBytes);
+        spans.append(language::FormatSpan{ .Offset = low, .Size = high - low });
+        hasSelection = hasSelection == true || low != high;
     }
-    if (formatted.size() > capture.LimitBytes)
+    language::FormatRefusal refusal;
+    language::FormatResult result;
+    const language::Status status =
+        language::FormatSelections({capture.Text.constData(), static_cast<usize>(capture.Text.size())},
+                                   style,
+                                   {spans.constData(), static_cast<usize>(spans.size())},
+                                   refusal,
+                                   result);
+    if (refusal.Reason != language::FormatRefusalReason::None)
     {
-        return QStringLiteral("The formatted source would exceed the file limit; the source was retained.");
+        const std::string_view reason = language::DescribeFormatRefusal(refusal.Reason);
+        const auto select = [](const language::FormatSpan& span) {
+            return CodeTextSelection{ .AnchorBytes = span.Offset, .CaretBytes = span.Offset + span.Size };
+        };
+        const CodeFormatRepair repair
+        {
+            .Capture = capture,
+            .Reason = QString::fromUtf8(reason.data(), static_cast<isize>(reason.size())),
+            .SelectionIndex = refusal.SelectionIndex,
+            .Statement = select(refusal.Statement),
+            .Declaration = select(refusal.Declaration),
+        };
+        ShowCodeFormatRepair(inoutEditor, inoutDocument, repair);
+        return repair.Reason;
     }
-    const CodeTextSelection before = inoutDocument.CaptureSelection();
-    const CodeTextSelection after = ClampSelection(before, formatted.size());
-    const CodeTextEdit edit =
+    if (status != language::Status::Ready)
     {
-        .StartBytes = 0,
-        .RemovedBytes = text.size(),
-        .Inserted = {formatted.data(), formatted.size()},
-    };
-    const CodeTextSelection beforeSelections[] = {before};
-    const CodeTextSelection afterSelections[] = {after};
-    const CodeEditSet set =
-    {
-        .Edits = {&edit, 1},
-        .Before = {{beforeSelections, 1}},
-        .After = {{afterSelections, 1}},
-        .Transaction = {},
-    };
-    return inoutDocument.ApplyEditSet(capture.Identity, set) == CodeEditStatus::Ok
-               ? QStringLiteral("Source formatted; Save publishes the draft.")
-               : QStringLiteral("Formatting was rejected because the source changed; the source was retained.");
+        return DescribeFailure(result);
+    }
+    return Publish(inoutDocument,
+                   capture,
+                   result,
+                   hasSelection == true ? QStringLiteral("Selection") : QStringLiteral("Statement"));
 }
 } // namespace
+
+QString DescribeRangeFormatting(CodeLanguage language)
+{
+    return language == CodeLanguage::Lusl
+               ? QString()
+               : QStringLiteral("It formats LUSL shaders. Use Format Document for this source.");
+}
 
 LuslFormatCache::LuslFormatCache() noexcept = default;
 LuslFormatCache::~LuslFormatCache() = default;
@@ -85,17 +151,19 @@ QString FormatLuslDocument(CodeDocumentController& inoutDocument)
     return FormatLuslDocument(inoutDocument, {}, {}, cache);
 }
 
-QString FormatLuslDocument(CodeDocumentController& inoutDocument,
-                           const QString& projectRoot,
-                           const QString& sourcePath,
-                           LuslFormatCache& inoutCache)
+ShaderStyleResolution ResolveShaderFormatStyle(const QString& projectRoot,
+                                               const QString& sourcePath,
+                                               language::ShaderDialect dialect,
+                                               LuslFormatCache& inoutCache)
 {
+    ShaderStyleResolution resolution;
     if (inoutCache.StyleOrNull.Get() == nullptr)
     {
         inoutCache.StyleOrNull.Reset(new (std::nothrow) language::FormatStyle);
         if (inoutCache.StyleOrNull.Get() == nullptr)
         {
-            return QStringLiteral("Shader formatting needs more memory. Free memory and retry.");
+            resolution.Message = QStringLiteral("Shader formatting needs more memory. Free memory and retry.");
+            return resolution;
         }
     }
     language::FormatStyle& style = *inoutCache.StyleOrNull;
@@ -107,33 +175,87 @@ QString FormatLuslDocument(CodeDocumentController& inoutDocument,
         if (native.isEmpty() == true ||
             root.Open({native.constData(), static_cast<usize>(native.size())}).Succeeded() == false)
         {
-            return QStringLiteral("Reopen the project folder to resolve shader formatting. The source was retained.");
+            resolution.Message =
+                QStringLiteral("Reopen the project folder to resolve shader formatting. The source was retained.");
+            return resolution;
         }
         path = QDir(projectRoot).relativeFilePath(sourcePath).toUtf8();
     }
     const Sha256Digest previous = style.Revision;
-    const language::Status status = language::ResolveFormatStyle(root,
-                                                                 {path.constData(), static_cast<usize>(path.size())},
-                                                                 language::ShaderDialect::Lusl,
-                                                                 style);
-    QString diagnostic;
+    const language::Status status =
+        language::ResolveFormatStyle(root, {path.constData(), static_cast<usize>(path.size())}, dialect, style);
+    resolution.IsReady = status == language::Status::Ready;
+    resolution.IsNewRevision = previous != style.Revision;
     if (style.Diagnostics.IsEmpty() == false)
     {
         const language::StyleProperty& first = style.Diagnostics[0];
-        diagnostic = QStringLiteral("%1:%2 %3. %4")
-                         .arg(QString::fromUtf8(first.Path.GetData()))
-                         .arg(first.Line)
-                         .arg(QString::fromUtf8(first.Key.GetData()), QString::fromUtf8(first.Repair.GetData()));
+        resolution.Message =
+            QStringLiteral("%1:%2 %3. %4")
+                .arg(QString::fromUtf8(first.Path.GetData()))
+                .arg(first.Line)
+                .arg(QString::fromUtf8(first.Key.GetData()), QString::fromUtf8(first.Repair.GetData()));
     }
-    if (status != language::Status::Ready)
+    if (resolution.IsReady == false)
     {
-        if (diagnostic.isEmpty() == true)
-        {
-            diagnostic = QStringLiteral("Free memory and retry.");
-        }
-        return QStringLiteral("Shader formatting failed. The source was retained. %1").arg(diagnostic);
+        resolution.Message = QStringLiteral("Shader formatting failed. The source was retained. %1")
+                                 .arg(resolution.Message.isEmpty() == true ? QStringLiteral("Free memory and retry.")
+                                                                           : resolution.Message);
     }
-    const QString result = ApplyFormatting(inoutDocument, style);
-    return diagnostic.isEmpty() == true || previous == style.Revision ? result : result + QLatin1Char(' ') + diagnostic;
+    return resolution;
+}
+
+namespace
+{
+/// Resolve the project style, run `format` with it and add a style warning once per revision.
+template <typename Format>
+QString FormatResolved(const CodeDocumentController& document,
+                       const QString& projectRoot,
+                       const QString& sourcePath,
+                       LuslFormatCache& inoutCache,
+                       const Format& format)
+{
+    if (document.IsBound() == false)
+    {
+        return QStringLiteral("Open a LUSL source to format it.");
+    }
+    const ShaderStyleResolution resolution =
+        ResolveShaderFormatStyle(projectRoot, sourcePath, language::ShaderDialect::Lusl, inoutCache);
+    if (resolution.IsReady == false)
+    {
+        return resolution.Message;
+    }
+    const QString outcome = format(*inoutCache.StyleOrNull);
+    return resolution.Message.isEmpty() == true || resolution.IsNewRevision == false
+               ? outcome
+               : outcome + QLatin1Char(' ') + resolution.Message;
+}
+} // namespace
+
+QString FormatLuslDocument(CodeDocumentController& inoutDocument,
+                           const QString& projectRoot,
+                           const QString& sourcePath,
+                           LuslFormatCache& inoutCache)
+{
+    return FormatResolved(
+        inoutDocument,
+        projectRoot,
+        sourcePath,
+        inoutCache,
+        [&inoutDocument](const language::FormatStyle& style) { return FormatWhole(inoutDocument, style); });
+}
+
+QString FormatLuslSelection(CodeEditor& inoutEditor,
+                            CodeDocumentController& inoutDocument,
+                            const QString& projectRoot,
+                            const QString& sourcePath,
+                            LuslFormatCache& inoutCache)
+{
+    return FormatResolved(inoutDocument,
+                          projectRoot,
+                          sourcePath,
+                          inoutCache,
+                          [&inoutEditor, &inoutDocument](const language::FormatStyle& style) {
+                              return FormatSelected(inoutEditor, inoutDocument, style);
+                          });
 }
 } // namespace ludus::editor

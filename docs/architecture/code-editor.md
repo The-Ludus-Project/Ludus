@@ -74,7 +74,7 @@ Current implementation status through M9 (originally baselined against `develop`
 | Documents | `CodeDocumentHost` seam with UTF-8 edits, `CodeEditSet`, revisions and one owner history; file, script and render-graph package hosts; preview tabs and split groups; recovery journal and EditorConfig | — |
 | Syntax | Tree-sitter syntax service (8 languages) with async packed UTF-16 tokens, lexical fallback, folding, outline, breadcrumbs and sticky scroll | — |
 | Semantics | Generic `LanguageClient` LSP 3.17 client with `slangd`, `luslc lsp`, `luau-lsp` and `clangd` profiles: completion, resolve, snippets, signature help, hover, live analysis diagnostics, semantic tokens, inlay hints, rename, code actions, references | Luau asset/entity references ([#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013)) |
-| Formatting | Format Document with pinned `clang-format` (Slang/C++), StyLua (Luau, via Myers line diff) and in-process LUSL formatting | Format on save / format selection |
+| Formatting | Format Document with pinned `clang-format` (Slang/C++), StyLua (Luau, via Myers line diff) and in-process LUSL formatting; Format Selection or Statement for LUSL | Format on save; format selection for Slang ([#4196](https://github.com/The-Ludus-Project/Ludus/issues/4196)) and other languages |
 | Diagnostics | Compiler/build markers anchored through edits, live analysis layer, distinct gutter/ruler shapes, accessible announcements, out-of-date marking, Error List navigation | — |
 | Debugging | Scripts work area for Luau over GameHost, Native Debugger for supervised GameHost with `lldb-dap`; see [Debugging Live Play](../development/code-editor.md#debugging-live-play) | — |
 | Change markers | Myers diff in `FoundationContainers` (`sequence_diff.hpp`), async `git show HEAD:<path>`, gutter/overview markers, keyboard-accessible peek and single-undo Revert Change | — |
@@ -249,7 +249,7 @@ First languages:
 
 | Language | Grammar | Language server | Formatter | Debugger |
 | --- | --- | --- | --- | --- |
-| Slang (`.slang`, `.slangh`) | `tree-sitter-slang` | `slangd` from the project's Slang SDK | clang-format (existing profile) | — (GPU debugging stays in [graphics debugging](graphics-debugging.md)) |
+| Slang (`.slang`, `.slangh`) | `tree-sitter-slang` | `slangd` from the project's Slang SDK | clang-format through the [Slang adapter](shader-formatting.md#slang-adapter) | — (GPU debugging stays in [graphics debugging](graphics-debugging.md)) |
 | LUSL (`.lusl`, `.luslh`) | Ludus-owned `tree-sitter-lusl` with a lexical fallback from the compiler's keyword table ([ADR 0026 amendment](../decisions/0026-tree-sitter-syntax-dependency.md#amendment-the-lusl-grammar)) | `luslc lsp` from the project SDK; in process in the browser | In-process `FormatSource` | — |
 | Luau (`.luau`) | `tree-sitter-luau` | `luau-lsp` with `contract.d.luau` | StyLua | Luau adapter over GameHost |
 | C and C++ | `tree-sitter-c`, `tree-sitter-cpp` | clangd from the pinned LLVM | clang-format | `lldb-dap` from the pinned LLVM |
