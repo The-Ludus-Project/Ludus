@@ -78,6 +78,9 @@ FOLLOW_UP_JOB = "Start the follow-up workflows"
 FOLLOW_UP_INTERVAL_SECONDS = 10
 FOLLOW_UP_WAIT_SECONDS = 4 * 60
 RETRY_DELAY_SECONDS = 5 * 60
+# The commit status a batch leaves on the commit it promoted. ci_scope.py reads it, so that
+# a night on that commit runs only the analysis batches leave out.
+VALIDATION_STATUS = "Batch validation"
 # A scheduled tick that starts this soon after a batch lost jobs for lack of a runner
 # captures nothing, so the retry can finish that candidate. Longer than the delay
 # plus the retry job's own queueing; past it, the retry is taken to have failed.
@@ -335,6 +338,19 @@ def promote(client: GitHub, root: Path, base: str, candidate: str, results: dict
     if not client.is_ancestor(base, candidate) or not client.is_ancestor(candidate, client.head("develop")):
         raise BatchError("The tested candidate must descend from main and remain in develop's history.")
     push_fast_forward(root, f"https://github.com/{client.repository}.git", base, candidate, client.token)
+
+
+def record_validation(client: GitHub, candidate: str, run_id: int) -> None:
+    """Mark the promoted commit as validated by this batch run."""
+    if client.head("main") != validate_sha(candidate):
+        raise BatchError("main does not point to the candidate; its validation is not recorded.")
+    # Thanks to GitHub, "REST API endpoints for commit statuses", Create a commit status:
+    # https://docs.github.com/en/rest/commits/statuses#create-a-commit-status
+    client.request(f"statuses/{candidate}", "POST", {
+        "state": "success", "context": VALIDATION_STATUS,
+        "target_url": f"https://github.com/{client.repository}/actions/runs/{int(run_id)}",
+        "description": "Every batch suite passed on this commit.",
+    })
 
 
 def cache_family(key: str) -> str | None:
@@ -1063,7 +1079,7 @@ def scheduled_retry_check() -> int | None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("snapshot", "promote", "prune-caches", "watch", "retry-runners",
-                                            "start-follow-ups", "await-attempt"))
+                                            "start-follow-ups", "await-attempt", "record-validation"))
     parser.add_argument("--retry", action="store_true")
     parser.add_argument("--base", default="")
     parser.add_argument("--candidate", default="")
@@ -1114,6 +1130,9 @@ def main() -> int:
                 raise BatchError("some follow-up workflows did not start; dispatch them on main by hand.")
         elif arguments.command == "await-attempt":
             await_attempt(client, int(os.environ["BATCH_RUN_ID"]), int(os.environ["BATCH_RUN_ATTEMPT"]))
+            return 0
+        elif arguments.command == "record-validation":
+            record_validation(client, arguments.candidate, int(os.environ["GITHUB_RUN_ID"]))
             return 0
         elif arguments.command == "prune-caches":
             deleted, failures = prune_caches(client, os.environ["GITHUB_REF"])
