@@ -75,8 +75,9 @@ The goal is to turn a knife into a slit by duplicating and moving a World
 entity, keeping the shader and its bindings unchanged. The Editor already
 [creates shared headers](../development/render-graph-authoring.md#create-a-shared-shader-file)
 and [reflects buffer records](../development/render-graph-authoring.md#size-an-ordered-buffer-from-a-shader-struct).
-[Project tags and World queries](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches)
-and [SDK host packing](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values)
+[Project tags and World queries](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches),
+[SDK host packing](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values)
+and [SDK publication across frames](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
 are available. The [World optical queries](../development/render-graph-authoring.md#resolve-world-optical-geometry)
 and [viewport controls](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)
 use the existing Virtual Detector as the passive frame. World Data mapping

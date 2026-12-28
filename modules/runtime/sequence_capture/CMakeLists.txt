@@ -1,4 +1,4 @@
-# Ludus::RuntimeSequenceCapture: camera-only sequence capture preflight, the one-frame-in-flight
+# Ludus::RuntimeSequenceCapture: sequence capture preflight, the one-frame-in-flight
 # image runner with its committed-frame manifest, and the raster producer over RasterViewport
 # (docs/architecture/sequencer-cinematics.md). Native only; no Qt or editor dependency.
 add_library(ludus_runtime_sequence_capture STATIC src/plan.cpp src/runner.cpp src/raster.cpp

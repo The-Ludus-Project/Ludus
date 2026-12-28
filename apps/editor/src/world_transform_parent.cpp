@@ -195,6 +195,29 @@ math::TransformTRS WorldDocument::GetHingeToWorld(QString key) const
     return result;
 }
 
+QJsonObject WorldDocument::MakeBoundPlacement(const QJsonObject& binding, const QJsonObject& components)
+{
+    const QJsonObject values = components.value(binding.value("component"_L1).toString()).toObject();
+    if (binding.isEmpty() == true || values.isEmpty() == true)
+    {
+        return {};
+    }
+    // The preview descriptor's binding names each semantic transform property under "properties".
+    const QJsonObject properties = binding.value("properties"_L1).toObject();
+    const auto readAxes = [&](const QString& prefix) {
+        QJsonArray axes;
+        for (const QChar axis : {'x'_L1, 'y'_L1, 'z'_L1})
+        {
+            axes.append(values.value(properties.value(prefix + axis).toString()));
+        }
+        return axes;
+    };
+    return {{"basis"_L1, QJsonArray{1, 0, 0, 0, 1, 0, 0, 0, 1}},
+            {"position"_L1, readAxes({})},
+            {"rotation"_L1, readAxes(QStringLiteral("r"))},
+            {"scale"_L1, readAxes(QStringLiteral("s"))}};
+}
+
 QJsonObject WorldDocument::GetObjectPlacement(const QJsonObject& entity) const
 {
     if (CanParentTransform(entity) == false)

@@ -2166,8 +2166,9 @@ Inspect `Code`, `Repair`, `Field` and `Row` before retrying. Pass the active
 target key on every pack. Rebuild the host when the interface identity
 changes, even for a reorder that preserves stride. This operation ends at
 host bytes. To keep them current, [refresh World Data after World transforms](#refresh-world-data-after-world-transforms).
-Live upload and active-count ports have
-[separate delivery steps](../architecture/render-graph-authoring.md#world-data-delivery).
+To draw them, [publish them to the GPU](#publish-world-data-across-frames-in-flight).
+Named active-count ports have a
+[separate delivery step](../architecture/render-graph-authoring.md#world-data-delivery).
 
 The installed SDK regression in `tests/sdk_consumer/world_records` checks
 the exact bytes of two edges and a mixed record. After building that
@@ -2260,9 +2261,127 @@ the World query does.
 
 `modules/runtime/world_data/tests` drives the session from a fixed-tick host
 loop and compares each settled version with a full extraction. The installed
-fixture is `tests/sdk_consumer/world_data.cpp`. Editor declarations and GPU
-upload have [separate delivery steps](../architecture/render-graph-authoring.md#world-data-delivery),
+fixture is `tests/sdk_consumer/world_data.cpp`. Editor declarations have a
+[separate delivery step](../architecture/render-graph-authoring.md#world-data-delivery),
 so no Editor preview uses the session yet.
+
+### Publish World Data across frames in flight
+
+Use `WorldDataPublisher` to draw the records of a `WorldDataSession` while
+earlier frames still read older ones. It uploads into buffers that nothing
+reads and exposes a snapshot only when all of its inputs are complete. Link
+`Ludus::WorldDataPublication` and include
+`<ludus/runtime/world_data_publication/publisher.hpp>`. The device must admit
+compute storage.
+
+Between frames, call `Submit` after every `Present`, then `Advance`. Draw every
+view from `GetSnapshot`.
+
+```cpp
+using namespace ludus::runtime::world_data;
+using ludus::runtime::variables::Progress;
+using SnapshotOwner = ludus::foundation::SharedPtr<const WorldDataSnapshot>;
+
+bool PublishKnives(const WorldDataSession& session, WorldDataPublisher& inoutPublisher, SnapshotOwner& outSnapshot)
+{
+    const WorldDataRecords records = session.GetRecords(0);
+    if (inoutPublisher.Submit({.Revision = session.GetRevision(), .Records = {&records, 1}}) == Progress::Denied)
+    {
+        return false;
+    }
+    if (inoutPublisher.Advance() == Progress::Blocked)
+    {
+        ReportToUser(inoutPublisher.GetStatus().Message);
+    }
+    outSnapshot = inoutPublisher.GetSnapshot();
+    return outSnapshot.Get() != nullptr;
+}
+```
+
+`ReportToUser` stands for the host's own error display. A Blocked result
+keeps the previous snapshot, so the function still returns something to draw.
+
+Import `GetStream(i).Buffer` with `ImportGraphBuffer` and bind it as read-only
+storage. It starts with the 16-byte `WorldDataBufferHeader`, then the packed
+records. Bound shader loops by its active count. Later rows can hold bytes of an
+older version. An empty selection still has a valid buffer with a count of zero.
+Never write the buffer.
+
+A browser validates new bindings asynchronously, so `CreateBindingSet` can return
+Pending. Keep the snapshot together with the bindings that name its buffer, poll
+them and draw both once they are Ready. Publication continues meanwhile.
+
+Hold the snapshot until the view has submitted its frame. The device keeps the
+buffer alive for the GPU after that. A capture that must repeat keeps its own
+owner. `GetRevision` returns the World revision of the snapshot, and `FindRow`
+maps an entity to its row in that version.
+
+#### Match the scene inputs
+
+A snapshot also carries versions of the visibility, light and sensor inputs of
+the same World revision. The host prepares them.
+
+1. Pass the versions that already represent the revision in `SceneInputs`, in
+   `WorldSceneInput` order.
+2. Read `GetPreparation` and start the work for each input it marks as missing.
+3. Report each result with `CompleteSceneInput` or `FailSceneInput` and the
+   preparation's `Id`. A result for a replaced preparation returns Stale. A
+   version that does not represent the revision returns Denied.
+
+Derive from `WorldSceneInputResource` to keep an input's resources alive as long
+as its snapshots. In `IsSceneInputRequired`, turn off inputs that no graph reads.
+All three are required by default.
+
+#### Read the outcome
+
+| `Advance` | Meaning | Next step |
+| --- | --- | --- |
+| Ready | The newest submission is drawable | Draw |
+| Pending | `GetStatus().Wait` names what is missing | Draw the last snapshot and call again next frame |
+| Blocked | `GetStatus()` has the cause, stream, byte counts and repair | Draw the last snapshot. Repair, then submit again or call `Retry` |
+
+At most two submissions are held. The one being prepared always finishes, and
+newer ones replace the one that waits. Continuous edits therefore cannot starve
+publication. After a lost device there is nothing to draw. Create a new device,
+call `Restore` and submit again.
+
+#### Choose the bounds
+
+- Keep `BackingsPerStream` at least one above the number of different versions
+  that views and captures hold at once. With fewer, publication waits for one to
+  be released.
+- `MaxBufferBytes` covers all buffers, including pinned ones.
+- `MergeBytes` trades bytes for latency. Changes closer than this share a
+  transfer, because transfers into one buffer run one after another. Zero writes
+  only changed rows.
+- `MaxTransfers` leaves upload ring slots for other work.
+
+`GetCounters` reports bytes written, the bytes that full uploads would write,
+transfers, waits and the latency in polls and nanoseconds. Set
+`ShouldUploadInFull` to compare the two paths.
+
+These runs move eight of 2,048 records of 32 bytes per World frame, delete one
+and restore it, and draw 90 frames. `MergeBytes` is 1,024. Vulkan runs on
+llvmpipe (Mesa 25.2.8) and polls once per millisecond. WebGPU runs on SwiftShader
+in Chromium 159 and polls once per animation frame.
+
+| Backend | Upload | Submissions | Snapshots | Bytes written | Same snapshots in full | Transfers | Longest latency |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Vulkan | Full | 90 | 29 | 1,900,752 | 1,900,752 | 26 | 5 polls, 8.2 ms |
+| Vulkan | Changed rows | 90 | 27 | 473,808 | 1,769,680 | 59 | 7 polls, 8.9 ms |
+| WebGPU | Full | 181 | 34 | 2,228,640 | 2,228,640 | 31 | 9 polls, 134 ms |
+| WebGPU | Changed rows | 181 | 31 | 551,216 | 2,032,016 | 72 | 10 polls, 153 ms |
+
+Changed rows write 27% of the bytes and need more transfers. The times describe
+these loops on software adapters, not a physical GPU.
+
+`tests/sdk_consumer/world_data_publication.cpp` is that run. Two views digest
+the buffers in a compute shader, and the host compares each digest with the
+bytes that it extracted. The browser runs the same source through
+`tests/sdk_consumer/world-data-publication-browser-test.mjs`. `modules/runtime/world_data_publication/tests` controls
+when each transfer and frame completes, so it covers late completion,
+cancellation, exhausted buffers and device loss without a GPU.
+[Hardware coverage](gpu-coverage-ledger.md#ledger) is tracked per backend.
 
 ### Access an ordered Buffer by port name
 
@@ -13900,7 +14019,8 @@ Ctrl is shown below (Qt's native shortcut mapping):
 | Duplicate selected lines, or current line | Ctrl+D |
 | Move selected/current lines | Alt+Up / Alt+Down |
 | Delete selected/current lines | Ctrl+Shift+K |
-| Format shader document (native desktop) | Ctrl+Shift+I |
+| Format shader document | Ctrl+Shift+I |
+| Format selection or statement (LUSL) | Alt+Shift+F |
 | Increase / decrease text size | Platform Zoom In / Zoom Out shortcuts |
 | Reset text size to 13 points | Ctrl+0 |
 | Next / previous diagnostic in the current source | F8 / Shift+F8 |
@@ -14134,6 +14254,25 @@ and restores its selection. Save publishes accepted draft text without an Apply
 step; external-file conflicts preserve it. An oversized/invalid edit restores the
 last accepted text without blocking later navigation or adding an undo item.
 Existing UTF-8 BOMs, Unicode text and CRLF line endings survive ordinary edits.
+
+#### Format shader source
+
+In a LUSL source, put the caret in a statement and press Alt+Shift+F, or choose
+**Format Selection or Statement** in the source context menu. With a selection,
+the command formats the complete statements or declarations in it. With several
+cursors, it formats each one's statement. **Format Document** formats the whole
+file. Both keymap profiles use these shortcuts, and you can change them.
+
+Only whitespace changes. Each cursor and selection stays with its code, folds
+and scroll position are kept, and one Undo restores the previous layout.
+
+When a selection starts or ends inside a statement, nothing changes and a menu
+opens at the selection. **Expand to Statement** and **Select Enclosing
+Declaration** highlight what they would format; choose one, or press Escape.
+Formatting a read-only generated source shows a button that opens the file it
+came from.
+
+LUSL formatting is built in. The rest of this section covers Slang.
 
 On native desktop, use **Format Document** in the source context menu or its
 shortcut. It requires the pinned `clang-format` version in

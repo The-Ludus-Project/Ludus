@@ -39,13 +39,17 @@ CodeConflictBanner::CodeConflictBanner(QWidget* parentOrNull) : QFrame(parentOrN
     mKeepMine->setObjectName(QStringLiteral("codeConflictKeepMine"));
     mReload = new QPushButton(tr("Reload"), this);
     mReload->setObjectName(QStringLiteral("codeConflictReload"));
+    mOwner = new QPushButton(this);
+    mOwner->setObjectName(QStringLiteral("codeOpenOwner"));
     layout->addWidget(mCompare);
     layout->addWidget(mKeepMine);
     layout->addWidget(mReload);
+    layout->addWidget(mOwner);
 
     connect(mCompare, &QPushButton::clicked, this, &CodeConflictBanner::CompareRequested);
     connect(mKeepMine, &QPushButton::clicked, this, &CodeConflictBanner::KeepMineRequested);
     connect(mReload, &QPushButton::clicked, this, &CodeConflictBanner::ReloadRequested);
+    connect(mOwner, &QPushButton::clicked, this, &CodeConflictBanner::OwnerRequested);
 
     Dismiss();
 }
@@ -56,6 +60,7 @@ void CodeConflictBanner::setActionsVisible(bool isVisible)
     mCompare->setVisible(isVisible);
     mKeepMine->setVisible(isVisible);
     mReload->setVisible(isVisible);
+    mOwner->setVisible(false);
 }
 
 void CodeConflictBanner::ShowConflict(const QString& fileName)
@@ -84,6 +89,13 @@ void CodeConflictBanner::ShowExplanation(const QString& explanation)
     mMessage->setText(explanation);
     setActionsVisible(false);
     setVisible(true);
+}
+
+void CodeConflictBanner::ShowOwner(const QString& explanation, const QString& owner)
+{
+    ShowExplanation(explanation);
+    mOwner->setText(tr("Open %1").arg(owner));
+    mOwner->setVisible(explanation.isEmpty() == false && owner.isEmpty() == false);
 }
 
 void CodeConflictBanner::Dismiss()

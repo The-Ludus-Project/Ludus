@@ -10,7 +10,7 @@ namespace ludus::graphics::rhi::backend
 {
 extern StartupError ImmediateError;
 extern foundation::uint32 PendingToken;
-extern bool SelectionSupported;
+extern bool IsSelectionSupported;
 extern FrameStatus NextFrame;
 extern Backend ActiveKind;
 extern foundation::usize DeviceOwners;
@@ -59,7 +59,7 @@ void PrepareReference()
     backend::ImmediateError = StartupError::None;
     backend::NextFrame = FrameStatus::Ready;
     backend::ActiveKind = Backend::Vulkan;
-    backend::SelectionSupported = true;
+    backend::IsSelectionSupported = true;
 }
 struct NativeSession final
 {

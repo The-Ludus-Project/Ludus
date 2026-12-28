@@ -340,7 +340,10 @@ void HostSession::handleScriptDebug(const Message& command, uint64 requestId) no
 {
     uint64 extension = 0;
     std::string_view payload;
-    if (mState != PlayState::Running || command.GetUint("extension", extension) == false ||
+    // Under Editor Pause the debugger only finishes a suspended script; it does not start new work.
+    const bool isDebuggerAvailable =
+        mState == PlayState::Running || (mState == PlayState::Paused && mIsScriptPaused == true);
+    if (isDebuggerAvailable == false || command.GetUint("extension", extension) == false ||
         extension != SCRIPT_DEBUG_EXTENSION_VERSION || command.GetStringView("payload", payload) == false ||
         payload.empty() == true || payload.size() > MAX_SCRIPT_DEBUG_PAYLOAD_BYTES ||
         protocol::ValidUtf8(payload) == false ||
@@ -368,6 +371,12 @@ void HostSession::handleScriptDebug(const Message& command, uint64 requestId) no
     }
     mIsScriptPaused = paused != 0;
     EmitCommandResult(requestId, CommandStatus::Ok, {reinterpret_cast<const char*>(output.GetData()), written});
+    if (mState == PlayState::Paused && mIsScriptPaused == false)
+    {
+        // The finished invocation is a Step's tick or a render-only Update. Account for it here in an Update of
+        // the same kind, so a Step, Resume or Reload already queued behind this command starts from the next tick.
+        stepFrame();
+    }
 }
 
 void HostSession::handleReloadAsset(const Message& command, uint64 requestId) noexcept
@@ -431,6 +440,17 @@ void HostSession::handlePause(uint64 requestId) noexcept
 {
     if (mState == PlayState::Running)
     {
+        // A tick finished by the debugger in this control pump still needs its advancing Update. Run it before
+        // the work gate and Quiesce, so it completes under the same conditions as the rest of the tick.
+        if (settleInterruptedTick() == false)
+        {
+            EmitCommandResult(requestId,
+                              mIsScriptPaused == true ? CommandStatus::Busy : CommandStatus::InvalidRequest,
+                              mIsScriptPaused == true
+                                  ? "tick stopped at another script breakpoint; use script-debug resume or Stop"
+                                  : "update failed before pause");
+            return;
+        }
         mServices.GateWork();
         // Quiesce is a reload-capability callback; a mandatory-only module
         // may lack it. Host-level pause still stops simulation advance via
@@ -500,6 +520,13 @@ void HostSession::handleStep(uint64 requestId) noexcept
     {
         mIsStepRequested = true;
         stepFrame();
+        if (mIsScriptPaused == true)
+        {
+            EmitCommandResult(requestId,
+                              CommandStatus::Busy,
+                              "step stopped at a script breakpoint; script-debug resume finishes its tick, or Stop");
+            return;
+        }
         EmitCommandResult(requestId,
                           mState == PlayState::Failed ? CommandStatus::InvalidRequest : CommandStatus::Ok,
                           mState == PlayState::Failed ? "step failed" : "stepped");

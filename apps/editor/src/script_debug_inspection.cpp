@@ -187,8 +187,8 @@ void ScriptWorkspace::sendDebugExecution(const QString& command)
 void ScriptWorkspace::stepOverNode()
 {
     const PlaySnapshot& play = Controller_->PlayState();
-    if (Graph_ == false || play.Phase != PlayPhase::Running || play.ScriptBusy == true || play.ScriptPaused == false ||
-        play.DebuggerStopped == true || mNodeStep.Run.isEmpty() == false || MapsMatch() == false ||
+    if (Graph_ == false || play.CanDebugScripts() == false || play.ScriptBusy == true || play.ScriptPaused == false ||
+        mNodeStep.Run.isEmpty() == false || MapsMatch() == false ||
         play.ScriptStatus.value(QStringLiteral("package")) != Evidence_.value(QStringLiteral("key")))
     {
         return;
@@ -231,8 +231,7 @@ bool ScriptWorkspace::advanceNodeStep(const QString& run, bool hasCookedSource)
     const QJsonObject frame = GetTopFrame(status);
     const QString source = frame.value(QStringLiteral("source")).toString();
     const QString node = frame.value(QStringLiteral("node")).toString();
-    if (mNodeStep.Run != run || hasCookedSource == false || Graph_ == false || play.Phase != PlayPhase::Running ||
-        play.DebuggerStopped == true)
+    if (mNodeStep.Run != run || hasCookedSource == false || Graph_ == false || play.CanDebugScripts() == false)
     {
         mNodeStep = {};
         return false;
@@ -266,7 +265,7 @@ bool ScriptWorkspace::advanceNodeStep(const QString& run, bool hasCookedSource)
     QTimer::singleShot(0, this, [this, run, stop]() {
         const PlaySnapshot& current = Controller_->PlayState();
         if (mNodeStep.Run == run && mNodeStep.Stop == stop && current.ScriptBusy == false &&
-            current.Phase == PlayPhase::Running && current.DebuggerStopped == false && current.ScriptPaused == true &&
+            current.CanDebugScripts() == true && current.ScriptPaused == true &&
             current.ScriptStatus.value(QStringLiteral("stop")).toString() == stop && MapsMatch() == true)
         {
             sendDebugExecution(QStringLiteral("next"));
@@ -284,7 +283,9 @@ void ScriptWorkspace::refreshDebugInspection()
     const QString run = QString::number(play.Epoch) + QLatin1Char('/') + play.Generation + QLatin1Char('/') + package +
                         QLatin1Char('/') + execution + QLatin1Char('/') +
                         status.value(QStringLiteral("session")).toString();
-    const bool isLive = play.Phase == PlayPhase::Running && play.DebuggerStopped == false;
+    const bool isLive = play.CanDebugScripts();
+    // Editor Pause without a suspended script keeps installed breakpoints but accepts no debugger command.
+    const bool isHeld = isLive == false && play.DebuggerStopped == false && play.Phase == PlayPhase::Paused;
     if (run != mDebugRun)
     {
         mDebugRun = run;
@@ -379,12 +380,14 @@ void ScriptWorkspace::refreshDebugInspection()
     {
         const foundation::int32 anchoredLine =
             point.Anchor.isNull() == false ? point.Anchor.blockNumber() + 1 : point.Line;
-        const bool isVerified = isLive == true && hasCookedSource == true && point.IsInstalled == true &&
-                                point.IsPending == false && point.ResolvedLine > 0;
+        const bool isVerified = (isLive == true || isHeld == true) && hasCookedSource == true &&
+                                point.IsInstalled == true && point.IsPending == false && point.ResolvedLine > 0;
         const QString description =
-            isLive == false            ? QStringLiteral("Start Live Play to bind this breakpoint.")
-            : hasCookedSource == false ? QStringLiteral("Save, cook, and reload the active script to bind.")
-            : point.IsPending == true  ? QStringLiteral("Waiting for the GameHost breakpoint reply.")
+            isLive == false && isHeld == false ? QStringLiteral("Start Live Play to bind this breakpoint.")
+            : hasCookedSource == false         ? QStringLiteral("Save, cook, and reload the active script to bind.")
+            : isHeld == true && point.IsPending == true
+                ? QStringLiteral("Resume Live Play to apply this breakpoint change.")
+            : point.IsPending == true                 ? QStringLiteral("Waiting for the GameHost breakpoint reply.")
             : point.BindingMessage.isEmpty() == false ? point.BindingMessage
             : isVerified == true
                 ? QStringLiteral("Luau resolved line %1 → %2").arg(anchoredLine).arg(point.ResolvedLine)
@@ -418,8 +421,12 @@ void ScriptWorkspace::refreshDebugInspection()
                                     ? QStringLiteral("Luau · ") + outcome
                                     : QStringLiteral("Luau · Waiting for a script invocation to pause.");
         mDebugInspection->Clear(play.ScriptMessage.isEmpty() == false ? play.ScriptMessage
-                                : isLive == true ? waiting
-                                                 : QStringLiteral("Luau · Start Live Play to debug scripts."));
+                                : isLive == true                      ? waiting
+                                : isHeld == true
+                                    ? QStringLiteral("Luau · Live Play is paused with no script stopped. Step to a "
+                                                     "script breakpoint, or Resume, to debug scripts.") +
+                                          (outcome.isEmpty() == false ? QStringLiteral(" · ") + outcome : QString())
+                                    : QStringLiteral("Luau · Start Live Play to debug scripts."));
         Text_->SetDebugLocation(0, {});
     }
     else
@@ -559,8 +566,8 @@ void ScriptWorkspace::queueBreakpoint(const QString& path, foundation::int32 req
     const QString run = mDebugRun;
     QTimer::singleShot(0, this, [this, path, requestedLine, isTemporaryRemoval, run]() {
         const PlaySnapshot& current = Controller_->PlayState();
-        if (mDebugRun != run || current.ScriptBusy == true || current.Phase != PlayPhase::Running ||
-            current.DebuggerStopped == true || mPendingBreakpointPath.isEmpty() == false)
+        if (mDebugRun != run || current.ScriptBusy == true || current.CanDebugScripts() == false ||
+            mPendingBreakpointPath.isEmpty() == false)
         {
             return;
         }

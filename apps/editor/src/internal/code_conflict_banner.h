@@ -35,6 +35,9 @@ public:
     }
     /// Show a read-only or degraded-mode explanation with no resolution actions.
     void ShowExplanation(const QString& explanation);
+    /// Show why a generated source cannot be changed, with a button that opens `owner`, the
+    /// editable file it comes from. An empty `owner` shows the explanation alone.
+    void ShowOwner(const QString& explanation, const QString& owner);
     /// Hide the bar; called after a resolution or when the document is clean.
     void Dismiss();
 
@@ -45,6 +48,8 @@ Q_SIGNALS:
     void KeepMineRequested();
     /// The user chose to discard the draft and reload the external change.
     void ReloadRequested();
+    /// The user asked to open the editable owner named by ShowOwner.
+    void OwnerRequested();
 
 private:
     void setActionsVisible(bool isVisible);
@@ -54,6 +59,7 @@ private:
     QPushButton* mCompare;
     QPushButton* mKeepMine;
     QPushButton* mReload;
+    QPushButton* mOwner;
     bool mIsShowingConflict = false;
 };
 } // namespace ludus::editor
