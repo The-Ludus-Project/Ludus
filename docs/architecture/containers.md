@@ -1898,15 +1898,17 @@ occurrences are:
    STL types *are* the point of that translation unit, which is not part of the
    engine build graph.
 2. **Third-party / vendor / generated code** — code Ludus does not own.
-3. **Private Crashpad ABI adapter** — `apps/editor/src/crash_capture_macos.mm`
+3. **Private Crashpad ABI adapters** — `apps/editor/src/crash_capture_macos.mm`
    constructs exactly the `std::vector` argument/result types required by
    Crashpad's external-handler/database API, as scoped in
    [ADR 0003](../decisions/0003-standard-library-usage-policy.md#ludus-owned-runtime-facilities).
-   The adapter does not expose these containers or use them as Ludus storage.
+   The Linux World demo adapter in `tests/sdk_consumer/world_linux/crash_reporting.cpp`
+   uses the same exception for the argument list required by `StartHandler`.
+   Neither adapter exposes these containers or uses them as Ludus storage.
    The bundled handler's entry point, `apps/editor/src/crash_handler_main.cpp`,
    has the same scope. It uses the `HandlerMain` source list and the snapshot
    results of `Modules()` and `AnnotationObjects()`.
-   This macOS editor boundary never enters the engine, SDK or browser.
+   This private application boundary never enters the engine, SDK or browser.
 
 There is **no** "convenience", "cold path", "filesystem-related", "test-only",
 "temporary", or "will be rewritten later" exception. The element type being a
@@ -1963,7 +1965,7 @@ The original audit retained two categories of exceptions:
 - `containers/benchmarks/array_bench.cpp` — `std::vector`/`std::array`
   comparison baselines. Their whole purpose is to benchmark against the STL, and
   the translation unit is not in the engine build graph.
-- The macOS Editor's private Crashpad ABI adapter, limited to upstream
+- The private Crashpad ABI adapters and handler, limited to upstream
   argument/result types under ADR 0003 (§34.3).
 
 The later first-party `std::vector` uses found by the 2026-10-06 review were

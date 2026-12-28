@@ -92,6 +92,8 @@ constexpr core::StaticArray OPTIONS = {
     Option{"SortIncludes.Enabled", "false", Kind::Boolean},
     Option{"IncludeBlocks", "Preserve", Kind::Choice, "Preserve|Merge|Regroup"},
     Option{"Ludus.Inheritance.UnsupportedOptions", "Warn", Kind::Choice, "Warn|Ignore|Error"},
+    // clang-format formats Slang. ClangFormat keeps a repository's .clang-format in charge of it.
+    Option{"Ludus.Slang.StyleSource", "Shader", Kind::Choice, "Shader|ClangFormat"},
     Option{"Ludus.Wrapping.MaxAlignmentColumn", "80", Kind::Number},
     Option{"Ludus.Wrapping.PreferFewerLines", "true", Kind::Boolean},
     Option{"Ludus.Wrapping.PreferInlineAssignmentOnTie", "true", Kind::Boolean},

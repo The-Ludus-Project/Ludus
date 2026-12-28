@@ -205,6 +205,9 @@ engine code. Discuss such cases in the PR before adding them.
   `cmake/`, with `./scripts/check --format-changed --base origin/develop --fix`
   (omit `--fix` to verify). It selects the same changed files and uses the same
   formatter wrapper as CI's `source_policy.py --clang-format`.
+- The editor, these checks and the installed SDK format Slang through one adapter,
+  `scripts/python/ludus_tools/slang_format.py`. Fix a Slang layout defect there and
+  add its case to `tests/slang_format/cases.json`. Never send LUSL to clang-format.
 - Designated initializers may be compact (`value = { .A = 0, .B = 1 };`).
   Multiline initializers put the opening brace on its own line, with one member
   per line and a trailing comma. Never use `value = {` followed by multiline

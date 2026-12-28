@@ -512,8 +512,9 @@ RunResult HostSession::presentFrame(FramePresenter& inoutPresenter) noexcept
         return inoutPresenter.Present(mFrames.GetRender());
     }
     // Extraction reads the completed World of this iteration's updates. A full pool defers it, and the
-    // loop keeps polling instead of waiting for a slot.
-    if (mState == PlayState::Running || mState == PlayState::Paused)
+    // loop keeps polling instead of waiting for a slot. A suspended script leaves part of a tick in the
+    // instance, so nothing is extracted until a resumed Update completes; earlier snapshots still advance.
+    if (mIsScriptPaused == false && (mState == PlayState::Running || mState == PlayState::Paused))
     {
         static_cast<void>(mWorld.Extract(mActive.Table(), *mInstanceOrNull, mActiveGeneration));
     }

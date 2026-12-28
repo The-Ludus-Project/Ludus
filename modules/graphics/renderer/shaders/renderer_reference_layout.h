@@ -244,6 +244,8 @@
 // the pixel's dispatch status, word 2 indirect transport plus its validation failure code.
 #define LUDUS_REFERENCE_SUM_WORDS 3
 #define LUDUS_REFERENCE_PIXEL_WORDS 6
+// Strand kernels append the next ray, throughput and identity to the two sum planes.
+#define LUDUS_REFERENCE_STRAND_CONTINUATION_WORDS 3
 
 // Status words written by the reduction pass: (minimum samples, maximum samples,
 // committed pixels, invalid pixels), (closest, visibility, null BSDF, roulette),

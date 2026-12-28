@@ -53,14 +53,16 @@ function(ludus_editor_add_crash_capture)
     # Treat upstream includes as system headers, without hiding first-party warnings.
     get_target_property(crashpad_includes crashpad_interface INTERFACE_INCLUDE_DIRECTORIES)
     set_property(TARGET crashpad_interface PROPERTY INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${crashpad_includes}")
-    add_library(ludus_editor_crash_capture STATIC
-        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/crash_capture_macos.mm")
-    target_include_directories(ludus_editor_crash_capture PRIVATE
-        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src")
-    target_link_libraries(ludus_editor_crash_capture PRIVATE
-        crashpad::client crashpad::interface Ludus::FoundationBase "-framework Foundation"
-        ludus_editor_crash_diagnostics)
-    ludus_apply_project_defaults(ludus_editor_crash_capture)
+    if(APPLE)
+        add_library(ludus_editor_crash_capture STATIC
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/crash_capture_macos.mm")
+        target_include_directories(ludus_editor_crash_capture PRIVATE
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src")
+        target_link_libraries(ludus_editor_crash_capture PRIVATE
+            crashpad::client crashpad::interface Ludus::FoundationBase "-framework Foundation"
+            ludus_editor_crash_diagnostics)
+        ludus_apply_project_defaults(ludus_editor_crash_capture)
+    endif()
     # Upstream's handler plus the out-of-process diagnostics postprocessor (src/crash_handler_main.cpp). It is
     # bundled as ludus_crash_handler in place of crashpad_handler and links the same upstream libraries.
     add_executable(ludus_crash_handler "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/crash_handler_main.cpp")

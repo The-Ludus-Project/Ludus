@@ -21,6 +21,7 @@ from .package_verify import MAX_MANIFEST, file_digest, inventory, verify_package
 from .release_model import canonical, fail, load_release, sha256, string
 from .resolve import assert_stamp_unchanged, write_stamp
 from .sdkstore import SdkStore
+from .world_graph_tools import WorldGraphTools
 
 
 def _version(value: str) -> str:
@@ -176,8 +177,9 @@ def package_project(project: Path, *, profile: str, version: str, store: SdkStor
         start = world_release.read_start(root) if is_world else None
         world_record = None
         if start is not None:
+            graph_tools = WorldGraphTools(resolved, world_release.EXECUTABLE)
             artifact, world_record = world_release.prepare_payload(
-                editor=editor, root=root, resolution=resolved.resolution, start=start,
+                editor=editor, root=root, resolution=resolved.resolution, start=start, graph_tools=graph_tools,
                 payload=payload, scratch=Path(temp), name=resolved.descriptor.name, runner=runner, env=env)
         else:
             artifact = _install_cmake_project(resolved, selected, payload, runner, env)
@@ -205,7 +207,6 @@ def package_project(project: Path, *, profile: str, version: str, store: SdkStor
         if (not same_release or file_digest(paths.lock_path) != lock_digest or
                 file_digest(paths.descriptor_path) != descriptor_digest or _source_state(root) != source):
             fail("project inputs changed during packaging", "Conflict")
-        assert_stamp_unchanged(build_dir, resolved.resolution)
         manifest = {"schemaVersion": 1, "profile": profile, "targetPlatform": selected.target_platform,
                     "entryPoint": selected.entry_point, "version": version, "source": source,
                     "engineLockSha256": lock_digest, "releaseConfigSha256": config_digest,
@@ -234,6 +235,9 @@ def package_project(project: Path, *, profile: str, version: str, store: SdkStor
         # Lock package publication independently of the build tree in case
         # two valid projects share a chosen output profile.
         with BuildTreeLock(package_parent):
+            assert_stamp_unchanged(build_dir, resolved.resolution)
+            if start is not None:
+                graph_tools.verify()
             if destination.exists() or destination.is_symlink():
                 if destination.is_symlink() or verify_package(destination, **verification) != verify_package(completed, **verification):
                     fail("existing package conflicts with generated package", "Conflict")

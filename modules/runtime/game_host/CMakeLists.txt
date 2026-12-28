@@ -294,7 +294,9 @@ if(LUDUS_BUILD_TESTS)
             COMMENT "Writing the hosted World presentation fixtures"
             VERBATIM)
         add_custom_target(ludus_game_host_world_fixture DEPENDS "${game_host_world_fixture}/world.luplay")
-        add_executable(ludus_game_host_world_tests tests/world_presentation_tests.cpp)
+        add_executable(ludus_game_host_world_tests
+            tests/world_presentation_tests.cpp
+            tests/script_suspension_tests.cpp)
         target_include_directories(ludus_game_host_world_tests PRIVATE
             ${game_host_private_includes} "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
         target_link_libraries(ludus_game_host_world_tests PRIVATE
