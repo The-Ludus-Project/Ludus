@@ -45,6 +45,42 @@ runtime; the shell displays a reload message. These are smoke-app limits, not a
 general game memory budget. No pthreads/SharedArrayBuffer, COOP or COEP requirement
 is introduced.
 
+## Restore the WebGPU port
+
+The browser presets, [WebGPU probe](tools/webgpu-probe.md) and
+[browser editor](browser-editor.md) use the unmodified
+[Dawn release ZIP](https://github.com/google/dawn/releases/download/v20251002.162335/emdawnwebgpu_pkg-v20251002.162335.zip)
+in `third_party/emdawnwebgpu/`. The ZIP contains the port sources and their
+license notices. A full checkout can restore this port without a network
+connection or a previous build. Other prerequisites, including Emscripten
+and Qt, still need their own installation.
+
+With the SDK and host tools installed, run the following from the repository
+root before building a standalone consumer if you cleared Emscripten's cache.
+
+```sh
+./scripts/doctor web-emscripten-development
+```
+
+Ludus checks the SDK port definition and the ZIP against `emdawnwebgpu` and
+`emdawnwebgpu_sha512` in `config/web_toolchain.json`. It repairs missing or
+modified files under `upstream/emscripten/cache/ports/emdawnwebgpu` and writes
+the URL marker Emscripten expects. The compiler and installed SDK keep using
+`--use-port=emdawnwebgpu:cpp_bindings=false`.
+
+If the ZIP is missing, Ludus tries Dawn's release URL. A checksum mismatch
+stops the build before extraction. To recover a missing or damaged ZIP,
+include `third_party/emdawnwebgpu` in any sparse checkout, then restore the
+tracked copy and retry the original build.
+
+```sh
+git restore --source=HEAD -- third_party/emdawnwebgpu/emdawnwebgpu_pkg-v20251002.162335.zip
+```
+
+When updating the port, replace the ZIP with the exact release asset,
+update both lock entries to match the SDK and rerun the port regressions
+with `python3 -m unittest discover -s scripts/python -p test_shader_probe_fetch.py`.
+
 ## Local clean-extraction test
 
 ```bash

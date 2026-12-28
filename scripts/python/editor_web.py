@@ -19,6 +19,7 @@ import urllib.request
 import editor_web_check
 import host_luslc
 import managed_venv
+from webgpu_port import prepare_webgpu_port
 from web_package import EDITOR_MAXIMUM_MEMORY_PAGES, SDK_NOTICES, PORT_NOTICES, validate_wasm
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -165,9 +166,7 @@ def sdk_environment(sdk: Path, lock: dict) -> dict:
     version = subprocess.check_output([sdk / "upstream/emscripten/em++", "--version"], env=env, text=True)
     if not re.search(rf"\b{re.escape(lock['emscripten'])}\b", version):
         raise ValueError("The editor requires Ludus's pinned Emscripten compiler.")
-    port = (sdk / "upstream/emscripten/tools/ports/emdawnwebgpu.py").read_text()
-    if f"_VERSION = '{lock['emdawnwebgpu']}'" not in port or f"SHA512 = '{lock['emdawnwebgpu_sha512']}'" not in port:
-        raise ValueError("Browser SDK WebGPU pin differs from config/web_toolchain.json.")
+    prepare_webgpu_port(ROOT, sdk / "upstream/emscripten", lock, env)
     return env
 
 
@@ -369,6 +368,8 @@ def build_editor(args, app: Path, sources: list[Path] | None = None, changed_cou
     prefix, build = tools / "qt-wasm-static", tools / "qt-static-build"
     if args.bootstrap:
         prepare_sdk(web_lock, tools)
+    env = sdk_environment(sdk, web_lock)
+    if args.bootstrap:
         if not (source / "CMakeLists.txt").is_file():
             archive = tools / "qtbase.tar.xz"
             download(qt_lock["qtbase_archive"], archive, qt_lock["qtbase_sha256"])
@@ -390,7 +391,6 @@ def build_editor(args, app: Path, sources: list[Path] | None = None, changed_cou
     if f'QT_REPO_MODULE_VERSION "{qt_lock["qt"]}"' not in (source / ".cmake.conf").read_text():
         raise ValueError("Qt source version differs from the pinned editor toolchain.")
     apply_qt_source_changes(source)
-    env = sdk_environment(sdk, web_lock)
     if args.bootstrap:
         if not (ROOT / "out/host-tools/bin/clang++").is_file():
             from engine import configure_system_tool_shims, load_tool_versions
@@ -439,6 +439,6 @@ def build_editor(args, app: Path, sources: list[Path] | None = None, changed_cou
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         print("Browser editor: " + str(error), file=sys.stderr)
         sys.exit(1)
