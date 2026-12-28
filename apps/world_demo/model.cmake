@@ -6,6 +6,11 @@ function(ludus_add_world_demo_model)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${source}/levels/first-room.world.json" "${source}/levels/second-room.world.json")
     configure_file("${source}/levels.h.in" levels.h @ONLY)
+    # The built-in actor atlas, embedded so every build of the sample draws it without a data path.
+    file(READ "${source}/sprites/actor.luspr" LUDUS_ACTOR_ATLAS HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," LUDUS_ACTOR_ATLAS "${LUDUS_ACTOR_ATLAS}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}/sprites/actor.luspr")
+    configure_file("${source}/actor_atlas_data.h.in" actor_atlas_data.h @ONLY)
 
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     set(layout "${source}/checkpoints/layout.py")

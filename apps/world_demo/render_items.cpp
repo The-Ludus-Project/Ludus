@@ -48,7 +48,8 @@ rhi::RasterStatus TryBuildFrameItems(const RenderFrame& frame,
                                      rr::Mesh quad,
                                      FrameItems& outItems,
                                      usize& outCount,
-                                     foundation::BorrowedView<const Draw> overlays) noexcept
+                                     foundation::BorrowedView<const Draw> overlays,
+                                     ActorItems actors) noexcept
 {
     if (frame.Count > MAX_RENDER_DRAWS || overlays.IsValid() == false || overlays.GetSize() > MAX_SPAWN_DUST_PARTICLES)
     {
@@ -74,11 +75,16 @@ rhi::RasterStatus TryBuildFrameItems(const RenderFrame& frame,
             }
         }
     }
+    usize itemCount = 0;
     for (usize index = 0; index < count; ++index)
     {
         const bool isOverlay = index >= frame.Count;
         const Draw& draw = isOverlay == true ? overlays[index - frame.Count] : frame.Draws[index];
-        rr::SceneItem& item = outItems[index];
+        if (actors == ActorItems::Omitted && draw.Sprite != ActorSprite::None)
+        {
+            continue;
+        }
+        rr::SceneItem& item = outItems[itemCount++];
         item = rr::SceneItem{};
         item.Geometry = quad;
         (void)TryBuildDrawTransform(draw, isOverlay == true ? 0 : index, item.Transform);
@@ -86,7 +92,7 @@ rhi::RasterStatus TryBuildFrameItems(const RenderFrame& frame,
         item.SourceId = static_cast<uint64>(index) + 1;
         item.Pass = isOverlay == true ? rr::Layer::Overlay : rr::Layer::Opaque;
     }
-    outCount = count;
+    outCount = itemCount;
     return rhi::RasterStatus::Ready;
 }
 

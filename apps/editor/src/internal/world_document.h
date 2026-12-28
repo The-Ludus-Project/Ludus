@@ -78,6 +78,17 @@ public:
     [[nodiscard]] bool Load(const QByteArray& bytes, QString& error);
     [[nodiscard]] bool New(QString& error);
     void Clear();
+    /// Name the directory that files a World refers to are relative to: the one that holds, or will hold, its file.
+    /// Not part of the document; copies keep it.
+    LUDUS_INLINE void SetDirectory(const QString& directory)
+    {
+        mDirectory = directory;
+    }
+    /// Directory passed to SetDirectory; empty for a World without a file.
+    [[nodiscard]] LUDUS_INLINE const QString& GetDirectory() const noexcept
+    {
+        return mDirectory;
+    }
     [[nodiscard]] bool Loaded() const noexcept
     {
         return Loaded_;
@@ -367,6 +378,7 @@ private:
                                        QJsonObject& outCandidate,
                                        QString& outError) const;
     QSharedPointer<const WorldPropertySession> mPropertySession;
+    QString mDirectory;
     QStringList mProjectTags;
     QJsonObject Schema_;
     QJsonObject Draft_;

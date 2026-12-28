@@ -8,11 +8,14 @@
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/graphics/renderer/overlays.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/renderer/viewport.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/raster.h>
+#include <ludus/graphics/sprites/sprite_atlas_textures.hpp>
+#include <ludus/graphics/sprites/sprites.hpp>
 namespace ludus::world_demo
 {
 /// Asynchronous Renderer setup, advanced at most one stage per Prepare call without waiting.
@@ -28,6 +31,8 @@ enum class FrameRendererStage : uint8
     Lighting,
     /// The shared unit quad is being uploaded.
     Mesh,
+    /// The sprite overlay program and the actor atlas are being uploaded.
+    Sprites,
     /// Frames can be updated and presented.
     Ready,
 };
@@ -56,6 +61,15 @@ public:
     /// @return Ready once frames can be presented, Pending while setup continues, or the
     /// Renderer's failure, after which only Reset recovers.
     [[nodiscard]] graphics::rhi::RasterStatus Prepare(graphics::rhi::DeviceHandle device) noexcept;
+    /// Draw Update's sprites from this atlas. Without one, actors stay flat quads.
+    /// @param atlas Valid atlas; its bytes must stay unchanged until Reset.
+    /// @return false for an invalid atlas or once Prepare has started; call before the first Prepare.
+    [[nodiscard]] bool SetSpriteAtlas(const content::sprite_atlas::SpriteAtlasView& atlas) noexcept;
+    /// Counters of the latest accepted Update's sprites; zero while actors are flat quads.
+    [[nodiscard]] LUDUS_INLINE const graphics::sprites::SpriteReport& GetSpriteReport() const noexcept
+    {
+        return mSpriteReport;
+    }
 #if defined(LUDUS_WORLD_LIVE_GRAPH)
     /// Begin watching directory/main.lurgrt once Prepare is Ready. A failed setup leaves raster play available.
     [[nodiscard]] bool EnableLiveGraph(foundation::BorrowedView<const char> directory) noexcept;
@@ -76,15 +90,20 @@ public:
     /// @param height Drawable height in physical pixels; must equal the surface target height.
     /// @param outReportOrNull Optional packet and visible-instance counts for an accepted view. Preserved on failure.
     /// @param overlays Optional world-space straight-alpha draws, copied into the same snapshot.
+    /// @param sprites Sprites that replace the frame's actor quads, placed on whole pixels of this drawable. They
+    /// become visible together with this frame's view, never over another one. Ignored without a sprite atlas and
+    /// while a live graph draws the scene.
     /// @return Ready when the frame's view was accepted (it may still be Pending behind the
-    /// last drawable view), NotReady when it was skipped (zero extent, setup or a retained
-    /// snapshot slot) and the previous view stays, or a failure for a frame the builders or
-    /// Renderer reject. Every outcome except a resize preserves the last drawable view.
-    [[nodiscard]] graphics::rhi::RasterStatus Update(const RenderFrame& frame,
-                                                     uint32 width,
-                                                     uint32 height,
-                                                     graphics::renderer::ViewReport* outReportOrNull = nullptr,
-                                                     foundation::BorrowedView<const Draw> overlays = {}) noexcept;
+    /// last drawable view), NotReady when it was skipped (zero extent, setup, a retained
+    /// snapshot slot or an earlier view with sprites that is still uploading) and the previous view stays, or a failure
+    /// for a frame the builders or Renderer reject. Every outcome except a resize preserves the last drawable view.
+    [[nodiscard]] graphics::rhi::RasterStatus
+    Update(const RenderFrame& frame,
+           uint32 width,
+           uint32 height,
+           graphics::renderer::ViewReport* outReportOrNull = nullptr,
+           foundation::BorrowedView<const Draw> overlays = {},
+           foundation::BorrowedView<const graphics::sprites::WorldSprite> sprites = {}) noexcept;
     /// Draw the latest drawable view and present it to the surface in one submission.
     /// Opens and ends the device frame itself; set the surface's frame target first.
     /// @param surface Surface of the device passed to Prepare, sized like the last Update.
@@ -106,12 +125,28 @@ public:
 
 private:
     [[nodiscard]] graphics::rhi::RasterStatus prepareViewport(uint32 width, uint32 height) noexcept;
+    [[nodiscard]] graphics::rhi::RasterStatus startSprites() noexcept;
+    [[nodiscard]] graphics::rhi::RasterStatus pollSprites() noexcept;
+    [[nodiscard]] graphics::rhi::RasterStatus
+    prepareSprites(const graphics::renderer::ViewDescription& view,
+                   foundation::BorrowedView<const graphics::sprites::WorldSprite> sprites,
+                   uint32 width,
+                   uint32 height,
+                   graphics::sprites::SpriteReport& outReport,
+                   graphics::renderer::PreparedOverlay& outOverlay) noexcept;
 #if defined(LUDUS_WORLD_LIVE_GRAPH)
     foundation::UniquePtr<LiveGraph, foundation::DomainDeleter<LiveGraph>> mLiveGraph;
     bool mShouldPresentGraph = false;
 #endif
     graphics::renderer::Renderer mRenderer;
+    // Declared before the viewport, which releases its overlay version through this renderer.
+    graphics::renderer::OverlayRenderer mOverlays;
     graphics::renderer::RasterViewport mViewport;
+    graphics::renderer::OverlayList mSpriteList;
+    graphics::sprites::SpriteAtlasTextures mSpritePages;
+    content::sprite_atlas::SpriteAtlasView mSpriteAtlas;
+    foundation::StaticArray<graphics::sprites::SpriteInstance, MAX_WORLD_ENTITIES> mSpriteInstances{};
+    graphics::sprites::SpriteReport mSpriteReport;
     graphics::renderer::Mesh mQuad;
     graphics::renderer::Snapshot mSnapshot;
     graphics::rhi::DeviceHandle mDevice;

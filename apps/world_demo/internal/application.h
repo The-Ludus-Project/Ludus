@@ -1,4 +1,5 @@
 #pragma once
+#include "actor_sprites.h"
 #include "frame_pacing.h"
 #include "frame_renderer.h"
 #include "room_shot.h"
@@ -83,6 +84,12 @@ public:
         mRoomCuesOrNull = &inoutCues;
     }
 #endif
+    /// Draw actors from this atlas instead of the built-in one, in every room of the run. Call before Start.
+    /// @param atlas Atlas accepted by TryReadLevelSprites; its bytes must stay unchanged through Shutdown.
+    LUDUS_INLINE void SetSpriteAtlas(const content::sprite_atlas::SpriteAtlasView& atlas) noexcept
+    {
+        mSpriteAtlas = atlas;
+    }
     void RecordPacing(PacingReport& inoutReport, PacingRecord record) const noexcept;
     [[nodiscard]] AppState Frame() noexcept;
     void Shutdown() noexcept;
@@ -186,6 +193,11 @@ private:
     SpawnDustDraws mOverlayDraws;
     usize mOverlayDrawCount = 0;
     SpawnDustFixture mSpawnDustFixture = SpawnDustFixture::Off;
+    content::sprite_atlas::SpriteAtlasView mSpriteAtlas;
+    SpriteAnimator mSpriteAnimator;
+    ActorSprites mActorSprites;
+    usize mActorSpriteCount = 0;
+    bool mHasCheckedSpritePoses = false;
     graphics::rhi::DeviceHandle mDevice;
     graphics::rhi::SurfaceHandle mSurface;
     graphics::rhi::Backend mSelectedBackend = graphics::rhi::Backend::Vulkan;

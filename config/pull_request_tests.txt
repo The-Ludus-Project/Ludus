@@ -86,6 +86,7 @@ ludus_geometry_alloc_tests
 ludus_geometry_content_alloc_tests
 ludus_geometry_content_tests
 ludus_geometry_format_tests
+ludus_graphics_sprites_tests
 ludus_graphics_text_tests
 ludus_human_hair_tests
 ludus_human_population_tests
@@ -155,6 +156,8 @@ ludus_shader_interface_tests
 ludus_shader_language_tests
 ludus_smoke_lifecycle_tests
 ludus_smoke_simulation_tests
+ludus_sprite_atlas_tests
+ludus_sprite_format_tests
 ludus_static_game_host_tests
 ludus_string_dictionary_format_tests
 ludus_string_dictionary_tests

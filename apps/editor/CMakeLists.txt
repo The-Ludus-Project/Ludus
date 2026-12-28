@@ -944,6 +944,7 @@ target_link_libraries(ludus_editor_render_graph_authoring
         Ludus::FoundationProfiling Ludus::RenderCallbacks
     PRIVATE
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayCamera>"
+        "$<COMPILE_ONLY:Ludus::GraphicsSprites>"
         "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>")
 
 # The content browser, its catalog and imports.
@@ -1013,6 +1014,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/render_preview.cpp
     src/preview_gpu_generation.cpp
     src/internal/preview_gpu_generation.h
+    src/preview_sprites.cpp
+    src/internal/preview_sprites.h
     src/viewport_reference_capture.cpp
     src/internal/viewport_reference_capture.h
     src/reference_display_pass.cpp
@@ -1309,6 +1312,9 @@ target_link_libraries(ludus_editor_application
         Ludus::GameplayWorld
         Ludus::ContentVoxel
         Ludus::GraphicsRenderer
+        # Sprites of a World whose game draws them, over the raster viewport.
+        Ludus::GraphicsSprites
+        Ludus::SpriteAtlas
         # Explore as Player uses the same walking controller as the built-in player.
         Ludus::GameplayTraversal
         Ludus::Resources
@@ -2255,9 +2261,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # The World Demo sample's editor journeys; with the option OFF the tests compile nothing from apps/world_demo.
         target_sources(ludus_editor_tests PRIVATE
             tests/world_demo_support_listener.cpp
+            tests/world_demo_sprite_tests.cpp
             tests/world_demo_workspace_tests.cpp
             tests/world_scatter_panel_tests.cpp)
-        target_compile_definitions(ludus_editor_tests PRIVATE LUDUS_EDITOR_WORLD_DEMO=1)
+        target_compile_definitions(ludus_editor_tests PRIVATE LUDUS_EDITOR_WORLD_DEMO=1
+            LUDUS_WORLD_SPRITE_FIXTURES="${PROJECT_SOURCE_DIR}/apps/world_demo/tests/sprites")
     endif()
     if(WIN32)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::FoundationFilesystem)
@@ -2951,6 +2959,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         Qt6::Widgets Qt6::Test Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationProfiling
         Catch2::Catch2
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayCamera>"
+        "$<COMPILE_ONLY:Ludus::GraphicsSprites>"
         "$<COMPILE_ONLY:Ludus::ContentTerrain>" "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>"
         "$<COMPILE_ONLY:Ludus::GameplayWeather>" "$<COMPILE_ONLY:Ludus::GameplayPlayableWorld>")
     ludus_apply_project_defaults(ludus_render_graph_configuration_tests)
