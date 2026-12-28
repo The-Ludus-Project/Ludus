@@ -305,8 +305,17 @@ path to window.luplay>` to replay the cooked geometry after a cut and
 resize. The return pixel must match the initial pixel and differ from
 the clear control. With the capture directory set, the Editor also
 replays 20 diagnostic views of the cooked scene's geometry. The SDK
-consumer runs the same camera and medium changes with tone mapping
+consumer builds Play's scene and renderer sources against the installed
+libraries. It runs the same camera and medium changes with tone mapping
 and antialiasing disabled for the linear checks.
+
+For a direct comparison, build `ludus_fog_player_trial` in the native
+test build and `ludus_sdk_fog_player` in the SDK consumer. Run each
+with the saved `window.luplay` followed by the SDK build's
+`ludus-graphs/ludus_sdk_fog_player/fog_linear/fog_linear.lurgrt`.
+The first 16 readbacks use the display graph. The remaining pairs
+compare clear and fogged rays through the staged linear graph.
+`ctest -R ludus_sdk_fog_window` runs the installed version.
 
 Run `ludus_renderer_render_tests "[fog]"` for linear RGBA8 probes and
 `ludus_renderer_render_tests "[fog-cost]"` for alternating 1080p timing.

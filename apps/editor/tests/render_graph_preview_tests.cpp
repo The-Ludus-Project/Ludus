@@ -11718,13 +11718,13 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
         navigation.insert(QStringLiteral("camera"), QString{});
         const float32 x = probeOrNull == nullptr ? 0 : probeOrNull->EyeX;
         const float32 halfAngle = probeOrNull == nullptr ? 0 : std::asin(probeOrNull->Sine) * 0.5F;
-        navigation.insert(QStringLiteral("eyeX"), x);
+        navigation.insert(QStringLiteral("eyeX"), static_cast<float64>(x));
         navigation.insert(QStringLiteral("eyeY"), 2);
         navigation.insert(QStringLiteral("eyeZ"), eyeZ);
-        navigation.insert(QStringLiteral("rotationX"), std::sin(halfAngle));
+        navigation.insert(QStringLiteral("rotationX"), static_cast<float64>(std::sin(halfAngle)));
         navigation.insert(QStringLiteral("rotationY"), 0);
         navigation.insert(QStringLiteral("rotationZ"), 0);
-        navigation.insert(QStringLiteral("rotationW"), std::cos(halfAngle));
+        navigation.insert(QStringLiteral("rotationW"), static_cast<float64>(std::cos(halfAngle)));
         source.RestoreNavigation(navigation);
         renderer::ViewDescription view;
         const auto hasPresented = [&]() {

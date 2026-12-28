@@ -350,7 +350,7 @@ TEST_CASE("A low Sun and a distant silhouette keep the same foreground fog on sk
     constexpr float32 SUN_SINE = 0.05F;
     camera.Atmosphere.DirectionToSunWorld = {std::sqrt(1 - SUN_SINE * SUN_SINE), SUN_SINE, 0};
     camera.Atmosphere.SolarIlluminance = {2, 2, 2};
-    constexpr float32 DISTANCE = 500;
+    constexpr int32 DISTANCE = 500;
     constexpr int32 HALF_WIDTH = 2;
     constexpr int32 LENGTH = 8;
     for (const float32 slope : {-0.002F, 0.0F, 0.002F})

@@ -460,6 +460,16 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     endif()
 endif()
 
+# Match the installed SDK replay with the same Play renderer and the same linear package.
+if(TARGET ludus_player_renderer AND LUDUS_BUILD_TESTS)
+    add_executable(ludus_fog_player_trial EXCLUDE_FROM_ALL
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_features/fog_play.cpp" player_scene.cpp player_file.cpp)
+    target_include_directories(ludus_fog_player_trial PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(ludus_fog_player_trial PRIVATE ludus_player_renderer Ludus::FoundationFilesystem
+        Ludus::FoundationParsingJson Ludus::SceneFormat)
+    ludus_apply_project_defaults(ludus_fog_player_trial)
+endif()
+
 # Replay an Editor-prepared terrain World through the native player renderer on Vulkan.
 # Reuse the cliff trial driver and its graph readback. No Cocoa player UI on Linux.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_BUILD_EDITOR AND LUDUS_BUILD_TESTS AND LUDUS_EDITOR_RENDER_PREVIEW)
