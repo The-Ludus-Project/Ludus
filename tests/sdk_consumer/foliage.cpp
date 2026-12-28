@@ -5,6 +5,8 @@
 
 #include <ludus/content/foliage_pages/foliage_page_publication.h>
 #include <ludus/content/foliage_pages/foliage_pages.h>
+#include <ludus/foundation/memory/shared_ptr.hpp>
+#include <ludus/graphics/renderer/foliage.hpp>
 
 // Encode a one-page LUFOL page set with the installed encoder, then validate and
 // decode it with the installed reader against the same terrain binding. Publish
@@ -75,6 +77,21 @@ bool ExerciseInstalledFoliagePages() noexcept
     FoliagePageSetCandidate candidate;
     if (publication.TryStage(owned, binding, candidate, diagnostic) != FoliagePageStatus::Ok ||
         publication.TryPublish(candidate) != FoliagePublicationStatus::Ok)
+    {
+        return false;
+    }
+    namespace renderer = ludus::graphics::renderer;
+    ludus::foundation::SharedPtr<const renderer::FoliageStand> stand;
+    renderer::FoliageResidency residency;
+    const renderer::FoliageExtraction extraction
+    {
+        .SpeciesKey = species[0].Key,
+        .MaximumBytes = BUFFER_BYTES,
+        .MaximumPages = 1,
+    };
+    if (renderer::ExtractFoliage(publication.GetAccepted(), extraction, stand, residency) !=
+            ludus::graphics::rhi::RasterStatus::Ready ||
+        residency.Placements != 1 || residency.Pages != 1 || stand.Get() == nullptr)
     {
         return false;
     }

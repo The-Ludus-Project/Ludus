@@ -1318,24 +1318,26 @@ class Operation:
                     from ludus_tools.creation_engine import prepare_creation_sdk
                     root = self._context.tooling_root
                     sdk = select_repair_sdk(self._project_path, tooling_root=root, store=store,
+                        report=lambda text: self._writer.output(self._stage, "stdout", text + "\n"),
                         prepare=lambda prefix: prepare_creation_sdk(root, prefix, runner=runner,
                             environ=engine_setup_environment(root, self._context.engine),
                             cancel_check=self._check_release_cancel, profile=descriptor.preset))
-                    self._writer.output(self._stage, "stdout", f"Selected engine: {sdk}\n")
+                    if sdk is not None:
+                        self._writer.output(self._stage, "stdout", f"Selected engine: {sdk}\n")
                 try:
                     message = repair_project(self._project_path, sdk=sdk, web_sdk=web, **options)
                 except _StageFailed as failure:
                     # A project that checks its engine against the CI pin cannot configure with the
                     # engine repair selected until the pin moves too: name the cause and offer the move.
-                    if failure.code == "ConfigureFailed":
+                    if failure.code == "ConfigureFailed" and sdk is not None:
                         plan = self._offer_ci_pin(sdk, is_after_failed_verification=True)
                         if plan is not None:
                             failure.message = (f"configuring failed: the project checks its engine against the CI "
                                                f"pin {plan.previous[:8]}, and repair selected this editor's engine "
                                                f"{plan.tools_ref[:8]}. Move CI to this engine to continue")
                     raise
-                is_engine_moved = self._options.get("prepare_engine") or not are_revisions_equal(
-                    previous_engine, self._engine_revision(sdk))
+                is_engine_moved = sdk is not None and (
+                    self._options.get("prepare_engine") or not are_revisions_equal(previous_engine, self._engine_revision(sdk)))
         self._writer.output(self._stage, "stdout", message + "\n")
         if self._operation in ("project_check", "project_setup"):
             self._writer.setup_details(message)

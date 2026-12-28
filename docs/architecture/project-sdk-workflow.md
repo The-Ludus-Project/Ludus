@@ -117,13 +117,16 @@ with the installed CLI and, where indicated, the Editor.
 
 Track reference protection in [#4253](https://github.com/The-Ludus-Project/Ludus/issues/4253) and automatic selection in [#4255](https://github.com/The-Ludus-Project/Ludus/issues/4255).
 
-**Current gap.** With `ludus --store X project create` and an explicit SDK
-inside X, the fixture saved the correct local override but X listed no
-project using it. Dry-run prune proposed removing that entry. Creation can
-publish to X while `create.py` and `project_setup.py` use a default
-`SdkStore()` for references or resolution. Separately, the Editor calls
-`select_repair_sdk` for automatic repair. CLI repair without `--sdk` can
-resolve the same missing prefix that Check Setup just flagged.
+**Original failures.** Creation could publish an engine to the requested store
+but record project references in the default store. Separately, CLI repair
+without `--sdk` resolved the missing prefix that Check Setup had just flagged.
+
+CLI `repair` and `update` without `--sdk` now call the Editor's
+`select_repair_sdk` with the requested profile and effective store.
+A project using a locked release keeps resolving its digest on later runs.
+Only an explicit choice or a local engine selection creates an override.
+The [acceptance record](../development/project-sdk-workflow-evidence.md#automatic-cli-repair-after-an-engine-moves-4255)
+covers recovery after a checkout moves.
 
 **Decision.** Resolve the store once using `--store`, then
 `LUDUS_SDK_STORE`, then `XDG_DATA_HOME` or the platform default.
@@ -146,26 +149,28 @@ Repeat in the Editor and with a valid external override.
 
 ### Recoverable archive repair
 
-Track the archive transaction in [#4254](https://github.com/The-Ludus-Project/Ludus/issues/4254).
+For [#4254](https://github.com/The-Ludus-Project/Ludus/issues/4254), the
+archive installer treats `.ludus-corrupt` as a diagnostic. Ordinary installs
+keep returning `SdkCorrupt` until an explicit
+[archive repair](../development/project-sdk-workflow.md#repair-an-sdk-archive)
+succeeds. Store lookup excludes marked entries even if the manifest parses.
 
-**Current gap.** After corrupting the installed manifest in a fixture, the
-first ordinary reinstall returned `SdkCorrupt`. A second succeeded without
-`--repair`. In `sdkstore.py` a corruption marker permits replacement. The
-replacement path removes the destination before its last cancellation check
-and rename, so an interrupted repair can also leave the prefix absent.
+After validating the archive and manifest, the installer takes the entry
+lock, stages the replacement beside the destination and checks cancellation
+one last time. It renames the old directory to `<entry>.previous`, then
+renames `<entry>.staging` to the published path. The second rename commits
+the repair. The path, archive digest and project reference records stay
+the same. The installer finishes this switch or rolls it back before
+releasing the lock.
 
-**Decision.** Treat a corruption marker as a diagnostic. Require explicit
-`--repair` on every replacement attempt. Validate and stage the complete
-candidate beside the destination before retiring any usable copy. Under
-the install lock, retain enough state to restore the previous entry on
-failure and to recover a complete revision on restart. Preserve project
-references. Report an unrepaired corrupt copy as corrupt.
-
-**Acceptance.** Repeat ordinary install after corruption and expect the
-same refusal. Cancel a repair of a good entry, fail the final rename and
-interrupt the switch. Reopen the store after each case and verify the
-selected prefix, contents and references. A subsequent explicit repair
-must succeed.
+Store listing and project SDK resolution use the same lock. After an
+interruption, the next lookup or install restores `.previous` if the
+published path is absent. If both exist, the published copy wins. Recovery
+discards abandoned staging and never offers either temporary path as an SDK.
+A rollback that fails leaves the previous directory available for another
+attempt. This protocol covers process interruption on a local filesystem
+with working advisory locks and same-volume renames. It cannot guarantee
+durability across power loss.
 
 ### Match configured, built and packaged SDK inputs
 

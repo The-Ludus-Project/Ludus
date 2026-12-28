@@ -1,4 +1,4 @@
-"""Download fallback contracts for pinned shader tools and the browser build's font sources."""
+"""Download fallback contracts for pinned shader tools and browser build inputs."""
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -9,9 +9,11 @@ import tempfile
 import unittest
 from unittest import mock
 import urllib.error
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/python"))
+import editor_web
 import pinned_download as PROBE
 import web_build
 
@@ -143,6 +145,135 @@ class ShaderProbeFetchTests(unittest.TestCase):
         self.archive.write_bytes(PAYLOAD)
         self.fetch(lambda url: self.fail(f"unexpected download of {url}"))
         self.assertEqual(self.requested, [])
+
+
+class WebGpuPortTests(unittest.TestCase):
+    """Use the shipping archive and both entry points without installing an SDK."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.lock = json.loads((ROOT / "config/web_toolchain.json").read_text())
+        self.version = self.lock["emdawnwebgpu"]
+        self.filename = f"emdawnwebgpu_pkg-{self.version}.zip"
+        self.url = f"https://github.com/google/dawn/releases/download/{self.version}/{self.filename}"
+        relative = Path("third_party/emdawnwebgpu") / self.filename
+        self.archive = self.root / relative
+        self.archive.parent.mkdir(parents=True)
+        self.archive.write_bytes((ROOT / relative).read_bytes())
+        self.sdk = self.root / "emsdk"
+        self.emscripten = self.sdk / "upstream/emscripten"
+        self.ports = self.emscripten / "cache/ports"
+        self.destination = self.ports / "emdawnwebgpu"
+        self.header = self.destination / "emdawnwebgpu_pkg/webgpu/include/webgpu/webgpu.h"
+        self.port = self.emscripten / "tools/ports/emdawnwebgpu.py"
+        self.port.parent.mkdir(parents=True)
+        self.port.write_text(f"_VERSION = '{self.version}'\nSHA512 = '{self.lock['emdawnwebgpu_sha512']}'\n"
+                             "EXTERNAL_PORT = f'https://github.com/google/dawn/releases/download/{_VERSION}/"
+                             "emdawnwebgpu_pkg-{_VERSION}.zip'\n"
+                             "PORT_FILE = 'emdawnwebgpu_pkg/emdawnwebgpu.port.py'\n")
+        loader = importlib.machinery.SourceFileLoader("ludus_webgpu_probe", str(ROOT / "scripts/webgpu-probe"))
+        self.probe = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(self.probe)
+        self.probe.ROOT = self.root
+        self.probe.run = mock.Mock(return_value=self.lock["emscripten"])
+        self.probe.tool = mock.Mock(return_value="cmake")
+
+    def prepare(self):
+        with mock.patch("subprocess.check_output", return_value=str(self.ports)):
+            self.probe.verify_sdk(self.sdk, self.lock)
+
+    def test_probe_and_editor_restore_from_clean_cache_without_network(self):
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("unexpected download")):
+            self.prepare()
+            self.assertEqual((self.destination / ".emscripten_url").read_text(), self.url + "\n")
+            with zipfile.ZipFile(self.archive) as source:
+                expected = source.read(self.header.relative_to(self.destination).as_posix())
+            self.assertEqual(self.header.read_bytes(), expected)
+            self.ports.rename(self.root / "probe-cache")
+            with mock.patch.object(editor_web, "ROOT", self.root), \
+                    mock.patch("subprocess.run", return_value=mock.Mock(stdout=b"PATH=/bin\0")), \
+                    mock.patch("subprocess.check_output", side_effect=[self.lock["emscripten"], str(self.ports)]):
+                editor_web.sdk_environment(self.sdk, self.lock)
+            self.assertEqual(self.header.read_bytes(), expected)
+            self.assertEqual((self.destination / ".emscripten_url").read_text(), self.url + "\n")
+
+    def test_warm_cache_preserves_headers_and_repairs_edits_despite_matching_marker(self):
+        self.prepare()
+        original = self.header.read_bytes()
+        bytecode = self.destination / "emdawnwebgpu_pkg/__pycache__/stale.pyc"
+        bytecode.parent.mkdir()
+        bytecode.write_bytes(b"stale")
+        self.header.touch()
+        before = self.header.stat()
+        self.prepare()
+        self.assertFalse(bytecode.exists())
+        self.assertEqual(self.header.stat().st_mtime_ns, before.st_mtime_ns)
+        self.header.write_bytes(b"edited")
+        self.prepare()
+        self.assertEqual(self.header.read_bytes(), original)
+        self.header.unlink()
+        self.prepare()
+        self.assertEqual(self.header.read_bytes(), original)
+
+    def test_wrong_digest_refuses_cold_and_warm_restore_without_redownloading(self):
+        original = self.archive.read_bytes()
+        self.archive.write_bytes(original + b"changed")
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("unexpected download")):
+            with self.assertRaisesRegex(RuntimeError, "SHA-512 mismatch.*emdawnwebgpu_sha512"):
+                self.prepare()
+            self.assertFalse(self.destination.exists())
+            self.archive.write_bytes(original)
+            self.prepare()
+            before = self.header.read_bytes()
+            self.archive.write_bytes(b"wrong")
+            with self.assertRaisesRegex(RuntimeError, "SHA-512 mismatch"):
+                self.prepare()
+            self.assertEqual(self.header.read_bytes(), before)
+
+    def test_missing_archive_download_checks_pin_and_explains_offline_repair(self):
+        original = self.archive.read_bytes()
+        self.archive.unlink()
+        with mock.patch("urllib.request.urlopen", side_effect=forbidden(self.url)):
+            with self.assertRaisesRegex(RuntimeError, "emdawnwebgpu_sha512.*git restore") as failure:
+                self.prepare()
+            self.assertIn(self.url, str(failure.exception))
+        with mock.patch("urllib.request.urlopen", return_value=Response(b"wrong")):
+            with self.assertRaisesRegex(RuntimeError, "SHA-512 mismatch"):
+                self.prepare()
+        self.assertFalse(self.destination.exists())
+        with mock.patch("urllib.request.urlopen", return_value=Response(original)):
+            self.prepare()
+        self.assertTrue(self.header.is_file())
+
+    def test_failed_publication_restores_the_previous_tree(self):
+        self.prepare()
+        self.header.write_bytes(b"previous")
+        rename = Path.rename
+
+        def fail_publication(path, target):
+            if path.name == "staged" and target == self.destination:
+                raise OSError("publication failed")
+            return rename(path, target)
+
+        with mock.patch.object(Path, "rename", fail_publication):
+            with self.assertRaisesRegex(OSError, "publication failed"):
+                self.prepare()
+        self.assertEqual(self.header.read_bytes(), b"previous")
+        self.assertEqual(list(self.ports.iterdir()), [self.destination])
+
+    def test_rejects_different_compiler_cache_before_publication(self):
+        with mock.patch("subprocess.check_output", return_value=str(self.root / "other")):
+            with self.assertRaisesRegex(RuntimeError, "EM_PORTS"):
+                self.probe.verify_sdk(self.sdk, self.lock)
+        self.assertFalse(self.ports.exists())
+
+    def test_rejects_mismatched_sdk_before_publication(self):
+        self.port.write_text(self.port.read_text().replace(self.version, "v0"))
+        with self.assertRaisesRegex(RuntimeError, "config/web_toolchain.json"):
+            self.prepare()
+        self.assertFalse(self.ports.exists())
 
 
 class FontArchiveTests(unittest.TestCase):

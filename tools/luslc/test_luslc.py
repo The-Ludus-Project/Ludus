@@ -2,16 +2,17 @@
 
 import argparse
 import json
+import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
 
+import check_format
+
 LUSLC = None
 REPOSITORY = None
-# Paths one luslc call accepts: shader_compiler::MAX_SOURCE_FILES, the snapshot file limit.
-MAX_FORMAT_FILES = 256
 # Names one luslc call accepts for --byte-address-record: shader_language::MAX_BYTE_ADDRESS_RECORDS.
 MAX_BYTE_ADDRESS_RECORDS = 64
 
@@ -624,31 +625,97 @@ uint32 Compute(in bool isFirst, in bool isSecond)
         self.assertEqual(header.returncode, 1)
         self.assertIn("needs at least one .lusl module", header.stderr)
 
+    def test_format_call_layout_matches_shader_language(self):
+        source = ("void F()\n{\n    const bool hasValidSensorFootprint = TryComputeSensorFootprint(\n"
+                  "        launch, float32x2(0), extent,\n"
+                  "        out visibleSensorMinWorld, out visibleSensorMaxWorld, out visibleSensorAreaWorld);\n}\n")
+        for limit in (119, 120, 121):
+            with self.subTest(limit=limit):
+                self.write(".lusl-format", f"ColumnLimit: {limit}\n")
+                self.write("sample.lusl", source)
+                preview = run("format", "sample.lusl", root=self.root)
+                self.assertEqual(preview.returncode, 0, preview.stderr)
+                expected = [40, 117, 62] if limit == 119 else [96, 120, 95]
+                self.assertEqual([len(line) for line in preview.stdout.splitlines()[2:-1]], expected)
+                self.assertEqual(run("format", "--check", "sample.lusl", root=self.root).returncode, 1)
+                written = run("format", "--write", "sample.lusl", root=self.root)
+                self.assertEqual(written.returncode, 0, written.stderr)
+                self.assertEqual((self.root / "sample.lusl").read_text(encoding="utf-8"), preview.stdout)
+                self.assertEqual(run("format", "--check", "sample.lusl", root=self.root).returncode, 0)
+
+        self.write(".lusl-format", "ColumnLimit: 32\n")
+        self.write("named.lusl", "Fail(queries<=>queries,reason=INVALID,area=>sensorArea);")
+        self.assertEqual(run("format", "named.lusl", root=self.root).stdout,
+                         "Fail(queries <=> queries,\n     reason   = INVALID,\n     area     => sensorArea);\n")
+        for bad in ("Call(/*", "F(" * 5000 + "x" + ")" * 5000):
+            self.write("broken.lusl", bad)
+            failed = run("format", "--write", "broken.lusl", root=self.root)
+            self.assertEqual(failed.returncode, 1, failed.stderr)
+            self.assertEqual((self.root / "broken.lusl").read_bytes(), bad.encode())
+
     def test_repository_sources_are_formatted(self):
         """Every .lusl and .luslh file in the repository keeps the formatter's layout."""
         if REPOSITORY is None:
             self.skipTest("pass --repository to check the repository's LUSL sources")
-        root = pathlib.Path(REPOSITORY)
-        sources = sorted(path.relative_to(root).as_posix() for suffix in ("*.lusl", "*.luslh")
-                         for path in root.rglob(suffix)
-                         if "out" not in path.relative_to(root).parts and ".git" not in path.relative_to(root).parts)
-        self.assertTrue(sources)
-        # One call takes at most MAX_FORMAT_FILES paths, so check the growing repository in batches.
-        for start in range(0, len(sources), MAX_FORMAT_FILES):
-            batch = sources[start:start + MAX_FORMAT_FILES]
-            result = subprocess.run([LUSLC, "format", "--check", "--root", str(root), *batch],
-                                    capture_output=True, text=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
+        check_format.check(pathlib.Path(REPOSITORY), pathlib.Path(LUSLC))
+
+    def test_repository_check_uses_current_style_after_a_rename(self):
+        compiler = pathlib.Path(LUSLC)
+        self.write(".lusl-format", "IndentWidth: 2\n")
+        self.write("nested/.lusl-format", "BasedOnStyle: InheritParentConfig\n")
+        self.write("nested/old.lusl", "void Test()\n{\n  return;\n}\n")
+        self.write("nested/out/ignored.lusl", "void Ignored(){}")
+        self.write(".git/ignored.luslh", "void Ignored(){}")
+        check_format.check(self.root, compiler)
+        name = "nested/new name.luslh"
+        (self.root / "nested/old.lusl").rename(self.root / name)
+        self.write(".lusl-format", "IndentWidth: 4\n")
+        with self.assertRaisesRegex(RuntimeError, "nested/new name.luslh: not formatted") as failure:
+            check_format.check(self.root, compiler)
+        self.assertIn("format --write --root . 'nested/new name.luslh'", str(failure.exception))
+        self.assertEqual(run("format", "--write", name, root=self.root).returncode, 0)
+        check_format.check(self.root, compiler)
+        self.write(".lusl-format", "IndentWidht: 2\n")
+        with self.assertRaisesRegex(RuntimeError, ".lusl-format:1"):
+            check_format.check(self.root, compiler)
+
+    def test_repository_check_includes_generated_layouts_without_overwriting_them(self):
+        name = "modules/graphics/renderer/shaders/ggx_albedo_table_layout.luslh"
+        source = "static const uint32 COUNT=4;\n"
+        self.write(name, source)
+        with self.assertRaisesRegex(RuntimeError, "generate_lusl_layouts.py") as failure:
+            check_format.check(self.root, pathlib.Path(LUSLC))
+        self.assertNotIn("--write", str(failure.exception))
+        self.assertEqual((self.root / name).read_text(encoding="utf-8"), source)
+
+    def test_early_check_reports_missing_candidate_without_falling_back(self):
+        missing = self.root / "missing%compiler"
+        result = subprocess.run([sys.executable, check_format.__file__, "--luslc", missing],
+                                env={**os.environ, "GITHUB_ACTIONS": "true"}, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(result.stderr.startswith("::warning title=LUSL formatting::"), result.stderr)
+        self.assertIn("missing%25compiler", result.stderr)
+        self.assertIn("Build the luslc target", result.stderr)
+
+    def test_repository_check_rejects_empty_inventory_and_checks_the_last_batch(self):
+        compiler = pathlib.Path(LUSLC)
+        with self.assertRaisesRegex(RuntimeError, "No LUSL sources"):
+            check_format.check(self.root, compiler)
+        for index in range(check_format.MAX_FORMAT_FILES):
+            self.write(f"file{index}.lusl", "static const uint32 COUNT = 4;\n")
+        self.write("tail.luslh", "static const uint32 COUNT=4;\n")
+        with self.assertRaisesRegex(RuntimeError, "tail.luslh: not formatted"):
+            check_format.check(self.root, compiler)
 
     def test_too_many_paths_name_the_limit(self):
         """A format call beyond the snapshot's file limit says how to repair it instead of printing usage."""
-        names = [f"file{i}.lusl" for i in range(MAX_FORMAT_FILES + 1)]
+        names = [f"file{i}.lusl" for i in range(check_format.MAX_FORMAT_FILES + 1)]
         for name in names:
             self.write(name, "static const uint32 COUNT = 4;\n")
-        self.assertEqual(run("format", "--check", *names[:MAX_FORMAT_FILES], root=self.root).returncode, 0)
+        self.assertEqual(run("format", "--check", *names[:check_format.MAX_FORMAT_FILES], root=self.root).returncode, 0)
         result = run("format", "--check", *names, root=self.root)
         self.assertEqual(result.returncode, 2)
-        self.assertIn(f"at most {MAX_FORMAT_FILES} FILE arguments", result.stderr)
+        self.assertIn(f"at most {check_format.MAX_FORMAT_FILES} FILE arguments", result.stderr)
         self.assertIn("split the list into several calls", result.stderr)
 
     def test_usage(self):

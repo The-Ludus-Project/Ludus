@@ -33,8 +33,9 @@ class Selector final
 public:
     Selector(const EnvironmentProject& project,
              const EnvironmentPackLibrary& library,
+             EnvironmentVersionPreference preference,
              FindingCollector& inoutFindings) noexcept
-        : mProject(project), mLibrary(library), mFindings(inoutFindings)
+        : mProject(project), mLibrary(library), mFindings(inoutFindings), mPreference(preference)
     {
     }
 
@@ -101,9 +102,16 @@ private:
         for (const EnvironmentPackEntry& entry : mLibrary.Packs)
         {
             const PackIdentifier& id = entry.Manifest.Id;
-            if ((previousOrNull != nullptr && AreSameId(*previousOrNull, id) == true) || isDemanded(id) == false ||
-                isSatisfying(entry) == false)
+            if (isDemanded(id) == false || isSatisfying(entry) == false)
             {
+                continue;
+            }
+            if (previousOrNull != nullptr && AreSameId(*previousOrNull, id) == true)
+            {
+                if (mPreference == EnvironmentVersionPreference::Newest)
+                {
+                    outSelection[outSelection.GetSize() - 1] = &entry;
+                }
                 continue;
             }
             previousOrNull = &id;
@@ -139,6 +147,13 @@ private:
 
     [[nodiscard]] bool isSatisfying(const EnvironmentPackEntry& entry) const noexcept
     {
+        for (const EnvironmentPackPin& pin : mProject.Pins)
+        {
+            if (AreSameId(pin.Id, entry.Manifest.Id) == true && pin.Version != entry.Manifest.Version)
+            {
+                return false;
+            }
+        }
         for (const Demand& demand : mDemands)
         {
             if (AreSameId(demand.Requirement.Id, entry.Manifest.Id) == true &&
@@ -179,6 +194,17 @@ private:
     void reportUnsatisfied(const Demand& first) noexcept
     {
         const PackIdentifier& id = first.Requirement.Id;
+        for (const EnvironmentPackPin& pin : mProject.Pins)
+        {
+            if (AreSameId(pin.Id, id) == true)
+            {
+                mFindings.Reject(PackFindingCode::VersionConflict,
+                                 {"pins[", id, "]"},
+                                 {"Pinned release ", FormatPackVersion(pin.Version), " is missing or incompatible."},
+                                 {"Add its library or preview a pack upgrade."});
+                return;
+            }
+        }
         const Demand* unmetOrNull = nullptr;
         usize availableCount = 0;
         PackVersionText available{};
@@ -284,6 +310,7 @@ private:
     const EnvironmentProject& mProject;
     const EnvironmentPackLibrary& mLibrary;
     FindingCollector& mFindings;
+    EnvironmentVersionPreference mPreference;
     foundation::Array<Demand> mDemands;
 };
 } // namespace
@@ -291,9 +318,10 @@ private:
 bool SelectPacks(const EnvironmentProject& project,
                  const EnvironmentPackLibrary& library,
                  foundation::Array<const EnvironmentPackEntry*>& outSelection,
+                 EnvironmentVersionPreference preference,
                  FindingCollector& inoutFindings) noexcept
 {
-    Selector selector(project, library, inoutFindings);
+    Selector selector(project, library, preference, inoutFindings);
     if (selector.Select(outSelection) == false)
     {
         return false;
@@ -327,5 +355,88 @@ bool SelectPacks(const EnvironmentProject& project,
         }
     }
     return isOk;
+}
+
+PackStatus ReconcileEnvironmentPins(const EnvironmentPackLibrary& library,
+                                    EnvironmentProject& inoutProject,
+                                    PackFindings& outFindings) noexcept
+{
+    FindingCollector findings(outFindings);
+    if (inoutProject.Pins.IsEmpty() == true)
+    {
+        return PackStatus::Success;
+    }
+    foundation::Array<const EnvironmentPackEntry*> selection;
+    if (SelectPacks(inoutProject, library, selection, EnvironmentVersionPreference::Oldest, findings) == false)
+    {
+        return findings.GetStatus();
+    }
+    foundation::Array<EnvironmentPackPin> pins;
+    for (const EnvironmentPackEntry* entry : selection)
+    {
+        EnvironmentPackPin pin{};
+        for (const EnvironmentPackPin& previous : inoutProject.Pins)
+        {
+            if (AreSameId(previous.Id, entry->Manifest.Id) == true)
+            {
+                pin = previous;
+                break;
+            }
+        }
+        if (pin.Id.IsEmpty() == true)
+        {
+            PackContents contents{};
+            if (LoadPackContents(*entry, contents, findings) == false)
+            {
+                return findings.GetStatus() == PackStatus::Success ? PackStatus::AllocationFailed
+                                                                   : findings.GetStatus();
+            }
+            pin = { .Id = entry->Manifest.Id, .Version = entry->Manifest.Version, .PackDigest = contents.PackDigest };
+        }
+        if (pins.TryAdd(pin) == false)
+        {
+            return PackStatus::AllocationFailed;
+        }
+    }
+    inoutProject.Pins.Swap(pins);
+    return PackStatus::Success;
+}
+
+bool VerifyPins(const EnvironmentProject& project,
+                const foundation::Array<PackContents>& packs,
+                FindingCollector& inoutFindings) noexcept
+{
+    if (project.Pins.IsEmpty() == true)
+    {
+        return true;
+    }
+    inoutFindings.SetPack({});
+    for (const PackContents& pack : packs)
+    {
+        bool hasMatch = false;
+        for (const EnvironmentPackPin& pin : project.Pins)
+        {
+            if (AreSameId(pack.GetManifest().Id, pin.Id) == true)
+            {
+                hasMatch = pin.Version == pack.GetManifest().Version && pin.PackDigest == pack.PackDigest;
+                break;
+            }
+        }
+        if (hasMatch == false)
+        {
+            inoutFindings.Reject(PackFindingCode::VersionConflict,
+                                 {"pins[", pack.GetManifest().Id, "]"},
+                                 {"The selected release is unpinned or its contents changed."},
+                                 {"Restore the original library or preview a pack upgrade."});
+        }
+    }
+    if (packs.GetSize() != project.Pins.GetSize())
+    {
+        inoutFindings.Reject(PackFindingCode::VersionConflict,
+                             {"pins"},
+                             {"The pack selection no longer matches the preset."},
+                             {"Restore the selection or preview a pack upgrade."});
+    }
+    return inoutFindings.IsOk();
 }
 } // namespace ludus::content::environment_pack
