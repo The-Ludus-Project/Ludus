@@ -64,19 +64,19 @@ struct Pack final
     }
 };
 
-bool CheckHit(const TerrainCoverage& coverage, usize index, float64 x, float64 z, float64 expected) noexcept
+bool CheckHit(const TerrainCoverage& coverage, usize index, math::Vector3d expectedMesh) noexcept
 {
     const collision::TriangleMesh* meshOrNull = coverage.GetMeshOrNull(index);
     collision::RaycastResult hit;
     return meshOrNull != nullptr &&
            meshOrNull->RaycastClosest(
                {
-                   .OriginMesh = {x, RAY_HEIGHT, z},
+                   .OriginMesh = {expectedMesh.X, RAY_HEIGHT, expectedMesh.Z},
                    .DirectionMesh = {0, -1, 0},
                    .MaxDistanceMeters = 2 * RAY_HEIGHT,
                },
                hit) == collision::Status::Success &&
-           hit.HasHit == true && math::Abs(hit.PositionMesh.Y - expected) <= HIT_TOLERANCE_METRES;
+           hit.HasHit == true && math::Abs(hit.PositionMesh.Y - expectedMesh.Y) <= HIT_TOLERANCE_METRES;
 }
 
 bool ReadReference(const surface::TerrainCookedRevision& revision,
@@ -264,12 +264,12 @@ bool TryReturnToBorder(const surface::TerrainCookedRevision& original,
         stream.TryInitialize(SLOTS, manifest.GetLayout().CellsPerPage) != Status::Success ||
         VisitPair(stream, original, oldPack, edit.Border, inoutTrace.Initial) == false ||
         stream.TryPin(edit.Border, pin) != Status::Success ||
-        CheckHit(pin, edit.Border[0], edit.X, edit.Z, edit.Before) == false ||
+        CheckHit(pin, edit.Border[0], {edit.X, edit.Before, edit.Z}) == false ||
         VisitPair(stream, edited, newPack, edit.Border, inoutTrace.Replacement) == false ||
-        CheckHit(pin, edit.Border[0], edit.X, edit.Z, edit.Before) == false ||
+        CheckHit(pin, edit.Border[0], {edit.X, edit.Before, edit.Z}) == false ||
         stream.TryPin(edit.Border, replacement) != Status::Success || pin.GetRevision() >= replacement.GetRevision() ||
-        CheckHit(replacement, edit.Border[0], edit.X, edit.Z, edit.After) == false ||
-        CheckHit(replacement, edit.Border[1], 0, edit.Z, edit.After) == false)
+        CheckHit(replacement, edit.Border[0], {edit.X, edit.After, edit.Z}) == false ||
+        CheckHit(replacement, edit.Border[1], {0, edit.After, edit.Z}) == false)
     {
         return false;
     }
@@ -287,7 +287,7 @@ bool TryReturnToBorder(const surface::TerrainCookedRevision& original,
     pin.Release();
     if (VisitPair(stream, edited, newPack, OUTBOUND, inoutTrace.Outbound) == false ||
         stream.TryBegin(edited.GetManifestBytes(), {DESTINATION, DESTINATION}, generation) != Status::BudgetExceeded ||
-        CheckHit(replacement, edit.Border[0], edit.X, edit.Z, edit.After) == false)
+        CheckHit(replacement, edit.Border[0], {edit.X, edit.After, edit.Z}) == false)
     {
         return false;
     }

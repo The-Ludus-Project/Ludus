@@ -83,7 +83,7 @@ struct TerrainRevisionInput final
     /// Optional complete finest-detail cut from TerrainStream. Each pointer names a distinct decoded page
     /// matching ManifestBytes. Leave PagePackBytes empty and disable detail selection. With this input,
     /// palettes and weights are compact in page order, then row-major patch order within each page.
-    foundation::BorrowedView<const content::terrain::TerrainPage* const> StreamedPages{};
+    foundation::BorrowedView<const content::terrain::TerrainPage* const> StreamedPages{nullptr, 0};
 };
 
 /// Per-view constants.

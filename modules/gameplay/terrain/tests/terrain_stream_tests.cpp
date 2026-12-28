@@ -18,7 +18,7 @@ using Status = TerrainStreamStatus;
 constexpr uint32 CELLS = 8;
 constexpr uint32 COLUMNS = 2 * CELLS + 1;
 constexpr uint32 ROWS = CELLS + 1;
-constexpr usize SAMPLES = COLUMNS * ROWS;
+constexpr usize SAMPLES = static_cast<usize>(COLUMNS) * ROWS;
 
 TEST_CASE("Terrain returns to an accepted seam after physical replacement and eviction", "[terrain][t5]")
 {
