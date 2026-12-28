@@ -4664,6 +4664,164 @@ TEST_CASE("Cold project shader timeout keeps the default rendering the current W
     rhi::Shutdown();
 }
 
+namespace
+{
+/// A renderer workspace drawing the engine's default graph for a delegating preview, serviced by the test.
+struct DelegatedPreviewFixture final
+{
+    QTemporaryDir Project;
+    RendererWorkspace Workspace{ToolingPaths{}};
+    RenderPreview Source;
+    bool IsAdmitted = false;
+
+    DelegatedPreviewFixture()
+    {
+        rhi::Shutdown();
+        QObject::connect(&Source, &RenderPreview::DeviceRequested, &Source, [this]() {
+            IsAdmitted = Source.AdmitOffscreenDevice();
+        });
+        Source.UseProjectGraph();
+        Source.Resize(WIDTH, HEIGHT);
+        Workspace.SetPreviewSource(&Source);
+        Workspace.SetProject(Project.path(), 1);
+        Workspace.EnableWorldRendering();
+    }
+
+    ~DelegatedPreviewFixture()
+    {
+        Source.Stop();
+        Workspace.SetPreviewSource(nullptr);
+        rhi::Shutdown();
+    }
+
+    DelegatedPreviewFixture(const DelegatedPreviewFixture&) = delete;
+    DelegatedPreviewFixture& operator=(const DelegatedPreviewFixture&) = delete;
+
+    template <typename Predicate>
+    [[nodiscard]] bool WaitFor(const Predicate& isReady)
+    {
+        const WaitBudget budget;
+        while (isReady() == false && budget.HasTime() == true)
+        {
+            QTest::qWait(1);
+            Workspace.ServicePreview();
+        }
+        return isReady();
+    }
+
+    /// Service without returning to the event loop until the graph submits another frame. Only a later
+    /// service observes its completion.
+    [[nodiscard]] bool SubmitFrame()
+    {
+        const uint64 next = Source.GetNextProfileFrameId();
+        const WaitBudget budget;
+        while (Source.GetNextProfileFrameId() == next && budget.HasTime() == true)
+        {
+            Workspace.ServicePreview();
+        }
+        return Source.GetNextProfileFrameId() != next;
+    }
+};
+} // namespace
+
+TEST_CASE("A delegated graph frame completes only the World request it extracted",
+          "[editor][render-graph][world-graph][gpu]")
+{
+    DelegatedPreviewFixture fixture;
+    RenderPreview& source = fixture.Source;
+    const RenderScene first = MakeScene({1, 0, 0, 1});
+    REQUIRE(source.SetScene(first) == true);
+    const bool hasStarted = source.Start();
+    if (fixture.IsAdmitted == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No headless Vulkan device; install lavapipe");
+    }
+    REQUIRE(hasStarted == true);
+    REQUIRE(fixture.WaitFor([&source]() { return source.HasCurrentSceneFrame(); }) == true);
+    RenderScene second = MakeScene({0, 1, 0, 1});
+    second.Identity = QByteArrayLiteral("second-world");
+    REQUIRE(source.SetScene(second) == true);
+    // The second World's frame is now in flight.
+    REQUIRE(fixture.SubmitFrame() == true);
+    const uint64 submittedRevision = source.GetWorldRevision();
+    REQUIRE(source.HasCurrentSceneFrame() == false);
+    RenderGraphPreview& graph = *fixture.Workspace.GetPreviewOrNull();
+    const uint64 firstRevision = graph.GetPresentedRevision();
+    QSignalSpy presented(&graph, &RenderGraphPreview::FramePresented);
+    QSignalSpy frames(&source, &RenderPreview::FrameReady);
+
+    SECTION("a World reopened with the same identity waits for its own frame")
+    {
+        REQUIRE(source.SetScene(first) == true);
+        REQUIRE(source.SetScene(second) == true);
+        REQUIRE(source.GetWorldRevision() != submittedRevision);
+        uint64 overtakenRevision = 0;
+        QObject::connect(&graph, &RenderGraphPreview::FramePresented, &source, [&]() {
+            if (frames.isEmpty() == true)
+            {
+                overtakenRevision = graph.GetPresentedRevision();
+            }
+        });
+        REQUIRE(fixture.WaitFor([&frames]() { return frames.isEmpty() == false; }) == true);
+        // The late frame was presented, and did not complete the reopened World.
+        CHECK(overtakenRevision > firstRevision);
+        CHECK(graph.GetPresentedRevision() > overtakenRevision);
+        CHECK(source.HasCurrentSceneFrame() == true);
+    }
+    SECTION("an empty World, which extracts nothing, is not completed by the frame before it")
+    {
+        RenderScene empty;
+        empty.Identity = QByteArrayLiteral("empty-world");
+        REQUIRE(empty.ShouldUseEmptyWorldView() == true);
+        REQUIRE(source.SetScene(empty) == true);
+        REQUIRE(fixture.WaitFor([&presented]() { return presented.isEmpty() == false; }) == true);
+        CHECK(frames.isEmpty() == true);
+        CHECK(source.HasCurrentSceneFrame() == false);
+    }
+}
+
+TEST_CASE("A World extraction failure belongs to the World that failed", "[editor][render-graph][world-graph][gpu]")
+{
+    DelegatedPreviewFixture fixture;
+    RenderPreview& source = fixture.Source;
+    const RenderScene accepted = MakeCookedScene();
+    REQUIRE(source.SetScene(accepted) == true);
+    const bool hasStarted = source.Start();
+    if (fixture.IsAdmitted == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No headless Vulkan device; install lavapipe");
+    }
+    REQUIRE(hasStarted == true);
+    REQUIRE(fixture.WaitFor([&source]() { return source.HasCurrentSceneFrame(); }) == true);
+    RendererWorkspace& workspace = fixture.Workspace;
+    QSignalSpy problems(&workspace, &RendererWorkspace::RenderProblemChanged);
+    // Extraction refuses a mesh table that differs from the cooked definition.
+    RenderScene firstRejected = accepted;
+    firstRejected.Meshes.append(firstRejected.Meshes.first());
+    firstRejected.Identity = QByteArrayLiteral("first-rejected");
+    REQUIRE(source.SetScene(firstRejected) == true);
+    workspace.ServicePreview();
+    const QString problem = workspace.GetScenePreparationProblem();
+    REQUIRE(problem.isEmpty() == false);
+    REQUIRE(problems.isEmpty() == false);
+
+    // Delivered late, that failure must not reject the World requested since.
+    RenderScene secondRejected = firstRejected;
+    secondRejected.Identity = QByteArrayLiteral("second-rejected");
+    REQUIRE(source.SetScene(secondRejected) == true);
+    CHECK(workspace.GetScenePreparationProblem().isEmpty() == true);
+    // Its own failure has the same text and is still announced, or its operation would wait forever.
+    problems.clear();
+    workspace.ServicePreview();
+    CHECK(workspace.GetScenePreparationProblem() == problem);
+    CHECK(problems.size() == 1);
+
+    REQUIRE(source.SetScene(accepted) == true);
+    CHECK(workspace.GetScenePreparationProblem().isEmpty() == true);
+    REQUIRE(fixture.WaitFor([&source]() { return source.HasCurrentSceneFrame(); }) == true);
+    CHECK(workspace.GetRenderProblem().isEmpty() == true);
+}
+
 TEST_CASE("Force raster starts a World with a decoded runtime after a project shader build fails",
           "[editor][render-graph][world-graph][fallback]")
 {

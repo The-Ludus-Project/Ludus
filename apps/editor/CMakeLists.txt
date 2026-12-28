@@ -687,6 +687,8 @@ add_library(ludus_editor_code STATIC
     src/internal/code_multi_cursor.h src/code_multi_cursor.cpp
     src/internal/code_document_controller.h src/code_document_controller.cpp
     src/internal/code_formatter.h src/code_formatter.cpp
+    src/internal/code_whitespace_map.h src/code_whitespace_map.cpp
+    src/internal/code_format_repair.h src/code_format_repair.cpp
     src/internal/lusl_formatting.h src/lusl_formatting.cpp
     src/internal/slang_formatting.h src/slang_formatting.cpp
     src/internal/language_profiles.h src/language_profiles.cpp
@@ -1110,6 +1112,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_project_tags.cpp
     src/world_query.cpp
     src/internal/world_renderable.h src/world_renderable.cpp
+    src/internal/world_import_plan.h src/world_import_plan.cpp
     src/internal/world_visibility.h src/world_visibility.cpp
     src/world_properties.cpp
     src/world_property_editor.cpp
@@ -1851,7 +1854,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_accessibility_tests PROPERTIES LABELS "unit;editor;native;accessibility"
             TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
     endif()
-    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_completion_ranking_tests.cpp tests/code_literal_tests.cpp tests/lusl_argument_binding_tests.cpp tests/code_reference_tests.cpp tests/debug_inspection_tests.cpp tests/code_m9_tests.cpp tests/code_editor_benchmark.cpp)
+    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_completion_ranking_tests.cpp tests/code_literal_tests.cpp tests/lusl_argument_binding_tests.cpp tests/lusl_formatting_tests.cpp tests/code_reference_tests.cpp tests/debug_inspection_tests.cpp tests/code_m9_tests.cpp tests/code_editor_benchmark.cpp)
     target_include_directories(ludus_code_editor_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(ludus_code_editor_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
     configure_file(tests/formatter_fixture.py generated/formatter_fixture.py COPYONLY)
@@ -2023,6 +2026,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/graphics_capture_tests.cpp
         tests/viewport_trace_tests.cpp
         tests/import_report_tests.cpp
+        tests/world_import_plan_tests.cpp
         tests/playable_world_tests.cpp
         tests/device_world_capture_tests.cpp
         tests/world_ambience_picker_tests.cpp

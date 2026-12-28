@@ -512,11 +512,6 @@ const WorldSurfaceBakeState& RenderPreview::GetSurfaceBakeState() const noexcept
     return mSurfaceBake;
 }
 
-uint64 RenderPreview::GetWorldRevision() const noexcept
-{
-    return mWorldRevision;
-}
-
 uint64 RenderPreview::GetCameraRevision() const noexcept
 {
     return mCameraRevision;
@@ -2965,6 +2960,15 @@ void RenderPreview::Tick()
         mIsRasterSubmissionOpen =
             rhi::GetDeviceInfo(Device_, after) == rhi::DeviceStatus::Ready && after.FrameOpen == true;
         mFramePump.SetProducerPending(mIsRasterSubmissionOpen);
+        if (rendered == rhi::RasterStatus::NotReady && mIsRasterSubmissionOpen == false && mHasPendingFrame == true &&
+            HasCurrentSceneFrame() == false)
+        {
+            // Both images are leased, this one by a frame of an earlier scene that no viewport took, as while
+            // one holds its shown image. Return it, or the current scene never gets an image to draw into.
+            static_cast<void>(mResources->Viewport.Release(mPendingFrame));
+            mHasPendingFrame = false;
+            mFramePump.Wake();
+        }
         return;
     }
     if (rendered != rhi::RasterStatus::Ready)

@@ -1,7 +1,6 @@
 """Separate, pinned browser dependency path; never installs native Conan packages."""
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -9,12 +8,12 @@ import shlex
 import shutil
 import subprocess
 import time
-import urllib.request
 
 from formatting import format_source
 import host_luslc
 import init_progress
 import managed_venv
+import web_sdk
 from analysis_inventory import inventory, request_codemodel, SOURCE_ROOTS
 from pinned_download import fetch
 
@@ -62,7 +61,7 @@ def analysis_commands(root: Path, entries: list[dict], tidy: str, sysroot: Path,
                 index += 2
                 continue
             if flag == "-sWASM_WORKERS=1":
-                # em++ 4.0.23 expands this driver setting before calling Clang.
+                # em++ 7.0.5 expands this driver setting before calling Clang.
                 flags.extend(("-matomics", "-mbulk-memory", "-D__EMSCRIPTEN_SHARED_MEMORY__=1",
                               "-D__EMSCRIPTEN_WASM_WORKERS__=1"))
             elif flag not in ("-c", entry["file"]) and not flag.startswith("--use-port="):
@@ -74,7 +73,7 @@ def analysis_commands(root: Path, entries: list[dict], tidy: str, sysroot: Path,
         # the old opt-in flag; keep C++23 and error checks without that override.
         # https://releases.llvm.org/19.1.0/tools/clang/docs/ReleaseNotes.html#c-language-changes
         flags += ["-I" + str(sysroot.parent / "ports/emdawnwebgpu/emdawnwebgpu_pkg/webgpu/include"),
-                  "--target=wasm32-unknown-emscripten", f"--sysroot={sysroot}", "-DEMSCRIPTEN",
+                  "--target=wasm32-unknown-emscripten", f"--sysroot={sysroot}",
                   "-isystem", str(sysroot / "include/c++/v1"),
                   "-isystem", str(sysroot / "include/compat")]
         commands.append([tidy, "--warnings-as-errors=*", str(source), "--", *flags])
@@ -132,17 +131,7 @@ def command(args, engine) -> int:
             run([host_bin / "python", "-m", "pip", "install",
                  f"cmake=={native['cmake']}", f"ninja=={native['ninja']}"], cwd=root)
             init_progress.begin("emsdk")
-            if not (sdk / "emsdk").exists():
-                if sdk.exists() and any(sdk.iterdir()):
-                    raise EngineError("Incomplete SDK directory; preserve it and repair before retrying")
-                archive = root / "out/host-tools/emsdk.tar.gz"
-                urllib.request.urlretrieve(lock["emsdk_archive"], archive)
-                if hashlib.sha256(archive.read_bytes()).hexdigest() != lock["emsdk_archive_sha256"]:
-                    raise EngineError("SDK source archive checksum mismatch; extraction refused")
-                sdk.mkdir(parents=True, exist_ok=True)
-                run(["tar", "-xzf", archive, "--strip-components=1", "-C", sdk], cwd=root)
-            run([sdk / "emsdk", "install", lock["emscripten"]], cwd=root)
-            run([sdk / "emsdk", "activate", lock["emscripten"]], cwd=root)
+            web_sdk.install(sdk, lock, root / "out/host-tools/emsdk.tar.gz", run=lambda command: run(command, cwd=root))
 
         if args.command == "init":
             init_progress.begin("verify")
@@ -191,7 +180,10 @@ def command(args, engine) -> int:
                 raise EngineError(str(error)) from error
         init_progress.begin("configure")
         request_codemodel(root / "out/build" / args.preset)
-        run([emscripten / "emcmake", cmake, "--preset", args.preset, *shader_args], cwd=root, env=env)
+        configured = root / "out/build" / args.preset
+        run([emscripten / "emcmake", cmake, *web_sdk.get_configure_arguments(configured, lock), "--preset", args.preset,
+             *shader_args], cwd=root, env=env)
+        web_sdk.record_configured_sdk(configured, lock)
         if args.command in ("init", "bootstrap"):
             print("Browser configure complete; next: ./scripts/build " + args.preset)
             return 0

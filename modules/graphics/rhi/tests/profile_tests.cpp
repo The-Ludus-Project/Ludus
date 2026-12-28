@@ -13,7 +13,7 @@ namespace ludus::graphics::rhi::backend
 extern foundation::uint32 PendingToken;
 extern StartupError ImmediateError;
 extern Backend ActiveKind;
-extern bool SelectionSupported;
+extern bool IsSelectionSupported;
 } // namespace ludus::graphics::rhi::backend
 using namespace ludus::graphics::rhi;
 namespace
@@ -28,7 +28,7 @@ struct ProfileFixture final
         reference::Reset();
         backend::ImmediateError = StartupError::None;
         backend::ActiveKind = Backend::WebGPU;
-        backend::SelectionSupported = true;
+        backend::IsSelectionSupported = true;
     }
     ~ProfileFixture()
     {

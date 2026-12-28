@@ -19,12 +19,22 @@ class QWidget;
 namespace ludus::editor
 {
 struct CodeEditSet;
+class CodeWhitespaceMap;
 
 struct CodeFoldEditRange final
 {
     foundation::usize OpeningByte;
     foundation::usize ClosingByte;
     CodeFoldKind Kind;
+    QString Label;
+};
+
+/// A collapsed fold located by one character on each of its lines, in UTF-16 positions.
+struct CodeFoldPosition final
+{
+    foundation::int32 Opening = 0;
+    foundation::int32 Closing = 0;
+    CodeFoldKind Kind = CodeFoldKind::Syntax;
     QString Label;
 };
 
@@ -57,6 +67,13 @@ public:
     void RestoreFolds(const QJsonArray& records);
     [[nodiscard]] QList<CodeFoldEditRange> MapFolds(const QByteArray& before, const CodeEditSet& edits) const;
     void RestoreMappedFolds(const QList<CodeFoldEditRange>& folds, const QByteArray& after);
+    /// Locate every collapsed fold in the text after a whitespace-only change. Each fold follows its
+    /// opening bracket and first closing token, so it survives when formatting moves them to other lines.
+    [[nodiscard]] QList<CodeFoldPosition> MapFolds(const CodeWhitespaceMap& map) const;
+    /// Collapse exactly `folds` in the current text. A fold whose lines were joined stays open.
+    void RestoreFoldPositions(const QList<CodeFoldPosition>& folds);
+    /// The first line the viewport shows; the anchor that keeps it still while lines above it change.
+    [[nodiscard]] QTextCursor GetFirstVisibleLine() const;
     /// Replace the language server's folding ranges (code editor M4, CE26). A range
     /// is offered only when its kind is one the language's grammar does not produce
     /// and no syntax range starts on its first line, so server ranges never move or

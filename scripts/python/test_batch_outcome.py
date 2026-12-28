@@ -105,6 +105,22 @@ class HistoricalReplayTests(unittest.TestCase):
         self.assertIn("**Unobserved", report)
         self.assertIn("[sanitizer-controls]", report)
 
+    def test_a_stop_requested_by_the_watcher_reads_the_same(self):
+        fixture = load_fixture(REJECTED)
+        expected = ReplayClient(deepcopy(fixture)).report()
+        stop = batch_outcome.find_job(fixture["jobs"], batch_ci.STOP_JOB)
+        watch = batch_outcome.find_job(fixture["jobs"], batch_ci.WATCH_JOB)
+        fixture["jobs"].remove(stop)
+        watch["conclusion"] = "cancelled"
+        watch["steps"] = [*watch["steps"], dict(watch["steps"][-1], name=batch_ci.STOP_JOB, conclusion="cancelled")]
+        fixture["logs"][str(watch["id"])] += "\n" + fixture["logs"].pop(str(stop["id"]))
+        report = ReplayClient(fixture).report()
+        for line in ("submission of the cancellation request: 2026-11-12T11:26:21+00:00",
+                     "| Diagnostic grace (first failure to cancellation request) | 30m 50s |",
+                     "the coordinator requested an early stop"):
+            self.assertIn(line, expected)
+            self.assertIn(line, report)
+
     def test_promotion_and_publication_have_separate_results(self):
         report = ReplayClient(load_fixture(PROMOTED)).report()
         self.assertIn("**Promoted**", report)
@@ -160,7 +176,7 @@ class HistoricalReplayTests(unittest.TestCase):
     def test_first_observation_and_queued_jobs_use_live_watcher_evidence(self):
         fixture = load_fixture(REJECTED)
         jobs = fixture["jobs"]
-        watch_id = batch_outcome.find_job(jobs, batch_outcome.WATCH)["id"]
+        watch_id = batch_outcome.find_job(jobs, batch_ci.WATCH_JOB)["id"]
         failed_id = batch_outcome.find_job(jobs, "native / ASan and UBSan (4/4)")["id"]
         queued_id = batch_outcome.find_job(jobs, "native / macOS analyzer baseline")["id"]
         fixture["logs"][str(watch_id)] += (

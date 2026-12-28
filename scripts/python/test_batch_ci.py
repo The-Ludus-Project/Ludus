@@ -989,17 +989,21 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertLess(batch_ci.WATCH_LIMIT_SECONDS, 360 * 60)
         self.assertIn("run: python3 scripts/python/batch_ci.py watch", watch)
         self.assertNotIn("batch_sha", watch)
-        stop = workflow.split("\n  stop:\n", 1)[1].split("\n\n  ", 1)[0]
-        self.assertIn(f"    name: {batch_ci.STOP_JOB}\n", stop)
-        self.assertIn("    needs: watch\n    if: needs.watch.outputs.should_stop == 'true'\n", stop)
-        self.assertIn("    permissions:\n      actions: write\n    steps:", stop)
-        self.assertNotIn("actions/checkout", stop)
+        self.assertIn(f"    name: {batch_ci.WATCH_JOB}\n", watch)
+        # The watcher stops the batch on the runner it already has. A separate job waited 36 minutes
+        # for one in batch 52170809548. Only this last step sees the decision.
+        self.assertNotIn("stop", split_jobs(workflow))
+        self.assertEqual(workflow.count("should_stop"), 1)
+        watching, stop = watch.split(f"      - name: {batch_ci.STOP_JOB}\n", 1)
+        self.assertIn("        id: watch\n", watching)
+        self.assertTrue(stop.startswith("        if: steps.watch.outputs.should_stop == 'true'\n"), stop)
+        self.assertNotIn("      - ", stop)
         run = stop.split("        run: |\n", 1)[1]
         self.assertIn('gh run cancel "$GITHUB_RUN_ID"', run)
         self.assertTrue(run.rstrip().endswith("exit 1"))
         # The completion signal is the job that starts only after every suite.
         self.assertIn(f"    name: {batch_ci.COMPLETION_JOB}\n", workflow.split("\n  prune-caches:\n", 1)[1])
-        # Neither job gates promotion; promotion and suites never receive the cancel privilege.
+        # The watcher does not gate promotion; promotion and suites never receive the cancel privilege.
         for name in ("promote", "prune-caches", *batch_ci.VALIDATION_JOBS):
             section = workflow.split(f"\n  {name}:\n", 1)[1].split("\n\n  ", 1)[0]
             with self.subTest(job=name):
@@ -1452,11 +1456,29 @@ class RunnerRetryTests(unittest.TestCase):
             other = [*self.expired_attempt(), batch_job(13, "windows / MSBuild", conclusion)]
             self.assertEqual(RetryClient([other], annotations={7: [UNACQUIRED]}).reruns, [])
             self.assertFalse(self.run_retry(RetryClient([other], annotations={7: [UNACQUIRED]}))[0][0])
-        stopped = [*self.expired_attempt(), batch_job(14, batch_ci.STOP_JOB)]
-        client = RetryClient([stopped], annotations={7: [UNACQUIRED]})
-        (_, lines), _ = self.run_retry(client)
-        self.assertEqual(client.reruns, [])
-        self.assertIn("stopped", lines[-1])
+        watcher = batch_job(14, batch_ci.WATCH_JOB, "cancelled")
+        watcher["steps"] = [{"name": batch_ci.STOP_JOB, "conclusion": "cancelled", "started_at": "t1"}]
+        # Runs from before 2026-12-28 stopped in a job of their own.
+        for stop in (watcher, batch_job(14, batch_ci.STOP_JOB)):
+            with self.subTest(stop=stop["name"]):
+                client = RetryClient([[*self.expired_attempt(), stop]], annotations={7: [UNACQUIRED]})
+                (_, lines), _ = self.run_retry(client)
+                self.assertEqual(client.reruns, [])
+                self.assertIn("stopped", lines[-1])
+
+    def test_only_a_watcher_that_reached_its_stop_step_stopped_the_batch(self):
+        def is_stopped(name, *steps, conclusion="success"):
+            job = dict(batch_job(14, name, conclusion), steps=[
+                {"name": step, "conclusion": result, "started_at": "t1"} for step, result in steps])
+            return batch_ci.classify_evidence([job]).stop_job_active
+        watch, stop = batch_ci.WATCH_JOB, batch_ci.STOP_JOB
+        self.assertTrue(is_stopped(watch, ("Watch", "success"), (stop, "cancelled"), conclusion="cancelled"))
+        self.assertTrue(is_stopped(watch, ("Watch", "success"), (stop, "failure"), conclusion="failure"))
+        # GitHub lists no unreached step when a person cancels the run, as in batch 51966794727.
+        self.assertFalse(is_stopped(watch, ("Watch", "cancelled"), conclusion="cancelled"))
+        self.assertFalse(is_stopped(watch, ("Watch", "success"), (stop, "skipped")))
+        self.assertFalse(is_stopped(watch, ("Watch", "success"), (stop, None), conclusion=None))
+        self.assertFalse(is_stopped("native / Development and SDK", (stop, "success")))
 
     def test_newer_batch_with_suites_supersedes_the_retry(self):
         newer = {"id": 50, "status": "in_progress",
@@ -1857,7 +1879,8 @@ class RunnerRetryWorkflowTests(unittest.TestCase):
         self.assertIn("cancel-in-progress: false", workflow)
         self.assertEqual(batch_ci.BATCH_WORKFLOW, "batch-ci.yml")
         self.assertIn(f"    name: {batch_ci.CAPTURE_JOB}\n", coordinator)
-        self.assertIn(f"    name: {batch_ci.STOP_JOB}\n", coordinator)
+        self.assertIn(f"    name: {batch_ci.WATCH_JOB}\n", coordinator)
+        self.assertIn(f"      - name: {batch_ci.STOP_JOB}\n", coordinator)
 
     def test_aggregate_gates_name_the_native_gate(self):
         workflow = (self.ROOT / ".github/workflows/ci.yml").read_text()

@@ -18,7 +18,7 @@ claim. The PR remains a draft until those gates are reviewed.
 ## A6 packaged browser audio
 
 The dedicated preset builds the common Audio mixer and miniaudio WAV/FLAC decoder
-with pinned Emscripten 4.0.23. It ships a demo and acceptance fixture without
+with the Emscripten release pinned in `config/web_toolchain.json`. It ships a demo and acceptance fixture without
 changing the ordinary browser graphics presets. The current package also exercises
 [C8 browser content playback](#c8-browser-content-playback).
 
@@ -66,6 +66,12 @@ parameter.
   does it terminate the Worker and allow the owner to reclaim Wasm stacks,
   callback storage, pending preparation and PCM. A failed close keeps storage
   live. Keep servicing until `GetShutdownState` is Complete before destruction.
+- Emscripten links no pthread functions into a Wasm Workers program, and libc++
+  implements `std::mutex` with them. `modules/audio/src/browser/worker_mutex.cpp`
+  supplies the four mutex functions over the SDK's spin lock, so the owner page and
+  the decoder Worker exclude each other in Foundation's shared state. Through
+  Emscripten 4.0.23 the SDK linked stubs that reported success without locking.
+  The render callback takes no lock.
 
 The fixed Wasm memory is 256 MiB, including the 1 MiB main stack. Worklet and
 Worker reservations are 128 KiB and 256 KiB respectively, each including its

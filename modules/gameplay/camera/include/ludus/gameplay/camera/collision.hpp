@@ -2,7 +2,7 @@
 
 /// @file
 /// @brief C2 camera collision: a read-only query interface, the near-plane guard, boom and movement sweeps,
-/// endpoint and region validation, and bounded recovery.
+/// endpoint and region validation, bounded recovery and its optional visibility scores.
 ///
 /// The camera never links a physics backend. A game adapts its collision service to CameraCollisionQueries for
 /// one update (the installed `Ludus::GameplayCameraPhysics` target adapts a PhysicsCollision read view). See
@@ -10,8 +10,11 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
+#include <ludus/gameplay/camera/visibility.hpp>
 
 namespace ludus::gameplay::camera
 {
@@ -39,9 +42,14 @@ inline constexpr foundation::usize CAMERA_QUERIES_PER_CANDIDATE = 4;
 /// Optional work never consumes the mandatory allowance.
 inline constexpr foundation::usize MAX_CAMERA_COLLISION_QUERIES =
     MAX_CAMERA_COLLISION_CANDIDATES * CAMERA_QUERIES_PER_CANDIDATE + CAMERA_DETOUR_QUERIES + 1;
+/// Upper bound on visibility casts per update: every region from every candidate eye. Counted separately from
+/// MAX_CAMERA_COLLISION_QUERIES, so neither allowance can consume the other.
+inline constexpr foundation::usize MAX_CAMERA_VISIBILITY_CASTS =
+    MAX_CAMERA_COLLISION_CANDIDATES * MAX_CAMERA_VISIBILITY_CASTS_PER_EYE;
 
 /// Completion of one adapter query. Anything other than Success makes the camera solve fail with
-/// CameraStatus::QueryUnavailable; an incomplete or truncated query is never a clear result.
+/// CameraStatus::QueryUnavailable, except in the optional visibility stage, which reports it and keeps the
+/// validated base; an incomplete or truncated query is never a clear result.
 enum class CameraQueryStatus : foundation::uint8
 {
     /// The query completed against the adapter's scene snapshot and wrote its result.
@@ -171,6 +179,22 @@ struct CameraRegionBounds final
     [[nodiscard]] friend constexpr bool operator==(const CameraRegionBounds&, const CameraRegionBounds&) = default;
 };
 
+/// Optional target-visibility stage of collision recovery. Disabled by default; requires enabled collision.
+struct CameraVisibilityParameters final
+{
+    /// Whether to measure the frame's visibility targets and let their scores choose among safe candidates.
+    bool IsEnabled = false;
+    /// Visible weight in (0, 1] below which the solve tries the remaining enabled candidates.
+    foundation::float32 TargetVisibleWeight = DEFAULT_CAMERA_VISIBLE_WEIGHT_TARGET;
+    /// Casts one update may spend on visibility, at most MAX_CAMERA_VISIBILITY_CASTS. Zero measures nothing.
+    foundation::uint32 MaximumCasts = static_cast<foundation::uint32>(MAX_CAMERA_VISIBILITY_CASTS);
+    /// Relative costs that combine the separate score components into one choice.
+    CameraVisibilityCosts Costs{};
+    /// Exact memberwise comparison.
+    [[nodiscard]] friend constexpr bool operator==(const CameraVisibilityParameters&,
+                                                   const CameraVisibilityParameters&) = default;
+};
+
 /// Authored collision response of one rig. Disabled by default, which keeps the C1 unconstrained behavior.
 struct CameraCollisionParameters final
 {
@@ -197,6 +221,8 @@ struct CameraCollisionParameters final
     /// Probe one two-segment route on a movement hit for the desired shot before using the local stop or cut.
     /// Disable for the original local response with no lateral waypoint or additional sweeps.
     bool ShouldTryDetour = true;
+    /// Optional visibility measurement and scoring among the enabled candidates.
+    CameraVisibilityParameters Visibility{};
     /// Exact memberwise comparison.
     [[nodiscard]] friend constexpr bool operator==(const CameraCollisionParameters&,
                                                    const CameraCollisionParameters&) = default;
@@ -230,6 +256,8 @@ struct CameraCollisionInput final
     foundation::float64 DeltaSeconds = 0.0;
     /// Enabled, valid collision parameters.
     CameraCollisionParameters Parameters{};
+    /// Regions measured when Parameters.Visibility is enabled, ignored otherwise; borrowed for the solve.
+    foundation::BorrowedView<const CameraVisibilityTarget> VisibilityTargets{nullptr, 0};
 };
 
 /// Retained collision history of one output. Plain values: copy it to checkpoint or preview.
@@ -248,7 +276,8 @@ struct CameraCollisionState final
 /// Outcome of the optional detour on the desired shot.
 enum class CameraDetourOutcome : foundation::uint8
 {
-    /// No movement hit on the desired shot or detours disabled.
+    /// No movement hit on the desired shot, detours disabled, or a waypoint that the visibility stage replaced with
+    /// a clearer candidate.
     NotTried,
     /// Both legs and the waypoint boom cleared. Only the waypoint is published this update.
     Waypoint,
@@ -262,6 +291,44 @@ enum class CameraDetourOutcome : foundation::uint8
     AnchorPathBlocked,
     /// The final overlap check rejected the waypoint.
     WaypointOverlapping,
+};
+
+/// Separate score components of one safe, fully measured candidate. Lower is better except for VisibleWeight.
+struct CameraCandidateScore final
+{
+    /// Scored candidate.
+    CameraCollisionCandidate Candidate = CameraCollisionCandidate::Desired;
+    /// Fraction of the target weight visible from the candidate's eye, in [0, 1].
+    foundation::float64 VisibleWeight = 0;
+    /// Image distance of the weighted target center from its position in the desired shot, in image heights and
+    /// clamped to [0, 1]. One when either view cannot project the center.
+    foundation::float64 CompositionError = 0;
+    /// Distance from the desired eye in desired boom lengths; zero for a boom without length.
+    foundation::float64 ControlDeviation = 0;
+    /// Distance from the last accepted eye in desired boom lengths; zero for an unprimed solve or a boom without
+    /// length.
+    foundation::float64 Travel = 0;
+    /// Authored costs applied to the components, with visibility charged only below TargetVisibleWeight.
+    foundation::float64 Cost = 0;
+};
+
+/// Checkpoint of the visibility stage for the published eye and the candidates it compared.
+struct CameraVisibilityTrace final
+{
+    /// Completion of the whole stage.
+    CameraVisibilityStatus Status = CameraVisibilityStatus::Disabled;
+    /// Weight proven visible from the accepted eye, in [0, 1].
+    foundation::float64 VisibleWeight = 0;
+    /// Weight of the accepted eye that was not measured, in [0, 1]; a quality loss, never a clear result.
+    foundation::float64 UnknownWeight = 0;
+    /// Whether VisibleWeight alone reaches TargetVisibleWeight. False when the stage did not run.
+    bool IsTargetMet = false;
+    /// Visibility casts spent on every candidate, at most the authored MaximumCasts.
+    foundation::usize CastCount = 0;
+    /// Number of valid entries in Scores.
+    foundation::usize ScoreCount = 0;
+    /// Scored candidates in trial order. A held pose has no score.
+    foundation::StaticArray<CameraCandidateScore, MAX_CAMERA_COLLISION_CANDIDATES> Scores{};
 };
 
 /// Accepted result and checkpoint of one solve.
@@ -292,14 +359,17 @@ struct CameraCollisionResult final
     bool IsCut = false;
     /// Blocker that first constrained the accepted eye; zero when none or unidentified.
     foundation::uint64 BlockerId = 0;
-    /// Queries spent, at most MAX_CAMERA_COLLISION_QUERIES.
+    /// Mandatory queries spent, at most MAX_CAMERA_COLLISION_QUERIES. Visibility casts are counted separately.
     foundation::usize QueryCount = 0;
     /// Whether this update reached a waypoint or exhausted its detour attempt.
     CameraDetourOutcome Detour = CameraDetourOutcome::NotTried;
+    /// Visible weight of the accepted eye and the candidate scores behind the choice.
+    CameraVisibilityTrace Visibility{};
 };
 
 /// Check collision parameters: finite positive body radius and finite nonnegative margin, minimum boom,
-/// recovery half-life and hysteresis, plus finite, ordered region corners. Disabled parameters and bounds
+/// recovery half-life and hysteresis, finite, ordered region corners, and a visible-weight target in (0, 1] with
+/// finite nonnegative costs and a cast allowance within bounds. Disabled parameters, bounds and visibility
 /// are still checked. Returns InvalidInput on malformed parameters. No allocation.
 [[nodiscard]] CameraStatus ValidateCameraCollisionParameters(const CameraCollisionParameters& parameters) noexcept;
 
@@ -336,13 +406,22 @@ struct CameraCollisionResult final
 /// When every candidate is rejected the last safe eye is held only if it still passes the region and overlap checks.
 /// The orientation is never changed:
 /// shortening toward the anchor keeps the anchor at the same image position.
-/// @param input Anchor, desired pose, lens, aspect, delta and enabled parameters.
+///
+/// The first accepted candidate is the base. With Parameters.Visibility enabled and targets supplied, the solve
+/// measures the base eye and, only while its visible weight is below target, places the remaining candidates
+/// through the same checks and scores them. The lowest cost wins and ties keep the earlier candidate. Only a safe,
+/// completely measured candidate replaces the base, and never by introducing a cut. Exhausted casts and failed
+/// optional queries keep the base, or the best candidate already measured, and are reported in
+/// CameraCollisionResult::Visibility; they do not fail the solve.
+/// @param input Anchor, desired pose, lens, aspect, delta, enabled parameters and optional visibility targets.
 /// @param queries Adapter borrowed for this call.
 /// @param inoutState Retained history, replaced only on Success.
 /// @param outResult Replaced only on Success.
-/// @return InvalidInput (malformed input or disabled parameters), OutOfRange, QueryUnavailable (any query
-/// failed) or NoValidPose (no candidate and no revalidated held pose). Every failure preserves state and result.
-/// @note At most MAX_CAMERA_COLLISION_QUERIES queries; no allocation; one owner thread per state.
+/// @return InvalidInput (malformed input or disabled parameters), CapacityExceeded (too many visibility targets),
+/// OutOfRange, QueryUnavailable (a query of the base solve failed) or NoValidPose (no candidate and no revalidated
+/// held pose). Every failure preserves state and result.
+/// @note At most MAX_CAMERA_COLLISION_QUERIES mandatory queries and the authored MaximumCasts visibility casts; no
+/// allocation; one owner thread per state.
 [[nodiscard]] CameraStatus TrySolveCameraCollision(const CameraCollisionInput& input,
                                                    const CameraCollisionQueries& queries,
                                                    CameraCollisionState& inoutState,
