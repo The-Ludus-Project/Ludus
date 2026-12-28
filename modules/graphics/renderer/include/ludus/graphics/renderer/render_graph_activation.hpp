@@ -249,9 +249,18 @@ struct RenderGraphActivationReport final
     /// graph's GetLastFailureStage from the failing Poll or Update. Meaningful while Candidate is Failed; None when a
     /// new candidate is staged and when the failing graph could not attribute a step.
     RenderGraphFailureStage CandidateFailureStage = RenderGraphFailureStage::None;
+    /// Input and cause when the candidate's latest Update had no compatible publication for an external input
+    /// (RenderGraphFailureStage::ExternalInputs); None once it accepts an extraction or a new candidate is staged.
+    RenderGraphExternalInputRejection CandidateExternalInput{};
     /// True after Poll has observed the staged graph's initial preparation finish, while that graph
     /// still awaits scene data or publication. False when no candidate remains.
     bool IsCandidateSetupReady = false;
+};
+/// What Update does with an external input that has no publication (RenderGraphActivation::SetExternalInput).
+enum class RenderGraphMissingExternalInput : foundation::uint8
+{
+    Reject,  ///< Reject the extraction and name the input, for a host that produces every declared input.
+    UseEmpty ///< Bind RenderGraph::BindEmptyExternalInputs' placeholder, for a preview or a host without a producer.
 };
 /// Separate item tables for the drawing generation and the candidate, for a host whose generations
 /// lay out RenderGraphItem::Uniforms differently (see RenderGraphActivation::AdmitNamedUniforms).
@@ -378,6 +387,24 @@ public:
     [[nodiscard]] rhi::RasterStatus SetExecution(RenderGraphExecution execution) noexcept;
     /// The recording path last requested through SetExecution; Direct before the first request.
     [[nodiscard]] RenderGraphExecution GetExecution() const noexcept;
+    /// Publish one named external input to the drawing and later generations. The activation shares ownership of the
+    /// publication and binds it, by name and record layout, before each Update that follows; a generation that does
+    /// not declare the name ignores it. Publications of one name with different layouts are kept side by side, so a
+    /// host can supply a candidate's new layout while the drawing generation keeps its own.
+    /// @param name Qualified resource name, such as "Main/edges", with or without a terminator; copied.
+    /// @param publication Published records; Ready or still validating.
+    /// @param expectedRevision Nonzero revision the caller's extraction was built with.
+    /// @return Ready when retained. InvalidState before Initialize; InvalidDescription for an invalid name, an empty
+    /// owner or another revision, which keeps the previous publication; CapacityExceeded when every retained
+    /// publication is still declared by a live generation.
+    [[nodiscard]] rhi::RasterStatus SetExternalInput(foundation::BorrowedView<const char> name,
+                                                     const RenderGraphExternalInput& publication,
+                                                     foundation::uint64 expectedRevision) noexcept;
+    /// Drop every publication this activation retains. Accepted frames keep the records they were prepared with; the
+    /// generations then treat their inputs as missing.
+    void ClearExternalInputs() noexcept;
+    /// Choose what a missing external input does from the next Update on; Reject before the first call.
+    void SetMissingExternalInput(RenderGraphMissingExternalInput policy) noexcept;
     /// Forward one extraction to the active graph and to a candidate whose pipelines are Ready.
     /// outReport describes the active graph (or the candidate when none is active). A candidate that
     /// rejects an extraction the active generation accepts becomes Failed. Inputs need only survive the call
@@ -419,6 +446,11 @@ public:
     /// Borrow the drawing generation's graph for Render/Encode/exports; null when none is active.
     /// The pointer changes when ActiveGeneration changes; never retain it across Poll.
     [[nodiscard]] RenderGraph* GetActiveOrNull() noexcept;
+    /// How much of a World feature the prepared candidate generation draws, so a caller can pack the candidate items
+    /// of RenderGraphGenerationItems for it. See RenderGraph::GetWorldFeatureSupport.
+    /// @param feature The feature.
+    /// @return NotRendered without a candidate whose setup is ready.
+    [[nodiscard]] WorldFeatureSupport GetCandidateWorldFeatureSupport(WorldFeature feature) const noexcept;
     /// Copy the activation status.
     [[nodiscard]] RenderGraphActivationReport GetReport() const noexcept;
     /// Copy the owned pool's counters; SerialControl and an uninitialized activation report zeros.

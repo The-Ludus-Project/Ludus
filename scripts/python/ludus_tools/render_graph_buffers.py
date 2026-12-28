@@ -10,6 +10,15 @@ MAX_TEXTURES = 3
 FIRST_TEXTURE_SLOT = 8
 # Mirrors the scene sampled color slots in renderer_gpu_preview_layout.h.
 SAMPLED_TEXTURE_SLOTS = (12, 16, 17)
+# External World Data inputs. The slots mirror LUDUS_GRAPH_EXTERNAL_INPUT_BINDING in renderer_gpu_preview_layout.h and the
+# publication header mirrors ExternalInputHeader in render_graph_format/external_input.h.
+EXTERNAL_INPUT_VERSION = 1
+EXTERNAL_INPUT_SLOTS = (18, 19)
+MAX_PLAN_EXTERNAL_INPUTS = 8
+EXTERNAL_HEADER_WORDS = 1
+EXTERNAL_VIEW_PREFIX = 'GraphExternal'
+# Every WebGPU adapter offers this many storage buffers per stage (maxStorageBuffersPerShaderStage); more is optional.
+WEBGPU_STORAGE_BUFFERS = 8
 READ_ONLY_TEXTURE_VIEW = 'GraphReadOnlyTextureView'
 WRITABLE_TEXTURE_VIEW = 'GraphWritableTextureView'
 MAX_STRIDE = 4096
@@ -31,6 +40,69 @@ LOAD_SUFFIXES = ('', '2', '3', '4')
 
 def is_native_record(record):
     return record is not None and record.get('access') == 'Structured'
+
+
+def is_external_input(record):
+    """Whether a host publishes the record's storage instead of the graph allocating it."""
+    return record is not None and 'external_input' in record
+
+
+def validate_external_declaration(record, where, graph):
+    declaration = record['external_input']
+    graph._keys(declaration, ('version',), where + '/external_input')
+    graph._require(type(declaration['version']) is int and declaration['version'] == EXTERNAL_INPUT_VERSION, 'Version',
+                   where + '/external_input',
+                   f"external input version {declaration['version']!r} is not supported. "
+                   f'Use version {EXTERNAL_INPUT_VERSION} or update Ludus.')
+    graph._require(record.get('world_data', False), 'Schema', where,
+                   'An external input needs World Data. Turn on World Data for this Buffer, or remove external_input.')
+
+
+def external_input_name(index):
+    return f'LudusExternalInput{index}'
+
+
+def plan_external_inputs(pipeline, inputs, resources, where, graph):
+    """Split a pass's Buffer ports into host-published inputs and graph-owned storage.
+
+    Each external port takes the next external slot in port order, so instances of one subgraph share a shader while
+    every pass names its own publication.
+    """
+    ports = [port for port in pipeline['inputs'] if port['type'] == 'Buffer']
+    external = [port for port in ports
+                if is_external_input(resources[inputs['buffer:' + port['id']].resource].get('shader_struct'))]
+    local = [port for port in ports if port not in external]
+    graph._require(len(local) <= MAX_BUFFERS, 'Capacity', where, 'at most two Buffer inputs supported')
+    graph._require(len(external) <= len(EXTERNAL_INPUT_SLOTS), 'Capacity', where,
+                   f'at most {len(EXTERNAL_INPUT_SLOTS)} external inputs per pass; received {len(external)}',
+                   port=external[-1]['id'] if external else None, direction='input',
+                   repair='Read the remaining inputs in another pass.')
+    uses = []
+    for slot, port in enumerate(external):
+        value = inputs['buffer:' + port['id']]
+        output = next((row for row in pipeline['outputs'] if row['target'] == port['id']), None)
+        graph._require(output is None, 'ReadOnlyInput', where,
+                       f"'{port['id']}' reads an external input, which a graph cannot write",
+                       port=port['id'], direction='input', expected='read-only Buffer', actual='writable Buffer',
+                       repair='Remove its Writable Resource, or write to a graph-owned Buffer.')
+        graph._require(pipeline.get('invocation', {}).get('type') != 'RayTracing', 'Capability', where,
+                       'hardware ray pipelines cannot bind external inputs',
+                       port=port['id'], direction='input', field='invocation.type',
+                       repair='Select Compute pipeline in Invocation settings.')
+        graph._require(value.resource not in {use['resource'] for use in uses}, 'MultipleWriters', where,
+                       'one external input cannot occupy two ports of a pass',
+                       port=port['id'], direction='input', repair='Remove the duplicate port.')
+        uses.append({'port': port['id'], 'slot': slot, 'resource': value.resource})
+    return uses, local
+
+
+def get_plan_external_inputs(plan):
+    """External resources that an ordered pass reads, in package order. An unconnected declaration binds nothing."""
+    return sorted({use['resource'] for operation in plan['passes'] for use in operation.get('external_inputs', ())})
+
+
+def get_external_input_count(operations):
+    return max((len(operation.get('external_inputs', ())) for operation in operations), default=0)
 
 
 def sampled_texture_name(index):
@@ -94,7 +166,8 @@ def _merge_declarations(first, second):
     merged = []
     for left, right in zip(first, second):
         records = [field['record'] for field in (left, right) if field['record'] is not None]
-        if len({(record['source'], record['type'], record.get('access')) for record in records}) > 1:
+        if len({(record['source'], record['type'], record.get('access'), is_external_input(record))
+                for record in records}) > 1:
             return None
         merged.append(left if left['record'] is not None else right)
     return merged
@@ -119,11 +192,14 @@ def declared_resource_ports(assets, typed_programs=frozenset(), program_sources=
                 outputs = {port['target'] for port in node.get('outputs', ()) if port['type'] == 'Buffer'}
                 records = [_declared_record(node, port, nodes, origins) for port in ports]
                 typed = [None if record is None or record['source'] in program_sources else record for record in records]
+                external = [is_external_input(record) for record in records]
+                slots = [sum(kind == external[index] for kind in external[:index]) for index in range(len(ports))]
                 typed_fields, word_fields = (
-                    [{'field': port[0].upper() + port[1:], 'slot': index, 'record': record,
+                    [{'field': port[0].upper() + port[1:], 'slot': slot, 'record': record,
                       'writable': port in outputs, 'word_view': record is None}
-                     for index, (port, record) in enumerate(zip(ports, choice))]
-                    for choice in (typed, [None] * len(ports)))
+                     for port, record, slot in zip(ports, choice, slots)]
+                    for choice in (typed, [record if is_external else None
+                                           for record, is_external in zip(typed, external)]))
                 typed_fields += _declared_textures(node)
                 for shader in node.get('shaders', ()):
                     if shader['stage'] in ('compute', 'ray_generation', 'miss', 'closest_hit'):
@@ -168,13 +244,16 @@ def link_persistent_structs(plans, programs, snapshot, build, closures=None, *, 
             program_id = variant[0]
             program = programs.get(program_id, {})
             is_named = bool(program) and requests_named_resources(program, snapshot)
-            ports = [port for port in pipeline['inputs'] if port['type'] == 'Buffer']
+            external_uses = operation.get('external_inputs', ())
+            external_ports = {use['port'] for use in external_uses}
+            ports = [port for port in pipeline['inputs'] if port['type'] == 'Buffer' and
+                     port['id'] not in external_ports]
             source_is_lusl = program.get('language_source', program.get('source', '')).endswith('.lusl')
             uses_legacy_word_binding = program.get('graph_resources', False) and not source_is_lusl
             fields = []
-            for use in operation.get('persistent_buffers', []):
+            for use in (*operation.get('persistent_buffers', ()), *external_uses):
                 record = resources[use['resource']].get('shader_struct')
-                is_writable = use['output_version'] is not None
+                is_writable = use.get('output_version') is not None
                 if not (is_writable or is_named) and pending_resources is None:
                     function = program.get('function', 'ShaderMain')
                     raise build.ToolingError(
@@ -209,7 +288,7 @@ def link_persistent_structs(plans, programs, snapshot, build, closures=None, *, 
                             location={'source': program['source'], 'program': program_id, 'line': 1, 'column': 1})
                     build.name(record['type'], 'buffer struct type')
                 if is_named or (pending_resources is not None and program.get('output') == 'Radiance'):
-                    port = ports[use['slot']]['id']
+                    port = use['port'] if 'port' in use else ports[use['slot']]['id']
                     field = port[0].upper() + port[1:]
                     build.name(field, f"shader member for Buffer port '{port}'")
                     build.require(all(previous['field'] != field for previous in fields),
@@ -254,7 +333,8 @@ def link_persistent_structs(plans, programs, snapshot, build, closures=None, *, 
                         del pending_resources[program_id]
                 continue
             signature = [(field['field'], field['writable'], field.get('texture', False), field['record'] and
-                          (field['record']['source'], field['record']['type'], field['record'].get('access'))) for field in ordered]
+                          (field['record']['source'], field['record']['type'], field['record'].get('access'),
+                           is_external_input(field['record']))) for field in ordered]
             key = (program['source'], program['function'])
             build.require(signatures.setdefault(key, signature) == signature,
                           'ShaderInterface', operation['id'],
@@ -276,6 +356,8 @@ def record_view_name(field):
         return 'Graph' + ('Writable' if field['writable'] else 'ReadOnly') + 'BufferWordsView'
     if is_native_record(record):
         return f"{'RW' if field['writable'] else ''}StructuredBuffer<{record['type']}>"
+    if is_external_input(record):
+        return EXTERNAL_VIEW_PREFIX + record['type'] + 'View'
     return 'Graph' + ('Writable' if field['writable'] else 'ReadOnly') + record['type'] + 'View'
 
 
@@ -322,7 +404,8 @@ def record_view_argument(field):
         slot = field['slot']
         handle = f'GraphWritableTexture{slot}' if field['writable'] else sampled_texture_name(slot)
         return f'{record_view_name(field)}({handle})' if field.get('texture_view') else handle
-    handle = f'LudusPrivateGraphBuffer{field["slot"]}'
+    handle = (external_input_name(field['slot']) if is_external_input(field['record']) else
+              f'LudusPrivateGraphBuffer{field["slot"]}')
     if is_native_record(field['record']):
         return handle
     if field['record']:
@@ -547,7 +630,7 @@ def record_array_fields(shape):
             if field['type']['kind'] == 'array' and field['type']['elementType']['kind'] == 'struct']
 
 
-def record_array_methods(shape, stride, is_writable, build, view):
+def record_array_methods(shape, stride, is_writable, build, view, *, is_external=False):
     """Use the reflected array offset and stride to access one element."""
     methods = []
     for field in record_array_fields(shape):
@@ -557,19 +640,65 @@ def record_array_methods(shape, stride, is_writable, build, view):
         name = field['name']
         offset = field['binding']['offset']
         element_stride = array['uniformStride']
-        address = f'(recordIndex * {stride // 4}u + {offset // 4}u + elementIndex * {element_stride // 4}u)'
+        header = f' + {EXTERNAL_HEADER_WORDS * 4}u' if is_external else ''
+        address = f'(recordIndex * {stride // 4}u + {offset // 4}u + elementIndex * {element_stride // 4}u{header})'
         loads, stores = [], []
         emit_record_layout(element, 'element', address, loads, stores, 0, build, view)
         parameters = 'uint recordIndex, uint elementIndex'
-        methods.append(f'{type_name} Load{name}({parameters}) {{ {type_name} element; '
-                       f'{" ".join(loads)} return element; }}')
+        body = f'{type_name} element; {" ".join(loads)} return element;'
+        if is_external:
+            body = (f'{type_name} element = ({type_name})0; if (recordIndex < GetActiveCount() && '
+                    f'elementIndex < {array["elementCount"]}u) {{ {" ".join(loads)} }} return element;')
+        methods.append(f'{type_name} Load{name}({parameters}) {{ {body} }}')
         if is_writable:
             methods.append(f'void Store{name}({parameters}, {type_name} element) {{ {" ".join(stores)} }}')
     return '\n    '.join(methods)
 
 
+def is_external_view(view):
+    return view.startswith(EXTERNAL_VIEW_PREFIX)
+
+
+def external_view_definition(view, type_name, *, stride=0, loads=None, array_methods=''):
+    """A read-only view over one publication: a uint4 header with the active count, then the packed records.
+
+    Every load compares its index with the active count, so stale records behind it stay unreachable and a load beyond
+    it returns a zero record. The count clamps to the declared capacity before use.
+    """
+    load = ' '.join(loads) if loads is not None else ''
+    array_access = f'\n    {array_methods}' if array_methods else ''
+    return f"""
+struct {view}
+{{
+    private StructuredBuffer<uint4> Words;
+    private uint Count;
+    __init(StructuredBuffer<uint4> words, uint count) {{ Words = words; Count = count; }}
+    uint GetCount() {{ return Count; }}
+    uint GetActiveCount() {{ return min(Words[0].x, Count); }}
+    uint GetByteSize() {{ return Count * {stride}u; }}
+    uint LoadWord(uint byteOffset)
+    {{
+        if (byteOffset >= GetActiveCount() * {stride}u) return 0u;
+        return Words[byteOffset / 16u + {EXTERNAL_HEADER_WORDS}u][byteOffset % 16u / 4u];
+    }}
+    {type_name} Load(uint index)
+    {{
+        {type_name} record = ({type_name})0;
+        if (index < GetActiveCount()) {{ {load} }}
+        return record;
+    }}{array_access}
+    __subscript(uint index) -> {type_name}
+    {{
+        get {{ return Load(index); }}
+    }}
+}};
+"""
+
+
 def record_view_definition(view, type_name, is_writable, *, stride=0, loads=None, stores=None, array_methods=''):
     """Describe the view for source assistance, or define it for an executable build."""
+    if is_external_view(view):
+        return external_view_definition(view, type_name, stride=stride, loads=loads, array_methods=array_methods)
     getter = f'{type_name} record; {" ".join(loads)} return record;' if loads is not None else f'return ({type_name})0;'
     store = f'void Store(uint index, {type_name} record) {{ {" ".join(stores or [])} }}' if is_writable else ''
     setter = 'set { Store(index, newValue); }' if is_writable else ''
@@ -642,13 +771,16 @@ def define_record_views(program, layouts, build, *, lusl_record_layouts):
     for view, (source, type_name, is_writable) in program['named_record_views'].items():
         key = (source, type_name)
         stride, shape = layouts[key]
+        is_external = is_external_view(view)
         type_name = qualify_record_type(source, type_name, program.get('buffer_layout_namespaces', {}))
         build.require(stride % 4 == 0, 'ShaderInterface', view, 'named Buffer record stride must be word-aligned')
-        address = f'(index * {stride // 4}u)'
+        header = f' + {EXTERNAL_HEADER_WORDS * 4}u' if is_external else ''
+        address = f'(index * {stride // 4}u{header})'
         loads, stores = [], []
         emit_record_layout(shape, 'record', address, loads, stores, 0, build, view)
         # The LUSL interface has already validated the shared element names.
-        array_methods = record_array_methods(shape, stride, is_writable, build, view) if key in lusl_record_layouts else ''
+        array_methods = (record_array_methods(shape, stride, is_writable, build, view, is_external=is_external)
+                         if key in lusl_record_layouts else '')
         # A reflected scalar is accessed as one scalar on both native targets, even
         # when adjacent records share one uint4. Padding remains untouched.
         declaration = record_view_definition(view, type_name, is_writable)
@@ -715,7 +847,8 @@ def size_persistent_structs(plans, snapshot, stage, compiler, cancel, build, pro
             bytes_total = stride * record['count']
             word_bytes = build.ray.BUFFER_WORD_BYTES
             capacity = ((bytes_total + word_bytes - 1) // word_bytes) * word_bytes
-            build.require(0 < capacity <= build.ray.MAX_BUFFER_BYTES, 'Capacity', identity,
+            header_bytes = EXTERNAL_HEADER_WORDS * word_bytes if is_external_input(record) else 0
+            build.require(0 < capacity <= build.ray.MAX_BUFFER_BYTES - header_bytes, 'Capacity', identity,
                           f'{record["count"]} × {stride} bytes exceeds the persistent buffer limit. '
                           'Reduce the element capacity or the shader struct size.')
             resource['extent'][0] = capacity

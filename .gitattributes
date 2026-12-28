@@ -41,5 +41,8 @@ tests/scenes/characters/generated-human-hair/assets/objects/*.bin binary
 # Environment pack artifacts are digest-checked binaries; their JSON and notices use LF everywhere (the rule above).
 modules/content/environment_pack/packs/**/assets/objects/*.bin binary
 
+# Cooked World scene mounted by the installed SDK foliage consumer.
+tests/sdk_consumer/cooked_foliage/*.luscn binary
+
 # Keep Dawn's release archive byte-for-byte identical to the SDK's SHA-512 pin.
 third_party/emdawnwebgpu/*.zip binary

@@ -188,6 +188,7 @@ TEST_CASE("Default raster draws cooked roots with the individual draws' color an
                                      report,
                                      &inputs,
                                      isCameraOnly == true ? accepted : revision) == rhi::RasterStatus::Unsupported);
+        CHECK(fixture.Graph.GetLastRejection() == renderer::RenderGraphSceneRejection::Foliage);
         CHECK(fixture.Graph.GetDrawableSceneRevision() == accepted);
         ReadGraphColorFrame(fixture, 0);
         CHECK(fixture.Pixels == beforeProbes);

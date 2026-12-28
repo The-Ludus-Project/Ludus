@@ -1155,6 +1155,13 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_materials.cpp
     src/internal/world_terrain_cook.h
     src/world_terrain_cook.cpp
+    src/internal/world_terrain_foliage_editor.h
+    src/world_terrain_foliage_editor.cpp
+    src/internal/world_foliage.h src/world_foliage.cpp
+    src/internal/world_foliage_build.h
+    src/internal/world_foliage_cook.h src/world_foliage_cook.cpp
+    src/internal/world_foliage_scene.h src/world_foliage_scene.cpp
+    src/internal/world_foliage_species.h src/world_foliage_species.cpp
     src/world_aperture.cpp
     src/internal/world_virtual_detector.h
     src/world_virtual_detector.cpp
@@ -1320,6 +1327,8 @@ target_link_libraries(ludus_editor_application
         # Scene source apertures import as editable World aperture entities.
         Ludus::SceneSource
         Ludus::ContentTerrain
+        # Painted World foliage cooks into the page sets a cooked scene carries.
+        Ludus::FoliageCook
         # The Terrain panel states the cooked revision's cost against the landscape budget table.
         Ludus::WorldBudget
         # World cells: the partition cook and its manifest reader.
@@ -2038,6 +2047,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_terrain_layers_tests.cpp
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
+        tests/world_foliage_tests.cpp
+        tests/world_foliage_workspace_tests.cpp
         tests/world_terrain_stroke_tests.cpp
         tests/world_terrain_routes_tests.cpp
         tests/world_terrain_waterways_tests.cpp
@@ -2049,6 +2060,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_diffraction_worlds_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/world_analytic_surface_tests.cpp
+        tests/world_bindings_tests.cpp
         tests/material_inspection_tests.cpp
         tests/material_isolated_preview_tests.cpp
         tests/inspector_fields_tests.cpp
@@ -2177,6 +2189,15 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_EDITOR_TEST_SPIRV_VALIDATOR=\"${LUDUS_SPIRV_VALIDATOR}\"")
     target_compile_definitions(ludus_editor_tests PRIVATE
         "LUDUS_EDITOR_SDK_MANIFEST=\"${PROJECT_BINARY_DIR}/cmake/LudusSdkManifest.json\"")
+    # The cooked World that the installed SDK's foliage consumer mounts (tests/sdk_consumer/cooked_foliage).
+    add_custom_target(ludus_generate_cooked_foliage
+        COMMAND "${CMAKE_COMMAND}" -E env ${editor_test_environment} LUDUS_UPDATE_COOKED_FOLIAGE=1
+            "$<TARGET_FILE:ludus_editor_tests>" "[sdk-scene]"
+        COMMENT "Cooking the SDK consumer's foliage scene and its export manifest"
+        VERBATIM)
+    add_test(NAME ludus_sdk_foliage_scene_current COMMAND ludus_editor_tests "[sdk-scene]")
+    set_tests_properties(ludus_sdk_foliage_scene_current PROPERTIES LABELS "editor;generated-source" TIMEOUT 60
+        ENVIRONMENT "${editor_test_environment}")
     # TOML authoring is an optional Python 3.11+ native tools workflow.
     if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND Python3_VERSION VERSION_GREATER_EQUAL "3.11")
         target_compile_definitions(ludus_editor_tests PRIVATE
@@ -2379,6 +2400,22 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_SOFTWARE_RAY_GRAPH_FIXTURE=\"${editor_software_ray_RUNTIME_PACKAGE}\""
             "LUDUS_EDITOR_SOFTWARE_RAY_CAPTURE_FIXTURE=\"${editor_software_ray_capture_RAY_PATH_CAPTURE_PACKAGE}\"")
+        # A graph that reads host-published World Data, which the preview has no producer for.
+        set(editor_external_inputs "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/external_inputs")
+        set(editor_external_inputs_staged "${CMAKE_CURRENT_BINARY_DIR}/external-input-fixture")
+        set(editor_external_inputs_profile spirv)
+        if(APPLE)
+            set(editor_external_inputs_profile metal)
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${editor_external_inputs}/prepare.py"
+            "${editor_external_inputs}/directions.lusl"
+            "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_records/records.luslh")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${editor_external_inputs}/prepare.py"
+            "${editor_external_inputs_staged}" ${editor_external_inputs_profile} COMMAND_ERROR_IS_FATAL ANY)
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_external_inputs
+            MANIFEST "${editor_external_inputs_staged}/main.lushader.json" CONFIGURATION Directions RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_FIXTURE=\"${editor_external_inputs_RUNTIME_PACKAGE}\"")
         # The saved World label baseline's package: an exact visibility label export and the matching
         # flat colour export. The Linux CI raster baseline copies it beside the relocated SDK app, so the
         # Editor and the app capture the same bytes.
@@ -2671,7 +2708,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
-    string(APPEND editor_shard_filter "~[ambience]~[world-switch]~[world-cells]~[world-query]~[sequence-rebind]~[sequence-timeline]")
+    string(APPEND editor_shard_filter "~[ambience]~[world-bindings]~[world-switch]~[world-cells]~[world-query]~[sequence-rebind]~[sequence-timeline]")
     add_test(NAME ludus_editor_world_sequence_rebind COMMAND ludus_editor_tests "[sequence-rebind]")
     set_tests_properties(ludus_editor_world_sequence_rebind PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
@@ -2683,6 +2720,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_ambience COMMAND ludus_editor_tests "[ambience]")
     set_tests_properties(ludus_editor_world_ambience PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    add_test(NAME ludus_editor_world_bindings COMMAND ludus_editor_tests "[world-bindings]")
+    set_tests_properties(ludus_editor_world_bindings PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_cells COMMAND ludus_editor_tests "[world-cells]")
     set_tests_properties(ludus_editor_world_cells PROPERTIES LABELS "unit;editor"

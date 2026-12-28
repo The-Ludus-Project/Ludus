@@ -504,6 +504,7 @@ bool LevelWorkspace::Start(const QString& operation, const QString& path, const 
     Error_.clear();
     Scene_ = {};
     mPreviousMaterials = mPresentedScene.TerrainMaterials;
+    mPreviousFoliage = mPresentedScene.Foliage;
     Success_ = false;
     Cancelling_ = false;
     Source_ = source;
@@ -953,7 +954,13 @@ void LevelWorkspace::decodeCandidate()
             // Scene_ is LoadCooked's decode of these bytes: composing reuses it instead of decoding the bundle again.
             RenderScene authored;
             Success_ =
-                RenderScene::Load(Root_, authoredWorld, authored, Error_, false, mPreviousMaterials) &&
+                RenderScene::Load(Root_,
+                                  authoredWorld,
+                                  authored,
+                                  Error_,
+                                  false,
+                                  mPreviousMaterials,
+                                  mPreviousFoliage) &&
                 RenderScene::MergeLoaded(authored, bytes, Candidate_, Scene_, Scene_, Error_, CandidateRevisions_);
         }
         // The World's switched-off lights; missing sources are listed by the World's light panel.
@@ -1523,6 +1530,7 @@ void LevelWorkspace::startPlacementValidation()
     Error_.clear();
     Scene_ = {};
     mPreviousMaterials = mPresentedScene.TerrainMaterials;
+    mPreviousFoliage = mPresentedScene.Foliage;
     Success_ = false;
     Cancelling_ = false;
     Source_.clear();

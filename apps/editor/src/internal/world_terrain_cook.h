@@ -75,5 +75,7 @@ RefreshTerrainCookedInspection(const QJsonObject& recipe, TerrainCookedInspectio
 /// GPU bytes against the native desktop resident row of the landscape budget table
 /// (docs/architecture/world-budgets.md). Over budget, it names the limiting metric and the smallest coarser
 /// sample spacing or smaller extent that fits; it never changes the recipe.
-[[nodiscard]] QString DescribeTerrainBudget(const TerrainCookedInspection& inspection);
+/// @param foliagePlacements Plants of every layer on this terrain.
+[[nodiscard]] QString DescribeTerrainBudget(const TerrainCookedInspection& inspection,
+                                            foundation::uint32 foliagePlacements);
 } // namespace ludus::editor

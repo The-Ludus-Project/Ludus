@@ -378,6 +378,17 @@ class RequiredGateTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", macos_compile)
         self.assertNotIn("--inventory", workflow.split("\n  macos-analysis:\n", 1)[1].split("\n  formatting:\n", 1)[0])
 
+    def test_analysis_builds_only_what_clang_tidy_reads(self):
+        root = Path(__file__).resolve().parents[2] / ".github/workflows"
+        job = root.joinpath("ci.yml").read_text().split("\n  analysis:\n", 1)[1].split("\n  editor:\n", 1)[0]
+        # A full build here repeated the Editor job's compilation on every pull request.
+        self.assertEqual(re.findall(r"\./scripts/build .*", job),
+                         ["./scripts/build --generated-sources linux-clang-development"])
+        self.assertNotIn("LUDUS_TIDY_SHARD", job)
+        self.assertNotIn("matrix", job)
+        for command in ("--tidy\n", '--tidy-changed --base "$CHANGED_LINES_BASE"\n', "--analyzer\n"):
+            self.assertEqual(job.count("./scripts/check linux-clang-development " + command), 1)
+
     def test_builds_and_tidy_use_the_runner_core_counts(self):
         # Hosted runner CPUs for public repositories; a runner label not listed
         # here must be added with its core count before a job can use it.

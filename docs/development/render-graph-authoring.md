@@ -2123,9 +2123,8 @@ Inspect `Code`, `Repair`, `Field` and `Row` before retrying. Pass the active
 target key on every pack. Rebuild the host when the interface identity
 changes, even for a reorder that preserves stride. This operation ends at
 host bytes. To keep them current, [refresh World Data after World transforms](#refresh-world-data-after-world-transforms).
-To draw them, [publish them to the GPU](#publish-world-data-across-frames-in-flight).
-Named active-count ports have a
-[separate delivery step](../architecture/render-graph-authoring.md#world-data-delivery).
+To draw them, [publish them to the GPU](#publish-world-data-across-frames-in-flight)
+or [bind them to a named graph input](#publish-world-data-to-a-named-graph-input).
 
 The installed SDK regression in `tests/sdk_consumer/world_records` checks
 the exact bytes of two edges and a mixed record. After building that
@@ -2339,6 +2338,122 @@ bytes that it extracted. The browser runs the same source through
 when each transfer and frame completes, so it covers late completion,
 cancellation, exhausted buffers and device loss without a GPU.
 [Hardware coverage](gpu-coverage-ledger.md#ledger) is tracked per backend.
+
+### Publish World Data to a named graph input
+
+A shader can read records that the host publishes without a compute pass that
+writes them first. Declare the Buffer as an external input. It must use World
+Data, a shared `.luslh` record and packed words.
+
+```json
+{
+  "id": "edges",
+  "kind": "Buffer",
+  "shader_struct": {
+    "source": "main_shaders/knife_edge.luslh",
+    "type": "KnifeEdgeData",
+    "count": 16,
+    "world_data": true,
+    "external_input": { "version": 1 }
+  }
+}
+```
+
+Connect `edges.buffer` to a Buffer port of a scene compute pass and do not add
+a Writable Resource for that port. Read it through the
+[named member](#access-an-ordered-buffer-by-port-name):
+
+```text
+for (uint32 index = 0; index < resources.Edges.GetActiveCount(); ++index)
+{
+    KnifeEdgeData edge = resources.Edges.Load(index);
+    // Use edge.OriginWorld and edge.DirectionWorld.
+}
+```
+
+`GetActiveCount()` is the number of published records. `GetCount()` is the
+declared capacity, 16 here, and never a loop bound over the records. `Load`,
+`LoadWord` and the element accessors return zero at or beyond the active count,
+so unused records stay unreachable. **Shader API** and completion after
+`resources.Edges.` list the same members.
+
+The `external_inputs` SDK sample paints each active edge's direction as a color.
+The unused part of the capacity stays black:
+
+![Four strips of raw pixels from the external input sample with 0, 1, 2 and 4 of 4 active records: each active record fills one colored block from the left, and the rest of the strip is black](images/world-data-external-input.png)
+
+On the host, pack the records, publish them and bind the publication by name.
+`layout` is the `WORLD_RECORDS` entry from
+[host packing](#pack-world-data-from-typed-host-values) and `revision` is a nonzero number that changes whenever the records do.
+
+```cpp
+using namespace ludus::graphics;
+renderer::RenderGraphExternalInput edges;
+rhi::RasterStatus status = edges.Publish(device, {
+    .Target = layout.Key.Target,
+    .LayoutDigest = layout.Key.Digest,
+    .Stride = layout.Stride,
+    .Capacity = layout.Capacity,
+    .Revision = revision,
+    .ActiveCount = activeCount,
+    .Records = packedBytes,
+});
+while (status == rhi::RasterStatus::Pending)
+{
+    status = edges.GetStatus(); // Return to the frame loop here on WebGPU.
+}
+if (status == rhi::RasterStatus::Ready)
+{
+    status = activation.SetExternalInput(layout.Resource, edges, revision);
+}
+```
+
+Call these between frames on the RHI owner thread. The next `Update` binds the
+records and their count together and restarts accumulation. `RenderGraph` has the
+same call by input index. Include
+`<ludus/graphics/renderer/external_input.hpp>` for the publication type.
+
+- **Follow the World.** Publish the `Bytes` of `WorldDataSession::GetRecords`
+  again when their `Version` or `Activation` changes. A named input does not accept a
+  [`WorldDataPublisher` snapshot](#publish-world-data-across-frames-in-flight) yet,
+  so each publication uploads every record.
+- **Share it.** Two graphs, or two instances of one subgraph, can bind the same
+  publication when their record type, stride, fields and `count` agree. The
+  graph's name for the Buffer does not matter. Each binding keeps the storage
+  alive until its frames finish.
+- **Publish an empty set.** Zero active records is a valid publication. An input
+  with no publication is not: `Update` returns `InvalidDescription` before any
+  dispatch and draws nothing new.
+- **Without a producer.** Call `SetMissingExternalInput(UseEmpty)` on the
+  activation, or `BindEmptyExternalInputs()` on a graph. The Editor preview, the
+  browser Editor and the sample players do this. The Editor's viewport status
+  names each input that it draws with 0 records.
+
+| Rejection | Repair |
+| --- | --- |
+| `Missing`, `Uninitialized` | Publish the records, or bind an empty set. |
+| `NotReady` | Retry when the publication's `GetStatus()` is `Ready`. |
+| `StaleRevision` | Publish the records of the revision that the caller expects. |
+| `LayoutMismatch`, `TargetMismatch` | Rebuild the host with the graph's generated header and select the active target's layout. |
+| `CapacityMismatch` | Use the same `count` in the graph and the publication. |
+| `DeviceMismatch` | Publish again on the graph's device. |
+| `CapacityExceeded` from `Publish` | Raise `count` in every graph that reads the input. Records are never truncated. |
+
+`GetLastExternalInputRejection()` names the cause and the input. A rejected call
+keeps the previous publication. While another graph draws,
+`RenderGraphActivationReport::CandidateExternalInput` describes the replacement.
+The build rejects a writable port, a hardware ray pipeline, a third external
+input in one pass and more than eight in one configuration.
+
+A pass can read two external inputs and two graph-owned Buffers. WebGPU
+guarantees eight storage buffers per stage, so a `wgsl` build admits one external
+input per pass and reports the limit for a second one. CPU graph execution
+rejects external inputs. The Editor has no control for `external_input`: add it
+to the graph file as shown. **Edit buffer sizing** keeps it.
+
+`tests/sdk_consumer/external_inputs` is a complete host. One graph paints each
+active edge's direction as a color, a second stores what every accessor returned,
+and both read one publication with 0, 2 and 4 of 4 records active.
 
 ### Access an ordered Buffer by port name
 

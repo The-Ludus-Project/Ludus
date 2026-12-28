@@ -7267,6 +7267,77 @@ for tangent-frame Smith masking and the weak white furnace.
 See [Mehdi NS, *Introduction to the Jacobian and its use in graphics*, example 2](https://web.archive.org/web/20170911052112/https://mehdins.wordpress.com/2017/09/04/introduction-to-the-jacobian-and-its-use-in-graphics/)
 and [Walter et al., *Microfacet Models for Refraction through Rough Surfaces*, Eq. 14](https://www.graphics.cornell.edu/~bjw/microfacetbsdf.pdf).
 
+#### Controlled anisotropic surfaces
+
+The regression above fixes the shading frame and tests the lobe. Three more
+RT1 cases fix the surface and test the frame that reaches the lobe. Each uses a
+white pure metal with widths 0.4 along the brush and 0.15 across it, and
+compares the CPU oracle and the GPU path tracer with binary64 frames and
+quadrature that call no renderer code
+(`modules/graphics/renderer/tests/anisotropic_surface_oracle.h`).
+
+| Surface | Expected frame | Controls |
+| --- | --- | --- |
+| Smooth cylinder, no normal map | Radial normal, axial tangent, circumferential bitangent | A second mesh with the brush turned 90°, and the same two meshes under a turned, unequally stretched and mirrored texture chart |
+| Flat patch with a smooth tilt map | Authored tangent projected into the plane of the mapped normal, then turned by the material rotation | Orthogonal brushes side by side, both without the map, equal widths under the map, and a mirrored tangent frame |
+| Flat patches tilted 4° and 55° | Constant along the patch | Brushes at 0°, 30° and 90°, and equal widths |
+
+Fixed probe rays aim every pixel at a chosen surface point from a chosen view.
+On the cylinder those points lie where the radial line meets a facet, so the
+interpolated normal is exactly radial. On the patch they are texel centers,
+where bilinear filtering returns the stored normal. Two independent
+measurements follow from each probe:
+
+- **Evaluation.** Seven directional lights sweep the lobe with one
+  deterministic sample each. The brush angle that best explains the seven
+  responses is the evaluated tangent frame.
+- **Sampling.** Environments that hold a constant, two linear and three
+  second-order gradients return the energy, mean and second moment of the
+  sampled raw lobe. Every sampled direction is weighted by the evaluated
+  density, so a frame that sampling and evaluation did not share would bias
+  the moments. Each view places the mirror direction on +Z, which keeps the
+  mean small and the second moment well conditioned.
+
+A second moment is an ellipse. Its axis lengths are *moment widths* in units of
+projected direction, not GGX alpha, and its axis is defined modulo 180°. The
+tests therefore bound the moment widths, their ratio and the axis separately,
+and compare all of them with a 256 × 256 directional quadrature at the same
+view. At the 55° view an equal-width lobe is no longer round, so the
+equal-eigenvalue control applies only near the normal. One further case drives
+the sampling and evaluation helpers directly at eight cylinder azimuths, both
+handednesses and three brush angles. It recovers each frame from a ring of
+sixteen samples and sixteen densities.
+
+Largest errors on an Apple M5 with Metal. Each entry is the larger of the CPU
+and GPU errors, and the sampled errors of the two differ by at most 1%:
+
+| Surface | Evaluated response | Evaluated axis | Sampled energy | Moment width | Width² ratio | Sampled axis |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cylinder | 6.7e-5 | 0.003° | 0.59% | 0.62% | 2.0% | 0.37° |
+| Patch | 1.4e-6 | < 0.001° | 0.81% | 0.59% | 1.4% | 0.35° |
+| Tilted patches | 9.4e-7 | < 0.001° | 0.30% | 0.44% | 0.93% | 0.31° |
+
+The first two surfaces use 32,768 samples per probe and the third 131,072, so
+the last four columns are sampling noise. The tests allow 0.2% and 0.05° for
+evaluation. For sampling they allow 1% energy, 4% width, 8% ratio and 1.5° on
+the first two surfaces, and half to two thirds of that on the third. At the
+near-normal view, the 0.4 and 0.15 brush has moment widths 0.485 and 0.252,
+which is why the tests never compare a moment width with an authored alpha.
+
+The World and installed SDK receive the same surfaces through glTF. See
+[controlled brushed surfaces](../development/best-effort-scene-import.md#controlled-brushed-surfaces).
+
+Thanks to Song De Ma and Andre Gagalowicz,
+[*Determination of Local Coordinate Systems for Texture Synthesis on 3-D Surfaces*, §3(a), Eurographics '85](https://diglib.eg.org/items/559d548b-55bf-4474-a137-315a8029d61d),
+for separating a surface's parametric directions from its orthonormal frame;
+to Jan Kautz and Hans-Peter Seidel,
+[*Towards Interactive Bump Mapping with Anisotropic Shift-Variant BRDFs*, §§3 and 6, Graphics Hardware 2000](https://jankautz.com/publications/towardsHWWS00.pdf),
+for varying the frame and the normal per pixel; and to Abhijeet Ghosh,
+Tongbo Chen, Pieter Peers, Cyrus A. Wilson and Paul Debevec,
+[*Estimating Specular Roughness and Anisotropy from Second Order Spherical Gradient Illumination*, §§4 and 5, EGSR 2009](https://vgl.ict.usc.edu/Research/SpecularRoughness/egsr2009-final.pdf),
+for measuring a lobe's second moment from spherical gradients. Ludus measures
+its own evaluated lobe with them and fits no captured material.
+
 CPU/native-query reference transport evaluates the CPU implementation;
 GPU-compute reference transport evaluates the corresponding Slang implementation.
 The authored graph's standard BSDF helpers use the same model selection. Existing

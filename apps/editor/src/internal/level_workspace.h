@@ -389,6 +389,7 @@ private:
     QThread Decode_;
     WorldDocument WorldSnapshot_;
     TerrainMaterialCache mPreviousMaterials;
+    WorldFoliageCache mPreviousFoliage;
     RenderScene Scene_;
     RenderScene PreviousScene_;
     /// Whether the most recently completed preview frame authorizes the pending viewport wait.

@@ -849,11 +849,11 @@ bool PreviewGpuGeneration::prepareSnapshot(rhi::SurfaceHandle surface, QString& 
     {
         return true;
     }
-    // Items share the objects' indices, so sprite objects are dropped only from the snapshot drawn under the sprites.
+    // Items share the draws' indices, so sprite objects are dropped only from the snapshot drawn under the sprites.
     usize itemCount = 0;
     for (usize i = 0; i < items.GetSize(); ++i)
     {
-        if (ShouldDrawSprites() == false || Source.Objects.at(static_cast<qsizetype>(i)).IsSprite == false)
+        if (ShouldDrawSprites() == false || getDraw(i).IsSprite == false)
         {
             items[itemCount] = items[i];
             ++itemCount;
@@ -877,15 +877,17 @@ bool PreviewGpuGeneration::prepareSnapshot(rhi::SurfaceHandle surface, QString& 
 rhi::RasterStatus PreviewGpuGeneration::makeUnlitItems(Array<renderer::SceneItem>& outItems) noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
+    const usize itemCount = getDrawCount();
     Array<renderer::SceneItem> items;
-    if (items.TryResize(static_cast<usize>(Source.Objects.size())) == false)
+    if (items.TryResize(itemCount) == false)
     {
         return rhi::RasterStatus::OutOfMemory;
     }
-    for (int32 i = 0; i < Source.Objects.size(); ++i)
+    for (usize i = 0; i < itemCount; ++i)
     {
-        const PreviewObject& object = Source.Objects[i];
+        const PreviewObject& object = getDraw(i);
         renderer::SceneItem& item = items[i];
+        item.FoliageOrNull = object.FoliageOrNull;
         item.Geometry = mMeshes[object.Mesh];
         item.Transform = object.Transform;
         item.Material.Color = Shading == PreviewShading::Solid ? math::Vector4{1, 1, 1, 1} : object.Tint;
@@ -941,7 +943,7 @@ rhi::RasterStatus PreviewGpuGeneration::PoseObjects(uint64 revision,
         usize shownCount = 0;
         for (usize i = 0; i < items.GetSize(); ++i)
         {
-            const QString& id = Source.Objects.at(static_cast<qsizetype>(i)).Id;
+            const QString& id = getDraw(i).Id;
             if (hiddenObjects.contains(id) == true)
             {
                 continue;
@@ -1249,12 +1251,43 @@ rhi::RasterStatus PreviewGpuGeneration::prepareBakedSnapshot() noexcept
 #endif
 }
 
+usize PreviewGpuGeneration::getDrawCount() const noexcept
+{
+    return static_cast<usize>(Source.Objects.size()) + static_cast<usize>(Source.FoliageParts.size());
+}
+
+const PreviewObject& PreviewGpuGeneration::getDraw(usize index) const noexcept
+{
+    const qsizetype position = static_cast<qsizetype>(index);
+    return position < Source.Objects.size() ? Source.Objects.at(position)
+                                            : Source.FoliageParts.at(position - Source.Objects.size()).Draw;
+}
+
+#if defined(LUDUS_EDITOR_GPU_PREVIEW)
+void PreviewGpuGeneration::describeFoliage(usize index, renderer::SceneItem& outItem) const noexcept
+{
+    const PreviewObject& part = getDraw(index);
+    outItem.Geometry = mMeshes[part.Mesh];
+    outItem.FoliageOrNull = part.FoliageOrNull;
+    // Object IDs are hashes of entity keys; skip the one that happens to match, so the snapshot stays unique.
+    outItem.SourceId = ~static_cast<uint64>(index);
+    const Array<resources::SceneObject>& objects = Source.Definition->Objects;
+    for (usize object = 0; object < objects.GetSize();)
+    {
+        const bool isTaken = objects[object].SourceId == outItem.SourceId;
+        outItem.SourceId -= isTaken == true ? getDrawCount() : 0;
+        object = isTaken == true ? 0 : object + 1;
+    }
+}
+#endif
+
 rhi::RasterStatus PreviewGpuGeneration::makeLitItems(BorrowedView<const renderer::MaterialVersion> materials,
                                                      bool shouldUseBake,
                                                      Array<renderer::SceneItem>& outItems) noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
-    const usize count = Source.Definition->Objects.GetSize();
+    const usize objectCount = Source.Definition->Objects.GetSize();
+    const usize count = getDrawCount();
     Array<renderer::SceneItem> items;
     if (items.TryResize(count) == false)
     {
@@ -1262,19 +1295,27 @@ rhi::RasterStatus PreviewGpuGeneration::makeLitItems(BorrowedView<const renderer
     }
     for (usize i = 0; i < count; ++i)
     {
-        const renderer::MaterialVersion material = materials[shouldUseBake == true ? i : mLightingMaterialOwners[i]];
+        // Bakes hold no plants, which keep their live materials.
+        const renderer::MaterialVersion material = i >= objectCount        ? mMaterials[mLightingMaterialOwners[i]]
+                                                   : shouldUseBake == true ? materials[i]
+                                                                           : materials[mLightingMaterialOwners[i]];
         const rhi::RasterStatus ready = Renderer.GetStatus(material);
         if (ready != rhi::RasterStatus::Ready)
         {
             return ready;
         }
-        const resources::SceneObject& source = Source.Definition->Objects[i];
         renderer::SceneItem& item = items[i];
+        item.Surface = material;
+        item.Material.Color = {1, 1, 1, 1};
+        if (i >= objectCount)
+        {
+            describeFoliage(i, item);
+            continue;
+        }
+        const resources::SceneObject& source = Source.Definition->Objects[i];
         item.Geometry = mMeshes[source.Mesh];
         item.Transform = source.Transform;
         item.SourceId = source.SourceId;
-        item.Surface = material;
-        item.Material.Color = {1, 1, 1, 1};
         if (shouldUseBake == true)
         {
             item.BakeSceneRevision = Lighting.SceneRevision;
@@ -1308,7 +1349,22 @@ rhi::RasterStatus PreviewGpuGeneration::createLightingMaterial(usize objectIndex
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
     PreviewGpuGeneration& resources = *this;
-    const renderer::StaticLightingSurfaceDescription& surface = resources.Lighting.Surfaces[objectIndex];
+    // Plant surfaces follow the objects' and hold only what built-in plants use.
+    const PreviewSurface& maps = resources.Source.Surfaces[getDraw(objectIndex).Surface];
+    renderer::StaticLightingSurfaceDescription plantSurface;
+    const bool isPlant = objectIndex >= resources.Lighting.Surfaces.GetSize();
+    if (isPlant == true)
+    {
+        plantSurface.Texture = static_cast<uint32>(maps.Texture);
+        plantSurface.Tint = maps.Tint;
+        plantSurface.Metallic = maps.Metallic;
+        plantSurface.Roughness = maps.Roughness;
+        plantSurface.Alpha =
+            maps.IsAlphaMasked == true ? renderer::MaterialAlpha::Masked : renderer::MaterialAlpha::Opaque;
+        plantSurface.AlphaCutoff = maps.AlphaCutoff;
+    }
+    const renderer::StaticLightingSurfaceDescription& surface =
+        isPlant == true ? plantSurface : resources.Lighting.Surfaces[objectIndex];
     renderer::LitMaterialDescription material;
     if (surface.Texture != content::scene_format::NO_TEXTURE)
     {
@@ -1328,8 +1384,6 @@ rhi::RasterStatus PreviewGpuGeneration::createLightingMaterial(usize objectIndex
     material.Emission = surface.Emission;
     material.IsEmissionTwoSided = surface.IsEmissionTwoSided;
     // Cooked v6 maps share the base texture's coordinates and sampler.
-    const PreviewSurface& maps =
-        resources.Source.Surfaces[resources.Source.Objects[static_cast<int32>(objectIndex)].Surface];
     if (maps.SurfaceTexture >= 0)
     {
         material.SurfaceMap = resources.Textures[maps.SurfaceTexture];
@@ -1410,7 +1464,8 @@ bool PreviewGpuGeneration::prepareLighting(rhi::SurfaceHandle surface, QString& 
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
     PreviewGpuGeneration& resources = *this;
-    const usize count = resources.Source.Definition->Objects.GetSize();
+    const usize objectCount = resources.Source.Definition->Objects.GetSize();
+    const usize count = getDrawCount();
     if (resources.LightingStage == PreviewLightingStage::Inputs)
     {
         // Only Lit and Light count, which counts shadowed contributions, read lights. The other debug views need
@@ -1531,12 +1586,17 @@ bool PreviewGpuGeneration::prepareLighting(rhi::SurfaceHandle surface, QString& 
             {
                 return ready == rhi::RasterStatus::Pending;
             }
+            items[i].Surface = material;
+            items[i].Material.Color = {1, 1, 1, 1};
+            if (i >= objectCount)
+            {
+                describeFoliage(i, items[i]);
+                continue;
+            }
             const resources::SceneObject& source = resources.Source.Definition->Objects[i];
             items[i].Geometry = mMeshes[source.Mesh];
             items[i].Transform = source.Transform;
             items[i].SourceId = source.SourceId;
-            items[i].Surface = material;
-            items[i].Material.Color = {1, 1, 1, 1};
         }
         if (IsAccepted(resources.Renderer.CreateSnapshot(items.GetData(), count, resources.Casters)) == false)
         {

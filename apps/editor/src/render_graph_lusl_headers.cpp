@@ -65,6 +65,8 @@ struct BufferRecord final
     QString Type;
     /// The program reads the native structured buffer rather than a generated view.
     bool IsNative = false;
+    /// A host publishes the records, so the view also has the active count.
+    bool IsExternal = false;
 
     [[nodiscard]] bool operator==(const BufferRecord& other) const = default;
 };
@@ -272,6 +274,7 @@ private:
         record.Source = ReadText(declaration, QLatin1StringView("source"));
         record.Type = ReadText(declaration, QLatin1StringView("type"));
         record.IsNative = ReadText(declaration, QLatin1StringView("access")) == QStringLiteral("Structured");
+        record.IsExternal = declaration.contains(QLatin1StringView("external_input"));
         record.Origin =
             mProgramSources.contains(record.Source) == true ? RecordOrigin::ProgramText : RecordOrigin::Record;
         return record;
@@ -576,8 +579,10 @@ private:
                 .arg(field.IsWritable == true ? QStringLiteral("RW") : QString(), field.Record.Type);
         }
         const QString element = isRecord == true ? field.Record.Type : QStringLiteral("uint32x4");
-        const QString view = isRecord == true ? QStringLiteral("Graph%1%2View").arg(access, element)
-                                              : QStringLiteral("Graph%1BufferWordsView").arg(access);
+        const bool isExternal = isRecord == true && field.Record.IsExternal == true;
+        const QString view = isExternal == true ? QStringLiteral("GraphExternal%1View").arg(element)
+                             : isRecord == true ? QStringLiteral("Graph%1%2View").arg(access, element)
+                                                : QStringLiteral("Graph%1BufferWordsView").arg(access);
         // Writable word buffers support atomics and SDK helpers taking a buffer handle.
         QString text = isRecord == false && field.IsWritable == true
                            ? QStringLiteral("RWStructuredBuffer<uint32x4> Words; ")
@@ -589,6 +594,10 @@ private:
         }
         if (isRecord == true)
         {
+            if (isExternal == true)
+            {
+                text += QStringLiteral(" uint32 GetActiveCount();");
+            }
             text += QStringLiteral(" uint32 GetByteSize(); uint32 LoadWord(in uint32 byteOffset);");
             if (field.IsWritable == true)
             {
