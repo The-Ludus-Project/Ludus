@@ -66,6 +66,14 @@ struct ViewportExposure final
     /// Meaningful when Mode is Physical.
     foundation::float32 ExposureValue100 = 0;
 };
+/// Identity of a completed producer frame used to authorize pending document changes.
+struct PreviewFrameIdentity final
+{
+    foundation::uint64 ValidationRequest = 0;
+    foundation::uint64 WorldRevision = 0;
+    foundation::uint64 DeviceSerial = 0;
+    QByteArray SceneIdentity;
+};
 // Main-thread renderer/device owner. Never destroys another preview's session.
 // Its frames reach PreviewViewport through the ViewportFrameSource contract.
 class RenderPreview final : public ViewportFrameSource
@@ -110,7 +118,10 @@ public:
     [[nodiscard]] WorldProbeBakeStatus GetProbeBakeStatus() const;
     void RetryProbeBake();
     [[nodiscard]] const WorldSurfaceBakeState& GetSurfaceBakeState() const noexcept;
-    [[nodiscard]] foundation::uint64 GetWorldRevision() const noexcept;
+    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetWorldRevision() const noexcept
+    {
+        return mWorldRevision;
+    }
     [[nodiscard]] foundation::uint64 GetCameraRevision() const noexcept;
     /// Provenance of the image that the next successful TakeFrame will lease. GUI thread only.
     [[nodiscard]] WorldLightingFrame GetPendingWorldLightingFrame() const;
@@ -263,6 +274,27 @@ public:
     [[nodiscard]] bool ShouldRenderPresentation() const noexcept;
     /// A scene import needs a candidate frame even while its viewport is hidden.
     void SetNeedsValidationFrame(bool isNeeded) noexcept;
+    /// Begin a validation frame request for the active scene and return its unique non-zero token.
+    [[nodiscard]] foundation::uint64 BeginValidationFrame() noexcept;
+    /// End the validation frame request identified by request when it is still active.
+    void EndValidationFrame(foundation::uint64 request) noexcept;
+    /// Token of the active validation request, or zero when none is active.
+    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetActiveValidationRequest() const noexcept
+    {
+        return mActiveValidationRequest;
+    }
+    /// Identity of the producer frame that most recently completed on this preview.
+    [[nodiscard]] LUDUS_INLINE const PreviewFrameIdentity& GetCompletedFrameIdentity() const noexcept
+    {
+        return mCompletedFrameIdentity;
+    }
+    /// Whether the last completed frame drew the current scene. FrameAvailable also accepts a frame of the
+    /// scene before it, which stays pending for TakeFrame until the current scene needs its image to draw into.
+    [[nodiscard]] LUDUS_INLINE bool HasCurrentSceneFrame() const noexcept
+    {
+        return mHasFrame == true && mCompletedFrameIdentity.WorldRevision == mWorldRevision &&
+               mCompletedFrameIdentity.SceneIdentity == Scene_.Identity;
+    }
     /// Pair each active capture on this device with a matching end call.
     void BeginGpuCapture() noexcept;
     void EndGpuCapture() noexcept;
@@ -427,10 +459,10 @@ public:
     /// refuses Start and fails pending scene preparation without destroying the last frame
     /// or device. Clearing the problem permits an explicit retry.
     void SetProjectGraphProblem(const QString& problem);
-    /// Publish completion of a World extraction from the delegated graph producer.
-    /// Ignored while inspecting ray paths, when this preview produces its own frames.
-    /// @param sceneSerial GetSceneSerial at that extraction, for GetCompletedSceneSerial.
-    void NotifyProjectFrame(foundation::uint64 sceneSerial);
+    /// Publish completion of the current World extraction from the delegated graph producer.
+    /// Ignored while inspecting ray paths, when this preview produces its own frames, or when frame
+    /// does not match the active device, scene revision or validation request.
+    void NotifyProjectFrame(const PreviewFrameIdentity& frame);
     /// Draw this viewport's built-in raster scene from the free editor camera even while
     /// UseProjectGraph delegates frame production, for ray path inspection; false returns frame
     /// production to the project graph. Raster navigation needs no ray hardware. The scene target
@@ -492,27 +524,6 @@ public:
     [[nodiscard]] LUDUS_INLINE bool FrameAvailable() const noexcept
     {
         return mHasFrame;
-    }
-    /// Serial of the scene that SetScene last installed or cleared; 0 before the first. Every
-    /// replacement gets a new serial, even one that returns to an earlier identity. SetScene of
-    /// the current identity keeps it.
-    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetSceneSerial() const noexcept
-    {
-        return mSceneSerial;
-    }
-    /// Scene serial whose extraction the last completed frame drew, from whichever producer drew
-    /// it. A frame submitted before SetScene can complete after it, so a FrameReady receiver that
-    /// acts on a particular scene compares this with that scene's serial. Such a frame
-    /// stays pending for TakeFrame until the current scene needs its image to draw into.
-    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetCompletedSceneSerial() const noexcept
-    {
-        return mCompletedSceneSerial;
-    }
-    /// Whether a completed frame of the current scene is available; FrameAvailable also accepts a
-    /// frame of the scene before it.
-    [[nodiscard]] LUDUS_INLINE bool HasCurrentSceneFrame() const noexcept
-    {
-        return mHasFrame == true && mCompletedSceneSerial == mSceneSerial;
     }
     [[nodiscard]] platform::NativeWindowInfo WindowInfo() const noexcept;
     /// Drawable view size before the edit-preview rendering cap, in physical pixels.
@@ -717,11 +728,11 @@ private:
     graphics::rhi::SubmissionToken mProducer;
     foundation::uint64 mWorldRevision = 0;
     foundation::uint64 mCameraRevision = 0;
-    foundation::uint64 mSceneSerial = 0;
-    /// Scene serial of the prepared view, of the frame in flight and of the last completed frame.
-    foundation::uint64 mPreparedSceneSerial = 0;
-    foundation::uint64 mSubmittedSceneSerial = 0;
-    foundation::uint64 mCompletedSceneSerial = 0;
+    foundation::uint64 mValidationRequestSerial = 0;
+    foundation::uint64 mActiveValidationRequest = 0;
+    PreviewFrameIdentity mPreparedFrameIdentity;
+    PreviewFrameIdentity mSubmittedFrameIdentity;
+    PreviewFrameIdentity mCompletedFrameIdentity;
     void notifyProbeBakeChanged();
     WorldProbeBakeStatus mReportedProbeBakeStatus = WorldProbeBakeStatus::Disabled;
     WorldLightingFrame mPreparedWorldLighting;

@@ -58,7 +58,7 @@ class History:
                         return job.get("annotations", [])
         if path.startswith("pulls?"):
             page = int(path.rsplit("=", 1)[1])
-            size = starter.PULL_REQUEST_PAGE_SIZE
+            size = ci.PULL_REQUEST_PAGE_SIZE
             entries = self.merges[::-1][(page - 1) * size:page * size]
             return [dict(merged_at=m["merged_at"], updated_at=m["merged_at"],
                          body="\n".join(f"Batch-Fix: {job}" for job in m.get("fixes", ()))) for m in entries]
@@ -73,14 +73,14 @@ def repairs(history):
         health = develop_health.read_batch(history, run, run["jobs"])
         if health is None:
             continue
-        since = starter.capture_time(run["jobs"])
+        since = ci.capture_time(run["jobs"])
         if since is None:
             raise ci.BatchError("Missing prior capture time.")
         recent = [m for m in history.merges if timestamp(m["merged_at"]) > since]
         failed = set(health.failed_jobs)
         changed = any(m.get("edited_at") and timestamp(m["edited_at"]) > history.now for m in recent)
 
-        declared = None if changed else starter.declared_fixes(history, since)
+        declared = None if changed else ci.declared_fixes(history, since)
         state = dict(source=run["id"], failed=sorted(failed), declarations=None,
                      outstanding=None, late_after_repair=None)
         if changed and failed:
@@ -179,7 +179,7 @@ def replay(base, merges, attempts):
     deferred = None
     results = []
     for run in captures:
-        now = starter.capture_time(run["jobs"])
+        now = ci.capture_time(run["jobs"])
         if now is None:
             raise ValueError(f"Missing capture time in {run['id']}.")
         start, end = positions[run["base"]], positions[run["candidate"]]

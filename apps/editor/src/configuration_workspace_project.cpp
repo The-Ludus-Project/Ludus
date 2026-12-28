@@ -14,6 +14,7 @@
 #    include <QFileDialog>
 #    include <QFileInfo>
 #    include <QFormLayout>
+#    include <QJsonArray>
 #    include <QJsonDocument>
 #    include <QJsonObject>
 #    include <QLabel>
@@ -50,6 +51,17 @@ public:
     QByteArray Diagnostic;
 };
 
+void SelectName(QComboBox* field, const QString& name)
+{
+    const int index = field->findText(name);
+    field->setCurrentIndex(index);
+    if (index < 0)
+    {
+        // Keep an undeclared draft visible so the author can correct it.
+        field->setEditText(name);
+    }
+}
+
 QString FindConfigurationValidator()
 {
     const QString installedPath =
@@ -74,18 +86,18 @@ void ConfigurationWorkspace::addProjectControls()
     mManifestOrNull = new QPushButton(mProjectControlsOrNull);
     mManifestOrNull->setObjectName(QStringLiteral("configurationManifest"));
     form->addRow(mManifestOrNull);
-    mProfileOrNull = new QLineEdit(mProjectControlsOrNull);
-    mProfileOrNull->setMaxLength(MAX_SELECTION_NAME_LENGTH);
-    mProfileOrNull->setObjectName(QStringLiteral("configurationProfile"));
-    form->addRow(QStringLiteral("Profile"), mProfileOrNull);
-    mDeviceOrNull = new QLineEdit(mProjectControlsOrNull);
-    mDeviceOrNull->setMaxLength(MAX_SELECTION_NAME_LENGTH);
-    mDeviceOrNull->setObjectName(QStringLiteral("configurationDevice"));
-    form->addRow(QStringLiteral("Device (optional)"), mDeviceOrNull);
-    mQualityOrNull = new QLineEdit(mProjectControlsOrNull);
-    mQualityOrNull->setMaxLength(MAX_SELECTION_NAME_LENGTH);
-    mQualityOrNull->setObjectName(QStringLiteral("configurationQuality"));
-    form->addRow(QStringLiteral("Quality (optional)"), mQualityOrNull);
+    const auto addChoice = [this, form](const QString& name, const QString& label) {
+        QComboBox* choice = new QComboBox(mProjectControlsOrNull);
+        choice->setEditable(true);
+        choice->setInsertPolicy(QComboBox::NoInsert);
+        choice->lineEdit()->setMaxLength(MAX_SELECTION_NAME_LENGTH);
+        choice->setObjectName(name);
+        form->addRow(label, choice);
+        return choice;
+    };
+    mProfileOrNull = addChoice(QStringLiteral("configurationProfile"), QStringLiteral("Profile"));
+    mDeviceOrNull = addChoice(QStringLiteral("configurationDevice"), QStringLiteral("Device (optional)"));
+    mQualityOrNull = addChoice(QStringLiteral("configurationQuality"), QStringLiteral("Quality (optional)"));
     mCookOrNull = new QPushButton(QStringLiteral("Cook Startup"), mProjectControlsOrNull);
     mCookOrNull->setObjectName(QStringLiteral("configurationCook"));
     mRefreshOrNull = new QPushButton(QStringLiteral("Reload Saved Inputs"), mProjectControlsOrNull);
@@ -138,6 +150,12 @@ void ConfigurationWorkspace::SetProject(const QString& descriptor, const QString
         (void)Report(Status::Ok);
         return;
     }
+    if (QFileInfo(mValidator).isExecutable() == false)
+    {
+        mValidator = FindConfigurationValidator();
+    }
+    Q_EMIT ConfigurationValidatorChanged(mValidator);
+    updateChoices({});
     loadSavedProjectPreferences();
     readSelectionNames();
     startProjectTool({QStringLiteral("check")});
@@ -217,6 +235,37 @@ void ConfigurationWorkspace::openManifest()
     Q_EMIT OpenManifestRequested(path);
 }
 
+void ConfigurationWorkspace::RefreshAfterRecook()
+{
+    // Leave the pending preference layer in Context_. Only reload startup data.
+    if (mIsProjectConfigured == true && mProjectToolOrNull == nullptr)
+    {
+        startProjectTool({QStringLiteral("check")});
+    }
+}
+
+void ConfigurationWorkspace::updateChoices(const QByteArray& bytes)
+{
+    const QJsonObject choices = QJsonDocument::fromJson(bytes).object();
+    const auto populate = [&choices](QComboBox* field, const QString& table, bool isOptional) {
+        const QString draft = field->currentText();
+        field->clear();
+        if (isOptional == true)
+        {
+            field->addItem(QString());
+        }
+        const QJsonArray names = choices.value(table).toArray();
+        for (const QJsonValue name : names)
+        {
+            field->addItem(name.toString());
+        }
+        SelectName(field, draft);
+    };
+    populate(mProfileOrNull, QStringLiteral("profiles"), false);
+    populate(mDeviceOrNull, QStringLiteral("devices"), true);
+    populate(mQualityOrNull, QStringLiteral("qualities"), true);
+}
+
 void ConfigurationWorkspace::readSelectionNames()
 {
     QByteArray startup;
@@ -226,14 +275,17 @@ void ConfigurationWorkspace::readSelectionNames()
     {
         selection = QJsonDocument::fromJson(startup).object().value(QStringLiteral("selection")).toObject();
     }
-    mProfileOrNull->setText(selection.value(QStringLiteral("profile")).toString(QStringLiteral("default")));
-    mDeviceOrNull->setText(selection.value(QStringLiteral("device")).toString());
-    mQualityOrNull->setText(selection.value(QStringLiteral("quality")).toString());
+    const QString initial = mProfileOrNull->count() > 0 && mProfileOrNull->findText(QStringLiteral("default")) < 0
+                                ? mProfileOrNull->itemText(0)
+                                : QStringLiteral("default");
+    SelectName(mProfileOrNull, selection.value(QStringLiteral("profile")).toString(initial));
+    SelectName(mDeviceOrNull, selection.value(QStringLiteral("device")).toString());
+    SelectName(mQualityOrNull, selection.value(QStringLiteral("quality")).toString());
 }
 
 void ConfigurationWorkspace::cookStartup()
 {
-    if (mProfileOrNull->text().trimmed().isEmpty())
+    if (mProfileOrNull->currentText().trimmed().isEmpty())
     {
         setProjectStatus(QStringLiteral("Enter a Profile declared in config/startup.toml, then Cook Startup."));
         return;
@@ -252,17 +304,18 @@ void ConfigurationWorkspace::cookStartup()
             return;
         }
     }
+    Q_EMIT ConfigurationValidatorChanged(mValidator);
     QStringList arguments{QStringLiteral("cook"),
                           QStringLiteral("--validator"),
                           mValidator,
-                          QStringLiteral("--profile=") + mProfileOrNull->text().trimmed()};
-    if (mDeviceOrNull->text().trimmed().isEmpty() == false)
+                          QStringLiteral("--profile=") + mProfileOrNull->currentText().trimmed()};
+    if (mDeviceOrNull->currentText().trimmed().isEmpty() == false)
     {
-        arguments.append(QStringLiteral("--device=") + mDeviceOrNull->text().trimmed());
+        arguments.append(QStringLiteral("--device=") + mDeviceOrNull->currentText().trimmed());
     }
-    if (mQualityOrNull->text().trimmed().isEmpty() == false)
+    if (mQualityOrNull->currentText().trimmed().isEmpty() == false)
     {
-        arguments.append(QStringLiteral("--quality=") + mQualityOrNull->text().trimmed());
+        arguments.append(QStringLiteral("--quality=") + mQualityOrNull->currentText().trimmed());
     }
     startProjectTool(arguments);
 }
@@ -284,7 +337,6 @@ void ConfigurationWorkspace::startProjectTool(const QStringList& arguments)
     ConfigurationTool* process = new ConfigurationTool(this);
     mProjectToolOrNull = process;
     process->setWorkingDirectory(source);
-    process->setStandardOutputFile(QProcess::nullDevice());
     updateProjectControls();
     const bool isCook = arguments.front() == QStringLiteral("cook");
     setProjectStatus(isCook == true ? QStringLiteral("Cooking startup configuration…")
@@ -303,10 +355,15 @@ void ConfigurationWorkspace::startProjectTool(const QStringList& arguments)
         mProjectToolOrNull = nullptr;
         process->deleteLater();
         updateProjectControls();
+        updateChoices(process->readAllStandardOutput());
         if (status != QProcess::NormalExit || code != 0)
         {
             process->ReadDiagnostic();
             const QString detail = QString::fromUtf8(process->Diagnostic).trimmed();
+            if (isCook == false)
+            {
+                readSelectionNames();
+            }
             setProjectStatus(QStringLiteral("%1 %2").arg(
                 detail,
                 isCook == true ? QStringLiteral("Repair the input and retry Cook Startup.")
@@ -327,6 +384,7 @@ void ConfigurationWorkspace::startProjectTool(const QStringList& arguments)
                            QStringLiteral("-m"),
                            QStringLiteral("ludus_tools.project_configuration"),
                            mProjectPaths.Root};
+    invocation.append(QStringLiteral("--choices"));
     invocation.append(arguments);
     process->start(mPython, invocation);
 }
@@ -432,7 +490,7 @@ void ConfigurationWorkspace::loadCookedStartup()
     Render();
     setProjectStatus(
         QStringLiteral("Startup selection %1 is cooked. Launch uses this bundle and saved project preferences.")
-            .arg(mProfileOrNull->text()));
+            .arg(mProfileOrNull->currentText()));
 }
 } // namespace ludus::editor
 #endif

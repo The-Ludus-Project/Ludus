@@ -983,8 +983,7 @@ public:
     RenderScene PreviousScene;
     /// The scene the viewport presented when the request in flight began.
     QByteArray PriorIdentity;
-    /// RenderPreview scene serial of the draft World whose frame DrawingWorld waits for.
-    uint64 DrawingSceneSerial = 0;
+    QByteArray DrawingIdentity;
     QString Target;
     QString ReadyKey;
     QString CandidateKey;
@@ -1392,7 +1391,7 @@ void WorldWorkspace::initializeTerrainAuthoring()
     connect(Render_, &RenderPanel::Loaded, this, &WorldWorkspace::terrainBoundLoaded);
     connect(&Render_->Preview(), &RenderPreview::FrameReady, this, [this, panel]() {
         if (panel->Stage == WorldTerrainPanel::Request::DrawingWorld &&
-            panel->DrawingSceneSerial == Render_->Preview().GetSceneSerial() &&
+            panel->DrawingIdentity == Render_->Preview().Scene().Identity &&
             Render_->Preview().HasCurrentSceneFrame() == true)
         {
             finishTerrainPreview(true);
@@ -1666,7 +1665,7 @@ void WorldWorkspace::terrainBoundLoaded(bool isAccepted)
         return;
     }
     panel.Stage = WorldTerrainPanel::Request::DrawingWorld;
-    panel.DrawingSceneSerial = Render_->Preview().GetSceneSerial();
+    panel.DrawingIdentity = Render_->Preview().Scene().Identity;
     Render_->Preview().SetNeedsValidationFrame(true);
 }
 

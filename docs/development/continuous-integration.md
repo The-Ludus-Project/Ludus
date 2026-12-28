@@ -142,6 +142,49 @@ history into `develop` through an integration PR using a merge commit. Squashing
 or rebasing that PR discards the ancestry link; promotion rejects a candidate
 that diverges from `main`, even when the files contain the same repair.
 
+### Check changed Editor sources for WebAssembly
+
+Use the [advisory check](https://github.com/The-Ludus-Project/Ludus/issues/4269)
+when editing `apps/editor`. A native build can accept a conversion that fails
+with 32-bit Qt. Start with a clean Linux x64 checkout, Python 3.12, Git,
+Clang 23 and LLD 23. Fetch `origin/develop` and run the first command on your
+branch. Repeat without `--bootstrap` once the kit is installed.
+
+```sh
+python3 scripts/build-web-editor --bootstrap --check-changed "$(git merge-base origin/develop HEAD)"
+python3 scripts/build-web-editor --check-changed "$(git merge-base origin/develop HEAD)"
+```
+
+The base is an explicit commit. The check includes working tree edits and
+untracked, non-ignored Editor files. On a merge commit use `HEAD^1` to check
+the integrated change against its first parent. For each changed C or C++
+source, the command prints the matching objects from the [browser Editor
+configuration](browser-editor.md#reproduce-the-pages-payload). Ninja builds
+those targets with the pinned Qt and Emscripten kit, generated headers,
+release flags and warnings as errors. Each check reconfigures
+`out/build/web-editor-check` and rebuilds the selected objects. Ninja can reuse
+up-to-date prerequisites. Qt metadata generation skips linked libraries while
+retaining its explicit file dependencies. The viewport needs host shader
+compilers, so bootstrap installs them. The check skips the separate sample
+players and their Luau provider.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | All changed Editor paths had browser compile commands and produced objects. |
+| 1 | Setup, generation or compilation failed. Check the first failing command and diagnostic. |
+| 2 | Incomplete. The report lists uncovered paths, including headers, deleted files and native-only sources. Mixed changes still build every matched object. |
+| 3 | No Editor paths changed. No compilation ran. |
+
+A header edit does not select its consumers. Use the full build for those,
+changes outside the Editor, linking and packaging. Native checks and the full
+browser batch still run under their existing rules.
+
+Record the reported setup and object times separately for cold and warm Qt
+runs. The [pilot budget](../architecture/engineering-quality.md#reliability-backlog-and-decision-criteria)
+allows five extra runner minutes per applicable PR. Building Qt alone exceeded
+that in the [cold terrain run](https://github.com/The-Ludus-Project/Ludus/actions/runs/51815239532/job/160189567809).
+Keep this command local pending review of cache availability and runner cost.
+
 ### Batch workflow definitions
 
 Because a batch runs `main`'s workflow files against the candidate's sources, any
@@ -429,14 +472,25 @@ running get 30 minutes from that first failure to report (`STOP_GRACE_SECONDS` i
 `scripts/python/batch_ci.py`). The native **Ubuntu Clang** aggregate gate does not
 start that period by itself: every real failure it reports is a failed job of its
 own, and a job that only found no runner is [retried](#retry-jobs-that-found-no-runner). After that, **Cancel failed batch**
-cancels the run as soon as another batch run waits for its place and `develop` has
-changes that no batch attempted, so a candidate containing the fix does not wait for the
-longest sanitizer and macOS jobs. While none waits, the batch keeps running and reports
-those jobs. Batches used to stop even with nothing to follow them: from 2026-12-23 09:00
+cancels the run as soon as another batch run waits for its place, `develop` has
+changes that no batch attempted, and every failed job
+[has a declared fix](#start-the-next-batch). A candidate containing the fixes then does
+not wait for the longest sanitizer and macOS jobs. Until all three hold, the batch keeps
+running and reports those jobs. Batches used to stop even with nothing to follow them: from 2026-12-23 09:00
 to 2026-12-24 03:00 UTC none finished its Linux sanitizer or macOS native jobs.
 In measured batches, deterministic failures
 appeared within 3-13 minutes and every job except the sanitizers and macOS native
 backends ended within about 45, so most failures still appear in one run.
+
+The declared fixes became a condition because a scheduled run nearly always waits, so
+most red batches were stopped for one that failed the same way. From 2026-12-25 to
+2026-12-27 the watcher stopped seven batches. Five of them had failures without a
+declared fix, and stopping them cut off 25 suite jobs. One was batch 52074660303: the
+scheduled batch after it repeated four of its five failures and took hours to reach a
+race in the third sanitizer shard, which the stop had cut off. The cost is that a red
+batch without fixes holds the slot until it ends. If a fix was merged without a
+declaration, add the `Batch-Fix:` line to that merged PR's description, or cancel the
+batch by hand.
 
 A batch whose first failure comes 75 minutes or more after its suites started
 (`LATE_FAILURE_SECONDS`) is not stopped, even for a waiting batch. By then only the longest jobs are still
@@ -451,7 +505,16 @@ fix PRs name those jobs. Jobs that had not started, such as installed host tooli
 and macOS documentation tools waiting for native validation, report only on a
 later candidate. The watcher
 fails open: if job listings stay unavailable, it cannot tell whether a batch is waiting
-or it reaches its 330-minute limit, the batch finishes normally. **Prune superseded caches** still runs after a stop.
+or it reaches its 330-minute limit, the batch finishes normally.
+
+A stopped batch must also free its slot. On 2026-12-27 three stopped batches held it
+for 21 to 50 minutes more: the **Ubuntu Clang** gate, **Prune superseded caches** and
+**Start the follow-up workflows** ran one after another, and each waited for a runner.
+A cancelled batch therefore skips the gate, which could only repeat that it cannot
+promote, and the pruning, which the next batch's watcher does when it starts. Only a
+[batch that `GITHUB_TOKEN` started](#follow-up-workflows-of-an-automatic-batch) still
+queues its follow-ups. A cancelled pull-request run keeps its gate, which is a required
+check. These conditions apply once `main` has them.
 
 After validation, a separate job checks out the original trusted `main` revision
 and mints a fresh repository-scoped GitHub App credential. The trusted snapshot
@@ -958,7 +1021,7 @@ change. PRs compare the merge base with their head; legacy queue runs compare th
 queue base and candidate. Integration PRs select the cheap `integration` tier;
 legacy main PRs keep their earlier fast tier, and legacy queue/batch runs select
 `full`. Standalone scheduled native runs select `nightly`, including advisory
-analysis, and [skip a commit that already passed](#repeated-nightly-runs). Manual native runs default to `nightly`; choose `validation_tier=full`
+analysis, and [leave out what already passed on the commit](#repeated-nightly-runs). Manual native runs default to `nightly`; choose `validation_tier=full`
 when dispatching `ci.yml` to reproduce the batch's required native qualification
 without the separate advisory nightly reports. This choice affects only
 standalone manual native runs; PR and batch routing ignore it. For qualification,
@@ -986,6 +1049,16 @@ same commit that passed. If there is one, **Classify changes** names it in a not
 the native jobs are skipped and **Ubuntu Clang** passes. A commit whose nights all
 failed or were cancelled runs again, and so does one whose run history cannot be read.
 Batches, pull requests and manual runs never skip this way.
+
+The batch that promoted a commit ran every nightly job except the advisory analysis.
+**Promote validated candidate** records that as a **Batch validation** commit status
+linking to the batch. A scheduled run that finds this status, and confirms that the link
+is a batch run on `main`, runs only **macOS analyzer baseline** and the advisory analyzer
+step of **Clang static analysis** (`advisory_only`). **Ubuntu Clang** requires both jobs
+and rejects any other that ran. Nightly run 52135996751 spent about 19 runner hours on
+2026-12-27 repeating the batch that had promoted `8de1a98f6` the evening before, at the
+busiest time of that day; its macOS analysis took 1.6 of them. If the status is missing or cannot be read,
+the night runs everything. Recording it never affects the promotion.
 
 From 2026-12-10 to 2026-12-22, 14 nightly runs tested `4baf83ad6`: ten passed,
 including the first, and four failed. This rule would have skipped the other 13. Each
@@ -1023,6 +1096,35 @@ the test's failure. `scripts/python/test_ci.py` (`GeneratedSourceCheckTests`)
 rejects a generator `--check` test without the label, a labelled test without a
 bounded timeout or with fixtures, and an Editor job whose check is missing,
 gated by tier or placed before the build.
+
+### Check LUSL formatting before building the Editor
+
+From a clean Linux or macOS checkout with the host tools prepared by
+`./init.sh`, run this from the repository root:
+
+```bash
+python3 tools/luslc/check_format.py
+```
+
+The command builds or updates just the host `luslc` from this checkout. To
+reuse a native build, including on Windows, build its `luslc` target first
+and pass `--luslc <path-to-executable>`. This option uses the binary as
+provided. Rebuild it after compiler changes.
+
+The check uses the repository root for style inheritance. It checks all
+`.lusl` and `.luslh` files, including new and renamed files, in sorted batches
+of up to 256. It skips `.git` and `out` directories at any depth. Run the
+printed repair for an authored file, review the diff and repeat the check
+until all batches pass. For a generated layout, fix the owner or generator
+and run `python3 cmake/shaders/generate_lusl_layouts.py`. The separate
+[generated-source checks](#generated-sources) still verify freshness.
+
+On integration PRs the **Editor, shader worker and unit tests** job builds
+`luslc` first in the configured build tree. **Check LUSL formatting early
+(advisory)** reports failures before the full build, which reuses the target.
+The required `luslc_tests` in the quick suite repeats the same repository
+check. Follow the [pilot criteria](../architecture/engineering-quality.md#reliability-backlog-and-decision-criteria)
+to compare hosted cost and diagnostics before changing enforcement.
 
 ### Quick pull-request tests
 
@@ -1504,7 +1606,7 @@ The repository cache is limited to 10 GB, and GitHub evicts the least recently
 used entries once it is full. Every batch saves a new commit-keyed compiler cache
 for each variant, so without cleanup the superseded copies evicted the Conan,
 sanitizer and browser caches the next batch needed. The batch's **Prune
-superseded caches** job runs after every suite has finished, whatever the outcome,
+superseded caches** job runs after every suite has finished, whether or not they passed,
 from the trusted `main` revision with only `actions: write`. For each
 repository-owned key family on `main` (`ccache-`, `conan-`, `editor-pages-`,
 `editor-tools-`, `web-tools-`, `icu-probe-`, `pip-`), it keeps the newest entry and
@@ -1512,7 +1614,8 @@ deletes the rest. A family is the key without its trailing input and commit
 hashes, so entries left behind by a toolchain or lockfile change are removed too.
 Caches on other refs and action-managed caches (`setup-python-`, `node-cache-`)
 are left alone. Promotion does not depend on this job; a deletion that fails is
-reported as a warning, and the next batch retries it.
+reported as a warning, and the next batch retries it. A cancelled batch skips the job, so
+**Watch for failed suites** first prunes what such a batch left.
 
 ### Develop compiler cache
 

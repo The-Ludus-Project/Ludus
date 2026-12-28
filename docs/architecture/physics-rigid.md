@@ -215,6 +215,9 @@ decides which pairs to ask about:
 2. A candidate on the same body is skipped.
 3. Two dynamic colliders find each other from both sides; the one with the
    lower collider slot reports the pair.
+4. If a [joint](#joints-and-tick-boundary-commands) suppresses the body pair,
+   skip contact generation for all its collider pairs. Each skipped candidate
+   counts once in `JointSuppressedPairCount` and consumes no contact capacity.
 
 Static against static, static against kinematic and kinematic against
 kinematic pairs therefore produce no solid contacts, and are never tested.
@@ -227,8 +230,9 @@ second.
 
 `Step` generates contacts in its `Detect` phase, before it applies a single
 command. Detection reads the poses the previous tick published and writes only
-scratch tables. Commands change velocities, and contact geometry depends on
-poses alone, so detecting first changes no result.
+scratch tables. It previews joint creation and removal commands due this tick
+to decide which pairs to test. The same filter applies to static sweeps.
+Other commands leave the starting poses unchanged.
 
 It does change what a capacity failure costs. Every pair is found, generated
 and counted even after a table is full, so the required count is exact. If the
@@ -300,6 +304,7 @@ material identifier, does not retire the cache: the solver
 
 | Field | Meaning |
 | --- | --- |
+| `JointSuppressedPairCount` | Distinct candidate collider pairs skipped by joints |
 | `CandidatePairCount`, `TestedPairCount`, `UnsupportedPairCount` | Bounds candidates, pairs sent to contact generation, and mesh-mesh pairs skipped |
 | `PairCount`, `PatchCount`, `PointCount` | What the tick's contacts are, or would have been |
 | `GeneratedPointCount` | Points before reduction |
@@ -662,6 +667,19 @@ the joint applies no impulse in T. Destroying an endpoint retires the joint at
 the next commit. A stale or foreign handle cannot affect a subsequent
 incarnation. Use a replacement at a command boundary to change a joint's
 authored parameters.
+
+Connected bodies collide by default. Set
+`JointDescription::ShouldCollideConnected = false` when overlapping shapes
+at an anchor would push the links apart. Any active joint with this setting
+suppresses solid contacts between its two bodies, regardless of endpoint
+order. Other neighbors, sensor events and joints anchored to the world are
+unaffected. The filter reserves one key per joint slot at initialization.
+
+On activation, cached points retire as `ContactRetirement::Separated`.
+Removing the last suppressing joint allows fresh contacts in the removal
+tick. A break takes effect on the next tick. Neither case reuses the old
+contact impulses. Checkpoints preserve the setting for pending and active
+joints. Solver revision 4 includes it in the replay hash.
 
 Describe each attachment with a `BodyLocalPose`. The second endpoint can be
 the fixed world frame, with a null body handle and `IsSecondWorld`. At least

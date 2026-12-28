@@ -21,6 +21,8 @@ function(ludus_configure_target_identity target_name visibility)
     target_compile_definitions(${target_name} ${visibility} LUDUS_EXPECTED_TARGET_OS=LUDUS_OS_${ludus_target_os})
 endfunction()
 
+option(LUDUS_RELEASE_LINE_TABLES "Retain engine source lines for private Linux Release player symbols" OFF)
+
 function(ludus_configure_project_options target_name)
     add_library(${target_name} INTERFACE)
 
@@ -36,6 +38,11 @@ function(ludus_configure_project_options target_name)
         # cross builds whose runners install Clang without LLD, so it keeps the default linker.
         if(NOT LUDUS_LUSLC_ONLY)
             target_link_options(${target_name} INTERFACE -fuse-ld=lld)
+        endif()
+        if(LUDUS_RELEASE_LINE_TABLES AND LUDUS_BUILD_FLAVOR STREQUAL "Release")
+            # Archive line tables travel to the final link, never into the stripped player.
+            target_compile_options(${target_name} INTERFACE -gline-tables-only
+                "-fdebug-prefix-map=${PROJECT_SOURCE_DIR}=.")
         endif()
         # Map diagnostic literals without breaking DWARF's source/comp-dir pair.
         target_compile_options(${target_name} INTERFACE "-fmacro-prefix-map=${PROJECT_SOURCE_DIR}/=")

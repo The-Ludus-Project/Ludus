@@ -101,7 +101,7 @@ constexpr std::string_view CANONICAL = R"(#pragma once
 static const uint32 COUNT = 4; // number of taps
 struct Tap
 {
-    float32 Weight;
+    float32   Weight;
     float32x2 OffsetPixel = 0;
 };
 [stage(compute), threads(8, 8, 1)]
@@ -130,7 +130,7 @@ void Main(in uint32x3 id : DispatchThreadId)
             break;
     }
     Texture2D<float32x4> t;
-    Hit hit = { .PositionWorld = p, .Count = 1 };
+    Hit                  hit = { .PositionWorld = p, .Count = 1 };
     Trace(scene, ray = r, outRadiance = out radiance);
     do
     {
@@ -150,10 +150,10 @@ TEST_CASE("LUSL formatter produces the canonical layout", "[shader-language][for
 
 TEST_CASE("LUSL formatter aligns continued lines and keeps author line breaks", "[shader-language][formatter]")
 {
-    RequireFormatted("float32 Mix(in float32 a,\nin float32 b);\n",
-                     "float32 Mix(in float32 a,\n            in float32 b);\n");
-    RequireFormatted("float32 Mix(\nin float32 a, in float32 b);\n",
-                     "float32 Mix(\n    in float32 a, in float32 b);\n");
+    RequireAuthoredBreaks("float32 Mix(in float32 a,\nin float32 b);\n",
+                          "float32 Mix(in float32 a,\n            in float32 b);\n");
+    RequireAuthoredBreaks("float32 Mix(\nin float32 a, in float32 b);\n",
+                          "float32 Mix(\n    in float32 a, in float32 b);\n");
     RequireFormatted("void F()\n{\nx = a +\nb;\nif (x)\n{\nreturn;\n}\n}\n",
                      "void F()\n{\n    x = a +\n        b;\n    if (x)\n    {\n        return;\n    }\n}\n");
     RequireFormatted("void F() { a = 1; b = 2; }", "void F()\n{\n    a = 1;\n    b = 2;\n}\n");
@@ -172,7 +172,7 @@ TEST_CASE("LUSL formatter keeps const parameter qualifiers", "[shader-language][
         "float32x3 Shade(const float32x3 normalWorld, const in uniform uint32 mode)\n{\n"
         "    return normalWorld;\n}\n");
     RequireFormatted("float32 Mix(const in float32 a,\nconst float32 b);\n",
-                     "float32 Mix(const in float32 a,\n            const float32 b);\n");
+                     "float32 Mix(const in float32 a, const float32 b);\n");
 }
 
 TEST_CASE("LUSL formatter keeps output initializers", "[shader-language][formatter]")
@@ -470,7 +470,7 @@ TEST_CASE("LUSL layout finds the callee before its generic arguments", "[shader-
                      "longVariable =\n    Pick<float32, 4>(a,\n                     b);\n",
                      "24");
     RequireFormatted("float32 Read<float32>(in float32 a,\nin float32 b);",
-                     "float32 Read<float32>(in float32 a,\n                      in float32 b);\n");
+                     "float32 Read<float32>(in float32 a, in float32 b);\n");
 }
 
 TEST_CASE("LUSL layout bounds indentation, tokens and depth", "[shader-language][formatter]")
@@ -508,4 +508,157 @@ TEST_CASE("LUSL layout bounds indentation, tokens and depth", "[shader-language]
     CHECK(result.Diagnostics[0].Code == DiagnosticCode::SyntaxDepthLimit);
     CHECK(FormatSource("F(/*", result) == Status::Failed);
     CHECK(result.Edits.IsEmpty() == true);
+}
+
+TEST_CASE("LUSL signatures align directions, types and names only when wrapping", "[shader-language][formatter]")
+{
+    constexpr std::string_view SIGNATURE = "void Shade(float32 a, in uint32x3 position, out float32x4 color);\n";
+    constexpr std::string_view WRAPPED = "void Shade(    float32   a,\n"
+                                         "           in  uint32x3  position,\n"
+                                         "           out float32x4 color);\n";
+    RequireFormatted(SIGNATURE, WRAPPED, "64");
+    RequireFormatted(WRAPPED, SIGNATURE, "65");
+    RequireFormatted(WRAPPED, SIGNATURE, "66");
+    RequireAuthoredBreaks(SIGNATURE, SIGNATURE);
+    RequireFormatted("void F(in float32 a, // direction\nout uint32 value);",
+                     "void F(in float32 a, // direction\n       out uint32 value);\n",
+                     "24");
+}
+
+TEST_CASE("LUSL aligns declaration and assignment groups without moving fields", "[shader-language][formatter]")
+{
+    RequireFormatted("struct Data{float32x4 Position:Position; float32 Weight:TEXCOORD0;};",
+                     "struct Data\n{\n    float32x4 Position : Position;\n    float32   Weight   : TEXCOORD0;\n};\n");
+    RequireFormatted("float32 a=1; const float32x3 vector=0;\n\nx+=12; total=3;",
+                     "float32         a      = 1;\nconst float32x3 vector = 0;\n\nx    += 12;\ntotal = 3;\n");
+    RequireFormatted("a=1;longName=2;\n\na=3;\n// split\nlargerName=4;\n#if FLAG\na=5;\n#endif\nlongerName=6;",
+                     "a        = 1;\nlongName = 2;\n\na = 3;\n// split\nlargerName = 4;\n#if FLAG\na = 5;\n#endif\n"
+                     "longerName = 6;\n");
+    RequireFormatted("float32 aVeryLongIdentifier=1;float32 x=UnbreakableValue;",
+                     "float32 aVeryLongIdentifier = 1;\nfloat32 x = UnbreakableValue;\n",
+                     "44");
+}
+
+TEST_CASE("LUSL wraps control clauses and keeps short groups intact", "[shader-language][formatter]")
+{
+    RequireFormatted("if(alpha>0&&beta>1&&(inside==true||valid==true)){}"
+                     "else if(inside==true&&isEnabled==true&&visible==true){}"
+                     "while(hasMoreSamples==true&&offset<endIndex){}"
+                     "for(uint32 index=begin;index<end;index+=stride){}",
+                     R"(if (   alpha > 0
+    && beta > 1
+    && (inside == true || valid == true))
+{
+}
+else if (   inside == true
+         && isEnabled == true
+         && visible == true)
+{
+}
+while (   hasMoreSamples == true
+       && offset < endIndex)
+{
+}
+for (uint32 index = begin;
+     index < end;
+     index += stride)
+{
+}
+)",
+                     "44");
+}
+
+TEST_CASE("LUSL breaks math at low precedence and indents nested true arms", "[shader-language][formatter]")
+{
+    RequireFormatted("result=firstContribution+secondContribution*(scale+offset)-finalContribution;",
+                     "result = firstContribution\n       + secondContribution\n           * (scale + offset)\n"
+                     "       - finalContribution;\n",
+                     "44");
+    RequireFormatted("weight=isDiffuse?diffuseWeight:isVeryGlossy?specularWeight:fallbackWeight;",
+                     "weight = isDiffuse    ? diffuseWeight\n       : isVeryGlossy ? specularWeight\n"
+                     "                      : fallbackWeight;\n",
+                     "44");
+    RequireFormatted("weight=enabled?useA?firstValue:alternateValue:fallback;",
+                     "weight = enabled\n       ? useA\n           ? firstValue\n           : alternateValue\n"
+                     "       : fallback;\n",
+                     "44");
+    RequireFormatted("x=Outer(alpha+beta+gamma+delta+epsilon+zeta,shortValue);",
+                     "x = Outer(\n    alpha\n        + beta\n        + gamma\n        + delta\n        + epsilon\n"
+                     "        + zeta, shortValue);\n",
+                     "44");
+}
+
+TEST_CASE("LUSL wraps methods and fields without detaching swizzles or indexing", "[shader-language][formatter]")
+{
+    RequireFormatted(
+        "result=scene.GetSamples(pixel).GetElement(index).Color[0].xyz;",
+        "result = scene.GetSamples(pixel)\n              .GetElement(index)\n              .Color[0].xyz;\n",
+        "44");
+    RequireFormatted("x=object.First.LongField.Second.ThirdField.Value.xyz;",
+                     "x = object.First.LongField.Second.ThirdField\n          .Value.xyz;\n",
+                     "44");
+    // The assignment break must not change the suffix measured for the index call on the next pass.
+    RequireFormatted("void F(){resources.Table.Words[GetTileWord(tile.Index,0)]=\n"
+                     "uint32x4(binCount,emitterCount,asuint(cumulative),value);}",
+                     "void F()\n{\n    resources.Table.Words[GetTileWord(\n        tile.Index,\n"
+                     "        0)] = uint32x4(\n            binCount,\n            emitterCount,\n"
+                     "            asuint(cumulative),\n            value);\n}\n",
+                     "32");
+}
+
+TEST_CASE("LUSL grids use the matrix shape and retain constructor order", "[shader-language][formatter]")
+{
+    RequireFormatted("x=float32x2x3(1,-20,300,-40,5,-6);",
+                     "x = float32x2x3(  1, -20, 300,\n                -40,   5,  -6);\n");
+    RequireFormatted("x=float32x2x2(cosTheta,-sinTheta,sinTheta,cosTheta);",
+                     "x = float32x2x2(cosTheta, -sinTheta,\n                sinTheta,  cosTheta);\n");
+    RequireFormatted("x=float32x2x2(float32x2(1),float32x2(2));", "x = float32x2x2(float32x2(1), float32x2(2));\n");
+    RequireFormatted("x=float32x2x2(other);", "x = float32x2x2(other);\n");
+    RequireFormatted("x=Custom2x2(1,2,3,4);", "x = Custom2x2(1, 2, 3, 4);\n");
+    RequireAuthoredBreaks("x=float32x2x2(1,2,3,4);", "x = float32x2x2(1, 2, 3, 4);\n");
+}
+
+TEST_CASE("LUSL preserves attribute lists and designated initializer punctuation", "[shader-language][formatter]")
+{
+    RequireFormatted("[stage(compute),threads(8,8,1),someAttribute(123)]\n[unroll]\nvoid Main(){}",
+                     "[stage(compute),\n threads(8, 8, 1),\n someAttribute(123)]\n[unroll]\nvoid Main()\n{\n}\n",
+                     "44");
+    RequireFormatted("Pair p={.First=firstComponent,.Second=secondComponent};",
+                     "Pair p =\n{\n    .First = firstComponent,\n    .Second = secondComponent\n};\n",
+                     "44");
+    RequireFormatted("Pair p={\n.First=1,.Second=2,\n};", "Pair p =\n{\n    .First = 1,\n    .Second = 2,\n};\n");
+    // Positional initializers are rejected by the language. Do not invent designators or row breaks.
+    RequireFormatted("Pair p = { firstComponent, secondComponent };",
+                     "Pair p = { firstComponent, secondComponent };\n",
+                     "32");
+}
+
+TEST_CASE("LUSL wraps a header after an attribute and a list inside an argument", "[shader-language][formatter]")
+{
+    RequireFormatted("[unroll] for(uint32 index=begin;index<end;index+=stride){}",
+                     "[unroll]\nfor (uint32 index = begin;\n     index < end;\n     index += stride)\n{\n}\n",
+                     "32");
+    RequireFormatted("if(firstLongArgument==secondLongArgument){}",
+                     "if (firstLongArgument\n    == secondLongArgument)\n{\n}\n",
+                     "32");
+    RequireFormatted("F({.A=firstLongArgument,.B=secondLongArgument});",
+                     "F({\n      .A = firstLongArgument,\n      .B = secondLongArgument\n  });\n",
+                     "32");
+    RequireFormatted("x=Pair(first,float32x2x2(1,2,-3,-4));",
+                     "x = Pair(\n    first,\n    float32x2x2( 1,  2,\n                -3, -4));\n",
+                     "32");
+}
+
+TEST_CASE("LUSL reflows only complete statements after comments", "[shader-language][formatter]")
+{
+    RequireFormatted("void F(){float32 x=1 /* hi */ + firstContribution+secondContribution+thirdContribution;"
+                     "/* next */\nfloat32 y=firstContribution+secondContribution;}",
+                     "void F()\n{\n    float32 x = 1 /* hi */ + firstContribution + secondContribution + "
+                     "thirdContribution; /* next */\n"
+                     "    float32 y = firstContribution\n              + secondContribution;\n}\n",
+                     "44");
+    RequireFormatted("void F(){float32 x=1 // keep\n+ firstContribution+secondContribution+thirdContribution;}",
+                     "void F()\n{\n    float32 x = 1 // keep\n        + firstContribution + secondContribution + "
+                     "thirdContribution;\n}\n",
+                     "44");
 }

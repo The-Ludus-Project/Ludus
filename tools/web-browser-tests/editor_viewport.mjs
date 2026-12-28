@@ -89,9 +89,13 @@ async function open(page, query = '', {beforeNewWorld, shouldCreateWorld = true}
   await click(page, WORLD_TAB.x, WORLD_TAB.y);
   await click(page, WORLD_MENU.x, WORLD_MENU.y);
   await click(page, 968, 321); // New World…, the World menu's first item.
+  // The World belongs in the mounted project. A native browser Save picker cannot select that path.
+  const worldPicker = page.getByText('New World', {exact: true});
+  await worldPicker.waitFor({timeout: 10000});
   await click(page, 680, 666); // Save dialog filename.
   await page.keyboard.type('gpu.world.json');
-  await click(page, 991, 664);
+  await page.keyboard.press('Enter', {delay: 50});
+  await worldPicker.waitFor({state: 'hidden', timeout: 10000});
 }
 // The Import report button appears after an import and moves the World menu, with its popups, to the left.
 const IMPORT_REPORT_WIDTH = 154;

@@ -223,7 +223,7 @@ backend or simulation only establishes that particular execution path.
 
 A failed step records `failureState` in its sample: the latest published and
 drawn extraction identities, the viewport canvases and `qtEvents`, read from
-Qt 6.10's private suspend/resume control. If its
+Qt 6.11's private suspend/resume control. If its
 `isWaiting` stays false while `unsent` browser events remain, Qt's event loop
 has stopped, rather than the renderer. The run fails on any page error, including the Qt
 `TypeError` that once stopped that loop (see

@@ -4,6 +4,7 @@
 // diagnostics and CLI/editor equivalence through the shared ludus_tools backend.
 // Offscreen widgets prove document/job wiring, not GPU output or a node canvas.
 #include "internal/code_editor.h"
+#include "internal/code_formatter.h"
 #include "internal/controller.h"
 #include "internal/main_window.h"
 #include "internal/render_graph_canvas.h"
@@ -1538,6 +1539,40 @@ TEST_CASE("Shader source exposes draft input fields and named outputs", "[editor
     selectorOrNull->setCurrentText(QStringLiteral("main_shaders/color.slang"));
     CHECK(interfaceOrNull->toPlainText().contains(QStringLiteral("Color : float4 → SV_Target0")) == true);
 }
+
+#if !defined(Q_OS_WASM)
+TEST_CASE("Format Document runs the shared Slang adapter with the project's shader style",
+          "[editor][render-graph][source-editor][format]")
+{
+    if (CodeFormatter::IsAvailable() == false || FindShaderFormatter().isEmpty() == true)
+    {
+        SKIP("Pinned native clang-format is unavailable");
+    }
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    WriteFile(QDir(project.path()).filePath(QStringLiteral(".lusl-format")), QByteArrayLiteral("IndentWidth: 2\n"));
+    const ToolingPaths tooling{FindPython(), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)};
+    RendererWorkspace workspace(tooling);
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+    QComboBox* selectorOrNull = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphSourceFile"));
+    CodeEditor* sourceOrNull = workspace.findChild<CodeEditor*>(QStringLiteral("renderGraphSource"));
+    REQUIRE(selectorOrNull != nullptr);
+    REQUIRE(sourceOrNull != nullptr);
+    selectorOrNull->setCurrentText(QStringLiteral("main_shaders/color.slang"));
+    QAction* formatOrNull = sourceOrNull->findChild<QAction*>(QStringLiteral("codeEditorFormat"));
+    REQUIRE(formatOrNull != nullptr);
+    CHECK(formatOrNull->isEnabled() == true);
+    const QString draft = QStringLiteral("[noinline] float Half(float value){return value*0.5;}\n");
+    const QString formatted = QStringLiteral("[noinline] float Half(float value)\n{\n  return value * 0.5;\n}\n");
+    sourceOrNull->setPlainText(draft);
+    formatOrNull->trigger();
+    REQUIRE(QTest::qWaitFor([sourceOrNull, &formatted]() { return sourceOrNull->toPlainText() == formatted; },
+                            JOB_TIMEOUT_MILLISECONDS) == true);
+    workspace.Undo();
+    CHECK(sourceOrNull->toPlainText() == draft);
+}
+#endif
 
 TEST_CASE("Shader interface lists shared-source programs and uniform fields", "[editor][render-graph][source-editor]")
 {

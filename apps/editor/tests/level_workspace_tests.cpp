@@ -504,143 +504,411 @@ TEST_CASE("staircase2 imports, saves and renders from a moved project without it
     }
     reopened.StopPreview();
 }
+
+TEST_CASE("Pending scene import requires a matching frame before publishing its catalog",
+          "[editor][level][pending-frame]")
+{
+    using namespace ludus::foundation;
+    constexpr int32 TIMEOUT_MILLISECONDS = 30000;
+    struct ViewportEnvironmentGuard final
+    {
+        QByteArray Previous = qgetenv("LUDUS_EDITOR_VIEWPORT");
+        ~ViewportEnvironmentGuard()
+        {
+            if (Previous.isEmpty() == true)
+            {
+                qunsetenv("LUDUS_EDITOR_VIEWPORT");
+            }
+            else
+            {
+                qputenv("LUDUS_EDITOR_VIEWPORT", Previous);
+            }
+        }
+    };
+    const ViewportEnvironmentGuard environmentGuard;
+    qputenv("LUDUS_EDITOR_VIEWPORT", QByteArrayLiteral("offscreen"));
+    REQUIRE(PreviewViewport::CanPresent() == true);
+
+    const auto writeTriangleMesh = [](const QString& path, float64 offsetX) {
+        QFile file(path);
+        const QByteArray contents = QStringLiteral("v %1 -1 0\nv %2 -1 0\nv %3 1 0\nf 1 2 3\n")
+                                        .arg(offsetX - 0.5)
+                                        .arg(offsetX + 0.5)
+                                        .arg(offsetX)
+                                        .toUtf8();
+        return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(contents) == contents.size();
+    };
+    const auto readFile = [](const QString& path) {
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly) == false)
+        {
+            return QByteArray{};
+        }
+        return file.readAll();
+    };
+    const auto waitFor = [](const auto& isReady) {
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            QTest::qWait(5);
+        }
+        return isReady();
+    };
+    const auto makeCurrentIdentity = [](const RenderPreview& preview) {
+        return PreviewFrameIdentity
+        {
+            .ValidationRequest = preview.GetActiveValidationRequest(),
+            .WorldRevision = preview.GetWorldRevision(),
+            .DeviceSerial = preview.GetDeviceSerial(),
+            .SceneIdentity = preview.Scene().Identity,
+        };
+    };
+
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QDir(directory.path()).filePath(QStringLiteral("project"));
+    const QString sourceA = QDir(directory.path()).filePath(QStringLiteral("scene_a.obj"));
+    const QString sourceB = QDir(directory.path()).filePath(QStringLiteral("scene_b.obj"));
+    const QString levelPath = QDir(root).filePath(QStringLiteral("scenes/main.lulevel"));
+    const QString catalogPath = QDir(root).filePath(QStringLiteral("assets/catalog.json"));
+    REQUIRE(QDir().mkpath(QDir(root).filePath(QStringLiteral("scenes"))) == true);
+    REQUIRE(writeTriangleMesh(sourceA, -1.0) == true);
+    REQUIRE(writeTriangleMesh(sourceB, 1.0) == true);
+
+    LevelWorkspace workspace(SceneTools());
+    workspace.resize(640, 480);
+    workspace.show();
+    workspace.SetProject(root, 1);
+    RenderPreview& preview = workspace.GetRenderPreview();
+    preview.UseProjectGraph();
+    REQUIRE(workspace.Create(levelPath) == true);
+    REQUIRE(workspace.Save() == true);
+    Drain(workspace);
+
+    QSignalSpy finished(&workspace, &LevelWorkspace::OperationFinished);
+    REQUIRE(workspace.Import(sourceA) == true);
+    REQUIRE(waitFor([&]() { return workspace.IsAwaitingViewport(); }) == true);
+    const PreviewFrameIdentity frameA = makeCurrentIdentity(preview);
+    preview.NotifyProjectFrame(frameA);
+    REQUIRE(waitFor([&]() { return workspace.Busy() == false; }) == true);
+    REQUIRE(finished.size() == 1);
+    CHECK(finished.at(0).at(0).toBool() == true);
+
+    const QJsonObject documentA = workspace.Document();
+    const QByteArray catalogA = readFile(catalogPath);
+    const QByteArray identityA = workspace.GetPresentedScene().Identity;
+    const QJsonObject presentedLevelA = workspace.GetPresentedLevel();
+    REQUIRE(catalogA.isEmpty() == false);
+    REQUIRE(identityA.isEmpty() == false);
+
+    // 1. Stale A frame (both direct FrameReady and NotifyProjectFrame) cannot authorize distinct B.
+    finished.clear();
+    REQUIRE(workspace.Import(sourceB) == true);
+    REQUIRE(waitFor([&]() { return workspace.IsAwaitingViewport(); }) == true);
+    const PreviewFrameIdentity frameBAttempt1 = makeCurrentIdentity(preview);
+    REQUIRE(frameBAttempt1.ValidationRequest != 0);
+    REQUIRE(frameBAttempt1.SceneIdentity != identityA);
+
+    Q_EMIT preview.FrameReady();
+    preview.NotifyProjectFrame(frameA);
+    QTest::qWait(50);
+    CHECK(workspace.IsAwaitingViewport() == true);
+    CHECK(workspace.Busy() == true);
+    CHECK(finished.isEmpty() == true);
+    CHECK(workspace.Document() == documentA);
+    CHECK(readFile(catalogPath) == catalogA);
+    CHECK(workspace.GetPresentedScene().Identity == identityA);
+    CHECK(workspace.GetPresentedLevel() == presentedLevelA);
+
+    // 2. Cancel B, reopen the same B source, and verify delayed completion from attempt 1 cannot authorize attempt 2.
+    workspace.CancelOperation();
+    REQUIRE(waitFor([&]() { return workspace.Busy() == false; }) == true);
+    REQUIRE(finished.size() == 1);
+    CHECK(finished.at(0).at(0).toBool() == false);
+    CHECK(workspace.Document() == documentA);
+    CHECK(readFile(catalogPath) == catalogA);
+    CHECK(workspace.GetPresentedScene().Identity == identityA);
+
+    finished.clear();
+    REQUIRE(workspace.Import(sourceB) == true);
+    REQUIRE(waitFor([&]() { return workspace.IsAwaitingViewport(); }) == true);
+    const PreviewFrameIdentity frameBAttempt2 = makeCurrentIdentity(preview);
+    REQUIRE(frameBAttempt2.ValidationRequest != frameBAttempt1.ValidationRequest);
+    preview.NotifyProjectFrame(frameBAttempt1);
+    Q_EMIT preview.FrameReady();
+    QTest::qWait(50);
+    CHECK(workspace.IsAwaitingViewport() == true);
+    CHECK(workspace.Busy() == true);
+    CHECK(finished.isEmpty() == true);
+    CHECK(workspace.Document() == documentA);
+    CHECK(readFile(catalogPath) == catalogA);
+    CHECK(workspace.GetPresentedScene().Identity == identityA);
+
+    // 3. Reject attempt 2 via failure, then retry successfully and commit once only on attempt 3's match.
+    Q_EMIT preview.Failed(QStringLiteral("Injected candidate viewport failure"));
+    REQUIRE(waitFor([&]() { return workspace.Busy() == false; }) == true);
+    REQUIRE(finished.size() == 1);
+    CHECK(finished.at(0).at(0).toBool() == false);
+    CHECK(workspace.Document() == documentA);
+    CHECK(readFile(catalogPath) == catalogA);
+    CHECK(workspace.GetPresentedScene().Identity == identityA);
+
+    finished.clear();
+    REQUIRE(workspace.Import(sourceB) == true);
+    REQUIRE(waitFor([&]() { return workspace.IsAwaitingViewport(); }) == true);
+    const PreviewFrameIdentity frameBAttempt3 = makeCurrentIdentity(preview);
+    REQUIRE(frameBAttempt3.ValidationRequest != frameBAttempt2.ValidationRequest);
+    preview.NotifyProjectFrame(frameBAttempt2);
+    CHECK(workspace.IsAwaitingViewport() == true);
+    CHECK(finished.isEmpty() == true);
+
+    preview.NotifyProjectFrame(frameBAttempt3);
+    REQUIRE(waitFor([&]() { return workspace.Busy() == false; }) == true);
+    REQUIRE(finished.size() == 1);
+    CHECK(finished.at(0).at(0).toBool() == true);
+    CHECK(workspace.Document() != documentA);
+    CHECK(readFile(catalogPath) != catalogA);
+    CHECK(workspace.GetPresentedScene().Identity != identityA);
+
+    // 4. Identical-frame reuse: assembling the active document commits immediately without awaiting a new frame.
+    finished.clear();
+    REQUIRE(preview.FrameAvailable() == true);
+    REQUIRE(workspace.Assemble(workspace.Document()) == true);
+    REQUIRE(waitFor([&]() { return workspace.Busy() == false; }) == true);
+    REQUIRE(finished.size() == 1);
+    CHECK(finished.at(0).at(0).toBool() == true);
+    CHECK(workspace.IsAwaitingViewport() == false);
+
+    workspace.StopPreview();
+}
+
+TEST_CASE("Explicit no-presentation viewport commits an import without waiting for a frame",
+          "[editor][level][pending-frame]")
+{
+    using namespace ludus::foundation;
+    constexpr int32 TIMEOUT_MILLISECONDS = 30000;
+    struct ViewportEnvironmentGuard final
+    {
+        QByteArray Previous = qgetenv("LUDUS_EDITOR_VIEWPORT");
+        ~ViewportEnvironmentGuard()
+        {
+            if (Previous.isEmpty() == true)
+            {
+                qunsetenv("LUDUS_EDITOR_VIEWPORT");
+            }
+            else
+            {
+                qputenv("LUDUS_EDITOR_VIEWPORT", Previous);
+            }
+        }
+    };
+    const ViewportEnvironmentGuard environmentGuard;
+    qunsetenv("LUDUS_EDITOR_VIEWPORT");
+    if (QGuiApplication::platformName() != QStringLiteral("offscreen") || PreviewViewport::CanPresent() == true)
+    {
+        SKIP("Explicit no-presentation check runs under QT_QPA_PLATFORM=offscreen without LUDUS_EDITOR_VIEWPORT");
+    }
+
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QDir(directory.path()).filePath(QStringLiteral("project"));
+    const QString source = QDir(directory.path()).filePath(QStringLiteral("scene.obj"));
+    const QString levelPath = QDir(root).filePath(QStringLiteral("scenes/main.lulevel"));
+    const QString catalogPath = QDir(root).filePath(QStringLiteral("assets/catalog.json"));
+    REQUIRE(QDir().mkpath(QDir(root).filePath(QStringLiteral("scenes"))) == true);
+    QFile meshFile(source);
+    const QByteArray contents = QByteArrayLiteral("v -1 -1 0\nv 1 -1 0\nv 0 1 0\nf 1 2 3\n");
+    REQUIRE(meshFile.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+    REQUIRE(meshFile.write(contents) == contents.size());
+    meshFile.close();
+
+    LevelWorkspace workspace(SceneTools());
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Create(levelPath) == true);
+    REQUIRE(workspace.Save() == true);
+    Drain(workspace);
+
+    QSignalSpy finished(&workspace, &LevelWorkspace::OperationFinished);
+    REQUIRE(workspace.Import(source) == true);
+    QElapsedTimer timer;
+    timer.start();
+    while (workspace.Busy() == true && timer.elapsed() < TIMEOUT_MILLISECONDS)
+    {
+        QTest::qWait(5);
+    }
+    REQUIRE(workspace.Busy() == false);
+    REQUIRE(finished.size() == 1);
+    CHECK(finished.at(0).at(0).toBool() == true);
+    CHECK(workspace.IsAwaitingViewport() == false);
+    CHECK(QFileInfo::exists(catalogPath) == true);
+    const QLabel* messageOrNull = workspace.GetViewport().findChild<QLabel*>(QStringLiteral("emptyWorldView"));
+    REQUIRE(messageOrNull != nullptr);
+    CHECK(messageOrNull->text().contains(QStringLiteral("cannot show the GPU viewport here")) == true);
+}
+
+TEST_CASE("Native built-in import commits only after the pending scene frame completes",
+          "[editor][level][pending-frame][gpu]")
+{
+    using namespace ludus::foundation;
+    constexpr int32 TIMEOUT_MILLISECONDS = 30000;
+    struct ViewportEnvironmentGuard final
+    {
+        QByteArray Previous = qgetenv("LUDUS_EDITOR_VIEWPORT");
+        ~ViewportEnvironmentGuard()
+        {
+            if (Previous.isEmpty() == true)
+            {
+                qunsetenv("LUDUS_EDITOR_VIEWPORT");
+            }
+            else
+            {
+                qputenv("LUDUS_EDITOR_VIEWPORT", Previous);
+            }
+        }
+    };
+    const ViewportEnvironmentGuard environmentGuard;
+    qputenv("LUDUS_EDITOR_VIEWPORT", QByteArrayLiteral("offscreen"));
+    REQUIRE(PreviewViewport::CanPresent() == true);
+
+    const auto writeTriangleMesh = [](const QString& path, float64 offsetX) {
+        QFile file(path);
+        const QByteArray contents = QStringLiteral("v %1 -1 0\nv %2 -1 0\nv %3 1 0\nf 1 2 3\n")
+                                        .arg(offsetX - 0.5)
+                                        .arg(offsetX + 0.5)
+                                        .arg(offsetX)
+                                        .toUtf8();
+        return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(contents) == contents.size();
+    };
+    const auto readFile = [](const QString& path) {
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly) == false)
+        {
+            return QByteArray{};
+        }
+        return file.readAll();
+    };
+
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QDir(directory.path()).filePath(QStringLiteral("project"));
+    const QString sourceA = QDir(directory.path()).filePath(QStringLiteral("native_a.obj"));
+    const QString sourceB = QDir(directory.path()).filePath(QStringLiteral("native_b.obj"));
+    const QString levelPath = QDir(root).filePath(QStringLiteral("scenes/main.lulevel"));
+    const QString catalogPath = QDir(root).filePath(QStringLiteral("assets/catalog.json"));
+    REQUIRE(QDir().mkpath(QDir(root).filePath(QStringLiteral("scenes"))) == true);
+    REQUIRE(writeTriangleMesh(sourceA, -1.0) == true);
+    REQUIRE(writeTriangleMesh(sourceB, 1.0) == true);
+
+    LevelWorkspace workspace(SceneTools());
+    workspace.resize(640, 480);
+    workspace.show();
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Create(levelPath) == true);
+    REQUIRE(workspace.Save() == true);
+    Drain(workspace);
+
+    QSignalSpy finished(&workspace, &LevelWorkspace::OperationFinished);
+    REQUIRE(workspace.Import(sourceA) == true);
+    QElapsedTimer timer;
+    timer.start();
+    while (workspace.Busy() == true && timer.elapsed() < TIMEOUT_MILLISECONDS)
+    {
+        QTest::qWait(5);
+    }
+    REQUIRE(workspace.Busy() == false);
+    REQUIRE(finished.size() == 1);
+    REQUIRE(finished.at(0).at(0).toBool() == true);
+    const QByteArray catalogA = readFile(catalogPath);
+    const QByteArray identityA = workspace.GetPresentedScene().Identity;
+    REQUIRE(catalogA.isEmpty() == false);
+    REQUIRE(identityA.isEmpty() == false);
+
+    // Emit a stale FrameReady during PreviewStarting for B; only B's real built-in frame commits B.
+    finished.clear();
+    const QMetaObject::Connection staleEmit =
+        QObject::connect(&workspace, &LevelWorkspace::PreviewStarting, &workspace, [&workspace]() {
+            QTimer::singleShot(0, &workspace, [&workspace]() {
+                if (workspace.IsAwaitingViewport() == true)
+                {
+                    Q_EMIT workspace.GetRenderPreview().FrameReady();
+                }
+            });
+        });
+    REQUIRE(workspace.Import(sourceB) == true);
+    timer.restart();
+    while (workspace.Busy() == true && timer.elapsed() < TIMEOUT_MILLISECONDS)
+    {
+        QTest::qWait(5);
+    }
+    QObject::disconnect(staleEmit);
+    REQUIRE(workspace.Busy() == false);
+    REQUIRE(finished.size() == 1);
+    CHECK(finished.at(0).at(0).toBool() == true);
+    CHECK(readFile(catalogPath) != catalogA);
+    CHECK(workspace.GetPresentedScene().Identity != identityA);
+    CHECK(workspace.GetRenderPreview().GetCompletedFrameIdentity().SceneIdentity ==
+          workspace.GetPresentedScene().Identity);
+    workspace.StopPreview();
+}
 #endif
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && defined(Q_OS_LINUX)
-TEST_CASE("Import commits only on a completed frame of its own candidate", "[editor][level][viewport][gpu]")
+TEST_CASE("Identical content waits when the completed frame is of another scene", "[editor][level][pending-frame][gpu]")
 {
-    using namespace ludus::foundation;
     ludus::graphics::rhi::Shutdown();
     const tests::ScopedViewportMode viewportMode(QByteArrayLiteral("offscreen"));
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
     const QString root = QDir(directory.path()).filePath(QStringLiteral("project"));
     REQUIRE(QDir().mkpath(root) == true);
-    const QString firstSource = WriteQuadSource(QDir(directory.path()), QStringLiteral("first"), -1);
-    const QString secondSource = WriteQuadSource(QDir(directory.path()), QStringLiteral("second"), 1);
-    const QString path = QDir(root).filePath(QStringLiteral("scenes/main.lulevel"));
+    const QString source = WriteQuadSource(QDir(directory.path()), QStringLiteral("quad"), 1);
     LevelWorkspace scene(SceneTools());
     scene.SetProject(root, 1);
     RenderPreview& preview = scene.GetRenderPreview();
-    // This test is the delegated graph producer, so it decides which extraction completes and when.
+    // This test is the delegated graph producer, so it decides when a frame completes.
     preview.UseProjectGraph();
-    QSignalSpy finished(&scene, &LevelWorkspace::OperationFinished);
-    const auto awaitViewport = [&scene]() {
-        return QTest::qWaitFor([&scene]() { return scene.IsAwaitingViewport() || scene.Busy() == false; },
-                               VIEWPORT_TIMEOUT_MILLISECONDS) == true &&
-               scene.IsAwaitingViewport() == true;
+    const auto notifyFrame = [&preview]() {
+        const PreviewFrameIdentity frame
+        {
+            .ValidationRequest = preview.GetActiveValidationRequest(),
+            .WorldRevision = preview.GetWorldRevision(),
+            .DeviceSerial = preview.GetDeviceSerial(),
+            .SceneIdentity = preview.Scene().Identity,
+        };
+        preview.NotifyProjectFrame(frame);
     };
-    const auto awaitResult = [&scene, &finished]() {
-        REQUIRE(QTest::qWaitFor([&scene]() { return scene.Busy() == false; }, VIEWPORT_TIMEOUT_MILLISECONDS) == true);
-        REQUIRE(finished.size() == 1);
-        return finished.takeFirst().at(0).toBool();
+    const auto awaitOutcome = [&scene]() {
+        return QTest::qWaitFor([&scene]() { return scene.IsAwaitingViewport() == true || scene.Busy() == false; },
+                               VIEWPORT_TIMEOUT_MILLISECONDS);
     };
-    REQUIRE(scene.Create(path) == true);
-    REQUIRE(scene.Import(firstSource) == true);
-    const bool isFirstAwaiting = awaitViewport();
+    REQUIRE(scene.Create(QDir(root).filePath(QStringLiteral("scenes/main.lulevel"))) == true);
+    REQUIRE(scene.Import(source) == true);
+    REQUIRE(awaitOutcome() == true);
     if (preview.GetDeviceSerial() == 0)
     {
         SKIP("[capability-unavailable:portable-raster] No headless Vulkan device; install lavapipe");
     }
-    INFO(scene.StatusText().toStdString());
-    REQUIRE(isFirstAwaiting == true);
-    const uint64 firstSerial = preview.GetSceneSerial();
-    preview.NotifyProjectFrame(firstSerial);
-    REQUIRE(awaitResult() == true);
-    const QJsonObject firstDocument = scene.Document();
-    const QByteArray firstCatalog = ReadCatalog(root);
-    const QByteArray firstIdentity = scene.GetPresentedScene().Identity;
-    REQUIRE(firstDocument.value(QStringLiteral("objects")).toArray().size() == 1);
-    REQUIRE(firstIdentity.isEmpty() == false);
-    const auto checkFirstRetained = [&]() {
-        CHECK(finished.isEmpty() == true);
-        CHECK(scene.Document() == firstDocument);
-        CHECK(ReadCatalog(root) == firstCatalog);
-        CHECK(scene.GetPresentedScene().Identity == firstIdentity);
-    };
-    const auto checkStillAwaiting = [&]() {
-        CHECK(scene.IsAwaitingViewport() == true);
-        CHECK(scene.CanCancel() == true);
-        checkFirstRetained();
-    };
+    REQUIRE(scene.IsAwaitingViewport() == true);
+    notifyFrame();
+    REQUIRE(QTest::qWaitFor([&scene]() { return scene.Busy() == false; }, VIEWPORT_TIMEOUT_MILLISECONDS) == true);
+    REQUIRE(scene.Document().value(QStringLiteral("objects")).toArray().size() == 1);
 
-    // The first scene's frame finishes after the candidate was requested; then the author cancels.
-    REQUIRE(scene.Import(secondSource) == true);
-    REQUIRE(awaitViewport() == true);
-    const uint64 cancelledSerial = preview.GetSceneSerial();
-    REQUIRE(cancelledSerial != firstSerial);
-    preview.NotifyProjectFrame(firstSerial);
-    checkStillAwaiting();
-    scene.CancelOperation();
-    CHECK(awaitResult() == false);
-    checkFirstRetained();
-    CHECK(preview.Scene().Identity == firstIdentity);
-    preview.NotifyProjectFrame(cancelledSerial);
-    checkFirstRetained();
-    CHECK(scene.Busy() == false);
-
-    // The same source again, with both earlier frames delivered late; then its renderer fails.
-    REQUIRE(scene.Import(secondSource) == true);
-    REQUIRE(awaitViewport() == true);
-    const uint64 failedSerial = preview.GetSceneSerial();
-    preview.NotifyProjectFrame(cancelledSerial);
-    checkStillAwaiting();
-    preview.NotifyProjectFrame(firstSerial);
-    checkStillAwaiting();
-    const QString problem = QStringLiteral("The candidate's graph failed.");
-    preview.SetProjectGraphProblem(problem);
-    CHECK(awaitResult() == false);
-    CHECK(scene.StatusText().contains(problem) == true);
-    checkFirstRetained();
-    preview.SetProjectGraphProblem({});
-
-    // The retry commits once, on its own frame only.
-    REQUIRE(scene.Import(secondSource) == true);
-    REQUIRE(awaitViewport() == true);
-    const uint64 acceptedSerial = preview.GetSceneSerial();
-    for (const uint64 staleSerial : {firstSerial, cancelledSerial, failedSerial})
-    {
-        REQUIRE(staleSerial != acceptedSerial);
-        preview.NotifyProjectFrame(staleSerial);
-        checkStillAwaiting();
-    }
-    preview.NotifyProjectFrame(acceptedSerial);
-    CHECK(scene.IsAwaitingViewport() == false);
-    // Repeated and late frames during catalog publication add no second commit.
-    preview.NotifyProjectFrame(acceptedSerial);
-    preview.NotifyProjectFrame(firstSerial);
-    CHECK(awaitResult() == true);
-    preview.NotifyProjectFrame(acceptedSerial);
-    QTest::qWait(50);
-    CHECK(finished.isEmpty() == true);
-    const QJsonObject secondDocument = scene.Document();
-    CHECK(secondDocument.value(QStringLiteral("objects")).toArray().size() == 2);
-    CHECK(ReadCatalog(root) != firstCatalog);
-    CHECK(scene.GetPresentedScene().Identity == preview.Scene().Identity);
-    CHECK(preview.GetSceneSerial() == acceptedSerial);
-
-    // An identical scene reuses its completed frame without waiting for another one.
-    REQUIRE(scene.Save() == true);
-    REQUIRE(awaitResult() == true);
+    // The scene returned, but the last completed frame drew the detour.
     const RenderScene accepted = preview.Scene();
-    REQUIRE(scene.Open(path) == true);
-    CHECK(awaitResult() == true);
-    CHECK(preview.GetSceneSerial() == acceptedSerial);
-
-    // The scene returned, but the last completed frame is of another one: identical content must wait.
     RenderScene detour = accepted;
     detour.Identity = QByteArrayLiteral("detour");
     REQUIRE(preview.SetScene(detour) == true);
-    preview.NotifyProjectFrame(preview.GetSceneSerial());
+    notifyFrame();
     REQUIRE(preview.SetScene(accepted) == true);
     REQUIRE(preview.FrameAvailable() == true);
-    REQUIRE(scene.Open(path) == true);
-    REQUIRE(awaitViewport() == true);
-    preview.NotifyProjectFrame(acceptedSerial);
-    CHECK(scene.IsAwaitingViewport() == true);
-    preview.NotifyProjectFrame(preview.GetSceneSerial());
-    CHECK(awaitResult() == true);
-    CHECK(scene.Document() == secondDocument);
+    REQUIRE(preview.HasCurrentSceneFrame() == false);
+    REQUIRE(scene.Assemble(scene.Document()) == true);
+    REQUIRE(awaitOutcome() == true);
+    REQUIRE(scene.IsAwaitingViewport() == true);
+    notifyFrame();
+    CHECK(QTest::qWaitFor([&scene]() { return scene.Busy() == false; }, VIEWPORT_TIMEOUT_MILLISECONDS) == true);
+    CHECK(preview.HasCurrentSceneFrame() == true);
     scene.StopPreview();
 }
 
@@ -690,7 +958,7 @@ TEST_CASE("Import holds the previous image while a frame of that scene finishes 
     const QImage firstImage = readImage();
     const QJsonObject firstDocument = scene.Document();
     const QByteArray firstCatalog = ReadCatalog(root);
-    const uint64 firstSerial = preview.GetSceneSerial();
+    const uint64 firstRevision = preview.GetWorldRevision();
 
     // PreviewStarting is the last moment before the candidate replaces the scene. Leave a frame of the
     // first scene in flight there; only a later Tick can observe its completion.
@@ -712,11 +980,11 @@ TEST_CASE("Import holds the previous image while a frame of that scene finishes 
         }
         hasFrameInFlight = preview.GetNextProfileFrameId() != next;
     });
-    QVector<uint64> completedSerials;
+    QVector<uint64> completedRevisions;
     uint32 overtakenFrames = 0;
     // Connected after the workspace, so this observes the state it left behind.
     QObject::connect(&preview, &RenderPreview::FrameReady, &scene, [&]() {
-        completedSerials.append(preview.GetCompletedSceneSerial());
+        completedRevisions.append(preview.GetCompletedFrameIdentity().WorldRevision);
         if (preview.HasCurrentSceneFrame() == false)
         {
             ++overtakenFrames;
@@ -730,10 +998,10 @@ TEST_CASE("Import holds the previous image while a frame of that scene finishes 
     REQUIRE(QTest::qWaitFor([&]() { return overtakenFrames != 0 || scene.Busy() == false; },
                             VIEWPORT_TIMEOUT_MILLISECONDS) == true);
     REQUIRE(hasFrameInFlight == true);
-    REQUIRE(completedSerials.contains(firstSerial) == true);
+    REQUIRE(completedRevisions.contains(firstRevision) == true);
     CHECK(readImage() == firstImage);
     CHECK(awaitResult() == true);
-    CHECK(completedSerials.contains(preview.GetSceneSerial()) == true);
+    CHECK(completedRevisions.contains(preview.GetWorldRevision()) == true);
     CHECK(scene.Document().value(QStringLiteral("objects")).toArray().size() == 2);
     CHECK(ReadCatalog(root) != firstCatalog);
     REQUIRE(awaitPresentation() == true);
@@ -747,28 +1015,5 @@ TEST_CASE("Import holds the previous image while a frame of that scene finishes 
         CHECK(secondImage.save(QDir(captureDirectory).filePath(QStringLiteral("import-committed-second.png"))) == true);
     }
     scene.StopPreview();
-}
-
-TEST_CASE("Import commits without a frame when the viewport cannot present", "[editor][level][viewport]")
-{
-    const tests::ScopedViewportMode viewportMode(QByteArrayLiteral("disabled"));
-    REQUIRE(PreviewViewport::CanPresent() == false);
-    QTemporaryDir directory;
-    REQUIRE(directory.isValid() == true);
-    const QString root = QDir(directory.path()).filePath(QStringLiteral("project"));
-    REQUIRE(QDir().mkpath(root) == true);
-    LevelWorkspace scene(SceneTools());
-    scene.SetProject(root, 1);
-    QSignalSpy finished(&scene, &LevelWorkspace::OperationFinished);
-    QSignalSpy frames(&scene.GetRenderPreview(), &RenderPreview::FrameReady);
-    REQUIRE(scene.Create(QDir(root).filePath(QStringLiteral("scenes/main.lulevel"))) == true);
-    REQUIRE(scene.Import(WriteQuadSource(QDir(directory.path()), QStringLiteral("only"), 0)) == true);
-    REQUIRE(QTest::qWaitFor([&scene]() { return scene.Busy() == false; }, VIEWPORT_TIMEOUT_MILLISECONDS) == true);
-    INFO(scene.StatusText().toStdString());
-    REQUIRE(finished.size() == 1);
-    CHECK(finished.first().at(0).toBool() == true);
-    CHECK(frames.isEmpty() == true);
-    CHECK(scene.Document().value(QStringLiteral("objects")).toArray().size() == 1);
-    CHECK(ReadCatalog(root).isEmpty() == false);
 }
 #endif

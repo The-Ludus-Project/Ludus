@@ -607,15 +607,17 @@ Reuse [graph assignments](#world-and-scene-graph-bindings),
 [staged writes](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
 and [named buffer access](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name).
 WD1 resolves queries and WD2 [packs typed host rows](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values).
-Automatic extraction and publication remain planned.
+WD3 [refreshes host records](../development/render-graph-authoring.md#refresh-world-data-after-world-transforms)
+from committed changes. GPU publication, named ports and Editor authoring remain planned.
 A resource grant authorizes access. A variable can name a revision, but it
 cannot carry an RHI handle into project code.
 
 ### Resolve a World query
 
 WD1 provides selection in the [World Query window](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches)
-and through `Ludus::ContentIdentity`. Extraction, scheduling and GPU publication
-below remain separate delivery steps.
+and through `Ludus::ContentIdentity`. `Ludus::WorldData` schedules extraction for
+one record per match. Element expansion and GPU publication below remain separate
+delivery steps.
 
 Include `<ludus/content/identity_records/world_query.h>` and use
 `ludus::content::identity_records::ResolveWorldQuery`. Supply borrowed
@@ -800,6 +802,25 @@ a declared age and missing-result policy. Never silently throttle a required
 physical input. Coarse source revisions must invalidate conservatively and
 appear in the inspector. Skip publication when values, layout, count and
 identity are unchanged. Record the accepted input revisions even on reuse.
+
+`WorldDataSession` in `Ludus::WorldData` is the presentation owner for host
+records. Each declaration is one Inputs Changed operation in a
+[render variable schedule](../development/render-graph-authoring.md#schedule-operations-from-changes-and-render-events).
+It caches four things separately, so each change repeats only its own work.
+
+| Cache | Contents | Rebuilt by |
+| --- | --- | --- |
+| Plan | Query, columns and compiled record mapping | A replaced declaration |
+| Membership | Sorted keys, which also map identity to row, and the ancestors each row inherits from | An entity, tag, parent or predicate change |
+| Shared values | Lanes read from a named entity such as a light | A change to that entity or its ancestors |
+| Packed shadow | The last published bytes, at most capacity times stride | Rows whose packed bytes differ |
+
+A version carries the first and last World revision that it represents.
+A render names the revision of its frozen scene and is admitted only if every
+declaration covers it. While a packing job runs, later commits wait in the
+session. The job finishes its frozen rows, and one further extraction carries
+everything that waited. Continuous motion therefore cannot starve a job.
+A job from a replaced declaration or an ended activation is Stale.
 
 ### Publish a consistent render
 

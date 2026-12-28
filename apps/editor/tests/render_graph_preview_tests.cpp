@@ -4743,7 +4743,7 @@ TEST_CASE("A delegated graph frame completes only the World request it extracted
     REQUIRE(source.SetScene(second) == true);
     // The second World's frame is now in flight.
     REQUIRE(fixture.SubmitFrame() == true);
-    const uint64 submittedSerial = source.GetSceneSerial();
+    const uint64 submittedRevision = source.GetWorldRevision();
     REQUIRE(source.HasCurrentSceneFrame() == false);
     RenderGraphPreview& graph = *fixture.Workspace.GetPreviewOrNull();
     const uint64 firstRevision = graph.GetPresentedRevision();
@@ -4754,7 +4754,7 @@ TEST_CASE("A delegated graph frame completes only the World request it extracted
     {
         REQUIRE(source.SetScene(first) == true);
         REQUIRE(source.SetScene(second) == true);
-        REQUIRE(source.GetSceneSerial() != submittedSerial);
+        REQUIRE(source.GetWorldRevision() != submittedRevision);
         uint64 overtakenRevision = 0;
         QObject::connect(&graph, &RenderGraphPreview::FramePresented, &source, [&]() {
             if (frames.isEmpty() == true)

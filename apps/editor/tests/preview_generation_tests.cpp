@@ -187,7 +187,7 @@ TEST_CASE("A frame in flight completes for the scene it drew, not for its replac
     });
     preview.Resize(PREVIEW_PIXELS, PREVIEW_PIXELS);
     const RenderScene first = MakeScene(QByteArrayLiteral("first"));
-    CHECK(preview.GetSceneSerial() == 0);
+    CHECK(preview.GetWorldRevision() == 0);
     REQUIRE(preview.SetScene(first) == true);
     const bool hasStarted = preview.Start();
     if (isAdmitted == false)
@@ -196,8 +196,8 @@ TEST_CASE("A frame in flight completes for the scene it drew, not for its replac
     }
     REQUIRE(hasStarted == true);
     REQUIRE(AwaitFrame(preview) == true);
-    const uint64 firstSerial = preview.GetSceneSerial();
-    CHECK(preview.GetCompletedSceneSerial() == firstSerial);
+    const uint64 firstRevision = preview.GetWorldRevision();
+    CHECK(preview.GetCompletedFrameIdentity().WorldRevision == firstRevision);
     CHECK(preview.HasCurrentSceneFrame() == true);
     // Lease the shown image for the whole replacement, as Qt does: one slot remains to draw into.
     renderer::ViewportFrame shownFrame;
@@ -205,7 +205,7 @@ TEST_CASE("A frame in flight completes for the scene it drew, not for its replac
     REQUIRE(preview.TakeFrame(shownFrame, shownImage) == true);
     // The current identity again is the same scene, whose completed frame remains valid.
     REQUIRE(preview.SetScene(first) == true);
-    CHECK(preview.GetSceneSerial() == firstSerial);
+    CHECK(preview.GetWorldRevision() == firstRevision);
     CHECK(preview.HasCurrentSceneFrame() == true);
 
     RenderScene replacement = MakeScene(QByteArrayLiteral("replacement"));
@@ -219,24 +219,24 @@ TEST_CASE("A frame in flight completes for the scene it drew, not for its replac
         replacement.Identity = QByteArrayLiteral("replacement");
     }
     REQUIRE(SubmitFrame(preview) == true);
-    QVector<uint64> completedSerials;
-    QObject::connect(&preview, &RenderPreview::FrameReady, &preview, [&preview, &completedSerials]() {
-        completedSerials.append(preview.GetCompletedSceneSerial());
+    QVector<uint64> completedRevisions;
+    QObject::connect(&preview, &RenderPreview::FrameReady, &preview, [&preview, &completedRevisions]() {
+        completedRevisions.append(preview.GetCompletedFrameIdentity().WorldRevision);
         // A receiver may still take an overtaken frame here, to keep drawing it.
         CHECK(preview.HasPendingFrame() == true);
     });
     REQUIRE(preview.SetScene(replacement) == true);
-    const uint64 replacementSerial = preview.GetSceneSerial();
-    CHECK(replacementSerial != firstSerial);
+    const uint64 replacementRevision = preview.GetWorldRevision();
+    CHECK(replacementRevision != firstRevision);
     CHECK(preview.FrameAvailable() == true);
     CHECK(preview.HasCurrentSceneFrame() == false);
-    REQUIRE(QTest::qWaitFor([&]() { return completedSerials.isEmpty() == false; }, PREVIEW_TIMEOUT_MILLISECONDS) ==
+    REQUIRE(QTest::qWaitFor([&]() { return completedRevisions.isEmpty() == false; }, PREVIEW_TIMEOUT_MILLISECONDS) ==
             true);
-    REQUIRE(completedSerials.first() == firstSerial);
+    REQUIRE(completedRevisions.first() == firstRevision);
     // Declined by every receiver, it must return its slot or the replacement could never draw.
     REQUIRE(QTest::qWaitFor([&preview]() { return preview.HasCurrentSceneFrame(); }, PREVIEW_TIMEOUT_MILLISECONDS) ==
             true);
-    CHECK(completedSerials.last() == replacementSerial);
+    CHECK(completedRevisions.last() == replacementRevision);
     // The shown image outlives the replacement's publication and retires only when its consumer returns it.
     CHECK(rhi::GetStatus(preview.GetDevice(), shownImage.Texture) == rhi::RasterStatus::Ready);
     preview.ReleaseFrame(shownFrame);
@@ -246,18 +246,197 @@ TEST_CASE("A frame in flight completes for the scene it drew, not for its replac
     // Return to the first scene and back: the frame of the first attempt has an equal identity.
     REQUIRE(SubmitFrame(preview) == true);
     REQUIRE(preview.SetScene(first) == true);
-    CHECK(preview.GetSceneSerial() != firstSerial);
+    CHECK(preview.GetWorldRevision() != firstRevision);
     REQUIRE(preview.SetScene(replacement) == true);
-    const uint64 reopenedSerial = preview.GetSceneSerial();
-    CHECK(reopenedSerial != replacementSerial);
-    completedSerials.clear();
+    const uint64 reopenedRevision = preview.GetWorldRevision();
+    CHECK(reopenedRevision != replacementRevision);
+    completedRevisions.clear();
     REQUIRE(QTest::qWaitFor([&preview]() { return preview.HasCurrentSceneFrame(); }, PREVIEW_TIMEOUT_MILLISECONDS) ==
             true);
-    REQUIRE(completedSerials.size() >= 2);
-    CHECK(completedSerials.first() == replacementSerial);
-    CHECK(completedSerials.last() == reopenedSerial);
+    REQUIRE(completedRevisions.size() >= 2);
+    CHECK(completedRevisions.first() == replacementRevision);
+    CHECK(completedRevisions.last() == reopenedRevision);
     preview.Stop();
     CHECK(preview.HasCurrentSceneFrame() == false);
+#else
+    SKIP("Headless preview generation regression requires the native Linux preview");
+#endif
+}
+
+TEST_CASE("Built-in preview keeps in-flight frame identity separate from a replacement scene",
+          "[editor][preview-generation][gpu]")
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && defined(Q_OS_LINUX)
+    rhi::Shutdown();
+    RenderPreview preview;
+    bool isAdmitted = false;
+    QObject::connect(&preview, &RenderPreview::DeviceRequested, &preview, [&preview, &isAdmitted]() {
+        isAdmitted = preview.AdmitOffscreenDevice();
+    });
+    QVector<PreviewFrameIdentity> completedIdentities;
+    QObject::connect(&preview, &RenderPreview::FrameReady, &preview, [&preview, &completedIdentities]() {
+        completedIdentities.append(preview.GetCompletedFrameIdentity());
+    });
+    preview.Resize(PREVIEW_PIXELS, PREVIEW_PIXELS);
+    const RenderScene sceneA = MakeScene(QByteArrayLiteral("scene-a"));
+    REQUIRE(preview.SetScene(sceneA) == true);
+    const uint64 worldRevisionA = preview.GetWorldRevision();
+    const bool hasStarted = preview.Start();
+    if (isAdmitted == false)
+    {
+        SKIP("No headless Vulkan device; install lavapipe to exercise built-in frame identity");
+    }
+    REQUIRE(hasStarted == true);
+    const uint64 deviceSerial = preview.GetDeviceSerial();
+    REQUIRE(deviceSerial != 0);
+
+    // Wait for A's first frame and hold its lease so A stays visible while B replaces it.
+    REQUIRE(AwaitFrame(preview) == true);
+    REQUIRE(completedIdentities.isEmpty() == false);
+    const PreviewFrameIdentity firstA = completedIdentities.last();
+    CHECK(firstA.SceneIdentity == sceneA.Identity);
+    CHECK(firstA.WorldRevision == worldRevisionA);
+    CHECK(firstA.DeviceSerial == deviceSerial);
+    CHECK(firstA.ValidationRequest == 0);
+    renderer::ViewportFrame leaseA;
+    renderer::ViewportImage imageA;
+    REQUIRE(preview.TakeFrame(leaseA, imageA) == true);
+    REQUIRE(rhi::GetStatus(preview.GetDevice(), imageA.Texture) == rhi::RasterStatus::Ready);
+
+    // Request distinct B with a validation request token while A's lease is held; also test
+    // cancel + reopen of the same B asset so attempt 1's token cannot match attempt 2.
+    completedIdentities.clear();
+    const RenderScene sceneB = MakeScene(QByteArrayLiteral("scene-b"));
+    REQUIRE(preview.SetScene(sceneB) == true);
+    const uint64 worldRevisionB = preview.GetWorldRevision();
+    REQUIRE(worldRevisionB != worldRevisionA);
+    const uint64 firstAttempt = preview.BeginValidationFrame();
+    preview.EndValidationFrame(firstAttempt);
+    const uint64 secondAttempt = preview.BeginValidationFrame();
+    CHECK(secondAttempt != firstAttempt);
+    CHECK(preview.GetActiveValidationRequest() == secondAttempt);
+    REQUIRE(QTest::qWaitFor(
+                [&]() {
+                    return completedIdentities.isEmpty() == false &&
+                           completedIdentities.last().ValidationRequest == secondAttempt;
+                },
+                PREVIEW_TIMEOUT_MILLISECONDS) == true);
+    const PreviewFrameIdentity completedB = completedIdentities.last();
+    CHECK(completedB.SceneIdentity == sceneB.Identity);
+    CHECK(completedB.WorldRevision == worldRevisionB);
+    CHECK(completedB.DeviceSerial == deviceSerial);
+    CHECK(completedB.ValidationRequest == secondAttempt);
+    for (const PreviewFrameIdentity& identity : completedIdentities)
+    {
+        CHECK(identity.ValidationRequest != firstAttempt);
+        if (identity.SceneIdentity == sceneA.Identity)
+        {
+            CHECK(identity.WorldRevision == worldRevisionA);
+            CHECK(identity.ValidationRequest != secondAttempt);
+        }
+    }
+
+    renderer::ViewportFrame leaseB;
+    renderer::ViewportImage imageB;
+    REQUIRE(preview.TakeFrame(leaseB, imageB) == true);
+    CHECK(rhi::GetStatus(preview.GetDevice(), imageA.Texture) == rhi::RasterStatus::Ready);
+    CHECK(rhi::GetStatus(preview.GetDevice(), imageB.Texture) == rhi::RasterStatus::Ready);
+    preview.EndValidationFrame(secondAttempt);
+    CHECK(preview.GetActiveValidationRequest() == 0);
+    preview.ReleaseFrame(leaseA);
+    CHECK(rhi::GetStatus(preview.GetDevice(), imageA.Texture) == rhi::RasterStatus::InvalidHandle);
+    CHECK(rhi::GetStatus(preview.GetDevice(), imageB.Texture) == rhi::RasterStatus::Ready);
+    preview.ReleaseFrame(leaseB);
+    preview.Stop();
+#else
+    SKIP("Headless preview generation regression requires the native Linux preview");
+#endif
+}
+
+TEST_CASE("Delegated project graph notifications require matching device, revision and validation request",
+          "[editor][preview-generation][gpu]")
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && defined(Q_OS_LINUX)
+    rhi::Shutdown();
+    RenderPreview preview;
+    preview.UseProjectGraph();
+    bool isAdmitted = false;
+    QObject::connect(&preview, &RenderPreview::DeviceRequested, &preview, [&preview, &isAdmitted]() {
+        isAdmitted = preview.AdmitOffscreenDevice();
+    });
+    QSignalSpy framesReady(&preview, &RenderPreview::FrameReady);
+    preview.Resize(PREVIEW_PIXELS, PREVIEW_PIXELS);
+    const RenderScene sceneA = MakeScene(QByteArrayLiteral("delegated-a"));
+    REQUIRE(preview.SetScene(sceneA) == true);
+    const uint64 worldRevisionA = preview.GetWorldRevision();
+    const bool hasStarted = preview.Start();
+    if (isAdmitted == false)
+    {
+        SKIP("No headless Vulkan device; install lavapipe to exercise delegated frame identity");
+    }
+    REQUIRE(hasStarted == true);
+    const uint64 deviceSerial = preview.GetDeviceSerial();
+    const PreviewFrameIdentity frameA
+    {
+        .ValidationRequest = 0,
+        .WorldRevision = worldRevisionA,
+        .DeviceSerial = deviceSerial,
+        .SceneIdentity = sceneA.Identity,
+    };
+    preview.NotifyProjectFrame(frameA);
+    REQUIRE(framesReady.count() == 1);
+    CHECK(preview.GetCompletedFrameIdentity().SceneIdentity == sceneA.Identity);
+    CHECK(preview.GetCompletedFrameIdentity().WorldRevision == worldRevisionA);
+
+    // Replace A with B, begin attempt 1, cancel it, then begin attempt 2 for the same B asset.
+    const RenderScene sceneB = MakeScene(QByteArrayLiteral("delegated-b"));
+    REQUIRE(preview.SetScene(sceneB) == true);
+    const uint64 worldRevisionB = preview.GetWorldRevision();
+    const uint64 attempt1 = preview.BeginValidationFrame();
+    preview.EndValidationFrame(attempt1);
+    const uint64 attempt2 = preview.BeginValidationFrame();
+    REQUIRE(attempt2 != attempt1);
+
+    // Stale A, wrong device serial, wrong world revision, and attempt 1's delayed B must all be ignored.
+    preview.NotifyProjectFrame(frameA);
+    preview.NotifyProjectFrame(
+    {
+        .ValidationRequest = attempt2,
+        .WorldRevision = worldRevisionB,
+        .DeviceSerial = deviceSerial + 1,
+        .SceneIdentity = sceneB.Identity,
+    });
+    preview.NotifyProjectFrame(
+    {
+        .ValidationRequest = attempt2,
+        .WorldRevision = worldRevisionA,
+        .DeviceSerial = deviceSerial,
+        .SceneIdentity = sceneB.Identity,
+    });
+    preview.NotifyProjectFrame(
+    {
+        .ValidationRequest = attempt1,
+        .WorldRevision = worldRevisionB,
+        .DeviceSerial = deviceSerial,
+        .SceneIdentity = sceneB.Identity,
+    });
+    CHECK(framesReady.count() == 1);
+    CHECK(preview.GetCompletedFrameIdentity().SceneIdentity == sceneA.Identity);
+
+    const PreviewFrameIdentity frameB2
+    {
+        .ValidationRequest = attempt2,
+        .WorldRevision = worldRevisionB,
+        .DeviceSerial = deviceSerial,
+        .SceneIdentity = sceneB.Identity,
+    };
+    preview.NotifyProjectFrame(frameB2);
+    REQUIRE(framesReady.count() == 2);
+    CHECK(preview.GetCompletedFrameIdentity().SceneIdentity == sceneB.Identity);
+    CHECK(preview.GetCompletedFrameIdentity().WorldRevision == worldRevisionB);
+    CHECK(preview.GetCompletedFrameIdentity().ValidationRequest == attempt2);
+    preview.EndValidationFrame(attempt2);
+    preview.Stop();
 #else
     SKIP("Headless preview generation regression requires the native Linux preview");
 #endif

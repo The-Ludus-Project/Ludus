@@ -180,6 +180,18 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
             static_cast<void>(mDocuments->OpenDocument(mCodeArea));
         }
     });
+#if !defined(Q_OS_WASM)
+    connect(Configuration_,
+            &ConfigurationWorkspace::ConfigurationValidatorChanged,
+            Controller_,
+            &EditorController::SetConfigurationValidator);
+    connect(Controller_, &EditorController::StartupRecooked, this, [this]() {
+        constexpr int RECOOK_NOTICE_MILLISECONDS = 6000;
+        Configuration_->RefreshAfterRecook();
+        statusBar()->showMessage(QStringLiteral("Recooked the saved startup configuration for launch."),
+                                 RECOOK_NOTICE_MILLISECONDS);
+    });
+#endif
     setupProfiling();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     setupRayPaths();
@@ -1598,8 +1610,12 @@ void MainWindow::OnStateChanged()
     {
         mDocuments->ClearClosedDocumentHistory();
 #if !defined(Q_OS_WASM)
-        const ToolingPaths& tooling = Controller_->Tooling();
-        Configuration_->SetProject(Controller_->State().DescriptorPath, tooling.PythonPath, tooling.ToolingRoot);
+        // Starting Play advances the epoch without changing projects. Keep unsaved preferences.
+        if (Controller_->PlayState().Phase != PlayPhase::Starting)
+        {
+            const ToolingPaths& tooling = Controller_->Tooling();
+            Configuration_->SetProject(Controller_->State().DescriptorPath, tooling.PythonPath, tooling.ToolingRoot);
+        }
 #endif
     }
     mProfilingPanel->SetProjectRoot(QFileInfo(Controller_->State().DescriptorPath).absolutePath());
@@ -2698,7 +2714,13 @@ void MainWindow::RenderStatus()
                 "for the launch command."));
         }
     }
-    else if (state.Result.Code == ResultCode::GameWindowMissing)
+    else if (Controller_->PlayState().Epoch == state.ProjectEpoch &&
+             Controller_->PlayState().StartupError.isEmpty() == false)
+    {
+        RuntimeLabel_->setText(Controller_->PlayState().StartupError);
+    }
+    else if (state.Result.Code == ResultCode::GameWindowMissing ||
+             (state.Result.Stage == Phase::Launching && state.Result.Code == ResultCode::InvalidProject))
     {
         RuntimeLabel_->setText(state.Result.Message);
     }
