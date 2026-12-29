@@ -22,6 +22,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <limits>
+
 namespace
 {
 using namespace ludus::foundation;
@@ -31,6 +33,7 @@ namespace rhi = ludus::graphics::rhi;
 
 constexpr usize RECEIVER_COUNT = 64;
 constexpr float64 CENTER_RECEIVER = 32;
+constexpr usize CORRUPTED_RECORD = 3; ///< Record that the rejection test overwrites, before other valid records.
 constexpr float64 PATH_TOLERANCE = 1e-15;
 constexpr float64 FIELD_TOLERANCE = 1e-5;
 constexpr float64 DISTANCE_WORLD = 64;
@@ -91,13 +94,13 @@ struct RecordErrors final
         const float64 real = (math::Cos(first.PhaseRadians) + math::Cos(second.PhaseRadians)) / 2;
         const float64 imaginary = (math::Sin(first.PhaseRadians) + math::Sin(second.PhaseRadians)) / 2;
         const float64 power = real * real + imaginary * imaginary;
-        errors.Path = math::Max(errors.Path, math::Abs(record.PathsWorld[0] / first.PathWorld - 1));
-        errors.Path = math::Max(errors.Path, math::Abs(record.PathsWorld[1] / second.PathWorld - 1));
-        errors.Field = math::Max(errors.Field, math::Abs(record.Field[0] - real));
-        errors.Field = math::Max(errors.Field, math::Abs(record.Field[1] - imaginary));
-        errors.Power = math::Max(errors.Power, math::Abs(record.Power - power));
+        errors.Path = GetLargerError(errors.Path, math::Abs(record.PathsWorld[0] / first.PathWorld - 1));
+        errors.Path = GetLargerError(errors.Path, math::Abs(record.PathsWorld[1] / second.PathWorld - 1));
+        errors.Field = GetLargerError(errors.Field, math::Abs(record.Field[0] - real));
+        errors.Field = GetLargerError(errors.Field, math::Abs(record.Field[1] - imaginary));
+        errors.Power = GetLargerError(errors.Power, math::Abs(record.Power - power));
         errors.Binary32Power =
-            math::Max(errors.Binary32Power, math::Abs(static_cast<float64>(record.Binary32Power) - power));
+            GetLargerError(errors.Binary32Power, math::Abs(static_cast<float64>(record.Binary32Power) - power));
     }
     return errors;
 }
@@ -112,6 +115,7 @@ void CheckErrors(const char* executor, const Array<OpticalPathRecord>& records)
     CHECK(errors.Power <= FIELD_TOLERANCE);
     // The graph is sensitive to the precision that it claims to need.
     CHECK(errors.Binary32Power > 0.5);
+    CHECK(math::IsFinite(errors.Binary32Power) == true);
 }
 
 void PrepareCapture(CpuGraphCapture& inoutCapture)
@@ -124,6 +128,28 @@ void PrepareCapture(CpuGraphCapture& inoutCapture)
     inoutCapture.Prepare(scene, camera);
 }
 } // namespace
+
+TEST_CASE("A parity comparison rejects a record that is not finite",
+          "[render-graph][render-graph-cpu][cpu-parity][host]")
+{
+    constexpr float64 NOT_A_NUMBER = std::numeric_limits<float64>::quiet_NaN();
+    CHECK(GetLargerError(0.25, 0.5) == 0.5);
+    CHECK(GetLargerError(0.5, 0.25) == 0.5);
+    CHECK(math::IsFinite(GetLargerError(0, NOT_A_NUMBER)) == false);
+    // A later finite error does not hide the rejected record.
+    CHECK(math::IsFinite(GetLargerError(GetLargerError(0, NOT_A_NUMBER), 0.25)) == false);
+
+    CpuGraphCapture capture("optical_path");
+    PrepareCapture(capture);
+    capture.Execute();
+    Array<OpticalPathRecord> records = capture.Read<OpticalPathRecord>(capture.FindResource("/records"));
+    records[CORRUPTED_RECORD].Field[1] = NOT_A_NUMBER;
+    records[CORRUPTED_RECORD].Power = NOT_A_NUMBER;
+    const RecordErrors errors = MeasureErrors(records);
+    CHECK(errors.Path <= PATH_TOLERANCE);
+    CHECK((errors.Field <= FIELD_TOLERANCE) == false);
+    CHECK((errors.Power <= FIELD_TOLERANCE) == false);
+}
 
 TEST_CASE("The CPU keeps binary64 through a graph that binary32 cannot evaluate",
           "[render-graph][render-graph-cpu][cpu-parity][host]")
@@ -179,8 +205,8 @@ TEST_CASE("A device with binary64 shaders evaluates the CPU's binary64 graph",
             CHECK(math::Abs(gpuRecords[index].PathsWorld[component] / cpuRecords[index].PathsWorld[component] - 1) <=
                   PATH_TOLERANCE);
             maximumDifference =
-                math::Max(maximumDifference,
-                          math::Abs(gpuRecords[index].Field[component] - cpuRecords[index].Field[component]));
+                GetLargerError(maximumDifference,
+                               math::Abs(gpuRecords[index].Field[component] - cpuRecords[index].Field[component]));
         }
     }
     WARN("maximum_field_difference=" << maximumDifference);

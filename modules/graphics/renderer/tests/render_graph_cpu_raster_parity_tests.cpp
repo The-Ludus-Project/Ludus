@@ -745,12 +745,12 @@ CompareImages(const Array<ProjectedTriangle>& triangles, const RasterImage& cpuI
         }
         const float64 depthError =
             math::Abs(static_cast<float64>(cpuImage.Depths[pixel]) - static_cast<float64>(gpuImage.Depths[pixel]));
-        result.MaximumDepthError = math::Max(result.MaximumDepthError, depthError);
+        result.MaximumDepthError = GetLargerError(result.MaximumDepthError, depthError);
         result.DepthMismatches += depthError <= depthGradient * EDGE_MASK_PIXELS + DEPTH_ROUNDING ? 0U : 1U;
         if (depthError > DEPTH_ROUNDING && depthGradient > 0)
         {
             result.MaximumDisplacement =
-                math::Max(result.MaximumDisplacement, (depthError - DEPTH_ROUNDING) / depthGradient);
+                GetLargerError(result.MaximumDisplacement, (depthError - DEPTH_ROUNDING) / depthGradient);
         }
     }
     return result;

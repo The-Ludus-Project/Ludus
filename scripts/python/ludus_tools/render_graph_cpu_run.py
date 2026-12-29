@@ -241,6 +241,18 @@ def run_graph(manifest, output, *, executor, sdk, compiler, configuration='Defau
         raise ToolingError('RenderGraphCpuExecution', f'Cannot write CPU capture. Check paths and storage: {error}') from error
 
 
+def _configure_command(host, tools, *, os_name=os.name, find=shutil.which):
+    """Configure the capture host with the compiler family of the SDK's libraries."""
+    command = ['cmake', '-G', 'Ninja', '-S', str(host), '-B', '.', f'-DLudus_DIR={tools}',
+               '-DCMAKE_BUILD_TYPE=RelWithDebInfo']
+    if os_name == 'nt':
+        # With Ninja, CMake would prefer a MinGW c++ on PATH, which cannot link the SDK's MSVC libraries.
+        _require(find('cl'), 'compiler',
+                 'cl.exe is not on PATH. Run this command from an x64 Native Tools Command Prompt for Visual Studio')
+        command.append('-DCMAKE_CXX_COMPILER=cl.exe')
+    return command
+
+
 def _capture(manifest, output, tools, host, sdk, compiler, configuration, frames, width, height, reset_at):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.cpu-build-') as temporary:
@@ -260,8 +272,7 @@ def _capture(manifest, output, tools, host, sdk, compiler, configuration, frames
         admitted = cpu.admit_cpu_package(package, host=cpu.host_profile(),
             trust_policy={'mode': 'authenticated', 'trusted_keys': {'capture': key}})
         _emit(work, package, plan, admitted, selection, frames, reset_at)
-        _command(['cmake', '-G', 'Ninja', '-S', str(host), '-B', '.', f'-DLudus_DIR={tools}',
-                  '-DCMAKE_BUILD_TYPE=RelWithDebInfo'], work)
+        _command(_configure_command(host, tools), work)
         _command(['cmake', '--build', '.', '--target', 'cpu_capture'], work)
         executable = work / ('cpu_capture.exe' if os.name == 'nt' else 'cpu_capture')
         result = {'executor': cpu.CPU_TARGET, 'configuration': configuration, 'frames': frames, 'reset_at': reset_at,

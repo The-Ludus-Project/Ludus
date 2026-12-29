@@ -19,6 +19,8 @@
 #include "render_graph_record_run.h"
 #include "virtual_detector_scenarios.h"
 
+#include <ludus/foundation/base/core.h>
+
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -43,7 +45,7 @@ struct DetectorSampleRecord final
     float32 DiffractedField[2];
     uint32 Header[4];
 
-    [[nodiscard]] uint32 GetStatus() const
+    [[nodiscard]] LUDUS_INLINE uint32 GetStatus() const
     {
         return (Header[0] & STATUS_MASK) >> LUDUS_DETECTOR_HEADER_STATUS_SHIFT;
     }
@@ -172,14 +174,14 @@ void CompareSamples(const Array<DetectorSampleRecord>& cpuSamples,
         }
         ++inoutResult.ComparedCount;
         inoutResult.MaximumFieldError =
-            math::Max(inoutResult.MaximumFieldError, GetDistance(first.Field, second.Field));
+            GetLargerError(inoutResult.MaximumFieldError, GetDistance(first.Field, second.Field));
         if (((first.Header[0] ^ second.Header[0]) & LUDUS_DETECTOR_HEADER_DIRECT) != 0)
         {
             ++inoutResult.ShadowSideDifferences;
             continue;
         }
-        inoutResult.MaximumDiffractedError =
-            math::Max(inoutResult.MaximumDiffractedError, GetDistance(first.DiffractedField, second.DiffractedField));
+        inoutResult.MaximumDiffractedError = GetLargerError(inoutResult.MaximumDiffractedError,
+                                                            GetDistance(first.DiffractedField, second.DiffractedField));
     }
 }
 

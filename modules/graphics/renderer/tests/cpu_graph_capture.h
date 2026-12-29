@@ -11,6 +11,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/hash/sha256.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 #include <ludus/foundation/threading/jobs.hpp>
 
@@ -20,6 +21,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <new>
 #include <string_view>
 
@@ -95,6 +97,14 @@ template <typename Element>
     return first.GetSize() == second.GetSize() &&
            foundation::ComputeSha256({reinterpret_cast<const foundation::uint8*>(first.GetData()), bytes}) ==
                foundation::ComputeSha256({reinterpret_cast<const foundation::uint8*>(second.GetData()), bytes});
+}
+
+/// Larger of a running maximum and one more error. A NaN or infinite error returns infinity, which no tolerance
+/// accepts. math::Max would keep the old maximum for a NaN.
+[[nodiscard]] constexpr foundation::float64 GetLargerError(foundation::float64 maximum, foundation::float64 error)
+{
+    return foundation::math::IsFinite(error) == true ? foundation::math::Max(maximum, error)
+                                                     : std::numeric_limits<foundation::float64>::infinity();
 }
 
 /// One selected graph: its compiled programs, resources and passes. Prepare it with a scene, then execute frames.
@@ -201,7 +211,7 @@ public:
         return words;
     }
 
-    [[nodiscard]] foundation::usize GetOperationCount() const
+    [[nodiscard]] LUDUS_INLINE foundation::usize GetOperationCount() const
     {
         return mOperations.GetSize();
     }

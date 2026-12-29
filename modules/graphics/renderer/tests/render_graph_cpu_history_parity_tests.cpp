@@ -199,7 +199,8 @@ struct HistoryComparison final
                                            first.Barycentrics[1] - second.Barycentrics[1]};
             for (const float32 difference : differences)
             {
-                result.MaximumHitError = math::Max(result.MaximumHitError, static_cast<float64>(math::Abs(difference)));
+                result.MaximumHitError =
+                    GetLargerError(result.MaximumHitError, static_cast<float64>(math::Abs(difference)));
             }
         }
         const float32 cpuChannels[] = {cpuSum.X, cpuSum.Y, cpuSum.Z};
@@ -208,8 +209,8 @@ struct HistoryComparison final
         {
             const float64 cpuMean = static_cast<float64>(cpuChannels[channel]) / FRAME_COUNT;
             const float64 gpuMean = static_cast<float64>(gpuChannels[channel]) / FRAME_COUNT;
-            result.BrightestRadiance = math::Max(result.BrightestRadiance, cpuMean);
-            result.MaximumMeanError = math::Max(result.MaximumMeanError, math::Abs(cpuMean - gpuMean));
+            result.BrightestRadiance = GetLargerError(result.BrightestRadiance, cpuMean);
+            result.MaximumMeanError = GetLargerError(result.MaximumMeanError, math::Abs(cpuMean - gpuMean));
         }
     }
     return result;
@@ -250,6 +251,7 @@ TEST_CASE("Hit records and accumulated history match between the CPU and the GPU
                     << " brightest_radiance=" << comparison.BrightestRadiance);
     CHECK(comparison.HitCount > PIXEL_COUNT / 2);
     CHECK(comparison.BrightestRadiance > 0.1);
+    CHECK(math::IsFinite(comparison.BrightestRadiance) == true);
     CHECK(comparison.RecordDifferences == 0);
     CHECK(comparison.CountDifferences == 0);
     CHECK(comparison.EdgePixels <= EDGE_PIXEL_SHARE * PIXEL_COUNT);

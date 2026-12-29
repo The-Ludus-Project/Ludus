@@ -285,7 +285,7 @@ public:
     }
 
     /// The run's device, for its adapter name and pass timings.
-    [[nodiscard]] rhi::DeviceHandle GetDevice() const
+    [[nodiscard]] LUDUS_INLINE rhi::DeviceHandle GetDevice() const
     {
         return mDevice;
     }
