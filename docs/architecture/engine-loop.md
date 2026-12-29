@@ -453,7 +453,11 @@ now provides three pieces of that contract.
   own recordings.
 - `FrameProducer` adds two output slots, generation leases and a producer
   token for each slot. [RasterViewport](../../modules/graphics/renderer/src/viewport.cpp)
-  uses it to publish an output only after a successful frame.
+  uses it to publish an output only after a successful frame. The
+  [GPU preview job](../../modules/graphics/renderer/src/internal/gpu_preview_services.h)
+  submits through `ExecuteOrderedGraph`, which opens and closes the frame itself.
+  It records the accepted submission for the slot it wrote, and `PollSubmission`
+  publishes that image when the submission completes.
 
 The Editor preview's
 [standalone shadow frame](../../apps/editor/src/internal/preview_shadow_frame.h)
