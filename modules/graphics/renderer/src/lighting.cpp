@@ -532,7 +532,7 @@ rhi::RasterStatus SelectDirectLights(const DirectLight* lights, usize count, Lig
 namespace
 {
 constexpr usize CLUSTER_CELL_COUNT = usize{CLUSTER_GRID_EXTENT} * CLUSTER_GRID_EXTENT * CLUSTER_GRID_EXTENT;
-constexpr usize CLUSTER_MASK_BYTES = CLUSTER_MASK_WORDS * CLUSTER_TEXEL_BYTES;
+constexpr usize CLUSTER_MASK_BYTES = usize{CLUSTER_MASK_WORDS} * CLUSTER_TEXEL_BYTES;
 static_assert(sizeof(LightClusters::Counts) == CLUSTER_CELL_COUNT);
 static_assert(sizeof(LightClusters::Texels) == CLUSTER_CELL_COUNT * CLUSTER_CELL_BYTES);
 static_assert(sizeof(LightClusters::Texels) ==

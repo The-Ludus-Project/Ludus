@@ -3968,7 +3968,7 @@ Status Renderer::CreateMaterialData(MaterialProgram program,
         status = rhi::CreateTexture(
             s.Device,
             {CLUSTER_TEXTURE_EXTENT, CLUSTER_TEXTURE_EXTENT, rhi::RasterFormat::Rgba8Unorm},
-            {{clusters->Texels, sizeof(clusters->Texels)}, CLUSTER_TEXTURE_EXTENT * CLUSTER_TEXEL_BYTES},
+            {{clusters->Texels, sizeof(clusters->Texels)}, usize{CLUSTER_TEXTURE_EXTENT} * CLUSTER_TEXEL_BYTES},
             m.ClusterTexture);
     }
     if (Accepted(status) == false)

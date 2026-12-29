@@ -130,8 +130,9 @@ void RunRecipeAbTiming(rhi::DeviceHandle device,
     const foundation::uint64 lusl = GetMedian(blockMeans[RECIPE_AB_LUSL], RECIPE_AB_BLOCKS);
     const foundation::int64 difference =
         static_cast<foundation::int64>(GetMedian(differences, RECIPE_AB_BLOCKS) - SIGN_OFFSET);
-    const foundation::uint64 slangP95 = GetP95(samples[RECIPE_AB_SLANG], RECIPE_AB_BLOCKS * RECIPE_AB_FRAMES);
-    const foundation::uint64 luslP95 = GetP95(samples[RECIPE_AB_LUSL], RECIPE_AB_BLOCKS * RECIPE_AB_FRAMES);
+    constexpr foundation::usize SAMPLE_COUNT = foundation::usize{RECIPE_AB_BLOCKS} * RECIPE_AB_FRAMES;
+    const foundation::uint64 slangP95 = GetP95(samples[RECIPE_AB_SLANG], SAMPLE_COUNT);
+    const foundation::uint64 luslP95 = GetP95(samples[RECIPE_AB_LUSL], SAMPLE_COUNT);
     std::printf(
         "RECIPEAB,%s,%ux%u,%u blocks x %u frames,GPU frame slang=%llu ns,lusl=%llu ns,median difference=%lld ns,"
         "p95 slang=%llu ns,lusl=%llu ns\n",

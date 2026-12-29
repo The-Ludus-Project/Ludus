@@ -150,9 +150,11 @@ void WriteWorld(const QString& path)
     {
         const bool isCrowded = index < CROWDED_LIGHTS;
         const float64 corner = isCrowded == true ? 0 : DISTANT_CORNER_METRES;
-        const math::Vector3d positionWorld{corner + LIGHT_SPACING_METRES * (index % LIGHTS_PER_ROW),
+        const int32 column = index % LIGHTS_PER_ROW;
+        const int32 row = index / LIGHTS_PER_ROW;
+        const math::Vector3d positionWorld{corner + LIGHT_SPACING_METRES * column,
                                            LIGHT_HEIGHT_METRES,
-                                           corner + LIGHT_SPACING_METRES * (index / LIGHTS_PER_ROW)};
+                                           corner + LIGHT_SPACING_METRES * row};
         const QString id = (isCrowded == true ? "crowded-"_L1 : "distant-"_L1) + QString::number(index);
         entities.append(MakeLight(preset, id, positionWorld, index % 2 != 0, isCrowded));
     }
