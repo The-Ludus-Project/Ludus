@@ -324,6 +324,34 @@ TEST_CASE("A limited composition names the subject, edge, limit and a working ch
     CHECK(fixture.GetText("cameraCompositionReadout").contains(QStringLiteral("“Rival” crosses the right edge")) ==
           true);
     CHECK(ProjectObject(preview, QStringLiteral("Rival")).Right > SAFE_HIGH);
+
+    // Beside the edge of the safe rectangle, only an extreme dolly would fit, so it is not offered.
+    fixture.Set("cameraCompositionX", 0.101);
+    fixture.Click("cameraCompositionApply");
+    readout = fixture.GetText("cameraCompositionReadout");
+    INFO(readout.toStdString());
+    CHECK(readout.contains(QStringLiteral("limited by the maximum dolly and lens")) == true);
+    CHECK(readout.contains(QStringLiteral("“Hero” crosses the left edge")) == true);
+    CHECK(camera::ValidateCameraSample(preview.GetVisibleCameraSample()) == camera::CameraStatus::Success);
+    const QRegularExpressionMatch pair =
+        QRegularExpression(QStringLiteral("No single change fits this group. Set Composition X and Y to ([0-9.]+) and "
+                                          "([0-9.]+), and Maximum dolly to ([0-9.]+)\\.\\n"))
+            .match(readout);
+    REQUIRE(pair.hasMatch() == true);
+    // Either half of the offer alone stays limited.
+    fixture.Set("cameraCompositionDolly", pair.captured(3).toDouble());
+    fixture.Click("cameraCompositionApply");
+    CHECK(fixture.GetText("cameraCompositionReadout").startsWith(QStringLiteral("Framing limited")) == true);
+    fixture.Set("cameraCompositionDolly", 0);
+    fixture.Set("cameraCompositionX", pair.captured(1).toDouble());
+    fixture.Set("cameraCompositionY", pair.captured(2).toDouble());
+    fixture.Click("cameraCompositionApply");
+    CHECK(fixture.GetText("cameraCompositionReadout").startsWith(QStringLiteral("Framing limited")) == true);
+    fixture.Set("cameraCompositionDolly", pair.captured(3).toDouble());
+    fixture.Click("cameraCompositionApply");
+    CHECK(fixture.GetText("cameraCompositionReadout").startsWith(QStringLiteral("Fits inside")) == true);
+    CheckInside(ProjectObject(preview, QStringLiteral("Hero")));
+    CheckInside(ProjectObject(preview, QStringLiteral("Rival")));
 }
 
 TEST_CASE("A refused composition edit names its field and keeps the accepted camera", "[editor][camera-composition]")

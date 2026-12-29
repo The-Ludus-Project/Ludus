@@ -1847,19 +1847,45 @@ framing point. The numbers describe this route and are not comfort limits.
 
 Nobody has run this trial yet, so no comfort benefit is claimed. To run it:
 
-1. Tell the participant that they can stop at any time, for any reason, with
-   **Stop route**, **Close** or Escape. Ask how they feel now and write it down:
-   later answers are compared with this baseline, not with a general threshold.
-2. Play the control first: clear **Include the roll impulse**, and keep the
-   follow lag at 0.
-3. Play the authored setting and the reduced setting in alternating order, for
+1. Write down the display, its size and refresh rate, and the viewport size.
+   Keep them for every run. Tell the participant that they can stop at any time,
+   for any reason, with **Stop route**, **Close** or Escape.
+2. Before every run, ask how they feel now and write down the answer. Ask the
+   same question after the run. Compare each answer with the one before that
+   run, not with a general threshold.
+3. Include control runs: clear **Include the roll impulse** and keep the follow
+   lag at 0.
+4. Play the authored setting and the reduced setting in alternating order, for
    example A, B, B, A. Start the next participant with B. Change only roll
    strength in a comfort comparison, or only follow lag in a follow comparison.
-4. After each run, ask for the change from the baseline, what was noticed and
-   when. The readout names the part of the route and the settings in effect. Do
-   not continue until the participant reports being back at the baseline.
-5. Record stops as results, with the event in the readout. Do not average them
-   away.
+5. After each run, also ask when and where the movement felt comfortable,
+   disorienting or harder to follow. Record their words with the part of the
+   route and the settings that the readout names.
+6. If discomfort remains before the next run, wait or end the session. Mark a
+   comparison without both runs as incomplete. Record a stop as a result, with
+   the event in the readout. Do not average it away.
+7. At the end, ask the participant to reduce the roll themselves. Record whether
+   they find **Roll strength** without help.
+
+#### Compare first adjustments with and without the named edge
+
+Nobody has run this comparison yet either. It tests whether naming the subject,
+the edge and one change leads an author to the right first adjustment.
+
+1. Choose two subjects and set **Maximum dolly** to 0. Prepare a left case by
+   lowering **Composition X** until the readout names the left edge, and a right
+   case by raising it equally far from 0.5. Write down the settings of both.
+   Both must have a change that makes them fit.
+2. Prepare one more case that no single change can fit, for example
+   **Composition X** at 0.101 in a tall viewport. It checks that the author
+   understands the named limit.
+3. In the runs without the cue, cover the readout. Keep the view and the other
+   controls the same. Alternate which edge and which condition comes first.
+4. Record the first field the author changes and whether it moves the shot
+   toward fitting, how often they undo a change, the help they ask for, and
+   whether the readout reports a fit at the end.
+5. If authors already make the right first adjustment without the cue, record
+   that result. It is a reason to simplify the readout.
 
 ### Compose a shot in the Editor
 
@@ -1870,8 +1896,8 @@ value, moves the keyboard focus there and keeps the last accepted camera.
 **Close** restores the viewport's own camera; the World is never changed.
 
 The readout states whether the group fits, and for a limited group which subject
-crosses which edge, the limit that stopped the fit and one change that is known
-to work. It lists the projected bounds of each subject's sphere by name; a long
+crosses which edge, the limit that stopped the fit and the change that is known
+to work: one field where that is enough, otherwise the fields to set together. It lists the projected bounds of each subject's sphere by name; a long
 or flat subject draws smaller than its sphere. It reports
 separately how much of each subject other meshes leave visible. Those rays test
 mesh triangles; analytic surfaces, voxels and distance fields do not block them.
@@ -1893,9 +1919,10 @@ must be closed first, because both draw temporary transforms.
 | `apps/editor/tests/camera_composition_tests.cpp` | Window edits in wide and tall viewports, refused and limited edits, the route, and silhouettes in rendered images against the readout |
 | `tests/sdk_consumer/camera_composition.cpp` | The same shots and route through the installed SDK, projected by the installed renderer and cast against an installed collision world |
 
-The rendered-image test ran on Mesa lavapipe. The paired human trials and the
-comparison of how quickly an author repairs a shot with the named edge are not
-done.
+The rendered-image test ran on Mesa lavapipe. The
+[paired trial](#run-a-paired-trial-with-a-person) and the
+[first-adjustment comparison](#compare-first-adjustments-with-and-without-the-named-edge)
+need people and are not done.
 
 C3 credits these sources for the ideas adapted here:
 

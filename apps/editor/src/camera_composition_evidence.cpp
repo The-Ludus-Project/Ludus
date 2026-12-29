@@ -27,6 +27,8 @@ using foundation::usize;
 
 /// Halvings that place a suggested limit well below one displayed decimal.
 constexpr int32 ADJUSTMENT_STEPS = 32;
+/// Largest dolly worth suggesting, as a multiple of the farthest subject's distance. Farther, subjects are specks.
+constexpr float32 MAXIMUM_SUGGESTED_RETREAT = 10;
 /// Widest suggested perspective field of view in radians; wider lenses distort a group beyond use.
 constexpr float32 MAXIMUM_SUGGESTED_FOV = 2.5F;
 constexpr float64 DISPLAY_SCALE = 1000; // ludus-style: magic-number ten to the power COMPOSITION_DECIMALS
@@ -90,6 +92,16 @@ bool TryFindLimit(const FramingExplanationInput& input,
     }
     outValue = rounded;
     return true;
+}
+
+float32 GetLargestSuggestedDolly(const FramingExplanationInput& input)
+{
+    float64 distance = 0;
+    for (const camera::CameraFramingTarget& target : input.Targets)
+    {
+        distance = math::Max(distance, math::Length(target.CenterWorld - input.NominalView.Pose.Position));
+    }
+    return math::Min(MAXIMUM_PREVIEW_DOLLY, MAXIMUM_SUGGESTED_RETREAT * static_cast<float32>(distance));
 }
 } // namespace
 
@@ -226,11 +238,12 @@ QString DescribeCrossedEdge(const camera::CameraFramingTrace& trace, const QStri
 
 QString DescribeFramingAdjustment(const FramingExplanationInput& input)
 {
+    const float32 largestDolly = GetLargestSuggestedDolly(input);
     float32 value = 0;
     if (TryFindLimit(input,
                      &camera::CameraFramingParameters::MaximumDolly,
                      input.Framing.MaximumDolly,
-                     MAXIMUM_PREVIEW_DOLLY,
+                     largestDolly,
                      value) == true)
     {
         return QStringLiteral("Set Maximum dolly to %1.").arg(FormatValue(value));
@@ -254,6 +267,25 @@ QString DescribeFramingAdjustment(const FramingExplanationInput& input)
     {
         return QStringLiteral("Set Composition X and Y to %1 and %2.")
             .arg(FormatValue(centered.Composition.X), FormatValue(centered.Composition.Y));
+    }
+    // Beside an edge of the safe rectangle, only an extreme dolly fits the group. Recenter it first.
+    const FramingExplanationInput centeredInput
+    {
+        .NominalView = input.NominalView,
+        .Framing = centered,
+        .Targets = input.Targets,
+        .Names = input.Names,
+        .ViewportAspect = input.ViewportAspect,
+    };
+    if (TryFindLimit(centeredInput,
+                     &camera::CameraFramingParameters::MaximumDolly,
+                     centered.MaximumDolly,
+                     largestDolly,
+                     value) == true)
+    {
+        return QStringLiteral("No single change fits this group. Set Composition X and Y to %1 and %2, and Maximum "
+                              "dolly to %3.")
+            .arg(FormatValue(centered.Composition.X), FormatValue(centered.Composition.Y), FormatValue(value));
     }
     return QStringLiteral("No single limit fits this group. Close this window, move the camera farther from the "
                           "subjects and open it again.");
