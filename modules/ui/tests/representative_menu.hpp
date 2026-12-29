@@ -33,7 +33,8 @@ inline void FillRepresentativeMenu(MenuRows& outRows, MenuSections& outSections,
         {
             .Id = FIRST_ROW_ID + index,
             .ContentRevision = 1 + (isRepeatedTemplate == true ? index % TEMPLATE_VARIANTS : index),
-            .TemplateKey = 1,
+            // A shared layout must have the same measured height as every row using it.
+            .TemplateKey = 1 + index % HEIGHT_VARIANTS,
             .Height = MINIMUM_HEIGHT + static_cast<float32>((index % HEIGHT_VARIANTS) * HEIGHT_STEP),
         };
     }

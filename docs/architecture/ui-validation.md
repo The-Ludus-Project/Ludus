@@ -741,6 +741,20 @@ issue [#1222](https://github.com/The-Ludus-Project/Ludus/issues/1222).
 
 ### Host CPU and memory benchmark
 
+The original four cache keys below mixed five different heights. A hit could
+return a 28 px height for a 68 px row even though the row offsets were correct.
+Treat those timings as historical. The trial fixture now distinguishes height
+in its template key, and the U4 regression checks the emitted height of every
+row while scrolling through the menu.
+
+With corrected keys on Linux x86-64, Clang 23.1.4 Development, the same benchmark
+measured 64.22 / 124.08 µs median / p95 for the full menu and 2.14 / 3.38 µs for
+the virtualized menu. The repeated workload used 20 of 32 cache entries, with
+16,420 hits, 20 misses and no evictions. Retained memory was 87,496 bytes.
+The no-op update measured 0.03 / 0.03 µs and the unique replay 1.42 / 1.66 µs.
+
+#### Original measurement
+
 Measured on Apple silicon macOS arm64, Clang 23.1.3, C++23, Development
 (`RelWithDebInfo`, `-O2`, assertions and warnings-as-errors enabled), running
 `modules/ui/tests/virtual_list_benchmark.cpp` over the same 1,024-row
@@ -890,7 +904,21 @@ host momentum delivered as additional inputs.
   clock precision can round short updates to zero. Keep both aids off by
   default unless the comparison shows a benefit.
 
-### Remaining evidence
+### Live evidence
 
-Physical device traces and player comparisons remain pending. The synthetic
-replays above exercise the capture workflow only.
+The [session record](https://github.com/The-Ludus-Project/Ludus/issues/4160#issuecomment-8179951190)
+tracks device results and player comparisons separately from the automated
+replays. The first native traces used Qt 6.10.2 on Wayland. All 285 nonzero
+touchpad inputs and 459 wheel inputs matched the conversion rules. The longest
+pause before reversal was 605 ms for the touchpad and 796 ms for the wheel.
+The 459 wheel inputs landed in 388 different draws. Each draw agreed with
+the last event assigned to it.
+
+The browser reported pixel mode for all 55 nonzero touchpad inputs and 125
+wheel inputs. Platform preserved the fractional touchpad deltas. The longest
+pause into reversal measured 567.9 ms on the touchpad and 247.4 ms on the
+wheel. A wheel step moved 120 CSS pixels in this browser session and 60
+logical pixels in the native fixture. Keep the two hosts separate in comparisons.
+
+Those traces predate the cache key correction. They establish input and offset
+behavior only. Use the corrected layout for all player comparisons.

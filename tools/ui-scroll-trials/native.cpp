@@ -106,7 +106,7 @@ int main(int count, char** arguments)
 {
     QApplication application(count, arguments);
     QWidget window;
-    window.setWindowTitle("Ludus · Scroll trials");
+    window.setWindowTitle("Ludus · U4 player trials");
     QVBoxLayout layout(&window);
     QHBoxLayout controls;
     QComboBox device;
