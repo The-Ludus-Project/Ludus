@@ -9,9 +9,14 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QSettings>
+#include <QStyleHints>
 #include <QTemporaryFile>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+#    include <QAccessibilityHints>
+#endif
 
 namespace ludus::settings
 {
@@ -27,13 +32,24 @@ constexpr int32 LOCALE_ARGUMENT = 4;
 constexpr qint64 READ_LIMIT = ui::MAX_DOCUMENT_BYTES + 1;
 const QString PREFERENCE = QStringLiteral("display/contrast");
 
+// Whether the system asks for more contrast. Qt reports it from 6.10; an older Qt starts with the authored default.
+bool HasSystemHighContrast()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    return QGuiApplication::styleHints()->accessibility()->contrastPreference() == Qt::ContrastPreference::HighContrast;
+#else
+    return false;
+#endif
+}
+
 class Player final : public QWidget
 {
 public:
-    Player(const QString& path, const QString& profile, bool isExpanded)
+    // The system request only decides for a player who has not chosen yet. A saved choice wins either way.
+    Player(const QString& path, const QString& profile, bool isExpanded, bool isSystemHigh)
         : mPath(path), mProfile(profile, QSettings::IniFormat)
     {
-        mSelection = { .IsHigh = mProfile.value(PREFERENCE, false).toBool(), .IsExpanded = isExpanded };
+        mSelection = { .IsHigh = mProfile.value(PREFERENCE, isSystemHigh).toBool(), .IsExpanded = isExpanded };
         setWindowTitle(QStringLiteral("Ludus Sandbox · Display settings"));
         QVBoxLayout* layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
@@ -62,7 +78,15 @@ public:
         {
             return mSelection.IsHigh == false && mPanel.GetDocument().Variant.GetView() == "harbor";
         }
-        if (step == QStringLiteral("reset"))
+        if (step == QStringLiteral("system-kept"))
+        {
+            return mSelection.IsHigh == false && mPanel.GetDocument().Variant.GetView() == "harbor";
+        }
+        if (step == QStringLiteral("system") && mProfile.contains(PREFERENCE) == true)
+        {
+            return false;
+        }
+        if (step == QStringLiteral("reset") || step == QStringLiteral("system"))
         {
             if (mSelection.IsHigh == false || mPanel.GetDocument().Variant.GetView() != "contrast")
             {
@@ -213,14 +237,7 @@ private:
             next.IsHigh = result.Activated == HIGH;
             if (publish(mLive, next) == true)
             {
-                if (next.IsHigh == true)
-                {
-                    mProfile.setValue(PREFERENCE, true);
-                }
-                else
-                {
-                    mProfile.remove(PREFERENCE);
-                }
+                mProfile.setValue(PREFERENCE, next.IsHigh);
                 mProfile.sync();
                 if (mProfile.status() != QSettings::NoError)
                 {
@@ -259,10 +276,13 @@ int main(int argumentCount, char** arguments)
     {
         return 1;
     }
-    Player player(path, profile, options.value(LOCALE_ARGUMENT) == QStringLiteral("de"));
-    player.show();
     const QString step = options.value(PROBE_ARGUMENT);
-    if (step.isEmpty() == false && step != QStringLiteral("play"))
+    const bool isProbe = step.isEmpty() == false && step != QStringLiteral("play");
+    // Checks state the system request, so they do not depend on the settings of the host that runs them.
+    const bool isSystemHigh = isProbe == true ? step.startsWith(QStringLiteral("system")) : HasSystemHighContrast();
+    Player player(path, profile, options.value(LOCALE_ARGUMENT) == QStringLiteral("de"), isSystemHigh);
+    player.show();
+    if (isProbe == true)
     {
         return player.CheckJourney(step) == true ? 0 : 1;
     }

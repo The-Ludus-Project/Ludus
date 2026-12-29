@@ -363,5 +363,15 @@ int main(int argumentCount, char** arguments)
             return 1;
         }
     }
+    // A new player follows the system's high contrast until they choose. The next process keeps their choice.
+    const QString systemProfile = directory.filePath(QStringLiteral("system.ini"));
+    for (const QString& step : {QStringLiteral("system"), QStringLiteral("system-kept")})
+    {
+        if (QProcess::execute(options.at(PLAYER_ARGUMENT), {saved, systemProfile, step}) != 0)
+        {
+            qCritical() << "System contrast journey failed" << step;
+            return 1;
+        }
+    }
     return 0;
 }
