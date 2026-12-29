@@ -14859,10 +14859,15 @@ when a definition opens generated source. It remembers its visibility and split
 width across focus and source changes.
 External editor and reload actions are grouped under the **Source** menu.
 
-The compact editor strip exposes **Edit**, text size in points, **Wrap** and
-indentation **Guides**, plus the caret's line/Unicode-scalar column and a
-clickable diagnostic count. Text defaults to 13 points; size (8–32 points),
-wrapping and guides persist for subsequently opened editor views. These are
+The compact editor strip exposes **Edit**, **Font**, text size in points, **Wrap**
+and indentation **Guides**, plus the caret's line/Unicode-scalar column and a
+clickable diagnostic count. Text defaults to the system monospace font at 13
+points; font, size (8–32 points), wrapping and guides persist for subsequently
+opened editor views. **Font** lists the fixed-width fonts installed on the
+computer; proportional fonts are left out because column selection and aligned
+comments need equal character widths. If a chosen font is later uninstalled, the
+Editor uses the system font until it returns. Ludus ships no code font, so
+install one under its own license. These are
 presentation preferences: they never alter source bytes or undo history.
 Wrapping is visual; it does not insert newlines. The Edit menu lists commands
 with their shortcuts, and the context menu offers the same editing commands.

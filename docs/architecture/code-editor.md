@@ -670,8 +670,13 @@ more than throughput.
 - **Folding**: collapsing and expanding ranges from syntax, region markers,
   servers or indentation. See [Folding](#folding).
 - **Font**: the system monospace by default (SF Mono or Menlo, Consolas,
-  DejaVu Sans Mono), with font, size, line height and optional ligatures
-  through `QFont::setFeature` (Qt 6.7 and later). No downloaded fonts.
+  DejaVu Sans Mono). The strip above the source chooses another installed
+  fixed-pitch family and the size. Proportional families are not offered: column
+  selection works on logical columns, and shader comments are often aligned by
+  column. Line height and optional ligatures through `QFont::setFeature` (Qt 6.7
+  and later) are planned. No downloaded or bundled fonts: coding fonts such as
+  Input are free to install for programming, but their license excludes bundling
+  with coding software.
 
 ### Folding
 
@@ -1021,6 +1026,9 @@ These sources inform the design; cite them again beside the code they shape.
 - LLVM project, *clangd* documentation and *lldb-dap* README.
   <https://clangd.llvm.org/>, <https://lldb.llvm.org/resources/lldbdap.html>
 - EditorConfig contributors, *EditorConfig* specification. <https://editorconfig.org/>
+- David Jonathan Ross, *Input: Fonts for Code*, Info and License pages: letting
+  programmers choose the face they read code in, and the terms for using it.
+  <https://input.djr.com/info/>, <https://input.djr.com/license/>
 - The Qt Company, *QPlainTextEdit*, *QSyntaxHighlighter* and *QFont::Tag*
   (Qt 6.7) documentation. <https://doc.qt.io/qt-6/qplaintextedit.html>,
   <https://doc.qt.io/qt-6/qsyntaxhighlighter.html>, <https://doc.qt.io/qt-6/qfont-tag.html>

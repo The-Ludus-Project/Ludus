@@ -226,6 +226,17 @@ public:
     [[nodiscard]] CodeStructureView& GetStructure() const noexcept;
     /// Clamp and persist text size in points without changing text or history. GUI thread only.
     void SetFontPointSize(foundation::int32 points);
+    /// Show source in an installed fixed-pitch family and persist the choice; an empty family selects the system
+    /// monospace font. The text size, text and history are unchanged. Returns false, changing nothing, for a family
+    /// that GetFixedPitchFontFamilies does not list. GUI thread only.
+    bool SetFontFamily(const QString& family);
+    /// The chosen family in use, or empty for the system monospace font, including while a saved family is missing.
+    [[nodiscard]] LUDUS_INLINE const QString& GetFontFamily() const noexcept
+    {
+        return mFontFamily;
+    }
+    /// Installed families SetFontFamily accepts, in the font database's order, without the platform's private ones.
+    [[nodiscard]] static QStringList GetFixedPitchFontFamilies();
     /// Persist visual wrapping without inserting newlines or changing history. GUI thread only.
     void SetWordWrap(bool shouldWrap);
     /// Persist visible indentation guides; text and history are unchanged. GUI thread only.
@@ -709,6 +720,7 @@ private:
     QList<DiagnosticMarker> mAnalysis;
     QString mAnalysisSource;
     QTimer mHoverDelay;
+    QString mFontFamily;
     foundation::int32 mHoverPosition = -1;
     QString mHoverText;
     QImage mHoverPreview;
