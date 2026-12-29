@@ -1182,6 +1182,60 @@ limit, water policy and costs of each class. The fields are described in
 places and routes. Routes follow the terrain's samples and its current ground
 and water, so a later sculpt stroke or river can move them.
 
+#### Lay out a settlement
+
+Select an anchor under **Plan roads and trails** and enable **Plan settlement
+at this gate**. Start on dry, nearly level ground. Connect the anchor to
+another place with **Add route** or **Propose network**. The gate must have a
+solved route and its snapped endpoint must lie on the street. Planning leaves
+the ground unchanged. A proposed bridge still needs construction and physical
+verification.
+
+- **Centre X** and **Centre Z** position the rectangular boundary and its
+  east–west street. The anchor's own **X** and **Z** move just the gate.
+  **Block pairs** adds 12 m at each end per pair, with a 12 m deep district
+  on either side. **Street half-width** reserves 2–8 m on each side of the
+  centre line. Moving the boundary or changing the width moves its local lots.
+- Choose **Cottage**, **Terrace**, **Farm**, **Green** or **Vacant** for
+  each district. Cottages have pitched roofs and a 6 m frontage on the
+  building. Terraces have flat roofs and an 8 m frontage. Parallel rows mark
+  fields and an inset square marks public space. The first north-west lot
+  starts as a public green.
+- **Target homes** fills available residential lots from the centre outward.
+  Select a **Parcel** to trace access from the gate. Its address combines the
+  anchor ID, quadrant and distance along the street. **NE 1** is the first lot
+  north of the street and east of the centre. **Pin use** reserves a particular
+  use before filling demand, even when the housing target falls. Choose
+  **Automatic** to release the pin.
+- An X marks a refused parcel. Select it to see the reason in the viewport.
+  Move overlapping boundaries apart, move a disconnected gate onto the street
+  or fix the route. Extend the boundary to recover an outlying pin. Change
+  district use or add a block pair for unfilled housing demand.
+
+![The World viewport shows two settlements joined by one route. Farms and a protected landmark occupy the south side of the western street.](../assets/terrain/settlements.png)
+
+*The Mill on the left has cottages, three farm plots and a protected circle.
+The Port on the right has five terrace homes. Both reserve a public green.*
+
+Every lot has 12 m of frontage. The planner checks the whole street and
+each lot against the terrain triangles (maximum 20% grade), protected
+circles, reserved banks and crossings. It keeps a 2 m buffer around cells
+with wet corners and reserves the width of every solved route. Checks are
+conservative on coarse grids. Houses leave at least 2 m on each side, a
+2 m front yard and a 4 m rear yard. The modular planner checks a 2 m wide
+entrance lane through the front room to the rear room and places window
+bays around the opening. The wireframes are proposals. They do not add
+collision, navigation, buildings or graded roads to the exported World.
+
+![Two lines lead from the street to a cottage entrance. Four window bays flank the opening.](../assets/terrain/settlement-street.png)
+
+*Mill NE 1 seen from 1.7 m above the street. Follow the two edges of the
+reserved lane through the doorway.*
+
+Use **Apply Source Changes** to save the settings with the anchor as one
+undoable edit. Reopening the terrain rebuilds the plan. Removing an anchor
+also removes its settlement.
+
 **Show cooked pages** inspects the terrain as a game reads it. The Editor cooks
 the ready view's final heights, after rivers and sculpt strokes, into a
 versioned revision of height pages. It then reads every page back from its own
