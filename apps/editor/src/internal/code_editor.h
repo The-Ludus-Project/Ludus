@@ -624,6 +624,8 @@ private:
     /// Underline the name under the pointer while the definition modifier is held.
     void updateDefinitionLink(const QPoint& position, Qt::KeyboardModifiers modifiers);
     void changeEvent(QEvent* event) override;
+    /// Move the caret to a menu opened by the mouse, unless the pointer is inside the selection.
+    void placeCaretForMenu(const QContextMenuEvent& event);
     void contextMenuEvent(QContextMenuEvent* event) override;
     void inputMethodEvent(QInputMethodEvent* event) override;
     void insertFromMimeData(const QMimeData* sourceOrNull) override;
