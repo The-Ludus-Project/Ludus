@@ -91,6 +91,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Troubleshooting](wiki/guides/troubleshooting.md)
 - [Use deterministic randomness](wiki/guides/randomness.md)
 - [Use high-resolution time](wiki/guides/time.md)
+- [Village and route construction kit](development/village-construction-kit.md)
 - [Vulkan and Wayland](development/vulkan-wayland.md)
 
 ## Module usage

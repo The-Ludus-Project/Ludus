@@ -171,6 +171,7 @@ Before sharing the pack folder, remove the `scene/` entry from its
 | `materials` | `{mesh, material}`. A cooked mesh names no material, so list one for each mesh and LOD level that has a surface. |
 | `climates` | `{id, path}` of cooked `.luwth` [climates](../modules/gameplay/weather.md). Optional. |
 | `audio` | `{id, resource}` of sounds or music in the pack's content catalog. Optional. |
+| `kits`, `assemblies` | [Construction kit](#construction-kits-wb14-implemented) and assembly files. Optional. |
 | `credits` | Source, licence, redistribution terms and attribution. |
 
 Each credit states `id`, `title`, `attribution`, `source`, `license` and
@@ -179,7 +180,8 @@ Each credit states `id`, `title`, `attribution`, `source`, `license` and
 `climate/<id>` names a credit applies to. Exactly one credit omits `covers`; it
 applies to the pack's own data and to every asset no other credit lists.
 
-The engine ships `ludus.ground` and `ludus.meadow` as minimal examples in
+The engine ships `ludus.ground` and `ludus.meadow` as minimal examples and the
+[`ludus.village`](../development/village-construction-kit.md) construction kit in
 `share/Ludus/environment_packs`. CMake projects find that folder in
 `Ludus_ENVIRONMENT_PACKS_DIR`. The complete starting environments are
 [LA5](https://github.com/The-Ludus-Project/Ludus/issues/3469).
@@ -216,6 +218,90 @@ Packs are data. Terrain, foliage and World generation read the installed
 definitions, recipes and palette through their own cookers; installing a pack
 does not regenerate a World. The lock records LOD distances and mesh materials
 for those cookers. They do not change the renderer by themselves.
+
+### Construction kits (WB14, implemented)
+
+A construction kit describes modular pieces that join at sockets. A pack lists
+its kit files (`*.kit.json`) and sample assemblies (`*.kitassembly.json`) in
+`kits` and `assemblies`; a project adds its own in the same members of
+`ludus.environment.json`. The pack resolver merges them, so versions, closure,
+credits, project overrides and the lock work as for every other binding. The
+[village kit](../development/village-construction-kit.md) is the shipped example
+and shows how to use, replace and extend one.
+
+#### Kit files
+
+| Member | Meaning |
+| --- | --- |
+| `connectors` | `{id, width_metres, clear_height_metres}`. Two sockets join only when they use the same connector. |
+| `surfaces` | `{id, material}`. Parts name a surface, so one entry recolours every piece that uses it. |
+| `pieces` | The modules. |
+
+| Piece member | Meaning |
+| --- | --- |
+| `id`, `name`, `role`, `styles` | Identity, display name, use and search tags. |
+| `bounds` | `minimum` and `maximum` corners of all parts, in metres. |
+| `grade_percent` | `minimum` and `maximum` grade; level when absent. |
+| `sockets` | `{id, connector, position, facing_degrees}`: the centre of an opening at floor height and its direction out of the piece. |
+| `access` | A standing point that a character can reach from every walkable socket. A piece without one is not walkable. |
+| `parts` | `{mesh, surface, collision}`, with `solid` or `none`. |
+| `condition`, `variant_of` | `worn` or `abandoned`, and the intact piece this one stands in for. |
+
+Piece space is right-handed with +Y up, and the walking surface is at Y = 0. A
+facing or yaw of 0° looks along +Z and increases towards +X. A positive grade
+rises towards −Z. A variant has exactly the sockets of its original and at
+least its grade range, so either one fits the same place.
+
+#### Assemblies
+
+An assembly lists `placements` in order. The first piece has a `position` and
+`yaw_degrees`. Each later one either has these or joins an earlier placement:
+
+```json
+{
+  "schema": 1,
+  "id": "lane",
+  "name": "Lane",
+  "condition": "worn",
+  "placements": [
+    {"id": "low", "piece": "street.straight", "position": [0, 0, 0], "grade_percent": 10},
+    {"id": "high", "piece": "street.junction", "socket": "start", "to": {"placement": "low", "socket": "end"}}
+  ],
+  "route": ["low", "high"]
+}
+```
+
+`condition` selects the variant of every piece that has one. A placement can
+state its own. `joints` names further pairs of sockets that must meet, such as
+the far end of a bridge or the last fence of a loop, within 1 cm and 0.5°.
+`route` lists the placements a character walks through; consecutive ones must be
+joined and walkable.
+
+#### Merge and validation
+
+- Two packs may define the same connector only with equal dimensions. Other IDs
+  must be unique among the packs. A project may replace a surface, a piece or an assembly of the same ID. A
+  replacement piece keeps the sockets of the one it replaces.
+- Every assembly is placed during resolution. A connector, grade, joint or route
+  that does not fit is reported with both sockets, their dimensions and a
+  repair, before anything is written. The repair names an adapter piece when the
+  kit has one.
+- The lock records `surfaces[<id>]` and `pieces[<id>]` bindings with their
+  source. The merged kit is `environment-packs/environment.kit.json`, and the
+  assemblies are in `environment-packs/assemblies/`. A project without a kit has
+  neither file, and its lock is unchanged.
+
+The Editor (**Add World Preset → Kit Assembly**) and
+`ludus-cook kit world PROJECT ASSEMBLY OUTPUT [--sun] [--player] [--walk PLAN]`
+write a placed assembly as World entities. Each part becomes a Renderable, with a
+Static Collider when it is solid. Play and World Release need no kit support.
+`ludus/content/environment_pack/construction_kit.h` is the C++ interface.
+
+Placement does not test pieces for overlap or fit them to terrain. Laying out
+routes and settlements belongs to
+[WB05](https://github.com/The-Ludus-Project/Ludus/issues/3486) and
+[WB06](https://github.com/The-Ludus-Project/Ludus/issues/3487). LOD levels of
+kit meshes are recorded in the lock and are not yet selected by the renderer.
 
 ### Share an environment preset
 

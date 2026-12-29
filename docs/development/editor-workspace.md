@@ -882,6 +882,11 @@ panel and its emission direction in the viewport.
 The same menu adds a [First Person Player](#explore-from-a-first-person-player)
 for exploring the scene from a saved spawn.
 
+**Add World Preset → Kit Assembly** lists the assemblies of the
+[construction kits](village-construction-kit.md) installed in the project. Choosing one
+adds and selects all its pieces in one undo step. Without an installed kit, the
+menu points to **Tools → Environment Packs…**.
+
 Choose **Add World Preset → Add Terrain…** or right-click the World
 viewport and choose **Add Terrain…**. The Terrain panel opens beside the
 viewport with a Rolling Hills draft. Use **Flat** for a level surface or

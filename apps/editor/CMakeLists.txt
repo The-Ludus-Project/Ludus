@@ -1624,10 +1624,12 @@ if(NOT EMSCRIPTEN)
     # Tools > Environment Packs: LA4 packs resolved and installed by Ludus::EnvironmentPack.
     ludus_editor_add_objects(ludus_editor_environment_packs
         src/internal/environment_pack_workflow.h src/environment_pack_workflow.cpp
-        src/internal/environment_preset_dialog.h src/environment_preset_dialog.cpp)
+        src/internal/environment_preset_dialog.h src/environment_preset_dialog.cpp
+        src/internal/kit_assembly.h src/kit_assembly.cpp)
     target_link_libraries(ludus_editor_environment_packs PUBLIC Qt6::Widgets Ludus::EnvironmentPack
         Ludus::FoundationContainers)
     list(APPEND editor_application_objects ludus_editor_environment_packs)
+    target_sources(ludus_editor_application PRIVATE src/world_kit_assembly.cpp)
     # The Logic window (RV4): project C++ render callbacks, built by the tools and run in their own worker process.
     ludus_editor_add_objects(ludus_editor_render_callbacks
         src/internal/render_callback_generation.h src/render_callback_generation.cpp
@@ -2209,6 +2211,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/play_start_timing_tests.cpp
         tests/play_hosted_capture_tests.cpp
         tests/play_setup_tests.cpp
+        tests/kit_assembly_tests.cpp
         tests/play_sky_controls_tests.cpp
         tests/play_spawn_footing_tests.cpp
         tests/world_map_tests.cpp
@@ -2257,6 +2260,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     target_compile_definitions(ludus_editor_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
         "LUDUS_EDITOR_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\""
         "LUDUS_EDITOR_PROJECT_ROOT=\"${PROJECT_SOURCE_DIR}\""
+        "LUDUS_ENVIRONMENT_PACKS_DIR=\"${PROJECT_SOURCE_DIR}/modules/content/environment_pack/packs\""
         "LUDUS_EDITOR_TEST_SLANG=\"${LUDUS_SLANG_COMPILER}\""
         "LUDUS_EDITOR_TEST_SPIRV_CROSS=\"${LUDUS_SPIRV_CROSS}\""
         # The configured spirv-val (empty without one), for tests that build SPIR-V profiles.

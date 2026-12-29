@@ -219,6 +219,12 @@ public:
     /// Add Object > First Person Player does. False, with the reason in the status, when the World cannot be
     /// edited or is not a default World; the World is then unchanged.
     [[nodiscard]] bool PlacePlayerSpawn();
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
+    /// Add an installed kit assembly's pieces as one undoable edit and select them. False, with the reason and its
+    /// repair in the status, leaves the World unchanged.
+    /// @param assembly Assembly ID, for example "valley".
+    [[nodiscard]] bool AddKitAssembly(const QString& assembly);
+#endif
     /// Copy what CheckSpawnFooting needs to test First Person Player spawn: the running World viewport's published
     /// scene, with its Static Collider surfaces, and the spawn's eye in world metres. The copy shares the scene's
     /// storage, so a worker thread may check it while the viewport moves on.
@@ -483,6 +489,9 @@ private:
     void initializeTerrainAuthoring();
     /// @param isPaintingFoliage Open the panel as the Paint Foliage dock of an existing terrain.
     void showTerrainAuthoring(const QString& key = {}, bool isPaintingFoliage = false);
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
+    void populateKitAssemblies(QMenu& inoutMenu);
+#endif
     void updateTerrainActions();
     void queueTerrainPreview();
     void prepareTerrainPreview();

@@ -344,11 +344,12 @@ confirmation with **Cancel** as default for any loss of authored detail.
 
 ### The inhabited valley trial
 
-A portable kit [WB14](https://github.com/The-Ludus-Project/Ludus/issues/3495) supplies compatible streets, crossings, building
+The portable [village kit](../development/village-construction-kit.md)
+([WB14, implemented](open-world.md#construction-kits-wb14-implemented)) supplies compatible streets, crossings, building
 modules, farm elements, landmarks, worn variants and credits alongside
 the [natural packs](open-world.md#portable-packs-and-presets). Keep style
-and place names in project data. Validate connector dimensions, grade,
-collision and redistribution on a clean installation.
+and place names in project data. Connector dimensions, grade, collision and
+redistribution are validated on a clean installation.
 
 For the end-to-end trial [WB15](https://github.com/The-Ludus-Project/Ludus/issues/3496), give a creator the valley brief above
 and installed content. Observe where they need coaching or external tools.
