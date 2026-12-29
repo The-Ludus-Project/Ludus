@@ -1556,6 +1556,13 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                     isSceneWorkerActive() == false);
     });
     connect(generateTerrain, &QAction::triggered, this, [this]() { showTerrainAuthoring(); });
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
+    QMenu* kitAssemblies = objectMenu->addMenu(QStringLiteral("Kit Assembly"));
+    kitAssemblies->setObjectName(QStringLiteral("worldKitAssemblies"));
+    connect(kitAssemblies, &QMenu::aboutToShow, this, [this, kitAssemblies]() {
+        populateKitAssemblies(*kitAssemblies);
+    });
+#endif
 
     mWorldLists = new WorldListTabs(sections);
     mWorldLists->setObjectName(QStringLiteral("worldSidebarLists"));

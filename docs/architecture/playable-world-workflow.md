@@ -1801,7 +1801,7 @@ Write the route as steps, in World metres:
 ]}
 ```
 
-`walkTo` is an X and Z destination with an arrival distance. `interact` presses E
+A plan has at most 128 steps. `walkTo` is an X and Z destination with an arrival distance. `interact` presses E
 that many times, released between presses. Add the plan and an existing empty
 directory to a prepared World or to a packaged app:
 

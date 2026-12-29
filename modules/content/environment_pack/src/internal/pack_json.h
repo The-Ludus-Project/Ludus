@@ -123,6 +123,7 @@ public:
     void Text(std::string_view text) noexcept;
     void Integer(uint64 value) noexcept;
     void Number(float64 value) noexcept;
+    void Boolean(bool isTrue) noexcept;
     /// Key followed by text.
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the name precedes its value, as in the document.
     void Member(std::string_view name, std::string_view text) noexcept
