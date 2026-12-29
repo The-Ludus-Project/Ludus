@@ -1208,6 +1208,12 @@ or GPU behavior as browser support.
 
 ## Delivery and acceptance
 
+The separate [phone performance capture plan](phone-performance-capture.md#delivery-plan)
+proposes character and dialogue bindings for a playable shot. Its
+[timing contract](phone-performance-capture.md#share-a-clock-with-sequencer)
+covers voice scheduling, cuts, seeks and handoff to gameplay. SQ0–SQ4 retain
+their camera, object and image capture scope.
+
 | Phase | Deliverable | Required evidence |
 | --- | --- | --- |
 | SQ0: asset and sampler (implemented) | Schema, bindings, preparation, Step/Linear TRS, quaternion rotation, visibility and camera/lens/cuts | Boundary/time overflow, duplicate keys, unit/finite checks, channel conflicts, parent validation, missing bindings, precision and output preservation; reordered seeks equal direct evaluation |

@@ -190,6 +190,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Networking architecture](architecture/networking.md)
 - [Object handles and persistent UUID architecture](architecture/object-handles-uuid.md)
 - [Partitioning and streaming an outdoor World](architecture/world-partition.md)
+- [Phone performance capture for cinematic games](architecture/phone-performance-capture.md)
 - [Physics and fluid simulation for Drift](architecture/physics-fluid-simulation.md)
 - [Physics collision module](architecture/physics-collision.md)
 - [Physics rigid module](architecture/physics-rigid.md)

@@ -614,6 +614,8 @@ from visual shake or a detached debug camera.
 The [sequencer and cinematic capture design](sequencer-cinematics.md) owns
 object/camera track authoring, exact sequence timing and image-sequence export.
 The camera contract below supplies its pose/lens evaluation boundary.
+The proposed [handheld directing pass](phone-performance-capture.md#extend-the-shot)
+would turn a tracked phone move into editable camera keys.
 
 `Ludus::GameplaySequencer` exposes the adapter in
 `ludus/gameplay/sequencer/camera_rail.hpp`. Baseline fixed, follow and orbit rigs

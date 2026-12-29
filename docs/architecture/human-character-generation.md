@@ -353,6 +353,10 @@ the accepted body.
 
 ### H2 Facial identity
 
+The proposed [performance rig](phone-performance-capture.md#transfer-and-edit-motion)
+extends the expression controls beyond the H2 test poses. Its first trial
+checks an authored reaction on two identities before fitting phone footage.
+
 Author neutral face targets for eye spacing, cheek volume, nose, lips and
 jaw, with optional left and right residuals. Keep a constrained transition
 band at the neck. Combine body and head changes once in the shared space.
