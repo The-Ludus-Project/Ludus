@@ -104,8 +104,8 @@ class WindowsQualificationTests(unittest.TestCase):
                            "ludus_gameplay_weather_tests")
         sanitizer_tests = qualification.SANITIZER_TARGET_TESTS + ("ludus_asan_control",)
         for is_sanitized, required, excluded in (
-                (False, qualification.ALLOCATION_TARGET_TESTS, ("ludus_asan_control",)),
-                (True, sanitizer_tests, qualification.ALLOCATION_TARGET_TESTS)):
+                (False, qualification.UNSANITIZED_TARGET_TESTS, ("ludus_asan_control",)),
+                (True, sanitizer_tests, qualification.UNSANITIZED_TARGET_TESTS)):
             with self.subTest(is_sanitized=is_sanitized):
                 expected = qualification.select_tests(is_sanitized)
                 for test in required_common + required:
@@ -113,6 +113,11 @@ class WindowsQualificationTests(unittest.TestCase):
                 for test in excluded:
                     self.assertNotIn(test, expected)
                 self.assertEqual(len(expected), len(set(expected)))
+
+    def test_terrain_raster_runs_only_in_the_uninstrumented_lane(self):
+        suite = "ludus_graphics_terrain_gpu_tests"
+        self.assertIn(suite, qualification.select_tests(False))
+        self.assertNotIn(suite, qualification.select_tests(True))
 
     def test_required_ctest_cases_must_run_and_pass(self):
         with tempfile.TemporaryDirectory() as directory:

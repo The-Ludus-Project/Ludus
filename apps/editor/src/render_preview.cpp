@@ -549,6 +549,10 @@ void RenderPreview::SetSequencePreview(const SequencePreviewSample& sample)
     Q_EMIT SequencePreviewChanged();
 }
 
+bool RenderPreview::HasSequencePreview() const
+{
+    return mSequencePreview != SequencePreviewSample{};
+}
 bool RenderPreview::IsHiddenBySequence(const QString& id) const
 {
     return mSequencePreview.HiddenObjects.contains(id);

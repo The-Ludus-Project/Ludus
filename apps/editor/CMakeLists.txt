@@ -234,6 +234,9 @@ set(editor_viewport_sources
     src/ray_path_overlay.cpp
     src/internal/rt1_ray_path_overlay.h
     src/rt1_ray_path_overlay.cpp
+    src/internal/camera_composition_evidence.h
+    src/camera_composition_evidence.cpp
+    src/internal/camera_composition_preview.h
     src/camera_composition_preview.cpp
     src/preview_viewport.cpp
     src/internal/viewport_debug_text.h
@@ -945,6 +948,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_logic_actions.h src/render_logic_actions.cpp
     src/internal/render_logic_dialogs.h src/render_logic_dialogs.cpp
     src/internal/render_logic_panel.h src/render_logic_panel.cpp
+    src/internal/render_result_capture.h src/render_result_capture.cpp
+    src/internal/render_result_dialogs.h src/render_result_dialogs.cpp
     src/internal/render_script_operations.h src/render_script_operations.cpp
     src/internal/render_script_panel.h src/render_script_panel.cpp
     src/internal/render_script_sources.h src/render_script_sources.cpp
@@ -2176,6 +2181,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_names_layout_tests.cpp
         tests/world_hierarchy_tests.cpp
         tests/world_camera_tests.cpp
+        tests/camera_composition_tests.cpp
         tests/world_start_view_tests.cpp
         tests/viewport_debug_tests.cpp
         tests/tooltip_text_tests.cpp
@@ -3210,7 +3216,8 @@ if(TARGET ludus_render_graph_configuration_tests)
         tests/render_script_worker_tests.cpp tests/render_script_controller_tests.cpp
         tests/render_script_workspace_tests.cpp tests/render_script_fixture.h
         tests/render_logic_document_tests.cpp tests/render_logic_controller_tests.cpp
-        tests/render_logic_workspace_tests.cpp)
+        tests/render_logic_workspace_tests.cpp tests/render_logic_fixture.h tests/render_dialog_fixture.h
+        tests/render_result_dialog_tests.cpp)
     if(TARGET ludus_render_script_worker)
         add_dependencies(ludus_render_graph_configuration_tests ludus_render_script_worker)
     endif()

@@ -61,6 +61,9 @@ OTHER_TESTS = (
     "ludus_localization_release", "ludus_rhi_windows_profile_smoke",
 )
 ALLOCATION_TARGET_TESTS = ("ludus_text_alloc_tests", "ludus_audio_alloc_tests")
+# Suites the sanitized runtime lane leaves out. The allocation tests replace operator new, which sanitizers provide
+# themselves. The terrain GPU suite runs under ASan on Linux, and the MSVC ASan lane has little time left.
+UNSANITIZED_TARGET_TESTS = ALLOCATION_TARGET_TESTS + ("ludus_graphics_terrain_gpu_tests",)
 SANITIZER_TARGET_TESTS = (
     "ludus_foundation_base_tests", "ludus_foundation_memory_tests",
     "ludus_foundation_containers_tests", "ludus_foundation_time_tests",
@@ -149,8 +152,8 @@ def find_shards(target, tests):
 def select_tests(is_sanitized):
     """Return the CTest names the lane requires besides the SHARDED_TARGET_TESTS shards."""
     sanitizer_tests = SANITIZER_TARGET_TESTS if is_sanitized else ()
-    allocation_tests = () if is_sanitized else ALLOCATION_TARGET_TESTS
-    expected = tuple(dict.fromkeys(TARGET_TESTS + OTHER_TESTS + sanitizer_tests + allocation_tests))
+    unsanitized_tests = () if is_sanitized else UNSANITIZED_TARGET_TESTS
+    expected = tuple(dict.fromkeys(TARGET_TESTS + OTHER_TESTS + sanitizer_tests + unsanitized_tests))
     if is_sanitized:
         expected += ("ludus_asan_control",)
     return expected
@@ -296,9 +299,9 @@ def qualify(args):
     run("cmake", "--fresh", "--preset", args.preset, "-DLUDUS_BUILD_SHADER_WORKER=ON", "-DLUDUS_BUILD_BEHAVIOR=ON",
         "-DLUDUS_BUILD_BEHAVIOR_ACCEPTANCE=ON", environment=environment)
     sanitizer_tests = SANITIZER_TARGET_TESTS if args.preset == ASAN_PRESET else ()
-    allocation_tests = () if sanitizer_tests else ALLOCATION_TARGET_TESTS
+    unsanitized_tests = () if sanitizer_tests else UNSANITIZED_TARGET_TESTS
     targets = tuple(dict.fromkeys(TARGET_TESTS + SHARDED_TARGET_TESTS + OTHER_TARGETS + sanitizer_tests
-                                  + allocation_tests))
+                                  + unsanitized_tests))
     if sanitizer_tests:
         targets += ("ludus_asan_control_child",)
     build_timeout = MSVC_ASAN_BUILD_TIMEOUT_SECONDS if sanitizer_tests else COMMAND_TIMEOUT_SECONDS

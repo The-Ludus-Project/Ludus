@@ -156,8 +156,9 @@ become variables, dragging connects them, and drafts, reasons, reuse and replay
 are shown. It differs from the proposal below in four ways. The view is a tab of
 Rendering named **Variables**, and code opens in **Scripts**. A scope conflict
 offers to match the scopes; **Select view** and **Reduce** remain proposed. C++
-callbacks stay in **View > Logic**. **Save as baseline** is
-[RV5](https://github.com/The-Ludus-Project/Ludus/issues/3921).
+callbacks stay in **View > Logic**.
+[**Save as Baseline**](../development/render-graph-authoring.md#save-and-compare-a-baseline)
+keeps an accepted value.
 
 **Proposed workflow.** Open **Rendering → Logic** beside Graph and Code.
 The live World stays in place. The Logic view shows the
