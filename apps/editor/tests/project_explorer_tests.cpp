@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHelpEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QSignalSpy>
@@ -547,6 +548,43 @@ TEST_CASE("Explorer rows show document names, tell shared names apart by folder 
     REQUIRE(opens.size() == 2);
     CHECK(opens.last().at(0).value<ProjectItemKind>() == ProjectItemKind::Sequence);
     CHECK(opens.last().at(1).toString() == introPath);
+}
+
+TEST_CASE("An explorer search that matches nothing says so and how to recover", "[editor][project-explorer]")
+{
+    QTemporaryDir project;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    WriteExplorerFile(QDir(root).filePath(QStringLiteral("assets/courtyard.world.json")));
+    ProjectExplorer explorer;
+    QLabel* statusOrNull = explorer.findChild<QLabel*>(QStringLiteral("projectExplorerStatus"));
+    QLineEdit* filterOrNull = explorer.findChild<QLineEdit*>(QStringLiteral("projectExplorerFilter"));
+    REQUIRE(statusOrNull != nullptr);
+    REQUIRE(filterOrNull != nullptr);
+    const QString noProject = statusOrNull->text();
+    CHECK(statusOrNull->isHidden() == false);
+    // Without a project the hint explains the empty tree; a search adds nothing to it.
+    filterOrNull->setText(QStringLiteral("court"));
+    CHECK(statusOrNull->text() == noProject);
+
+    explorer.SetProject(root, QStringLiteral("Test"));
+    CHECK(statusOrNull->isHidden() == true);
+    // The search text is quoted as typed, not read as markup.
+    filterOrNull->setText(QStringLiteral("<b>cellar</b>"));
+    CHECK(statusOrNull->isHidden() == false);
+    CHECK(statusOrNull->text().contains(QStringLiteral("“<b>cellar</b>”")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Clear the search")) == true);
+    CHECK(statusOrNull->textFormat() == Qt::PlainText);
+    // A rescan keeps the search and its explanation until a document matches.
+    explorer.Refresh();
+    CHECK(statusOrNull->isHidden() == false);
+    filterOrNull->setText(QStringLiteral("cellar"));
+    WriteExplorerFile(QDir(root).filePath(QStringLiteral("assets/cellar.world.json")));
+    explorer.Refresh();
+    CHECK(statusOrNull->isHidden() == true);
+    filterOrNull->setText(QStringLiteral("attic"));
+    CHECK(statusOrNull->isHidden() == false);
+    filterOrNull->clear();
+    CHECK(statusOrNull->isHidden() == true);
 }
 
 TEST_CASE("Explorer Add and Refresh are named icon buttons beside the search field", "[editor][project-explorer]")

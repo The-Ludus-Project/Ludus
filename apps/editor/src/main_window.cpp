@@ -2998,6 +2998,7 @@ void MainWindow::OnSetupRelease()
     updateNote();
     note->setWordWrap(true);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Set Up"));
     layout->addRow(QStringLiteral("Platform"), platform);
     layout->addRow(QStringLiteral("itch.io project"), target);
     layout->addRow(note);
@@ -3059,6 +3060,7 @@ void MainWindow::OnPackageRelease()
     connect(profile, &QComboBox::currentTextChanged, dialog, updateNote);
     updateNote();
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Package"));
     layout->addRow(QStringLiteral("Package profile"), profile);
     layout->addRow(QStringLiteral("Version"), version);
     layout->addRow(QStringLiteral("SDK"), sdk);

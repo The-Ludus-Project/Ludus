@@ -402,6 +402,19 @@ statistics, stays out of the way: frequent announcements teach authors to ignore
 all of them. The [workspace layout](../development/editor-workspace.md#workspace-layout)
 owns the activity chip, its update rate and what it announces.
 
+### Button labels and empty searches
+
+The button that confirms an action names that action: **Delete**, **Package**,
+**Save and Open**. An author who reads only the buttons still knows what happens.
+Do not label a confirmation **Yes**, **No** or **OK**, and use **Save** only when
+the button saves. Keep **OK** and **Cancel** for a dialog that only edits
+properties, such as Options, where the platform convention is clear.
+
+A search or filter that hides every row says so beside the list, quotes the
+search text and names the way back. An empty list otherwise reads as missing
+project data. Keep any other notice about the list, such as a truncated scan,
+visible at the same time.
+
 ### Heuristic pass before an author session
 
 When no author is available, step through the affected task script and check each
@@ -472,6 +485,15 @@ pp. 121–126, using Nielsen's ten heuristics) and measured iteration (ch. 4,
 Ludus departs from the book by requiring slow work off the GUI thread instead of
 a wait cursor, by restating the heuristics as questions about Ludus contracts,
 and by comparing time saved per task rather than the cost of staff time.
+
+Thanks to the **Zendesk Garden** team for the button-label guidance, from the
+Garden design system's *Buttons* pattern
+([Content guidelines](https://garden.zendesk.com/patterns/buttons), read
+2026-12-29), and for its advice in *Filters*
+([Surfacing filters and results](https://garden.zendesk.com/patterns/filters)) to
+keep the effect of a filter visible. Ludus keeps **OK** in property dialogs, where
+Garden asks for a specific verb, and states the empty result in words instead of a
+result count.
 
 Thanks to **Laura Teeples** (343 Industries) for the guidance on tasks repeated
 days apart, from *The System of Tools: Reducing Frustration in a Daily Workflow*

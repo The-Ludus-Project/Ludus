@@ -282,6 +282,8 @@ ProjectExplorer::ProjectExplorer(QWidget* parentOrNull)
     mTree->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     layout->addWidget(mTree, 1);
     mStatus->setObjectName(QStringLiteral("projectExplorerStatus"));
+    // The status can quote the search text, which is never markup.
+    mStatus->setTextFormat(Qt::PlainText);
     mStatus->setWordWrap(true);
     mStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     mStatus->hide();
@@ -346,7 +348,7 @@ void ProjectExplorer::Refresh()
         }
     }
     mTree->clear();
-    mStatus->hide();
+    mScanNotice.clear();
     if (mRoot.isEmpty() == false)
     {
         QTreeWidgetItem* project = addItem(nullptr, mName, ProjectItemKind::Folder, {});
@@ -373,8 +375,7 @@ void ProjectExplorer::Refresh()
     }
     else
     {
-        mStatus->setText(QStringLiteral("No project is open. Open or create a project to browse its documents."));
-        mStatus->show();
+        mScanNotice = QStringLiteral("No project is open. Open or create a project to browse its documents.");
     }
     if (mRoot.isEmpty() == false)
     {
@@ -495,8 +496,7 @@ void ProjectExplorer::scan(const ScanFolders& folders)
     }
     if (isTruncated == true)
     {
-        mStatus->setText(QStringLiteral("Showing the first %1 project documents.").arg(MAX_PROJECT_EXPLORER_FILES));
-        mStatus->show();
+        mScanNotice = QStringLiteral("Showing the first %1 project documents.").arg(MAX_PROJECT_EXPLORER_FILES);
     }
 }
 
@@ -504,6 +504,7 @@ void ProjectExplorer::applyFilter()
 {
     const QString filter = mFilter->text().trimmed();
     const bool isSearching = filter.isEmpty() == false;
+    bool hasMatch = false;
     for (QTreeWidgetItemIterator iterator(mTree); *iterator != nullptr; ++iterator)
     {
         QTreeWidgetItem* item = *iterator;
@@ -528,6 +529,7 @@ void ProjectExplorer::applyFilter()
         }
         const bool isMatch = item->text(0).contains(filter, Qt::CaseInsensitive) == true ||
                              item->data(0, RELATIVE_PATH_ROLE).toString().contains(filter, Qt::CaseInsensitive) == true;
+        hasMatch = hasMatch == true || isMatch == true;
         item->setHidden(isSearching == true && isMatch == false);
         QTreeWidgetItem* parentOrNull = item->parent();
         if (isSearching == true && isMatch == true && parentOrNull != nullptr && IsGraphFolder(*parentOrNull) == true)
@@ -536,6 +538,19 @@ void ProjectExplorer::applyFilter()
             parentOrNull->setExpanded(true);
         }
     }
+    // The category rows stay visible during a search, so without this an unmatched search reads as an empty project.
+    QStringList status;
+    if (isSearching == true && hasMatch == false && mRoot.isEmpty() == false)
+    {
+        status.append(
+            QStringLiteral("No project documents match “%1”. Clear the search to show every document.").arg(filter));
+    }
+    if (mScanNotice.isEmpty() == false)
+    {
+        status.append(mScanNotice);
+    }
+    mStatus->setText(status.join(QLatin1Char('\n')));
+    mStatus->setVisible(status.isEmpty() == false);
 }
 
 void ProjectExplorer::RevealCategory(ProjectItemKind kind)

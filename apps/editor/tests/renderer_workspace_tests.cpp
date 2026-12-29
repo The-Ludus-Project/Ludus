@@ -947,6 +947,10 @@ TEST_CASE("Code editor handoff cancellation retains unsaved source draft", "[edi
         QMessageBox* questionOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         if (questionOrNull != nullptr)
         {
+            // An edited project graph is saved first; only a built-in graph offers to create a copy.
+            const QPushButton* proceedOrNull =
+                questionOrNull->findChild<QPushButton*>(QStringLiteral("rendererOpenSourceConfirm"));
+            CHECK((proceedOrNull != nullptr && proceedOrNull->text() == QStringLiteral("Save and Open")));
             questionOrNull->done(QMessageBox::Cancel);
         }
     });
