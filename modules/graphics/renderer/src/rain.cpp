@@ -13,6 +13,10 @@ namespace
 {
 constexpr float32 FALL_METRES_PER_SECOND = 8;
 constexpr float32 TILE_METRES = RAIN_PERIOD_SECONDS * FALL_METRES_PER_SECOND;
+constexpr float32 SNOW_FALL_METRES_PER_SECOND = TILE_METRES / SNOW_PERIOD_SECONDS;
+constexpr float32 FLAKE_HALF_WIDTH_METRES = 0.014F;
+constexpr float32 FLAKE_EXPOSURE_SECONDS = 0.012F;
+constexpr math::Vector4 FLAKE_COLOR{0.81F, 0.84F, 0.88F, 0.9F};
 constexpr float32 SHUTTER_SECONDS = 0.024F;
 constexpr float32 HALF_WIDTH_METRES = 0.007F;
 constexpr float32 IMPACT_RADIUS_METRES = 0.045F;
@@ -111,7 +115,9 @@ bool IsValidRain(const RainDescription& rain) noexcept
     const math::Vector4 bounds = rain.RoofBoundsWorld;
     const math::Vector3 extent = rain.ReceiverMaximumWorld - rain.ReceiverMinimumWorld;
     return IsFraction(rain.Intensity) == true && IsFraction(rain.Wetness) == true &&
-           IsFraction(rain.Porosity) == true && IsFraction(rain.ReceiverWetness) == true && rain.PhaseSeconds >= 0 &&
+           IsFraction(rain.SnowFraction) == true && IsFraction(rain.SnowCover) == true && rain.SnowPhaseSeconds >= 0 &&
+           rain.SnowPhaseSeconds < SNOW_PERIOD_SECONDS && IsFraction(rain.Porosity) == true &&
+           IsFraction(rain.ReceiverWetness) == true && rain.PhaseSeconds >= 0 &&
            rain.PhaseSeconds < RAIN_PERIOD_SECONDS && math::IsFinite(rain.WindWorld) == true &&
            math::IsFinite(rain.GroundYWorld) == true && math::IsFinite(rain.RoofYWorld) == true &&
            math::IsFinite(bounds) == true &&
@@ -150,23 +156,32 @@ usize BuildRainRibbons(const RainDescription& rain,
     {
         heights.Build(rain.RoofBoundsWorld);
     }
-    const math::Vector3 velocityWorld{
+    const math::Vector3 rainVelocityWorld{
         math::Clamp(rain.WindWorld.X, -MAX_DRIFT_METRES_PER_SECOND, MAX_DRIFT_METRES_PER_SECOND),
         -FALL_METRES_PER_SECOND,
         math::Clamp(rain.WindWorld.Y, -MAX_DRIFT_METRES_PER_SECOND, MAX_DRIFT_METRES_PER_SECOND)};
+    const math::Vector3 snowVelocityWorld{rainVelocityWorld.X, -SNOW_FALL_METRES_PER_SECOND, rainVelocityWorld.Z};
     math::RandomStream stream;
+    // Interleave phases so even a reduced budget samples the mixture without changing the seeded positions.
+    float32 snowShare = 0.5F;
     usize written = 0;
     for (uint32 i = 0; i < count && written < outLines.GetSize(); ++i)
     {
         const float32 x = stream.NextFloat01() * TILE_METRES;
         const float32 y = stream.NextFloat01() * TILE_METRES;
         const float32 z = stream.NextFloat01() * TILE_METRES;
-        const float32 height = WrapNear(y - FALL_METRES_PER_SECOND * rain.PhaseSeconds, eyeWorld.Y);
-        const float32 fallTime = (TILE_METRES - height) / FALL_METRES_PER_SECOND;
+        snowShare += rain.SnowFraction;
+        const bool isFlake = snowShare >= 1;
+        snowShare -= isFlake == true ? 1.0F : 0.0F;
+        const math::Vector3 velocityWorld = isFlake == true ? snowVelocityWorld : rainVelocityWorld;
+        const float32 fallSpeed = -velocityWorld.Y;
+        const float32 phase = isFlake == true ? rain.SnowPhaseSeconds : rain.PhaseSeconds;
+        const float32 height = WrapNear(y - fallSpeed * phase, eyeWorld.Y);
+        const float32 fallTime = (TILE_METRES - height) / fallSpeed;
         const math::Vector3 headWorld{WrapNear(x + velocityWorld.X * fallTime, eyeWorld.X),
                                       height,
                                       WrapNear(z + velocityWorld.Z * fallTime, eyeWorld.Z)};
-        const float32 roofTime = (height - rain.RoofYWorld) / FALL_METRES_PER_SECOND;
+        const float32 roofTime = (height - rain.RoofYWorld) / fallSpeed;
         const math::Vector3 roofWorld = headWorld + velocityWorld * roofTime;
         const auto isCovered = [&](math::Vector3 positionWorld) noexcept {
             return hasRoof == true && (rain.ShouldSampleHeightMap == true
@@ -175,12 +190,13 @@ usize BuildRainRibbons(const RainDescription& rain,
         };
         const bool hasRoofImpact = isCovered(roofWorld) == true;
         const float32 receiverY = hasRoofImpact == true ? rain.RoofYWorld : rain.GroundYWorld;
-        const float32 timeToImpact = (height - receiverY) / FALL_METRES_PER_SECOND;
-        if (timeToImpact < -SHUTTER_SECONDS)
+        const float32 timeToImpact = (height - receiverY) / fallSpeed;
+        if (timeToImpact < (isFlake == true ? 0 : -SHUTTER_SECONDS))
         {
             continue;
         }
-        const math::Vector3 tailWorld = headWorld - velocityWorld * SHUTTER_SECONDS;
+        const math::Vector3 tailWorld =
+            headWorld - velocityWorld * (isFlake == true ? FLAKE_EXPOSURE_SECONDS : SHUTTER_SECONDS);
         math::Vector3 impactWorld = headWorld + velocityWorld * timeToImpact;
         impactWorld.Y = receiverY;
         const math::Vector3 endWorld = timeToImpact < 0 ? impactWorld : headWorld;
@@ -208,7 +224,11 @@ usize BuildRainRibbons(const RainDescription& rain,
         if (math::TryNormalize(math::Cross(velocityWorld, eyeWorld - headWorld), acrossWorld) ==
             math::MathStatus::Success)
         {
-            outLines[written++] = {tailWorld, headWorld, acrossWorld * HALF_WIDTH_METRES, STREAK_COLOR};
+            const float32 width = isFlake == true ? FLAKE_HALF_WIDTH_METRES : HALF_WIDTH_METRES;
+            outLines[written++] = {tailWorld,
+                                   headWorld,
+                                   acrossWorld * width,
+                                   isFlake == true ? FLAKE_COLOR : STREAK_COLOR};
         }
     }
     return written;

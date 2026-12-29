@@ -193,6 +193,8 @@ missing evidence.
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Vulkan | `portable-raster` | Passed | physical | Intel UHD Graphics 620 (WHL GT2, 8086:3ea0), winter roof, slope and tree line | Mesa 26.2.4-1ubuntu1~26.04.1 | Ubuntu 26.04.1 LTS | manual | `c794c6342` | 2026-12-28 | [Winter trial](../modules/gameplay/weather.md#winter-trial-results) and [#3467](https://github.com/The-Ludus-Project/Ludus/issues/3467) | — |
+| Vulkan | `timestamp-queries` | Passed | physical | Intel UHD Graphics 620 (WHL GT2, 8086:3ea0), winter roof, slope and tree line | Mesa 26.2.4-1ubuntu1~26.04.1 | Ubuntu 26.04.1 LTS | manual | `c794c6342` | 2026-12-28 | [Winter trial](../modules/gameplay/weather.md#winter-trial-results) and [#3467](https://github.com/The-Ludus-Project/Ludus/issues/3467) | — |
 | Metal | `portable-raster` | Passed | physical | Apple M5, height and bounded fog, Editor and relocated SDK | Metal 25G72 | macOS 26.6 | manual | `642c96872` | 2026-12-28 | [Fog measurements](../architecture/world-environment.md#fog-measurements) | — |
 | Metal | `timestamp-queries` | Passed | physical | Apple M5, full-frame fog and deferred resolve, above time target | Metal 25G72 | macOS 26.6 | manual | `642c96872` | 2026-12-28 | [Fog measurements](../architecture/world-environment.md#fog-measurements) | — |
 | Metal | `compute-storage` | Passed | physical | Apple M5, isolated fog sampling comparison | Metal 25G72 | macOS 26.6 | manual | `642c96872` | 2026-12-28 | [Fog sampling comparison](../architecture/world-environment.md#fog-sampling-comparison) | — |
