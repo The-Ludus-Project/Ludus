@@ -51,7 +51,8 @@ This static Qt build uses no C++ exceptions, one thread and Asyncify for the
 existing modal dialogs. Keep `app.exec()` in `apps/editor/main.cpp`. [Qt 6.11
 requires that call with Asyncify](https://doc.qt.io/qt-6.11/wasm.html#application-startup-and-the-event-loop).
 The build needs no cross-origin isolation headers. The editor
-starts with 32 MiB of WebAssembly memory and may grow to 2 GiB (`QT_WASM_MAXIMUM_MEMORY`), enough to cook and
+starts with 64 MiB of WebAssembly memory (`QT_WASM_INITIAL_MEMORY`), which must hold its static data and stack, and
+may grow to 2 GiB (`QT_WASM_MAXIMUM_MEMORY`), enough to cook and
 preview photographic scenes in process. Do not silently
 switch it to shared memory: Pages cannot supply arbitrary response headers.
 

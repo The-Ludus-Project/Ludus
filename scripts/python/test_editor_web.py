@@ -29,8 +29,8 @@ class EditorPackageTests(unittest.TestCase):
         for name in (*PAYLOAD, *PLAYER_PAYLOAD):
             (self.site / name).parent.mkdir(parents=True, exist_ok=True)
             (self.site / name).write_text("ludus_editor.wasm")
-        # Editor: 2 GiB maximum (32768 pages); players keep 256 MiB (4096 pages).
-        (self.site / "ludus_editor.wasm").write_bytes(b"\0asm\x01\0\0\0\x05\x07\x01\x01\x80\x04\x80\x80\x02")
+        # Editor: 64 MiB initial (1024 pages), 2 GiB maximum (32768); players: 32 MiB (512), 256 MiB (4096).
+        (self.site / "ludus_editor.wasm").write_bytes(b"\0asm\x01\0\0\0\x05\x07\x01\x01\x80\x08\x80\x80\x02")
         for sample in PLAYERS:
             (self.site / "players" / sample / "game.wasm").write_bytes(b"\0asm\x01\0\0\0\x05\x06\x01\x01\x80\x04\x80\x20")
             (self.site / "players" / sample / "game.js").write_text("game.wasm")
