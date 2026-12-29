@@ -6,6 +6,7 @@
 set(world_demo_editor_directory "${CMAKE_CURRENT_LIST_DIR}")
 add_library(ludus_editor_world_demo OBJECT
     "${world_demo_editor_directory}/assembly_preview.cpp"
+    "${world_demo_editor_directory}/collar_preview.cpp"
     "${world_demo_editor_directory}/building_preview.cpp"
     "${world_demo_editor_directory}/internal/world_demo_editor.h"
     "${world_demo_editor_directory}/world_demo_editor.cpp"

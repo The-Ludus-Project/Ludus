@@ -144,7 +144,7 @@ targets exist:
 | `modules/content/procedural/environment` | Terrain provider adapters, biome plans, ecology, scatter and regional road products; terrain keeps its own generation/cooking contract |
 | `modules/content/procedural/architecture`, `Ludus::ProceduralArchitecture` | Parcels, building/interior plans and module assembly |
 | `modules/content/procedural/character`, `Ludus::ProceduralCharacter` | [Neutral human inspection](human-character-generation.md#inspect-the-neutral-adult), [body shapes](human-character-generation.md#shape-a-body), [facial identities](human-character-generation.md#shape-a-face) and [adapted rigs](human-character-generation.md#rig-a-body), then appearance and wardrobe selection |
-| `modules/content/procedural/garment` | Pattern assets, fitting and cooked garment bindings |
+| `Ludus::ProceduralGarment`, `Ludus::GarmentFormat`, `Ludus::PhysicsGarment` | [Storm collar](#p4-fitted-storm-collar) fitting, cooked format and cosmetic playback |
 | `modules/content/procedural/vehicle` | Chassis families, sockets, assembly and physical descriptors |
 | Shared procedural format | Header-only INTERFACE schema target depending only on FoundationBase; fixed-width field layouts, limits and versions shared by tools and runtime |
 | Content/tool adapters, including `modules/content/procedural/storage`, `Ludus::ProceduralStorage` | Catalog, file acquisition, importers, cache storage and cooking; use Content, the existing Resources coordinator and selected generators |
@@ -1630,3 +1630,97 @@ checks, and `ludus_editor_tests` for the interactive preview dialog. The clean
 installed-SDK native consumer builds `ludus_assembly_replay` under
 `gameplay_agents`: run `ludus_assembly_replay cook <directory>` followed by
 `ludus_assembly_replay play <directory>` in a fresh process.
+
+### P4 fitted storm collar
+
+In the native Editor, open a World-demo room and choose **Scatter → Inspect
+character & assembly trial… → Storm Collar**. Scrub from neutral through the
+reach at 500 ms to recovery at one second. The white yoke joins the shell and
+lining. The section at right exaggerates forward separation four times.
+The gold button and hem trim follow the shell without adding particles.
+Toggle **Distant LOD** at the reach to see the 20 mm rest opening. Return to
+dynamic playback to see the fold close to 3 mm. **Reset to neutral** rewinds
+the preview.
+
+![Storm collar at tick 60 with a local left pull. The red yoke segment exceeds the extension limit while the right side stays within it.](../assets/editor/assembly-collar-load.png)
+
+**Test a pull on the left yoke** applies a localized outward load to the first
+free row. The overlay compares each region's greatest longitudinal extension
+with an authored 4% limit. At tick 60 the left region reaches 11.29%, the
+right 1.10% and the mean over all 20 longitudinal edges 2.15%. The seam stays
+closed. Reduce the pull even though the mean passes. The control reach passes
+without the extra load.
+
+#### Cook and play
+
+1. Link the offline tool to `Ludus::ProceduralGarment`. Supply two rectangular
+   cuts with different nonzero panel IDs. Use the same nonzero seam ID on
+   both top edges, directed left to right on the lining and right to left on
+   the shell. Match both stitch spans to shoulder width plus ease. The supported
+   shoulder is 300–560 mm wide, ease 0–40 mm, total span at most 560 mm and
+   drop 160–320 mm. Both cuts have the same drop.
+2. Call `TryCookCollar(pattern, bytes)`. The lining starts 3–40 mm above a
+   curved shoulder proxy. For a low start, the cook translates the sewn pair
+   outward to 3 mm only within the requested placement budget (0–12 mm).
+   An offset of −2 mm needs 5 mm. A 4 mm budget rejects it and preserves
+   the previous bytes. The outer offset increases by 5 mm per row.
+3. Save `bytes.GetBytes()` on `CollarIssue::None`. The 268-byte LCOL v1 record
+   contains the fitted dimensions, identities, mass-normalized stiffness,
+   drag, paired rest offsets and an integrity digest. The format fixes the
+   two 5 × 5 grids, their triangle diagonals, the collision proxy and the
+   shared pinned row. A topology change requires a new version.
+4. Link playback to `Ludus::PhysicsGarment`. Load with `CollarPlayback::TryLoad`.
+   On each [fixed tick](frame-update.md), supply the accepted shoulder pose
+   after pose evaluation and call `TryStep` before presentation. The World
+   trial and native `ludus_collar_replay` loop use 1/120 s and four sweeps.
+   The slider replays from neutral to the requested tick. For a live LOD
+   change call `TryReset` at the current pose. Both directions discard
+   velocities, slip and contacts. Bound mode follows the joint rigidly.
+5. Bind each render vertex with the asset digest, panel ID and normalized
+   pattern coordinates. `TrySample` returns the triangle position and outward
+   face normal. World publishes two 9 × 9 render grids together. Reject stale
+   bindings, keep the last mesh on failure and rebuild from the accepted
+   asset. A failed load, reset or interval preserves playback state.
+
+The consumer models a supported cosmetic facing with implicit damped springs
+along the shoulder normal and one shared tangential displacement. Both
+surfaces share pattern coordinates. At a fixed time their axial separation
+is linear within each triangle. Along a linear step in the joint frame, the
+smallest gap at a vertex occurs at an endpoint. Clamping the lining to the
+body and then the shell to the lining enforces 3 mm at free samples, tapering
+to zero between layers at the stitch. Contact drag is viscous. At 40 per
+second the first loaded step slips 0.093 mm versus 0.119 mm without drag.
+The model excludes free tangential folding, arbitrary triangle contacts,
+additional layers, measured woven anisotropy and gameplay authority.
+
+#### Replay evidence
+
+Run `ludus_assembly_tests` and the Editor's `[collar]` case. Build
+`ludus_collar_replay` from the source tree or link the
+`tests/sdk_consumer/gameplay_agents` consumer against an installed SDK. Run `ludus_collar_replay cook
+<directory>` and then `ludus_collar_replay play <directory>` in a second
+process. The driver compares presentation cadences, checks the shoulder
+transform and a one-tick lag control, switches LODs and repeats after reset.
+The cost line measures integration through publication in nanoseconds,
+excluding the independent checks.
+
+The trial drives the same one-second reach and one-second settle, matching
+samples at 30 Hz against 960 Hz with 16 sweeps. Limits are 4 mm maximum
+shell position error, 0.1 nm pin and contact tolerance, 10% maximum
+longitudinal extension and 1 mm/s final normal speed. The local cost target
+is 0.25 ms per published step on average. Timing is evidence for review,
+not a portable CI threshold.
+
+| Stiffness (s⁻²) | Rate (Hz) | Error, one sweep (mm) | Error, four sweeps (mm) | Peak extension, four sweeps |
+| ---: | ---: | ---: | ---: | ---: |
+| 720 | 30 | 2.051 | 1.165 | 1.68% |
+| 720 | 60 | 1.186 | 0.647 | 1.76% |
+| 720 | 120 | 0.637 | 0.593 | 1.79% |
+| 1440 | 30 | 1.323 | 0.932 | 2.06% |
+| 1440 | 60 | 0.789 | 0.532 | 2.10% |
+| 1440 | 120 | 0.433 | 0.342 | 2.11% |
+
+On Linux x86-64 with Clang 23 in Development, the largest tested interval
+meeting these limits was 1/30 s. The preview uses 1/120 s to resolve the
+reach more closely. At that cadence the deliberately delayed proxy differs
+by up to 2.85 mm. The synchronized replay preserves the 3 mm gap.
