@@ -292,6 +292,7 @@ QString CopyDirectionGraph(const QString& root)
     return package;
 }
 
+#    if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 /// Let the graph's rays intersect screens, which the triangle-only fixture does not declare.
 void AddAnalyticQueries(const QString& package)
 {
@@ -316,6 +317,7 @@ void AddAnalyticQueries(const QString& package)
     REQUIRE(file.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
     REQUIRE(file.write(QJsonDocument(manifest).toJson()) > 0);
 }
+#    endif
 
 void SetBuildTools(RendererWorkspace& inoutWorkspace, const QString& root)
 {
