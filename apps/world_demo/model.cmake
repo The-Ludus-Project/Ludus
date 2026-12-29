@@ -202,10 +202,12 @@ function(ludus_add_region_replay)
         ludus_apply_app_policy(ludus_region_replay)
     endif()
     # Each step is a process of its own, so the last ones see only what the earlier ones wrote.
-    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/region-cache" "${CMAKE_CURRENT_BINARY_DIR}/region-tiles")
+    # Saving a manifest locks its folder without waiting, so the replay must not share one with other tests.
+    set(directory "${CMAKE_CURRENT_BINARY_DIR}/region-replay")
+    file(MAKE_DIRECTORY "${directory}/region-cache" "${directory}/region-tiles")
     set(previous "")
     foreach(step serial publish stop resume play)
-        add_test(NAME ludus_region_${step} COMMAND ludus_region_replay ${step} "${CMAKE_CURRENT_BINARY_DIR}")
+        add_test(NAME ludus_region_${step} COMMAND ludus_region_replay ${step} "${directory}")
         set_tests_properties(ludus_region_${step} PROPERTIES LABELS "unit;world-demo;procedural" TIMEOUT 30
             FIXTURES_SETUP region_${step} FIXTURES_REQUIRED "${previous}")
         list(APPEND previous region_${step})
