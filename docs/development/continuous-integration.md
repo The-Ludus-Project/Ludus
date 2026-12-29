@@ -286,16 +286,27 @@ layer. They were one step of **Development and SDK**, which took 138 of that job
 170 minutes in batch 51098235001 and stopped at its first failing program. Each
 program is now a check in `scripts/ci/linux_vulkan.py`, so one run names every
 failing program, and **Development and SDK** reports without waiting for them.
-The complete renderer suite, about 105 minutes, runs last.
+The renderer suite runs last.
 
-The job installs its own SDK and restores the Development job's compiler and Conan
-caches without saving them. It fails on a validation message, on a missing success
+The complete renderer suite took 107 to 132 minutes in one process, which made this one of the
+longest batch jobs. Catch2's `--shard-count` and `--shard-index` options split its cases in
+two: this job runs the first half after its other programs, and **Vulkan renderer programs
+with validation layers** (`vulkan-renderer`) runs the second. That job uses the same
+plan with `--only shader-tools --only renderer-build --only renderer-pixels`, so it
+builds one test program and no SDK. `ci.yml` gives each job its `RENDERER_SHARD`;
+without one, `renderer-pixels` runs every case. In batch 52436951882 the halves were
+about 56 and 75 minutes. If they drift apart, compare the two **Validate the renderer
+programs** times before you change the split.
+
+The first job installs its own SDK. Both restore the Development job's compiler and Conan
+caches without saving them. A program fails on a validation message, on a missing success
 line, and, for the suites that must run completely, on a skipped case.
 
-Batches use this job only after the workflow change reaches `main`. Until then
-`main`'s **Development and SDK** job still runs these programs, so
+Batches use the second job only after the workflow change reaches `main`. Until then
+`main`'s **Vulkan pixels with validation layers** job runs the whole suite, so
 [develop health](#develop-health) accepts either job as evidence for it and prints
-both dispatches. Dispatch the one that runs the step that failed.
+both dispatches. Dispatch the one that runs the program or renderer case that failed; if
+you do not know which half runs a case, dispatch both.
 
 Only one batch is active. New `develop` commits do not cancel it or change its input.
 Concurrent scheduler ticks coalesce into at most one pending run. A tick that waited
@@ -1704,7 +1715,11 @@ cache keys add a commit suffix, which permits refreshed snapshots after restorin
 a compatible older cache. Compiler caches are separated by
 preset and configuration (ordinary, editor). The **PCH build** job compiles without a
 cache: uncached builds took 6-10 minutes, while its cache held 2.1 GB of the
-repository's 10 GB. CMake honors
+repository's 10 GB. Each saved cache starts from the previous one, so `native-setup`
+limits a Linux compiler cache to 1.5 GB and `macos-setup` limits the macOS one to
+500 MB; both keep the most recently used objects. One Editor build takes 0.3 to 0.6 GB.
+Before the Linux limit, `develop`'s Editor cache grew to ccache's default of 5 GiB, and
+saving the next copy evicted the caches of the batch. CMake honors
 `LUDUS_ENABLE_CCACHE=1` from the environment for native builds; browser presets
 keep their separate cache policy. The native setup action installs ccache.
 
@@ -1747,7 +1762,7 @@ request, often the fix, reuses them. A failure before the build (for example in
 the native setup's initial Editor build) saves nothing for that commit. The
 **Prune superseded develop caches** job then keeps the newest entry of each family
 on `develop`, with the same rules and `actions: write` scope as the batch's
-pruning job, so `develop` holds about one Editor compiler cache (about 830 MB) and
+pruning job, so `develop` holds about one Editor compiler cache (at most 1.5 GB) and
 one Conan cache. The workflow validates nothing and reports no required check.
 
 ### Shared shader stages
