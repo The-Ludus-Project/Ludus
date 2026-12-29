@@ -274,14 +274,15 @@ public:
     [[nodiscard]] foundation::uint64 GetEvaluationCount() const noexcept;
 
 private:
+    /// One reused evaluation. It stays valid while Revision equals the revision that the source reports.
     struct Entry final
     {
-        content::ResourceId Entity{};
-        content::Digest Revision{};
-        foundation::uint64 Generation = 0;
-        foundation::uint64 SourceId = 0;
-        EvaluatedWorldScreen Evaluation;
-        bool IsCoveredSideFlipped = false;
+        content::ResourceId Entity{};      ///< World entity that owns the screen.
+        content::Digest Revision{};        ///< Shape revision that Evaluation was made from.
+        foundation::uint64 Generation = 0; ///< Changes with every evaluation of this entity.
+        foundation::uint64 SourceId = 0;   ///< Renderer source ID of the screen.
+        EvaluatedWorldScreen Evaluation;   ///< Boundaries in the screen's local frame.
+        bool IsCoveredSideFlipped = false; ///< Whether a half-plane covers its negative side.
     };
 
     [[nodiscard]] foundation::usize findEntry(std::string_view entity) const noexcept;
