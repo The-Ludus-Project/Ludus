@@ -8830,8 +8830,8 @@ SDK's previous shaders, with a uniform direction for every environment.
 The numbers are linear RGB root-mean-square errors against 4,096 samples with an
 independent seed, averaged over four seeds. They come from lavapipe (llvmpipe, LLVM
 20.1.2, Mesa 25.2.8, Ubuntu 24.04.5), where the shaders run on the CPU and time is
-whole-frame time: lavapipe's pass timestamps leave out compute work. No physical GPU
-has been timed. A constant environment gives bit-identical accumulated radiance before
+whole-frame time: lavapipe's pass timestamps leave out compute work. Physical GPU
+runs are tracked in the [coverage ledger](gpu-coverage-ledger.md). A constant environment gives bit-identical accumulated radiance before
 and after.
 
 ![Six renders of a room under a sun-and-sky map, top, and the sky alone, bottom. Left, uniform directions: scattered bright pixels and no sun shadow. Middle, importance sampling: a clear sun shadow with fine noise. Right, the 4,096-sample reference.](../assets/renderer/environment-importance-sampling.png)
