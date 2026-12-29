@@ -2477,15 +2477,22 @@ bool RendererWorkspace::OpenSourceInCodeEditor()
     }
     if (mDocument.IsBuiltIn() == true || mDocument.IsDirty() == true)
     {
-        const QMessageBox::StandardButton answer = QMessageBox::question(
-            this,
+        QMessageBox confirmation(
+            QMessageBox::Question,
             QStringLiteral("Open in Code Editor"),
             mDocument.IsBuiltIn() == true
                 ? QStringLiteral("Create an editable project copy before opening this source in your code editor?")
                 : QStringLiteral("Save the graph and source changes before opening this file in your code editor?"),
-            QMessageBox::Save | QMessageBox::Cancel,
-            QMessageBox::Save);
-        if (answer != QMessageBox::Save)
+            QMessageBox::Cancel,
+            this);
+        // A built-in graph is copied into the project, not saved, so the two cases name different actions.
+        QPushButton* proceed = confirmation.addButton(
+            mDocument.IsBuiltIn() == true ? QStringLiteral("Create Copy and Open") : QStringLiteral("Save and Open"),
+            QMessageBox::AcceptRole);
+        proceed->setObjectName(QStringLiteral("rendererOpenSourceConfirm"));
+        confirmation.setDefaultButton(proceed);
+        static_cast<void>(confirmation.exec());
+        if (confirmation.clickedButton() != proceed)
         {
             return false;
         }

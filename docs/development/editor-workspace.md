@@ -95,7 +95,8 @@ default. When the project has no default graph, it uses the built-in graph.
 **Render Graphs** groups files by their containing directory. Expand a folder
 to open a graph. Search matches the full relative path and expands matching
 folders. Clear the search to restore the previous expansion state. Graphs at
-the project root appear directly under **Render Graphs**.
+the project root appear directly under **Render Graphs**. When no document
+matches, the Project Explorer says so below the tree.
 
 To remove a whole package, right-click its folder or one of its graph files
 and choose **Remove Render Graph Folder**. Check the folder path in the

@@ -2017,15 +2017,18 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             this,
             &WorldWorkspace::toggleEntityVisibility);
     connect(mDeleteEntities, &QAction::triggered, this, [this]() {
-        const QMessageBox::StandardButton answer =
-            QMessageBox::question(this,
-                                  QStringLiteral("Delete Entities"),
-                                  QStringLiteral("Delete %1 selected entities? Undo can restore them. References from "
-                                                 "surviving entities must be cleared first.")
-                                      .arg(mSelectedEntities.size()),
-                                  QMessageBox::Yes | QMessageBox::Cancel,
-                                  QMessageBox::Cancel);
-        if (answer != QMessageBox::Yes)
+        QMessageBox confirmation(QMessageBox::Question,
+                                 QStringLiteral("Delete Entities"),
+                                 QStringLiteral("Delete %1 selected entities? Undo can restore them. References from "
+                                                "surviving entities must be cleared first.")
+                                     .arg(mSelectedEntities.size()),
+                                 QMessageBox::Cancel,
+                                 this);
+        QPushButton* remove = confirmation.addButton(QStringLiteral("Delete"), QMessageBox::DestructiveRole);
+        remove->setObjectName(QStringLiteral("worldDeleteConfirm"));
+        confirmation.setDefaultButton(QMessageBox::Cancel);
+        static_cast<void>(confirmation.exec());
+        if (confirmation.clickedButton() != remove)
         {
             return;
         }

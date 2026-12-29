@@ -2147,7 +2147,10 @@ TEST_CASE("World selection uses native toggle range and Select All shortcuts", "
     QTimer::singleShot(0, []() {
         QMessageBox* confirmation = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         REQUIRE(confirmation != nullptr);
-        confirmation->button(QMessageBox::Yes)->click();
+        QPushButton* removeOrNull = confirmation->findChild<QPushButton*>(QStringLiteral("worldDeleteConfirm"));
+        REQUIRE(removeOrNull != nullptr);
+        CHECK(removeOrNull->text() == QStringLiteral("Delete"));
+        removeOrNull->click();
     });
     REQUIRE(view.findChild<QAction*>(QStringLiteral("worldDelete"))->isEnabled() == true);
     QTest::keySequence(listOrNull, QKeySequence(QKeySequence::Delete));
