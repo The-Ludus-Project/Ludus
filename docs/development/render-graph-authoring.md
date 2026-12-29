@@ -15248,7 +15248,7 @@ opened from the Project Explorer.
 
 Only the space between tokens changes. Each cursor and selection stays with its
 code, folds and scroll position are kept, and one Undo restores the previous
-layout. Formatting never saves a file or runs on Save.
+layout. The two commands leave the file on disk unchanged.
 
 When a selection starts or ends inside a statement, nothing changes and a menu
 opens at the selection. **Expand to Statement** and **Select Enclosing
@@ -15283,6 +15283,35 @@ debounced. Source editing itself requires no compiler or language server.
 Extreme single-line files remain a known Qt layout performance limit; the
 ordinary-line and plain-Qt comparison probes are opt-in `[.benchmark]` tests in
 `ludus_code_editor_tests`.
+
+##### Automatic shader formatting
+
+In the desktop editor, right-click a shader and open **Automatic formatting
+(LUSL)** or **Automatic formatting (Slang)**. These preferences are personal
+and independent for each language. Start with **Modified functions** if you
+want to keep reviews focused on the code you changed.
+
+| Format on Save | What changes |
+| --- | --- |
+| Off (default) | Save your text as written. |
+| Modified regions | Format edited statements and adjacent assignment rows in the same alignment group. |
+| Modified functions | Format changed functions, structures and global declarations, including their attributes and leading documentation. |
+| Entire document | Format the whole edited source. |
+
+Save compares the draft with the last successful save or accepted load. Undoing
+all edits or deleting a whole function leaves the surviving functions alone in
+the two modified scopes. A graph save covers dirty shader files even after you
+close their tabs. If a style error, incomplete statement or timeout prevents
+formatting, **Saved without formatting** means the editor wrote your original
+draft. Fix the reported problem and run **Format Document** to retry. A disk
+conflict still requires resolution before the editor can write.
+
+Enter continues a documentation prefix or indents a hanging call locally.
+Enable **Format statement on ;** or **Format block on }** to request a
+background edit after a short typing pause. These switches start off. The
+editor ignores loop separators, comments, strings, initializer braces and
+pasted punctuation. Keep typing to supersede a pending edit. Undo reverses
+a finished background edit separately from the keystroke.
 
 ### Create a shared shader file
 
