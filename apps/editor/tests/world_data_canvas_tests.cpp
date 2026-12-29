@@ -436,6 +436,17 @@ struct KnifeExperiment final
         const renderer::VirtualDetectorCell partial = measure(1, true);
         CHECK(partial.IsDirectVisible == slit.IsDirectVisible);
         CHECK(partial.RelativePower != slit.RelativePower);
+        // Clear only the predicate. The untagged screen is already present in the visibility scene.
+        QComboBox* tagOrNull = Editor.findChild<QComboBox*>(QStringLiteral("worldDataTag"));
+        REQUIRE(tagOrNull != nullptr);
+        tagOrNull->setCurrentIndex(0);
+        Q_EMIT tagOrNull->activated(0);
+        REQUIRE(Editor.Apply() == true);
+        const renderer::VirtualDetectorCell all = measure(2, false);
+        CHECK(all.RelativePower == slit.RelativePower);
+        REQUIRE(Document.Undo() == true);
+        const renderer::VirtualDetectorCell tagged = measure(1, true);
+        CHECK(tagged.RelativePower == partial.RelativePower);
         REQUIRE(World.Document.Detach(World.Left, error, KNIFE_TAG) == true);
         const renderer::VirtualDetectorCell direct = measure(0, true);
         CHECK(direct.RelativePower == 1);
@@ -543,6 +554,12 @@ void ExerciseCanvas(bool isKnife)
     {
         CHECK(getColumn(0) == QColor(Qt::black));
     }
+    else
+    {
+        const QColor missing = getColumn(0);
+        CHECK(missing.red() > missing.green());
+        CHECK(missing.blue() > missing.green());
+    }
 
     // Map from the input's own node menu.
     REQUIRE(workspace.SelectNode(ROOT_GRAPH,
@@ -561,8 +578,9 @@ void ExerciseCanvas(bool isKnife)
         const auto select = [&](const QString& name, const QString& value) {
             QComboBox* boxOrNull = editor.findChild<QComboBox*>(name);
             REQUIRE(boxOrNull != nullptr);
+            // A component change repopulates its kind choices after the activation event returns.
+            REQUIRE(QTest::qWaitFor([&]() { return boxOrNull->findData(value) >= 0; }) == true);
             const int32 index = boxOrNull->findData(value);
-            REQUIRE(index >= 0);
             boxOrNull->setCurrentIndex(index);
             Q_EMIT boxOrNull->activated(index);
         };
