@@ -101,6 +101,8 @@ public:
     ~RenderPreview() override;
     // Reject malformed private snapshots before touching fixed GPU handle arrays.
     [[nodiscard]] bool SetScene(const RenderScene& scene);
+    /// Note that the scene also shows this World state, without another extraction.
+    void SetSourceWorld(const QSharedPointer<const WorldDocument>& world);
     /// Show a Sequencer sample without changing the World or the scene. An empty sample shows the World again.
     /// Transforms, visibility and camera change together under one revision, so no image mixes two samples.
     void SetSequencePreview(const SequencePreviewSample& sample);
@@ -628,6 +630,8 @@ Q_SIGNALS:
     /// Emitted on the GUI thread even when no device or rendered frame is ready.
     void DrawableSizeChanged(const QSize& size);
     void Changed();
+    /// Scene().SourceWorld changed, also when the new World state looks the same.
+    void SourceWorldChanged();
     /// The bake state for the current extraction changed, even when a project graph draws the image.
     void ProbeBakeChanged();
     void NavigationChanged();

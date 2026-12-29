@@ -3075,12 +3075,18 @@ def command_install_sdk(args: argparse.Namespace) -> int:
     run([consumer_build / "gameplay_agents" / "ludus_world_agent_replay"], cwd=root, env=tool_env(root))
     run([consumer_build / "gameplay_agents" / "waypoints" / "ludus_gameplay_waypoint_replay"],
         cwd=root, env=tool_env(root))
+    wardrobe = consumer_build / "human_wardrobe"
+    for phase in ("cook", "reopen"):
+        run([wardrobe / "ludus_human_wardrobe_replay", phase,
+             root / "tests/scenes/characters/neutral-human", wardrobe], cwd=root, env=tool_env(root))
     cell_fixture = consumer_build / "gameplay_agents"
     for phase in ("cook", "play"):
         run([cell_fixture / "ludus_building_replay", phase, cell_fixture], cwd=root, env=tool_env(root))
     for phase in ("cook", "play"):
         run([cell_fixture / "ludus_assembly_replay", phase, cell_fixture], cwd=root, env=tool_env(root))
         run([cell_fixture / "ludus_collar_replay", phase, cell_fixture], cwd=root, env=tool_env(root))
+    for phase in ("serial", "publish", "stop", "resume", "play"):
+        run([cell_fixture / "ludus_region_replay", phase, cell_fixture / "region-replay"], cwd=root, env=tool_env(root))
     run([cell_fixture / "ludus_world_cell_replay", cell_fixture], cwd=root, env=tool_env(root))
     run([consumer_build / "gameplay_agents" / "ludus_world_checkpoint_replay",
          root / "apps/world_demo/tests/checkpoints"], cwd=root, env=tool_env(root))

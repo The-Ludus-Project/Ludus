@@ -313,11 +313,12 @@ def verify_cycle_package(argv):
 
 
 def verify_play_start(argv):
-    """Run a recorded Play snapshot from its launched spawn and check the first frame's eye."""
+    """Run a recorded Play snapshot from its launched spawn and check the first frame's eye and optional switch target."""
     parser = argparse.ArgumentParser(description=verify_play_start.__doc__)
     parser.add_argument("--player", type=lambda value: Path(value).resolve(), required=True)
     parser.add_argument("--snapshot", type=lambda value: Path(value).resolve(), required=True)
     parser.add_argument("--spawn", required=True)
+    parser.add_argument("--target", choices=sorted(LAMPS))
     args = parser.parse_args(argv)
     run = subprocess.run([str(args.player), str(args.snapshot), args.spawn, "--verify-fixture"],
                          cwd=args.snapshot.parent, capture_output=True, text=True, timeout=180)
@@ -328,6 +329,15 @@ def verify_play_start(argv):
     expected = LOOKOUT_EYE if args.spawn == LOOKOUT else (0, 1.6, 0)
     if max(abs(start[i] - expected[i]) for i in range(3)) > .02:
         raise RuntimeError(f"Play from {args.spawn} started at {start}, expected {expected}")
+    if args.target is not None:
+        _, ids = read_source_ids(args.snapshot)
+        other = next(key for key in LAMPS if key != args.target)
+        attempts, lights = check_switch_run(output, ids, args.target)
+        if any(attempt[2] == ids[other] for attempt in attempts):
+            raise RuntimeError(f"The switch changed {other}, which the snapshot does not bind")
+        print(f"Play snapshot {args.snapshot.name} | spawn {args.spawn} start={start[:3]} "
+              f"switch -> {args.target} attempts={[attempt[3] for attempt in attempts]} lights={lights}", flush=True)
+        return
     print(f"Play snapshot {args.snapshot.name} | spawn {args.spawn} start={start[:3]}", flush=True)
 
 

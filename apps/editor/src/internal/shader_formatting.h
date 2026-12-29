@@ -11,10 +11,12 @@ class CodeDocumentController;
 class CodeDocumentTab;
 class CodeEditor;
 class CodeFormatter;
+class ShaderTyping;
 
 /// Where one shader view's source lives and which tooling formats it. All paths are absolute.
 struct ShaderFormatContext final
 {
+    [[nodiscard]] bool operator==(const ShaderFormatContext&) const = default;
     QString ProjectRoot; ///< Owning project; style files above it are ignored.
     QString SourcePath;  ///< Authored path, which need not exist yet.
     QString ToolingRoot; ///< Checkout or package that holds scripts/python/ludus_tools.
@@ -57,6 +59,9 @@ public:
     void UpdateAvailability(bool isReady = true);
     /// Stop a running Slang request and retain the source.
     void Cancel();
+    /// Cancel typing and prepare a project file for the normal, synchronous save transaction.
+    /// Returns a warning to show after the write, or an empty string on success.
+    [[nodiscard]] QString PrepareSave(const QByteArray& saved);
 
 Q_SIGNALS:
     /// The outcome of a command, or its progress, for the view's status area.
@@ -74,6 +79,7 @@ private:
     const ShaderFormatHost& mHost;
     const CodeDocumentTab* mTabOrNull;
     CodeFormatter* mSlangFormatter;
+    ShaderTyping* mTyping;
 };
 
 /// Formats the shader files that open in the code editor area without a render graph. GUI thread only.

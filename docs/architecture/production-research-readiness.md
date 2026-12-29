@@ -13,6 +13,27 @@ The review follows selected paths through the Editor, runtime, renderer,
 host tools and installed consumers. It includes small host-side probes.
 It gives no engine-wide release verdict and changes no CI gates.
 
+## What remains
+
+As of 2026-12-29, fixes for all 13 follow-ups below (#4253 to #4265) are
+merged into `develop`. [#4259](https://github.com/The-Ludus-Project/Ludus/issues/4259)
+and [#4262](https://github.com/The-Ludus-Project/Ludus/issues/4262) still wait
+for validation evidence. The tables keep the original findings and acceptance
+as a record. Read the linked issues for current state.
+
+Each decision still needs its end-to-end proof.
+
+- **Production:** trials with people who are new to Ludus, in
+  [#1609](https://github.com/The-Ludus-Project/Ludus/issues/1609). The
+  [starter and second-app evidence](playable-world-workflow.md#starter-and-second-app-evidence)
+  covers macOS on Metal without participants.
+- **Research:** two independent opacity runs on a physical GPU, in
+  [#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632). The repaired
+  benchmark rejects invalid data, but has no physical result yet.
+
+These are the [current outcomes](../wiki/contribute/index.md#current-outcomes)
+for choosing work.
+
 ## Where to spend the next review
 
 Before these follow-ups, [Ludus Kanban](https://github.com/orgs/The-Ludus-Project/projects/1)

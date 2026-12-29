@@ -510,8 +510,8 @@ finishes in about 0.1 to 0.2 s, so a packaged library would add a per-platform
 binary to save time nobody waits for. It would also leave most of the cost in
 place, because Python starts for each request. Formatting while typing (SF7)
 changes that. At 40 ms for 82 KiB, the library alone already misses the
-full-document budget below, so SF7 needs a persistent adapter **and** ranges
-before it can format Slang automatically.
+full-document budget below, so reaching the proposed warm latency targets would need a persistent adapter
+and a printer that lays out only the selected range.
 
 Repeat the measurement on an idle machine. The `--llvm-prefix` option needs the
 LLVM development package and is optional.
@@ -575,6 +575,19 @@ Slang block comment, the marks inside it change; that edit places cursors by
 offset.
 
 ## Automatic formatting
+
+**Desktop implementation (SF7).** [Automatic shader formatting](../development/render-graph-authoring.md#automatic-shader-formatting)
+is opt-in. The parser partitions both snapshots by syntax unit before the
+bounded sequence diff. Only surviving changed units contribute ranges.
+The two-worker pool uses a 35 ms quiet period for typing and a shared
+750 ms deadline per save. The synchronous host waits for its worker without
+dispatching nested UI events. The worker has no access to the live document.
+One failed graph layout discards all proposed layouts for that save.
+
+The Slang adapter still starts a process on the worker and lays out the whole
+source before selecting gaps. This keeps process startup off the typing path.
+It does not establish the warm formatter throughput targets below. The browser
+retains local Enter handling and explicit LUSL commands.
 
 Enter computes local indentation immediately, including hanging calls and
 documentation prefixes. It never requires a formatter process. On `;` format
