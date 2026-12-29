@@ -4,6 +4,7 @@
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/sequence_framing.h"
+#include "internal/sequence_scene_adapter.h"
 #include "internal/sequence_time_text.h"
 #include "internal/sequence_timeline_view.h"
 #include "internal/viewport_object_interaction.h"
@@ -23,6 +24,7 @@
 #include <ludus/graphics/rhi/rhi.h>
 
 #include <ludus/platform/entropy.h>
+#include <ludus/runtime/sequence_capture/plan.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -342,6 +344,68 @@ public:
     WorldSequenceTimeline Timeline;
 };
 
+/// Reopen the editor's saved document and compare quarter-second seeks with the export plan.
+void CheckCaptureSamples(TimelineFixture& inoutFixture, const QString& subject = {})
+{
+    namespace capture = ludus::runtime::sequence_capture;
+    using Status = capture::SequenceCaptureStatus;
+    const sequence::SequenceDocument saved = inoutFixture.Save();
+    inoutFixture.OpenClip("clip.luseq.json");
+    RenderPreview& preview = inoutFixture.Preview();
+    SequenceSceneAdapter adapter;
+    adapter.Capture(inoutFixture.World, preview.Scene(), saved.World);
+    sequence::SequenceDefinitionView definition;
+    REQUIRE(sequence::TryMakeSequenceDefinition(saved, definition) == sequence::SequenceContentStatus::Success);
+    capture::SequenceCapturePlan plan;
+    capture::SequenceCaptureDiagnostic diagnostic;
+    constexpr uint32 RATE = 4;
+    const capture::SequenceCaptureSettings settings
+    {
+        .Rate = {RATE, 1},
+        .Width = 320,
+        .Height = 180,
+        .Limits = sequence::GetSequenceContentLimits(),
+    };
+    REQUIRE(capture::TryPrepareSequenceCapture(definition.GetDefinition(),
+                                               adapter.GetCatalog(),
+                                               settings,
+                                               plan,
+                                               diagnostic) == Status::Success);
+    QComboBox& view = inoutFixture.Find<QComboBox>("worldSequenceCameraView");
+    view.setCurrentIndex(1);
+    Q_EMIT view.activated(1);
+    REQUIRE(preview.IsShowingSequenceCamera() == true);
+    ludus::foundation::Array<sequencer::SequenceTargetOverride> overrides;
+    REQUIRE(overrides.TryResize(plan.GetScene().GetOverrideCount()) == true);
+    // New clips keep the key at two seconds inside the half-open playback range.
+    REQUIRE(plan.GetFrameCount() == 2 * RATE + 1);
+    for (uint64 ordinal = 0; ordinal < plan.GetFrameCount(); ++ordinal)
+    {
+        CAPTURE(ordinal);
+        inoutFixture.Seek(QStringLiteral("%1 t").arg(ordinal * SECOND / RATE));
+        capture::SequenceCaptureFrame frame;
+        REQUIRE(capture::TryGetSequenceCaptureFrame(plan, ordinal, frame) == Status::Success);
+        CHECK(frame.Camera.Pose == preview.GetVisibleCameraSample().Pose);
+        if (subject.isEmpty() == false)
+        {
+            REQUIRE(capture::TryExtractSequenceCaptureOverrides(plan,
+                                                                ordinal,
+                                                                {overrides.GetData(), overrides.GetSize()}) ==
+                    Status::Success);
+            bool hasSubject = false;
+            for (const sequencer::SequenceTargetOverride& pose : overrides)
+            {
+                if (pose.TargetIndex == adapter.FindTarget(subject))
+                {
+                    hasSubject = true;
+                    CHECK(pose.LocalToWorld == inoutFixture.Sampled(subject));
+                }
+            }
+            CHECK(hasSubject == true);
+        }
+    }
+}
+
 /// Answer the next modal prompt; an empty optional presses Escape.
 void AnswerPrompt(QObject& inoutContext, const QString& text, bool isAccepted)
 {
@@ -477,6 +541,7 @@ TEST_CASE("A generated middle pose previews, compares and commits as one edit",
     const QString cube = fixture.Place(QStringLiteral("Cube"), {});
     fixture.Open(cube);
     fixture.Timeline.CreateSequence();
+    fixture.Trigger("worldSequenceAddCamera");
     fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0, 0, 0});
     fixture.PoseKey(QStringLiteral("2 s"), QStringLiteral("position"), {4, 0, 0});
     const uint64 track = TrackOf(fixture.Save(), sequencer::SequenceChannel::Translation).TrackId;
@@ -488,8 +553,6 @@ TEST_CASE("A generated middle pose previews, compares and commits as one edit",
     bool hasCandidate = false;
     bool hasOriginal = false;
     bool hasRetainedComparison = false;
-    const QString screenshot = qEnvironmentVariable("LUDUS_SEQUENCE_GENERATOR_SCREENSHOT");
-    bool hasSavedImage = screenshot.isEmpty();
     QTimer::singleShot(0, &fixture.Timeline, [&]() {
         QWidget* dialogOrNull = QApplication::activeModalWidget();
         if (dialogOrNull == nullptr)
@@ -505,11 +568,6 @@ TEST_CASE("A generated middle pose previews, compares and commits as one edit",
         preview.click();
         report = fixture.Find<QLabel>("sequenceGeneratorReport").text();
         hasCandidate = apply.isEnabled() == true && fixture.Sampled(cube).Translation.Y == 3;
-        if (screenshot.isEmpty() == false)
-        {
-            dialogOrNull->adjustSize();
-            hasSavedImage = dialogOrNull->grab().save(screenshot);
-        }
         compare.click();
         hasOriginal = fixture.Sampled(cube).Translation.Y == 0;
         controls.appendPlainText(QStringLiteral("2 s: 5, 0, 0"));
@@ -530,7 +588,6 @@ TEST_CASE("A generated middle pose previews, compares and commits as one edit",
     fixture.Trigger("worldSequenceGenerate");
     INFO(report.toStdString());
     REQUIRE(hasCandidate == true);
-    CHECK(hasSavedImage == true);
     CHECK(hasOriginal == true);
     CHECK(hasRetainedComparison == true);
     CHECK(fixture.Sampled(cube).Translation.Y == 3);
@@ -553,6 +610,7 @@ TEST_CASE("A generated middle pose previews, compares and commits as one edit",
     CHECK(fixture.Sampled(cube).Translation.X == 0);
     fixture.Seek(QStringLiteral("2 s"));
     CHECK(fixture.Sampled(cube).Translation.X == 4);
+    CheckCaptureSamples(fixture, cube);
 }
 
 TEST_CASE("Anticipation stays within its lead and pins the main motion",
@@ -562,6 +620,7 @@ TEST_CASE("Anticipation stays within its lead and pins the main motion",
     const QString cube = fixture.Place(QStringLiteral("Cube"), {});
     fixture.Open(cube);
     fixture.Timeline.CreateSequence();
+    fixture.Trigger("worldSequenceAddCamera");
     fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {-2, 0, 0});
     fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("position"), {0, 0, 0});
     fixture.PoseKey(QStringLiteral("2 s"), QStringLiteral("position"), {5, 0, 0});
@@ -612,6 +671,88 @@ TEST_CASE("Anticipation stays within its lead and pins the main motion",
     CHECK(fixture.Sampled(cube).Translation.X == Catch::Approx(2.5));
     fixture.Trigger("worldSequenceUndoKey");
     CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{0, SECOND, 2 * SECOND});
+    fixture.Trigger("worldSequenceRedoKey");
+    CheckCaptureSamples(fixture, cube);
+}
+
+TEST_CASE("A held arc previews distance timing and refuses a low crossing before replacement",
+          "[editor][world][sequence-timeline][generator]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    fixture.Trigger("worldSequenceAddCamera");
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("2 s"), QStringLiteral("position"), {8, 0, 0});
+    fixture.Seek(QStringLiteral("0.5 s"));
+    fixture.SelectRow(SequenceItemKind::Track, QStringLiteral("Position"));
+    QToolButton& edit = fixture.Find<QToolButton>("worldSequenceEditMenu");
+    Q_EMIT edit.menu()->aboutToShow();
+    QString report;
+    bool hasRejected = false;
+    bool hasRetained = false;
+    math::Vector3 authored;
+    math::Vector3 uniform;
+    QTimer::singleShot(0, &fixture.Timeline, [&]() {
+        QWidget* dialogOrNull = QApplication::activeModalWidget();
+        if (dialogOrNull == nullptr)
+        {
+            return;
+        }
+        QComboBox& mode = fixture.Find<QComboBox>("sequenceGeneratorMode");
+        mode.setCurrentIndex(2);
+        fixture.Find<QLineEdit>("sequenceGeneratorDuration").setText(QStringLiteral("2 s"));
+        fixture.Find<QPlainTextEdit>("sequenceControls")
+            .setPlainText(QStringLiteral("0 s: 0, 0, 0\n0.25 s: 0, 0, 0\n0.5 s: 0.25, 0.25, 0\n1 s: 4, 2, 0\n"
+                                         "1.5 s: 7.75, 0.25, 0\n1.75 s: 8, 0, 0\n2 s: 8, 0, 0"));
+        QPushButton& preview = fixture.Find<QPushButton>("sequenceGeneratePreview");
+        QPushButton& apply = fixture.Find<QPushButton>("sequenceGenerateApply");
+        QLabel& message = fixture.Find<QLabel>("sequenceGeneratorReport");
+        QLineEdit& clearance = fixture.Find<QLineEdit>("sequenceGeneratorClearance");
+        preview.click();
+        authored = fixture.Sampled(cube).Translation;
+        mode.setCurrentIndex(3);
+        preview.click();
+        uniform = fixture.Sampled(cube).Translation;
+        mode.setCurrentIndex(2);
+        clearance.setText(QStringLiteral("3.75, 4.25, 3"));
+        preview.click();
+        hasRejected = apply.isEnabled() == false && message.text().contains(QStringLiteral("Control")) == true &&
+                      message.text().contains(QStringLiteral("ticks")) == true;
+        hasRetained = fixture.Sampled(cube).Translation == uniform;
+        clearance.setText(QStringLiteral("3.75, 4.25, 1.8"));
+        preview.click();
+        report = message.text();
+        if (apply.isEnabled() == true)
+        {
+            apply.click();
+        }
+        else
+        {
+            dialogOrNull->close();
+        }
+    });
+    fixture.Trigger("worldSequenceGenerate");
+    INFO(report.toStdString());
+    CHECK(hasRejected == true);
+    CHECK(hasRetained == true);
+    CHECK(authored.X == Catch::Approx(0.25));
+    CHECK(uniform.X > authored.X);
+    CHECK(fixture.Sampled(cube).Translation == authored);
+    CheckCaptureSamples(fixture, cube);
+    fixture.Seek(QStringLiteral("1 s"));
+    CHECK(fixture.Sampled(cube).Translation.Y == Catch::Approx(2));
+    for (const uint64 tick :
+         {SECOND / 4 - 1, SECOND / 4, SECOND / 4 + 1, 7 * SECOND / 4 - 1, 7 * SECOND / 4, 7 * SECOND / 4 + 1})
+    {
+        fixture.Seek(QStringLiteral("%1 t").arg(tick));
+        const math::Vector3 position = fixture.Sampled(cube).Translation;
+        CHECK(position.X >= 0);
+        CHECK(position.X <= 8);
+        CHECK(position.X == Catch::Approx(tick < SECOND ? 0 : 8).margin(0.00001));
+        CHECK(position.Y == Catch::Approx(0).margin(0.00001));
+    }
 }
 
 TEST_CASE("Camera travel retimes both endpoints and undoes as one edit",
@@ -677,6 +818,8 @@ TEST_CASE("Camera travel retimes both endpoints and undoes as one edit",
     const sequence::SequenceDocument restored = fixture.Save();
     CHECK(KeyTicks(restored, position) == KeyTicks(before, position));
     CHECK(KeyTicks(restored, rotation) == KeyTicks(before, rotation));
+    fixture.Trigger("worldSequenceRedoKey");
+    CheckCaptureSamples(fixture);
 }
 
 TEST_CASE("A subject-local camera samples translation and turning and requires explicit regeneration",
@@ -756,6 +899,8 @@ TEST_CASE("A subject-local camera samples translation and turning and requires e
     CHECK(error() < 0.0001);
     fixture.Trigger("worldSequenceUndoKey");
     CHECK(error() == Catch::Approx(1).margin(0.0001));
+    fixture.Trigger("worldSequenceRedoKey");
+    CheckCaptureSamples(fixture, cube);
 }
 
 TEST_CASE("Visibility keys gate an existing direct light only in the posed scene",
@@ -1928,6 +2073,54 @@ TEST_CASE("The offscreen viewport presents tracked samples and keeps the last im
 
     // Seeking back reaches the same image as arriving there the first time.
     fixture.Seek(QStringLiteral("0 s"));
+    REQUIRE(waitForRevision() == true);
+    CHECK(grab() == low);
+
+    // A quick switch supersedes a pending candidate. A rejected revision leaves both views available.
+    fixture.SelectRow(SequenceItemKind::Track, QStringLiteral("Position"));
+    QToolButton& edit = fixture.Find<QToolButton>("worldSequenceEditMenu");
+    Q_EMIT edit.menu()->aboutToShow();
+    bool hasRestored = false;
+    bool hasPresented = false;
+    bool hasKept = false;
+    const QString screenshot = qEnvironmentVariable("LUDUS_SEQUENCE_GENERATOR_SCREENSHOT");
+    bool hasSavedImage = screenshot.isEmpty();
+    QTimer::singleShot(0, &fixture.Timeline, [&]() {
+        QWidget* dialogOrNull = QApplication::activeModalWidget();
+        if (dialogOrNull == nullptr)
+        {
+            return;
+        }
+        QPlainTextEdit& controls = fixture.Find<QPlainTextEdit>("sequenceControls");
+        QPushButton& generate = fixture.Find<QPushButton>("sequenceGeneratePreview");
+        QCheckBox& original = fixture.Find<QCheckBox>("sequenceGeneratorOriginal");
+        QLabel& shown = fixture.Find<QLabel>("sequenceGeneratorPresentation");
+        controls.setPlainText(QStringLiteral("0 s: 5, 3, 0\n0.5 s: 5, 0, 0\n1 s: 5, -3, 0"));
+        generate.click();
+        original.click();
+        hasRestored = waitForRevision() == true && grab() == low;
+        original.click();
+        hasPresented = waitForRevision() == true && grab() == high &&
+                       QTest::qWaitFor([&]() { return shown.text().startsWith(QStringLiteral("Showing")); });
+        if (screenshot.isEmpty() == false)
+        {
+            dialogOrNull->adjustSize();
+            hasSavedImage = dialogOrNull->grab().save(screenshot);
+        }
+        controls.appendPlainText(QStringLiteral("1 s: 5, 0, 0"));
+        generate.click();
+        original.click();
+        hasKept = waitForRevision() == true && grab() == low;
+        original.click();
+        hasKept = hasKept == true && waitForRevision() == true && grab() == high &&
+                  fixture.Find<QPushButton>("sequenceGenerateApply").isEnabled() == false;
+        dialogOrNull->close();
+    });
+    fixture.Trigger("worldSequenceGenerate");
+    CHECK(hasRestored == true);
+    CHECK(hasPresented == true);
+    CHECK(hasKept == true);
+    CHECK(hasSavedImage == true);
     REQUIRE(waitForRevision() == true);
     CHECK(grab() == low);
 

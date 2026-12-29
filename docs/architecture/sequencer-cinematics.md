@@ -693,6 +693,12 @@ camera. Save the sequence to persist the keys. Relative motion is sampled only
 at the listed times. Add times around a tight turn, and explicitly regenerate
 after moving the subject.
 
+![Between poses with three timed positions and the last valid candidate displayed at revision 8](../assets/editor/sequence-generator.png)
+
+*The candidate replaces two keys with three. At zero seconds, choose
+**Compare original** to see the previous starting position without applying
+the edit. The revision line identifies the image already on screen.*
+
 ### Bake a timed path
 
 Travel converts distinct waypoints to a centripetal Catmull–Rom curve. Repeated
@@ -944,6 +950,13 @@ off at the cut. The other runs compare the center pixel of the first lit frame
 within 0.00001 linear RGB distance or inject a preparation failure before
 submission. This checks a direct light and independent images. It does not
 qualify asynchronous indirect lighting, browser export or other adapters.
+
+On software Vulkan (llvmpipe, Debian 13) at `e14a6c1b7`, each center channel
+measured 0.15915494 in the isolated, full and delayed post-cut frames, matching
+the diffuse response of 0.5 divided by π. The unlit control measured zero.
+The injected preparation failure left only the pre-cut frame in the manifest.
+The run started with an empty shader cache and used `GALLIVM_PERF=nopt` to
+reduce llvmpipe compilation time.
 
 ### Freeze and preflight
 
@@ -1225,6 +1238,20 @@ World**. Each case checks that the World document and file stay unchanged.
 The `[sequence-viewport]` case renders on the device: it checks that tracked poses
 reach the pixels, that a hidden object disappears and that the last image survives
 a failed edit. It needs `portable-raster`; the evidence so far is lavapipe.
+
+The generator tests reopen saved clips and compare nine quarter-second
+samples from the capture plan with the World preview. They cover a manually
+edited intermediate pose, anticipation, a held arc with clearance, camera
+retiming and a camera relative to a turning object. The two endpoint samples
+of the turn agree with the local offset. Halfway through the turn, the straight
+chord misses the four-metre radius by about 1.172 m. Add intermediate times
+for a closer fit. The Vulkan viewport test switches back to the original
+before a candidate is presented, compares both images again after an invalid
+edit and checks the restored image on cancellation.
+
+The anticipation trial still needs an author to compare editing time and
+corrections with manual keying, locate the first change and judge whether the
+comparison helps. Automated pose checks cannot answer those questions.
 
 These author trials from the SQ2 plan need people and have not been run: spatial
 motion traces and trajectory scrubbing, spatial markers, low-resolution scrubbing,

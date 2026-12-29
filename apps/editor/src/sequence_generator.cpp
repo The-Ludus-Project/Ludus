@@ -335,6 +335,7 @@ void WorldSequenceTimeline::generateKeys()
     budget.setValue(DEFAULT_BUDGET);
     layout.addRow(tr("Max keys"), &budget);
     QLineEdit clearance;
+    clearance.setObjectName(QStringLiteral("sequenceGeneratorClearance"));
     clearance.setPlaceholderText(tr("Optional · start X, end X, minimum Y"));
     layout.addRow(tr("Clearance (m)"), &clearance);
     QDoubleSpinBox amount;
