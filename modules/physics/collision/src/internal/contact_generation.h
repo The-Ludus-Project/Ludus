@@ -236,10 +236,19 @@ struct MeshSeparation final
     uint32 TriangleIndex = INVALID_TRIANGLE_INDEX; ///< Source index of the closest triangle.
 };
 
+/// Poses of the measured convex shape along its path, in the mesh's local frame.
+struct MeshSeparationPath final
+{
+    foundation::BorrowedView<const ContactShape> Poses{}; ///< Empty when the caller gives no path.
+    float64 Depth = 0.0;                                  ///< Reach past a plane that still counts as its near side.
+};
+
 /// @brief Find the smallest separation between a convex shape, posed in a mesh's local frame, and the mesh's
-/// triangles within `maxDistance`, ignoring internal-edge classification. Ties keep the first triangle visited.
+/// triangles within `maxDistance`, ignoring internal-edge classification. Triangles whose plane no pose of `path`
+/// crosses are left out. Ties keep the first triangle visited.
 void FindMeshSeparation(const TriangleMesh& mesh,
                         const ContactShape& convex,
+                        const MeshSeparationPath& path,
                         float64 maxDistance,
                         MeshSeparation& outSeparation) noexcept;
 } // namespace ludus::physics::collision::internal

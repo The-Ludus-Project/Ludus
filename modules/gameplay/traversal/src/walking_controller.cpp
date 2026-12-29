@@ -717,6 +717,106 @@ bool WalkingController::SetGroupPose(uint32 group, const ColliderGroupPose& pose
     return false;
 }
 
+WalkingController::StartStatus
+WalkingController::ReplaceGroups(BorrowedView<const uint32> groups,
+                                 BorrowedView<const StaticColliderInstance> instances) noexcept
+{
+    if (hasGeometry() == false)
+    {
+        return StartStatus::NoGeometry;
+    }
+    if (groups.IsValid() == false || instances.IsValid() == false)
+    {
+        return StartStatus::GeometryUnavailable;
+    }
+    for (const StaticColliderInstance& instance : instances)
+    {
+        bool isListed = false;
+        for (const uint32 group : groups)
+        {
+            isListed = isListed == true || group == instance.Group;
+        }
+        if (isListed == false || instance.PositionsMesh.IsValid() == false ||
+            instance.TriangleIndices.IsValid() == false ||
+            instance.TriangleIndices.GetSize() % TRIANGLE_CORNER_COUNT != 0)
+        {
+            return StartStatus::GeometryUnavailable;
+        }
+    }
+    Array<ColliderSet> candidates;
+    if (candidates.TryResize(groups.GetSize()) == false ||
+        mColliders.TryEnsureCapacity(mColliders.GetSize() + groups.GetSize()) == false)
+    {
+        return StartStatus::GeometryUnavailable;
+    }
+    for (usize index = 0; index < groups.GetSize(); ++index)
+    {
+        ColliderSet& candidate = candidates[index];
+        if (groups[index] == 0)
+        {
+            return StartStatus::GeometryUnavailable;
+        }
+        candidate.Group = groups[index];
+        const ColliderSet* currentOrNull = findGroupOrNull(groups[index]);
+        if (currentOrNull != nullptr)
+        {
+            candidate.Pose = currentOrNull->Pose;
+            candidate.InverseRotation = currentOrNull->InverseRotation;
+            candidate.IsEnabled = currentOrNull->IsEnabled;
+            candidate.HasNonIdentityPose = currentOrNull->HasNonIdentityPose;
+            candidate.HasRotation = currentOrNull->HasRotation;
+        }
+        const StartStatus cooked = cookSet(instances, candidate);
+        if (cooked != StartStatus::Ready)
+        {
+            return cooked;
+        }
+        if (mIsPlaced == true && candidate.IsEnabled == true)
+        {
+            Hit support;
+            Hit obstacle;
+            castSet(candidate, mCenterWorld, {}, ComputeHalfExtent(getBodyDimensions()), support, obstacle);
+            if (support.IsPenetrating == true || obstacle.IsPenetrating == true)
+            {
+                return StartStatus::BodyObstructed;
+            }
+        }
+    }
+    for (ColliderSet& candidate : candidates)
+    {
+        ColliderSet* currentOrNull = nullptr;
+        for (ColliderSet& set : mColliders)
+        {
+            currentOrNull = set.Group == candidate.Group ? &set : currentOrNull;
+        }
+        if (currentOrNull != nullptr)
+        {
+            *currentOrNull = Move(candidate);
+        }
+        else
+        {
+            // Capacity was reserved for every listed group, so this never allocates.
+            [[maybe_unused]] const bool isAdded = mColliders.TryAdd(Move(candidate));
+            LUDUS_ASSERT(isAdded == true);
+        }
+    }
+    const float64 previousLowestWorldY = mLowestWorldY;
+    refreshLowestWorldY();
+    mLowestWorldY = math::Min(previousLowestWorldY, mLowestWorldY);
+    return StartStatus::Ready;
+}
+
+bool WalkingController::GetBodyBox(math::Vector3d& outCenterWorld, math::Vector3d& outHalfExtentsMetres) const noexcept
+{
+    if (mIsPlaced == false)
+    {
+        return false;
+    }
+    outCenterWorld = mCenterWorld;
+    outHalfExtentsMetres = ComputeHalfExtent(getBodyDimensions());
+    return true;
+}
+
 WalkingController::Hit WalkingController::chooseNearest(const Hit& first, const Hit& second) noexcept
 {
     if (second.HasContact == false || first.IsPenetrating == true)

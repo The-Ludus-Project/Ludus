@@ -22,6 +22,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/physics/collision/collision_world.h>
@@ -38,6 +39,11 @@ using BodySlot = RigidWorldContinuous::BodySlot;
 
 /// A sweep stops once a surface is within the target gap plus this fraction of it.
 constexpr float64 HIT_TOLERANCE_FRACTION = 0.25;
+
+/// A body turning further than this in one substep is swept against every triangle.
+constexpr float64 MAX_PATH_TURN_RADIANS = 1.0;
+
+static_assert(MAX_SUBSTEP_COUNT + 1 <= collision::MAX_SEPARATION_PATH_POSES);
 
 /// A time along a sweep: a substep and the time into it.
 struct SweepTime final
@@ -151,6 +157,8 @@ private:
     [[nodiscard]] float64 getRemainingReach(SweepTime time) const noexcept;
     /// Advance `inoutTime` while no point of the body moves more than `distance`. Returns whether it reached the end.
     [[nodiscard]] bool advance(float64 distance, SweepTime& inoutTime) const noexcept;
+    /// Record the body's pose at each substep boundary and how far its points stray from straight lines between them.
+    void recordPath() noexcept;
     /// Measure every static candidate at `time`. Returns false when a query failed.
     [[nodiscard]] bool measure(SweepTime time,
                                float64 maxDistance,
@@ -168,6 +176,9 @@ private:
     float64 mHitThreshold = 0.0;
     /// Bound on how far any point of the body moves during the tick; candidates are found within it.
     float64 mReach = 0.0;
+    foundation::StaticArray<collision::RigidPose, MAX_SUBSTEP_COUNT + 1> mPathPoses{};
+    usize mPathCount = 0;
+    float64 mPathDepth = 0.0;
 };
 
 CenterOfMassPose RigidWorldContinuous::BodySweep::getPose(SweepTime time) const noexcept
@@ -223,6 +234,25 @@ bool RigidWorldContinuous::BodySweep::advance(float64 distance, SweepTime& inout
     return true;
 }
 
+void RigidWorldContinuous::BodySweep::recordPath() noexcept
+{
+    const uint32 substepCount = mWorld.mSettings.SubstepCount;
+    float64 largestTurn = 0.0;
+    for (uint32 substep = 0; substep <= substepCount; ++substep)
+    {
+        mPathPoses[substep] = ToBodyPose(mSlot, getPose({ .Substep = substep }));
+        if (substep < substepCount)
+        {
+            largestTurn =
+                math::Max(largestTurn, math::Length(getSegment(substep).AngularVelocityWorld) * mSubstepSeconds);
+        }
+    }
+    // Within a substep a point turns about a fixed axis, so it strays from its chord by at most the arc's sagitta.
+    const float64 sagitta = mSlot.ContinuousRadius * (1.0 - math::Cos(largestTurn * 0.5));
+    mPathDepth = math::Max(mTarget - sagitta, 0.0);
+    mPathCount = largestTurn < MAX_PATH_TURN_RADIANS && mPathDepth > 0.0 ? substepCount + 1 : 0;
+}
+
 bool RigidWorldContinuous::BodySweep::measure(SweepTime time,
                                               float64 maxDistance,
                                               bool isFirstPass,
@@ -249,6 +279,11 @@ bool RigidWorldContinuous::BodySweep::measure(SweepTime time,
         }
         LUDUS_ASSERT(found.IsComplete == true);
         const collision::RigidPose colliderPose = ComposePose(bodyPose, attachment.Pose);
+        foundation::StaticArray<collision::RigidPose, MAX_SUBSTEP_COUNT + 1> pathPoses;
+        for (usize index = 0; index < mPathCount; ++index)
+        {
+            pathPoses[index] = ComposePose(mPathPoses[index], attachment.Pose);
+        }
         for (usize candidateIndex = 0; candidateIndex < found.WrittenCount; ++candidateIndex)
         {
             const collision::ColliderHandle other = candidates[candidateIndex];
@@ -271,6 +306,9 @@ bool RigidWorldContinuous::BodySweep::measure(SweepTime time,
                         .MovingPoseWorld = colliderPose,
                         .Other = other,
                         .MaxDistanceMeters = maxDistance,
+                        .PathPosesWorld =
+                            foundation::BorrowedView<const collision::RigidPose>(pathPoses.GetData(), mPathCount),
+                        .PathDepthMeters = mPathDepth,
                     },
                     separation) != collision::Status::Success)
             {
@@ -338,6 +376,7 @@ bool RigidWorldContinuous::BodySweep::Run(SweepState& outState, ContinuousDiagno
     };
     mReach = math::Min(getRemainingReach({}) + mHitThreshold, collision::MAX_QUERY_DISTANCE_METERS);
     state.ReachMeters = mReach;
+    recordPath();
     SweepTime time{};
     bool isAtEnd = false;
     PassResult pass;

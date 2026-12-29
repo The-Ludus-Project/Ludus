@@ -86,6 +86,7 @@ enum class InternalEdgePolicy : uint8
     ///
     /// A corner is active on a side when any edge of the mesh that ends at its source vertex is active on that side.
     /// Vertices are matched by index, never by position, so an unwelded seam stays a pair of active boundaries.
+    /// Triangles in TriangleMeshSource::NeighbourIndices count as sharing an edge.
     /// Classification allocates temporary storage of eight bytes per triangle edge plus five bytes per referenced
     /// vertex during the cook.
     Classify,
@@ -109,6 +110,13 @@ struct TriangleMeshSource final
 {
     foundation::BorrowedView<const foundation::math::Vector3> PositionsMesh; ///< Vertex positions.
     foundation::BorrowedView<const uint32> Indices; ///< Triangle corner indices into PositionsMesh.
+    /// Triangles of neighbouring meshes, as corner indices into PositionsMesh. They only take part in edge
+    /// classification: the cooked mesh does not store, count or collide with them. One surface cut into several
+    /// meshes, such as terrain or voxel chunks, passes the triangles around each piece here, so its cut edges are
+    /// classified as they would be in the whole surface. Degenerate neighbours are ignored.
+    // Explicit so designated initializers may omit it without -Wmissing-designated-field-initializers.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    foundation::BorrowedView<const uint32> NeighbourIndices{};
 };
 
 /// @brief Cooking options.
@@ -166,6 +174,7 @@ public:
     /// to a position; every referenced coordinate must be finite and within MAX_COORDINATE_METERS; and degenerate
     /// triangles follow `settings.DegeneratePolicy`. Cooking then copies the admitted triangles, classifies their
     /// edges under `settings.EdgePolicy` and builds the hierarchy. The result is deterministic for identical inputs.
+    /// Neighbour triangles are validated like source triangles; a failure among them names no triangle.
     /// @param source Borrowed positions and indices, read only during this call.
     /// @param settings Degenerate-triangle policy, edge policy and crease threshold; an unknown policy or a
     /// threshold that is not finite or lies outside [-1, 1] fails with InvalidArgument.

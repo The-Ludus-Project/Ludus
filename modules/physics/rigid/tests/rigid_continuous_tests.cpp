@@ -331,6 +331,66 @@ TEST_CASE("A body starting within the target gap is not frozen by its sweep", "[
     CHECK(fixture.GetState(ball).Pose.PositionWorld.X > 0.4);
 }
 
+TEST_CASE("A continuous body slides and rolls across the seam of two coplanar meshes", "[rigid][continuous]")
+{
+    const float64 speed = GENERATE(1.0, 4.0, 10.0, 30.0);
+    const bool isRolling = GENERATE(false, true);
+    if (isRolling == true && speed > 10.0)
+    {
+        return; // The ball turns more than a radian per substep: it is swept against every triangle.
+    }
+    CAPTURE(speed, isRolling);
+    ContinuousFixture fixture;
+    // Two 4 m quads that meet at x = 2.
+    constexpr float64 SEAM_X = 2.0;
+    constexpr float64 DISTANCE = 1.0;
+    constexpr float64 SUNK = 0.0005;
+    fixture.CreateStatic(fixture.MeshFloor, {});
+    fixture.CreateStatic(fixture.MeshFloor, {2.0 * SEAM_X, 0.0, 0.0});
+    const BodyHandle ball = fixture.Create(
+        {
+            .Pose = { .PositionWorld = {SEAM_X - 0.5 * DISTANCE, BALL_RADIUS - SUNK, 0.0} },
+            .LinearVelocityWorld = {speed, 0.0, 0.0},
+            .AngularVelocityWorld = {0.0, 0.0, isRolling == true ? -speed / BALL_RADIUS : 0.0},
+            .Continuous = ContinuousMode::AgainstStatic,
+        },
+        { .Shape = fixture.Ball });
+    const uint32 tickCount = static_cast<uint32>(DISTANCE / (speed * DEFAULT_TICK_SECONDS));
+    for (uint32 tick = 0; tick < tickCount; ++tick)
+    {
+        fixture.StepOrFail();
+        CHECK(fixture.World.GetContinuousDiagnostics().HitCount == 0);
+    }
+    CHECK(fixture.GetState(ball).Pose.PositionWorld.X > SEAM_X + 0.1 * DISTANCE);
+}
+
+TEST_CASE("A sweep still stops at a mesh it would pass through", "[rigid][continuous]")
+{
+    // From above, from below, and skimming down across the seam from one coplanar quad onto the next.
+    struct Drop final
+    {
+        Vector3d Position{};
+        Vector3d Velocity{};
+    };
+    const Drop drop = GENERATE(Drop{ .Position = {0.0, 0.5, 0.0}, .Velocity = {0.0, -90.0, 0.0} },
+                               Drop{ .Position = {0.0, -0.5, 0.0}, .Velocity = {0.0, 90.0, 0.0} },
+                               Drop{ .Position = {1.5, 0.102, 0.0}, .Velocity = {80.0, -40.0, 0.0} });
+    ContinuousFixture fixture;
+    constexpr float64 SPACING = 4.0;
+    fixture.CreateStatic(fixture.MeshFloor, {});
+    fixture.CreateStatic(fixture.MeshFloor, {SPACING, 0.0, 0.0});
+    const BodyHandle ball = fixture.CreateBall(drop.Position, drop.Velocity, ContinuousMode::AgainstStatic);
+    for (uint32 tick = 0; tick < 30; ++tick)
+    {
+        fixture.StepOrFail();
+        const Vector3d position = fixture.GetState(ball).Pose.PositionWorld;
+        if (math::Abs(position.X) < SPACING)
+        {
+            CHECK(position.Y * drop.Position.Y > 0.0);
+        }
+    }
+}
+
 TEST_CASE("A spinning capsule stops at its analytic first contact with a post", "[rigid][continuous][angular]")
 {
     const bool isContinuous = GENERATE(true, false);

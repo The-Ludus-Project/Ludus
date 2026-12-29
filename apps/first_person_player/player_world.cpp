@@ -47,6 +47,8 @@ const char* DescribeCollisionRepair(WalkingController::StartStatus status) noexc
         case StartStatus::InvalidJumpSettings:
             return "Set a jump takeoff speed from 0 to 20 m/s and a ledge grace from 0 to 0.5 s, then prepare the "
                    "World again.";
+        case StartStatus::BodyObstructed:
+            return "Move the player away from the surfaces that change and apply the change again.";
         case StartStatus::Ready:
             return "";
     }

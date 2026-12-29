@@ -151,6 +151,48 @@ TEST_CASE("Separation from a mesh is the nearest triangle, and a moving mesh is 
           Status::Unsupported);
 }
 
+TEST_CASE("Triangles whose plane a path never crosses are left out", "[collision][separation]")
+{
+    const MeshData grid = MakeGrid(4); // Faces +Y at y = 0 over x, z in [0, 4].
+    ContactScene scene;
+    const ColliderHandle floor = scene.AddCollider({ .Shape = MakeMeshSpec(grid) });
+    const ColliderHandle sphere = scene.AddCollider({ .Shape = MakeSphereSpec(0.5) });
+    CollisionReadView view;
+    REQUIRE(scene.World.TryAcquireReadView(view) == Status::Success);
+    constexpr float64 DEPTH = 0.01;
+    const auto measure = [&](Vector3d start, Vector3d end, SeparationResult& outResult) {
+        const StaticArray<RigidPose, 2> path{RigidPose{ .PositionWorld = start }, RigidPose{ .PositionWorld = end }};
+        return view.MeasureSeparation(
+            {
+                .Moving = sphere,
+                .MovingPoseWorld = path[0],
+                .Other = floor,
+                .MaxDistanceMeters = REACH,
+                .PathPosesWorld = BorrowedView<const RigidPose>(path.GetData(), path.GetSize()),
+                .PathDepthMeters = DEPTH,
+            },
+            outResult);
+    };
+    SeparationResult result;
+    // Sliding in from the side at floor height, above or below, never meets the surface.
+    REQUIRE(measure({-1.0, 0.495, 2.0}, {2.0, 0.495, 2.0}, result) == Status::Success);
+    CHECK(result.IsWithinReach == false);
+    REQUIRE(measure({-1.0, -0.495, 2.0}, {2.0, -0.495, 2.0}, result) == Status::Success);
+    CHECK(result.IsWithinReach == false);
+    // Deeper than the admitted depth, or crossing from one side to the other, it does.
+    REQUIRE(measure({-1.0, 0.485, 2.0}, {2.0, 0.485, 2.0}, result) == Status::Success);
+    CHECK(result.IsWithinReach == true);
+    REQUIRE(measure({2.0, 2.0, 2.0}, {2.0, -2.0, 2.0}, result) == Status::Success);
+    REQUIRE(result.IsWithinReach == true);
+    CHECK(math::Abs(result.SeparationMeters - 1.5) <= EXACT_TOLERANCE);
+
+    const SeparationResult kept = result;
+    CHECK(measure({std::numeric_limits<float64>::quiet_NaN(), 0.0, 0.0}, {}, result) == Status::NonFiniteInput);
+    CHECK(view.MeasureSeparation({ .Moving = sphere, .Other = floor, .PathDepthMeters = -1.0 }, result) ==
+          Status::OutOfRange);
+    CHECK(result.SeparationMeters == kept.SeparationMeters);
+}
+
 TEST_CASE("Sweep candidates reach beyond the contact offset", "[collision][separation]")
 {
     ContactScene scene;

@@ -2025,6 +2025,8 @@ bool RenderPreview::BeginFirstPerson(const gameplay::camera::CameraSample& spawn
                            .arg(gameplay::traversal::WalkingJumpSettings::MAX_TAKEOFF_SPEED_METRES_PER_SECOND)
                            .arg(gameplay::traversal::WalkingJumpSettings::MAX_LEDGE_GRACE_SECONDS);
             return false;
+        case StartStatus::BodyObstructed:
+            // Only ReplaceGroups reports this, and exploring never replaces collision.
         case StartStatus::Ready:
             break;
     }

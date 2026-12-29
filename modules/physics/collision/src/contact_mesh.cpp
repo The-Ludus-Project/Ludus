@@ -51,6 +51,33 @@ math::Vector3d GetMaximum(math::Vector3d first, math::Vector3d second, math::Vec
             math::Max(first.Y, math::Max(second.Y, third.Y)),
             math::Max(first.Z, math::Max(second.Z, third.Z))};
 }
+
+/// Whether every pose of the path lies on one side of the triangle's plane, to within the path's depth.
+bool StaysOnOneSide(const internal::MeshSeparationPath& path, const internal::ContactShape& triangle) noexcept
+{
+    if (path.Poses.GetSize() == 0)
+    {
+        return false;
+    }
+    const math::Vector3d normal = triangle.TriangleNormal;
+    bool isInFront = true;
+    bool isBehind = true;
+    for (const internal::ContactShape& pose : path.Poses)
+    {
+        const float64 margin = internal::GetContactMargin(pose);
+        const float64 lowest =
+            math::Dot(internal::GetContactSupport(pose, -normal) - triangle.Corners[0], normal) - margin;
+        const float64 highest =
+            math::Dot(internal::GetContactSupport(pose, normal) - triangle.Corners[0], normal) + margin;
+        isInFront = isInFront == true && lowest >= -path.Depth;
+        isBehind = isBehind == true && highest <= path.Depth;
+        if (isInFront == false && isBehind == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 } // namespace
 
 /// Contact traversal of a cooked mesh, with access to its triangles and hierarchy.
@@ -63,6 +90,7 @@ public:
                         internal::PairAccumulator& inoutPair) noexcept;
     static void Separate(const TriangleMesh& mesh,
                          const internal::ContactShape& convex,
+                         const internal::MeshSeparationPath& path,
                          float64 maxDistance,
                          internal::MeshSeparation& outSeparation) noexcept;
 
@@ -193,6 +221,7 @@ void TriangleMeshContacts::Collect(const TriangleMesh& mesh,
 
 void TriangleMeshContacts::Separate(const TriangleMesh& mesh,
                                     const internal::ContactShape& convex,
+                                    const internal::MeshSeparationPath& path,
                                     float64 maxDistance,
                                     internal::MeshSeparation& outSeparation) noexcept
 {
@@ -250,7 +279,8 @@ void TriangleMeshContacts::Separate(const TriangleMesh& mesh,
             internal::Penetration penetration;
             internal::FindPenetration(convex, shape, maxDistance, penetration);
             if (penetration.HasContact == true &&
-                (separation.IsWithinReach == false || penetration.Separation < separation.Closest.Separation))
+                (separation.IsWithinReach == false || penetration.Separation < separation.Closest.Separation) &&
+                StaysOnOneSide(path, shape) == false)
             {
                 separation.IsWithinReach = true;
                 separation.Closest = penetration;
@@ -263,10 +293,11 @@ void TriangleMeshContacts::Separate(const TriangleMesh& mesh,
 
 void internal::FindMeshSeparation(const TriangleMesh& mesh,
                                   const ContactShape& convex,
+                                  const MeshSeparationPath& path,
                                   float64 maxDistance,
                                   MeshSeparation& outSeparation) noexcept
 {
-    TriangleMeshContacts::Separate(mesh, convex, maxDistance, outSeparation);
+    TriangleMeshContacts::Separate(mesh, convex, path, maxDistance, outSeparation);
 }
 
 void internal::CollectMeshContacts(const TriangleMesh& mesh,

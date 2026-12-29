@@ -181,3 +181,54 @@ TEST_CASE("Edge settings are validated and unknown triangles are reported", "[co
     REQUIRE(cooked.TryGetTriangleFeatures(2, flags) == Status::IndexOutOfRange);
     REQUIRE(flags == ALL_TRIANGLE_FEATURES_ACTIVE);
 }
+
+TEST_CASE("A surface cut into two meshes keeps the whole surface's features when given its neighbours",
+          "[collision][mesh][edges]")
+{
+    // Flat, ridge and valley: each half, cooked with the other half as its neighbour, matches the whole fold.
+    for (const float32 rise : {0.0f, -0.5f, 0.5f})
+    {
+        CAPTURE(rise);
+        const MeshData fold = MakeFold(rise);
+        const TriangleMesh whole = CookOrFail(fold);
+        const BorrowedView<const Vector3> positions(fold.Positions.GetData(), fold.Positions.GetSize());
+        for (uint32 half = 0; half < 2; ++half)
+        {
+            const BorrowedView<const uint32> own(fold.Indices.GetData() + usize{half} * TRIANGLE_FEATURE_COUNT,
+                                                 TRIANGLE_FEATURE_COUNT);
+            const BorrowedView<const uint32> neighbour(fold.Indices.GetData() +
+                                                           usize{1 - half} * TRIANGLE_FEATURE_COUNT,
+                                                       TRIANGLE_FEATURE_COUNT);
+            TriangleMesh cut;
+            REQUIRE(TriangleMesh::TryCook({ .PositionsMesh = positions, .Indices = own, .NeighbourIndices = neighbour },
+                                          {},
+                                          cut)
+                        .Result == Status::Success);
+            REQUIRE(cut.GetTriangleCount() == 1);
+            REQUIRE(GetFeatures(cut, 0) == GetFeatures(whole, half));
+        }
+    }
+}
+
+TEST_CASE("Neighbour triangles are validated and degenerate ones ignored", "[collision][mesh][edges]")
+{
+    const MeshData fold = MakeFold(0.0f);
+    const BorrowedView<const Vector3> positions(fold.Positions.GetData(), fold.Positions.GetSize());
+    const BorrowedView<const uint32> own(fold.Indices.GetData(), TRIANGLE_FEATURE_COUNT);
+    const auto cook = [&](BorrowedView<const uint32> neighbours, TriangleMesh& outMesh) {
+        return TriangleMesh::TryCook({ .PositionsMesh = positions, .Indices = own, .NeighbourIndices = neighbours },
+                                     {},
+                                     outMesh)
+            .Result;
+    };
+    TriangleMesh alone;
+    REQUIRE(cook({}, alone) == Status::Success);
+    TriangleMesh mesh;
+    const StaticArray<uint32, TRIANGLE_FEATURE_COUNT> degenerate{0, 1, 1};
+    REQUIRE(cook(BorrowedView<const uint32>(degenerate.GetData(), degenerate.GetSize()), mesh) == Status::Success);
+    REQUIRE(GetFeatures(mesh, 0) == GetFeatures(alone, 0));
+    const StaticArray<uint32, TRIANGLE_FEATURE_COUNT> unknown{0, 1, 99};
+    REQUIRE(cook(BorrowedView<const uint32>(unknown.GetData(), unknown.GetSize()), mesh) != Status::Success);
+    REQUIRE(cook(BorrowedView<const uint32>(unknown.GetData(), 2), mesh) != Status::Success);
+    REQUIRE(mesh.GetTriangleCount() == 1);
+}
