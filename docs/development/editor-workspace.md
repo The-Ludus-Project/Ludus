@@ -3290,6 +3290,14 @@ above the origin. A compass, a scale bar of a round metric length, and a legend
 of layers and ground heights stay in the corners. The caption names the centre,
 the metres per pixel and the state of the ground summary.
 
+Each layer has its own marker shape as well as its own colour, and the legend shows
+it: a cross for Terrain, a square for Objects, a circle for Lights, an arrowhead for
+Players and a diamond for Other. A player's arrowhead points the way Play starts
+looking, from the First Person Player's Transform. The map shows that direction only;
+turn the player in Properties or with the 3D viewport's Rotate tool.
+
+![World Map markers before and after: two player starts now point west and south-east, and each layer has its own shape](../assets/editor/world-map-markers.png)
+
 | Gesture | Action |
 | --- | --- |
 | Click | Select the feature or area under the pointer. When more than one lies there, a menu lists each by layer and name; choose one. Clicking empty ground clears the selection. |
