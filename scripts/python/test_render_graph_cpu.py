@@ -1503,5 +1503,21 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
         self.assertTrue(admitted['requirements']['float64'])
 
 
+class DownstreamCommandTests(unittest.TestCase):
+    def test_prelude_comes_before_the_generated_code_without_compiler_options(self):
+        prelude = Path(tempfile.gettempdir()) / 'a directory' / cpu.KERNEL_PRELUDE_NAME
+        include = f'#include "{prelude.resolve().as_posix()}"\n'
+        self.assertEqual(cpu._include_prelude('int kernel;\n', prelude, phased=False), include + 'int kernel;\n')
+        self.assertEqual(cpu._include_prelude('int kernel;\n', prelude, phased=True),
+                         '#define LUDUS_CPU_PHASED\n' + include + 'int kernel;\n')
+
+    def test_windows_enables_coroutines_through_the_compiler_environment(self):
+        # slangc fixes /std:c++17 and gives cl.exe no other option before /link.
+        with patch.dict(cpu.os.environ, {'CL': '/W3'}):
+            self.assertEqual(cpu._downstream_environment({'os': 'windows'}, phased=True)['CL'], '/await:strict /W3')
+        self.assertIsNone(cpu._downstream_environment({'os': 'windows'}, phased=False))
+        self.assertIsNone(cpu._downstream_environment({'os': 'linux'}, phased=True))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

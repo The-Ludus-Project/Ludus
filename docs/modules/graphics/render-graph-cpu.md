@@ -22,6 +22,14 @@ Set `SDK` to the install prefix and `SLANGC` to the compiler executable. The SDK
 `luslc`, shader helpers and a small C++ consumer under `lib/cmake/Ludus/render_graph/cpu_host`.
 No graphics adapter, display server or Editor is required.
 
+| Host | C++ compiler that builds the CPU programs |
+| --- | --- |
+| macOS | Clang from Xcode or its command-line tools |
+| Linux | Clang or GCC on `PATH`, with C++20 coroutines |
+| Windows | MSVC for x64. Run from a Visual Studio developer shell. |
+
+Slang chooses the compiler and the builder records its family and version in the package.
+
 ```bash
 ludus render-graph new starter --template secondary-ray-starter \
   --output offscreen --renderer-static --profiles spirv
@@ -232,33 +240,73 @@ Vertex chunks run in any order. Each 64 × 64 pixel tile then has one worker, wh
 its triangles in draw order. The stored bytes are therefore equal for every worker count.
 `MaxPrimitivesPerPass` bounds one pass, and cancellation is polled between chunks and tiles.
 
-### Compare with a GPU
+## Compare with a GPU
 
-`ludus_render_graph_cpu_raster_parity_tests` renders one scene with the unchanged
-[`visibility_buffer`](https://github.com/The-Ludus-Project/Ludus/tree/develop/modules/graphics/renderer/render_graphs/visibility_buffer)
-template twice: through the renderer on the selected device, and through this module. It compares
-raw RGBA8 identities and binary32 depth at 96 × 64 pixels. The scene has shared edges on a grid
-and on spheres, a ground plane that the far plane cuts, a rectangle that the near plane
-cuts in view, and coincident triangles inside one draw and between two draws.
+`ludus_render_graph_cpu_parity_tests` runs unchanged render graphs twice from one set of
+shader sources: through the renderer on the selected device, and through this module. The
+CPU programs come from the package builder that the CLI uses, and their passes from the
+CLI's planner. Every graph draws 96 × 64 pixels. Windows compares with Direct3D 12, Linux
+with Vulkan and macOS with Metal.
 
-| Pixel | Bound |
+| CTest name | Unchanged graph | Compared raw data |
+| --- | --- | --- |
+| `ludus_render_graph_cpu_parity_raster` | [`visibility_buffer`](https://github.com/The-Ludus-Project/Ludus/tree/develop/modules/graphics/renderer/render_graphs/visibility_buffer) | RGBA8 identities and binary32 depth |
+| `ludus_render_graph_cpu_parity_starter` | `secondary-ray-starter`, from the same directory | Identities, depth and final color |
+| `ludus_render_graph_cpu_parity_virtual-detector` | [`virtual_detector`](https://github.com/The-Ludus-Project/Ludus/tree/develop/modules/graphics/renderer/render_graphs/virtual_detector), float32 UTD, in the 12 benches of its GPU test | Samples, cells, final color |
+| `ludus_render_graph_cpu_parity_history` | [`compute_ray_tracing`](https://github.com/The-Ludus-Project/Ludus/tree/develop/modules/graphics/renderer/render_graphs/compute_ray_tracing), ComputeBvh | Primary hit records and the accumulation after 4 frames |
+| `ludus_render_graph_cpu_parity_float64` | [`optical_path`](https://github.com/The-Ludus-Project/Ludus/tree/develop/tests/sdk_consumer/rg2/optical_path), binary64 | Path lengths, field and power |
+
+`ludus_render_graph_cpu_parity_host` needs no device. It runs the last four graphs on the CPU
+and checks them without another execution of the same shader: the starter against normals
+computed from the triangles, UTD against its binary64 reference, the history by its sample
+counts, and binary64 against closed forms.
+
+Direct3D 12 scene compute needs an
+[ordered structured record](../../development/render-graph-authoring.md) and reads no visibility
+buffer. Its profile rejects the unchanged starter, UTD and history graphs, so Windows runs
+their host checks only ([#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242)).
+The bounds below were chosen from the arithmetic before the comparison.
+
+### Bounds and edge rules
+
+The raster scene has shared edges on a grid and on spheres, a ground plane that the far
+plane cuts, a rectangle that the near plane cuts in view, and coincident triangles inside
+one draw and between two draws.
+
+| Data | Bound |
 | --- | --- |
-| Farther than 1/16 pixel from every projected triangle edge | Identities are equal |
-| Within 1/16 pixel of an edge (at most 15% of the image) | A different GPU identity names a triangle that reaches the pixel within that distance, or a neighboring background |
-| Every pixel with equal identities | Depth differs by at most the triangle's screen gradient × 1/16 pixel + 2⁻²¹ |
+| Identity farther than 1/16 pixel from every projected triangle edge | Equal |
+| Identity within 1/16 pixel of an edge (at most 15% of the image) | A different GPU identity names a triangle that reaches the pixel within that distance, or a neighboring background |
+| Depth where identities are equal | The triangle's screen gradient × 1/16 pixel + 2⁻²¹ |
+| Starter color where identities are equal | 1/255 per channel. The CPU color is also within 1/255 of the triangle's normal, computed without the shader. |
+| UTD sample status | Equal, except for a sample at the binary32 phase bound |
+| UTD total field of one sample | 1.5 × 10⁻³ of the unobstructed amplitude |
+| UTD diffracted field of one sample | 1.5 × 10⁻³ where both executions agree on the visibility of the direct path. At a shadow boundary the direct and diffracted fields exchange the same share, so only the total is compared. |
+| UTD cells of either execution against the binary64 reference | Field 1.5 × 10⁻³, power 4 × 10⁻³ |
+| Hit records | Equal jitter bits, sample index and flags. The triangle may differ in 0.5% of the pixels, at edges. Distance and barycentrics differ by at most 10⁻⁵ elsewhere. |
+| Accumulation | Equal sample count, and a mean within 10⁻⁵ of the brightest pixel where the triangles are equal |
 
-The distance follows from Vulkan's minimum of four subpixel bits. A device may move a vertex by
-1/32 pixel per axis and the CPU by 1/512, which is less than 0.047 pixels together. The test
-projects the edges separately, in binary64. It also requires a mismatch when the CPU uses
-`LessEqual` instead of `Less`, or shifts the image by a quarter pixel.
+The raster distance follows from Vulkan's minimum of four subpixel bits. A device may move a
+vertex by 1/32 pixel per axis and the CPU by 1/512, which is less than 0.047 pixels together.
+The test projects the edges separately, in binary64. It also requires a mismatch when the CPU
+uses `LessEqual` instead of `Less`, or shifts the image by a quarter pixel.
 
-On Mesa's software Vulkan device (llvmpipe, Mesa 25.2.8), 325 of 6144 pixels are masked. No
-identity differs outside the mask and one differs inside it. The largest depth difference is
-2.7 × 10⁻⁴, on the steep near-plane rectangle. No depth difference exceeds a surface
-displacement of 0.005 pixels. The [GPU coverage ledger](../../development/gpu-coverage-ledger.md#ledger) lists the
-devices that have not run this comparison. The test measures no time. The
-software viewport performance study ([#1406](https://github.com/The-Ludus-Project/Ludus/issues/1406)) and the project-owned tiled depth
-experiment ([#1864](https://github.com/The-Ludus-Project/Ludus/issues/1864)) are separate work.
+### Binary64
+
+The `optical_path` graph adds two coherent paths of 64 m at a wavelength of 550 nm. One
+binary32 step at 64 m is 14 wavelengths, so a conversion to binary32 anywhere destroys the
+result. The expected values come from closed forms that never subtract nearly equal lengths.
+Paths may differ by 10⁻¹⁵ of their length and fields by 10⁻⁵. The graph also computes its
+power in binary32, and the test requires that value to be wrong by more than 0.5.
+
+The CPU runs binary64 on every supported host. A device needs `HasShaderFloat64`: Vulkan
+`shaderFloat64`, or Direct3D 12 shader model 6.0 with `DoublePrecisionFloatShaderOps`. Metal and
+WebGPU have no binary64 shaders. There, cooking a graph with `float64` fails and names the
+line, and a device that must have the feature is not created. A CPU host profile without
+binary64 rejects the graph before anything compiles, with the node, the source line and a
+repair. No case converts the graph to binary32.
+
+@@RESULTS@@
 
 ## Execution guarantees
 
@@ -340,7 +388,7 @@ No gap falls back to another device or a second shader.
 
 ## Checked kernels
 
-The builder force-includes `cpu_kernel_prelude.h` before Slang's generated C++. The
+The builder includes `cpu_kernel_prelude.h` before Slang's generated C++. The
 prelude defines Slang's bound-check macros, implements the atomics and exports the failure
 counter. A failed check reads or writes element zero and records the failure on the
 calling thread; 256 guard bytes after each allocation keep that access inside the storage.
