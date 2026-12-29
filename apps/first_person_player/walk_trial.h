@@ -66,6 +66,11 @@ struct WalkControls final
 class WalkTrial final
 {
 public:
+    /// Most bytes a plan file may hold.
+    static constexpr foundation::usize MAX_PLAN_BYTES = foundation::usize{16} * 1024;
+    /// Most steps a plan may hold.
+    static constexpr foundation::usize MAX_STEPS = 128;
+
     /// Read a plan file and claim an existing empty directory for the result. Failure leaves the trial disabled.
     [[nodiscard]] bool Open(std::string_view planPath, std::string_view directory) noexcept;
     /// Replace the plan. Failure preserves the previous one.

@@ -63,6 +63,14 @@ def course_plan():
     ]
 
 
+def course_picture_plan():
+    """The same slide and hole, seen from behind the hole with the step and the wall ahead."""
+    return [
+        drop([3, 0.75, 3.2], [8, 0, 0]), drop([7, 1.2, 1.2]), edit("remove", [14, 0, 2], [17, 1, 5]),
+        dict(waitTicks=90), dict(walkTo=[2.0, 2.0], within=0.2), dict(walkTo=[2.6, 2.0], within=0.2),
+    ]
+
+
 def measurement_plan():
     """Edits that rebuild one to eight chunks: open air at a chunk corner, the ground, a tree crown and a wall."""
     air, ground = ([47, 15, 63], [48, 16, 64]), ([30, 3, 46], [33, 3, 49])
@@ -121,7 +129,8 @@ def play(player, work, name, steps, *, capture=False, exit_code=0):
     """Run one plan in the packaged app with an empty environment and return its records."""
     result, frames = work / name, work / f"{name}-frame"
     result.mkdir()
-    write_json(work / f"{name}.json", dict(version=1, steps=steps))
+    # Compact, because the player admits at most 16 KiB of plan.
+    (work / f"{name}.json").write_text(json.dumps(dict(version=1, steps=steps), separators=(",", ":")))
     command = [player, "--verify-walk", work / f"{name}.json", result]
     if capture:
         frames.mkdir()
@@ -154,13 +163,14 @@ def summarize(edits):
 
 
 def check_course(player, work):
-    walk, voxels = play(player, work, "course", course_plan(), capture=True)
+    walk, voxels = play(player, work, "course", course_plan())
     statuses = [row["status"] for row in voxels["edits"]]
     require(walk["outcome"] == "reached", f"The player did not climb the step: {walk['outcome']}")
     require(statuses == ["success", "occupied"] and voxels["revision"] == 2, f"Unexpected edits: {voxels['edits']}")
     fallen, slid = (box["positionWorld"] for box in voxels["boxes"])
     require(fallen[1] < 0.5, f"The box kept standing on removed cells: {fallen}")
     require(abs(slid[0] - (STEP_METRES - BOX_HALF)) < STOP_TOLERANCE, f"The box did not stop at the step: {slid}")
+    play(player, work, "picture", course_picture_plan(), capture=True)
     blocked, _ = play(player, work, "wall", [dict(walkTo=[11, 2], within=0.3)], exit_code=1)
     require(blocked["outcome"] == "stalled", f"The wall did not stop the player: {blocked['outcome']}")
     require(blocked["eyeWorld"][0] < WALL_METRES, "The player went through the wall")

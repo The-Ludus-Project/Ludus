@@ -1818,7 +1818,7 @@ Write the route as steps, in World metres:
 
 `walkTo` is an X and Z destination with an arrival distance. `interact` presses E
 that many times, released between presses. `waitTicks` stands still for that many
-60 Hz ticks. A plan holds up to 128 steps. Add the plan and an existing empty
+60 Hz ticks. A plan holds up to 128 steps in at most 16 KiB. Add the plan and an existing empty
 directory to a prepared World or to a packaged app:
 
 ```sh

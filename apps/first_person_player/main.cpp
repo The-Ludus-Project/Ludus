@@ -1787,7 +1787,12 @@ int main(int argc, char** argv)
     {
         if (gWalk.Open(argv[argc - 2], argv[argc - 1]) == false)
         {
-            LUDUS_LOG_ERROR(LOG_PLAYER, "Use {} <plan.json> <existing empty directory>.", WALK_OPTION);
+            LUDUS_LOG_ERROR(LOG_PLAYER,
+                            "Use {} <plan.json> <existing empty directory>. A plan has 1 to {} steps in at most {} "
+                            "bytes; docs/architecture/playable-world-workflow.md lists them.",
+                            WALK_OPTION,
+                            WalkTrial::MAX_STEPS,
+                            WalkTrial::MAX_PLAN_BYTES);
             logging::LogSystem::Shutdown();
             return 1;
         }
