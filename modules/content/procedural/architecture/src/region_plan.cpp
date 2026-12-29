@@ -102,6 +102,7 @@ constexpr usize TRACE_RECORDS = 5 * MAX_REGION_TILES + SHARED_UNITS;
 }
 
 // Cut the road over the whole strip into the ports and route products of one tile. Advances the state cursor.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): the tile, then the cursors it advances.
 [[nodiscard]] GenerationStatus CutRoute(BorrowedView<const internal::RouteTile> tiles,
                                         usize tile,
                                         BorrowedView<const internal::RouteState> states,
@@ -109,6 +110,7 @@ constexpr usize TRACE_RECORDS = 5 * MAX_REGION_TILES + SHARED_UNITS;
                                         uint8& inoutPort,
                                         GenerationByteWriter& outPorts,
                                         GenerationByteWriter& outRoute) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     const usize first = inoutState;
     while (inoutState < states.GetSize() && states[inoutState].Tile == tile)
@@ -527,6 +529,7 @@ RegionProgress RegionPlanner::GetProgress() const noexcept
     return hasAll == true ? RegionProgress::Working : RegionProgress::Waiting;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): as in GenerationStage.
 GenerationStatus RegionPlanner::tryAddStage(uint32 scope,
                                             uint32 stage,
                                             uint32 operation,

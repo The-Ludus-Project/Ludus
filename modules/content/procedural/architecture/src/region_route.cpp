@@ -610,6 +610,7 @@ bool TryReadRegionAgreement(BorrowedView<const uint8> product, RegionAgreement& 
 }
 
 // Projecting one tile's ends out of the agreement keeps its route cached when only other boundaries change.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): parameters, then inputs in stage order.
 GenerationStatus SelectRegionPorts(BorrowedView<const uint8> parameters,
                                    BorrowedView<const uint8> agreement,
                                    GenerationByteWriter& outProduct) noexcept
@@ -627,6 +628,7 @@ GenerationStatus SelectRegionPorts(BorrowedView<const uint8> parameters,
     return Finish(outProduct);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): parameters, then inputs in stage order.
 GenerationStatus RouteRegionTile(BorrowedView<const uint8> parameters,
                                  BorrowedView<const uint8> ports,
                                  GenerationByteWriter& outProduct) noexcept
@@ -680,6 +682,7 @@ uint32 ReadSettledStates(BorrowedView<const uint8> product) noexcept
     return reader.ReadUInt32();
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): parameters, then inputs in stage order, then the product.
 bool IsRegionRouteValid(BorrowedView<const uint8> parameters,
                         BorrowedView<const uint8> ports,
                         BorrowedView<const uint8> product) noexcept

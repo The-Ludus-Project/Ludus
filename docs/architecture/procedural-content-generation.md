@@ -1587,7 +1587,8 @@ Lots are split along the authored street. A lot has at least the minimum
 frontage. A strip too short for another lot joins its neighbor. Cells
 without frontage are rejected unless the author marked them as an interior.
 An authored partition replaces the split but must pass the same coverage,
-overlap and frontage checks. Lot identity uses the region, the block and the
+overlap and frontage checks. Each authored lot must be connected, so
+land without access cannot hide behind another part's frontage. Lot identity uses the region, the block and the
 first frontage cell. A lot across a tile boundary belongs to the tile
 holding that cell.
 

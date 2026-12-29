@@ -205,6 +205,7 @@ bool TryWalk(RegionWorld& inoutWorld, BorrowedView<const uint8> bytes) noexcept
 }
 
 /// Load both residency orders, walk to the goal and check the landmark's lot.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the crossing, then the lot.
 bool Play(Storage& inoutStorage, uint16 crossing, uint16 landmarkLot) noexcept
 {
     Manifest manifest;
@@ -319,6 +320,7 @@ bool Resume(Storage& inoutStorage) noexcept
            content::Hash(published.Data()) == content::Hash(reference.Data());
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): as on the command line.
 bool Run(std::string_view mode, std::string_view root) noexcept
 {
     Storage storage;

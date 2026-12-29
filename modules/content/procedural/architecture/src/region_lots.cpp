@@ -158,6 +158,7 @@ struct Split final
 }
 
 // Give one connected part of an owner's cells to another owner.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the old owner, then the new.
 [[nodiscard]] bool TryFill(Split& inoutSplit, PlanPoint start, uint8 owner, uint8 replacement) noexcept
 {
     foundation::Array<PlanPoint> pending;
@@ -571,6 +572,7 @@ GenerationStatus SplitRegionBlock(BorrowedView<const uint8> parameters, Generati
 // anchor, and look the target up again when the layout is regenerated. Ludus keeps the separate storage and the anchor.
 // It replaces their choice of the closest matching element with declared conditions that must select exactly one lot,
 // so a missing or ambiguous match is reported and never settled by proximity.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): parameters, then inputs in stage order.
 GenerationStatus ResolveRegionAssignments(BorrowedView<const uint8> parameters,
                                           BorrowedView<const uint8> lots,
                                           GenerationByteWriter& outProduct) noexcept

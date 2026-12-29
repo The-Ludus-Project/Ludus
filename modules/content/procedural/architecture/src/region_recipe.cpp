@@ -35,6 +35,7 @@ struct Grid final
         return Cells[static_cast<usize>(z) * Width + x];
     }
     /// Mark areas whose cells must already have `required` and none of `excluded`.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the flag, then its conditions.
     [[nodiscard]] bool TryMark(BorrowedView<const PlanArea> areas, uint8 flag, uint8 required, uint8 excluded) noexcept
     {
         for (const PlanArea& area : areas)

@@ -213,8 +213,10 @@ struct Choice final
 }
 
 /// Whether the parcels cover the block once, buildable ones front the street and interiors stay inside the arm.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): the rule, then the street.
 [[nodiscard]] inline bool
 IsPartition(foundation::BorrowedView<const RegionLot* const> lots, uint32 frontage, uint16 streetEnd) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     foundation::StaticArray<uint32, CELLS> uses{};
     for (const RegionLot* const lot : lots)
