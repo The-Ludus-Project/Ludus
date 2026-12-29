@@ -151,7 +151,8 @@ TEST_CASE("Regional terrain collision welds seams and never queries coarse benea
     CHECK(metrics.CoarseSamplesPerSide == COARSE_SAMPLES_PER_SIDE);
     CHECK(metrics.FinePageCount == 4);
     CHECK(metrics.CoarsePageCount == 4);
-    CHECK(metrics.StripTriangleCount == 4 * ((FINE_SAMPLES_PER_SIDE - 1) + (OUTER_LAST - OUTER_FIRST)));
+    CHECK(metrics.StripTriangleCount == static_cast<usize>(4) * (static_cast<usize>(FINE_SAMPLES_PER_SIDE - 1) +
+                                                                 static_cast<usize>(OUTER_LAST - OUTER_FIRST)));
     CHECK(metrics.FineHalfExtentMetres == Catch::Approx(20.0));
     CHECK(metrics.TransitionHalfExtentMetres == Catch::Approx(30.0));
     CHECK(metrics.CoarseHalfExtentMetres == Catch::Approx(100.0));
