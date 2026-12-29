@@ -29,15 +29,19 @@ Two outcomes come first, chosen on 2026-12-29 from the
 [production and research readiness review](../../architecture/production-research-readiness.md#what-remains).
 They are the next committed milestone that the rules below refer to.
 
-| Outcome | Why it matters | What proves it |
-| --- | --- | --- |
-| **A new author gets from New Project to a standalone app** | The steps work on macOS with Metal, but no trial with someone new to Ludus has been run. | People complete the starter trials in [#1609](https://github.com/The-Ludus-Project/Ludus/issues/1609). |
-| **Another engineer can trust or reject a rendering comparison** | Earlier timings of the opacity layout disagree, so the shipped default is unproven. | Two independent runs on a physical GPU settle [#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632). |
+| Outcome | Why it matters | First step | What proves it |
+| --- | --- | --- | --- |
+| **A new author gets from New Project to a standalone app** | The steps work on macOS with Metal, but no trial with someone new to Ludus has been run. | One person finishes without help on a prepared Mac. | Four of five people finish without help ([#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656)). |
+| **Another engineer can trust or reject a rendering comparison** | Earlier timings of the opacity layout disagree, so the shipped default is unproven. | One complete run on a physical GPU passes the quality checks. | A second, independent run settles the default ([#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632)). |
 
 Progress is in the [board's status updates](https://github.com/orgs/The-Ludus-Project/projects/1).
 Other work can continue. When two cards share a priority, take the one that
 advances an outcome. The maintainer chooses the outcomes. Replace one here
 when its proof is recorded or the maintainer picks another.
+
+Give each outcome a result someone can count or check, and a first step small
+enough to start now. If the first step is blocked, fix that before widening the
+goal.
 
 ### Set priority and dependencies
 
