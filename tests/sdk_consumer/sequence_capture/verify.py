@@ -47,7 +47,7 @@ def main() -> None:
         (root / name).mkdir()
     shutil.copyfile(args.prefix / "graph.lurgrt", root / "graph.lurgrt")
     executable = "sequence_lighting.exe" if sys.platform == "win32" else "sequence_lighting"
-    subprocess.run([args.prefix.resolve() / "bin" / executable], cwd=root, check=True, timeout=660)
+    subprocess.run([args.prefix.resolve() / "bin" / executable], cwd=root, check=True, timeout=1560)
     frames = {name: check_frames(root / name, ordinals) for name, ordinals in runs.items()}
     if frames["full"] != frames["delayed"] or frames["full"][1:] != frames["isolated"]:
         raise ValueError("A delay or a direct seek changed a committed frame")

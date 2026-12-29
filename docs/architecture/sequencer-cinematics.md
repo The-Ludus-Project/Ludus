@@ -701,8 +701,11 @@ requested duration and interpolates arc distance between waypoints. **Constant
 speed** distributes distance uniformly between holds. A stationary path stays
 still. Changing only duration keeps the path revision. The report shows the
 prepared length, revision and a conservative position error in track units.
-Rotation stays on the authored channel, so the bake introduces zero additional
-angular error at a given time. Retime rotation separately if necessary.
+Rotation stays on the authored channel. **Retime camera rotation with position**
+maps its keys to the same fractions of the new duration, preserving orientation
+without resampling. All rotation keys must lie in the input span and map to
+whole ticks. Clear the option to keep their original times. Object rotation
+always keeps its original times.
 
 The bake bisects on whole ticks. For a segment of length `L` and chord `c`,
 a point at distance fraction `t` is within `tL` and `(1-t)L` of the endpoints.

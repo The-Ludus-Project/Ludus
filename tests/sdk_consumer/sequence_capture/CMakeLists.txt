@@ -5,7 +5,7 @@ add_executable(sequence_lighting lighting.cpp)
 target_compile_features(sequence_lighting PRIVATE cxx_std_23)
 set_target_properties(sequence_lighting PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(sequence_lighting PRIVATE Ludus::RuntimeSequenceCapture Ludus::GraphicsRenderer
-    Ludus::RenderGraphFormat Ludus::FoundationTime Ludus::FoundationLogging)
+    Ludus::RenderGraphFormat Ludus::FoundationTime Ludus::FoundationLogging Ludus::FoundationThreading)
 ludus_apply_app_policy(sequence_lighting)
 ludus_compile_renderer_shaders(TARGET sequence_lighting SHADERS renderer_composite)
 

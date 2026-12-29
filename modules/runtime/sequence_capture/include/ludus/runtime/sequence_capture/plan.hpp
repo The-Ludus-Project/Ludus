@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/base/borrowed_view.hpp>
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
 #include <ludus/gameplay/sequencer/binding.hpp>
 #include <ludus/gameplay/sequencer/scene_extraction.hpp>
@@ -10,7 +11,7 @@
 
 /// @file
 /// Ludus::RuntimeSequenceCapture preflight: admit a sequence for
-/// independent raster images and map each absolute output ordinal to its exact
+/// independent raster or graph images and map each absolute output ordinal to its exact
 /// rational action time, camera and object overrides. See docs/architecture/sequencer-cinematics.md,
 /// "Capture execution".
 ///
@@ -220,6 +221,13 @@ private:
 [[nodiscard]] SequenceCaptureStatus TryGetSequenceCaptureFrame(const SequenceCapturePlan& plan,
                                                                foundation::uint64 ordinal,
                                                                SequenceCaptureFrame& outFrame) noexcept;
+
+/// Select the first, middle and last ordinals and up to two on each side of the first cut.
+/// @param plan Prepared range. Selection always uses absolute ordinals.
+/// @param outOrdinals Sorted, unique proof samples. Unchanged on failure.
+/// @return Success, InvalidArgument for an unprepared plan, a sampling error or OutOfMemory.
+[[nodiscard]] SequenceCaptureStatus TrySelectSequenceProof(const SequenceCapturePlan& plan,
+                                                           foundation::Array<foundation::uint64>& outOrdinals) noexcept;
 
 /// Sample the object overrides of one requested ordinal, at exactly the time its frame samples.
 /// @param plan Prepared plan.

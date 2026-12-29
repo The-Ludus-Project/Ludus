@@ -657,7 +657,15 @@ TEST_CASE("Proof and full graph runs resolve the same absolute samples across a 
         fixture.Rebuild();
         SequenceCapturePlan plan;
         REQUIRE(fixture.Prepare({ .Width = WIDTH, .Height = HEIGHT }, plan) == SequenceCaptureStatus::Success);
-        const foundation::StaticArray<uint64, 4> ordinals{{0, cut - 1, cut, 95}};
+        foundation::Array<uint64> ordinals;
+        REQUIRE(TrySelectSequenceProof(plan, ordinals) == SequenceCaptureStatus::Success);
+        constexpr usize PROOF_COUNT = 6;
+        const foundation::StaticArray<uint64, PROOF_COUNT> expectedOrdinals{{0, cut - 2, cut - 1, cut, cut + 1, 95}};
+        REQUIRE(ordinals.GetSize() == expectedOrdinals.GetSize());
+        for (usize i = 0; i < expectedOrdinals.GetSize(); ++i)
+        {
+            REQUIRE(ordinals[i] == expectedOrdinals[i]);
+        }
         FakeRenderer full;
         FakeRenderer proof;
         proof.DelayPolls = 5;
@@ -671,7 +679,7 @@ TEST_CASE("Proof and full graph runs resolve the same absolute samples across a 
             description.Samples = renderer == &full ? 32 : 2;
             if (renderer == &proof)
             {
-                description.Proof = ordinals;
+                description.Proof = {ordinals.GetData(), ordinals.GetSize()};
             }
             REQUIRE(runner.Start(plan, description, directory.Path.GetView()) == SequenceCaptureStatus::Success);
             SequenceCaptureStatus status = SequenceCaptureStatus::Pending;

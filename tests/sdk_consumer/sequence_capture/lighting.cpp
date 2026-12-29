@@ -6,8 +6,10 @@
 #include <ludus/content/render_graph_format/runtime_package.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
@@ -37,10 +39,15 @@ constexpr usize BINDINGS = 3;
 constexpr uint64 LIGHT = 3;
 constexpr float32 RADIUS = 8;
 constexpr uint32 DELAY_POLLS = 7;
-constexpr uint64 TIMEOUT = 120 * time::NANOSECONDS_PER_SECOND;
+LUDUS_DEFINE_LOG_CATEGORY(LOG_SEQUENCE, "SequenceLighting");
+/// Include cold software Vulkan shader preparation for the first submitted image.
+constexpr uint64 TIMEOUT = 300 * time::NANOSECONDS_PER_SECOND;
 constexpr uint8 WHITE = 255;
 constexpr float32 COLOR_TOLERANCE = 1.0e-5F;
-constexpr float32 MIN_LIT_RED = 0.01F;
+// Lambertian under a normal-incidence white directional light with unit illuminance.
+constexpr float32 REFLECTANCE = 0.5F;
+constexpr float32 EXPECTED_RADIANCE = REFLECTANCE / math::kPiF;
+constexpr math::Vector3 EXPECTED_COLOR{EXPECTED_RADIANCE, EXPECTED_RADIANCE, EXPECTED_RADIANCE};
 constexpr StaticArray<math::Vector3, VERTICES> POSITIONS{{{-RADIUS, -RADIUS, 0}, {RADIUS, -RADIUS, 0}, {0, RADIUS, 0}}};
 constexpr StaticArray<uint32, VERTICES> INDICES{{0, 1, 2}};
 constexpr uint32 MATERIAL = 0;
@@ -162,6 +169,7 @@ private:
         item.SourceId = 1;
         item.MeshToWorld = math::Affine3::Identity();
         graph::SceneShaderMaterial material;
+        material.BaseColor = {REFLECTANCE, REFLECTANCE, REFLECTANCE};
         material.Scattering.Model = content::scene_format::MaterialModel::Diffuse;
         const graph::DirectLight light{ .SourceId = LIGHT };
         graph::SceneShaderInputs inputs;
@@ -243,7 +251,25 @@ bool Run(Receiver& inoutReceiver,
     while (status == Status::Pending && time::NowTicks() - start < TIMEOUT)
     {
         status = runner.Service(inoutReceiver);
+        if (status == Status::Pending)
+        {
+            threading::SleepFor(time::Milliseconds(1));
+        }
     }
+    if (status == Status::Pending)
+    {
+        (void)runner.Cancel(inoutReceiver);
+        LUDUS_LOG_ERROR(LOG_SEQUENCE, "Timed out in {} at ordinal {}", directory, runner.GetNextOrdinal());
+        return false;
+    }
+    LUDUS_LOG_INFO(LOG_SEQUENCE,
+                   "{} finished with {} after {} frames, receiver RGB ({}, {}, {})",
+                   directory,
+                   capture::GetSequenceCaptureStatusName(status),
+                   runner.GetCommittedFrameCount(),
+                   inoutReceiver.Color.X,
+                   inoutReceiver.Color.Y,
+                   inoutReceiver.Color.Z);
     if (inoutReceiver.ShouldFail == true)
     {
         return status == Status::RenderFailed && runner.GetFailure().Ordinal == 1 &&
@@ -283,14 +309,14 @@ bool CheckCut(rhi::DeviceHandle device, rhi::SurfaceHandle surface)
         .Seed = SEED,
         .Proof = {&postCut, 1},
     };
-    if (Run(receiver, plan, description, "isolated") == false || receiver.Color.X < MIN_LIT_RED)
+    if (Run(receiver, plan, description, "isolated") == false ||
+        math::Distance(receiver.Color, EXPECTED_COLOR) > COLOR_TOLERANCE)
     {
         return false;
     }
     const math::Vector3 reference = receiver.Color;
     description.SequenceDigest = UNLIT_DIGEST;
-    if (Run(receiver, previous, description, "unlit") == false ||
-        math::Distance(reference, receiver.Color) < MIN_LIT_RED)
+    if (Run(receiver, previous, description, "unlit") == false || math::Length(receiver.Color) > COLOR_TOLERANCE)
     {
         return false;
     }

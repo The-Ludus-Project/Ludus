@@ -4,6 +4,7 @@
 #include "internal/render_graph_preview.h"
 #include "internal/render_scene.h"
 #include "internal/renderer_workspace.h"
+#include "internal/sequence_framing.h"
 #include "internal/viewport_graph_capture.h"
 #include "internal/world_document.h"
 
@@ -80,31 +81,21 @@ QByteArray GetBackendName(rhi::Backend backend)
     return {};
 }
 
-struct Framing final
-{
-    math::Vector3 Direction{};
-    float32 CenterX = 0;
-    float32 Width = 0;
-    float32 Height = 0;
-    bool HasBounds = false;
-};
+} // namespace
 
-Framing MeasureSubject(const RenderScene& scene, const QString& subject, const rr::ViewDescription& view)
+SequenceFraming MeasureSequenceFraming(const math::Aabb3& boundsWorld,
+                                       const math::Matrix4& worldToClip,
+                                       math::Vector3 cameraWorld) noexcept
 {
-    math::Aabb3 box;
-    if (subject.isEmpty() == true || scene.TryGetBounds(subject, box) == false)
-    {
-        return {};
-    }
     math::Aabb3 projected = math::EmptyAabb3();
-    for (const float32 x : {box.Min.X, box.Max.X})
+    for (const float32 x : {boundsWorld.Min.X, boundsWorld.Max.X})
     {
-        for (const float32 y : {box.Min.Y, box.Max.Y})
+        for (const float32 y : {boundsWorld.Min.Y, boundsWorld.Max.Y})
         {
-            for (const float32 z : {box.Min.Z, box.Max.Z})
+            for (const float32 z : {boundsWorld.Min.Z, boundsWorld.Max.Z})
             {
-                const math::Vector4 point = view.WorldToClip * math::Vector4{x, y, z, 1};
-                if (point.W <= 0)
+                const math::Vector4 point = worldToClip * math::Vector4{x, y, z, 1};
+                if (point.W <= 0 || math::IsFinite(point) == false)
                 {
                     return {};
                 }
@@ -119,14 +110,32 @@ Framing MeasureSubject(const RenderScene& scene, const QString& subject, const r
     }
     return
     {
-        .Direction = view.CameraPosition - (box.Min + box.Max) * 0.5F,
-        .CenterX = (projected.Max.X + projected.Min.X) * 0.5F * 0.5F,
+        .SubjectToCameraWorld = cameraWorld - (boundsWorld.Min + boundsWorld.Max) * 0.5F,
+        .CenterX = ((projected.Max.X + projected.Min.X) * 0.5F + 1) * 0.5F,
         .Width = (projected.Max.X - projected.Min.X) * 0.5F,
         .Height = (projected.Max.Y - projected.Min.Y) * 0.5F,
         .HasBounds = true,
     };
 }
 
+float32 MeasureSequenceViewChange(const SequenceFraming& before, const SequenceFraming& after) noexcept
+{
+    return math::Atan2(math::Length(math::Cross(before.SubjectToCameraWorld, after.SubjectToCameraWorld)),
+                       math::Dot(before.SubjectToCameraWorld, after.SubjectToCameraWorld));
+}
+
+SequenceScreenMotion CompareSequenceMotion(const SequenceFraming& before, const SequenceFraming& after) noexcept
+{
+    const float32 dx = after.CenterX - before.CenterX;
+    if (math::Abs(dx) <= STILL_THRESHOLD)
+    {
+        return SequenceScreenMotion::Still;
+    }
+    return dx > 0 ? SequenceScreenMotion::Right : SequenceScreenMotion::Left;
+}
+
+namespace
+{
 // Own all borrowed extraction data until the private graph releases its scene. A fresh Load
 // for each absolute ordinal resets both temporal history and acceleration structures.
 class SequenceGraphRenderer final : public capture::SequenceFrameRenderer
@@ -244,7 +253,10 @@ public:
         mFrame = frame;
         if (IsProof == true)
         {
-            mSubject = MeasureSubject(mPosed, Subject, view);
+            math::Aabb3 boundsWorld;
+            mSubject = Subject.isEmpty() == false && mPosed.TryGetBounds(Subject, boundsWorld) == true
+                           ? MeasureSequenceFraming(boundsWorld, view.WorldToClip, view.CameraPosition)
+                           : SequenceFraming{};
             if (Subject.isEmpty() == false &&
                 (mSubject.HasBounds == false || poses.HiddenObjects.contains(Subject) == true))
             {
@@ -319,18 +331,17 @@ public:
                         .arg(static_cast<float64>(mSubject.Height));
             if (mPrevious.HasBounds == true)
             {
-                const float32 angle = math::Atan2(math::Length(math::Cross(mPrevious.Direction, mSubject.Direction)),
-                                                  math::Dot(mPrevious.Direction, mSubject.Direction));
-                const float32 dx = mSubject.CenterX - mPrevious.CenterX;
                 if (mPriorInterval != mFrame.CameraIntervalIndex)
                 {
-                    text += QObject::tr("\nView change %1 rad").arg(static_cast<float64>(angle));
+                    text += QObject::tr("\nView change %1 rad")
+                                .arg(static_cast<float64>(MeasureSequenceViewChange(mPrevious, mSubject)));
                 }
                 else if (mPreviousOrdinal + 1 == mFrame.Ordinal)
                 {
-                    text += math::Abs(dx) <= STILL_THRESHOLD ? QObject::tr("\nStill")
-                            : dx > 0                         ? QObject::tr("\nMoving right")
-                                                             : QObject::tr("\nMoving left");
+                    const SequenceScreenMotion direction = CompareSequenceMotion(mPrevious, mSubject);
+                    text += direction == SequenceScreenMotion::Still   ? QObject::tr("\nStill")
+                            : direction == SequenceScreenMotion::Right ? QObject::tr("\nMoving right")
+                                                                       : QObject::tr("\nMoving left");
                 }
             }
         }
@@ -360,43 +371,13 @@ private:
     capture::SequenceCaptureFrame mFrame;
     QImage mDisplay;
     Array<uint8> mLinear;
-    Framing mSubject;
-    Framing mPrevious;
+    SequenceFraming mSubject;
+    SequenceFraming mPrevious;
     uint64 mPreviousOrdinal = 0;
     usize mPriorInterval = 0;
     ViewportGraphCapture mGraph;
 };
 
-QList<uint64> PickProof(const capture::SequenceCapturePlan& plan)
-{
-    const uint64 count = plan.GetFrameCount();
-    QList<uint64> proof;
-    usize interval = 0;
-    uint64 cut = 0;
-    for (uint64 ordinal = 0; ordinal < count; ++ordinal)
-    {
-        capture::SequenceCaptureFrame frame;
-        if (capture::TryGetSequenceCaptureFrame(plan, ordinal, frame) != Status::Success)
-        {
-            return {};
-        }
-        if (ordinal != 0 && interval != frame.CameraIntervalIndex)
-        {
-            cut = ordinal;
-            break;
-        }
-        interval = frame.CameraIntervalIndex;
-    }
-    for (uint64 ordinal = 0; ordinal < count; ++ordinal)
-    {
-        if (ordinal == 0 || ordinal == count / 2 || ordinal + 1 == count ||
-            (cut != 0 && ordinal + 2 >= cut && ordinal <= cut + 1))
-        {
-            proof.append(ordinal);
-        }
-    }
-    return proof;
-}
 } // namespace
 
 void WorldSequenceTimeline::SetCaptureWorkspace(RendererWorkspace& inoutWorkspace)
@@ -534,8 +515,8 @@ void WorldSequenceTimeline::exportSequence()
             return;
         }
         renderer.Abandon();
-        const QList<uint64> chosen = isProof == true ? PickProof(plan) : QList<uint64>{};
-        if (isProof == true && chosen.isEmpty() == true)
+        Array<uint64> chosen;
+        if (isProof == true && capture::TrySelectSequenceProof(plan, chosen) != Status::Success)
         {
             message.setText(tr("Repair the camera cut and try again."));
             return;
@@ -572,7 +553,7 @@ void WorldSequenceTimeline::exportSequence()
             .RendererProfile = "graph-accumulate",
             .Samples = target,
             .Seed = static_cast<uint64>(seed.value()),
-            .Proof = {chosen.constData(), static_cast<usize>(chosen.size())},
+            .Proof = {chosen.GetData(), chosen.GetSize()},
         };
         capture::SequenceCaptureRunner runner;
         Status result = runner.Start(plan, description, GetBytes(directory.path().toUtf8()));
@@ -599,7 +580,7 @@ void WorldSequenceTimeline::exportSequence()
         QProgressBar completed;
         completed.setRange(
             0,
-            static_cast<int>(isProof == true ? static_cast<uint64>(chosen.size()) : plan.GetFrameCount()));
+            static_cast<int>(isProof == true ? static_cast<uint64>(chosen.GetSize()) : plan.GetFrameCount()));
         completed.setValue(0);
         QDialogButtonBox cancel(QDialogButtonBox::Cancel);
         progressLayout.addRow(&current);

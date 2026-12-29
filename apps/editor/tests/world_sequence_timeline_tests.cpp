@@ -3,6 +3,7 @@
 #include "internal/render_graph_extraction.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
+#include "internal/sequence_framing.h"
 #include "internal/sequence_time_text.h"
 #include "internal/sequence_timeline_view.h"
 #include "internal/viewport_object_interaction.h"
@@ -15,6 +16,7 @@
 #include "viewport_fixture.h"
 
 #include <ludus/content/sequence_content/sequence_edit.h>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/gameplay/sequencer/scene_extraction.hpp>
 
@@ -486,6 +488,8 @@ TEST_CASE("A generated middle pose previews, compares and commits as one edit",
     bool hasCandidate = false;
     bool hasOriginal = false;
     bool hasRetainedComparison = false;
+    const QString screenshot = qEnvironmentVariable("LUDUS_SEQUENCE_GENERATOR_SCREENSHOT");
+    bool hasSavedImage = screenshot.isEmpty();
     QTimer::singleShot(0, &fixture.Timeline, [&]() {
         QWidget* dialogOrNull = QApplication::activeModalWidget();
         if (dialogOrNull == nullptr)
@@ -501,6 +505,11 @@ TEST_CASE("A generated middle pose previews, compares and commits as one edit",
         preview.click();
         report = fixture.Find<QLabel>("sequenceGeneratorReport").text();
         hasCandidate = apply.isEnabled() == true && fixture.Sampled(cube).Translation.Y == 3;
+        if (screenshot.isEmpty() == false)
+        {
+            dialogOrNull->adjustSize();
+            hasSavedImage = dialogOrNull->grab().save(screenshot);
+        }
         compare.click();
         hasOriginal = fixture.Sampled(cube).Translation.Y == 0;
         controls.appendPlainText(QStringLiteral("2 s: 5, 0, 0"));
@@ -521,6 +530,7 @@ TEST_CASE("A generated middle pose previews, compares and commits as one edit",
     fixture.Trigger("worldSequenceGenerate");
     INFO(report.toStdString());
     REQUIRE(hasCandidate == true);
+    CHECK(hasSavedImage == true);
     CHECK(hasOriginal == true);
     CHECK(hasRetainedComparison == true);
     CHECK(fixture.Sampled(cube).Translation.Y == 3);
@@ -602,6 +612,71 @@ TEST_CASE("Anticipation stays within its lead and pins the main motion",
     CHECK(fixture.Sampled(cube).Translation.X == Catch::Approx(2.5));
     fixture.Trigger("worldSequenceUndoKey");
     CHECK(KeyTicks(fixture.Save(), track) == QList<uint64>{0, SECOND, 2 * SECOND});
+}
+
+TEST_CASE("Camera travel retimes both endpoints and undoes as one edit",
+          "[editor][world][sequence-timeline][generator]")
+{
+    uint64 mapped = 0;
+    CHECK(TryRetimeSequenceOffset(1, 3, 2, mapped) == false);
+    CHECK(TryRetimeSequenceOffset(SECOND, 2 * SECOND, SECOND, mapped) == true);
+    CHECK(mapped == SECOND / 2);
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    fixture.Trigger("worldSequenceAddCamera");
+    fixture.Trigger("worldSequenceCameraKey");
+    fixture.Seek(QStringLiteral("1 s"));
+    fixture.Preview().Orbit(30, 0);
+    fixture.Trigger("worldSequenceCameraKey");
+    const sequence::SequenceDocument before = fixture.Save();
+    const uint64 position = TrackOf(before, sequencer::SequenceChannel::CameraPosition).TrackId;
+    const uint64 rotation = TrackOf(before, sequencer::SequenceChannel::CameraRotation).TrackId;
+    fixture.SelectRow(SequenceItemKind::Track, QStringLiteral("Camera Position"));
+    QToolButton& edit = fixture.Find<QToolButton>("worldSequenceEditMenu");
+    Q_EMIT edit.menu()->aboutToShow();
+    QString report;
+    QTimer::singleShot(0, &fixture.Timeline, [&]() {
+        QWidget* dialogOrNull = QApplication::activeModalWidget();
+        if (dialogOrNull == nullptr)
+        {
+            return;
+        }
+        QComboBox& mode = fixture.Find<QComboBox>("sequenceGeneratorMode");
+        mode.setCurrentIndex(2);
+        fixture.Find<QLineEdit>("sequenceGeneratorDuration").setText(QStringLiteral("0.5 s"));
+        fixture.Find<QPushButton>("sequenceGeneratePreview").click();
+        report = fixture.Find<QLabel>("sequenceGeneratorReport").text();
+        QPushButton& apply = fixture.Find<QPushButton>("sequenceGenerateApply");
+        if (apply.isEnabled() == true)
+        {
+            apply.click();
+        }
+        else
+        {
+            dialogOrNull->close();
+        }
+    });
+    fixture.Trigger("worldSequenceGenerate");
+    INFO(report.toStdString());
+    const sequence::SequenceDocument after = fixture.Save();
+    CHECK(KeyTicks(after, position).last() == SECOND / 2);
+    CHECK(KeyTicks(after, rotation) == QList<uint64>{0, SECOND / 2});
+    for (const uint64 id : {position, rotation})
+    {
+        const usize index = sequence::FindSequenceTrack(before, id);
+        sequence::SequenceKey source;
+        sequence::SequenceKey result;
+        REQUIRE(sequence::TryGetSequenceKey(before, index, 1, source) == true);
+        REQUIRE(sequence::TryGetSequenceKey(after, index, after.Tracks[index].KeyCount - 1, result) == true);
+        CHECK(result.PositionWorld == source.PositionWorld);
+        CHECK(result.Rotation == source.Rotation);
+    }
+    fixture.Trigger("worldSequenceUndoKey");
+    const sequence::SequenceDocument restored = fixture.Save();
+    CHECK(KeyTicks(restored, position) == KeyTicks(before, position));
+    CHECK(KeyTicks(restored, rotation) == KeyTicks(before, rotation));
 }
 
 TEST_CASE("A subject-local camera samples translation and turning and requires explicit regeneration",
@@ -712,6 +787,44 @@ TEST_CASE("Visibility keys gate an existing direct light only in the posed scene
     CHECK(preview.Scene().AuthoredLights.Count == count);
     CHECK(fixture.Sampled(cube).Translation == math::Vector3{});
 }
+
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+TEST_CASE("Proof framing separates size, angle and screen direction", "[editor][world][sequence-timeline][generator]")
+{
+    const math::Aabb3 box{{-0.5F, -0.25F, -0.5F}, {0.5F, 0.25F, 0.5F}};
+    math::Matrix4 projection = math::Matrix4::Identity();
+    const SequenceFraming front = MeasureSequenceFraming(box, projection, {0, 0, 2});
+    REQUIRE(front.HasBounds == true);
+    CHECK(front.Width == Catch::Approx(0.5));
+    CHECK(front.Height == Catch::Approx(0.25));
+    CHECK(front.CenterX == Catch::Approx(0.5));
+    projection.Columns[0].X = 2;
+    const SequenceFraming close = MeasureSequenceFraming(box, projection, {0, 0, 2});
+    CHECK(close.Width == Catch::Approx(1));
+    CHECK(MeasureSequenceViewChange(front, close) == Catch::Approx(0));
+    projection = math::Matrix4::Identity();
+    projection.Columns[0].X = 0;
+    projection.Columns[0].Z = 1;
+    projection.Columns[2].X = -1;
+    projection.Columns[2].Z = 0;
+    const SequenceFraming side = MeasureSequenceFraming(box, projection, {2, 0, 0});
+    CHECK(side.Width == front.Width);
+    CHECK(MeasureSequenceViewChange(front, side) == Catch::Approx(math::kHalfPiF));
+    const math::Vector3 offset{0.25F, 0, 0};
+    const math::Aabb3 moved{box.Min + offset, box.Max + offset};
+    projection = math::Matrix4::Identity();
+    CHECK(CompareSequenceMotion(front, MeasureSequenceFraming(moved, projection, {0, 0, 2})) ==
+          SequenceScreenMotion::Right);
+    projection.Columns[0].X = -1;
+    CHECK(CompareSequenceMotion(front, MeasureSequenceFraming(moved, projection, {0, 0, -2})) ==
+          SequenceScreenMotion::Left);
+    projection.Columns[3].X = 0.0001F;
+    CHECK(CompareSequenceMotion(front, MeasureSequenceFraming(box, projection, {0, 0, -2})) ==
+          SequenceScreenMotion::Still);
+    projection.Columns[3].W = 0;
+    CHECK(MeasureSequenceFraming(box, projection, {0, 0, -2}).HasBounds == false);
+}
+#endif
 
 TEST_CASE("Two objects and a camera animate together while one track is edited, muted and undone",
           "[editor][world][sequence-timeline]")

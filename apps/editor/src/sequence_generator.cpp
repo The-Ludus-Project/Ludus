@@ -197,6 +197,59 @@ Status SetRotations(uint64 bindingId,
     }
     return sequence::TryReplaceSequenceKeys(id, {keys.GetData(), keys.GetSize()}, inoutDocument, outError);
 }
+// Position bake already checked start + duration. Map the companion rotation at exact fractions only.
+bool RetimeRotation(const sequence::SequenceTravel& travel,
+                    const Array<Key>& controls,
+                    uint64 binding,
+                    sequence::SequenceDocument& inoutDocument,
+                    uint64& outRotationId,
+                    QString& outDetails)
+{
+    const uint64 start = controls[0].Tick;
+    const uint64 duration = controls.GetLast().Tick - start;
+    if (duration == travel.Duration)
+    {
+        return true;
+    }
+    for (usize index = 0; index < inoutDocument.Tracks.GetSize(); ++index)
+    {
+        const sequence::SequenceTrackRecord row = inoutDocument.Tracks[index];
+        if (row.BindingId != binding || row.Channel != Channel::CameraRotation || row.IsEnabled == false ||
+            row.KeyCount < 2)
+        {
+            continue;
+        }
+        Array<Key> keys;
+        if (keys.TryResize(row.KeyCount) == false)
+        {
+            return false;
+        }
+        for (usize i = 0; i < row.KeyCount; ++i)
+        {
+            Key& key = keys[i];
+            uint64 offset = 0;
+            if (sequence::TryGetSequenceKey(inoutDocument, index, i, key) == false || key.Tick < start ||
+                TryRetimeSequenceOffset(key.Tick - start, duration, travel.Duration, offset) == false)
+            {
+                return false;
+            }
+            key.Tick = start + offset;
+        }
+        sequence::SequenceContentError problem;
+        if (sequence::TryReplaceSequenceKeys(row.TrackId, {keys.GetData(), keys.GetSize()}, inoutDocument, problem) !=
+            Status::Success)
+        {
+            return false;
+        }
+        outRotationId = row.TrackId;
+        outDetails = QObject::tr("Retimed %1 camera rotation keys to ticks %2–%3.")
+                         .arg(row.KeyCount)
+                         .arg(keys[0].Tick)
+                         .arg(keys.GetLast().Tick);
+        break;
+    }
+    return true;
+}
 } // namespace
 
 void WorldSequenceTimeline::generateKeys()
@@ -269,6 +322,9 @@ void WorldSequenceTimeline::generateKeys()
     QLineEdit duration(QString::number(last.Tick - first.Tick));
     duration.setObjectName(QStringLiteral("sequenceGeneratorDuration"));
     layout.addRow(tr("Duration (ticks or s)"), &duration);
+    QCheckBox retime(tr("Retime camera rotation with position"));
+    retime.setChecked(true);
+    layout.addRow(&retime);
     QDoubleSpinBox error;
     error.setDecimals(TOLERANCE_DIGITS);
     error.setRange(MIN_ERROR, MAX_DISTANCE);
@@ -346,6 +402,7 @@ void WorldSequenceTimeline::generateKeys()
         const Generator generator = static_cast<Generator>(mode.currentData().toInt());
         const bool isTravel = generator == Generator::Uniform || generator == Generator::Authored;
         layout.setRowVisible(&duration, isTravel == true || generator == Generator::Anticipation);
+        layout.setRowVisible(&retime, isTravel == true && track.Channel == Channel::CameraPosition);
         layout.setRowVisible(&budget, isTravel);
         layout.setRowVisible(&error, isTravel);
         layout.setRowVisible(&clearance, isTravel);
@@ -361,6 +418,7 @@ void WorldSequenceTimeline::generateKeys()
     {
         connect(field, &QLineEdit::textChanged, &dialog, invalidate);
     }
+    connect(&retime, &QCheckBox::toggled, &dialog, invalidate);
     connect(&amount, &QDoubleSpinBox::valueChanged, &dialog, invalidate);
     connect(&error, &QDoubleSpinBox::valueChanged, &dialog, invalidate);
     connect(&budget, &QSpinBox::valueChanged, &dialog, invalidate);
@@ -415,6 +473,7 @@ void WorldSequenceTimeline::generateKeys()
         }
         Status status = Status::Success;
         QString details;
+        uint64 rotationId = 0;
         const QByteArray revision = QCryptographicHash::hash(base, QCryptographicHash::Sha256).toHex();
         QString recipe = QStringLiteral("v1 %1 source=%2")
                              .arg(generator == Generator::Sweep ? QStringLiteral("sweep") : QStringLiteral("poses"),
@@ -543,10 +602,23 @@ void WorldSequenceTimeline::generateKeys()
                          .arg(error.value())
                          .arg(budget.value())
                          .arg(clearance.text());
-            details = tr("Path %1 · %2 m · error ≤ %3 m · rotation unchanged.")
+            QString orientationReport = tr("Rotation unchanged.");
+            if (track.Channel == Channel::CameraPosition && retime.isChecked() == true &&
+                RetimeRotation(settings, keys, track.BindingId, draft, rotationId, orientationReport) == false)
+            {
+                message.setText(tr("Keep rotation keys within the path span and choose a duration that puts them on "
+                                   "whole ticks, or clear Retime camera rotation."));
+                return;
+            }
+            if (rotationId != 0)
+            {
+                recipe += QStringLiteral(" rotation=%1").arg(rotationId);
+            }
+            details = tr("Path %1 · %2 m · error ≤ %3 m. %4")
                           .arg(report.Revision)
                           .arg(report.Length)
-                          .arg(report.MaximumError);
+                          .arg(report.MaximumError)
+                          .arg(orientationReport);
         }
         if (status != Status::Success)
         {
@@ -558,7 +630,7 @@ void WorldSequenceTimeline::generateKeys()
         {
             const bool isRelativeRotation = generator == Generator::Relative && row.BindingId == track.BindingId &&
                                             row.Channel == Channel::CameraRotation && row.IsEnabled == true;
-            if ((row.TrackId == track.TrackId || isRelativeRotation == true) &&
+            if ((row.TrackId == track.TrackId || row.TrackId == rotationId || isRelativeRotation == true) &&
                 row.Generation.Set({bytes.constData(), static_cast<usize>(bytes.size())}) == false)
             {
                 message.setText(tr("Shorten the numeric inputs so the generation notes fit in the sequence."));
