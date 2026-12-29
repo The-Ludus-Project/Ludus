@@ -125,9 +125,10 @@ TEST_CASE("Graph candidates require local features, complete artifacts, limits a
     device.Profile.Compute.MaxWorkgroupInvocations = 64;
     // A ray image needs 32 bytes of accumulation storage per pixel even without a graph Buffer.
     pass.LaunchSize = {8, 8, 1};
-    device.Profile.Compute.MaxStorageRange = 8 * 8 * 32 - 1;
+    constexpr foundation::usize IMAGE_STORAGE_BYTES = foundation::usize{8} * 8 * 32;
+    device.Profile.Compute.MaxStorageRange = IMAGE_STORAGE_BYTES - 1;
     CHECK(check() == GraphExclusion::Limit);
-    device.Profile.Compute.MaxStorageRange = 8 * 8 * 32;
+    device.Profile.Compute.MaxStorageRange = IMAGE_STORAGE_BYTES;
     CHECK(check() == GraphExclusion::None);
     pass.LaunchSize = {9, 1, 1};
     CHECK(check() == GraphExclusion::Limit);
