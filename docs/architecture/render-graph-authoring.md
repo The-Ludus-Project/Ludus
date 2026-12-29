@@ -220,11 +220,58 @@ An executor running the same shader cannot replace the independent CPU reference
 ## Heterogeneous multi-device execution
 
 [Multi-device roadmap #4179](https://github.com/The-Ludus-Project/Ludus/issues/4179)
-starts implementation **after** [#4175](https://github.com/The-Ludus-Project/Ludus/issues/4175)
-runs a whole configuration on one CPU through the CLI and installed SDK.
-The design below is proposed. A caller can eventually select a CPU, multiple
-GPUs or a mixture on one host. Placement and scheduling belong to the execution
-request. The graph, configuration, settings and shader sources stay unchanged.
+builds on the [single CPU configuration](https://github.com/The-Ludus-Project/Ludus/issues/4175).
+The SDK can now report eligible executors for each live pass. Placement, transfers,
+scheduling and multi-device frame execution below remain proposed. Existing runs
+still select one executor. The graph, configuration, settings and shader sources stay unchanged.
+
+### Inspect eligible executors
+
+Use the installed host tools to describe one configuration at the intended view
+size. For example, a trusted CPU deployment can inspect which passes have
+admitted host stages without installing a GPU package.
+
+```python
+from pathlib import Path
+from ludus_tools import render_graph_executors as executors
+
+description = executors.describe_executor_plan(
+    manifest, configuration="Default", view=(1280, 720),
+    helper=sdk / "lib/cmake/Ludus/shaders", compiler=slangc, luslc=sdk / "bin/luslc",
+    cpu_package=cpu_generation, trust_policy=policy, expected_project_id=project_id)
+Path("selected_graph.hpp").write_text(executors.executor_header(description), encoding="utf-8")
+```
+
+If another pass requires hardware queries, first describe the graph without
+packages. Pick the live shader node IDs for which `CanRunOnCpu` is true.
+Pass those IDs as `stage_nodes` to `render_graph_cpu.build_cpu_package`.
+This builds only those stages under `output/stages` and preserves the current
+whole-frame package. Sign the returned generation and supply it as
+`cpu_package` above. A stage package cannot run as a single-device CPU frame.
+
+Supply the [CPU trust policy](#admission-and-native-boundary) for the deployment
+and the same sources used to build the package. To include GPU artifacts, supply
+`gpu_package` and an independently trusted `expected_gpu_generation` digest.
+Omit a package to leave its stage sets unavailable. The tool checks the selected
+configuration, source hashes and package integrity. It never loads executable
+code. Keep the returned plan with the header for node names and dependencies.
+
+Link `Ludus::GraphicsRenderer`, include the generated header and call
+`DescribeGraphExecutors(selected_graph::PLAN, request, result)` in
+`ludus::graphics::renderer` between frames on the RHI owner thread. Set
+`request.IsCpuAllowed` to include the host and pass only the RHI sessions
+the caller permits in `request.Devices`. For presentation, also supply
+`request.Presentation`. The snapshot borrows these handles. Keep them alive
+and call `IsGraphInventoryCurrent` with the current plan identity before reuse.
+
+Read `result.Decisions[pass][executor]` in the order of `description["passes"]`,
+with the CPU first when allowed, then devices in request order. A value of
+`GraphExclusion::None` means the candidate passed these checks. `NoCandidate`
+retains all rows so the caller can identify a missing stage, feature or limit.
+`Ready` establishes candidates only. It says nothing about transfer feasibility,
+simultaneous storage, shader pipeline readiness or launch success. Two sessions
+can have the same physical identity. `CompareGraphAdapters` reports unknown
+when identities are unavailable or incomparable.
 
 ### Keep the first CPU delivery small
 
