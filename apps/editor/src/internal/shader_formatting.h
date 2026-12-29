@@ -5,6 +5,10 @@
 #include <QObject>
 #include <QString>
 
+QT_BEGIN_NAMESPACE
+class QAction;
+QT_END_NAMESPACE
+
 namespace ludus::editor
 {
 class CodeDocumentController;
@@ -71,8 +75,10 @@ private:
     /// Format the statements at the cursors, or the document.
     void format(bool isSelection);
     void chooseFormatter();
+    void inspectStyle();
     void requestSlang(bool isSelection);
 
+    QAction* mInspectStyle;
     CodeEditor& mEditor;
     CodeDocumentController& mDocument;
     LuslFormatCache& mCache;
