@@ -472,6 +472,8 @@ TEST_CASE("The selected World viewport retains its graph while taking a native c
     });
     rendererWorkspace.SetProject(root, 1);
     rendererWorkspace.EnableWorldRendering();
+    // The debounced live build of the default document can replace the SDK package after Load.
+    rendererWorkspace.SetLivePreview(false);
     world.SetProject(root, 1);
     constexpr int32 WINDOW_WIDTH = 1000;
     constexpr int32 WINDOW_HEIGHT = 700;
