@@ -127,14 +127,38 @@ class ConsumerTests(unittest.TestCase):
 
     def test_browser_stylesheet_carries_the_current_tokens(self):
         stylesheet = design_tokens.BROWSER_STYLESHEET.read_text(encoding="utf-8")
-        self.assertTrue(design_tokens.stylesheet_is_current(self.document, stylesheet),
+        self.assertTrue(design_tokens.stylesheet_is_current(design_tokens.render_css(self.document), stylesheet),
                         "run python3 scripts/python/design_tokens.py --write")
 
     def test_stale_stylesheet_is_detected(self):
-        stylesheet = design_tokens.BROWSER_STYLESHEET.read_text(encoding="utf-8")
-        stale = stylesheet.replace(self.document["colours"]["surface.workspace"]["dark"], "#000000", 1)
-        self.assertFalse(design_tokens.stylesheet_is_current(self.document, stale))
-        self.assertFalse(design_tokens.stylesheet_is_current(self.document, "body {}"))
+        for path, render in design_tokens.STYLESHEETS:
+            with self.subTest(stylesheet=path.name):
+                stylesheet = path.read_text(encoding="utf-8")
+                block = render(self.document)
+                stale = stylesheet.replace(self.document["colours"]["accent.primary"]["dark"], "#000000", 1)
+                self.assertNotEqual(stale, stylesheet)
+                self.assertFalse(design_tokens.stylesheet_is_current(block, stale))
+                self.assertFalse(design_tokens.stylesheet_is_current(block, "body {}"))
+
+    def test_wiki_stylesheet_carries_the_current_tokens(self):
+        stylesheet = design_tokens.WIKI_STYLESHEET.read_text(encoding="utf-8")
+        self.assertTrue(design_tokens.stylesheet_is_current(design_tokens.render_wiki_css(self.document), stylesheet),
+                        "run python3 scripts/python/design_tokens.py --write")
+        # The header keeps the Block's charcoal, which is brand artwork rather than a theme token.
+        hand_written = stylesheet[stylesheet.index(design_tokens.END_MARKER):]
+        for line in hand_written.splitlines():
+            if "--md-primary-fg-color" not in line:
+                self.assertNotRegex(line, r"#[0-9a-fA-F]{6}\b")
+
+    def test_wiki_accent_reads_on_the_material_surfaces(self):
+        # Page, code and table surfaces of the pinned Material for MkDocs theme.
+        surfaces = {design_tokens.LIGHT: ("#ffffff", "#f5f5f5"), design_tokens.DARK: ("#1e2129", "#272a35")}
+        for appearance, backgrounds in surfaces.items():
+            for is_high_contrast, minimum in ((False, 4.5), (True, 7)):
+                accent = design_tokens.colour(self.document, "accent.primary", appearance, is_high_contrast)
+                for background in backgrounds:
+                    with self.subTest(appearance=appearance, background=background, high=is_high_contrast):
+                        self.assertGreaterEqual(design_tokens.contrast_ratio(accent, background), minimum)
 
     def test_browser_stylesheet_uses_variables_not_literals(self):
         stylesheet = design_tokens.BROWSER_STYLESHEET.read_text(encoding="utf-8")

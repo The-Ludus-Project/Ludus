@@ -6,6 +6,10 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import design_tokens  # noqa: E402
+
 CHECK = Path(__file__).resolve().parents[1] / "check-wiki"
 
 
@@ -154,6 +158,15 @@ class WikiArtifactTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Symlink", result.stderr)
         self.assertIn("Empty", result.stderr)
+
+
+class WikiStylesheetTests(unittest.TestCase):
+    def test_stylesheet_carries_the_design_tokens(self):
+        # A pull request that only edits docs/ skips the job that runs test_design_tokens.py.
+        block = design_tokens.render_wiki_css(design_tokens.load())
+        stylesheet = design_tokens.WIKI_STYLESHEET.read_text(encoding="utf-8")
+        self.assertTrue(design_tokens.stylesheet_is_current(block, stylesheet),
+                        "run python3 scripts/python/design_tokens.py --write")
 
 
 if __name__ == "__main__":
