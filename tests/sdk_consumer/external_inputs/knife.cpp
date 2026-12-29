@@ -242,7 +242,8 @@ bool CheckFrame(Consumer& inoutGraph, const Frame& frame, const WorldRecordLayou
                                          IsNear(gpu.DiffractedField, cpu.DiffractedField) == true &&
                                          math::Abs(gpu.RelativePower - cpu.RelativePower) < POWER_TOLERANCE;
         if (isMatched == false || record.SourceGeneration != frame.Revision || record.Columns != COLUMNS ||
-            record.Rows != 1 || (hasProvider == true && index == CENTER && gpu.Status != frame.ExpectedCenter) ||
+            record.Rows != 1 || record.Response != frame.Detector.Response ||
+            (hasProvider == true && index == CENTER && gpu.Status != frame.ExpectedCenter) ||
             math::Dot(delta, delta) >= POSITION_TOLERANCE * POSITION_TOLERANCE)
         {
             LUDUS_LOG_ERROR(LOG_INPUTS,
@@ -426,6 +427,7 @@ bool RunKnife(rhi::DeviceHandle device,
         return false;
     }
     current.Mask = 2;
+    current.Detector.Response = renderer::VirtualDetectorResponse::LinearXV1;
     if (present(LEFT, false) == false)
     {
         return false;

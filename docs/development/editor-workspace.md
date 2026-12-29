@@ -6012,6 +6012,7 @@ Edit the detector in **Properties**, then **Apply Changes**:
 | **Width**, **Height** | Window size in metres |
 | **Columns**, **Rows** | Cells: at most 16,384 together |
 | **Footprint samples** | 1 measures the power at each cell's centre. 2 to 4 average the power over the cell's area |
+| **Power response** | `uniformV1` weights points equally. `linearXV1` increases sensitivity along local X from zero to twice the mean |
 | **Wavelength** | Wavelength in metres; 5 mm by default |
 | **Other geometry** | **Reject** leaves a cell unresolved when a mesh, sphere or plane meets one of its paths. **Block Only** blocks that path and marks the cell |
 
@@ -6040,7 +6041,7 @@ measure again. A rejected measurement keeps the previous result.
 The report names the light, the sampling and every reason for unresolved cells with
 its repair. **Save…** writes a `.ludetector` file: JSON with the quantity, units,
 phase convention, boundary condition, light and coherence group, detector frame,
-footprint and every cell. **Open…** reads such a file and compares it with the current
+footprint, response and every cell. Version 1 files reopen with uniform sensitivity. Version 2 records the response explicitly. **Open…** reads such a file and compares it with the current
 measurement of the same detector. An edited World makes the shown measurement stale.
 
 For the [tagged knife example](../architecture/rendering-workflows.md#send-tagged-knife-edges-to-lusl),
@@ -6183,6 +6184,21 @@ To build the knife edge from an empty project:
 
 A detector takes at most 65,536 samples, so 121 × 121 cells allow only one footprint
 sample. To average each cell over 4 × 4 points, set **Columns** and **Rows** to 61 first.
+
+To [compare detector responses](render-graph-authoring.md#calibrate-a-planar-detector)
+in the saved single slit, set **Columns** and **Rows** to 5 and **Footprint
+samples** to 4. Measure with `uniformV1`, save the result, then change only
+**Power response** to `linearXV1`. Apply, save and reopen the World and measure
+again. Open the saved uniform measurement in the Detector tab to compare the
+two responses. The 25 centres and complex fields stay fixed. Compare the
+relative power on opposite sides of the central peak. The Detector report separates
+weighted mean from integrated relative power over measured cells. For a
+one-point footprint the cell powers stay equal and the window weights change.
+
+Orbit and resize with the graph active. Every raw cell should stay fixed.
+Move the detector alone to X = 0.1 m and measure again. The weights stay
+with the detector while it samples a new part of the field. Undo to recover
+the first position.
 
 The detector is an Editor and SDK measurement: Play and cooked games do not run it. The
 [control scenes](../architecture/scene-source-format.md#analytic-diffraction-controls)

@@ -8,6 +8,7 @@
 #include "internal/parallel.hpp"
 #include "internal/raster_pass.hpp"
 #include "internal/store_access.hpp"
+#include "internal/texel_codec.hpp"
 
 #include <cstring>
 
@@ -40,12 +41,82 @@ constexpr uint64 INVOCATION_LIMIT = uint64{static_cast<uint32>(-1)} + 1U;
     return groupCount <= limits.MaxGroupsPerPass ? CpuGraphStatus::Success : CpuGraphStatus::BudgetExceeded;
 }
 
+using foundation::usize;
+
+[[nodiscard]] bool IsStopped(const CpuCancellation& cancellation) noexcept
+{
+    return cancellation.IsRequestedOrNull != nullptr &&
+           cancellation.IsRequestedOrNull(cancellation.ContextOrNull) == true;
+}
+
+[[nodiscard]] CpuGraphStatus PlanResolve(CpuResourceStore& inoutStore, const CpuColorResolve& resolve) noexcept
+{
+    CpuResourceStoreAccess::ResourceView source;
+    CpuResourceStoreAccess::ResourceView destination;
+    if (CpuResourceStoreAccess::FindResource(inoutStore, resolve.Source.Resource, source) == false ||
+        CpuResourceStoreAccess::FindResource(inoutStore, resolve.Destination.Resource, destination) == false)
+    {
+        return CpuGraphStatus::InvalidResource;
+    }
+    const CpuTextureDescription& texture = destination.Texture;
+    if (source.IsTexture == true || destination.IsTexture == false || texture.LevelCount != 1 ||
+        (texture.Format != CpuTextureFormat::Rgba8Unorm && texture.Format != CpuTextureFormat::Rgba16Float &&
+         texture.Format != CpuTextureFormat::Rgba32Float) ||
+        source.ByteExtent != usize{texture.Width} * texture.Height * sizeof(internal::TexelWords))
+    {
+        return CpuGraphStatus::InvalidBinding;
+    }
+    const CpuGraphStatus status = CpuResourceStoreAccess::PlanRead(inoutStore, resolve.Source);
+    return status == CpuGraphStatus::Success ? CpuResourceStoreAccess::PlanWrite(inoutStore, resolve.Destination)
+                                             : status;
+}
+
+[[nodiscard]] CpuGraphStatus
+RunResolve(CpuResourceStore& inoutStore, const CpuColorResolve& resolve, const CpuCancellation& cancellation) noexcept
+{
+    const CpuGraphStatus status = CpuResourceStoreAccess::BeginWrite(inoutStore, resolve.Destination, CPU_NO_VERSION);
+    if (status != CpuGraphStatus::Success)
+    {
+        return status;
+    }
+    CpuResourceStoreAccess::ResourceView destination;
+    LUDUS_REQUIRE(CpuResourceStoreAccess::FindResource(inoutStore, resolve.Destination.Resource, destination) == true);
+    const CpuTextureDescription& texture = destination.Texture;
+    const foundation::uint8* source = CpuResourceStoreAccess::GetData(inoutStore, resolve.Source);
+    foundation::uint8* output = CpuResourceStoreAccess::GetData(inoutStore, resolve.Destination);
+    const uint32 stride = GetCpuTexelBytes(texture.Format);
+    for (uint32 y = 0; y < texture.Height; ++y)
+    {
+        if (IsStopped(cancellation) == true)
+        {
+            return CpuGraphStatus::Cancelled;
+        }
+        for (uint32 x = 0; x < texture.Width; ++x)
+        {
+            internal::TexelWords texel = internal::DecodeTexel(CpuTextureFormat::Rgba32Float, source);
+            texel[MAX_CPU_TEXEL_COMPONENTS - 1] = internal::GetBits(1);
+            internal::EncodeTexel(texture.Format, texel, output);
+            output += stride;
+            source += sizeof(texel);
+        }
+    }
+    CpuResourceStoreAccess::EndUse(inoutStore, resolve.Source);
+    CpuResourceStoreAccess::EndUse(inoutStore, resolve.Destination);
+    return CpuGraphStatus::Success;
+}
+
 /// Check one pass and lease its versions. Reads come first, so a pass cannot read a version that it writes.
 [[nodiscard]] CpuGraphStatus PlanPass(CpuResourceStore& inoutStore,
                                       const CpuPass& pass,
                                       const CpuExecutorLimits& limits,
                                       CpuExecutionReport& inoutReport) noexcept
 {
+    if (pass.ResolveOrNull != nullptr)
+    {
+        return pass.KernelOrNull != nullptr || pass.RasterOrNull != nullptr || pass.Bindings.GetSize() != 0
+                   ? CpuGraphStatus::InvalidArgument
+                   : PlanResolve(inoutStore, *pass.ResolveOrNull);
+    }
     if (pass.RasterOrNull != nullptr)
     {
         return pass.KernelOrNull != nullptr || pass.Bindings.GetSize() != 0
@@ -137,6 +208,20 @@ CpuGraphStatus CpuGraphExecutor::Initialize(const CpuExecutorLimits& limits) noe
 CpuGraphStatus
 CpuGraphExecutor::Execute(CpuResourceStore& inoutStore, const CpuPlan& plan, CpuExecutionReport& outReport) noexcept
 {
+    return processPlan(inoutStore, plan, outReport, true);
+}
+
+CpuGraphStatus
+CpuGraphExecutor::Validate(CpuResourceStore& inoutStore, const CpuPlan& plan, CpuExecutionReport& outReport) noexcept
+{
+    return processPlan(inoutStore, plan, outReport, false);
+}
+
+CpuGraphStatus CpuGraphExecutor::processPlan(CpuResourceStore& inoutStore,
+                                             const CpuPlan& plan,
+                                             CpuExecutionReport& outReport,
+                                             bool shouldExecute) noexcept
+{
     outReport = {};
     if (mIsInitialized == false || CpuResourceStoreAccess::IsInitialized(inoutStore) == false)
     {
@@ -152,12 +237,27 @@ CpuGraphExecutor::Execute(CpuResourceStore& inoutStore, const CpuPlan& plan, Cpu
     }
     CpuResourceStoreAccess::BeginPlan(inoutStore);
     CpuGraphStatus status = PlanExecution(inoutStore, plan, mLimits, outReport);
+    if (shouldExecute == false)
+    {
+        CpuResourceStoreAccess::RollBackPlan(inoutStore);
+        return status;
+    }
     for (uint32 index = 0; index < plan.Passes.GetSize() && status == CpuGraphStatus::Success; ++index)
     {
         status = executePass(inoutStore, plan, plan.Passes[index], outReport);
         if (status == CpuGraphStatus::Success)
         {
             ++outReport.CompletedPassCount;
+            if (plan.Progress.NotifyOrNull != nullptr)
+            {
+                plan.Progress.NotifyOrNull(plan.Progress.ContextOrNull,
+                                           outReport,
+                                           static_cast<uint32>(plan.Passes.GetSize()));
+            }
+            if (IsStopped(plan.Cancellation) == true)
+            {
+                status = CpuGraphStatus::Cancelled;
+            }
         }
         else
         {
@@ -181,6 +281,10 @@ CpuGraphStatus CpuGraphExecutor::executePass(CpuResourceStore& inoutStore,
                                              const CpuPass& pass,
                                              CpuExecutionReport& inoutReport) noexcept
 {
+    if (pass.ResolveOrNull != nullptr)
+    {
+        return RunResolve(inoutStore, *pass.ResolveOrNull, plan.Cancellation);
+    }
     return pass.RasterOrNull == nullptr ? executeDispatch(inoutStore, plan, pass, inoutReport)
                                         : internal::RunRasterPass(inoutStore,
                                                                   *pass.RasterOrNull,

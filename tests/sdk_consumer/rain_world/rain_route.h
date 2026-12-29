@@ -20,7 +20,7 @@ constexpr uint64 START = 90;
 constexpr uint64 ENTER = 120;
 constexpr uint64 LEAVE = 180;
 constexpr uint64 FINISH = 210;
-constexpr uint64 LAST_TICK = 780;
+constexpr uint64 LAST_TICK = 1620;
 constexpr float32 CENTER_Y = 0.8F;
 constexpr float32 CENTER_Z = -3;
 constexpr float32 HALF_SIZE = 0.4F;
@@ -55,6 +55,9 @@ constexpr uint32 HEIGHT = 360;
         return false;
     }
     uint32 film = 0;
+    uint32 carriedSnow = 0;
+    uint64 melted = 0;
+    uint64 overflow = 0;
     weather::RainSample incoming;
     StaticArray<weather::WeatherEvent, weather::MAX_WEATHER_EVENTS_PER_TICK> events;
     for (;;)
@@ -71,6 +74,11 @@ constexpr uint32 HEIGHT = 360;
             break;
         }
         film = weather::AdvanceWetness(film, incoming.ExposedRate, rate);
+        const weather::SnowBalance balance =
+            weather::AdvanceSnow(carriedSnow, incoming.Exposed, { .TicksPerSecond = rate });
+        carriedSnow = balance.Retained;
+        melted += balance.Melted;
+        overflow += balance.Overflow;
         usize count = 0;
         if (replay.TryAdvance(1, {events.GetData(), events.GetSize()}, count) != Status::Success)
         {
@@ -79,7 +87,7 @@ constexpr uint32 HEIGHT = 360;
     }
     renderer::RainDescription& rain = inoutView.Rain;
     if (rain != first_person::MakePlayableRain(snapshot.Rain, mounted) ||
-        replay.GetState().Wetness != mounted.GetState().Wetness)
+        replay.GetState().Wetness != mounted.GetState().Wetness || replay.GetState().Snow != mounted.GetState().Snow)
     {
         return false;
     }
@@ -128,6 +136,28 @@ constexpr uint32 HEIGHT = 360;
     writer.Number(static_cast<float64>(rain.ReceiverWetness));
     writer.Raw(R"(,"ground":)");
     writer.Integer(mounted.GetState().Wetness);
+    writer.Raw(R"(,"snowRate":)");
+    writer.Integer(incoming.OutdoorSnowRate);
+    writer.Raw(R"(,"exposedSnow":)");
+    writer.Integer(incoming.Exposed.Snow);
+    writer.Raw(R"(,"carriedSnow":)");
+    writer.Integer(carriedSnow);
+    writer.Raw(R"(,"melted":)");
+    writer.Integer(melted);
+    writer.Raw(R"(,"overflow":)");
+    writer.Integer(overflow);
+    writer.Raw(R"(,"snow":)");
+    writer.Integer(mounted.GetState().Snow);
+    writer.Raw(R"(,"cover":)");
+    writer.Number(static_cast<float64>(rain.SnowCover));
+    writer.Raw(R"(,"fraction":)");
+    writer.Number(static_cast<float64>(rain.SnowFraction));
+    writer.Raw(R"(,"stateBytes":)");
+    writer.Integer(sizeof(weather::WeatherSimulationState));
+    writer.Raw(R"(,"viewBytes":)");
+    writer.Integer(sizeof(renderer::RainDescription));
+    writer.Raw(R"(,"ribbonBytes":)");
+    writer.Integer(sizeof(renderer::WorldGridLine) * renderer::MAX_RAIN_PARTICLES);
     writer.Raw(R"(,"candidates":)");
     writer.Integer(renderer::GetRainParticleCount(rain));
     writer.Raw("}");
