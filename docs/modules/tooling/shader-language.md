@@ -1792,8 +1792,8 @@ crash with `float64 is not available on Metal` (or `on WebGPU`) at the line Slan
 was compiling, and the render-graph Error List shows it there. Ray programs
 that reach Metal through SPIR-V and SPIRV-Cross report the same error. Use
 `float32` and the `float32` constants (`TAU`, not `TAU_F64`) in shaders that
-run on these devices. Converting `float32` inputs to `float64` adds no
-precision. For native binary64 on Vulkan or Direct3D 12, see
+run on these devices. The error also names `DoubleFloat`, described below, for
+compute and ray passes that need more precision. For native binary64 on Vulkan or Direct3D 12, see
 [device admission and shader build options](../graphics/rhi.md#native-float64-shaders).
 Use [Complex64](../foundation/math.md#ownership-and-precision) for binary64 complex
 operations. Direct Slang transcendental calls can emit invalid SPIR-V or narrow in DXIL.
@@ -1804,6 +1804,8 @@ positions), use FoundationMath's explicit
 [`DoubleFloat`](../foundation/math.md#double-float-binary32-pair) type
 (`double_float.slang` / `foundation_math.luslh`). It stores a canonical pair of `float32`
 values (~48 significant bits) and never substitutes implicitly for `float64`.
+Convert the `float32` inputs before the arithmetic: widening a finished `float32`
+result does not recover the precision it lost.
 Metal compute and ray passes run with `MTLMathModeSafe`, preserving its
 error-free transforms; Metal vertex and fragment stages compile with fast math
 and reject `DoubleFloat` at build time.
