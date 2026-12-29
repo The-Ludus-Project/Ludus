@@ -2600,6 +2600,7 @@ bool RendererWorkspace::writeDocument()
     }
     QStringList saved;
     QString writeError;
+    const QString formatWarning = prepareShaderSave();
     const RenderGraphDocumentStatus status = mDocument.Save(saved, &writeError);
     refreshShaderCodeTabs();
     if (status != RenderGraphDocumentStatus::Ok)
@@ -2639,6 +2640,10 @@ bool RendererWorkspace::writeDocument()
                                         "now uses it; edits save there.")
                              .arg(QDir(mProjectRoot).relativeFilePath(mDocument.GetPackageRoot()))
                              .arg(saved.size()));
+    }
+    if (formatWarning.isEmpty() == false)
+    {
+        mStatus->setText(wasBuiltIn == true ? mStatus->text() + QLatin1Char(' ') + formatWarning : formatWarning);
     }
     Q_EMIT DocumentChanged();
     scheduleLiveBuild();

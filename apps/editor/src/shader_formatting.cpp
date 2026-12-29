@@ -2,11 +2,13 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include "internal/automatic_shader_format.h"
 #include "internal/code_document_controller.h"
 #include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
 #include "internal/code_format_repair.h"
 #include "internal/code_formatter.h"
+#include "internal/code_text.h"
 #include "internal/slang_formatting.h"
 
 #include <QFileDialog>
@@ -24,7 +26,8 @@ ShaderFormatting::ShaderFormatting(CodeEditor& inoutEditor,
                                    const CodeDocumentTab* tabOrNull,
                                    QObject* parentOrNull)
     : QObject(parentOrNull), mEditor(inoutEditor), mDocument(inoutDocument), mCache(inoutCache), mHost(host),
-      mTabOrNull(tabOrNull), mSlangFormatter(new CodeFormatter(inoutDocument, this))
+      mTabOrNull(tabOrNull), mSlangFormatter(new CodeFormatter(inoutDocument, this)),
+      mTyping(new ShaderTyping(inoutEditor, inoutDocument, host, tabOrNull, this))
 {
     connect(&mEditor, &CodeEditor::FormatRequested, this, [this]() { format(false); });
     connect(&mEditor, &CodeEditor::FormatSelectionRequested, this, [this]() { format(true); });
@@ -53,11 +56,30 @@ void ShaderFormatting::UpdateAvailability(bool isReady)
 
 void ShaderFormatting::Cancel()
 {
+    mTyping->Cancel();
     mSlangFormatter->Cancel();
+}
+
+QString ShaderFormatting::PrepareSave(const QByteArray& saved)
+{
+    Cancel();
+    const CodeTextCapture capture = mDocument.Capture();
+    const ShaderSaveLayout layout =
+        PrepareShaderSave(mEditor.GetLanguage(), mHost.GetShaderFormatContext(mTabOrNull), capture.Text, saved);
+    if (layout.Replacement.isNull() == false)
+    {
+        const CodeTextEdit edit = MakeCodeTextEdit(capture.Text, layout.Replacement);
+        if (mDocument.ApplyWhitespaceEdits(capture.Identity, {&edit, 1}, true) != CodeEditStatus::Ok)
+        {
+            return QStringLiteral("Saved without formatting. Check the source size and run Format Document.");
+        }
+    }
+    return layout.Warning;
 }
 
 void ShaderFormatting::format(bool isSelection)
 {
+    mTyping->Cancel();
     if (mEditor.isReadOnly() == true)
     {
         Q_EMIT MessageChanged(QStringLiteral("This source is read-only. Open the editable source to format it."));

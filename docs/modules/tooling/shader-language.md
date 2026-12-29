@@ -2054,6 +2054,10 @@ generated `.lusl.slang` module stays Slang):
   stays with its code, in each view of the file. A source that does not lex is
   retained, with the reason in the status bar. See
   [Format shader source](../../development/render-graph-authoring.md#format-shader-source).
+- **[Automatic formatting](../../development/render-graph-authoring.md#automatic-shader-formatting)**
+  in the desktop editor can restrict a save to changed shader units and format
+  completed statements and blocks while typing. Choose these options separately
+  for LUSL and Slang in the source context menu.
 - **Parameter colors** show the [parameter tokens](#parameter-tokens): input,
   output and inout parameters have their own theme colors, and a label keeps the
   plain parameter color. Hover names the direction. Highlighting never changes

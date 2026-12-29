@@ -700,6 +700,7 @@ add_library(ludus_editor_code STATIC
     src/internal/lusl_formatting.h src/lusl_formatting.cpp
     src/internal/slang_formatting.h src/slang_formatting.cpp
     src/internal/shader_format_result.h src/shader_format_result.cpp
+    src/internal/automatic_shader_format.h src/automatic_shader_format.cpp
     src/internal/shader_formatting.h src/shader_formatting.cpp
     src/internal/language_profiles.h src/language_profiles.cpp
     src/internal/in_process_language_server.h
