@@ -681,7 +681,7 @@ foundation::math::Affine3 RenderPreview::GetObjectPreviewTransform(const Preview
     return transform != mSequencePreview.Transforms.cend() ? *transform : object.Transform;
 }
 
-bool RenderPreview::SetScene(const RenderScene& scene)
+bool RenderPreview::SetScene(const RenderScene& scene, bool isVoxelEdit)
 {
     bool isValid = scene.Identity.isEmpty()
                        ? (scene.Meshes.isEmpty() && scene.Textures.isEmpty() && scene.Surfaces.isEmpty() &&
@@ -786,9 +786,27 @@ bool RenderPreview::SetScene(const RenderScene& scene)
             return false;
         }
     }
+    if (isVoxelEdit == true && mIsExploringFirstPerson == true)
+    {
+        using StartStatus = gameplay::traversal::WalkingController::StartStatus;
+        const StartStatus refreshed = RefreshWorldWalk(scene, mFirstPersonCollision);
+        if (refreshed != StartStatus::Ready)
+        {
+            Status_ = refreshed == StartStatus::SpawnObstructed
+                          ? QStringLiteral("Voxel edit overlaps the player or spawn. Move the player or clear the "
+                                           "occupied cells. Previous view and collision kept.")
+                          : QStringLiteral("Cannot cook edited collision. Reduce the grid or move it closer to the "
+                                           "origin. Previous view and collision kept.");
+            Q_EMIT Changed();
+            return false;
+        }
+    }
+    else
+    {
+        EndFirstPerson();
+    }
     // Retire the previous lease and provider through the local owner.
     Residency_.Swap(residency);
-    EndFirstPerson();
     ++mWorldRevision;
     const FittedStartView previous{ .View = Scene_.StartView, .ViewportAspect = GetViewportAspect() };
     const bool isReplacingStartView = Scene_.HasStartView;

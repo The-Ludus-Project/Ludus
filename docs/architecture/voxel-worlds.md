@@ -7,8 +7,9 @@ Ludus can trace a cooked grid on the CPU and GPU through the
 [import a voxel file as triangle meshes](../modules/content/voxel.md#draw-a-voxel-file-in-a-world)
 for the viewport, Play and packaged games, and
 [edit cells of a placed voxel grid in the World](../development/editor-workspace.md#place-a-voxel-grid)
-with undo, redo and incremental chunk rebuilds. Voxel collision remains future
-work. The design covers three uses.
+with undo, redo and incremental chunk rebuilds. Attach **Static Collider** to
+use the exposed faces in [Play](../modules/content/voxel.md#collide-with-a-voxel-grid).
+The design covers three uses.
 
 - **Rendering research.** A voxel grid is another surface that an unchanged path
   tracer can query beside meshes, analytic shapes and distance fields.
@@ -217,16 +218,27 @@ for every backend, including WebGPU and mobile.
 
 V4 implements this product as a scene import. Meshes are built chunk by chunk,
 then joined into one object per palette entry, so a World holds a few objects
-instead of one per chunk and material. V5 needs separate chunks to replace only
-the edited ones.
+instead of one per chunk and material. For a placed grid with **Static Collider**,
+V6 keeps each nonempty chunk and palette section separate. Its mesh ID includes
+the chunk coordinates. Each section has the same owning World entity, so
+the playable snapshot marks every section of that entity for collision.
+The optional `voxelSection` flag lets Play group the closed surface by owner.
+Existing snapshots without that flag keep ordinary triangle collision.
 
 Both products come from the same cells, so a ray must hit the same face with
 the same material in each. Compare chunk-mesh triangle hits with native
 traversal for the same rays; faces at integer cell coordinates make this
 check exact up to a declared distance tolerance.
 
-An edit changes the CPU cells, then remeshes and rebuilds only the touched
-chunks. Every frame keeps the last published, drawable revision until its
+An edit remeshes the touched chunks and seam neighbours. During a walk the
+controller cooks a replacement set from all the resulting static sections,
+including unchanged ones. It tests the current body and recovery spawn before
+publishing. A box overlap catches intersecting faces. A ray from the centre
+that first crosses an outward face from behind catches a body enclosed by
+solid cells, even across material and chunk boundaries. Mirrored transforms
+reverse the winding during cooking. The controller keeps its pose and velocity
+on success and rechecks support. A rejected addition leaves the active walk
+and drawable scene together. Each frame keeps the last drawable revision until its
 replacement is ready, as the
 [viewport acceptance rule](../../AGENTS.md#review-feedback-and-viewport-acceptance)
 requires. A native voxel collision shape is added only if per-chunk triangle

@@ -312,6 +312,8 @@ bool AppendVoxelChunkMeshesToScene(const QString& entityKey,
     scale.Columns[2].Z = cellMetres;
     const math::Affine3 meshToWorld = math::Compose(objectToWorld, scale);
 
+    // Keep colliding sections independent so Play cooks the same chunk triangles that were drawn.
+    const bool isCollider = inoutScene.StaticColliderEntityIds.contains(entityKey);
     QHash<uint16, int32> meshByMaterial;
     QVector<uint16> orderedMaterials;
     QVector<PreviewMesh> newMeshes;
@@ -328,6 +330,10 @@ bool AppendVoxelChunkMeshesToScene(const QString& entityKey,
                 {
                     continue;
                 }
+                if (isCollider == true)
+                {
+                    meshByMaterial.clear();
+                }
                 for (const voxel::VoxelMeshSection& section : chunkOrNull->Sections)
                 {
                     if (section.Material == content::voxel_format::EMPTY_CELL ||
@@ -342,11 +348,22 @@ bool AppendVoxelChunkMeshesToScene(const QString& entityKey,
                     int32 localMeshIndex = meshByMaterial.value(section.Material, -1);
                     if (localMeshIndex < 0)
                     {
+                        if (static_cast<usize>(inoutScene.Meshes.size() + newMeshes.size()) >= MAX_PREVIEW_MESHES ||
+                            static_cast<usize>(inoutScene.Objects.size() + newMeshes.size()) >= MAX_PREVIEW_OBJECTS)
+                        {
+                            return Fail(outError,
+                                        QStringLiteral("Voxel sections exceed the preview limits. Reduce occupied "
+                                                       "chunks or palette materials."));
+                        }
                         localMeshIndex = static_cast<int32>(newMeshes.size());
                         meshByMaterial.insert(section.Material, localMeshIndex);
                         orderedMaterials.append(section.Material);
                         PreviewMesh mesh;
                         mesh.Id = QStringLiteral("voxel:%1:material:%2").arg(entityKey).arg(section.Material);
+                        if (isCollider == true)
+                        {
+                            mesh.Id += QStringLiteral(":chunk:%1:%2:%3").arg(chunkX).arg(chunkY).arg(chunkZ);
+                        }
                         newMeshes.append(foundation::Move(mesh));
                     }
                     AppendChunkSectionToPreviewMesh(*chunkOrNull, section, remap, newMeshes[localMeshIndex]);
@@ -359,16 +376,6 @@ bool AppendVoxelChunkMeshesToScene(const QString& entityKey,
     {
         return true;
     }
-    if (static_cast<usize>(inoutScene.Meshes.size()) + static_cast<usize>(newMeshes.size()) > MAX_PREVIEW_MESHES ||
-        static_cast<usize>(inoutScene.Objects.size()) + static_cast<usize>(newMeshes.size()) > MAX_PREVIEW_OBJECTS)
-    {
-        return Fail(outError,
-                    QStringLiteral("Adding voxel chunk meshes exceeds preview mesh (%1) or object (%2) limits. "
-                                   "Use fewer palette materials or remove unused meshes.")
-                        .arg(MAX_PREVIEW_MESHES)
-                        .arg(MAX_PREVIEW_OBJECTS));
-    }
-
     QVector<PreviewSurface> nextSurfaces = inoutScene.Surfaces;
     QVector<int32> surfaceIndices;
     QVector<math::Vector4> objectTints;

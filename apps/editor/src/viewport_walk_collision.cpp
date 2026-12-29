@@ -31,11 +31,28 @@ StartStatus CollectStaticColliders(const RenderScene& scene,
         {
             return StartStatus::GeometryUnavailable;
         }
+        uint32 grid = 0;
+        if (object.IsVoxelChunkMesh == true)
+        {
+            for (qsizetype index = 0; index < scene.Voxels.size(); ++index)
+            {
+                if (scene.Voxels[index].Id == object.Id)
+                {
+                    grid = static_cast<uint32>(index + 1);
+                    break;
+                }
+            }
+            if (grid == 0)
+            {
+                return StartStatus::GeometryUnavailable;
+            }
+        }
         const gameplay::traversal::StaticColliderInstance instance
         {
             .PositionsMesh = GetRenderSceneMeshPositions(scene, object.Mesh),
             .TriangleIndices = GetRenderSceneMeshIndices(scene, object.Mesh),
             .MeshToWorld = object.Transform,
+            .VoxelGrid = grid,
         };
         if (outInstances.TryAdd(instance) == false)
         {
@@ -57,6 +74,13 @@ StartStatus StartWorldWalk(const RenderScene& scene,
         return collected;
     }
     return inoutWalk.Start({instances.GetData(), instances.GetSize()}, eyeWorld);
+}
+
+StartStatus RefreshWorldWalk(const RenderScene& scene, gameplay::traversal::WalkingController& inoutWalk) noexcept
+{
+    Array<gameplay::traversal::StaticColliderInstance> instances;
+    const StartStatus collected = CollectStaticColliders(scene, instances);
+    return collected == StartStatus::Ready ? inoutWalk.ReplaceStaticGeometry(instances.AsView()) : collected;
 }
 
 StartStatus CookWorldWalk(const RenderScene& scene, gameplay::traversal::WalkingController& inoutWalk) noexcept

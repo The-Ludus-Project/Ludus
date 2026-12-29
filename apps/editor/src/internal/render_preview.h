@@ -100,7 +100,7 @@ public:
     explicit RenderPreview(QObject* parent = nullptr);
     ~RenderPreview() override;
     // Reject malformed private snapshots before touching fixed GPU handle arrays.
-    [[nodiscard]] bool SetScene(const RenderScene& scene);
+    [[nodiscard]] bool SetScene(const RenderScene& scene, bool isVoxelEdit = false);
     /// Show a Sequencer sample without changing the World or the scene. An empty sample shows the World again.
     /// Transforms, visibility and camera change together under one revision, so no image mixes two samples.
     void SetSequencePreview(const SequencePreviewSample& sample);

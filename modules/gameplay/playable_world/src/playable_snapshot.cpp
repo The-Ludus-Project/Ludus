@@ -857,7 +857,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
     {
         return false;
     }
-    SortedMap<std::string_view, bool> entitiesById;
+    SortedMap<std::string_view, uint32> entitiesById;
     SortedMap<usize, bool> animatedObjects;
     SortedMap<uint64, bool> switchIdentities;
     for (usize i = 0; i < entities.Count(); ++i)
@@ -868,7 +868,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
         {
             return false;
         }
-        if (entitiesById.TryAddInPlace(key, true).Inserted == false)
+        if (entitiesById.TryAddInPlace(key, static_cast<uint32>(i + 1)).Inserted == false)
         {
             return false;
         }
@@ -942,7 +942,12 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
             return false;
         }
         const JsonValue fluidSurface = objects.At(i).Get(format::PLAYABLE_FLUID_SURFACE);
-        if (entitiesById.Contains(key) == false ||
+        const uint32* entityOrNull = entitiesById.Find(key);
+        const JsonValue section = objects.At(i).Get("voxelSection");
+        bool isVoxelSection = false;
+        if (entityOrNull == nullptr ||
+            (section.Valid() == true && (section.Boolean(isVoxelSection) == false || isCollider == false)) ||
+            inoutSnapshot.VoxelGrids.TryAdd(isVoxelSection == true ? *entityOrNull : 0) == false ||
             (isCollider == true && inoutSnapshot.ColliderObjects.TryAdd(i) == false) ||
             (fluidSurface.Valid() == true &&
              (version < format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION || isCollider == true ||

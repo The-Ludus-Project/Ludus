@@ -23,6 +23,9 @@ struct StaticColliderInstance final
     /// Zero for permanent geometry. Instances sharing a nonzero value, such as the parts of one door, form a group
     /// that SetGroupEnabled takes out of collision and puts back.
     foundation::uint32 Group = 0;
+    /// Nonzero for a static voxel chunk section. Sections of one closed, outward-wound grid share this ID.
+    /// Keep Group zero. Each section cooks independently, including across material and chunk boundaries.
+    foundation::uint32 VoxelGrid = 0;
 };
 
 /// Rigid placement mapping a collider group's cooked rest-world space into posed world space.
@@ -215,6 +218,11 @@ public:
                                     foundation::math::Vector3d eyeWorld,
                                     const WalkingDimensions& dimensions = {},
                                     const WalkingJumpSettings& jump = {}) noexcept;
+    /// Replace static geometry during a walk, preserving motion. Reject edits enclosing the body or recovery
+    /// spawn without changing the active revision. Removing the last surface allows free fall. No moving groups.
+    [[nodiscard]] StartStatus
+    ReplaceStaticGeometry(foundation::BorrowedView<const StaticColliderInstance> instances) noexcept;
+
     /// Cook the instances and validate the dimensions and jump settings. On Ready, call Place to activate the new
     /// walk. Failure preserves the current walk. The caller keeps borrowed storage alive for this call.
     [[nodiscard]] StartStatus Cook(foundation::BorrowedView<const StaticColliderInstance> instances,
@@ -290,6 +298,7 @@ private:
         ColliderGroupPose Pose{};
         foundation::math::Quaternion InverseRotation = foundation::math::QuaternionIdentity();
         foundation::uint32 Group = 0;
+        foundation::uint32 VoxelGrid = 0;
         bool IsEnabled = true;
         bool HasNonIdentityPose = false;
         bool HasRotation = false;
@@ -302,6 +311,7 @@ private:
                                              ColliderSet& inoutSet) noexcept;
     [[nodiscard]] const ColliderSet* findGroupOrNull(foundation::uint32 group) const noexcept;
     void refreshLowestWorldY() noexcept;
+    [[nodiscard]] bool isInsideVoxelGrid(foundation::math::Vector3d centerWorld) const noexcept;
     [[nodiscard]] bool hasGeometry() const noexcept;
     [[nodiscard]] static Hit chooseNearest(const Hit& first, const Hit& second) noexcept;
     [[nodiscard]] static Hit castMesh(const physics::collision::TriangleMesh& mesh,

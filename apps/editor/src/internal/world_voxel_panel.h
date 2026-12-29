@@ -7,6 +7,7 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/transform.hpp>
 
+#include <QPointer>
 #include <QString>
 #include <QWidget>
 
@@ -132,6 +133,7 @@ private:
     void refreshInspection(const content::voxel::VoxelCellCoordinate& cell);
     [[nodiscard]] content::voxel::VoxelEditRequest readRequestFromControls() const;
 
+    QPointer<RenderPreview> mPreview;
     VoxelEditSession mSession;
     SaveFileWriter* mSaveWriter;
     foundation::uint64 mProjectEpoch = 0;

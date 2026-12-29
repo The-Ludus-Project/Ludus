@@ -249,6 +249,47 @@ TEST_CASE("Editor edits voxel cells across chunk seams with undo, redo, save and
     CHECK(reopened.GetVoxelPanelOrNull()->GetSession().VerifyPublishedCacheMatchesCleanCook(error) == true);
 }
 
+TEST_CASE("A live voxel walk rejects occupied cells before history and falls with the displayed revision",
+          "[editor][voxel][edit][voxel-edit][first-person]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QString asset = temporary.filePath(QStringLiteral("grid.luvox"));
+    WriteSeamLuvox(asset);
+    const QString key = QStringLiteral("floor");
+    VoxelEditSession session;
+    QString error;
+    REQUIRE(session.LoadFromAsset(key, key, QStringLiteral("grid.luvox"), asset, 1, error) == true);
+    RenderScene scene;
+    scene.StaticColliderEntityIds.insert(key);
+    REQUIRE(session.ApplyToRenderScene({}, scene, error) == true);
+    REQUIRE(scene.Objects.size() == 4);
+    RenderPreview preview;
+    REQUIRE(preview.SetScene(scene) == true);
+    WorldVoxelPanel panel;
+    panel.Accept(foundation::Move(session), {}, 1, 1);
+    REQUIRE(panel.SyncToPreview(preview, error) == true);
+    gameplay::camera::CameraSample spawn = preview.GetVisibleCameraSample();
+    constexpr math::Vector3d EYE_WORLD{4, 6.6, 1.5};
+    spawn.Pose.Position = EYE_WORLD;
+    REQUIRE(preview.BeginFirstPerson(spawn, error) == true);
+    const QByteArray identity = preview.Scene().Identity;
+    const voxel::VoxelCellBox occupied{{15, 20, 5}, {16, 20, 6}};
+    REQUIRE(panel.ApplyEdit({voxel::VoxelEditOperation::Add, occupied, 2}, error) == false);
+    CHECK(error.contains(QStringLiteral("player")) == true);
+    CHECK(panel.GetSession().IsDirty() == false);
+    CHECK(preview.Scene().Identity == identity);
+    CHECK(preview.IsExploringFirstPerson() == true);
+    const voxel::VoxelCellBox support{{14, 12, 4}, {17, 19, 7}};
+    REQUIRE(panel.ApplyEdit({voxel::VoxelEditOperation::Remove, support}, error) == true);
+    CHECK(preview.Scene().Identity != identity);
+    REQUIRE(preview.Scene().Voxels.size() == 1);
+    CHECK(preview.Scene().Voxels.first().Revision == panel.GetSession().GetPublishedRevision());
+    REQUIRE(preview.IsExploringFirstPerson() == true);
+    preview.AdvanceFirstPerson({}, 0.1F, 1, false);
+    CHECK(preview.GetVisibleCameraSample().Pose.Position.Y < EYE_WORLD.Y);
+}
+
 TEST_CASE("Pending, failed and stale voxel rebuilds keep the previous revision and report rejected edits",
           "[editor][voxel][edit][voxel-edit]")
 {
