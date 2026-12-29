@@ -88,6 +88,8 @@ struct CompositionState final
     Subjects Targets{};
     float32 ViewportAspect = 0;
     QByteArray SceneIdentity;
+    /// Sequencer transforms and hidden objects the evidence saw; they change occluders without a new scene.
+    uint64 SequenceRevision = 0;
     usize View = camera::NO_CAMERA_FRAMING_CANDIDATE;
     camera::CameraFramingOutcome Outcome = camera::CameraFramingOutcome::Accepted;
     QString Visibility;
@@ -638,6 +640,7 @@ private:
             return;
         }
         candidate.SceneIdentity = mPreview.Scene().Identity;
+        candidate.SequenceRevision = mPreview.GetSequencePreviewRevision();
         if (mHasAccepted == false)
         {
             candidate.Definition.Pose = mNominalView.Pose;
@@ -898,12 +901,14 @@ private:
         mSecondsSinceSelection += seconds;
         const bool hasMoved = targets[0] != mAccepted.Targets[0] || targets[1] != mAccepted.Targets[1];
         const bool hasChanged = hasMoved == true || aspect != mAccepted.ViewportAspect ||
-                                mPreview.Scene().Identity != mAccepted.SceneIdentity;
+                                mPreview.Scene().Identity != mAccepted.SceneIdentity ||
+                                mPreview.GetSequencePreviewRevision() != mAccepted.SequenceRevision;
         mIsSelectionStale = mIsSelectionStale == true || hasChanged == true;
         CompositionState next = mAccepted;
         next.Targets = targets;
         next.ViewportAspect = aspect;
         next.SceneIdentity = mPreview.Scene().Identity;
+        next.SequenceRevision = mPreview.GetSequencePreviewRevision();
         if (mIsSelectionStale == true && mSecondsSinceSelection >= SELECTION_INTERVAL_SECONDS)
         {
             if (trySelectView(next) != camera::CameraStatus::Success)

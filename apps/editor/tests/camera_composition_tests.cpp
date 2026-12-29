@@ -442,6 +442,45 @@ TEST_CASE("Screen order and hidden subjects choose another side or say why not",
         true);
 }
 
+TEST_CASE("Moving an occluder in the Sequencer refreshes the chosen view", "[editor][camera-composition]")
+{
+    Fixture fixture(true);
+    RenderPreview& preview = fixture.GetPreview();
+    fixture.Choose("cameraCompositionFirst", QStringLiteral("Hero"));
+    fixture.Choose("cameraCompositionSecond", QStringLiteral("Rival"));
+    fixture.Click("cameraCompositionApply");
+    const auto waitForReadout = [&fixture](const QString& text) {
+        const bool hasText =
+            QTest::qWaitFor([&]() { return fixture.GetText("cameraCompositionReadout").contains(text); },
+                            SETTLE_TIMEOUT_MILLISECONDS);
+        INFO(fixture.GetText("cameraCompositionReadout").toStdString());
+        CHECK(hasText == true);
+    };
+    waitForReadout(QStringLiteral("“Hero” 100%, “Rival” 0%"));
+
+    // The subjects and the scene stay the same; only the wall changes.
+    SequencePreviewSample hidden;
+    hidden.HiddenObjects.insert(QStringLiteral("Wall"));
+    preview.SetSequencePreview(hidden);
+    waitForReadout(QStringLiteral("“Hero” 100%, “Rival” 100%"));
+
+    SequencePreviewSample moved;
+    math::Affine3 wallToWorld = preview.Scene().Objects.back().Transform;
+    wallToWorld.Translation.X = -wallToWorld.Translation.X;
+    moved.Transforms.insert(QStringLiteral("Wall"), wallToWorld);
+    preview.SetSequencePreview(moved);
+    waitForReadout(QStringLiteral("“Hero” 0%, “Rival” 100%"));
+
+    // With a required visibility, the wall's return changes the view.
+    preview.SetSequencePreview(hidden);
+    fixture.Set("cameraCompositionVisible", 0.9);
+    fixture.Click("cameraCompositionApply");
+    CHECK(fixture.GetText("cameraCompositionReadout").contains(QStringLiteral("original view")) == true);
+    preview.SetSequencePreview({});
+    waitForReadout(QStringLiteral("view turned to the"));
+    CHECK(fixture.GetText("cameraCompositionReadout").contains(QStringLiteral("“Rival” 100%")) == true);
+}
+
 TEST_CASE("The comfort route moves the subject, reports its settings and stops at once", "[editor][camera-composition]")
 {
     Fixture fixture(false);
