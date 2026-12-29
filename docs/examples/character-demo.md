@@ -132,7 +132,39 @@ ctest --test-dir out/build/linux-clang-development -R '^character_demo' --output
 
 `character_demo_tests` checks the simulation on three builds and needs no GPU.
 `character_demo_capture` runs the scripted capture and skips when the adapter
-cannot draw skinned meshes. An SDK project has only the capture test.
+cannot draw skinned meshes. Both builds also include the CPU comparison below.
+
+## Compare animation updates
+
+Build `character_demo_qualification` in a native engine build with tests enabled.
+The installed SDK can also run it without a window, GPU or shader compiler.
+From the copied sample directory, with `LUDUS_SDK_PREFIX` set as above, run
+
+```bash
+cmake -S . -B out/qualification -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_PREFIX_PATH="$LUDUS_SDK_PREFIX" -DLUDUS_CHARACTER_HEADLESS=ON
+cmake --build out/qualification --target character_demo_qualification
+ctest --test-dir out/qualification -R '^character_demo_qualification$' -V
+```
+
+Run on an idle machine with info logging enabled. Save the console output with
+the SDK revision, build flavor, processor and available CPUs. Each line reports
+nanoseconds, including the slowest range per update for parallel pose and
+palette work. Timings vary by machine and never determine test success.
+A nonzero exit signals a failed fixture, parity, history or allocation check.
+See [animation qualification](../architecture/skeletal-animation.md#native-animation-qualification)
+for the inputs and policy numbers.
+
+Scripted capture builds palettes for the requested tick and its predecessor
+to seed motion history. It logs the last skipped tick. Adjacent captures
+reuse the previous frame, including the switch between mesh levels.
+
+The interactive demo still builds every palette by default. A caller that
+knows when a character is hidden can pass `false` to `TryTick`, test the
+**current** mesh transform, then call `TryPresent` before drawing a visible
+character. During deferral, `GetPalette` returns an empty view. Never submit
+that view to the renderer. Skipping the palette keeps the motor, events,
+contacts, tool and gameplay joints current.
 
 ## Limits
 

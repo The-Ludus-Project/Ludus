@@ -783,7 +783,7 @@ add_subdirectory(apps/device_player)
 
 # Skeletal animation A5 (#1181): the playable character, also installed as a standalone SDK sample.
 if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST AND
-        (LUDUS_BUILD_EDITOR OR (LUDUS_SLANG_COMPILER AND (LUDUS_BUILD_SMOKE_APP OR LUDUS_BUILD_TESTS))))
+        (LUDUS_BUILD_EDITOR OR LUDUS_BUILD_TESTS OR (LUDUS_SLANG_COMPILER AND LUDUS_BUILD_SMOKE_APP)))
     add_subdirectory(examples/character-demo)
 endif()
 if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST)

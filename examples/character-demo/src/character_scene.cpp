@@ -569,6 +569,10 @@ bool CharacterScene::describeCamera(const SceneCamera& camera, rr::ViewDescripti
 
 bool CharacterScene::beginCandidate(const CharacterMotion& motion, const SceneCamera& camera) noexcept
 {
+    if (motion.GetPalette(0).IsEmpty() == true)
+    {
+        return false;
+    }
     Candidate& next = mCandidate;
     next.Tick = motion.GetReport().Tick;
     next.MeshToWorld = motion.GetMeshToWorld();
@@ -576,6 +580,11 @@ bool CharacterScene::beginCandidate(const CharacterMotion& motion, const SceneCa
     if (describeCamera(camera, next.Camera) == false)
     {
         return false;
+    }
+    if (mPresented.Tick < motion.GetReport().LastSkippedTick)
+    {
+        ResetHistory();
+        next.Camera.HasPreviousCamera = false;
     }
     const math::Affine3* previousOrNull = mHistory.GetTransformOrNull(ASSET_GENERATION);
     for (usize i = 0; i < ITEM_COUNT; ++i)
