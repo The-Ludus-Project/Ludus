@@ -6,6 +6,7 @@
 
 #include "entropy_fixture.h"
 #include "internal/builtin_world.h"
+#include "internal/editor_camera_controller.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_panel.h"
 #include "internal/render_preview.h"
@@ -16,6 +17,7 @@
 #include "internal/world_terrain_routes.h"
 #include "internal/world_terrain_sampled_heights.h"
 #include "internal/world_workspace.h"
+#include "world_settlement_fixture.h"
 
 #include <ludus/content/terrain/terrain_routes.h>
 #include <ludus/foundation/math/scalar.hpp>
@@ -794,6 +796,102 @@ void CheckDrawnRoutes(RendererWorkspace& inoutRenderer,
     }
 }
 } // namespace
+
+TEST_CASE("Settlement proposals draw at street level on the native World viewport",
+          "[editor][world][terrain][.settlement-trial]")
+{
+#    if defined(Q_OS_WIN)
+    const tests::ScopedViewportMode viewportMode(QByteArrayLiteral("native"));
+#    endif
+    if (PreviewViewport::CanPresent() == false)
+    {
+        SKIP("Requires a native rendered World viewport.");
+    }
+    QTemporaryDir directory;
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString path = QDir(root).filePath(QStringLiteral("settlements.world.json"));
+    WorldDocument document = MakeWorld();
+    tests::SequentialEntropy sequence;
+    const foundation::identity::EntropySource entropy = tests::MakeSequentialEntropySource(sequence);
+    QString key;
+    QString sun;
+    QString error;
+    REQUIRE(EditWorldTerrain(document, entropy, {}, tests::MakeSettlementRecipe(document, 10), key, error) == true);
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Directional Light"), sun, error) == true);
+    {
+        QFile file(path);
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        const QByteArray bytes = document.Encode();
+        REQUIRE(file.write(bytes) == bytes.size());
+    }
+    RendererWorkspace renderer({});
+    WorldWorkspace world;
+    world.UseProjectGraph(renderer);
+    renderer.SetPreviewSource(&world.GetRenderPreview());
+    renderer.EnableWorldRendering();
+    renderer.SetProject(root, 1);
+    world.SetProject(root, 1);
+    world.resize(2100, 900);
+    world.show();
+    world.raise();
+    REQUIRE(world.Open(path) == true);
+    RenderPanel* renderOrNull = world.findChild<RenderPanel*>();
+    REQUIRE(renderOrNull != nullptr);
+    PreviewViewport& viewport = renderOrNull->GetViewport();
+    REQUIRE(QTest::qWaitForWindowExposed(&world) == true);
+    REQUIRE(world.SelectEntity(key) == true);
+    viewport.GetEditTerrainAction().trigger();
+    QListWidget* placesOrNull = world.findChild<QListWidget*>(QStringLiteral("worldTerrainRouteList"));
+    REQUIRE(placesOrNull != nullptr);
+    placesOrNull->setCurrentRow(0);
+    QComboBox* parcelOrNull = world.findChild<QComboBox*>(QStringLiteral("settlementParcel"));
+    REQUIRE(parcelOrNull != nullptr);
+    parcelOrNull->setCurrentIndex(1);
+    const QLabel* labelOrNull = viewport.findChild<QLabel*>(QStringLiteral("viewportTerrainLabel"));
+    REQUIRE(labelOrNull != nullptr);
+    REQUIRE(ServiceUntil(
+                renderer,
+                [&]() {
+                    return labelOrNull->text().contains(QStringLiteral("NE 1 · Cottage")) == true &&
+                           viewport.PresentedFrames() > 0;
+                },
+                COLD_GRAPH_WAIT_MILLISECONDS) == true);
+    viewport.GetObjectInteraction().SetTool(ViewportObjectInteraction::Tool::Select);
+    const auto capture = [&](math::Vector3d eyeWorld, math::Vector3d targetWorld, const QString& name) {
+        EditorCameraController camera;
+        REQUIRE(camera.TrySetLookAt(eyeWorld, targetWorld, {0, 1, 0}, 1) == true);
+        REQUIRE(renderOrNull->Preview().TryAdoptView(camera.GetSample()) == true);
+        const QImage drawn = ReadSettledFrame(renderer, viewport);
+        REQUIRE(drawn.isNull() == false);
+        const QString output = qEnvironmentVariable("LUDUS_TERRAIN_TRIAL");
+        if (output.isEmpty() == false)
+        {
+            REQUIRE(drawn.save(QDir(output).filePath(name)) == true);
+        }
+        return drawn;
+    };
+    // Keep both boundaries on screen even when the Terrain dock leaves a narrow viewport.
+    const QImage first = ReadSettledFrame(renderer, viewport);
+    REQUIRE(first.isNull() == false);
+    const float64 distance = math::Max(64.0, 112.0 * first.height() / first.width() + 12.0);
+    capture({0, 10 + distance * 0.8, distance * 0.6}, {0, 10, 0}, QStringLiteral("settlements.png"));
+    const QImage street = capture({-31, 11.7, 3.5}, {-26, 12.5, -6}, QStringLiteral("settlement-street.png"));
+    viewport.GetObjectInteraction().SetTerrainRouteLines({}, {});
+    const QImage plain = ReadSettledFrame(renderer, viewport);
+    REQUIRE(plain.size() == street.size());
+    // The front door of Mill NE 1 starts at X = -27, with a 2.5 m lintel over its reserved walk.
+    graphics::renderer::ViewDescription view;
+    REQUIRE(renderOrNull->Preview().DescribeView(static_cast<uint32>(street.width()),
+                                                 static_cast<uint32>(street.height()),
+                                                 view,
+                                                 error) == true);
+    const math::Vector4 clip = view.WorldToClip * math::Vector4{-27, 12.5F, -6, 1};
+    REQUIRE(clip.W > 0);
+    const QPoint lintelPixel{
+        static_cast<int32>((0.5F + 0.5F * clip.X / clip.W) * static_cast<float32>(street.width())),
+        static_cast<int32>((0.5F - 0.5F * clip.Y / clip.W) * static_cast<float32>(street.height()))};
+    CHECK(HasLineAt(street, plain, lintelPixel, LINE_SEARCH_PIXELS) == true);
+}
 
 TEST_CASE("Planned routes draw over the terrain on the native World viewport",
           "[editor][world][terrain][routes][.terrain-route-trial]")

@@ -1172,6 +1172,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_terrain_stroke.h
     src/internal/world_terrain_surface.h
     src/world_terrain_surface.cpp
+    src/internal/world_settlements.h
+    src/world_settlement_recipe.cpp
+    src/world_settlements.cpp
+    src/internal/world_settlement_editor.h
+    src/world_settlement_editor.cpp
     src/internal/world_terrain_route_editor.h
     src/world_terrain_route_editor.cpp
     src/internal/world_terrain_routes.h
@@ -1383,6 +1388,7 @@ target_link_libraries(ludus_editor_application
         Ludus::ContentWeather
         Ludus::GameplayWeather
         Ludus::GameplayPlayableWorld
+        Ludus::ProceduralArchitecture
         Ludus::ProceduralClimate
         # Ambience zones: generated from biomes and water, and walked by the same mixer as the player's.
         Ludus::ContentAmbience
@@ -2121,6 +2127,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_foliage_tests.cpp
         tests/world_foliage_workspace_tests.cpp
         tests/world_terrain_stroke_tests.cpp
+        tests/world_settlements_tests.cpp
         tests/world_terrain_routes_tests.cpp
         tests/world_terrain_waterways_tests.cpp
         tests/world_terrain_landforms_tests.cpp
