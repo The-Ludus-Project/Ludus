@@ -1,5 +1,7 @@
 #include "internal/world_planar_screen.h"
 
+#include "internal/world_planar_construction.h"
+
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/geometry/planar_csg.hpp>
@@ -21,9 +23,6 @@ using Node = geometry::PlanarNode;
 using NodeIndices = QHash<int32, usize>;
 constexpr int32 SCREEN_VERSION = 1;
 constexpr qsizetype SCREEN_FIELDS = 4;
-// Bound work even when an expression simplifies to just one slit.
-constexpr usize SCREEN_INSTANCES = 4096;
-constexpr usize SCREEN_BYTES = usize{4} * 1024 * 1024;
 
 bool ReadNode(QJsonObject fields, const NodeIndices& indices, Node& outNode)
 {
@@ -136,6 +135,31 @@ QString DescribeRejection(const geometry::GeometryDiagnostic& diagnostic)
 
 bool EvaluateScreen(const QJsonObject& screen, content::scene_format::PlanarMask& outMask, QString& outError)
 {
+    WorldPlanarConstruction authored;
+    if (ReadWorldPlanarConstruction(screen, authored, outError) == false)
+    {
+        return false;
+    }
+    const geometry::PlanarConstruction construction =
+    {
+        .Nodes = {authored.Nodes.GetData(), authored.Nodes.GetSize()},
+        .Root = authored.Root,
+        .MaxInstances = WORLD_PLANAR_SCREEN_INSTANCES,
+        .MaxBytes = WORLD_PLANAR_SCREEN_BYTES,
+        .IsStrictSlitScreen = authored.IsStrictSlitScreen,
+    };
+    geometry::GeometryDiagnostic diagnostic;
+    if (graphics::renderer::TryBuildPlanarMask(construction, outMask, &diagnostic) != geometry::GeometryStatus::Success)
+    {
+        outError = DescribeRejection(diagnostic);
+        return false;
+    }
+    return true;
+}
+} // namespace
+
+bool ReadWorldPlanarConstruction(const QJsonObject& screen, WorldPlanarConstruction& outConstruction, QString& outError)
+{
     const QJsonArray table = screen.value("nodes"_L1).toArray();
     const QJsonValue strict = screen.value("strictSlits"_L1);
     if (screen.size() != SCREEN_FIELDS || screen.value("version"_L1).toInt() != SCREEN_VERSION ||
@@ -170,23 +194,11 @@ bool EvaluateScreen(const QJsonObject& screen, content::scene_format::PlanarMask
         outError = QStringLiteral("Set the screen root to an existing node id.");
         return false;
     }
-    const geometry::PlanarConstruction construction =
-    {
-        .Nodes = {nodes.GetData(), nodes.GetSize()},
-        .Root = indices.value(root),
-        .MaxInstances = SCREEN_INSTANCES,
-        .MaxBytes = SCREEN_BYTES,
-        .IsStrictSlitScreen = strict.toBool(),
-    };
-    geometry::GeometryDiagnostic diagnostic;
-    if (graphics::renderer::TryBuildPlanarMask(construction, outMask, &diagnostic) != geometry::GeometryStatus::Success)
-    {
-        outError = DescribeRejection(diagnostic);
-        return false;
-    }
+    outConstruction.Nodes = foundation::Move(nodes);
+    outConstruction.Root = indices.value(root);
+    outConstruction.IsStrictSlitScreen = strict.toBool();
     return true;
 }
-} // namespace
 
 bool ReadWorldPlanarScreen(const QJsonValue& value,
                            const WorldPlanarScreens& accepted,

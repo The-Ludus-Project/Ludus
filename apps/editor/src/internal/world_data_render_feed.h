@@ -31,6 +31,13 @@ public:
                                graphics::renderer::RenderGraphActivation& inoutActivation);
     /// Whether an upload is still being validated.
     [[nodiscard]] bool HasPendingWork() const noexcept;
+    /// Whether records that a live generation could still read have not been offered to it. A changed World waits for
+    /// them, so its image never combines new geometry with old records.
+    [[nodiscard]] bool IsAwaitingOffer() const noexcept;
+    /// Unbind every refused input before a changed World is drawn: the records that the graph still holds describe the
+    /// previous one. The input reads an empty set until its problem is repaired. The next Advance applies it.
+    /// @return Whether an input was withdrawn.
+    [[nodiscard]] bool WithdrawRefused() noexcept;
     /// Note what an accepted Update of the drawing generation bound for a scene revision.
     void AcceptUpdate(const graphics::renderer::RenderGraph& graph, foundation::uint64 sceneRevision);
     /// Note that a frame of a scene revision is on screen.
@@ -52,6 +59,7 @@ private:
         foundation::uint64 Revision = 0;
         bool IsPublished = false;
         bool IsOffered = false;
+        bool IsWithdrawn = false;
         QString Problem;
         bool ShouldBuild = false;
     };

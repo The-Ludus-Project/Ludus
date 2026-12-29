@@ -96,6 +96,7 @@ void WorldDataRenderFeed::Release()
         input.Publication.Reset();
         input.IsPublished = false;
         input.IsOffered = false;
+        input.IsWithdrawn = false;
         input.Problem.clear();
         input.ShouldBuild = false;
     }
@@ -203,6 +204,8 @@ bool WorldDataRenderFeed::offer(Input& inoutInput, renderer::RenderGraphActivati
         return false;
     }
     inoutInput.IsOffered = true;
+    // A candidate can accept what the drawn graph refuses. Withdraw it from the drawn graph only once.
+    inoutInput.IsWithdrawn = inoutInput.IsWithdrawn == true && inoutInput.Problem.isEmpty() == false;
     return true;
 }
 
@@ -228,8 +231,13 @@ bool WorldDataRenderFeed::Advance(rhi::DeviceHandle device, renderer::RenderGrap
         {
             publish(input, device);
         }
-        if (input.Publication.GetStatus() != rhi::RasterStatus::Ready)
+        const rhi::RasterStatus status = input.Publication.GetStatus();
+        if (status != rhi::RasterStatus::Ready)
         {
+            if (status != rhi::RasterStatus::Pending && input.Problem.isEmpty() == true)
+            {
+                input.Problem = DescribePublishFailure(status, input.Records);
+            }
             continue;
         }
         // A new drawing generation can read, or refuse, what the previous one did not.
@@ -251,6 +259,35 @@ bool WorldDataRenderFeed::HasPendingWork() const noexcept
         }
     }
     return false;
+}
+
+bool WorldDataRenderFeed::IsAwaitingOffer() const noexcept
+{
+    for (const Input& input : mInputs)
+    {
+        const bool isReady = input.Publication.GetStatus() == rhi::RasterStatus::Ready;
+        if (input.IsPublished == false || input.Publication.GetStatus() == rhi::RasterStatus::Pending ||
+            (isReady == true && input.IsOffered == false && input.Problem.isEmpty() == true))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool WorldDataRenderFeed::WithdrawRefused() noexcept
+{
+    bool hasWithdrawn = false;
+    for (Input& input : mInputs)
+    {
+        if (input.Problem.isEmpty() == false && input.IsWithdrawn == false)
+        {
+            input.IsWithdrawn = true;
+            hasWithdrawn = true;
+        }
+    }
+    mHasRemovedInput = mHasRemovedInput == true || hasWithdrawn == true;
+    return hasWithdrawn;
 }
 
 void WorldDataRenderFeed::AcceptUpdate(const renderer::RenderGraph& graph, uint64 sceneRevision)

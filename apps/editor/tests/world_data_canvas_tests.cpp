@@ -233,7 +233,7 @@ struct CanvasDevice final
 };
 
 /// One triangle, because the compute pass needs a scene that packs for its queries.
-RenderGraphExtraction MakeTriangleExtraction(uint64 revision)
+RenderGraphExtraction MakeTriangleExtraction(uint64 revision, uint64 contentRevision)
 {
     RenderScene scene;
     scene.Identity = QByteArrayLiteral("world-data-canvas");
@@ -252,6 +252,7 @@ RenderGraphExtraction MakeTriangleExtraction(uint64 revision)
     QString error;
     REQUIRE(MakeRenderGraphExtraction(scene, {}, revision, extraction, error) == true);
     extraction.View.OrthographicCamera = true;
+    extraction.ContentRevision = contentRevision;
     return extraction;
 }
 
@@ -316,10 +317,11 @@ TEST_CASE("Mapped World records are drawn by the graph, follow the World and wai
     RenderGraphPreview& preview = *workspace.GetPreviewOrNull();
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
     uint64 revision = 1;
-    preview.SetExtraction(MakeTriangleExtraction(revision));
+    uint64 contentRevision = 1;
+    preview.SetExtraction(MakeTriangleExtraction(revision, contentRevision));
     // The World viewport offers a new view for new records; this test has no World viewport.
     QObject::connect(&preview, &RenderGraphPreview::WorldDataReady, &workspace, [&]() {
-        preview.SetExtraction(MakeTriangleExtraction(++revision));
+        preview.SetExtraction(MakeTriangleExtraction(++revision, contentRevision));
     });
     const auto waitFor = [&](const auto& isReady, int32 timeout) {
         QElapsedTimer timer;
@@ -386,6 +388,40 @@ TEST_CASE("Mapped World records are drawn by the graph, follow the World and wai
     waitFor([&]() { return getColumn(0) != upright; }, DRAW_WAIT_MILLISECONDS);
     CHECK(getColumn(1) == upright);
 
+    // Every image of a changed World shows its own records, although their upload takes longer than the scene.
+    const auto changeWorld = [&]() {
+        followWorld();
+        QApplication::processEvents();
+        ++contentRevision;
+        preview.SetExtraction(MakeTriangleExtraction(++revision, contentRevision));
+        return revision;
+    };
+    world.RotateHinge(0);
+    const uint64 changedRevision = changeWorld();
+    bool hasMismatch = false;
+    waitFor(
+        [&]() {
+            const bool isChanged = preview.GetPresentedRevision() >= changedRevision;
+            hasMismatch = hasMismatch == true || (isChanged == true && getColumn(0) != upright);
+            return isChanged;
+        },
+        DRAW_WAIT_MILLISECONDS);
+    CHECK(hasMismatch == false);
+
+    // A debugger step keeps the World and the records it started with. Both edits follow it together.
+    const QImage beforeStep = preview.GetImage();
+    preview.SetPaused(true);
+    REQUIRE(preview.Step() == true);
+    world.RotateHinge(QUARTER_TURN);
+    const uint64 parkedRevision = changeWorld();
+    waitFor([&]() { return preview.IsStepping() == false; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(preview.GetPresentedRevision() < parkedRevision);
+    CHECK(preview.GetImage() == beforeStep);
+    preview.SetPaused(false);
+    waitFor([&]() { return preview.GetPresentedRevision() >= parkedRevision; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(getColumn(0) != upright);
+    CHECK(getColumn(1) == upright);
+
     // A graph edit that changes the capacity keeps the drawn records until the graph is built again.
     const QImage drawn = preview.GetImage();
     WorldDataGraphHost& host = *workspace.GetWorldDataHostOrNull();
@@ -396,6 +432,11 @@ TEST_CASE("Mapped World records are drawn by the graph, follow the World and wai
     CHECK(getState().Problem.contains(QStringLiteral("capacity")) == true);
     CHECK(getState().IsAdmitted == true);
     CHECK(preview.GetImage() == drawn);
+    // Those records describe the World that is drawn with them. A changed World reads an empty set instead.
+    const uint64 refusedRevision = changeWorld();
+    waitFor([&]() { return preview.GetPresentedRevision() >= refusedRevision; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(getColumn(0) == QColor(Qt::black));
+    CHECK(getState().Problem.contains(QStringLiteral("capacity")) == true);
     build();
     waitFor([&]() { return getState().ShouldBuild == false && getState().ActiveCount == 2; }, DRAW_WAIT_MILLISECONDS);
 

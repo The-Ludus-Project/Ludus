@@ -2392,10 +2392,9 @@ Use a [producer collection](#compute-world-data-in-project-c) instead when
 project C++ computes the rows. One declaration uses either an element plan or
 a producer, not both. `Replace` can switch between them.
 
-The engine does not include a provider yet. The adapter for evaluated CSG
-screens is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
-A host can implement `WorldElementProvider` from
-`<ludus/runtime/world_data/elements.hpp>` today.
+The engine includes a provider for the [boundaries of evaluated screens](#enumerate-the-boundaries-of-a-screen).
+A host can add its own by implementing `WorldElementProvider` from
+`<ludus/runtime/world_data/elements.hpp>`.
 
 ```cpp
 using namespace ludus::runtime::world_data;
@@ -2478,6 +2477,105 @@ These cases are not supported:
   in one declaration. Activation rejects it.
 
 The tests in `modules/runtime/world_data/tests` use a synthetic fence provider.
+A provider that finds several generating parts at one place calls
+`WorldElementWriter::TryAddMerged` for each part's own key. A saved selection of
+such a key then asks for a rebind that names the merge.
+
+### Enumerate the boundaries of a screen
+
+**Enumerate Boundaries** lists the straight edges that remain after a planar
+screen is evaluated, one element per edge. Use it to give a diffraction graph
+its edges without placing or tagging each one. The visibility of the scene comes
+from the same evaluation, so both describe the same openings.
+
+| Analytic Surface | Edges |
+| --- | --- |
+| Half Plane | 1 |
+| Planar Mask with authored openings | 1 or 2 per opening |
+| Planar Mask with a [saved construction](editor-workspace.md#save-a-planar-construction) | Every edge between an opaque and an open part. Covered seams are absent |
+| Plane, or any surface with **Enabled** off | 0 |
+| Sphere, mesh, finite or curved shape | Refused with the entity's name |
+
+Each element has these fields. Origins and directions are in the requested space.
+
+| Field | Lanes | Meaning |
+| --- | --- | --- |
+| `Origin` | 3 `Float32`, metres | Point of the edge at local y = 0 |
+| `Direction` | 3 `Float32` | Unit vector along the edge, local +Y |
+| `CoveredDirection` | 3 `Float32` | Unit vector in the screen, from the edge into its opaque side |
+| `Domain` | 1 `UInt32` | 1 for an infinite line, the only kind so far |
+| `Surface` | 2 `UInt32` | Source ID of the scene's surface, low word first |
+| `BoundaryId` | 1 `UInt32` | Edge of that surface for `GetSceneScreenEdge`. Do not save it |
+
+**In the Editor.** Follow [Map World fields in the Editor](#map-world-fields-in-the-editor)
+with these choices:
+
+1. In **Selection**, choose **Analytic Surface** and, for a World that also has
+   spheres, a **Kind or shape** or a **Required tag**.
+2. In **Extraction**, choose **Evaluated Geometry → Enumerate Boundaries**. Keep
+   **World** as the target space. Add the condition `Domain` = 1 if the shader
+   handles only infinite lines.
+3. In **Mapping**, map `Origin`, `Direction` and `CoveredDirection` to the three
+   vectors of the shader struct. The Transform of the screen has one position
+   and cannot stand in for several edges.
+
+**In a host.** Link `Ludus::WorldBoundaries` and implement `WorldScreenSource`
+from `<ludus/graphics/renderer/world_boundaries.hpp>`. `ReadScreen` returns the
+authored shape of one entity. Then select the operation:
+
+```cpp
+namespace renderer = ludus::graphics::renderer;
+
+// Component IDs whose edits can change a screen. The provider borrows both arguments.
+static constexpr std::string_view SCREEN_COMPONENT = "screen";
+renderer::WorldBoundaryProvider boundaries(screens, {&SCREEN_COMPONENT, 1});
+
+declaration.Elements.ProviderOrNull = &boundaries;
+declaration.Elements.Operation = renderer::ENUMERATE_BOUNDARIES_OPERATION;
+declaration.Elements.InputDomain = renderer::EVALUATED_GEOMETRY_DOMAIN;
+declaration.Elements.ElementType = renderer::BOUNDARY_ELEMENT;
+declaration.Elements.MaxElements = MAX_BOUNDARIES;
+```
+
+Build the visibility of the same World state from the provider's evaluations:
+
+1. After `WorldDataSession::Present`, call `GetEvaluationOrNull` for each screen.
+2. Skip a screen whose `Coverage` is Empty. Pass every other one to
+   `TryMakeWorldScreenSurface` with its presented pose.
+3. When the records are uploaded, call `SetExternalInput` and then
+   `RenderGraphActivation::Update` with the new `SceneShaderInputs::AnalyticSurfaces`.
+   One update binds both. Until then keep drawing the previous pair. A capture
+   keeps its own copy of both.
+
+Motion places the stored edges again without another evaluation. An edit of the
+shape evaluates only that screen. A filter or subset changes the records, never
+what blocks light.
+
+**Follow one edge.** Save the entity and element key of a row, not its index.
+
+| Call | Result |
+| --- | --- |
+| `ResolveRows` | One owner per packed row, with its key, surface and boundary index |
+| `FindBoundary` | **Found**, **Lost** when the edge no longer exists, or **Ambiguous** when it merged with another edge |
+| `CheckOwner` | **Stale** after the screen was evaluated again. Look the edge up by its key |
+
+A width, spacing or pose edit keeps the keys. Turning copies off removes their
+edges, and turning them on again restores the same keys. After **Lost** or
+**Ambiguous**, let the user pick another edge.
+
+Limits:
+
+- Edges are infinite lines on parallel strips. Finite segments and corners are
+  [#4223](https://github.com/The-Ludus-Project/Ludus/issues/4223).
+- A scene surface holds two openings. A construction with more is refused when
+  it is evaluated.
+- Directions need a pose without shear or uneven scale. A mirrored pose is
+  refused. Turn the entity instead.
+- The Editor uses authored poses. A playing Sequence does not move analytic
+  surfaces in the viewport, and World Data does not move their edges either.
+
+`tests/sdk_consumer/world_boundaries` is a complete installed host. It compares
+the shader's loads with the packed bytes and traces both sides of every edge.
 They compare edits, motion, failures and repairs with a full extraction.
 The installed fixture is `tests/sdk_consumer/world_elements.cpp`.
 
@@ -2929,7 +3027,12 @@ Three lines above the records tell the states apart:
 
 The counts read **Matched sources → Extracted elements → Active records →
 Capacity**. Too many records are an error, never a truncated array. After a
-failure the window and the drawn graph keep the last valid version.
+failed mapping edit the window and the drawn graph keep the last valid version.
+
+The viewport draws a World and its records together. After a World edit it keeps
+the previous image until the new scene and its records are both ready. If the
+edited World has no valid records, the input reads an empty set until you repair
+the problem, because the last valid records describe another World.
 
 ![The Extraction tab with a test provider's operation, target space, coverage and one element condition, which keeps three of the six elements from two sources](images/world-data-extraction.png)
 
@@ -2962,8 +3065,8 @@ renamed field. The confirmation lists what changes and
 - The World axes are those of the Transform. A half-plane with **Flip Covered
   Side** covers the opposite of its **World X axis**, so map `flipCoveredSide`
   as well and negate the axis in the shader.
-- No production provider ships yet, so projects see only **Read Component**. The
-  first provider is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
+- **Evaluated Geometry** is the only provider. It lists the
+  [boundaries of planar screens](#enumerate-the-boundaries-of-a-screen).
 - An installed player does not read `ludus.world-data.json`. The host publishes
   its own records until [#4209](https://github.com/The-Ludus-Project/Ludus/issues/4209).
 - The browser Editor cannot reflect a struct, so it neither packs nor draws

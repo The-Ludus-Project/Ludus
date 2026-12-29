@@ -1,0 +1,664 @@
+#include <ludus/graphics/renderer/world_boundaries.hpp>
+
+#include <ludus/foundation/base/byte_order.hpp>
+#include <ludus/foundation/base/core.h>
+
+#include <ludus/foundation/containers/sort.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
+
+#include <ludus/content/identity_records/world_query.h>
+#include <ludus/content/scene_format/planar_mask.h>
+#include <ludus/graphics/renderer/planar_screen.hpp>
+
+#include <bit>
+
+namespace ludus::graphics::renderer
+{
+using namespace foundation;
+namespace format = content::scene_format;
+namespace world_data = runtime::world_data;
+
+namespace
+{
+using content::Digest;
+using geometry::GeometryStatus;
+using geometry::PlanarSide;
+using runtime::render_script_staging::HostType;
+using runtime::render_script_staging::HostValue;
+using world_data::WorldDataStatus;
+using world_data::WorldElementField;
+using world_data::WorldElementFieldKind;
+
+constexpr usize VECTOR_LANES = 3;
+constexpr usize SURFACE_LANES = 2;
+constexpr usize BOUNDARY_LANES = 3 * VECTOR_LANES + 1 + SURFACE_LANES + 1;
+constexpr uint32 WORD_BITS = 32;
+[[nodiscard]] constexpr BorrowedView<const char> MakeView(std::string_view text) noexcept
+{
+    return {text.data(), text.size()};
+}
+
+constexpr usize BOUNDARY_FIELD_COUNT = 6;
+constexpr StaticArray<WorldElementField, BOUNDARY_FIELD_COUNT> BOUNDARY_FIELDS{{
+    {
+        .Input = {MakeView(BOUNDARY_ORIGIN_FIELD), HostType::Float32, VECTOR_LANES, "m", "Local"},
+        .Kind = WorldElementFieldKind::Point,
+    },
+    {
+        .Input = {MakeView(BOUNDARY_DIRECTION_FIELD), HostType::Float32, VECTOR_LANES, {}, "Local"},
+        .Kind = WorldElementFieldKind::Direction,
+    },
+    {
+        .Input = {MakeView(BOUNDARY_COVERED_DIRECTION_FIELD), HostType::Float32, VECTOR_LANES, {}, "Local"},
+        .Kind = WorldElementFieldKind::Direction,
+    },
+    { .Input = {MakeView(BOUNDARY_DOMAIN_FIELD), HostType::UInt32, 1} },
+    { .Input = {MakeView(BOUNDARY_SURFACE_FIELD), HostType::UInt32, SURFACE_LANES} },
+    { .Input = {MakeView(BOUNDARY_INDEX_FIELD), HostType::UInt32, 1} },
+}};
+
+/// First value of every digest below. Changing a key's composition needs a new value, because projects save keys.
+// NOLINTNEXTLINE(performance-enum-size): hashed as a word.
+enum class DigestKind : uint64
+{
+    Revision = 1,
+    HalfPlaneEdge = 2,
+    MaskEdge = 3,
+    OperandSide = 4,
+    Combined = 5,
+};
+
+/// Hashes words in little-endian order, so a saved key means the same on every host.
+class WordHasher final
+{
+public:
+    explicit WordHasher(DigestKind kind) noexcept
+    {
+        Add(static_cast<uint64>(kind));
+    }
+
+    void Add(uint64 word) noexcept
+    {
+        StaticArray<uint8, sizeof(uint64)> bytes{};
+        (void)TryWriteLittleEndian(word, {bytes.GetData(), bytes.GetSize()});
+        (void)mHasher.Add({bytes.GetData(), bytes.GetSize()});
+    }
+
+    void Add(float64 number) noexcept
+    {
+        Add(std::bit_cast<uint64>(number));
+    }
+
+    void Add(const Digest& digest) noexcept
+    {
+        (void)mHasher.Add(digest.Data);
+    }
+
+    [[nodiscard]] Digest Finish() const noexcept
+    {
+        return mHasher.Finish();
+    }
+
+private:
+    content::Hasher mHasher;
+};
+
+[[nodiscard]] bool IsDigestLess(const Digest& left, const Digest& right) noexcept
+{
+    for (usize i = 0; i < sizeof(left.Data); ++i)
+    {
+        if (left.Data[i] != right.Data[i])
+        {
+            return left.Data[i] < right.Data[i];
+        }
+    }
+    return false;
+}
+
+[[nodiscard]] Digest ComputeRevision(const WorldScreen& screen) noexcept
+{
+    WordHasher hasher(DigestKind::Revision);
+    hasher.Add(static_cast<uint64>(screen.Kind));
+    hasher.Add(screen.SourceId);
+    if (screen.Kind == WorldScreenKind::HalfPlane)
+    {
+        hasher.Add(uint64{screen.IsCoveredSideFlipped == true ? 1U : 0U});
+    }
+    else if (screen.Kind == WorldScreenKind::PlanarMask)
+    {
+        hasher.Add(uint64{screen.Mask.OpeningCount});
+        hasher.Add(uint64{screen.Mask.Flags});
+        for (const PlanarMaskOpening& opening : screen.Mask.Openings)
+        {
+            hasher.Add(static_cast<float64>(opening.BeginLocal));
+            hasher.Add(static_cast<float64>(opening.EndLocal));
+        }
+    }
+    else if (screen.Kind == WorldScreenKind::Construction)
+    {
+        hasher.Add(uint64{screen.Root});
+        hasher.Add(uint64{screen.IsStrictSlitScreen == true ? 1U : 0U});
+        hasher.Add(uint64{screen.MaxInstances});
+        hasher.Add(uint64{screen.MaxBytes});
+        for (const geometry::PlanarNode& node : screen.Nodes)
+        {
+            hasher.Add(node.Id);
+            hasher.Add(static_cast<uint64>(node.Operation));
+            hasher.Add(uint64{node.First});
+            hasher.Add(uint64{node.Second});
+            hasher.Add(node.CentreU);
+            hasher.Add(node.Width);
+            hasher.Add(static_cast<uint64>(node.Side));
+            hasher.Add(uint64{node.Count});
+            hasher.Add(node.Pitch);
+            hasher.Add(uint64{node.IsCentred == true ? 1U : 0U});
+            hasher.Add(node.RotationRadians);
+            hasher.Add(uint64{node.IsEnabled == true ? 1U : 0U});
+            hasher.Add(node.CentreV);
+            hasher.Add(node.Height);
+        }
+    }
+    return hasher.Finish();
+}
+
+[[nodiscard]] bool IsArray(const WorldScreen& screen, uint64 id) noexcept
+{
+    for (const geometry::PlanarNode& node : screen.Nodes)
+    {
+        if (node.Id == id)
+        {
+            return node.Operation == geometry::PlanarOperation::LinearArray;
+        }
+    }
+    return false;
+}
+
+/// Append one generating side with its enclosing copies. Copies fix the offset of a leaf, so two sides with equal keys
+/// always lie on the same line.
+[[nodiscard]] bool TryAddSource(const WorldScreen& screen,
+                                const geometry::PlanarRegion& region,
+                                const geometry::PlanarSource& source,
+                                EvaluatedWorldScreen& inoutEvaluation) noexcept
+{
+    const geometry::PlanarInstance& leaf = region.Instances[source.Instance];
+    WorldBoundarySource added;
+    added.OperandId = leaf.Id;
+    added.Side = source.Side;
+    added.FirstCopy = inoutEvaluation.Copies.GetSize();
+    WordHasher hasher(DigestKind::OperandSide);
+    hasher.Add(leaf.Id);
+    hasher.Add(static_cast<uint64>(source.Side));
+    for (usize index = source.Instance; index != 0;)
+    {
+        const geometry::PlanarInstance& instance = region.Instances[index];
+        const uint64 parentId = region.Instances[instance.Parent].Id;
+        if (IsArray(screen, parentId) == true)
+        {
+            hasher.Add(parentId);
+            hasher.Add(uint64{instance.Copy});
+            if (inoutEvaluation.Copies.TryAdd({ .ArrayId = parentId, .Copy = instance.Copy }) == false)
+            {
+                return false;
+            }
+        }
+        index = instance.Parent;
+    }
+    added.Key = hasher.Finish();
+    added.CopyCount = inoutEvaluation.Copies.GetSize() - added.FirstCopy;
+    return inoutEvaluation.Sources.TryAdd(added);
+}
+
+/// Combine the generating sides from FirstSource on. A single side keeps its own key.
+[[nodiscard]] bool TryCombineKeys(EvaluatedWorldScreen& inoutEvaluation, WorldBoundary& inoutBoundary) noexcept
+{
+    Array<Digest> keys;
+    for (usize i = inoutBoundary.FirstSource; i < inoutEvaluation.Sources.GetSize(); ++i)
+    {
+        if (keys.TryAdd(inoutEvaluation.Sources[i].Key) == false)
+        {
+            return false;
+        }
+    }
+    Sort(keys.GetData(), keys.GetSize(), IsDigestLess);
+    // An operand that the expression uses twice generates the same side twice.
+    WordHasher hasher(DigestKind::Combined);
+    usize uniqueCount = 0;
+    for (usize i = 0; i < keys.GetSize(); ++i)
+    {
+        if (i == 0 || (keys[i] == keys[i - 1]) == false)
+        {
+            hasher.Add(keys[i]);
+            ++uniqueCount;
+        }
+    }
+    inoutBoundary.Key = uniqueCount == 1 ? keys[0] : hasher.Finish();
+    inoutBoundary.SourceCount = keys.GetSize();
+    return true;
+}
+
+[[nodiscard]] GeometryStatus EvaluateConstruction(const WorldScreen& screen,
+                                                  EvaluatedWorldScreen& outEvaluation,
+                                                  geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+{
+    geometry::PlanarRegion region;
+    const geometry::PlanarConstruction construction =
+    {
+        .Nodes = {screen.Nodes.GetData(), screen.Nodes.GetSize()},
+        .Root = screen.Root,
+        .MaxInstances = screen.MaxInstances,
+        .MaxBytes = screen.MaxBytes,
+        .IsStrictSlitScreen = screen.IsStrictSlitScreen,
+    };
+    const GeometryStatus status = TryEvaluatePlanarScreen(construction, outEvaluation.Mask, region, diagnosticOrNull);
+    if (status != GeometryStatus::Success)
+    {
+        return status;
+    }
+    if (region.Boundaries.IsEmpty() == true)
+    {
+        outEvaluation.Coverage =
+            region.Intervals.IsEmpty() == true ? WorldScreenCoverage::Empty : WorldScreenCoverage::Full;
+        return GeometryStatus::Success;
+    }
+    const format::PlanarMaskBoundaries packed = format::GetPlanarMaskBoundaries(outEvaluation.Mask);
+    LUDUS_ASSERT(packed.Count == region.Boundaries.GetSize());
+    for (uint32 index = 0; index < packed.Count; ++index)
+    {
+        const geometry::PlanarBoundary& line = region.Boundaries[index];
+        WorldBoundary boundary;
+        boundary.BoundaryId = index + (packed.IsOpenBelow == true ? 1U : 0U);
+        boundary.BoundaryLocal = packed.ValuesLocal[index];
+        boundary.IsOpaqueAbove = line.OccupiedSide == PlanarSide::Positive;
+        boundary.FirstSource = outEvaluation.Sources.GetSize();
+        bool hasMemory = true;
+        for (usize i = 0; hasMemory == true && i < line.SourceCount; ++i)
+        {
+            hasMemory = TryAddSource(screen, region, region.Sources[line.FirstSource + i], outEvaluation);
+        }
+        if (hasMemory == false || TryCombineKeys(outEvaluation, boundary) == false ||
+            outEvaluation.Boundaries.TryAdd(boundary) == false)
+        {
+            return GeometryStatus::OutOfMemory;
+        }
+    }
+    outEvaluation.Coverage = WorldScreenCoverage::Partial;
+    return GeometryStatus::Success;
+}
+
+[[nodiscard]] GeometryStatus EvaluateMask(const PlanarMask& mask, EvaluatedWorldScreen& outEvaluation) noexcept
+{
+    const format::PlanarMaskBoundaries packed = format::GetPlanarMaskBoundaries(mask);
+    for (uint32 index = 0; index < packed.Count; ++index)
+    {
+        WorldBoundary boundary;
+        boundary.BoundaryId = index + (packed.IsOpenBelow == true ? 1U : 0U);
+        boundary.BoundaryLocal = packed.ValuesLocal[index];
+        boundary.IsOpaqueAbove = boundary.BoundaryId % format::PLANAR_MASK_OPENING_ENDS != 0;
+        WordHasher hasher(DigestKind::MaskEdge);
+        hasher.Add(uint64{boundary.BoundaryId});
+        boundary.Key = hasher.Finish();
+        if (outEvaluation.Boundaries.TryAdd(boundary) == false)
+        {
+            return GeometryStatus::OutOfMemory;
+        }
+    }
+    outEvaluation.Mask = mask;
+    outEvaluation.Coverage = WorldScreenCoverage::Partial;
+    return packed.Count == 0 ? GeometryStatus::InvalidArgument : GeometryStatus::Success;
+}
+
+[[nodiscard]] WorldDataStatus ConvertStatus(GeometryStatus status) noexcept
+{
+    switch (status)
+    {
+        case GeometryStatus::Success:
+            return WorldDataStatus::Ready;
+        case GeometryStatus::UnsupportedRepresentation:
+            return WorldDataStatus::Unsupported;
+        case GeometryStatus::BudgetExceeded:
+        case GeometryStatus::CapacityExceeded:
+            return WorldDataStatus::Limit;
+        case GeometryStatus::OutOfMemory:
+            return WorldDataStatus::OutOfMemory;
+        default:
+            return WorldDataStatus::InvalidValue;
+    }
+}
+
+/// Write every lane in BOUNDARY_FIELDS order.
+[[nodiscard]] bool TryWriteBoundary(const WorldBoundary& boundary,
+                                    uint64 sourceId,
+                                    bool isCoveredSideFlipped,
+                                    world_data::WorldElementWriter& inoutWriter) noexcept
+{
+    StaticArray<HostValue, BOUNDARY_LANES> lanes{};
+    usize next = 0;
+    const auto addVector = [&lanes, &next](float64 x, float64 y) noexcept {
+        lanes[next++] = { .Type = HostType::Float32, .Number = x };
+        lanes[next++] = { .Type = HostType::Float32, .Number = y };
+        lanes[next++] = { .Type = HostType::Float32, .Number = 0 };
+    };
+    const auto addWord = [&lanes, &next](uint32 word) noexcept {
+        lanes[next++] = { .Type = HostType::UInt32, .Number = static_cast<float64>(word) };
+    };
+    const bool isCoveredAbove = boundary.IsOpaqueAbove != isCoveredSideFlipped;
+    addVector(static_cast<float64>(boundary.BoundaryLocal), 0);
+    addVector(0, 1);
+    addVector(isCoveredAbove == true ? 1 : -1, 0);
+    addWord(static_cast<uint32>(WorldBoundaryDomain::InfiniteLine));
+    addWord(static_cast<uint32>(sourceId));
+    addWord(static_cast<uint32>(sourceId >> WORD_BITS));
+    addWord(boundary.BoundaryId);
+    return inoutWriter.TryAdd(boundary.Key, {lanes.GetData(), lanes.GetSize()});
+}
+
+/// Whether several distinct sides share a boundary.
+[[nodiscard]] bool IsCombined(const EvaluatedWorldScreen& evaluation, const WorldBoundary& boundary) noexcept
+{
+    return boundary.SourceCount != 0 && (evaluation.Sources[boundary.FirstSource].Key == boundary.Key) == false;
+}
+} // namespace
+
+GeometryStatus TryEvaluateWorldScreen(const WorldScreen& screen,
+                                      EvaluatedWorldScreen& outEvaluation,
+                                      geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+{
+    EvaluatedWorldScreen evaluation;
+    GeometryStatus status = GeometryStatus::UnsupportedRepresentation;
+    const char* property = "Kind";
+    switch (screen.Kind)
+    {
+        case WorldScreenKind::Unsupported:
+            break;
+        case WorldScreenKind::Absent:
+            status = GeometryStatus::Success;
+            break;
+        case WorldScreenKind::Plane:
+            evaluation.Coverage = WorldScreenCoverage::Full;
+            status = GeometryStatus::Success;
+            break;
+        case WorldScreenKind::HalfPlane: {
+            WorldBoundary edge;
+            edge.Key = WordHasher(DigestKind::HalfPlaneEdge).Finish();
+            // A half-plane's only opening is x < 0, and this is its upper end.
+            edge.BoundaryId = 1;
+            edge.IsOpaqueAbove = true;
+            status = evaluation.Boundaries.TryAdd(edge) == true ? GeometryStatus::Success : GeometryStatus::OutOfMemory;
+            property = "Memory";
+            evaluation.Coverage = WorldScreenCoverage::Partial;
+            break;
+        }
+        case WorldScreenKind::PlanarMask:
+            status = EvaluateMask(screen.Mask, evaluation);
+            property = "Openings";
+            break;
+        case WorldScreenKind::Construction: {
+            geometry::GeometryDiagnostic diagnostic;
+            status = EvaluateConstruction(screen, evaluation, &diagnostic);
+            if (status != GeometryStatus::Success && diagnostic.Code == status)
+            {
+                if (diagnosticOrNull != nullptr)
+                {
+                    *diagnosticOrNull = diagnostic;
+                }
+                return status;
+            }
+            property = "Memory";
+            break;
+        }
+    }
+    if (status != GeometryStatus::Success)
+    {
+        if (diagnosticOrNull != nullptr)
+        {
+            *diagnosticOrNull = { .Code = status, .Property = property };
+        }
+        return status;
+    }
+    outEvaluation = Move(evaluation);
+    return GeometryStatus::Success;
+}
+
+bool TryMakeWorldScreenSurface(const WorldScreen& screen,
+                               const EvaluatedWorldScreen& evaluation,
+                               const math::Affine3& entityToWorld,
+                               AnalyticSurface& outSurface) noexcept
+{
+    if (evaluation.Coverage == WorldScreenCoverage::Empty)
+    {
+        return false;
+    }
+    AnalyticSurface surface;
+    surface.SourceId = screen.SourceId;
+    surface.ShapeToWorld = entityToWorld;
+    if (evaluation.Coverage == WorldScreenCoverage::Full)
+    {
+        surface.Kind = AnalyticSurfaceKind::Plane;
+    }
+    else if (screen.Kind == WorldScreenKind::HalfPlane)
+    {
+        surface.Kind = AnalyticSurfaceKind::HalfPlane;
+        if (screen.IsCoveredSideFlipped == true)
+        {
+            surface.ShapeToWorld.Columns[0] = surface.ShapeToWorld.Columns[0] * -1.0F;
+        }
+    }
+    else
+    {
+        surface.Kind = AnalyticSurfaceKind::PlanarMask;
+        surface.Mask = evaluation.Mask;
+    }
+    if (IsAnalyticSurfaceValid(surface) == false)
+    {
+        return false;
+    }
+    outSurface = surface;
+    return true;
+}
+
+WorldBoundaryProvider::WorldBoundaryProvider(WorldScreenSource& inoutSource,
+                                             BorrowedView<const std::string_view> components) noexcept
+    : mSource(inoutSource)
+{
+    const usize count = components.GetSize() < world_data::MAX_ELEMENT_COMPONENTS ? components.GetSize()
+                                                                                  : world_data::MAX_ELEMENT_COMPONENTS;
+    mOperation =
+    {
+        .Id = ENUMERATE_BOUNDARIES_OPERATION,
+        .InputDomain = EVALUATED_GEOMETRY_DOMAIN,
+        .ElementType = BOUNDARY_ELEMENT,
+        .Fields = BOUNDARY_FIELDS,
+        .Components = {components.GetDataOrNull(), count},
+        .MaxElements = MAX_ANALYTIC_EDGES,
+        .CanProveCoverage = true,
+    };
+}
+
+BorrowedView<const world_data::WorldElementOperation> WorldBoundaryProvider::GetOperations() const noexcept
+{
+    return {&mOperation, 1};
+}
+
+usize WorldBoundaryProvider::findEntry(std::string_view entity) const noexcept
+{
+    usize index = 0;
+    while (index < mEntries.GetSize() && mEntries[index].Entity.View() != entity)
+    {
+        ++index;
+    }
+    return index;
+}
+
+WorldDataStatus WorldBoundaryProvider::Inspect(usize operation,
+                                               std::string_view entity,
+                                               world_data::WorldElementInspection& outInspection) noexcept
+{
+    if (operation != 0)
+    {
+        return WorldDataStatus::Unsupported;
+    }
+    WorldScreen screen;
+    WorldDataStatus status = mSource.ReadScreen(entity, screen);
+    if (status != WorldDataStatus::Ready)
+    {
+        Forget(entity);
+        return status;
+    }
+    const Digest revision = ComputeRevision(screen);
+    usize index = findEntry(entity);
+    if (index == mEntries.GetSize() || (mEntries[index].Revision == revision) == false)
+    {
+        Entry entry;
+        status = ConvertStatus(TryEvaluateWorldScreen(screen, entry.Evaluation));
+        ++mGeneration;
+        if (status == WorldDataStatus::Ready && entry.Entity.Set(entity) == false)
+        {
+            status = WorldDataStatus::Limit;
+        }
+        if (status != WorldDataStatus::Ready)
+        {
+            Forget(entity);
+            return status;
+        }
+        entry.Revision = revision;
+        entry.Generation = mGeneration;
+        entry.SourceId = screen.SourceId;
+        entry.IsCoveredSideFlipped = screen.Kind == WorldScreenKind::HalfPlane && screen.IsCoveredSideFlipped == true;
+        if (index != mEntries.GetSize())
+        {
+            mEntries[index] = Move(entry);
+        }
+        else if (mEntries.TryAdd(Move(entry)) == false)
+        {
+            return WorldDataStatus::OutOfMemory;
+        }
+    }
+    outInspection.Revision = revision;
+    outInspection.MaxElements = mEntries[index].Evaluation.Boundaries.GetSize();
+    return WorldDataStatus::Ready;
+}
+
+WorldDataStatus WorldBoundaryProvider::Extract(usize operation,
+                                               std::string_view entity,
+                                               world_data::WorldElementWriter& inoutWriter) noexcept
+{
+    const usize index = operation == 0 ? findEntry(entity) : mEntries.GetSize();
+    if (index == mEntries.GetSize())
+    {
+        return operation == 0 ? WorldDataStatus::Unresolved : WorldDataStatus::Unsupported;
+    }
+    const Entry& entry = mEntries[index];
+    for (const WorldBoundary& boundary : entry.Evaluation.Boundaries)
+    {
+        bool isAccepted = TryWriteBoundary(boundary, entry.SourceId, entry.IsCoveredSideFlipped, inoutWriter);
+        const usize mergedCount = IsCombined(entry.Evaluation, boundary) == true ? boundary.SourceCount : 0;
+        for (usize i = 0; isAccepted == true && i < mergedCount; ++i)
+        {
+            isAccepted = inoutWriter.TryAddMerged(entry.Evaluation.Sources[boundary.FirstSource + i].Key);
+        }
+        if (isAccepted == false)
+        {
+            // The writer keeps the reason of its refusal.
+            return WorldDataStatus::Ready;
+        }
+    }
+    return WorldDataStatus::Ready;
+}
+
+const EvaluatedWorldScreen* WorldBoundaryProvider::GetEvaluationOrNull(std::string_view entity) const noexcept
+{
+    const usize index = findEntry(entity);
+    return index == mEntries.GetSize() ? nullptr : &mEntries[index].Evaluation;
+}
+
+WorldBoundaryLookup WorldBoundaryProvider::FindBoundary(const world_data::WorldElementId& id,
+                                                        WorldBoundaryOwner& outOwner) const noexcept
+{
+    const usize index = findEntry(id.Entity);
+    if (index == mEntries.GetSize())
+    {
+        return WorldBoundaryLookup::Lost;
+    }
+    const Entry& entry = mEntries[index];
+    for (usize i = 0; i < entry.Evaluation.Boundaries.GetSize(); ++i)
+    {
+        const WorldBoundary& boundary = entry.Evaluation.Boundaries[i];
+        if (boundary.Key == id.Key)
+        {
+            outOwner =
+            {
+                .Entity = entry.Entity,
+                .Key = boundary.Key,
+                .Generation = entry.Generation,
+                .SourceId = entry.SourceId,
+                .BoundaryId = boundary.BoundaryId,
+                .Boundary = i,
+            };
+            return WorldBoundaryLookup::Found;
+        }
+        for (usize source = 0; source < boundary.SourceCount; ++source)
+        {
+            if (entry.Evaluation.Sources[boundary.FirstSource + source].Key == id.Key)
+            {
+                return WorldBoundaryLookup::Ambiguous;
+            }
+        }
+    }
+    return WorldBoundaryLookup::Lost;
+}
+
+WorldBoundaryLookup WorldBoundaryProvider::CheckOwner(const WorldBoundaryOwner& owner) const noexcept
+{
+    const usize index = findEntry(owner.Entity.View());
+    return index != mEntries.GetSize() && mEntries[index].Generation == owner.Generation ? WorldBoundaryLookup::Found
+                                                                                         : WorldBoundaryLookup::Stale;
+}
+
+WorldDataStatus WorldBoundaryProvider::ResolveRows(const world_data::WorldDataRecords& records,
+                                                   Array<WorldBoundaryOwner>& outOwners) const noexcept
+{
+    if (records.IsExpanded == false)
+    {
+        return WorldDataStatus::InvalidPlan;
+    }
+    Array<WorldBoundaryOwner> owners;
+    if (owners.TryResize(records.Elements.GetSize()) == false)
+    {
+        return WorldDataStatus::OutOfMemory;
+    }
+    for (usize row = 0; row < owners.GetSize(); ++row)
+    {
+        const world_data::WorldElementRow& element = records.Elements[row];
+        const world_data::WorldElementId id
+        {
+            .Entity = records.Members[element.Member].Key.View(),
+            .Key = element.Key,
+        };
+        if (FindBoundary(id, owners[row]) != WorldBoundaryLookup::Found)
+        {
+            return WorldDataStatus::Unresolved;
+        }
+    }
+    outOwners.Swap(owners);
+    return WorldDataStatus::Ready;
+}
+
+void WorldBoundaryProvider::Forget(std::string_view entity) noexcept
+{
+    const usize index = findEntry(entity);
+    if (index != mEntries.GetSize())
+    {
+        mEntries.RemoveAtSwap(index);
+    }
+}
+
+void WorldBoundaryProvider::Reset() noexcept
+{
+    mEntries.Clear();
+}
+
+uint64 WorldBoundaryProvider::GetEvaluationCount() const noexcept
+{
+    return mGeneration;
+}
+} // namespace ludus::graphics::renderer

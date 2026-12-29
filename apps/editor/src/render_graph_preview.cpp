@@ -935,6 +935,8 @@ struct RenderGraphPreview::State final
     GraphInputSources InputSources{Extraction, ActiveItems, CandidateItems};
     bool HasExtraction = false;
     uint64 UpdatedRevision = 0;
+    /// RenderGraphExtraction::ContentRevision of the latest Update that a generation answered.
+    uint64 UpdatedContentRevision = 0;
     rhi::RasterStatus ExtractionUpdateStatus = rhi::RasterStatus::NotReady;
     /// The candidate that refused UpdatedRevision while no generation drew. A candidate waiting for a scene keeps
     /// asking for one (NeedsUpdate); offering it the extraction it refused would only repeat the refusal, after
@@ -1097,6 +1099,24 @@ struct RenderGraphPreview::State final
     uint64 LiveRevision = 0;
     RenderGraphExtraction PendingExtraction;
     bool HasPendingExtraction = false;
+    /// World Data supplied while frozen. It belongs to the World of PendingExtraction.
+    QVector<WorldDataRecordSet> PendingWorldData;
+    bool HasPendingWorldData = false;
+    void ApplyDeferredWorldData()
+    {
+        if (HasPendingWorldData == true)
+        {
+            WorldData.SetRecords(PendingWorldData);
+            PendingWorldData.clear();
+            HasPendingWorldData = false;
+        }
+    }
+    /// Whether the World in Extraction waits for its records.
+    [[nodiscard]] bool IsAwaitingWorldData() const noexcept
+    {
+        return HasExtraction == true && Extraction.ContentRevision != UpdatedContentRevision &&
+               WorldData.IsAwaitingOffer() == true;
+    }
     /// A step and a ray-path inspection are exclusive. Both keep later World edits for the next live frame.
     void ApplyDeferredInputs()
     {
@@ -1107,6 +1127,7 @@ struct RenderGraphPreview::State final
             PendingExtraction = {};
             HasPendingExtraction = false;
         }
+        ApplyDeferredWorldData();
         // Revisions only grow, so a camera supplied after the last extraction carries a newer one.
         if (LiveRevision != 0 && LiveRevision != Extraction.Revision)
         {
@@ -1270,6 +1291,7 @@ void RenderGraphPreview::BeginTargetSession(const QString& choice)
     state.LoadProblem.clear();
     state.HasExtraction = false;
     state.UpdatedRevision = 0;
+    state.UpdatedContentRevision = 0;
     state.FailedOutputGeneration = 0;
     state.FailedOutputRevision = 0;
     state.IsInspectionRequested = false;
@@ -1277,6 +1299,7 @@ void RenderGraphPreview::BeginTargetSession(const QString& choice)
     state.OutputName.clear();
     state.HasPendingExtraction = false;
     state.PendingExtraction = {};
+    state.ApplyDeferredWorldData();
     state.Capture.Reset();
     state.IsFrozen = false;
     state.Freeze = {};
@@ -2068,6 +2091,13 @@ void RenderGraphPreview::SetCamera(const renderer::ViewDescription& view, uint64
 void RenderGraphPreview::SetWorldData(const QVector<WorldDataRecordSet>& records)
 {
     State& state = *mState;
+    if (state.IsFrozen == true || state.HasStepRequest == true)
+    {
+        // The live graph keeps the frozen World with its records.
+        state.PendingWorldData = records;
+        state.HasPendingWorldData = true;
+        return;
+    }
     state.WorldData.SetRecords(records);
     const renderer::RenderGraphActivationReport report = state.Activation.GetReport();
     if (report.Candidate == renderer::RenderGraphCandidateState::Failed &&
@@ -2404,7 +2434,8 @@ bool RenderGraphPreview::HasPendingWork() const noexcept
            state.DetectorCells.IsBusy() == true ||
            (canPrepare == true &&
             (state.HasPendingPreparation == true ||
-             (state.IsAttached == true && state.WorldData.HasPendingWork() == true) ||
+             (state.IsAttached == true &&
+              (state.WorldData.HasPendingWork() == true || state.IsAwaitingWorldData() == true)) ||
              candidate == renderer::RenderGraphCandidateState::Preparing ||
              (candidate == renderer::RenderGraphCandidateState::NeedsUpdate && state.HasExtraction == true)));
 }
@@ -3004,14 +3035,23 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
     {
         state.WorldData.AcceptUpdate(*activatedOrNull, state.UpdatedRevision);
     }
-    if (state.WorldData.Advance(state.Device, state.Activation) == true)
+    bool hasOfferedWorldData = state.WorldData.Advance(state.Device, state.Activation);
+    if (state.HasExtraction == true && state.Extraction.ContentRevision != state.UpdatedContentRevision &&
+        state.WorldData.WithdrawRefused() == true)
+    {
+        hasOfferedWorldData =
+            state.WorldData.Advance(state.Device, state.Activation) == true || hasOfferedWorldData == true;
+    }
+    if (hasOfferedWorldData == true)
     {
         Q_EMIT WorldDataReady();
     }
+    // The next Update binds a World and its records together. Until the records are ready, the previous pair stays.
+    const bool isAwaitingWorldData = state.IsAwaitingWorldData();
     const bool hasCandidateRefused = state.Extraction.Revision == state.UpdatedRevision &&
                                      state.RefusingCandidateSerial != 0 &&
                                      state.RefusingCandidateSerial == state.Candidate.Serial;
-    if (state.HasExtraction == true &&
+    if (state.HasExtraction == true && isAwaitingWorldData == false &&
         (state.Extraction.Revision != state.UpdatedRevision ||
          (report.Candidate == renderer::RenderGraphCandidateState::NeedsUpdate && hasCandidateRefused == false)))
     {
@@ -3130,6 +3170,7 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         if (updated != rhi::RasterStatus::NotReady)
         {
             state.UpdatedRevision = state.Extraction.Revision;
+            state.UpdatedContentRevision = state.Extraction.ContentRevision;
             state.UpdatedMembers = State::MakeMembers(state.Extraction);
             state.ExtractionUpdateStatus = updated;
             state.RefusingCandidateSerial =
@@ -3599,6 +3640,8 @@ bool RenderGraphPreview::FreezeRayPaths(QString& outError)
     state.LiveRevision = state.Extraction.Revision;
     state.HasPendingExtraction = false;
     state.PendingExtraction = {};
+    state.PendingWorldData.clear();
+    state.HasPendingWorldData = false;
     state.Capture.Reset();
     Q_EMIT RayPathCaptureChanged();
     return true;

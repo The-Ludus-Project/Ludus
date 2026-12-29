@@ -9,11 +9,26 @@ namespace ludus::graphics::renderer
 using namespace foundation;
 namespace format = content::scene_format;
 
-geometry::GeometryStatus TryBuildPlanarMask(const geometry::PlanarConstruction& construction,
-                                            PlanarMask& outMask,
-                                            geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+namespace
 {
-    using Status = geometry::GeometryStatus;
+using Status = geometry::GeometryStatus;
+
+[[nodiscard]] Status Reject(geometry::GeometryDiagnostic* diagnosticOrNull,
+                            const geometry::GeometryDiagnostic& diagnostic) noexcept
+{
+    if (diagnosticOrNull != nullptr)
+    {
+        *diagnosticOrNull = diagnostic;
+    }
+    return diagnostic.Code;
+}
+} // namespace
+
+geometry::GeometryStatus TryEvaluatePlanarScreen(const geometry::PlanarConstruction& construction,
+                                                 PlanarMask& outMask,
+                                                 geometry::PlanarRegion& outRegion,
+                                                 geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+{
     geometry::PlanarConstruction input = construction;
     input.ShouldCheckFloat32 = true;
     geometry::PlanarRegion region;
@@ -23,23 +38,20 @@ geometry::GeometryStatus TryBuildPlanarMask(const geometry::PlanarConstruction& 
         return status;
     }
     const auto reject = [&](Status reason, const char* property, float64 requested = 0, float64 limit = 0) noexcept {
-        if (diagnosticOrNull != nullptr)
-        {
-            *diagnosticOrNull =
-            {
-                .Code = reason,
-                .SourceElement = input.Root,
-                .Property = property,
-                .RangeStart = requested,
-                .RangeEnd = limit,
-            };
-        }
-        return reason;
+        return Reject(diagnosticOrNull,
+                      {
+                          .Code = reason,
+                          .SourceElement = input.Root,
+                          .Property = property,
+                          .RangeStart = requested,
+                          .RangeEnd = limit,
+                      });
     };
     if (region.Boundaries.IsEmpty() == true)
     {
-        return reject(Status::UnsupportedRepresentation,
-                      region.Intervals.IsEmpty() == true ? "EmptyScreen" : "FullPlane");
+        outMask = {};
+        outRegion = Move(region);
+        return Status::Success;
     }
 
     // A transition into opaque material closes an opening. If the first transition closes one, it began at -infinity.
@@ -80,6 +92,31 @@ geometry::GeometryStatus TryBuildPlanarMask(const geometry::PlanarConstruction& 
         return reject(Status::UnsupportedPrecision, "Openings");
     }
     outMask = candidate;
+    outRegion = Move(region);
+    return Status::Success;
+}
+
+geometry::GeometryStatus TryBuildPlanarMask(const geometry::PlanarConstruction& construction,
+                                            PlanarMask& outMask,
+                                            geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+{
+    PlanarMask mask;
+    geometry::PlanarRegion region;
+    const Status status = TryEvaluatePlanarScreen(construction, mask, region, diagnosticOrNull);
+    if (status != Status::Success)
+    {
+        return status;
+    }
+    if (region.Boundaries.IsEmpty() == true)
+    {
+        return Reject(diagnosticOrNull,
+                      {
+                          .Code = Status::UnsupportedRepresentation,
+                          .SourceElement = construction.Root,
+                          .Property = region.Intervals.IsEmpty() == true ? "EmptyScreen" : "FullPlane",
+                      });
+    }
+    outMask = mask;
     return Status::Success;
 }
 } // namespace ludus::graphics::renderer

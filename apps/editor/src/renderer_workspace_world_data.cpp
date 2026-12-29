@@ -4,6 +4,7 @@
 #include "internal/world_data_editor.h"
 #include "internal/world_data_graph_host.h"
 #include "internal/world_data_live_set.h"
+#include "internal/world_data_world.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -82,12 +83,22 @@ void RendererWorkspace::SetWorldData(WorldDataDocument& inoutDocument)
 
 void RendererWorkspace::SetWorldDataWorld(const WorldDataWorld* worldOrNull,
                                           const QString& key,
-                                          const QStringList& selection)
+                                          const QStringList& selection,
+                                          bool isShown)
 {
+    const QJsonObject draft = worldOrNull != nullptr ? worldOrNull->GetDraft() : QJsonObject();
+    if (mWorldDataDraft != draft)
+    {
+        mWorldDataDraft = draft;
+        ++mWorldDataState;
+    }
+    mIsWorldDataShown = isShown;
     if (mWorldDataHostOrNull != nullptr)
     {
         mWorldDataHostOrNull->SetWorld(worldOrNull, key, selection);
     }
+    mArePreviewInputsDirty = true;
+    mPreviewPump.Wake();
 }
 
 void RendererWorkspace::refreshWorldDataContext()
@@ -291,11 +302,34 @@ void RendererWorkspace::publishWorldData()
 {
     refreshScriptNotes();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mArePreviewInputsDirty = true;
+    if (mPreviewSourceOrNull == nullptr)
+    {
+        sendWorldData();
+    }
+    else if (mPreviewSourceOrNull->HasDevice() == true)
+    {
+        // ServicePreview sends them with the scene that they belong to.
+        mPreviewPump.Start();
+        mPreviewPump.Wake();
+    }
+    refreshWorldDataStates();
+#endif
+}
+
+QVector<WorldDataRecordSet> RendererWorkspace::makeWorldDataRecords()
+{
     QVector<WorldDataRecordSet> records;
     for (const WorldDataPublication& publication : mWorldDataLiveOrNull->GetPublications())
     {
         const WorldDataSnapshot& snapshot = publication.Preview->GetSnapshot();
-        if (snapshot.HasRecords == false || mWorldDataHostOrNull->GetWorldOrNull() == nullptr)
+        if (snapshot.Problem.isEmpty() == true)
+        {
+            mWorldDataStates.insert(publication.Input, mWorldDataState);
+        }
+        // A problem keeps the last valid records only while the World that they describe is unchanged.
+        if (snapshot.HasRecords == false || mWorldDataHostOrNull->GetWorldOrNull() == nullptr ||
+            mWorldDataStates.value(publication.Input) != mWorldDataState)
         {
             continue;
         }
@@ -311,13 +345,23 @@ void RendererWorkspace::publishWorldData()
             .Records = snapshot.Bytes,
         });
     }
-    mPreviewOrNull->SetWorldData(records);
-    if (mPreviewSourceOrNull != nullptr && mPreviewSourceOrNull->HasDevice() == true)
+    return records;
+}
+
+void RendererWorkspace::sendWorldData()
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mWorldDataLiveOrNull == nullptr)
     {
-        mPreviewPump.Start();
-        mPreviewPump.Wake();
+        return;
     }
-    refreshWorldDataStates();
+    const QVector<WorldDataRecordSet> records = makeWorldDataRecords();
+    if (records != mSentWorldData)
+    {
+        mSentWorldData = records;
+        mPreviewOrNull->SetWorldData(records);
+        refreshWorldDataStates();
+    }
 #endif
 }
 

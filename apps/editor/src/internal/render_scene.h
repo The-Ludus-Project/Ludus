@@ -33,6 +33,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QSet>
+#include <QSharedPointer>
 #include <QVector>
 
 namespace ludus::graphics::renderer
@@ -342,6 +343,9 @@ struct RenderScene final
     // bake). The last holder to release it, on any thread, destroys it.
     foundation::SharedPtr<const resources::SceneDefinition> Definition;
     QString LogicalId;
+    /// World draft that this scene shows, or null for a scene without a World. World Data reads the same draft, so
+    /// records and visibility always describe one World state.
+    QSharedPointer<const WorldDocument> SourceWorld;
     /// Requested configuration first, followed by raster fallbacks in author preference order.
     QVector<PreviewBrowserGraphChoice> BrowserGraphChoices;
     QString BrowserGraphProblem;
