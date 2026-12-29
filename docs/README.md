@@ -183,6 +183,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Ludus Shading Language (LUSL)](architecture/shading-language.md)
 - [Ludus Strings Architecture](architecture/strings.md)
 - [macOS Platform backend](architecture/macos-platform.md)
+- [MIDI import, audition and playback](architecture/midi.md)
 - [Mobile application lifecycle and surfaces](architecture/mobile-application-lifecycle.md)
 - [Module startup and shutdown architecture](architecture/module-lifecycle.md)
 - [Multiplatform editor GUI systems](architecture/editor-gui-systems.md)
