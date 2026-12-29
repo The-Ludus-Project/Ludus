@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <numbers>
 #include <tuple>
 
@@ -322,6 +323,45 @@ void AppendArc(QPainterPath& outPath,
     return command == QLatin1Char('Q') || command == QLatin1Char('T');
 }
 
+/// Every attribute the SVG parser reads or the renderer reproduces, for each element. Anything else (a dash pattern, a
+/// transform, a style) would be dropped without a trace and draw a different picture.
+/// Thanks to Marc Edwards, "Vector icon speedruns" (Bjango, 2017), sections Radioactive and Snowflake, whose dashed
+/// and live-transformed constructions are what a drawing tool can leave in an exported file:
+/// https://bjango.com/articles/iconspeedruns/
+constexpr const char* SVG_ATTRIBUTES[] =
+    {"width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin"};
+constexpr const char* PATH_ATTRIBUTES[] = {"d"};
+constexpr const char* CIRCLE_ATTRIBUTES[] = {"cx", "cy", "r", "fill"};
+constexpr const char* RECT_ATTRIBUTES[] = {"x", "y", "width", "height", "rx", "ry"};
+
+template <foundation::usize Count>
+[[nodiscard]] bool HasOnlyAttributes(const QXmlStreamAttributes& attributes, const char* const (&names)[Count])
+{
+    return std::all_of(attributes.begin(), attributes.end(), [&names](const QXmlStreamAttribute& attribute) {
+        return std::any_of(std::begin(names), std::end(names), [&attribute](const char* name) {
+            return attribute.qualifiedName() == QLatin1String(name);
+        });
+    });
+}
+
+/// Whether the root asks for the unfilled round stroke Rasterise draws. Its width is not checked:
+/// EDITOR_ICON_STROKE_WIDTH replaces it.
+[[nodiscard]] bool IsOutlineStyle(const QXmlStreamAttributes& attributes)
+{
+    return attributes.value(QLatin1String("fill")) == QLatin1String("none") &&
+           attributes.value(QLatin1String("stroke")) == QLatin1String("currentColor") &&
+           attributes.value(QLatin1String("stroke-linecap")) == QLatin1String("round") &&
+           attributes.value(QLatin1String("stroke-linejoin")) == QLatin1String("round");
+}
+
+/// Whether a circle's own fill leaves the drawing unchanged: it has none, or the stroke already covers its centre.
+[[nodiscard]] bool IsCircleFillCovered(const QXmlStreamAttributes& attributes, qreal radius)
+{
+    return attributes.hasAttribute(QLatin1String("fill")) == false ||
+           (attributes.value(QLatin1String("fill")) == QLatin1String("currentColor") &&
+            radius <= EDITOR_ICON_STROKE_WIDTH * HALF);
+}
+
 /// Cache of rasterised icons, shared by every icon.
 struct CacheKey final
 {
@@ -622,12 +662,14 @@ bool TryParseIconSvg(const QByteArray& document, QPainterPath& outPath)
         const QStringView name = xml.name();
         if (name == QLatin1String("svg"))
         {
-            hasRoot = attributes.value(QLatin1String("viewBox")) == QLatin1String("0 0 24 24");
+            hasRoot = attributes.value(QLatin1String("viewBox")) == QLatin1String("0 0 24 24") &&
+                      HasOnlyAttributes(attributes, SVG_ATTRIBUTES) == true && IsOutlineStyle(attributes) == true;
         }
         else if (name == QLatin1String("path"))
         {
             QPainterPath shape;
-            if (TryParseIconPathData(attributes.value(QLatin1String("d")), shape) == false)
+            if (HasOnlyAttributes(attributes, PATH_ATTRIBUTES) == false ||
+                TryParseIconPathData(attributes.value(QLatin1String("d")), shape) == false)
             {
                 return false;
             }
@@ -636,10 +678,19 @@ bool TryParseIconSvg(const QByteArray& document, QPainterPath& outPath)
         else if (name == QLatin1String("circle"))
         {
             const qreal radius = number("r", 0.0);
+            if (HasOnlyAttributes(attributes, CIRCLE_ATTRIBUTES) == false ||
+                IsCircleFillCovered(attributes, radius) == false)
+            {
+                return false;
+            }
             combined.addEllipse(QPointF(number("cx", 0.0), number("cy", 0.0)), radius, radius);
         }
         else if (name == QLatin1String("rect"))
         {
+            if (HasOnlyAttributes(attributes, RECT_ATTRIBUTES) == false)
+            {
+                return false;
+            }
             const qreal radiusX = number("rx", number("ry", 0.0));
             const qreal radiusY = number("ry", radiusX);
             combined.addRoundedRect(
