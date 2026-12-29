@@ -2345,6 +2345,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             tests/world_demo_support_listener.cpp
             tests/world_demo_sprite_tests.cpp
             tests/world_demo_workspace_tests.cpp
+            tests/world_assembly_panel_tests.cpp
             tests/world_scatter_panel_tests.cpp)
         target_compile_definitions(ludus_editor_tests PRIVATE LUDUS_EDITOR_WORLD_DEMO=1
             LUDUS_WORLD_SPRITE_FIXTURES="${PROJECT_SOURCE_DIR}/apps/world_demo/tests/sprites")
