@@ -1,6 +1,8 @@
 """Artifact regressions: a successful Markdown build is not the whole deployment."""
 import json
 from pathlib import Path
+import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -11,6 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import design_tokens  # noqa: E402
 
 CHECK = Path(__file__).resolve().parents[1] / "check-wiki"
+ROOT = Path(__file__).resolve().parents[2]
+# The theme draws the logo at up to 48 CSS pixels (144 on a 3x phone) and browsers draw the favicon at 16 to 32.
+MAXIMUM_BRAND_IMAGE_SIDE = 144
+MAXIMUM_BRAND_IMAGE_BYTES = 32 * 1024
 
 
 class WikiArtifactTests(unittest.TestCase):
@@ -167,6 +173,19 @@ class WikiStylesheetTests(unittest.TestCase):
         stylesheet = design_tokens.WIKI_STYLESHEET.read_text(encoding="utf-8")
         self.assertTrue(design_tokens.stylesheet_is_current(block, stylesheet),
                         "run python3 scripts/python/design_tokens.py --write")
+
+
+class WikiBrandImageTests(unittest.TestCase):
+    def test_images_loaded_by_every_page_are_exported_small(self):
+        configuration = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
+        for key in ("logo", "favicon"):
+            with self.subTest(key=key):
+                match = re.search(rf"^  {key}: (\S+\.png)$", configuration, re.MULTILINE)
+                self.assertIsNotNone(match)
+                content = (ROOT / "docs/wiki" / match[1]).read_bytes()
+                self.assertEqual(content[:8], b"\x89PNG\r\n\x1a\n")
+                self.assertLessEqual(max(struct.unpack(">II", content[16:24])), MAXIMUM_BRAND_IMAGE_SIDE)
+                self.assertLessEqual(len(content), MAXIMUM_BRAND_IMAGE_BYTES)
 
 
 if __name__ == "__main__":

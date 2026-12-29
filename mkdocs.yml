@@ -19,8 +19,8 @@ theme:
   name: material
   language: en
   font: false
-  logo: assets/ludus-mark.png
-  favicon: assets/ludus-icon.png
+  logo: assets/small/ludus-mark-144.png
+  favicon: assets/small/ludus-icon-32.png
   palette:
     - scheme: default
       primary: custom
@@ -72,6 +72,7 @@ nav:
       - Current capabilities: wiki/getting-started/status.md
   - Guides:
       - Editor workspace: development/editor-workspace.md
+      - Make a two-shot sequence: wiki/guides/first-sequence.md
       - Measure diffraction power: examples/diffraction-power.md
       - Code editor: development/code-editor.md
       - Browser editor: wiki/guides/browser-editor.md
@@ -117,6 +118,7 @@ nav:
       - Render graph frame capture proposal: architecture/render-graph-frame-capture.md
       - Virtual Camera roadmap: architecture/virtual-camera.md
       - Sequencer and cinematic capture proposal: architecture/sequencer-cinematics.md
+      - Phone performance capture roadmap: architecture/phone-performance-capture.md
       - Benchmark scenes and suites: development/benchmark-scenes.md
       - Runtime profiling: development/runtime-profiling.md
       - Best-effort scene import: development/best-effort-scene-import.md
