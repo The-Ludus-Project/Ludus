@@ -1,4 +1,4 @@
-#include "internal/lifecycle.h"
+#include <ludus/runtime/lifecycle/runner.h>
 
 #include <ludus/foundation/base/checked_integer.hpp>
 
@@ -15,11 +15,11 @@
 // We adapt completion into serial, nonblocking polls: a stop request cannot prove
 // retirement, and a late start success must still be stopped.
 // Sources consulted and departures: docs/architecture/module-lifecycle-reference-review.md.
-namespace ludus::smoke::lifecycle
+namespace ludus::runtime::lifecycle
 {
 using namespace foundation;
 
-Runner::Runner(std::span<const Node> plan, std::span<NodeRecord> records, std::span<usize> journal) noexcept
+Runner::Runner(BorrowedView<const Node> plan, BorrowedView<NodeRecord> records, BorrowedView<usize> journal) noexcept
     : mPlan(plan), mRecords(records), mJournal(journal)
 {
 }
@@ -27,26 +27,31 @@ Runner::Runner(std::span<const Node> plan, std::span<NodeRecord> records, std::s
 bool Runner::validate() noexcept
 {
     mPlanDiagnostic = {};
-    if (mRecords.size() < mPlan.size() || mJournal.size() < mPlan.size())
+    if (mPlan.IsValid() == false || mRecords.IsValid() == false || mJournal.IsValid() == false ||
+        mRecords.GetSize() < mPlan.GetSize() || mJournal.GetSize() < mPlan.GetSize())
     {
         mPlanDiagnostic.Error = PlanError::Capacity;
         return false;
     }
-    for (usize id = 0; id < mPlan.size(); ++id)
+    for (usize id = 0; id < mPlan.GetSize(); ++id)
     {
         mRecords[id] = {};
     }
-    for (usize position = 0; position < mPlan.size(); ++position)
+    for (usize position = 0; position < mPlan.GetSize(); ++position)
     {
         const Node& node = mPlan[position];
         PlanError error = PlanError::None;
-        if (node.Id >= mPlan.size())
+        if (node.Id >= mPlan.GetSize())
         {
             error = PlanError::InvalidId;
         }
         else if (mRecords[node.Id].Position != INVALID_NODE)
         {
             error = PlanError::DuplicateId;
+        }
+        else if (node.Providers.IsValid() == false)
+        {
+            error = PlanError::InvalidProvider;
         }
         else if (node.Name.empty() == true)
         {
@@ -72,17 +77,17 @@ bool Runner::validateProviders() noexcept
     // Before the attempt begins, the journal is scratch storage: entry i holds the
     // position of the last consumer that listed provider i, which finds repeated
     // edges in O(V + E) without allocation.
-    for (usize id = 0; id < mPlan.size(); ++id)
+    for (usize id = 0; id < mPlan.GetSize(); ++id)
     {
         mJournal[id] = INVALID_NODE;
     }
-    for (usize position = 0; position < mPlan.size(); ++position)
+    for (usize position = 0; position < mPlan.GetSize(); ++position)
     {
         const Node& node = mPlan[position];
         for (const usize provider : node.Providers)
         {
             PlanError error = PlanError::None;
-            if (provider >= mPlan.size())
+            if (provider >= mPlan.GetSize())
             {
                 error = PlanError::InvalidProvider;
             }
@@ -130,14 +135,14 @@ bool Runner::isProviderCycle(const Node& consumer, usize providerId) noexcept
                 break;
             }
             // Later nodes are not validated yet; their invalid edges cannot close a cycle.
-            if (provider < mPlan.size() && mRecords[provider].State == NodeState::Dormant)
+            if (provider < mPlan.GetSize() && mRecords[provider].State == NodeState::Dormant)
             {
                 mRecords[provider].State = NodeState::Starting;
                 mJournal[depth++] = provider;
             }
         }
     }
-    for (usize id = 0; id < mPlan.size(); ++id)
+    for (usize id = 0; id < mPlan.GetSize(); ++id)
     {
         mRecords[id].State = NodeState::Dormant;
     }
@@ -195,7 +200,7 @@ void Runner::observeStopRequest() noexcept
 
 bool Runner::ReportFailure(usize nodeId, ErrorCode error) noexcept
 {
-    if (mIsAdvancing == true || nodeId >= mPlan.size() || (mState != State::Starting && mState != State::Ready))
+    if (mIsAdvancing == true || nodeId >= mPlan.GetSize() || (mState != State::Starting && mState != State::Ready))
     {
         return false;
     }
@@ -321,7 +326,7 @@ State Runner::Advance(usize callbackBudget, ProgressPump pump) noexcept
         observeStopRequest();
         if (mState == State::Starting)
         {
-            if (mNext == mPlan.size())
+            if (mNext == mPlan.GetSize())
             {
                 break;
             }
@@ -350,7 +355,7 @@ State Runner::Advance(usize callbackBudget, ProgressPump pump) noexcept
     }
     // Publishing Ready requires no extra callback or owner-loop iteration.
     observeStopRequest();
-    if (mState == State::Starting && mNext == mPlan.size())
+    if (mState == State::Starting && mNext == mPlan.GetSize())
     {
         mState = State::Ready;
     }
@@ -358,14 +363,18 @@ State Runner::Advance(usize callbackBudget, ProgressPump pump) noexcept
     return mState;
 }
 
-std::span<const usize> Runner::GetRemainingCleanup() const noexcept
+BorrowedView<const usize> Runner::GetRemainingCleanup() const noexcept
 {
-    return std::span<const usize>(mJournal).first(mJournalSize);
+    return {mJournal.GetDataOrNull(), mJournalSize};
 }
 
-std::span<const NodeRecord> Runner::GetRecords() const noexcept
+BorrowedView<const NodeRecord> Runner::GetRecords() const noexcept
 {
-    return mRecords.size() > mPlan.size() ? mRecords.first(mPlan.size()) : mRecords;
+    if (mRecords.IsValid() == false || mPlan.IsValid() == false)
+    {
+        return {};
+    }
+    return {mRecords.GetDataOrNull(), mRecords.GetSize() > mPlan.GetSize() ? mPlan.GetSize() : mRecords.GetSize()};
 }
 
 Report Runner::GetReport() const noexcept
@@ -396,4 +405,4 @@ Report Runner::GetReport() const noexcept
         .RemainingCount = mJournalSize,
     };
 }
-} // namespace ludus::smoke::lifecycle
+} // namespace ludus::runtime::lifecycle

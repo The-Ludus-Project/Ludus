@@ -128,6 +128,8 @@ ludus_human_hair_tests
 ludus_human_population_tests
 ludus_input_alloc_tests
 ludus_input_tests
+ludus_lifecycle_consumer
+ludus_lifecycle_forbidden_dependency
 ludus_link_session_tests
 ludus_localization_cooker
 ludus_localization_release

@@ -1,5 +1,5 @@
-#include "../internal/lifecycle.h"
 #include "../internal/lifecycle_completion.h"
+#include <ludus/runtime/lifecycle/runner.h>
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/threading/thread.hpp>
@@ -16,7 +16,8 @@
 #include <utility>
 
 using namespace ludus::foundation;
-using namespace ludus::smoke::lifecycle;
+using namespace ludus::runtime::lifecycle;
+using ludus::smoke::CompletionRecord;
 
 namespace
 {
@@ -34,9 +35,9 @@ enum class PumpPlacement : uint8
 
 struct PendingFixture
 {
-    std::array<usize, 1> ProviderEdge{PROVIDER};
-    std::array<usize, 1> ConsumerEdge{CONSUMER};
-    std::array<Node, NODE_COUNT> Nodes{
+    usize ProviderEdge[1]{PROVIDER};
+    usize ConsumerEdge[1]{CONSUMER};
+    Node Nodes[NODE_COUNT]{
         Node
         {
             .Id = PROVIDER,
@@ -71,8 +72,8 @@ struct PendingFixture
             .PollStop = StopDependent,
         },
     };
-    std::array<NodeRecord, NODE_COUNT> Records{};
-    std::array<usize, NODE_COUNT> Journal{};
+    NodeRecord Records[NODE_COUNT]{};
+    usize Journal[NODE_COUNT]{};
     Runner Lifecycle{Nodes, Records, Journal};
     CompletionRecord<uint32> StartCompletion;
     CompletionRecord<StopResult> StopCompletion;
@@ -543,7 +544,7 @@ Coverage RunSchedule(const Schedule& schedule, PumpPlacement placement, bool sho
     }
     CHECK(fixture.Lifecycle.GetOutcome() == Outcome::Cancelled);
     CHECK(fixture.Lifecycle.GetReport().Cleanup == CleanupOutcome::Complete);
-    CHECK(fixture.Lifecycle.GetRemainingCleanup().empty());
+    CHECK(fixture.Lifecycle.GetRemainingCleanup().IsEmpty());
     CHECK(fixture.Notifications == (shouldNotify == true ? 2 : 1));
     fixture.Lifecycle.RequestStop();
     CHECK(fixture.Lifecycle.Advance() == State::Stopped);
