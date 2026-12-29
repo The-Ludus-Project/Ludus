@@ -118,6 +118,12 @@ struct TerrainCutReplay final
     [[nodiscard]] TerrainRenderStatus Record(rhi::DeviceHandle device,
                                              const TerrainStaticRenderer& renderer) const noexcept;
     void Destroy(rhi::DeviceHandle device) noexcept;
+
+    /// Reference for grouped draws: record the published cut as one direct draw per patch, in selection order.
+    [[nodiscard]] static TerrainRenderStatus RecordPatches(rhi::DeviceHandle device,
+                                                           const TerrainStaticRenderer& renderer) noexcept;
+    /// Prepare later cuts as a device without indirect draw offsets does.
+    static void DisableCommands(TerrainStaticRenderer& inoutRenderer) noexcept;
 };
 
 /// Each patch uses a distinct material channel to identify ownership, except the analytical hole.
