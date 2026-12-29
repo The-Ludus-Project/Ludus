@@ -188,7 +188,18 @@ void MeasureViewport(const RenderScene& scene, const QDir& directory, const QStr
                         PRESENT_TIMEOUT_MILLISECONDS);
     INFO(graph.GetStatus().toStdString());
     REQUIRE(hasFrame == true);
-    REQUIRE(graph.GetDisplayFrames().GetShownSize() == QSize(WIDTH, HEIGHT));
+    // Account for the toolbar and graph status after Qt has laid out the first frame.
+    const QSize expected(WIDTH, HEIGHT);
+    const QSize adjustment = (expected - viewport.GetDrawableSize()) / viewport.devicePixelRatioF();
+    viewport.resize(viewport.size() + adjustment);
+    const bool hasExtent = QTest::qWaitFor(
+        [&]() { return graph.GetDisplayFrames().GetShownSize() == expected && viewport.GetDrawableSize() == expected; },
+        PRESENT_TIMEOUT_MILLISECONDS);
+    CAPTURE(viewport.GetDrawableSize().width(),
+            viewport.GetDrawableSize().height(),
+            graph.GetDisplayFrames().GetShownSize().width(),
+            graph.GetDisplayFrames().GetShownSize().height());
+    REQUIRE(hasExtent == true);
 
     // The probes can finish on different ticks. Only count pairs from the same submission.
     QMap<uint64, QJsonObject> pending;
@@ -230,10 +241,16 @@ void MeasureViewport(const RenderScene& scene, const QDir& directory, const QStr
             pending[frame].insert("rasterNs"_L1, raster);
             collect(frame);
         });
+    // An unchanged raster view normally idles. Step it without changing the camera or scene revision.
+    graph.SetPaused(true);
     REQUIRE(preview.SetGpuProfilingEnabled(true) == true);
     const bool hasSamples = QTest::qWaitFor(
         [&]() {
-            static_cast<void>(preview.GoToStartView());
+            if (graph.IsStepping() == false)
+            {
+                static_cast<void>(graph.Step());
+            }
+            preview.PollGpuProfiling();
             return samples.size() >= WARMUP + SAMPLES;
         },
         PRESENT_TIMEOUT_MILLISECONDS);
@@ -326,6 +343,7 @@ TEST_CASE("Layered terrain in the live viewport, project graph and player snapsh
         QString sun;
         QString player;
         REQUIRE(EditWorldTerrain(world, entropy, {}, MakeRecipe(world, trial), ground, error) == true);
+        REQUIRE(world.Attach(ground, error, GetStaticColliderComponentId()) == true);
         REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("First Person Player"), player, error) == true);
         REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Directional Light"), sun, error) == true);
         QJsonObject components = world.Entity(player).value("components"_L1).toObject();

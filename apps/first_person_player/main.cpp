@@ -12,6 +12,7 @@
 #include "player_render_text.h"
 #include "player_renderer.h"
 #include "player_route.h"
+#include "player_scene.h"
 #include "player_sky_control.h"
 #include "player_sky_protocol.h"
 #include "player_world.h"
