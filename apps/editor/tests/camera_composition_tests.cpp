@@ -604,6 +604,19 @@ TEST_CASE("Rendered images agree with the composition readout",
         REQUIRE(mask.PixelCount > 0);
         CHECK(mask.Left == Catch::Approx(bounds.Left).margin(MARGIN));
         CHECK(mask.Right == Catch::Approx(bounds.Right).margin(MARGIN));
+        // The readout bounds a sphere, so it may be slightly wider than the drawn silhouette but never narrower.
+        constexpr float64 READOUT_SLACK = 0.012;
+        constexpr float64 ROUNDING = 0.0005;
+        const QRegularExpression pattern(
+            QStringLiteral("“%1”: \\((-?[0-9.]+), -?[0-9.]+\\) to \\((-?[0-9.]+), ").arg(id));
+        const QRegularExpressionMatch match = pattern.match(fixture.GetText("cameraCompositionReadout"));
+        REQUIRE(match.hasMatch() == true);
+        const float64 left = match.captured(1).toDouble();
+        const float64 right = match.captured(2).toDouble();
+        CHECK(left <= bounds.Left + ROUNDING);
+        CHECK(left >= bounds.Left - READOUT_SLACK);
+        CHECK(right >= bounds.Right - ROUNDING);
+        CHECK(right <= bounds.Right + READOUT_SLACK);
     };
 
     fixture.Choose("cameraCompositionFirst", QStringLiteral("Hero"));

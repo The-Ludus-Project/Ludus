@@ -96,33 +96,41 @@ bool TryFindLimit(const FramingExplanationInput& input,
 bool TryResolveFramingTarget(const RenderPreview& preview, const QString& id, camera::CameraFramingTarget& outTarget)
 {
     const RenderScene& scene = preview.Scene();
+    const auto visitPoints = [&preview, &scene, &id](const auto& visitPoint) {
+        for (const PreviewObject& object : scene.Objects)
+        {
+            if (id.isEmpty() == true || object.Id != id || object.Mesh < 0 || object.Mesh >= scene.Meshes.size() ||
+                preview.IsHiddenBySequence(id) == true)
+            {
+                continue;
+            }
+            const math::Affine3 meshToWorld = preview.GetObjectPreviewTransform(object);
+            for (const math::Vector3& positionMesh : GetRenderSceneMeshPositions(scene, object.Mesh))
+            {
+                visitPoint(math::TransformPoint(meshToWorld, positionMesh));
+            }
+        }
+    };
     math::Vector3 low;
     math::Vector3 high;
     bool hasPoint = false;
-    for (const PreviewObject& object : scene.Objects)
-    {
-        if (id.isEmpty() == true || object.Id != id || object.Mesh < 0 || object.Mesh >= scene.Meshes.size() ||
-            preview.IsHiddenBySequence(id) == true)
-        {
-            continue;
-        }
-        const math::Affine3 meshToWorld = preview.GetObjectPreviewTransform(object);
-        for (const math::Vector3& positionMesh : GetRenderSceneMeshPositions(scene, object.Mesh))
-        {
-            const math::Vector3 positionWorld = math::TransformPoint(meshToWorld, positionMesh);
-            low = hasPoint == true ? math::Vector3{math::Min(low.X, positionWorld.X),
-                                                   math::Min(low.Y, positionWorld.Y),
-                                                   math::Min(low.Z, positionWorld.Z)}
-                                   : positionWorld;
-            high = hasPoint == true ? math::Vector3{math::Max(high.X, positionWorld.X),
-                                                    math::Max(high.Y, positionWorld.Y),
-                                                    math::Max(high.Z, positionWorld.Z)}
-                                    : positionWorld;
-            hasPoint = true;
-        }
-    }
+    visitPoints([&low, &high, &hasPoint](math::Vector3 positionWorld) {
+        low = hasPoint == true ? math::Vector3{math::Min(low.X, positionWorld.X),
+                                               math::Min(low.Y, positionWorld.Y),
+                                               math::Min(low.Z, positionWorld.Z)}
+                               : positionWorld;
+        high = hasPoint == true ? math::Vector3{math::Max(high.X, positionWorld.X),
+                                                math::Max(high.Y, positionWorld.Y),
+                                                math::Max(high.Z, positionWorld.Z)}
+                                : positionWorld;
+        hasPoint = true;
+    });
     const math::Vector3 centerWorld = low * 0.5F + high * 0.5F;
-    const float32 radius = math::Length(high * 0.5F - low * 0.5F);
+    // The farthest vertex, not the box corner: a corner makes a round object read 1.7 times too large.
+    float32 radius = 0;
+    visitPoints([&radius, centerWorld](math::Vector3 positionWorld) {
+        radius = math::Max(radius, math::Length(positionWorld - centerWorld));
+    });
     if (hasPoint == false || math::IsFinite(centerWorld) == false || math::IsFinite(radius) == false)
     {
         return false;

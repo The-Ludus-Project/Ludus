@@ -1871,7 +1871,8 @@ value, moves the keyboard focus there and keeps the last accepted camera.
 
 The readout states whether the group fits, and for a limited group which subject
 crosses which edge, the limit that stopped the fit and one change that is known
-to work. It lists the projected bounds of each subject by name. It reports
+to work. It lists the projected bounds of each subject's sphere by name; a long
+or flat subject draws smaller than its sphere. It reports
 separately how much of each subject other meshes leave visible. Those rays test
 mesh triangles; analytic surfaces, voxels and distance fields do not block them.
 
