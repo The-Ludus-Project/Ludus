@@ -119,6 +119,53 @@ class CreationEngineTests(unittest.TestCase):
         self.assertEqual(self.select(prepare=self.prepare), selected)
         self.assertEqual(self.calls, [])
 
+    def test_macos_release_engine_is_prepared_with_the_world_player(self):
+        profile = "macos-clang-release"
+        has_player = False
+
+        def manifest():
+            return _manifest_json(source_revision="current", target_triple="arm64-apple-darwin", build_flavor="Release",
+                                  cxx_runtime_abi="libc++", distro_baseline="macos-14.0",
+                                  features=["rhi", "PlayableWorldRaster"] if has_player else ["rhi"])
+
+        def runner(argv, **kwargs):
+            nonlocal has_player
+            self.calls.append(argv)
+            if "--preset" in argv:
+                has_player = "-DLUDUS_BUILD_SHADER_WORKER=ON" in argv
+                self.assertIn(f"-DLUDUS_SLANG_COMPILER={self.root / 'out/shader-tools/slang/bin/slangc'}", argv)
+            if Path(argv[0]).name == "build":
+                generated = self.root / "out/build" / profile / "cmake/LudusSdkManifest.json"
+                generated.parent.mkdir(parents=True, exist_ok=True)
+                generated.write_text(json.dumps(manifest()))
+            if "--install" in argv:
+                _write_sdk_prefix(Path(argv[argv.index("--prefix") + 1]), manifest())
+
+        # An engine prepared at this revision before the player was included, installed and published.
+        old = _write_sdk_prefix(self.root / "out/install" / profile, manifest())
+        engines.publish_tooling_sdk(self.root, old)
+        selected = self.select(profile=profile, prepare=lambda prefix: prepare_creation_sdk(
+            self.root, prefix, runner=runner, profile=profile))
+        self.assertIn("PlayableWorldRaster", engines.validate_creation_sdk(selected, profile).features)
+        names = [Path(argv[1]).name if Path(argv[0]).name.startswith("python") else Path(argv[0]).name for argv in self.calls]
+        self.assertLess(names.index("shader-probe"), names.index("cmake"))
+        self.assertLess(names.index("cmake"), names.index("build"))
+        # The prepared engine is current, so the next project reuses it.
+        self.calls.clear()
+        self.assertEqual(self.select(profile=profile, prepare=self.prepare), selected)
+        self.assertEqual(self.calls, [])
+
+    def test_other_engines_are_not_configured_for_the_world_player(self):
+        for profile in ("macos-clang-development", "linux-clang-release"):
+            commands = []
+            def runner(argv, **kwargs):
+                commands.append(argv)
+                if Path(argv[0]).name == "build":
+                    raise ToolingError("Cancelled", "cancelled")
+            with self.subTest(profile), self.assertRaisesRegex(ToolingError, "cancelled"):
+                prepare_creation_sdk(self.root, self.prefix, runner=runner, profile=profile)
+            self.assertFalse(any("-DLUDUS_BUILD_SHADER_WORKER=ON" in argv for argv in commands))
+
     def test_identical_engine_reuses_one_store_entry(self):
         _write_sdk_prefix(self.prefix, _manifest_json(source_revision="current"))
         first = self.select(prepare=self.prepare)

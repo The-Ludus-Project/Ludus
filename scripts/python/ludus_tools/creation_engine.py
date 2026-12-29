@@ -21,7 +21,7 @@ from pathlib import Path
 from .errors import INVALID_PROJECT, ToolingError
 from .identity import load_manifest_file, load_prefix_manifest
 
-from .native import default_profile, validate_target
+from .native import PRESET_FLAVOR, default_profile, validate_target
 from .sdkstore import ORIGIN_TOOLING, SdkStore, origin_of
 
 PROFILE = default_profile()
@@ -43,6 +43,17 @@ def validate_creation_sdk(prefix: Path, profile: str | None = None):
     if "FoundationBase" not in identity.components:
         raise ToolingError(INVALID_PROJECT, "Select a matching native SDK containing FoundationBase")
     return identity
+
+
+def _packages_worlds(profile: str) -> bool:
+    """Whether projects use ``profile``'s engine to package Worlds with the built-in player."""
+    return profile.startswith("macos-") and PRESET_FLAVOR.get(profile) == "Release"
+
+
+def lacks_world_player(identity, profile: str) -> bool:
+    """True for a macOS Release engine built without the player that World packages copy."""
+    from .world_release import SDK_FEATURE
+    return _packages_worlds(profile) and SDK_FEATURE not in identity.features
 
 
 def source_revision(root: Path) -> str:
@@ -92,6 +103,8 @@ def _current_store_sdk(store: SdkStore, root: Path, profile: str, version: str, 
             validate_creation_sdk(installed.prefix, profile)
         except ToolingError:
             continue
+        if lacks_world_player(identity, profile):
+            continue
         if (identity.engine_version == version and identity.source_revision == revision
                 and (built is None or identity.abi_key() == built)):
             matches.append(installed.prefix)
@@ -122,7 +135,8 @@ def _find_current_checkout_install(root: Path, profile: str, version: str, revis
             identity = validate_creation_sdk(candidate, profile)
         except ToolingError:
             continue  # A missing/stale editor-owned install is prepared automatically.
-        if identity.engine_version == version and identity.source_revision == revision:
+        if (identity.engine_version == version and identity.source_revision == revision
+                and not lacks_world_player(identity, profile)):
             return candidate
     return None
 
@@ -207,8 +221,12 @@ def prepare_creation_sdk(root: Path, prefix: Path, *, runner, cancel_check=None,
     # project or installed SDK exists. Use the trusted checkout's pinned bootstrap.
     rendering = ([command for _, command in preparation_steps(root, {"compiler", "spirv_cross"})]
                  if profile.startswith("macos-") else [])
+    # The default Release configuration leaves out the player. It needs the shader worker, which needs Slang.
+    player = ([[str(root / "out/host-tools/venv/bin/cmake"), "--preset", profile,
+                f"-DLUDUS_SLANG_COMPILER={root / 'out/shader-tools/slang/bin/slangc'}",
+                "-DLUDUS_BUILD_SHADER_WORKER=ON"]] if _packages_worlds(profile) else [])
     commands = ([str(root / "scripts/init"), profile, "--preset-only", "--cli", "--no-system-install"],
-                *rendering, [str(root / "scripts/build"), profile])
+                *rendering, *player, [str(root / "scripts/build"), profile])
     for argv in commands:
         if cancel_check:
             cancel_check()
