@@ -570,8 +570,10 @@ independently after the same simple scenes pass.
 
 [FoundationGeometry evaluates parallel strips](../modules/foundation/geometry.md#evaluate-a-parallel-slit-screen)
 and [rectangular openings](../modules/foundation/geometry.md#evaluate-a-rectangular-opening)
-in plane coordinates. World persistence, viewport editing and provider
-integration remain separate steps in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).
+in plane coordinates. A [World construction](../development/editor-workspace.md#save-a-planar-construction)
+can publish parallel strips through the [planar mask provider](../development/render-graph-authoring.md#read-a-planar-mask-in-a-graph).
+Viewport construction tools and rectangular cutters remain separate steps in
+[#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).
 
 The [slit workflow](rendering-workflows.md#build-single-and-double-slits-in-the-viewport)
 uses constructive solid geometry (CSG) operations on regions of a common

@@ -8,7 +8,9 @@
 #include "internal/viewport_object_interaction.h"
 #include "internal/viewport_overlay_layer.h"
 #include "internal/world_document.h"
+#include "internal/world_planar_screen.h"
 #include "internal/world_virtual_detector.h"
+#include "planar_screen_fixture.h"
 #include "viewport_project_graph.h"
 #include "virtual_detector_world.h"
 
@@ -734,7 +736,19 @@ TEST_CASE("A graph of its own reads a saved World's double slit in the Editor",
     constexpr foundation::int32 CELL_COUNT = 64;
     constexpr foundation::int32 EDGE_RECORDS = 8;
     constexpr foundation::int32 READ_RECORDS = 4;
-    const Bench bench = MakeDoubleSlitBench(CELL_COUNT);
+    Bench bench = MakeDoubleSlitBench(CELL_COUNT);
+    const bool hasConstruction = GENERATE(false, true);
+    CAPTURE(hasConstruction);
+    if (hasConstruction == true)
+    {
+        QString constructionError;
+        REQUIRE(
+            EditComponent(bench.World,
+                          bench.EdgeId,
+                          GetAnalyticSurfaceComponentId(),
+                          {{WORLD_PLANAR_SCREEN, tests::MakeSlitConstruction()}, {QStringLiteral("maskOpenings"), 1}},
+                          constructionError) == true);
+    }
     const RenderScene scene = LoadScene(Reopen(bench.World));
     RenderPreview preview;
     ShowScene(preview, scene, -4);
@@ -846,15 +860,35 @@ TEST_CASE("A graph of its own reads a saved World's double slit in the Editor",
     CHECK(openCells > 0);
     CHECK(openCells < CELL_COUNT);
 
-    // Edit the gap, one width and the mask's Transform. The GPU's boundary records follow the reopened World.
+    // Reopen and edit the active representation. A rejected array must preserve the first generation.
     WorldDocument edited = Reopen(bench.World);
-    REQUIRE(EditComponent(edited,
-                          bench.EdgeId,
-                          GetAnalyticSurfaceComponentId(),
-                          {{QStringLiteral("opening1End"), -0.06},
-                           {QStringLiteral("opening2Begin"), 0.06},
-                           {QStringLiteral("opening2End"), 0.14}},
-                          error) == true);
+    if (hasConstruction == true)
+    {
+        const QByteArray accepted = edited.Encode();
+        REQUIRE(EditComponent(edited,
+                              bench.EdgeId,
+                              GetAnalyticSurfaceComponentId(),
+                              {{WORLD_PLANAR_SCREEN, tests::MakeSlitConstruction(0.04)}},
+                              error) == false);
+        CHECK(edited.Encode() == accepted);
+        CHECK(graph.GetPresentedRevision() == 1);
+        checkEdges({{-0.12, -0.08, 0.08, 0.12}});
+        REQUIRE(EditComponent(edited,
+                              bench.EdgeId,
+                              GetAnalyticSurfaceComponentId(),
+                              {{WORLD_PLANAR_SCREEN, tests::MakeSlitConstruction(0.16)}},
+                              error) == true);
+    }
+    else
+    {
+        REQUIRE(EditComponent(edited,
+                              bench.EdgeId,
+                              GetAnalyticSurfaceComponentId(),
+                              {{QStringLiteral("opening1End"), -0.06},
+                               {QStringLiteral("opening2Begin"), 0.06},
+                               {QStringLiteral("opening2End"), 0.14}},
+                              error) == true);
+    }
     REQUIRE(EditComponent(edited,
                           bench.EdgeId,
                           QStringLiteral("transform"),
@@ -872,7 +906,14 @@ TEST_CASE("A graph of its own reads a saved World's double slit in the Editor",
                     return graph.GetPresentedRevision() == 2;
                 },
                 TIMEOUT_MILLISECONDS) == true);
-    checkEdges({{-0.13, -0.055, 0.095, 0.195}});
+    if (hasConstruction == true)
+    {
+        checkEdges({{-0.105, -0.055, 0.095, 0.145}});
+    }
+    else
+    {
+        checkEdges({{-0.13, -0.055, 0.095, 0.195}});
+    }
 }
 #endif
 

@@ -378,8 +378,8 @@ parameter sweeps from [#3700](https://github.com/The-Ludus-Project/Ludus/issues/
 **Proposed in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).**
 Use the [analytic control scenes](scene-source-format.md#analytic-diffraction-controls)
 to compare equivalent constructions. The existing [Aperture Slit preset](../development/editor-workspace.md#apertures)
-builds a finite mesh. The unbounded strips, Boolean and array controls here
-are proposed additions. Use [planar CSG](rendering-algorithms.md#planar-csg-for-slit-screens)
+builds a finite mesh. You can already [save strips, Boolean operations and arrays](../development/editor-workspace.md#save-a-planar-construction)
+in a World file. The viewport controls below are proposed additions. Use [planar CSG](rendering-algorithms.md#planar-csg-for-slit-screens)
 when the dimensions of the openings should drive the experiment.
 
 ### Set up the bench once

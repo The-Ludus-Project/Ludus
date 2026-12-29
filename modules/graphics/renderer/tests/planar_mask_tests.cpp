@@ -2,6 +2,7 @@
 // independent planar constructive geometry and against half-planes, the detector's field behind them against
 // Fresnel-Kirchhoff openings, the detector's cell frame, and admission. No GPU is used.
 
+#include "../../../../tests/sdk_consumer/planar_screen_fixture.h"
 #include "../src/internal/reference_data.h"
 #include "../src/internal/render_graph_ray_scene.h"
 #include "virtual_detector_bench.h"
@@ -13,6 +14,7 @@
 #include <ludus/foundation/geometry/planar_csg.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
+#include <ludus/graphics/renderer/planar_screen.hpp>
 #include <ludus/graphics/renderer/virtual_detector.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -514,4 +516,84 @@ TEST_CASE("Scene preparation names a refused mask and its opening", "[renderer][
     CHECK(renderer::DescribePlanarMaskError(expected)[0] != '\0');
     // An invalid mask stops no ray and has no edge.
     CHECK(renderer::GetAnalyticEdgeCount(bench.Surfaces[0]) == 0);
+}
+
+TEST_CASE("Editable opaque strips and repeated cuts publish identical local screen queries",
+          "[renderer][planar-mask][planar-csg]")
+{
+    for (const bool isCut : {false, true})
+    {
+        CAPTURE(isCut);
+        renderer::AnalyticSurface surface{1, AnalyticSurfaceKind::PlanarMask, {}, 0, {}};
+        REQUIRE(ludus::testing::screens::BuildDoubleSlit(isCut, surface.Mask) == true);
+        const format::PlanarMaskBoundaries expected = format::GetPlanarMaskBoundaries(testing::BENCH_DOUBLE_SLIT);
+        REQUIRE(renderer::GetAnalyticEdgeCount(surface) == expected.Count);
+        for (uint32 index = 0; index < expected.Count; ++index)
+        {
+            const float64 x = static_cast<float64>(expected.ValuesLocal[index]);
+            renderer::AnalyticEdge edge;
+            REQUIRE(renderer::TryGetAnalyticEdge({&surface, 1}, 0, index, edge) == true);
+            CHECK(edge.PointWorld.X == x);
+            CHECK(edge.OpaqueSideWorld.X == (index % 2 == 0 ? -1 : 1));
+            renderer::AnalyticSurfaceHit hit;
+            CHECK(renderer::TryTraceAnalyticSurfaces({&surface, 1}, {x, 0, 1}, {0, 0, -1}, 0, 2, hit) == true);
+            CHECK(renderer::TryTraceAnalyticSurfaces({&surface, 1}, {x, 0, 0}, {0, 1, 0}, 0, 2, hit) == false);
+            // Approach the rim at grazing incidence, with no displacement across the opening.
+            const math::Vector3d direction{0, 1, -1e-8};
+            CHECK(renderer::TryTraceAnalyticSurfaces({&surface, 1}, {x, 0, 1e-8}, direction, 0, 2, hit) == true);
+        }
+    }
+}
+
+TEST_CASE("Screen packing rejects unrepresentable generations and retains the last mask",
+          "[renderer][planar-mask][planar-csg]")
+{
+    using namespace ludus::testing::screens;
+    using Status = geometry::GeometryStatus;
+    StaticArray<Node, CUT_NODES> nodes = CUT_SCREEN;
+    geometry::PlanarConstruction input =
+    {
+        .Nodes = {nodes.GetData(), nodes.GetSize()},
+        .Root = CUT_NODES - 1,
+        .MaxBytes = REGION_BYTES,
+        .IsStrictSlitScreen = true,
+    };
+    PlanarMask mask;
+    REQUIRE(renderer::TryBuildPlanarMask(input, mask) == Status::Success);
+    const auto reject = [&](Status expected) {
+        geometry::GeometryDiagnostic diagnostic;
+        CHECK(renderer::TryBuildPlanarMask(input, mask, &diagnostic) == expected);
+        CHECK(diagnostic.Code == expected);
+        REQUIRE(mask.OpeningCount == 2);
+        CHECK(mask.Flags == 0);
+        CHECK(mask.Openings[0].BeginLocal == -0.12F);
+        CHECK(mask.Openings[1].EndLocal == 0.12F);
+    };
+    input.MaxBytes = 1;
+    reject(Status::BudgetExceeded);
+    input.MaxBytes = REGION_BYTES;
+    nodes[2].Count = 3;
+    reject(Status::CapacityExceeded);
+    nodes[2].Count = 2;
+    nodes[2].Pitch = nodes[1].Width;
+    reject(Status::InvalidDomain);
+    nodes[2].Pitch = 0.2;
+    nodes[1].CentreU = 100;
+    nodes[1].Width = 1e-8;
+    reject(Status::UnsupportedPrecision);
+    nodes[1].Width = 0.04;
+    nodes[1].CentreU = 1000001;
+    reject(Status::OutOfRange);
+    input.IsStrictSlitScreen = false;
+    input.Root = 0;
+    reject(Status::UnsupportedRepresentation);
+    nodes[3].Second = 0;
+    input.Root = 3;
+    reject(Status::UnsupportedRepresentation);
+    input.Root = 1;
+    nodes[1].CentreU = 0;
+    REQUIRE(renderer::TryBuildPlanarMask(input, mask) == Status::Success);
+    CHECK(mask.Flags == (format::PLANAR_MASK_OPEN_BELOW | format::PLANAR_MASK_OPEN_ABOVE));
+    CHECK(mask.Openings[0].EndLocal == -0.02F);
+    CHECK(mask.Openings[1].BeginLocal == 0.02F);
 }
