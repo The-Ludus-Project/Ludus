@@ -1487,7 +1487,7 @@ the mask fields of the default file; until then a World with a mask names that f
    construction takes over.
 2. In **Edit operands**, drag the white diamond to move the centre.
    The two amber squares control the first copy's edges. **Symmetric
-   width** holds the centre fixed. **Independent edges** holds the opposite
+   resize** holds the centre fixed. **Independent edges** holds the opposite
    edge fixed. **Draw strip width** lets you drag between two points on
    the plane to replace the width and centre together. Release to commit
    once or press Escape to cancel. With the viewport focused, Left and
@@ -1596,6 +1596,56 @@ on its own can have up to 255 separated slits. Graphs and measurements
 can impose smaller budgets.
 Even a disabled surface must have a valid construction. A rejected edit or
 reload leaves the accepted World and its mask intact.
+
+#### Cut a rectangle in a screen
+
+1. Add **Analytic Plane**, set Transform rotation X to 0°, apply and face it
+   from the front. In **Analytic Surface**, choose **Cut rectangle in plane**
+   or **Cut rectangle in finite plate**. Both start with a centred 100 × 60 mm
+   opening. The plate measures 200 × 140 mm.
+2. In **Edit operands**, select rectangle #2. Drag the centre or any of the
+   four sides. **Symmetric resize** holds the centre fixed. **Independent edges**
+   leaves the opposite side fixed. Release to commit one change or press
+   Escape to cancel. Arrow keys move by 1 mm in the screen frame. Shift with
+   Left or Right changes width by 1 mm. Shift with Down or Up changes height.
+3. Set **Centre U**, **Centre V**, **Width** and **Height** in millimetres.
+   **Rectangle (°)** turns the selected operand about its centre. **Frame (°)**
+   turns the construction about local Z. Press Enter or **Apply rectangle edit**.
+   Choose **Root transform** to move the supporting plane in the World.
+4. Switch to **Inspect boundaries**. Arrows follow each loop with material
+   on the right. Pick a side or a corner to select its source. The middle
+   entry in a side label names its operand and side, flanked by the previous
+   and next sides. A corner names its incoming and outgoing sides. Coincident
+   contributors share one label. The boundary list also reaches features
+   that overlap in the view.
+5. **Duplicate** combines the selected rectangle and its copy by union.
+   For example, on the infinite screen set the second cutter to 40 × 20 mm
+   at (50, 0) mm. The right side of the original hole splits and the opening
+   now has eight sides. If cuts touch at a single corner, separate them or
+   move one farther into the other and apply again. A refused edit keeps the
+   last accepted geometry and history.
+
+In these front views, I1–I4 label the four unique corners of the opening.
+O1–O4 label the plate corners. From each corner follow the arrow to the
+next one, wrapping from 4 to 1. The opening runs counterclockwise and
+the plate clockwise. The labels annotate the Editor's boundary overlay.
+They show the geometry independently of lighting or diffraction.
+
+![Centred 100 × 60 mm opening in a 200 × 140 mm plate with four inner and four outer sides](../assets/editor/screen-plate-before.png)
+
+Set the cutter centre to (12, −6) mm and its size to 80 × 50 mm. Turn the
+cutter 24° in its local frame and the frame −10° in the World. The opening
+now sits at 14° to World X. The outer sides follow only the frame.
+
+![Offset opening rotated within a clockwise-turned plate, with arrows and eight distinct corners](../assets/editor/screen-plate-after.png)
+
+The World stores the construction as version 3 with `strictSlits` false.
+The root, node IDs, backward references, Boolean operations and frame angle
+use the version 2 fields. Use `plane` or `rectangle` for leaves. Each
+rectangle has `centreU`, `centreV`, positive `width` and `height` in metres
+and a local `angleDegrees`. Only the evaluated root reaches the renderer.
+At most 32 directed segments may survive, including the plate boundary.
+See [visibility probes and clipping controls](../architecture/scene-source-format.md#rectangular-aperture-controls).
 
 ### Place a voxel grid
 

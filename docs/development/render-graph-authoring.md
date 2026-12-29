@@ -7699,7 +7699,7 @@ and every path vertex, and compares raw linear radiance.
 
 ### Read a planar mask in a graph
 
-A **planar mask** is a thin opaque screen with one or two openings. One ordered list
+A **planar mask** is a thin opaque screen. For parallel strips, one ordered list
 of openings decides which points are opaque and where light diffracts, so a graph's
 visibility and its edges cannot disagree
 ([issue 4166](https://github.com/The-Ludus-Project/Ludus/issues/4166)).
@@ -7730,7 +7730,7 @@ Set `MaxBytes` for scratch and result arrays. C++ operands use table indices.
 The [World reader](editor-workspace.md#save-a-planar-construction) resolves the saved
 IDs to those indices. Supply placement on the analytic surface.
 
-Only the root produces a mask. It must leave opaque material and one or two
+Only the root produces a mask. For strips it must leave opaque material and one or two
 openings, including any unbounded ends. Finite boundaries must stay within
 ±1,000,000 local metres and remain strictly ordered in binary32. Over-budget,
 unsupported or collapsed results leave the destination unchanged. Publish
@@ -7750,14 +7750,24 @@ C++ function above still reports capacity when given more than two openings.
 The editable nodes stay in the World. Neither `.luscene.json` v1 nor finite
 mesh apertures change.
 
+**Rectangular cuts.** Pass the construction to `TryBuildContourMask` and put the
+result on one analytic surface. Apply its frame once with `ShapeToWorld`.
+`Mask.SegmentCount` counts directed sides. Use `TryGetContourEdge` with a
+zero-based segment index. Its first endpoint is `PointWorld` and its second
+is `PointWorld + TangentWorld * LengthWorld`. `OpaqueSideWorld` points into
+the material even under mirroring. A finite side owns only its span.
+Rebuild older analytic graphs to enable contour queries.
+
 **In a shader.** `scene_shader.luslh` declares these functions for any ray graph whose
 providers include `Analytic`. `SCENE_PLANAR_MASK_API_VERSION` is their version,
-now 1. A half-plane answers them as a mask with one boundary.
+now 2. A half-plane answers them as a mask with one boundary.
 
 | Function | Purpose |
 | --- | --- |
 | `GetAnalyticSurface(scene, index).Mask`, `IsScenePlanarMaskOpen(mask, x)` | Membership of a local x. A boundary is opaque |
-| `GetSceneScreenEdgeCount(scene, surfaceIndex)` | Number of diffraction edges: zero for a sphere or plane |
+| `IsSceneScreenOpen(mask, positionLocal.xy)` | Membership for both strips and contours. Exact rims are opaque |
+| `GetSceneContourEdge(scene, surfaceIndex, segmentIndex)` | Finite side in World space, indexed up to `Mask.SegmentCount` exclusive |
+| `GetSceneScreenEdgeCount(scene, surfaceIndex)` | Number of unbounded diffraction edges, zero for contours, spheres and planes |
 | `GetSceneScreenEdge(scene, surfaceIndex, edgeIndex)` | One edge: source and boundary identities, a point, the unit tangent and the unit direction into the opaque side |
 | `IsSceneScreenSegmentBlocked(scene, segment, owned)` | Whether an opaque part of any screen crosses a segment. Charges no query |
 | `GetSceneDetectorCellFootprint(detector, cellIndex)` | Centre, half axes and area of a [detector](#measure-a-field-on-a-virtual-detector) cell |
@@ -7783,7 +7793,7 @@ bool isBlocked = IsSceneScreenSegmentBlocked(scene, sourceToEdge, edge) == true 
 
 Leave the same margin out at both ends of a segment and store it in
 `MinDistanceWorld`. The owning screen is skipped only when an end of the segment lies on
-the edge's line within that margin. Every other screen is tested, and naming an edge
+the finite span or unbounded line within that margin. Every other screen is tested, and naming an edge
 never opens the mask to a segment that crosses it. Spheres, planes and meshes do not
 count here. Test them with `TestRayVisibility`.
 
@@ -7791,15 +7801,15 @@ count here. Test them with `TestRayVisibility`.
 
 | Consumer | Support |
 | --- | --- |
-| Saved Worlds and their cells | Yes. A mask is unbounded, so it stays loaded in every cell |
-| Cooked scenes | Yes, from [LUSCN v25](../architecture/content-resources.md#typed-source-materials-luscn-v7). A scene without a mask keeps its earlier version and bytes |
+| Saved Worlds and their cells | Yes. Analytic screens stay loaded in every cell |
+| Cooked scenes | Intervals from v25 and contours from [LUSCN v26](../architecture/content-resources.md#typed-source-materials-luscn-v7). A scene without a mask keeps its earlier version and bytes |
 | Ray graphs with the `Analytic` provider | Yes, through interface v2. Graphs built before masks refuse the World and ask for a build |
-| Virtual detector, CPU and GPU | Yes, up to four edges in the scene. The detector itself exists only in the Editor and is not cooked |
+| Virtual detector, CPU and GPU | Up to four unbounded edges. Finite contours report unmodelled geometry. The detector itself exists only in the Editor and is not cooked |
 | Raster passes, CPU reference capture, wave power | No, as for [every analytic surface](#trace-analytic-spheres-and-planes) |
 
 Limits:
 
-- A mask has at most two openings, and its boundaries are parallel.
+- An interval mask has at most two openings. A contour mask has at most 32 directed sides.
 - The screen has no thickness, and the detector treats it as absorbing.
 - Boundary coordinates are at most 10<sup>6</sup> local units.
 
@@ -7813,6 +7823,28 @@ and the field of a double slit with the sum of two Fresnel–Kirchhoff slits. Th
 [shipped double-slit World](../architecture/scene-source-format.md#analytic-diffraction-controls)
 compares four edges with an exact solution of the same model. The
 [coverage ledger](gpu-coverage-ledger.md) records the adapters.
+
+For a detached Linux or macOS test, copy `planar_mask/`, `planar_mask.cpp`,
+`planar_screen_fixture.h` and `rg2/planar_mask/` from `tests/sdk_consumer`,
+preserving their relative paths. From the copy, configure against the
+installed SDK with the matching toolchain and pinned shader tools.
+
+```sh
+cmake -S planar_mask -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_PREFIX_PATH="$LUDUS_PREFIX" \
+  -DLUDUS_SLANG_COMPILER="$LUDUS_SLANG_COMPILER" \
+  -DLUDUS_SPIRV_VALIDATOR="$LUDUS_SPIRV_VALIDATOR"
+cmake --build build
+ctest --test-dir build -V -R '^ludus_sdk_planar_mask$'
+```
+
+After the two slit controls, four sets of 64 rays check the plane, plate,
+reversed plate and plate with a nearer half-plane. The host and shader
+classify the same signed grid, including exact binary32 rims. Compare
+membership, nearest identity, hit distance, facing, decoded hit, visibility
+and endpoint ownership exactly. The fixture compares positions and lengths
+within 2 µm and unit vector components within 0.000002. A capability skip
+leaves the backend unverified.
 
 ### Measure a field on a virtual detector
 

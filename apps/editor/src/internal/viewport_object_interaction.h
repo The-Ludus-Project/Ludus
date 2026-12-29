@@ -192,7 +192,7 @@ public:
     void SetTerrainPointDragging(bool isDraggingPoint);
     void SetTool(Tool tool);
     void SetStrip(const QJsonObject& screen, const StripSelection& selection, const ScreenGuides& guides);
-    [[nodiscard]] bool NudgeStrip(foundation::int32 key);
+    [[nodiscard]] bool NudgeStrip(foundation::int32 key, bool shouldResize = false);
     /// Project and pick eligible authored lights by stable identity while assigning a World rule.
     void SetLightPickTargets(const QHash<foundation::uint64, QString>& targets);
     [[nodiscard]] LUDUS_INLINE Tool GetTool() const noexcept

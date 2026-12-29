@@ -1,10 +1,9 @@
 #pragma once
 
 /// @file
-/// The openings of a planar mask: a thin opaque screen in the local plane z = 0 whose openings run along local Y
-/// without ends. One ordered list decides both which points are opaque and where the diffraction boundaries are, for
-/// authoring, cooked bundles and rendering alike. docs/development/render-graph-authoring.md, "Read a planar mask in a
-/// graph", owns the conventions.
+/// A zero-thickness screen in local z = 0. Parallel slits use open intervals along X and extend along Y.
+/// Rectangular cuts use directed loops in XY, including the outer loop for a finite plate. Both representations
+/// keep rims opaque. See "Read a planar mask in a graph" in docs/development/render-graph-authoring.md.
 
 #include <ludus/content/scene_format/limits.h>
 #include <ludus/foundation/base/types.h>
@@ -65,16 +64,16 @@ enum class PlanarMaskError : uint8
     NoBoundary,     ///< One opening without ends leaves no screen.
     InvalidContour, ///< The finite record has an invalid count, disconnected sides or a collapsed loop.
 };
-/// The first problem of a mask and the opening that has it.
+/// The first problem of a mask and its location.
 struct PlanarMaskProblem final
 {
     PlanarMaskError Error = PlanarMaskError::None; ///< None for a valid mask.
-    uint32 Opening = 0;                            ///< Opening index; the later one for Overlapping and Touching.
+    uint32 Opening = 0; ///< Opening or segment index. For two conflicting intervals, the later one.
 };
-/// A valid mask's finite boundaries, from which every consumer derives membership and diffraction edges.
+/// Sorted local X coordinates for interval membership and unbounded diffraction edges.
 struct PlanarMaskBoundaries final
 {
-    uint32 Count = 0;                                  ///< 1..MAX_PLANAR_MASK_BOUNDARIES for a valid mask.
+    uint32 Count = 0;                                  ///< Zero for contours or invalid masks.
     bool IsOpenBelow = false;                          ///< The screen is open below the first boundary.
     float32 ValuesLocal[MAX_PLANAR_MASK_BOUNDARIES]{}; ///< Strictly ascending in the first Count entries.
 };
@@ -89,7 +88,7 @@ struct PlanarMaskBoundaries final
     return index + 1 != mask.OpeningCount || (mask.Flags & PLANAR_MASK_OPEN_ABOVE) == 0;
 }
 /// Check a mask's count, flags, coordinates and order.
-/// @return The first problem in opening order; Error is None for a valid mask.
+/// @return The first problem in storage order. Error is None for a valid mask.
 [[nodiscard]] constexpr PlanarMaskProblem FindPlanarMaskProblem(const PlanarMask& mask) noexcept
 {
     if (mask.SegmentCount != 0)
@@ -161,7 +160,7 @@ struct PlanarMaskBoundaries final
     }
     return {};
 }
-/// The finite boundaries of a valid mask, or an empty list for an invalid one. Boundary `i` of the list has the
+/// Get interval boundaries. Contours and invalid masks return an empty list. Boundary `i` of the list has
 /// identity i, or i + 1 when IsOpenBelow is set (PlanarMask).
 [[nodiscard]] constexpr PlanarMaskBoundaries GetPlanarMaskBoundaries(const PlanarMask& mask) noexcept
 {
