@@ -15576,6 +15576,11 @@ plain-text notes and a colour using **Choose Colour…** or an RGB `#RRGGBB` val
 Cancel leaves the draft and undo history unchanged. These controls work in Focus
 Viewport mode with Properties hidden.
 
+The title, and the rows of a collapsed stage, turn black on a light frame colour
+and white on a dark one, so any colour keeps them readable.
+
+![One comment frame in blue, yellow and teal, open above and collapsed below. The text is white on blue and black on yellow and teal.](../assets/editor/comment-frame-colours.png)
+
 Double-click the frame header, or right-click its header and choose **Edit Comment
 Frame…**, to edit its title, notes and colour. Notes appear as a compact plain-text
 preview; hover for the complete text. The frame's context menu also offers
