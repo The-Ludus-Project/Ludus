@@ -6450,6 +6450,30 @@ TEST_CASE("Flicker bake conversion is cancellable, undoable and survives reopeni
     REQUIRE(remainingOrNull != nullptr);
     CHECK(cutoutOrNull->value() == 5);
     CHECK(remainingOrNull->text() == QStringLiteral("95% remaining at full brightness"));
+    QLabel* flashOrNull = reopenedWeighted.findChild<QLabel*>(QStringLiteral("worldLightFlicker/flashCaution"));
+    QSpinBox* cutoutIntensityOrNull =
+        reopenedWeighted.findChild<QSpinBox*>(QStringLiteral("worldLightFlicker/intensity/1/intensityPercent"));
+    REQUIRE(flashOrNull != nullptr);
+    REQUIRE(cutoutIntensityOrNull != nullptr);
+    CHECK(flashOrNull->isHidden() == true);
+    // Half of the ten draws a second cut out, so the light passes three flashes within the first minute.
+    cutoutOrNull->setValue(50);
+    CHECK(flashOrNull->isHidden() == false);
+    CHECK(flashOrNull->text().contains(QStringLiteral("More than 3 can trigger seizures")) == true);
+    // The same draws with a change below a tenth of full brightness do not count as flashes.
+    cutoutIntensityOrNull->setValue(91);
+    CHECK(flashOrNull->isHidden() == true);
+    cutoutIntensityOrNull->setValue(90);
+    CHECK(flashOrNull->isHidden() == false);
+    // An invalid total shows only its error.
+    dimOrNull->setValue(100);
+    CHECK(flashOrNull->isHidden() == true);
+    // Constant darkness never changes, so it never flashes.
+    dimOrNull->setValue(0);
+    cutoutIntensityOrNull->setValue(0);
+    cutoutOrNull->setValue(100);
+    CHECK(flashOrNull->isHidden() == true);
+    cutoutOrNull->setValue(5);
     dimOrNull->setValue(100);
     CHECK(reopenedWeighted.Apply() == false);
     CHECK(readLight(reopenedWeighted.Document(), ceiling) == weighted);
