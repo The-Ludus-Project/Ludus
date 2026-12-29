@@ -30,7 +30,6 @@
 #include <QVariant>
 
 #include <algorithm>
-#include <optional>
 #include <utility>
 
 namespace ludus::editor
@@ -78,7 +77,8 @@ constexpr KnownSuffix KNOWN_SUFFIXES[]{
 };
 
 /// What identifies a row across a rescan: a file's or graph folder's relative path, or a category's label, which has
-/// no path. A file's label is left out because it can gain a folder or type name when another file appears.
+/// no path. The project root has neither, so a project named like a category stays distinct from it. A file's label
+/// is left out because it can gain a folder or type name when another file appears.
 struct RowIdentity final
 {
     QString RelativePath;
@@ -89,6 +89,10 @@ struct RowIdentity final
 
 [[nodiscard]] RowIdentity GetRowIdentity(const QTreeWidgetItem& item)
 {
+    if (item.parent() == nullptr)
+    {
+        return {};
+    }
     const QString path = item.data(0, RELATIVE_PATH_ROLE).toString();
     return { .RelativePath = path, .CategoryLabel = path.isEmpty() == true ? item.text(0) : QString() };
 }
@@ -111,7 +115,9 @@ struct TreePlace final
 {
     /// The rows in view, top first. The first one that survives the rescan returns to the top.
     QList<RowIdentity> VisibleRows;
-    std::optional<RowIdentity> CurrentRow;
+    /// Meaningful only when HasCurrentRow is true.
+    RowIdentity CurrentRow;
+    bool HasCurrentRow = false;
     int HorizontalOffset = 0;
 };
 
@@ -122,6 +128,7 @@ struct TreePlace final
     if (tree.currentItem() != nullptr)
     {
         place.CurrentRow = GetRowIdentity(*tree.currentItem());
+        place.HasCurrentRow = true;
     }
     const int bottom = tree.viewport()->height();
     for (const QTreeWidgetItem* rowOrNull = tree.itemAt(QPoint(0, 0));
@@ -138,9 +145,9 @@ void RestorePlace(QTreeWidget& inoutTree, const TreePlace& place)
     // Automatic scrolling would bring the current row into view, expanding a category the user collapsed.
     const bool hasAutoScroll = inoutTree.hasAutoScroll();
     inoutTree.setAutoScroll(false);
-    if (place.CurrentRow.has_value() == true)
+    if (place.HasCurrentRow == true)
     {
-        QTreeWidgetItem* currentOrNull = FindRow(inoutTree, *place.CurrentRow);
+        QTreeWidgetItem* currentOrNull = FindRow(inoutTree, place.CurrentRow);
         if (currentOrNull != nullptr)
         {
             inoutTree.setCurrentItem(currentOrNull, 0, QItemSelectionModel::NoUpdate);

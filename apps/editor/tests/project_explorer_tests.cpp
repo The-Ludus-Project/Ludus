@@ -431,6 +431,21 @@ TEST_CASE("Refresh keeps the scrolled place and the keyboard's row", "[editor][p
         CHECK(worldsOrNull->isExpanded() == false);
         CHECK(getTopName() == QStringLiteral("Test"));
     }
+    SECTION("the project shares its name with the current category")
+    {
+        ProjectExplorer namesake;
+        namesake.SetProject(root, QStringLiteral("Worlds"));
+        QTreeWidget* namesakeTreeOrNull = namesake.findChild<QTreeWidget*>(QStringLiteral("projectExplorerTree"));
+        REQUIRE(namesakeTreeOrNull != nullptr);
+        QTreeWidgetItem* categoryOrNull =
+            FindExplorerItem(namesakeTreeOrNull->topLevelItem(0), QStringLiteral("Worlds"));
+        REQUIRE(categoryOrNull != nullptr);
+        REQUIRE(categoryOrNull->parent() != nullptr);
+        namesakeTreeOrNull->setCurrentItem(categoryOrNull);
+        namesake.Refresh();
+        REQUIRE(namesakeTreeOrNull->currentItem() != nullptr);
+        CHECK(namesakeTreeOrNull->currentItem()->parent() == namesakeTreeOrNull->topLevelItem(0));
+    }
     SECTION("another project starts at its top")
     {
         QTemporaryDir other;
