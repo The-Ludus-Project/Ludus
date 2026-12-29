@@ -39,6 +39,8 @@ TicketInterval GetTexelTickets(const internal::EnvironmentData& data, usize row,
     return { .Begin = static_cast<uint32>(begin), .End = static_cast<uint32>(data.Pixels[texel].W) };
 }
 
+// Each call names its extents; the radiance is last.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 void Prepare(internal::EnvironmentData& outData, uint32 width, uint32 height, float32 radiance)
 {
     outData.IsCpuOnly = true;

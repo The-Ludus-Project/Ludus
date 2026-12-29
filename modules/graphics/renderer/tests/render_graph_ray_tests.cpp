@@ -11978,7 +11978,8 @@ struct SkylitRoom final
         REQUIRE(SkyPixels.TryResize(usize{SKY_WIDTH} * SKY_HEIGHT) == true);
         for (usize texel = 0; texel < SkyPixels.GetSize(); ++texel)
         {
-            const float32 height = 1 - 2 * static_cast<float32>(texel / SKY_WIDTH) / SKY_HEIGHT;
+            const usize row = texel / SKY_WIDTH;
+            const float32 height = 1 - 2 * static_cast<float32>(row) / SKY_HEIGHT;
             SkyPixels[texel] = height > 0 ? ZENITH_RADIANCE * (1 + (1 - height)) : GROUND_RADIANCE;
         }
         if (sky == RoomSky::SunAndSky)

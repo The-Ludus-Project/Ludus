@@ -70,13 +70,24 @@ float64 ComputeLuminance(math::Vector4 pixel) noexcept
 {
     return static_cast<float64>(math::Dot(ReadColor(pixel), LUMINANCE_WEIGHTS));
 }
-/// Exclusive end of a positive entry's tickets, given the end of the entry before it. The proportional end is rounded
-/// to a ticket, then moved so this entry and each of the positive entries after it keep one.
-uint32 ComputeEndTicket(float64 cumulative, float64 total, uint32 previousEnd, usize laterPositiveCount) noexcept
+/// What the other entries of a level leave to one positive entry.
+struct EndTicketBounds final
+{
+    /// Exclusive end of the entry before it.
+    uint32 PreviousEnd = 0;
+    /// Positive entries after it.
+    usize LaterPositiveCount = 0;
+};
+/// Exclusive end of a positive entry's tickets. The proportional end is rounded to a ticket, then moved so this entry
+/// and each of the positive entries after it keep one.
+/// @param cumulativeShare Share of the level's luminance up to and including this entry, in [0,1].
+uint32 ComputeEndTicket(float64 cumulativeShare, const EndTicketBounds& bounds) noexcept
 {
     constexpr uint32 TICKET_COUNT = LUDUS_GPU_PREVIEW_ENVIRONMENT_TICKET_COUNT;
-    const uint32 proportional = static_cast<uint32>(cumulative / total * TICKET_COUNT + 0.5);
-    return math::Clamp(proportional, previousEnd + 1, TICKET_COUNT - static_cast<uint32>(laterPositiveCount));
+    const uint32 proportional = static_cast<uint32>(math::Floor(cumulativeShare * TICKET_COUNT + 0.5));
+    return math::Clamp(proportional,
+                       bounds.PreviousEnd + 1,
+                       TICKET_COUNT - static_cast<uint32>(bounds.LaterPositiveCount));
 }
 float32 ComputeRadicalInverse(uint32 bits) noexcept
 {
@@ -191,7 +202,8 @@ rhi::RasterStatus BuildEnvironmentSamplingTable(EnvironmentData& inoutData) noex
         {
             --laterRowCount;
             cumulativeRows += rowSum * solidAngle;
-            endRowTicket = ComputeEndTicket(cumulativeRows, total, endRowTicket, laterRowCount);
+            endRowTicket = ComputeEndTicket(cumulativeRows / total,
+                                            { .PreviousEnd = endRowTicket, .LaterPositiveCount = laterRowCount });
         }
         inoutData.SamplingRows[row] =
         {
@@ -208,7 +220,8 @@ rhi::RasterStatus BuildEnvironmentSamplingTable(EnvironmentData& inoutData) noex
             {
                 --positiveCount;
                 cumulative += luminance;
-                endTicket = ComputeEndTicket(cumulative, rowSum, endTicket, positiveCount);
+                endTicket = ComputeEndTicket(cumulative / rowSum,
+                                             { .PreviousEnd = endTicket, .LaterPositiveCount = positiveCount });
             }
             pixel.W = static_cast<float32>(endTicket);
         }

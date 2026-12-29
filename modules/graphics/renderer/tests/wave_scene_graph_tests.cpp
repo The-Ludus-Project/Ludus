@@ -1743,7 +1743,7 @@ LitCorner::LitCorner(CornerLight light) : ItemCount(light == CornerLight::Mirror
         for (usize texel = 0; texel < EnvironmentPixels.GetSize(); ++texel)
         {
             const float32 radiance =
-                texel == SUN_TEXEL ? SUN_RADIANCE : ENVIRONMENT_RADIANCE * (texel % 2 == 0 ? 1 : 0);
+                texel == SUN_TEXEL ? SUN_RADIANCE : ENVIRONMENT_RADIANCE * (texel % 2 == 0 ? 1.F : 0.F);
             EnvironmentPixels[texel] = {radiance, radiance, radiance};
         }
         Inputs.Environment = {1, 1, 1};
