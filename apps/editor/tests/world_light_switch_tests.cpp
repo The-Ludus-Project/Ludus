@@ -452,7 +452,7 @@ TEST_CASE("World links several existing lights in one edit and keeps their world
     REQUIRE(seed.Edit(lightId, components, lightName, error) == true);
     QString pointId;
     // Two lights added from the same preset share a name.
-    const QString pointName = lightName;
+    const QString& pointName = lightName;
     REQUIRE(seed.CreateEntity(ludus::platform::GetSystemEntropySource(), error, pointName, pointId) == true);
     REQUIRE(seed.Attach(pointId, error, QStringLiteral("light")) == true);
     REQUIRE(seed.Attach(pointId, error, QStringLiteral("transform")) == true);
