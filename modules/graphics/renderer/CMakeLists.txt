@@ -1542,7 +1542,7 @@ endif()
 # they need slangc, luslc and the host C++ compiler but nothing links them.
 function(ludus_add_cpu_parity_tests)
     set(target ludus_render_graph_cpu_parity_tests)
-    add_executable(${target} tests/render_graph_cpu_raster_parity_tests.cpp
+    add_executable(ludus_render_graph_cpu_parity_tests tests/render_graph_cpu_raster_parity_tests.cpp
         tests/render_graph_cpu_detector_parity_tests.cpp tests/render_graph_cpu_history_parity_tests.cpp
         tests/render_graph_cpu_float64_parity_tests.cpp)
     target_link_libraries(${target} PRIVATE Ludus::GraphicsRenderer ludus_render_graph_cpu_kernel_library

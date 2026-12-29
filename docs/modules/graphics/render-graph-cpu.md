@@ -339,16 +339,43 @@ One host and compiler reproduce every byte for any number of workers and in ever
 tests require this for raw buffers, history and pictures.
 
 Different hosts agree within the bounds above, not in every byte. The host test prints a digest
-of each raw output as `cpu_digest <name>=<16 hexadecimal digits>`. macOS on arm64 with Clang and
-Windows on x64 with MSVC gave the same digests for the starter's identities and picture and for the UTD
-picture. Their depth, UTD samples and cells, hit records, accumulation and binary64 records differ
-in low-order bits. The builder disables fast math, but the C++ compiler and its math library
-still choose contraction and the last bits of functions such as `sin`. Compare stored
-captures from another host with tolerances.
+of each raw output as `cpu_digest <name>=<16 hexadecimal digits>`. Three hosts gave:
+
+| Raw CPU output | macOS arm64, Clang | Linux x64, Clang | Windows x64, MSVC |
+| --- | --- | --- | --- |
+| Starter identities and picture, UTD picture | Same bytes | Same bytes | Same bytes |
+| Starter depth, hit records, binary64 records | Differ from x64 | Same bytes | Same bytes |
+| UTD samples and cells, accumulation | Differ | Differ | Differ |
+
+The builder disables fast math. The remaining differences are in low-order bits and probably come from
+fused multiply-add on arm64 and from each platform's `sin`, `cos` and similar functions.
+Compare stored captures from another host with tolerances.
 
 ### Timings
 
-Timings are pending.
+Both executors ran the same scene, view, settings and sample count on one Apple M5 (macOS 26.6,
+4 performance and 6 efficiency cores) from the `macos-clang-development` preset. The CPU programs
+are compiled with `-O2`. GPU times are timestamps of the whole frame. CPU times cover
+`CpuRenderGraph::Execute`. Both exclude scene preparation and compilation.
+
+| Workload | GPU, typical / fastest | CPU, 1 thread | CPU, 4 threads | CPU, 8 threads |
+| --- | --- | --- | --- | --- |
+| Starter, 960 × 640 | 1.48 / 0.54 ms | 50.9 ms | 17.2 ms | 18.2 ms |
+| UTD detector, 48 × 6 cells, 3 × 3 samples | 0.41 / 0.12 ms | 6.0 ms | 1.7 ms | 1.6 ms |
+
+CPU columns show the fastest of 1215 frames (81 runs of 15), because other programs were running on
+the machine and slowed most frames. The typical GPU time is the median of the run medians. It
+is about three times the fastest because the GPU probably lowers its clock between short, isolated frames.
+Do not read these numbers as a general CPU to GPU ratio. They describe two small workloads on one chip.
+
+Repeat the measurement from an optimized build on an idle machine:
+
+```bash
+LUDUS_CPU_KERNEL_DIRECTORY="$PWD/<build>/modules/graphics/renderer/cpu-parity/captures" \
+  <build>/modules/graphics/renderer/ludus_render_graph_cpu_parity_tests "[cpu-timing]"
+```
+
+Run the `ludus_render_graph_cpu_parity_captures` test first. It builds the CPU programs.
 
 ## Execution guarantees
 
