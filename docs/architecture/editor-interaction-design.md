@@ -405,7 +405,7 @@ does not show that a design works, so follow it by observing an author.
 | Can the author back out? | [Undo history](../development/editor-workspace.md#undo-history), Cancel and Escape behavior |
 | Do equivalent controls behave the same way? | One command catalogue; [shared canvas and Properties operations](../../AGENTS.md#review-feedback-and-viewport-acceptance) |
 | Are mistakes prevented before they happen? | Constrained controls, validated gestures, previews before commit |
-| Can the author choose rather than remember? | Lists, search and previews instead of typed names or syntax |
+| Can the author choose rather than remember? | Lists, search and previews instead of typed names or syntax; a preview names problems in the [variants and languages it is not showing](ui.md#preview-a-revision) |
 | Can frequent work go faster? | Shortcuts, context menus and stable command order |
 | Does the screen show only what the current task needs? | Progressive disclosure; panels shown when applicable |
 | Do errors lead to a fix? | [Errors offer solutions](../../AGENTS.md#errors-offer-solutions), failure reported where the author acted |
