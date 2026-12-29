@@ -10708,6 +10708,29 @@ and descriptions, never a script, a live context or a device handle. Its digest
 detects an edited or damaged file; it is not a signature. Save again instead of
 editing it. The browser Editor has no live graph, so it cannot save one.
 
+**Evidence.** At commit `db5f6dfb7` (2026-12-29) the sensor journey of
+[Author variables and events](#author-variables-and-events) also saved its sum
+and compared it, on the same Apple M5 host with Metal. The project was created
+against an installed SDK, and the Luau provider came from the source build.
+
+![Save form with one sensor sum, no uncertainty and an allowed difference of 1 percent](../assets/editor/render-baseline-save.png)
+
+- An unchanged render passed, and comparing it presented no new frame.
+- An event that multiplies the sum by 1.05 was not comparable until the test
+  allowed the method change. Then it failed: +5 % against a 1 % limit.
+- A changed light was refused, although the value itself had moved by only 0.11 %.
+- With the records moved to another folder, `compare-results --check` passed.
+
+![Failed comparison: signed difference 5 percent, allowed 0.01061](../assets/editor/render-baseline-bias.png)
+
+![Not comparable: the light component and the scene assets changed](../assets/editor/render-baseline-light.png)
+
+The times are not comparable with the table above, because the host was busy. Set
+`LUDUS_RESULT_IMAGES=<folder>` to save the pictures of a run. A damaged file, a
+failed write and nonfinite values are covered without a device by
+`scripts/python/test_render_graph_results.py` and
+`ludus_render_graph_configuration_tests "[render-logic]"`.
+
 ### Run a scalar callback in a source build
 
 The opt-in RS2 host runs on the presentation owner thread. Its headless
