@@ -103,6 +103,13 @@ CheckRequirements(const GraphRequirements& requirements, const GraphExecutor& ex
     return GraphExclusion::None;
 }
 
+// Every ray image pass allocates this buffer, whether or not the graph accumulates.
+bool HasImageStorage(const GraphPassRequirements& pass, const rhi::ComputeCapabilities& compute) noexcept
+{
+    const foundation::uint64 pixels = foundation::uint64{pass.LaunchSize[0]} * pass.LaunchSize[1];
+    return pass.WorkItems != 0 || pixels <= compute.MaxStorageRange / LUDUS_GPU_PREVIEW_ACCUMULATION_BYTES;
+}
+
 bool IsWorkgroupSupported(const GraphPassRequirements& pass, const rhi::ComputeCapabilities& compute) noexcept
 {
     GraphDispatchDimensions launch = pass.LaunchSize;
@@ -198,7 +205,8 @@ GraphExclusion internal::CheckGraphExecutor(const GraphRequirements& configurati
                 {
                     return GraphExclusion::Operation;
                 }
-                if (IsWorkgroupSupported(pass, executor.Profile.Compute) == false)
+                if (IsWorkgroupSupported(pass, executor.Profile.Compute) == false ||
+                    HasImageStorage(pass, executor.Profile.Compute) == false)
                 {
                     return GraphExclusion::Limit;
                 }
