@@ -87,6 +87,7 @@
 
 #include <ludus/foundation/base/config.h>
 
+#include <cstdio>
 #include <initializer_list>
 #include <string_view>
 
@@ -524,10 +525,34 @@ int RunScene(int argc, char** argv) noexcept
     {
         isOk = OpenLevel(command.Project, command.Level, level, error);
         StoredImportOptions stored;
+        SceneImportCacheReport cacheReport;
         if (isOk == true && command.Action == "import")
         {
+            options.CacheReportOrNull = &cacheReport;
             isOk = ApplyStoredImportOptions(command, options, stored, error) == true &&
                    ImportSavedLevel(command.Project, command.Level, command.Operand, options, level, error) == true;
+            options.CacheReportOrNull = nullptr;
+            if (isOk == true && cacheReport.Outcome != SceneImportCacheOutcome::Disabled)
+            {
+                WriteAll(2, "import cache: ");
+                WriteAll(2, GetSceneImportCacheOutcomeName(cacheReport.Outcome));
+                WriteAll(2, " (hits=");
+                constexpr usize IMPORT_CACHE_SUMMARY_BUFFER_BYTES = 192;
+                char numbers[IMPORT_CACHE_SUMMARY_BUFFER_BYTES]{};
+                const int length = std::snprintf(numbers,
+                                                 sizeof(numbers),
+                                                 "%u, misses=%u, corrupt=%u, evicted=%u, stored=%llu, budget=%llu)\n",
+                                                 static_cast<unsigned>(cacheReport.Hits),
+                                                 static_cast<unsigned>(cacheReport.Misses),
+                                                 static_cast<unsigned>(cacheReport.CorruptEntries),
+                                                 static_cast<unsigned>(cacheReport.EvictedEntries),
+                                                 static_cast<unsigned long long>(cacheReport.StoredBytes),
+                                                 static_cast<unsigned long long>(cacheReport.BudgetBytes));
+                if (length > 0)
+                {
+                    WriteAll(2, std::string_view(numbers, static_cast<usize>(length)));
+                }
+            }
         }
         else if (isOk == true && command.Action == "assemble")
         {

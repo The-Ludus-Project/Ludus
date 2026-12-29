@@ -1,6 +1,86 @@
+set(ludus_scene_cook_importer_files
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/content/scene_cook/best_effort_import.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/content/scene_cook/limits.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/content/scene_cook/scene_cook.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/scene_cook.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/python_compat.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/python_compat.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/python_json.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/python_json.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/authored_lighting.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/authored_lighting.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/best_effort_import.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/budget_planner.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/budget_planner.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/byte_source.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/decimal_number.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/decimal_number.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/front_end_support.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/front_end_support.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/import_diagnostics.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/import_diagnostics.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/imported_objects.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/imported_objects.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/mesh_compaction.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/mesh_compaction.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/name_index.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/name_index.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/parallel_tasks.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/parallel_tasks.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/scene_ir.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/source_resolver.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/source_resolver.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/tangent_generation.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/tangent_generation.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/texture_decode_queue.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/texture_decode_queue.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/transform_utilities.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/transform_utilities.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/gltf/gltf_reader.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/gltf/node_metadata.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/image/exr_reader.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/image/image_filter.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/image/image_reader.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/ludus/ludus_scene_reader.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/obj/obj_reader.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/pbrt/pbrt_parser.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/pbrt/pbrt_tokenizer.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/pbrt/ply_reader.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/pbrt/shape_tessellation.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/pbrt/spectrum_tables.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/voxel/voxel_reader.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/source_reconciliation.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/source_reconciliation.h")
+set(ludus_scene_cook_publisher_files
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/content/scene_cook/asset_publication.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/content/scene_cook/scene_assets.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/asset_publication.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/asset_store.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/asset_store.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/scene_assets.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/scene_import_cache.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/scene_import_cache.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/uuid.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/uuid.h")
+set(ludus_scene_cook_digests_header "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_import_digests.h")
+add_custom_command(
+    OUTPUT "${ludus_scene_cook_digests_header}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DOUTPUT_FILE=${ludus_scene_cook_digests_header}"
+        "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DIMPORTER_FILES=${ludus_scene_cook_importer_files}"
+        "-DPUBLISHER_FILES=${ludus_scene_cook_publisher_files}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_import_digests.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_import_digests.cmake"
+        ${ludus_scene_cook_importer_files}
+        ${ludus_scene_cook_publisher_files}
+    COMMENT "Generating scene-import derived-data cache code digests"
+    VERBATIM)
+
 add_library(ludus_scene_cook STATIC
     src/static_groom.cpp
-    src/scene_cook.cpp src/asset_publication.cpp src/asset_store.cpp src/scene_assets.cpp src/python_compat.cpp src/python_json.cpp src/native_files.cpp src/uuid.cpp
+    src/scene_cook.cpp src/asset_publication.cpp src/asset_store.cpp src/scene_assets.cpp src/scene_import_cache.cpp src/python_compat.cpp src/python_json.cpp src/native_files.cpp src/uuid.cpp
     src/importers/import_diagnostics.cpp src/importers/decimal_number.cpp src/importers/transform_utilities.cpp
     src/importers/pbrt/pbrt_tokenizer.cpp src/importers/pbrt/ply_reader.cpp
     src/importers/pbrt/pbrt_parser.cpp src/importers/pbrt/shape_tessellation.cpp src/importers/pbrt/spectrum_tables.cpp
@@ -9,7 +89,9 @@ add_library(ludus_scene_cook STATIC
     src/importers/front_end_support.cpp src/importers/obj/obj_reader.cpp src/importers/ludus/ludus_scene_reader.cpp src/importers/voxel/voxel_reader.cpp src/importers/tangent_generation.cpp
     src/importers/name_index.cpp src/importers/mesh_compaction.cpp src/importers/gltf/gltf_reader.cpp src/importers/gltf/node_metadata.cpp src/importers/imported_objects.cpp
     src/source_reconciliation.cpp src/importers/texture_decode_queue.cpp
-    src/importers/parallel_tasks.cpp src/file_digests.cpp)
+    src/importers/parallel_tasks.cpp src/file_digests.cpp
+    "${ludus_scene_cook_digests_header}")
+target_include_directories(ludus_scene_cook PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 add_library(Ludus::SceneCook ALIAS ludus_scene_cook)
 set_target_properties(ludus_scene_cook PROPERTIES EXPORT_NAME SceneCook)
 target_sources(ludus_scene_cook PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
@@ -121,6 +203,7 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(ludus_scene_cook_tests PROPERTIES LABELS "unit;content;goldens")
 
     add_executable(ludus_scene_assets_tests tests/scene_assets_tests.cpp tests/asset_publication_tests.cpp
+        tests/scene_import_cache_tests.cpp
         tests/source_reimport_tests.cpp
         tests/reference_emitter_tests.cpp)
     target_include_directories(ludus_scene_assets_tests PRIVATE src)
