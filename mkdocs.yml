@@ -19,8 +19,8 @@ theme:
   name: material
   language: en
   font: false
-  logo: assets/ludus-mark.png
-  favicon: assets/ludus-icon.png
+  logo: assets/small/ludus-mark-144.png
+  favicon: assets/small/ludus-icon-32.png
   palette:
     - scheme: default
       primary: custom
