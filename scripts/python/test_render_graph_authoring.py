@@ -173,6 +173,8 @@ class ShaderDiagnosticTests(unittest.TestCase):
         self.assertEqual('error', diagnostics[0]['severity'])
         self.assertEqual({'source': 'main_shaders/generate.lusl', 'line': 14}, diagnostics[0]['location'])
         self.assertTrue(diagnostics[0]['message'].startswith('float64 is not available on Metal'))
+        # The Error List record is bounded; the repair at the end of the message must survive it.
+        self.assertEqual(module.float64_unavailable_message('metal'), diagnostics[0]['message'])
 
     def test_bounded_diagnostics(self):
         output = ''.join(f'a.slang({i}): error 1: x\n' for i in range(100))
