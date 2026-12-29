@@ -28,9 +28,10 @@ enum class WorldFeature : foundation::uint8
     DistanceFields, ///< Bounded signed-distance fields marched by v2 queries.
     Foliage,        ///< Rigid cooked placement pages using direct raster instancing.
     Rain,           ///< Depth-tested rain and retained surface film.
+    Fog,            ///< Excess height fog and one bounded World volume.
 };
 /// Number of WorldFeature values.
-inline constexpr foundation::usize WORLD_FEATURE_COUNT = 9;
+inline constexpr foundation::usize WORLD_FEATURE_COUNT = 10;
 /// One bit per WorldFeature, bit index equal to the enum value.
 using WorldFeatureMask = foundation::uint32;
 
@@ -153,8 +154,16 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
         .Callback = "Use the clustered deferred raster graph and a World climate with precipitation.",
         .Omission = "Surfaces look dry and drops are hidden. Gameplay still resolves rain and shelter.",
     };
+    constexpr WorldFeatureDescription FOG
+    {
+        .Name = "Height and local fog",
+        .Callback = "Use Engine Raster with a perspective camera and an Atmosphere that lights the scene.",
+        .Omission = "Height fog, the local fog box and its light shaft are absent.",
+    };
     switch (feature)
     {
+        case WorldFeature::Fog:
+            return FOG;
         case WorldFeature::Rain:
             return RAIN;
         case WorldFeature::Foliage:

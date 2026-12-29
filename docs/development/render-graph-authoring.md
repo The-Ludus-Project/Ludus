@@ -8675,6 +8675,7 @@ even when its ray kernels draw the Atmosphere sky and aerial perspective.
 | Distance fields | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Field" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's distance fields are not drawn. | Interface v2 queries march them within each field's step budget, with constant opaque materials; a march that runs out is a failed query, not a miss. They supply no diffracting edges, and raster passes of the same graph omit them. |
 | Foliage | — | Use the default raster graph with static species meshes and opaque or masked materials. | This graph cannot draw cooked foliage. Select the default raster graph to display the stand. | — |
 | Rain and wet surfaces | — | Use the clustered deferred raster graph and a World climate with precipitation. | Surfaces look dry and drops are hidden. Gameplay still resolves rain and shelter. | — |
+| Height and local fog | — | Use Engine Raster with a perspective camera and an Atmosphere that lights the scene. | Height fog, the local fog box and its light shaft are absent. | — |
 
 <!-- END GENERATED WORLD FEATURES -->
 

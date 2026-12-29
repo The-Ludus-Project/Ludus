@@ -4615,6 +4615,16 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             {
                 unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::Aurora);
             }
+            FogDescription& fog = admittedCamera.Atmosphere.Fog;
+            if ((fog.HeightExtinctionPerMetre != 0 || fog.LocalExtinctionPerMetre != 0) &&
+                (renderer::GetWorldFeatureSupport(state.Programs, WorldFeature::Fog) ==
+                     WorldFeatureSupport::NotRendered ||
+                 admittedCamera.OrthographicCamera == true || admittedCamera.Atmosphere.ShouldLightScene == false ||
+                 admittedCamera.Atmosphere.VoxelCloud.IsEnabled == true))
+            {
+                unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::Fog);
+                fog = {};
+            }
             if (admittedCamera.Atmosphere.Clouds.IsEnabled == true &&
                 renderer::GetWorldFeatureSupport(state.Programs, WorldFeature::CloudLayer) ==
                     WorldFeatureSupport::NotRendered)

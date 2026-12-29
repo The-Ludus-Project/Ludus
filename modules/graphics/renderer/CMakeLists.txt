@@ -649,7 +649,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     set_source_files_properties(tests/render_graph_ray_tests.cpp tests/directional_near_render_tests.cpp
         tests/large_world_sky_tests.cpp tests/render_graph_default_render_tests.cpp tests/render_graph_depth_separation_tests.cpp
-        tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp
+        tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp tests/render_graph_fog_tests.cpp
         tests/render_graph_atmosphere_environment_tests.cpp
         tests/render_graph_voxel_cloud_tests.cpp tests/wave_tracing_graph_tests.cpp
         tests/render_graph_scene_query_tests.cpp tests/render_graph_mixed_query_tests.cpp tests/render_graph_virtual_detector_tests.cpp
@@ -806,7 +806,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
     target_sources(ludus_renderer_render_tests PRIVATE tests/render_graph_clear_glass_tests.cpp tests/wave_tracing_parity_tests.cpp
-        tests/large_world_sky_tests.cpp tests/render_graph_cloud_validation_tests.cpp tests/render_graph_voxel_cloud_tests.cpp
+        tests/large_world_sky_tests.cpp tests/render_graph_cloud_validation_tests.cpp tests/render_graph_fog_tests.cpp tests/render_graph_voxel_cloud_tests.cpp
         tests/render_graph_atmosphere_environment_tests.cpp)
     ludus_add_software_vulkan_thread_stack(ludus_renderer_render_tests)
     target_sources(ludus_renderer_render_tests PRIVATE tests/viewport_antialiasing_coverage_tests.cpp
@@ -988,6 +988,15 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                  "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
                  "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
         DEPENDS shaders/material_scattering.slang)
+    target_sources(ludus_renderer_render_tests PRIVATE tests/fog_trial.cpp)
+    set_source_files_properties(tests/fog_trial.cpp PROPERTIES COMPILE_DEFINITIONS
+        "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
+    foreach(stage Build Resolve)
+        ludus_compile_shader(TARGET ludus_renderer_render_tests NAME "fog_trial_${stage}"
+            SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/fog_trial.lusl" COMPUTE "${stage}Main"
+            INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+                     "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders")
+    endforeach()
     # Issue #3139: the frames that sampling and evaluation recover, against analytic cylinder frames.
     target_sources(ludus_renderer_render_tests PRIVATE tests/anisotropic_frame_gpu_tests.cpp)
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME anisotropic_frame_probe
@@ -1543,7 +1552,7 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     add_executable(ludus_render_graph_dxil_tests tests/render_graph_dxil_tests.cpp tests/render_graph_render_tests.cpp
         tests/render_graph_pool_render_tests.cpp tests/render_graph_default_render_tests.cpp
         tests/render_graph_hair_card_render_tests.cpp tests/render_graph_skin_render_tests.cpp
-        tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp
+        tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp tests/render_graph_fog_tests.cpp
         tests/render_graph_dxil_warp_tests.cpp tests/render_graph_edge_record_tests.cpp
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>")
     # The D3D12 backend loads any WARP folder beside the running executable, so each WARP choice has its own

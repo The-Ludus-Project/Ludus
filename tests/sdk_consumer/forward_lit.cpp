@@ -1,4 +1,4 @@
-// Installed-SDK graph consumer: compare cloud reporting on the forward and default configurations.
+// Installed-SDK graph consumer: compare cloud and fog reporting on the forward and default configurations.
 // The forward graph also checks mesh reuse after a material update.
 #include "forward_lit.h"
 #include "default_with_clouds.h"
@@ -7,7 +7,11 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/foundation/threading/thread.hpp>
+#include <ludus/foundation/time/time.hpp>
+#include <ludus/foundation/time/timers.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
+#include <ludus/graphics/renderer/views.hpp>
 #include <ludus/graphics/renderer/world_feature.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/lifetime.h>
@@ -21,11 +25,18 @@ namespace rhi = ludus::graphics::rhi;
 constexpr uint32 WIDTH = 640;
 constexpr uint32 HEIGHT = 360;
 constexpr usize TRIANGLE_CORNERS = 3;
-constexpr usize MAX_PREPARATION_ATTEMPTS = 1000000;
+namespace timing = ludus::foundation::time;
+constexpr uint64 COLD_GPU_TIMEOUT_SECONDS = 120;
 bool WaitForGraph(renderer::RenderGraph& inoutGraph, rhi::RasterStatus status) noexcept
 {
-    for (usize attempt = 0; attempt < MAX_PREPARATION_ATTEMPTS && status == rhi::RasterStatus::Pending; ++attempt)
+    timing::Deadline deadline;
+    if (deadline.Arm(timing::Now(), timing::Seconds(COLD_GPU_TIMEOUT_SECONDS)) != timing::TimeStatus::Ok)
     {
+        return false;
+    }
+    while (status == rhi::RasterStatus::Pending && deadline.IsExpired(timing::Now()) == false)
+    {
+        threading::YieldThread();
         status = inoutGraph.Poll();
     }
     return status == rhi::RasterStatus::Ready;
@@ -61,6 +72,11 @@ int CheckGraph(rhi::DeviceHandle device,
     renderer::ViewDescription camera;
     camera.Atmosphere.IsEnabled = true;
     camera.Atmosphere.Clouds.IsEnabled = true;
+    camera.Atmosphere.ShouldLightScene = true;
+    camera.Atmosphere.Fog.HeightExtinctionPerMetre = 0.01F;
+    camera.Atmosphere.Fog.LocalExtinctionPerMetre = 0.2F;
+    camera.Atmosphere.Fog.Volume.HalfSizeWorld = {1, 1, 1};
+    const renderer::WorldFeatureMask fogBit = renderer::GetWorldFeatureBit(renderer::WorldFeature::Fog);
     const renderer::WorldFeatureMask cloudLayerBit = renderer::GetWorldFeatureBit(renderer::WorldFeature::CloudLayer);
     renderer::RenderGraphSceneRevisions revisions{1, 1, 1, 1, 1};
     renderer::RenderGraphReport report;
@@ -76,7 +92,7 @@ int CheckGraph(rhi::DeviceHandle device,
                                                  0,
                                                  revisions));
     };
-    if (update(1) == false ||
+    if (update(1) == false || ((rendererGraph.GetReport().UnrenderedWorldFeatures & fogBit) != 0) != shouldOmitClouds ||
         ((rendererGraph.GetReport().UnrenderedWorldFeatures & cloudLayerBit) != 0) != shouldOmitClouds)
     {
         return 1;
@@ -86,10 +102,15 @@ int CheckGraph(rhi::DeviceHandle device,
     {
         return 1;
     }
-    for (usize attempt = 0;
-         attempt < MAX_PREPARATION_ATTEMPTS && rhi::GetStatus(device, completion) == rhi::RasterStatus::Pending;
-         ++attempt)
+    timing::Deadline deadline;
+    if (deadline.Arm(timing::Now(), timing::Seconds(COLD_GPU_TIMEOUT_SECONDS)) != timing::TimeStatus::Ok)
     {
+        return 1;
+    }
+    while (rhi::GetStatus(device, completion) == rhi::RasterStatus::Pending &&
+           deadline.IsExpired(timing::Now()) == false)
+    {
+        threading::YieldThread();
         static_cast<void>(rhi::PollLifetime(device));
     }
     if (rhi::GetStatus(device, completion) != rhi::RasterStatus::Ready)

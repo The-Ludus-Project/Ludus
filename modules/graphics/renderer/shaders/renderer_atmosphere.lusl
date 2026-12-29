@@ -163,6 +163,11 @@ extern slang "renderer_cloud_layer.slang"
                                           in float32 zenithCosine,
                                           in float32 solarZenithCosine,
                                           in float32 maximumMetres);
+    bool HasFog(in CloudLayerParameters cloud);
+    void ComposeFog(Texture2D<float32x4> transmittanceTable, Texture2D<float32x4> multipleTable,
+                    Texture2D<float32x4> skyTable, in CloudLayerParameters cloud, in float32x3 directionWorld,
+                    in float32x3 upWorld, in float32x3 sunWorld, in float32x3 solarIlluminance, float32 height,
+                    float32 limit, inout float32x3 radiance, inout float32x3 transmittance);
     CloudLayerSegment IntegrateCloudLayerPiece(in Texture2D<float32x4> transmittanceTable,
                                                in Texture2D<float32x4> skyTable,
                                                in CloudLayerParameters cloud,
@@ -642,6 +647,19 @@ float32x4 AtmosphereDisplayMain(in DeferredVarying input)
     if (atmosphereView.CloudLayer[0].w > 0.0)
     {
         radiance = ComposeSkyCloudLayer(directionWorld, radiance);
+    }
+    CloudLayerParameters layer = UnpackCloudLayer(atmosphereView.CloudLayer);
+    if (HasFog(layer) == true)
+    {
+        float32 height = atmosphereView.RadialUpWorld.w;
+        float32x3 upWorld = atmosphereView.RadialUpWorld.xyz;
+        float32 cosine = clamp(dot(directionWorld, upWorld), -1, 1);
+        float32 distance = cosine < ComputeHorizonCosine(height) ? GetDistanceToGround(height, cosine) : GetDistanceToTop(height, cosine);
+        float32x3 throughput = transport.Transmittance;
+        ComposeFog(transmittanceTable = atmosphereTransmittance, multipleTable = atmosphereMultiple,
+                   skyTable           = atmosphereSky, cloud = layer, directionWorld = directionWorld, upWorld = upWorld,
+                   sunWorld           = sunWorld, solarIlluminance = atmosphereView.SolarIlluminance.xyz, height = height,
+                   limit              = distance * CLOUD_LAYER_METRES_PER_KILOMETRE, radiance <=> radiance, transmittance <=> throughput);
     }
     if (atmosphereView.VoxelCloud[0].w > 0.0)
     {

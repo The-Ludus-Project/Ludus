@@ -410,8 +410,11 @@ QString DescribeUnrenderedWorldFeatures(const QString& configuration, renderer::
                                       .arg(functions.join(QStringLiteral(" and ")));
     const bool isMissingRain = (features & renderer::GetWorldFeatureBit(renderer::WorldFeature::Rain)) != 0;
     const bool hasOnlyMissingFoliage = features == renderer::GetWorldFeatureBit(renderer::WorldFeature::Foliage);
+    const bool hasOnlyMissingFog = features == renderer::GetWorldFeatureBit(renderer::WorldFeature::Fog);
     const QString disableHelp =
-        isMissingRain == true           ? QStringLiteral("select a graph that supports these World features")
+        isMissingRain == true ? QStringLiteral("select a graph that supports these World features")
+        : hasOnlyMissingFog == true
+            ? QStringLiteral("use a perspective camera with a lit Atmosphere and no voxel cloud")
         : hasOnlyMissingAurora == true  ? QStringLiteral("turn off Northern lights in Atmosphere Properties")
         : hasOnlyMissingFoliage == true ? QStringLiteral("turn off Dynamic GI if it is on")
                                         : QStringLiteral("disable the Atmosphere entity in the World");
