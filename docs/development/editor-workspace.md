@@ -7468,8 +7468,9 @@ publishing) and a fraction from the worker's import gate. The row's status
 column shows the stage and percentage over a thin progress bar, and the strip
 under the list shows
 "Importing 2 of 3", the resource ID, the stage and the overall fraction across
-the batch. A failed import keeps its row with *Failed:* and the worker's reason,
-the problem panel names the resource and offers a repair. **Retry import** repeats
+the batch. A failed import keeps its row with *Failed:* and the worker's reason.
+In a dock too narrow for the Status column, an error icon replaces the row's own
+icon and its tooltip carries the reason. The problem panel names the resource and offers a repair. **Retry import** repeats
 the same file and ID after an in-place fix. **Choose corrected file** opens another
 export when dependency validation found a saved loop that the candidate cannot
 cover. The row's context menu also offers the repair and can dismiss the failure.
@@ -7748,7 +7749,9 @@ Text that does not fit is cut where it costs the least, and never silently:
   hold move into a **More** menu at the end of the row, which reads as on while a
   filter it holds is on. The row of actions under the list stays one line so the
   list keeps its height in a short dock: actions that do not fit the width move
-  into a **More** menu, and a label is never clipped. The search field's
+  into a **More** menu, and a label is never clipped. When the search and filters
+  hide every asset, **Show all assets** clears them together, including a filter
+  inside **More**. The search field's
   placeholder is a short "Search by name or type"; the `uses:` hint stays in
   its tooltip.
 - **Recent projects** (Start Page) that share a name are each followed by a
