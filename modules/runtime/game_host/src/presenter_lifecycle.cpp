@@ -28,8 +28,9 @@ lifecycle::StartResult MakeFailure(RunResult result) noexcept
 
 FramePresenter::FramePresenter() noexcept : mLifecycle(mPlan, mRecords, mJournal)
 {
-    static constexpr usize WINDOW_PROVIDER[]{WINDOW};
-    static constexpr usize DEVICE_PROVIDER[]{DEVICE};
+    constexpr usize PROVIDER_COUNT = 1;
+    static constexpr StaticArray<usize, PROVIDER_COUNT> WINDOW_PROVIDER{{WINDOW}};
+    static constexpr StaticArray<usize, PROVIDER_COUNT> DEVICE_PROVIDER{{DEVICE}};
     mPlan[WINDOW] =
     {
         .Id = WINDOW,
@@ -102,14 +103,15 @@ RunResult FramePresenter::Start(Presentation mode, bool shouldDrawWorld) noexcep
         return RunResult::RenderingUnavailable;
     }
     mShouldDrawWorld = shouldDrawWorld;
-    constexpr input::Binding BINDINGS[] = {
+    constexpr usize BINDING_COUNT = 5;
+    constexpr StaticArray<input::Binding, BINDING_COUNT> BINDINGS{{
         { .Action = 0, .PhysicalKey = input::Key::KeyA },
         { .Action = 0, .PhysicalKey = input::Key::ArrowLeft },
         { .Action = 1, .PhysicalKey = input::Key::KeyD },
         { .Action = 1, .PhysicalKey = input::Key::ArrowRight },
         { .Action = 2, .PhysicalKey = input::Key::Space },
-    };
-    if (mInput.ReplaceBindings({BINDINGS}) != input::BindingStatus::Ok)
+    }};
+    if (mInput.ReplaceBindings({ .Bindings = {BINDINGS.GetData(), BINDINGS.GetSize()} }) != input::BindingStatus::Ok)
     {
         return RunResult::Internal;
     }

@@ -2,6 +2,7 @@
 #include <ludus/runtime/lifecycle/runner.h>
 
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 
 #include <catch2/catch_message.hpp>
@@ -35,9 +36,10 @@ enum class PumpPlacement : uint8
 
 struct PendingFixture
 {
-    usize ProviderEdge[1]{PROVIDER};
-    usize ConsumerEdge[1]{CONSUMER};
-    Node Nodes[NODE_COUNT]{
+    static constexpr usize PROVIDER_COUNT = 1;
+    StaticArray<usize, PROVIDER_COUNT> ProviderEdge{{PROVIDER}};
+    StaticArray<usize, PROVIDER_COUNT> ConsumerEdge{{CONSUMER}};
+    StaticArray<Node, NODE_COUNT> Nodes{{
         Node
         {
             .Id = PROVIDER,
@@ -71,9 +73,9 @@ struct PendingFixture
             .BeginStop = StopDependent,
             .PollStop = StopDependent,
         },
-    };
-    NodeRecord Records[NODE_COUNT]{};
-    usize Journal[NODE_COUNT]{};
+    }};
+    StaticArray<NodeRecord, NODE_COUNT> Records{};
+    StaticArray<usize, NODE_COUNT> Journal{};
     Runner Lifecycle{Nodes, Records, Journal};
     CompletionRecord<uint32> StartCompletion;
     CompletionRecord<StopResult> StopCompletion;
