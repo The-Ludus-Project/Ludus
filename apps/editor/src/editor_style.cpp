@@ -223,10 +223,14 @@ bool IsPrimaryAction(const QStyleOptionButton* buttonOrNull, const QWidget* widg
         return true;
     }
     const QList<QPushButton*> buttons = dialogOrNull->findChildren<QPushButton*>();
-    return std::none_of(buttons.cbegin(), buttons.cend(), [dialogOrNull](const QPushButton* button) {
-        return HasProperty(button, VISUAL_ROLE_PROPERTY, "primary") == true &&
-               button->isVisibleTo(dialogOrNull) == true;
-    });
+    for (const QPushButton* button : buttons)
+    {
+        if (HasProperty(button, VISUAL_ROLE_PROPERTY, "primary") == true && button->isVisibleTo(dialogOrNull) == true)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 /// Whether tab is the north or south tab of a tab bar or tab widget, the ones the editor draws itself.
