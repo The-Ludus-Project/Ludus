@@ -1347,7 +1347,7 @@ class RunnerRetryTests(unittest.TestCase):
         self.assertFalse(needs_attention)
         self.assertEqual(client.reruns, [7])
         self.assertIn(batch_ci.RETRY_DELAY_SECONDS, sleeps)
-        self.assertIn("Retry 1 of 2: re-running native / macOS native backends and diagnostics", lines[0])
+        self.assertIn(f"Retry 1 of {batch_ci.MAX_ACQUISITION_RETRIES}: re-running native / macOS native backends and diagnostics", lines[0])
         self.assertEqual(lines[-1], "No job was cancelled for lack of a runner.")
         # The newer-batch check directly precedes the request, after the delay.
         rerun_index = client.requests.index(("POST", "actions/jobs/7/rerun"))
@@ -1401,7 +1401,7 @@ class RunnerRetryTests(unittest.TestCase):
         attempts = [self.two_lost_jobs(7), self.two_lost_jobs(17, "2026-12-23T07:00:00Z", "2026-12-23T07:01:00Z"),
                     self.two_lost_jobs(27, "2026-12-23T08:00:00Z", "2026-12-23T08:01:00Z")]
         client = RetryClient(attempts, annotations={job: [UNACQUIRED] for job in (7, 8, 17, 18, 27, 28)})
-        (needs_attention, lines), _ = self.run_retry(client)
+        (needs_attention, lines), _ = self.run_retry(client, retries=2)
         self.assertEqual((needs_attention, client.reruns), (True, ["failed", "failed"]))
         self.assertIn("after 2 retries", lines[-1])
 
@@ -1411,7 +1411,7 @@ class RunnerRetryTests(unittest.TestCase):
         passed = [batch_job(40, self.ASAN), batch_job(41, self.WIKI)]
         client = RetryClient([self.two_lost_jobs(7), self.two_lost_jobs(17), asan_done, passed],
                              annotations={7: [UNACQUIRED], 8: [UNACQUIRED]})
-        (needs_attention, lines), _ = self.run_retry(client)
+        (needs_attention, lines), _ = self.run_retry(client, retries=2)
         # The ineffective attempt costs no round: both jobs still get their own.
         self.assertEqual((needs_attention, client.reruns), (False, ["failed", 17, 38]))
         self.assertIn("re-ran none of those jobs", lines[1])
@@ -1427,12 +1427,21 @@ class RunnerRetryTests(unittest.TestCase):
         self.assertNotIn(self.WIKI, lines[0])
 
     def test_retries_are_bounded_and_end_as_a_capacity_failure(self):
-        attempts = [self.expired_attempt(7), self.expired_attempt(11), self.expired_attempt(12)]
-        client = RetryClient(attempts, annotations={7: [UNACQUIRED], 11: [UNACQUIRED], 12: [UNACQUIRED]})
+        identifiers = list(range(10, 11 + batch_ci.MAX_ACQUISITION_RETRIES))
+        client = RetryClient([self.expired_attempt(identifier) for identifier in identifiers],
+                             annotations={identifier: [UNACQUIRED] for identifier in identifiers})
         (needs_attention, lines), _ = self.run_retry(client)
         self.assertTrue(needs_attention)
-        self.assertEqual(client.reruns, [7, 11])
-        self.assertEqual(len(client.reruns), batch_ci.MAX_ACQUISITION_RETRIES)
+        self.assertEqual(client.reruns, identifiers[:-1])
+        self.assertIn("runner capacity, not a code failure", lines[-1])
+
+    def test_no_round_starts_after_the_time_limit(self):
+        # Two rounds fit; the third delay ends at the limit, although rounds are left.
+        client = RetryClient([self.expired_attempt(identifier) for identifier in (7, 11, 12)],
+                             annotations={identifier: [UNACQUIRED] for identifier in (7, 11, 12)})
+        (needs_attention, lines), _ = self.run_retry(client, limit_seconds=3 * batch_ci.RETRY_DELAY_SECONDS)
+        self.assertEqual((needs_attention, client.reruns), (True, [7, 11]))
+        self.assertIn("time limit", lines[-1])
         self.assertIn("runner capacity, not a code failure", lines[-1])
 
     def test_only_annotated_cancellations_without_a_runner_are_retried(self):
@@ -1548,7 +1557,7 @@ class RunnerRetryTests(unittest.TestCase):
         (needs_attention, lines), _ = self.run_retry(client)
         self.assertFalse(needs_attention)
         self.assertEqual(client.reruns, [7, 21])
-        self.assertIn(f"Retry 2 of 2: re-running {butler}", lines[1])
+        self.assertIn(f"Retry 2 of {batch_ci.MAX_ACQUISITION_RETRIES}: re-running {butler}", lines[1])
         self.assertEqual(lines[-1], "No job was cancelled for lack of a runner.")
 
         # A copy matches only the same name and completion time of an unacquired job.
@@ -1608,7 +1617,21 @@ class AwaitedRetryTests(unittest.TestCase):
         first = [batch_job(7, self.LOST, "cancelled", runner="", completed_at="t1")]
         copied = [batch_job(17, self.LOST, "cancelled", runner="", completed_at="t1")]
         self.assertEqual(self.awaited(attempt=2, attempts=[first, copied]), 42)
-        self.assertIsNone(self.awaited(attempt=batch_ci.MAX_ACQUISITION_RETRIES + 1, attempts=[first, copied, copied]))
+        last = batch_ci.MAX_ACQUISITION_RETRIES + 1
+        self.assertEqual(self.awaited(attempt=last - 1, attempts=[first, *[copied] * (last - 2)]), 42)
+        self.assertIsNone(self.awaited(attempt=last, attempts=[first, *[copied] * (last - 1)]))
+
+    def test_every_retry_can_trace_a_copy_to_the_first_attempt(self):
+        self.assertGreaterEqual(batch_ci.MAX_PRIOR_ATTEMPTS, batch_ci.MAX_ACQUISITION_RETRIES)
+
+    def test_a_tick_does_not_wait_for_a_retry_past_its_time_limit(self):
+        # The retry job has given up by then, so a tick that waited would lose its batch.
+        for age, expected in ((batch_ci.RETRY_LIMIT_SECONDS - 1, 42), (batch_ci.RETRY_LIMIT_SECONDS, None)):
+            first_completed = (START - timedelta(seconds=age)).isoformat()
+            first = [batch_job(7, self.LOST, "cancelled", runner="", completed_at=first_completed)]
+            copied = [batch_job(17, self.LOST, "cancelled", runner="", completed_at=first_completed)]
+            with self.subTest(age=age):
+                self.assertEqual(self.awaited(attempt=2, attempts=[first, copied]), expected)
 
     def test_only_scheduled_ticks_ask_and_an_unanswered_check_does_not_block_capture(self):
         environment = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": "example/engine",

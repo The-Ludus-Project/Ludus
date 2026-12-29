@@ -59,12 +59,16 @@ PROMOTION_JOB = "Promote validated candidate"
 CAPTURE_JOB = "Capture develop candidate"
 BATCH_WORKFLOW = "batch-ci.yml"
 MAX_JOB_PAGES = 5
-MAX_PRIOR_ATTEMPTS = 5
 # GitHub cancels a job that no hosted runner accepts and annotates it with this.
-# Retry such jobs a bounded number of times: an outage must not hold the single
-# promotion slot indefinitely. The delay gives hosted capacity time to recover.
+# Retry such jobs a bounded number of times, and within RETRY_LIMIT_SECONDS: an outage
+# must not hold the single promotion slot indefinitely. The delay gives hosted capacity
+# time to recover. A round that finds no runner takes 15 to 30 minutes and a new batch
+# about four hours. In the six batches from 2026-12-28 19:42 to 2026-12-29 16:42 UTC, 8 of
+# 21 requests by the three native macOS jobs got a runner, so two rounds were too few.
 ACQUISITION_FAILURE = "was not acquired by Runner"
-MAX_ACQUISITION_RETRIES = 2
+MAX_ACQUISITION_RETRIES = 6
+# Enough to trace a copied job back to the first attempt from the last retry.
+MAX_PRIOR_ATTEMPTS = MAX_ACQUISITION_RETRIES
 RETRY_WORKFLOW = "batch-runner-retry.yml"
 # The workflows that act on a completed batch, with the inputs each takes when dispatched.
 # A workflow with a workflow_run trigger on the coordinator belongs here too.
@@ -87,7 +91,8 @@ VALIDATION_STATUS = "Batch validation"
 # captures nothing, so the retry can finish that candidate. Longer than the delay
 # plus the retry job's own queueing; past it, the retry is taken to have failed.
 RETRY_DEFERRAL_SECONDS = 30 * 60
-# Below the retry job's 360-minute limit, so it reports instead of timing out.
+# Below the retry job's 360-minute limit, so it reports instead of timing out. No round
+# starts later than this after the first attempt, and no tick waits for one after that.
 RETRY_LIMIT_SECONDS = 330 * 60
 # How long the retry job waits for a newer tick to finish capturing before it leaves
 # develop to that tick. RETRY_LIMIT_SECONDS plus this stays below the job limit.
@@ -912,13 +917,21 @@ def newer_batch_state(client: GitHub, run_id: int) -> str:
     return state
 
 
+def has_retry_expired(client: GitHub, run_id: int, now: datetime) -> bool:
+    """Whether the retry that started when run_id's first attempt completed has reached its time limit."""
+    completions = [completed_at for job in list_run_jobs(client, run_id, attempt=1)
+                   if (completed_at := parse_time(job.get("completed_at"))) is not None]
+    return bool(completions) and (now - max(completions)).total_seconds() >= RETRY_LIMIT_SECONDS
+
+
 def run_awaiting_retry(client: GitHub, current_run_id: int, *, now: datetime | None = None) -> int | None:
     """Return the previous batch run if the runner retry is about to re-run its jobs, else None.
 
     A batch that loses a job for lack of a runner releases the promotion slot when
     it completes, and a waiting tick takes the slot before the retry can. Only a run
-    that completed within RETRY_DEFERRAL_SECONDS and has a retry left qualifies. The
-    retry starts the next batch when it ends (start_held_batch()).
+    that completed within RETRY_DEFERRAL_SECONDS and has a retry left qualifies, and
+    only while the retry job can still start one. The retry starts the next batch when
+    it ends (start_held_batch()).
     """
     now = now or datetime.now(timezone.utc)
     earlier = [run for run in list_batch_runs(client) if run["id"] < current_run_id]
@@ -933,7 +946,9 @@ def run_awaiting_retry(client: GitHub, current_run_id: int, *, now: datetime | N
                 or completed_at is None or (now - completed_at).total_seconds() >= RETRY_DEFERRAL_SECONDS):
             return None
         candidates, _ = retry_candidates(client, jobs, run_id=run["id"], attempt=attempt)
-        return run["id"] if candidates else None
+        if not candidates or (attempt > 1 and has_retry_expired(client, run["id"], now)):
+            return None
+        return run["id"]
     return None
 
 
@@ -981,7 +996,7 @@ def retry_unacquired(client: GitHub, run_id: int, *, clock=None, sleep=time.slee
 
     GitHub re-runs jobs only in a completed run, so retried jobs start after every
     other job has finished. Each round re-runs every such job with its dependents,
-    at most retries rounds in all. GitHub does not document whether re-running
+    at most retries rounds in all, and none starts after the time limit. GitHub does not document whether re-running
     failed jobs includes cancelled ones: if an attempt re-ran none of them, that
     round is not counted and later rounds re-run one job each. Return whether the
     run still needs a person (capacity exhausted or time ran out) and the lines
@@ -1027,6 +1042,10 @@ def retry_unacquired(client: GitHub, run_id: int, *, clock=None, sleep=time.slee
             sleep(interval_seconds)
         if state == "started":
             return False, [*lines, "A newer batch already validates a later develop commit; not retrying."]
+        if clock() >= deadline:
+            return True, [*lines, f"The retry time limit passed without a runner for {names}. "
+                                  "This is runner capacity, not a code failure; dispatch the batch with "
+                                  "retry once capacity returns."]
         latest = client.request(f"actions/runs/{int(run_id)}")
         if (latest.get("id") != run_id or latest.get("run_attempt") != attempt
                 or latest.get("status") != "completed"):
