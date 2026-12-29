@@ -11,7 +11,9 @@ using foundation::BorrowedView;
 using foundation::StaticArray;
 
 constexpr uint8 NO_LOT = 255;
-static_assert(MAX_REGION_LOTS < NO_LOT);
+/// Marks cells while the connected part of a parcel is found.
+constexpr uint8 VISITED = 254;
+static_assert(MAX_REGION_LOTS < VISITED);
 
 [[nodiscard]] PlanPoint ReadPoint(GenerationByteReader& inoutReader) noexcept
 {
@@ -155,10 +157,43 @@ struct Split final
     return GenerationStatus::Success;
 }
 
+// Give one connected part of an owner's cells to another owner.
+[[nodiscard]] bool TryFill(Split& inoutSplit, PlanPoint start, uint8 owner, uint8 replacement) noexcept
+{
+    foundation::Array<PlanPoint> pending;
+    inoutSplit.GetOwner(start.X, start.Z) = replacement;
+    if (pending.TryAdd(start) == false)
+    {
+        return false;
+    }
+    while (pending.IsEmpty() == false)
+    {
+        const PlanPoint cell = pending.GetLast();
+        pending.RemoveLast();
+        constexpr usize NEIGHBORS = 4;
+        constexpr StaticArray<int32, NEIGHBORS> OFFSET_X{{1, 0, -1, 0}};
+        constexpr StaticArray<int32, NEIGHBORS> OFFSET_Z{{0, 1, 0, -1}};
+        for (usize i = 0; i < NEIGHBORS; ++i)
+        {
+            const int32 x = cell.X + OFFSET_X[i];
+            const int32 z = cell.Z + OFFSET_Z[i];
+            if (inoutSplit.HasFlag(x, z, REGION_CELL_BLOCK) == false || inoutSplit.GetOwner(x, z) != owner)
+            {
+                continue;
+            }
+            inoutSplit.GetOwner(x, z) = replacement;
+            if (pending.TryAdd({static_cast<uint16>(x), static_cast<uint16>(z)}) == false)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 // Whatever no lot covers becomes one parcel per connected part. It has less than the required frontage by construction.
 [[nodiscard]] GenerationStatus CollectRemainders(Split& inoutSplit) noexcept
 {
-    foundation::Array<PlanPoint> pending;
     for (uint16 row = 0; row < inoutSplit.Depth; ++row)
     {
         for (uint16 column = 0; column < inoutSplit.Width; ++column)
@@ -174,30 +209,40 @@ struct Split final
             {
                 return status;
             }
-            inoutSplit.GetOwner(column, row) = index;
-            if (pending.TryAdd({column, row}) == false)
+            if (TryFill(inoutSplit, {column, row}, NO_LOT, index) == false)
             {
                 return GenerationStatus::OutOfMemory;
             }
-            while (pending.IsEmpty() == false)
+        }
+    }
+    return GenerationStatus::Success;
+}
+
+// A lot drawn in several parts could hide land without street access behind the frontage of another part.
+[[nodiscard]] GenerationStatus CheckConnected(Split& inoutSplit) noexcept
+{
+    for (usize i = 0; i < inoutSplit.Parcels.GetSize(); ++i)
+    {
+        const uint8 owner = static_cast<uint8>(i);
+        if (inoutSplit.Parcels[i].Use != RegionLotUse::Buildable || inoutSplit.Parcels[i].Frontage == 0)
+        {
+            continue;
+        }
+        if (TryFill(inoutSplit, inoutSplit.Parcels[i].Key, owner, VISITED) == false)
+        {
+            return GenerationStatus::OutOfMemory;
+        }
+        for (uint16 z = 0; z < inoutSplit.Depth; ++z)
+        {
+            for (uint16 x = 0; x < inoutSplit.Width; ++x)
             {
-                const PlanPoint cell = pending.GetLast();
-                pending.RemoveLast();
-                constexpr usize NEIGHBORS = 4;
-                constexpr StaticArray<int32, NEIGHBORS> OFFSET_X{{1, 0, -1, 0}};
-                constexpr StaticArray<int32, NEIGHBORS> OFFSET_Z{{0, 1, 0, -1}};
-                for (usize i = 0; i < NEIGHBORS; ++i)
+                if (inoutSplit.GetOwner(x, z) == owner)
                 {
-                    const int32 x = cell.X + OFFSET_X[i];
-                    const int32 z = cell.Z + OFFSET_Z[i];
-                    if (inoutSplit.HasFlag(x, z, REGION_CELL_BLOCK) == true && inoutSplit.GetOwner(x, z) == NO_LOT)
-                    {
-                        inoutSplit.GetOwner(x, z) = index;
-                        if (pending.TryAdd({static_cast<uint16>(x), static_cast<uint16>(z)}) == false)
-                        {
-                            return GenerationStatus::OutOfMemory;
-                        }
-                    }
+                    inoutSplit.Reject(RegionFailure::Frontage, {x, z}, GetRegionSlot({x, z}), 0);
+                }
+                if (inoutSplit.GetOwner(x, z) == VISITED)
+                {
+                    inoutSplit.GetOwner(x, z) = owner;
                 }
             }
         }
@@ -492,6 +537,11 @@ GenerationStatus SplitRegionBlock(BorrowedView<const uint8> parameters, Generati
         return GenerationStatus::InvalidInput;
     }
     MeasureParcels(split);
+    status = CheckConnected(split);
+    if (status != GenerationStatus::Success)
+    {
+        return status;
+    }
     SortParcels(split);
     outProduct.WriteUInt16(split.Width);
     outProduct.WriteUInt16(split.Depth);

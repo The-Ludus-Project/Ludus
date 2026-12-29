@@ -10,6 +10,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
 #include <QPalette>
 #include <QPushButton>
@@ -23,7 +24,8 @@ namespace
 {
 using namespace world_demo::region;
 constexpr int MINIMUM_WIDTH = 1130;
-constexpr int MINIMUM_HEIGHT = 780;
+constexpr int MINIMUM_HEIGHT = 860;
+constexpr int ROW_PADDING = 2;
 constexpr uint16 EQUAL_FRONTAGE = 2;
 
 enum class Example : foundation::uint8
@@ -119,6 +121,19 @@ QString Explain(const RegionPlan& plan)
                 .arg(plan.Subject);
     }
     return QStringLiteral("Planning stopped. Restore the authored region and stage it again.");
+}
+
+/// A plan of the region. Diagnostics give cells as (column, row), so both are numbered and every row stays visible.
+QTableWidget* MakeRegionGrid(QWidget& inoutParent)
+{
+    QTableWidget* grid = MakePlanGrid(inoutParent, TILE_EDGE, COLUMNS);
+    for (int row = 0; row < TILE_EDGE; ++row)
+    {
+        grid->setVerticalHeaderItem(row, new QTableWidgetItem(QString::number(row)));
+    }
+    grid->verticalHeader()->setMinimumSectionSize(grid->fontMetrics().height() + ROW_PADDING);
+    grid->verticalHeader()->show();
+    return grid;
 }
 
 class RegionPreview final : public QDialog
@@ -429,8 +444,8 @@ private:
     QPushButton* mPublish = new QPushButton(QStringLiteral("Accept"), this);
     QLabel* mStatus = new QLabel(this);
     QLabel* mDetail = new QLabel(this);
-    QTableWidget* mPlan = MakePlanGrid(*this, TILE_EDGE, COLUMNS);
-    QTableWidget* mWorldGrid = MakePlanGrid(*this, TILE_EDGE, COLUMNS);
+    QTableWidget* mPlan = MakeRegionGrid(*this);
+    QTableWidget* mWorldGrid = MakeRegionGrid(*this);
 };
 } // namespace
 

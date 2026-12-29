@@ -80,7 +80,8 @@ struct RegionLotRule final
     uint16 MaximumDepth = 1;
 };
 
-/// @brief A rectangle of an authored lot. Repeating a lot joins its rectangles into one parcel.
+/// @brief A rectangle of an authored lot. Repeating a lot joins its rectangles into one
+/// connected parcel.
 struct RegionManualLot final
 {
     /// Nonzero name of the lot within the partition. Published identities come from the cells instead.
@@ -269,7 +270,7 @@ enum class RegionFailure : uint8
     Overlap,
     /// An authored partition leaves part of the block unassigned.
     Coverage,
-    /// A parcel lacks the required street frontage and is not an admitted interior.
+    /// A parcel, or a separate part of one, lacks the required street frontage and is not an admitted interior.
     Frontage,
     /// An assignment has no candidate near its anchor, or its explicit lot is gone.
     AnchorMissing,
@@ -446,22 +447,28 @@ public:
     }
 
 private:
+    /// Runs and validates the stages of a region. It keeps no state, so stages depend on their inputs only.
     class StageKernel final : public GenerationStageKernel
     {
     public:
+        /// Run one stage from its encoded parameters and validated inputs.
         [[nodiscard]] GenerationStatus TryExecute(const GenerationStage& stage,
                                                   GenerationInputProducts inputs,
                                                   GenerationByteWriter& outProduct) noexcept override;
+        /// Whether bytes read from the cache are a complete product of the stage.
         [[nodiscard]] bool IsValidProduct(const GenerationStage& stage,
                                           GenerationInputProducts inputs,
                                           foundation::BorrowedView<const uint8> product) noexcept override;
     };
 
+    /// Terrain of one tile as far as it is known.
     struct Ground final
     {
         /// The expected layout until the tile arrives, then the tile's own.
         terrain::TerrainTileDescription Description;
+        /// Whether TryArrive accepted the tile.
         bool HasArrived = false;
+        /// Whether the tile's interface costs are in the cache.
         bool IsSurveyed = false;
     };
 

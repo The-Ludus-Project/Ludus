@@ -1059,11 +1059,14 @@ TEST_CASE("The regional trial names the boundary to repair and keeps the accepte
     QTableWidget* world = Find<QTableWidget>(*preview, QStringLiteral("regionWorld"));
     constexpr int NEAR_ROW = 9;
     constexpr int FAR_ROW = 13;
+    constexpr int LAST_ROW = 15;
     constexpr int WEST_COLUMN = 15;
     constexpr int EAST_COLUMN = 16;
     const QString road = QStringLiteral("•");
     REQUIRE(status->text().contains(QStringLiteral("Accepted candidate")) == true);
     REQUIRE(world->item(NEAR_ROW, EAST_COLUMN)->text() == road);
+    // Every row fits without scrolling.
+    CHECK(candidate->visualItemRect(candidate->item(LAST_ROW, 0)).bottom() < candidate->viewport()->height());
 
     for (const bool isEastFirst : {false, true})
     {

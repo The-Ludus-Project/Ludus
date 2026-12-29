@@ -492,6 +492,18 @@ TEST_CASE("Generated lots cover the block and reach the street")
         CHECK(sketch.Failure == RegionFailure::Coverage);
         CHECK(sketch.Conflict == PlanPoint{6, 2});
     }
+    SECTION("A lot cannot hide a landlocked part behind another part's frontage")
+    {
+        draft.SplitByHand(true);
+        // Give the arm to the first lot, which it does not touch.
+        RegionManualLot& arm = draft.ManualLots[draft.Input.ManualLots.GetSize() - 1];
+        arm.Lot = draft.ManualLots[0].Lot;
+        const RegionPlan sketch = PlanSerial(draft, GenerationStatus::ConstraintFailed);
+        CHECK(sketch.Failure == RegionFailure::Frontage);
+        CHECK(sketch.Subject == STREET);
+        CHECK(sketch.Conflict == PlanPoint{10, 0});
+        CHECK(sketch.Frontage == 0);
+    }
     SECTION("A shorter street leaves a landlocked parcel")
     {
         MemoryGenerationCacheStore cache(CACHE_LIMITS);
