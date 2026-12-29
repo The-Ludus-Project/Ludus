@@ -1719,6 +1719,17 @@ extern slang
     uint32 GetSceneDetectorCellSampleCount(in SceneDetector detector);
     /// World position of one sample of a cell. Sample 0 is the cell's centre.
     float32x3 GetSceneDetectorSamplePosition(in SceneDetector detector, in uint32 cellIndex, in uint32 cellSample);
+    bool HasOmittedDetectorEdges(in uint32 header);
+    /// Add one unique, previously unselected half-plane to a mask initially zero. Failure keeps the mask.
+    bool TrySelectDetectorKnife(in SceneContext scene, in float32x3 originWorld, in float32x3 directionWorld,
+                                in float32x3 coveredDirectionWorld, inout uint32 inoutEdgeMask);
+    /// As MeasureSceneDetectorPoint with a diffraction bit per boundary in surface then local boundary order.
+    /// All screens still block. A measured subset carries LUDUS_DETECTOR_HEADER_OMITTED.
+    SceneDetectorSample MeasureSelectedDetectorPoint(in SceneContext scene,
+                                                     inout RayQueryContext queries,
+                                                     in SceneDetector detector,
+                                                     in float32x3 receiverWorld,
+                                                     in uint32 edgeMask);
     /// The field at a point: the straight path plus one diffraction at each unbounded edge of a half-plane or planar mask.
     SceneDetectorSample MeasureSceneDetectorPoint(in SceneContext scene,
                                                   inout RayQueryContext queries,

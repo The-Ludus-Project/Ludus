@@ -16,6 +16,7 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -25,6 +26,10 @@
 
 #if defined(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_SOURCE)
 #    include "internal/render_graph_preview.h"
+#    include "internal/world_virtual_detector.h"
+#    include "virtual_detector_world.h"
+#    include <ludus/foundation/math/scalar.hpp>
+#    include <ludus/graphics/renderer/virtual_detector.hpp>
 
 #    include <ludus/graphics/rhi/rhi.h>
 #endif
@@ -264,10 +269,184 @@ void CopyFiles(const QString& from, const QString& to)
         REQUIRE(QFile::copy(source.filePath(file), QDir(to).filePath(file)) == true);
     }
 }
-} // namespace
 
-TEST_CASE("Mapped World records are drawn by the graph, follow the World and wait for an incompatible build",
-          "[editor][render-graph][preview][external-inputs][world-data]")
+const QString KNIFE_TAG = QStringLiteral("Optics.KnifeEdge");
+constexpr int32 KNIFE_COLUMNS = 65;
+constexpr int32 KNIFE_ROWS = 33;
+constexpr ludus::foundation::float64 HALF_WIDTH = 0.025;
+
+QString PrepareKnife(WorldDataTestWorld& inoutWorld)
+{
+    QString error;
+    WorldDocument& document = inoutWorld.Document;
+    REQUIRE(document.RemoveEntities({inoutWorld.Right}, error) == true);
+    REQUIRE(document.AddProjectTag(KNIFE_TAG, error) == true);
+    REQUIRE(document.Attach(inoutWorld.Left, error, KNIFE_TAG) == true);
+    const QString transform = QStringLiteral("transform");
+    inoutWorld.SetProperty(inoutWorld.Left, transform, QStringLiteral("x"), 0);
+    const QString light = inoutWorld.Create(QStringLiteral("Point Light"), 0);
+    inoutWorld.SetProperty(light, transform, QStringLiteral("y"), 0);
+    inoutWorld.SetProperty(light, transform, QStringLiteral("z"), 0.5);
+    const QString sensor = inoutWorld.Create(QStringLiteral("Virtual Detector"), 0);
+    inoutWorld.SetProperty(sensor, transform, QStringLiteral("z"), -1);
+    REQUIRE(EditComponent(document,
+                          sensor,
+                          GetVirtualDetectorComponentId(),
+                          {{QStringLiteral("columns"), KNIFE_COLUMNS},
+                           {QStringLiteral("rows"), KNIFE_ROWS},
+                           {QStringLiteral("width"), 0.8},
+                           {QStringLiteral("height"), 0.8},
+                           {QStringLiteral("footprint"), 1},
+                           {QStringLiteral("wavelength"), 0.005}},
+                          error) == true);
+    return sensor;
+}
+
+RenderGraphExtraction ExtractKnife(const RenderScene& scene, uint64 revision)
+{
+    RenderGraphExtraction extraction;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(scene, {}, revision, extraction, error) == true);
+    extraction.ContentRevision = revision;
+    extraction.View.OrthographicCamera = true;
+    return extraction;
+}
+
+struct KnifeExperiment final
+{
+    WorldDataTestWorld& World;
+    const QString& Sensor;
+    WorldDataDocument& Document;
+    WorldDataEditor& Editor;
+    RenderGraphPreview& Preview;
+    const RenderScene& Scene;
+    uint64& Revision;
+
+    template <typename FollowWorld, typename Extract, typename WaitFor>
+    void Run(const FollowWorld& followWorld, const Extract& extract, const WaitFor& waitFor)
+    {
+        namespace renderer = ludus::graphics::renderer;
+        const auto getState = [&]() { return Preview.GetWorldDataState(QStringLiteral("Main/edges")); };
+        DetectorMeasurement graph;
+        QString error;
+        const auto measure = [&](int32 count, bool hasOmittedEdges) {
+            followWorld();
+            const uint64 requested = ++Revision;
+            extract();
+            waitFor(
+                [&]() {
+                    return getState().IsAdmitted == true && getState().ActiveCount == count &&
+                           Preview.GetPresentedRevision() >= requested && Preview.GetPresentedRevision() == Revision;
+                },
+                DRAW_WAIT_MILLISECONDS);
+            QSignalSpy read(&Preview, &RenderGraphPreview::DetectorRead);
+            bool isOrdered = false;
+            waitFor(
+                [&]() {
+                    isOrdered = isOrdered == true ||
+                                Preview.RequestDetector(Scene.Identity, error) == RenderGraphDetectorRequest::Ordered;
+                    return isOrdered;
+                },
+                DRAW_WAIT_MILLISECONDS);
+            waitFor([&]() { return read.isEmpty() == false; }, DRAW_WAIT_MILLISECONDS);
+            const QByteArray records = read.first().first().toByteArray();
+            const DetectorMeasurement cpu = Measure(Scene);
+            const QString problem = DecodeGraphDetector(records, cpu, graph);
+            INFO(problem.toStdString());
+            REQUIRE(problem.isEmpty() == true);
+            CHECK(graph.SourceGeneration == Revision);
+            constexpr qsizetype CENTER = KNIFE_COLUMNS * KNIFE_ROWS / 2;
+            const renderer::VirtualDetectorCell& center = graph.Cells.at(CENTER);
+            REQUIRE(center.Status == renderer::VirtualDetectorStatus::Measured);
+            REQUIRE(center.HasOmittedEdges == hasOmittedEdges);
+            if (hasOmittedEdges == false)
+            {
+                const DetectorDifference difference = CompareDetectors(cpu, graph);
+                CHECK(difference.StatusChanges == 0);
+                CHECK(difference.Compared == KNIFE_COLUMNS * KNIFE_ROWS);
+                CHECK(difference.LargestDistance < 0.000001);
+                CHECK(difference.LargestField < 0.0015);
+                CHECK(difference.LargestPower < 0.004);
+            }
+            return center;
+        };
+        const renderer::VirtualDetectorCell knife = measure(1, false);
+        CHECK(ludus::foundation::math::Abs(knife.RelativePower - 0.25) < 0.004);
+        const uint64 initialVersion = getState().Version;
+        static_cast<void>(measure(1, false));
+        CHECK(getState().Version == initialVersion);
+        REQUIRE(World.Document.SetTransformParent({World.Left}, World.Hinge, error) == true);
+        Preview.SetPaused(true);
+        const uint64 paused = Preview.GetPresentedRevision();
+        World.RotateHinge(90);
+        followWorld();
+        ++Revision;
+        extract();
+        QApplication::processEvents();
+        Preview.Tick();
+        CHECK(Preview.GetPresentedRevision() == paused);
+        CHECK(getState().Version == initialVersion);
+        Preview.SetPaused(false);
+        static_cast<void>(measure(1, false));
+        CHECK(getState().Version > initialVersion);
+        World.SetProperty(Sensor, QStringLiteral("transform"), QStringLiteral("y"), HALF_WIDTH);
+        static_cast<void>(measure(1, false));
+        REQUIRE(World.Document.Undo() == true);
+        World.RotateHinge(0);
+        World.SetProperty(World.Left, QStringLiteral("transform"), QStringLiteral("x"), -HALF_WIDTH);
+        World.SetProperty(World.Left, GetAnalyticSurfaceComponentId(), QStringLiteral("flipCoveredSide"), true);
+        static_cast<void>(measure(1, false));
+        SequentialEntropy sequence;
+        sequence.NextByte = 150;
+        REQUIRE(World.Document.DuplicateEntity(MakeSequentialEntropySource(sequence), error, World.Left, World.Right) ==
+                true);
+        REQUIRE(World.Document.Undo() == true);
+        REQUIRE(World.Document.Redo() == true);
+        World.SetProperty(World.Right, QStringLiteral("transform"), QStringLiteral("x"), HALF_WIDTH);
+        World.SetProperty(World.Right, GetAnalyticSurfaceComponentId(), QStringLiteral("flipCoveredSide"), false);
+        const renderer::VirtualDetectorCell slit = measure(2, false);
+        REQUIRE(slit.IsDirectVisible == true);
+        REQUIRE(Document.Save() == true);
+        REQUIRE(Document.Reload() == true);
+        const QByteArray saved = World.Document.Encode();
+        REQUIRE(World.Document.Load(saved, error) == true);
+        const renderer::VirtualDetectorCell reopened = measure(2, false);
+        CHECK(reopened.RelativePower == slit.RelativePower);
+        QTabWidget* tabsOrNull = Editor.findChild<QTabWidget*>(QStringLiteral("worldDataTabs"));
+        REQUIRE(tabsOrNull != nullptr);
+        for (int32 index = 0; index < tabsOrNull->count(); ++index)
+        {
+            if (tabsOrNull->tabText(index) == QStringLiteral("Mapping"))
+            {
+                tabsOrNull->setCurrentIndex(index);
+            }
+        }
+        Capture(Editor, QStringLiteral("moving-knife.png"));
+        const QString directory = qEnvironmentVariable("LUDUS_WORLD_DATA_SCREENSHOTS");
+        if (directory.isEmpty() == false)
+        {
+            QFile file(QDir(directory).filePath(QStringLiteral("slit.ludetector")));
+            REQUIRE(file.open(QIODevice::WriteOnly) == true);
+            const QByteArray measurement = EncodeDetectorMeasurement(graph);
+            REQUIRE(file.write(measurement) == measurement.size());
+            REQUIRE(Preview.GetImage().save(QDir(directory).filePath(QStringLiteral("slit-power.png"))) == true);
+        }
+        CAPTURE(slit.Field.Real, slit.Field.Imaginary, slit.RelativePower, graph.SourceGeneration);
+        REQUIRE(World.Document.Detach(World.Right, error, KNIFE_TAG) == true);
+        const renderer::VirtualDetectorCell partial = measure(1, true);
+        CHECK(partial.IsDirectVisible == slit.IsDirectVisible);
+        CHECK(partial.RelativePower != slit.RelativePower);
+        REQUIRE(World.Document.Detach(World.Left, error, KNIFE_TAG) == true);
+        const renderer::VirtualDetectorCell direct = measure(0, true);
+        CHECK(direct.RelativePower == 1);
+        REQUIRE(World.Document.Undo() == true);
+        REQUIRE(World.Document.Undo() == true);
+        const renderer::VirtualDetectorCell restored = measure(2, false);
+        CHECK(restored.RelativePower == slit.RelativePower);
+    }
+};
+
+void ExerciseCanvas(bool isKnife)
 {
     CanvasDevice device;
     if (device.IsAvailable == false)
@@ -278,7 +457,8 @@ TEST_CASE("Mapped World records are drawn by the graph, follow the World and wai
     REQUIRE(project.isValid() == true);
     const QString root = QDir(project.path()).canonicalPath();
     const QString package = QDir(root).filePath(QStringLiteral("graphs/room"));
-    const QString source = QStringLiteral(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_SOURCE);
+    const QString source = QStringLiteral(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_SOURCE) +
+                           (isKnife == true ? QStringLiteral("-knife") : QString());
     CopyFiles(source, package);
     CopyFiles(QDir(source).filePath(QStringLiteral("main_shaders")),
               QDir(package).filePath(QStringLiteral("main_shaders")));
@@ -287,7 +467,8 @@ TEST_CASE("Mapped World records are drawn by the graph, follow the World and wai
                   .filePath(QStringLiteral("helper")),
               helper);
 
-    WorldDataTestWorld world(QStringLiteral("Cube"));
+    WorldDataTestWorld world(isKnife == true ? QStringLiteral("Analytic Half-Plane") : QStringLiteral("Cube"));
+    const QString sensor = isKnife == true ? PrepareKnife(world) : QString();
     WorldDataDocument document;
     document.SetProject(root);
     RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
@@ -316,10 +497,23 @@ TEST_CASE("Mapped World records are drawn by the graph, follow the World and wai
     RenderGraphPreview& preview = *workspace.GetPreviewOrNull();
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
     uint64 revision = 1;
-    preview.SetExtraction(MakeTriangleExtraction(revision));
+    RenderScene scene;
+    const auto extract = [&]() {
+        if (isKnife == true)
+        {
+            scene = LoadScene(world.Document);
+            preview.SetExtraction(ExtractKnife(scene, revision));
+        }
+        else
+        {
+            preview.SetExtraction(MakeTriangleExtraction(revision));
+        }
+    };
+    extract();
     // The World viewport offers a new view for new records; this test has no World viewport.
     QObject::connect(&preview, &RenderGraphPreview::WorldDataReady, &workspace, [&]() {
-        preview.SetExtraction(MakeTriangleExtraction(++revision));
+        ++revision;
+        extract();
     });
     const auto waitFor = [&](const auto& isReady, int32 timeout) {
         QElapsedTimer timer;
@@ -345,17 +539,40 @@ TEST_CASE("Mapped World records are drawn by the graph, follow the World and wai
     };
     const auto getColumn = [&](int32 column) { return preview.GetImage().pixelColor(column * COLUMN_PIXELS, 0); };
     build();
-    CHECK(getColumn(0) == QColor(Qt::black));
+    if (isKnife == false)
+    {
+        CHECK(getColumn(0) == QColor(Qt::black));
+    }
 
     // Map from the input's own node menu.
-    REQUIRE(workspace.SelectNode(ROOT_GRAPH, QStringLiteral("Directions"), QStringLiteral("edges")) == true);
+    REQUIRE(workspace.SelectNode(ROOT_GRAPH,
+                                 isKnife == true ? QStringLiteral("Knife") : QStringLiteral("Directions"),
+                                 QStringLiteral("edges")) == true);
     REQUIRE(UseCanvasMenu(workspace, QStringLiteral("edges"), QStringLiteral("worldDataMap:Main/edges")).WasTriggered ==
             true);
     WorldDataEditor& editor = *workspace.GetWorldDataEditorOrNull();
     QComboBox* componentOrNull = editor.findChild<QComboBox*>(QStringLiteral("worldDataComponent"));
     REQUIRE(componentOrNull != nullptr);
-    componentOrNull->setCurrentIndex(componentOrNull->findText(QStringLiteral("Renderable")));
+    componentOrNull->setCurrentIndex(
+        componentOrNull->findText(isKnife == true ? QStringLiteral("Analytic Surface") : QStringLiteral("Renderable")));
     Q_EMIT componentOrNull->activated(componentOrNull->currentIndex());
+    if (isKnife == true)
+    {
+        const auto select = [&](const QString& name, const QString& value) {
+            QComboBox* boxOrNull = editor.findChild<QComboBox*>(name);
+            REQUIRE(boxOrNull != nullptr);
+            const int32 index = boxOrNull->findData(value);
+            REQUIRE(index >= 0);
+            boxOrNull->setCurrentIndex(index);
+            Q_EMIT boxOrNull->activated(index);
+        };
+        select(QStringLiteral("worldDataTag"), KNIFE_TAG);
+        select(QStringLiteral("worldDataKind"), QStringLiteral("halfPlane"));
+        QComboBox* enabledOrNull = editor.findChild<QComboBox*>(QStringLiteral("worldDataEnabled"));
+        REQUIRE(enabledOrNull != nullptr);
+        enabledOrNull->setCurrentIndex(1);
+        Q_EMIT enabledOrNull->activated(1);
+    }
     WorldDataFieldTree* fieldsOrNull = editor.findChild<WorldDataFieldTree*>();
     REQUIRE(fieldsOrNull != nullptr);
     const bool isReflected =
@@ -364,11 +581,20 @@ TEST_CASE("Mapped World records are drawn by the graph, follow the World and wai
     REQUIRE(isReflected == true);
     DropSource(*fieldsOrNull, QStringLiteral("OriginWorld"), QStringLiteral("pose.position"));
     DropSource(*fieldsOrNull, QStringLiteral("DirectionWorld"), QStringLiteral("pose.axis-y"));
-    DropSource(*fieldsOrNull, QStringLiteral("CoveredDirectionWorld"), QStringLiteral("pose.axis-x"));
+    DropSource(*fieldsOrNull,
+               QStringLiteral("CoveredDirectionWorld"),
+               isKnife == true ? QStringLiteral("analyticSurface.coveredDirectionWorld")
+                               : QStringLiteral("pose.axis-x"));
     const bool isApplied = editor.Apply();
     INFO(editor.findChild<QLabel*>(QStringLiteral("worldDataProblem"))->text().toStdString());
     REQUIRE(isApplied == true);
     const auto getState = [&]() { return preview.GetWorldDataState(QStringLiteral("Main/edges")); };
+    if (isKnife == true)
+    {
+        KnifeExperiment{world, sensor, document, editor, preview, scene, revision}.Run(followWorld, extract, waitFor);
+        preview.Detach();
+        return;
+    }
     waitFor([&]() { return getState().IsAdmitted == true && getState().ActiveCount == 2; }, DRAW_WAIT_MILLISECONDS);
     const QColor upright = getColumn(0);
     CHECK(upright.green() > upright.red());
@@ -405,5 +631,18 @@ TEST_CASE("Mapped World records are drawn by the graph, follow the World and wai
     waitFor([&]() { return getState().ActiveCount == 0; }, DRAW_WAIT_MILLISECONDS);
     CHECK(getColumn(0) == QColor(Qt::black));
     preview.Detach();
+}
+} // namespace
+
+TEST_CASE("Mapped World records are drawn by the graph, follow the World and wait for an incompatible build",
+          "[editor][render-graph][preview][external-inputs][world-data]")
+{
+    ExerciseCanvas(false);
+}
+
+TEST_CASE("A tagged knife becomes a slit on the live detector without rebuilding",
+          "[editor][render-graph][preview][external-inputs][world-data][moving-knife]")
+{
+    ExerciseCanvas(true);
 }
 #endif

@@ -110,6 +110,9 @@ public:
     void Reset() noexcept;
 
 private:
+    [[nodiscard]] rhi::RasterStatus publish(rhi::DeviceHandle device,
+                                            const RenderGraphExternalInputDescription& description,
+                                            bool isPlaceholder) noexcept;
     friend class RenderGraph;
     friend class RenderGraphActivation;
     foundation::SharedPtr<internal::ExternalInputPublication> mPublication;

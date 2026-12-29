@@ -83,6 +83,8 @@
 #define LUDUS_DETECTOR_HEADER_STATUS_MASK 0xffU
 #define LUDUS_DETECTOR_HEADER_DIRECT 0x10000U
 #define LUDUS_DETECTOR_HEADER_BLOCKED 0x20000U
+// Bit 18 marks omitted diffraction terms. All screens still block rays.
+#define LUDUS_DETECTOR_HEADER_OMITTED 0x40000U
 // One field sample, two uint4 words: field.xy and diffracted field.xy as float bits; header and three zeros.
 #define LUDUS_DETECTOR_SAMPLE_BYTES 32U
 // One cell, three uint4 words. 0: field.xy at the centre, relative power over the footprint, header. 1: centre

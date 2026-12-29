@@ -353,6 +353,48 @@ TEST_CASE("A virtual detector adds the fields of two edges coherently", "[render
     CHECK(brightest > 1);
 }
 
+TEST_CASE("Selecting slit terms preserves both geometric shadows", "[renderer][virtual-detector][moving-knife]")
+{
+    DetectorBench bench;
+    constexpr float32 HALF_WIDTH = 0.025F;
+    constexpr uint32 COLUMNS = 65;
+    constexpr uint32 CENTER = COLUMNS / 2;
+    constexpr float64 SHADOW_LIMIT = 0.075;
+    bench.AddSurface(AnalyticSurfaceKind::HalfPlane, {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {HALF_WIDTH, 0, 0}});
+    bench.AddSurface(AnalyticSurfaceKind::HalfPlane, {{{-1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {-HALF_WIDTH, 0, 0}});
+    bench.Light.Kind = renderer::LightKind::Point;
+    bench.Light.Position = {0, 0, 0.5F};
+    bench.Detector.WidthWorld = 0.8F;
+    bench.Detector.Columns = COLUMNS;
+    const Array<VirtualDetectorCell> complete = bench.Measure();
+    using Row = StaticArray<VirtualDetectorCell, COLUMNS>;
+    Row direct{};
+    Row left{};
+    Row right{};
+    const renderer::RenderGraphSceneDescription scene = bench.Describe();
+    REQUIRE(renderer::MeasureSelectedDetectorEdges(scene, testing::BENCH_SCENE_BYTES, 0, direct) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(renderer::MeasureSelectedDetectorEdges(scene, testing::BENCH_SCENE_BYTES, 1, right) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(renderer::MeasureSelectedDetectorEdges(scene, testing::BENCH_SCENE_BYTES, 2, left) ==
+            rhi::RasterStatus::Ready);
+    for (usize i = 0; i < COLUMNS; ++i)
+    {
+        const bool isOpen = math::Abs(complete[i].PositionWorld.X) < SHADOW_LIMIT;
+        CHECK(direct[i].RelativePower == (isOpen == true ? 1 : 0));
+        CHECK(direct[i].HasOmittedEdges == true);
+        CHECK(left[i].HasOmittedEdges == true);
+        CHECK(complete[i].HasOmittedEdges == false);
+        CHECK(left[i].IsDirectVisible == isOpen);
+        CHECK(right[i].IsDirectVisible == isOpen);
+        const WaveField sum{left[i].Field.Real + right[i].Field.Real - direct[i].Field.Real,
+                            left[i].Field.Imaginary + right[i].Field.Imaginary};
+        CHECK(MeasureDistance(sum, complete[i].Field) < EXACT_TOLERANCE);
+    }
+    CHECK(MeasureDistance(left[CENTER].Field, right[CENTER].Field) < EXACT_TOLERANCE);
+    CHECK(math::Abs(left[CENTER].RelativePower - complete[CENTER].RelativePower) > EXACT_TOLERANCE);
+}
+
 TEST_CASE("A cell's power is the mean over its footprint", "[renderer][virtual-detector]")
 {
     constexpr uint32 SAMPLES = 3;

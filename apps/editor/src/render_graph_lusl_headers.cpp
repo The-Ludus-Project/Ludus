@@ -596,7 +596,7 @@ private:
         {
             if (isExternal == true)
             {
-                text += QStringLiteral(" uint32 GetActiveCount();");
+                text += QStringLiteral(" uint32 GetActiveCount(); bool HasProvider();");
             }
             text += QStringLiteral(" uint32 GetByteSize(); uint32 LoadWord(in uint32 byteOffset);");
             if (field.IsWritable == true)

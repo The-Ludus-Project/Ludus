@@ -1,0 +1,61 @@
+#include "graph_resources.luslh"
+#include "scene_shader.luslh"
+
+// One point sample per detector cell. Resolve the records against the complete scene before tracing either leg.
+float32x3 MeasureKnife(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                       in MeasureKnifeResources resources)
+{
+    KnifeCell record = 0;
+    SceneDetector detector;
+    uint32 index = launch.WorkItemIndex;
+    if (TryGetSceneDetector(scene = scene, outDetector => detector) == true && index < GetSceneDetectorCellCount(detector))
+    {
+        uint32 mask = 0;
+        bool isValid = resources.Edges.HasProvider() == true && detector.FootprintSamples == 1;
+        for (uint32 row = 0; row < resources.Edges.GetActiveCount(); ++row)
+        {
+            KnifeEdgeData edge = resources.Edges.Load(row);
+            if (TrySelectDetectorKnife(scene = scene, originWorld = edge.OriginWorld, directionWorld = edge.DirectionWorld,
+                                       coveredDirectionWorld = edge.CoveredDirectionWorld, inoutEdgeMask <=> mask) == false)
+            {
+                isValid = false;
+            }
+        }
+        if (isValid == false && detector.Status == SceneDetectorStatus::Measured)
+        {
+            detector.Status = SceneDetectorStatus::QueryFailure;
+        }
+        float32x3 positionWorld = GetSceneDetectorSamplePosition(detector, index, 0);
+        SceneDetectorSample measured = MeasureSelectedDetectorPoint(scene = scene, queries <=> queries, detector = detector,
+                                                                     receiverWorld = positionWorld, edgeMask = mask);
+        SceneDetectorCellSum sum = 0;
+        AddSceneDetectorSample(inoutSum <=> sum, sample = measured);
+        SceneDetectorCell cell = FinishSceneDetectorCell(scene, detector, index, sum);
+        record.Field = cell.Field;
+        record.PositionWorld = cell.PositionWorld;
+        record.Diffracted = cell.Diffracted;
+    }
+    resources.Cells.Store(index, record);
+    return float32x3(0);
+}
+
+// Show the window directly. Magenta denotes an unresolved sample, amber a deliberately incomplete estimate.
+float32x3 DisplayKnife(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                       in DisplayKnifeResources resources)
+{
+    SceneDetector detector;
+    if (TryGetSceneDetector(scene = scene, outDetector => detector) == false)
+    {
+        return float32x3(1, 0, 1);
+    }
+    uint32x2 cell = launch.PositionPixel * detector.Cells / launch.ExtentPixel;
+    KnifeCell record = resources.Cells.Load(cell.y * detector.Cells.x + cell.x);
+    if (GetSceneDetectorStatus(record.Field.w) != SceneDetectorStatus::Measured)
+    {
+        return float32x3(1, 0, 1);
+    }
+    const float32 whitePower = 1.5;
+    float32 value = saturate(asfloat(record.Field.z) / whitePower);
+    return HasOmittedDetectorEdges(record.Field.w) == true ?
+        float32x3(value, value * 0.5, 0) : float32x3(value);
+}

@@ -6043,6 +6043,12 @@ phase convention, boundary condition, light and coherence group, detector frame,
 footprint and every cell. **Open…** reads such a file and compares it with the current
 measurement of the same detector. An edited World makes the shown measurement stale.
 
+For the [tagged knife example](../architecture/rendering-workflows.md#send-tagged-knife-edges-to-lusl),
+the graph can intentionally omit diffracted terms. Its report counts partial
+cells. The saved cell flags keep bit 0 for direct visibility, bit 1 for blocked
+geometry and bit 2 for omitted edges. The CPU control always includes every
+screen edge. Compare full fields with all edges selected.
+
 [What a cell holds](render-graph-authoring.md#what-a-cell-holds) defines the values,
 and [Virtual detector limits](render-graph-authoring.md#virtual-detector-limits) lists what is not measured.
 

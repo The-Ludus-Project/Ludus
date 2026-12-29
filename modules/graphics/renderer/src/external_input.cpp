@@ -52,6 +52,13 @@ template <typename Input>
 Status RenderGraphExternalInput::Publish(rhi::DeviceHandle device,
                                          const RenderGraphExternalInputDescription& description) noexcept
 {
+    return publish(device, description, false);
+}
+
+Status RenderGraphExternalInput::publish(rhi::DeviceHandle device,
+                                         const RenderGraphExternalInputDescription& description,
+                                         bool isPlaceholder) noexcept
+{
     const usize stride = description.Stride;
     if (description.LayoutDigest.IsValid() == false || description.LayoutDigest.GetSize() != format::IDENTITY_BYTES ||
         description.Records.IsValid() == false)
@@ -89,12 +96,14 @@ Status RenderGraphExternalInput::Publish(rhi::DeviceHandle device,
     {
         return Status::OutOfMemory;
     }
+    // Revision zero on the wire distinguishes a missing provider from a published empty selection.
+    const uint64 revision = isPlaceholder == true ? 0 : description.Revision;
     WriteHeader(
         {
             .ActiveCount = static_cast<uint32>(description.ActiveCount),
             .Capacity = static_cast<uint32>(description.Capacity),
-            .RevisionLow = static_cast<uint32>(description.Revision),
-            .RevisionHigh = static_cast<uint32>(description.Revision >> HALF_REVISION_BITS),
+            .RevisionLow = static_cast<uint32>(revision),
+            .RevisionHigh = static_cast<uint32>(revision >> HALF_REVISION_BITS),
         },
         {contents.GetData(), sizeof(format::ExternalInputHeader)});
     if (recordBytes != 0)
@@ -127,6 +136,7 @@ Status RenderGraphExternalInput::Publish(rhi::DeviceHandle device,
     candidate->Capacity = description.Capacity;
     candidate->ActiveCount = description.ActiveCount;
     candidate->Revision = description.Revision;
+    candidate->IsPlaceholder = isPlaceholder;
     mPublication = Move(candidate);
     return created;
 }

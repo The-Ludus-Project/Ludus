@@ -2812,7 +2812,7 @@ Status RenderGraph::BindEmptyExternalInputs() noexcept
         {
             const format::ExternalInput& declared = state.ExternalInputs[input];
             RenderGraphExternalInput empty;
-            const Status published = empty.Publish(
+            const Status published = empty.publish(
                 state.Device,
                 {
                     .Target = state.Target,
@@ -2821,12 +2821,12 @@ Status RenderGraph::BindEmptyExternalInputs() noexcept
                     .Capacity = declared.Count,
                     .Revision = internal::EMPTY_EXTERNAL_INPUT_REVISION,
                     .Records = {},
-                });
+                },
+                true);
             if (IsAccepted(published) == false)
             {
                 return published;
             }
-            empty.mPublication->IsPlaceholder = true;
             requested = empty.mPublication;
         }
         const Status ready = rhi::GetStatus(state.Device, requested->Buffer);

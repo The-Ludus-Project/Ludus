@@ -208,6 +208,21 @@ bool WorldDataRenderFeed::offer(Input& inoutInput, renderer::RenderGraphActivati
 
 bool WorldDataRenderFeed::Advance(rhi::DeviceHandle device, renderer::RenderGraphActivation& inoutActivation)
 {
+    for (Input& input : mInputs)
+    {
+        if (input.IsPublished == false)
+        {
+            publish(input, device);
+        }
+    }
+    // Stage all inputs before changing any bindings. A slow upload holds the whole extraction.
+    for (const Input& input : mInputs)
+    {
+        if (input.Publication.GetStatus() != rhi::RasterStatus::Ready)
+        {
+            return false;
+        }
+    }
     bool hasOffered = false;
     if (mHasRemovedInput == true)
     {
@@ -224,21 +239,26 @@ bool WorldDataRenderFeed::Advance(rhi::DeviceHandle device, renderer::RenderGrap
     mGeneration = generation;
     for (Input& input : mInputs)
     {
-        if (input.IsPublished == false)
-        {
-            publish(input, device);
-        }
-        if (input.Publication.GetStatus() != rhi::RasterStatus::Ready)
-        {
-            continue;
-        }
         // A new drawing generation can read, or refuse, what the previous one did not.
         if (input.IsOffered == false || hasNewGeneration == true)
         {
+            input.IsOffered = false;
             hasOffered = offer(input, inoutActivation) == true || hasOffered == true;
         }
     }
     return hasOffered;
+}
+
+bool WorldDataRenderFeed::CanUpdate() const noexcept
+{
+    for (const Input& input : mInputs)
+    {
+        if (input.IsOffered == false)
+        {
+            return false;
+        }
+    }
+    return mHasRemovedInput == false;
 }
 
 bool WorldDataRenderFeed::HasPendingWork() const noexcept

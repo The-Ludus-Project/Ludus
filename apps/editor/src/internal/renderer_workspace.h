@@ -886,6 +886,7 @@ private:
     /// Mark the canvas nodes whose input starts with prefix.
     void addWorldDataNotes(const QString& prefix, QMap<QString, RenderGraphScriptNote>& inoutNotes) const;
     void publishWorldData();
+    void syncWorldDataPoses(const RenderScene& scene);
     void refreshWorldDataStates();
     void setupSceneParticipation();
     /// Select the Scene node that feeds the drawing graph; false with the reason in the panel.

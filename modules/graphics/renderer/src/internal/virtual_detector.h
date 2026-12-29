@@ -18,6 +18,7 @@ struct DetectorScene final
     BorrowedView<const AnalyticSurface> Surfaces;
     VirtualDetector Detector{};
     VirtualDetectorSource Source{};
+    uint32 EdgeMask = ~uint32{0};
 };
 struct DetectorSample final
 {
@@ -26,6 +27,7 @@ struct DetectorSample final
     WaveField DiffractedField{};
     bool IsDirectVisible = false;
     bool HasBlockedPath = false;
+    bool HasOmittedEdges = false;
 };
 /// Evaluate all paths of one coherent group at this receiver. Borrows the frozen mesh hierarchy for the call.
 [[nodiscard]] DetectorSample MeasureDetectorPoint(const DetectorScene& scene, math::Vector3d receiverWorld) noexcept;

@@ -316,6 +316,34 @@ TEST_CASE("An optical object follows its hinge", "[editor][world-data]")
     CHECK(qAbs(origin[1].toDouble() - 1) < 1e-6);
 }
 
+TEST_CASE("A flipped knife keeps its transform axes and follows the presented pose",
+          "[editor][world-data][moving-knife]")
+{
+    PreviewFixture fixture;
+    fixture.Entry.Selection.Kind = QStringLiteral("halfPlane");
+    fixture.Entry.Mappings[1].Source = QStringLiteral("analyticSurface.coveredDirectionWorld");
+    REQUIRE(fixture.Refresh() == true);
+    REQUIRE(fixture.Preview.GetSnapshot().ActiveCount == 2);
+    const auto getDirection = [&]() { return fixture.Preview.GetRow(0).Values[1]; };
+    CHECK(getDirection().startsWith(QStringLiteral("(1,")) == true);
+
+    fixture.World.SetProperty(fixture.World.Left,
+                              fixture.Entry.Selection.Component,
+                              QStringLiteral("flipCoveredSide"),
+                              true);
+    REQUIRE(fixture.Refresh() == true);
+    CHECK(getDirection().startsWith(QStringLiteral("(-1,")) == true);
+    ludus::foundation::math::Affine3 presented;
+    presented.Columns[0] = {0, 1, 0};
+    presented.Columns[1] = {-1, 0, 0};
+    fixture.Poses.insert(fixture.World.Left, presented);
+    REQUIRE(fixture.Refresh() == true);
+    CHECK(getDirection().split(QLatin1Char(',')).at(1).toDouble() == -1);
+    fixture.Entry.Mappings[1].Source = QStringLiteral("pose.axis-x");
+    REQUIRE(fixture.Refresh() == true);
+    CHECK(getDirection().split(QLatin1Char(',')).at(1).toDouble() == 1);
+}
+
 TEST_CASE("Entities without a mesh give their authored pose", "[editor][world-data]")
 {
     PreviewFixture fixture(QStringLiteral("Cube"));
