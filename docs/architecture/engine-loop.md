@@ -455,6 +455,12 @@ now provides three pieces of that contract.
   token for each slot. [RasterViewport](../../modules/graphics/renderer/src/viewport.cpp)
   uses it to publish an output only after a successful frame.
 
+A producer whose frame is one self-contained pass does not need a recording.
+The Editor's [depth readback](../../apps/editor/src/render_target_reader.cpp)
+compiles its packing pass as an ordered graph. `rhi::ExecuteOrderedGraph`
+reserves the submission before it opens a frame, so a refusal keeps the
+compiled graph for the next poll and leaves the device free for other producers.
+
 **Remaining work.** [Editor render preview](../../apps/editor/src/render_preview.cpp)
 still detects an open shadow frame and retries `EndFrame` directly. It also
 tracks when to re-enter `RasterViewport::Render` for a retained recording.

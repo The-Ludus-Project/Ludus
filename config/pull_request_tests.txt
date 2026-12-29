@@ -68,6 +68,7 @@ ludus_editor_scene_publication
 ludus_editor_spacing_lint
 ludus_editor_terrain_probe
 ludus_editor_terrain_stream
+ludus_editor_texture_readback_tests
 ludus_editor_ui_settings_tests
 ludus_editor_voxel_edits
 ludus_editor_world_ambience
