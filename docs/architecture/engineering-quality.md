@@ -392,7 +392,7 @@ live priority and status. These are proposed acceptance targets.
 | [#4267 Required health](https://github.com/The-Ludus-Project/Ludus/issues/4267) · CI and branch administrator | Audit provider and context drift. Target zero ordinary merges with a known red decision, zero false blocks in replay and p95 under five minutes from a changed failure set to refreshed results. Measure unknown and stale results separately. |
 | [#4268 Consistent outcomes](https://github.com/The-Ludus-Project/Ludus/issues/4268) · CI | Compare old and new results over 20 captures. Require every difference explained, no capacity-only rejection and no lost independent failure. Disable the new report on disagreement before switching any decisions. |
 | [#4269 WebAssembly pilot](https://github.com/The-Ludus-Project/Ludus/issues/4269) · Editor and web | Try real changed translation units with the pinned Qt kit. Require the #4149 failure and #4234 pass. Report missing generated inputs and uncovered header edits explicitly. |
-| [#4270 Earlier LUSL feedback](https://github.com/The-Ludus-Project/Ludus/issues/4270) · shader tooling | Reuse the candidate compiler, formatter rules and repository test. Compare paths and diagnostics with the full test. Keep a local command if CI setup outweighs the time saved. |
+| [#4270 Earlier LUSL feedback](https://github.com/The-Ludus-Project/Ludus/issues/4270) · shader tooling | Reuse the candidate compiler, formatter rules and repository test. Compare paths and diagnostics with the full test. **Decision:** [keep the CI check](#early-lusl-formatting-results). Review enforcement separately. |
 | [#4271 Scheduled repeat study](https://github.com/The-Ludus-Project/Ludus/issues/4271) · CI | Replay 20 captures. Reject deferral if it delays a newly actionable failure or worsens p95 merge-to-promotion. Count saved runner minutes only for jobs actually avoided in the model. |
 
 For each PR pilot, collect at least 20 applicable runs over at least two
@@ -410,6 +410,72 @@ and leave missing merge times unknown. Keep the one-off Slang oracle
 investigation in [#3548](https://github.com/The-Ludus-Project/Ludus/issues/3548)
 and the offline sanitizer ordering trial in [#2530](https://github.com/The-Ludus-Project/Ludus/issues/2530).
 Neither warrants a broader retry or a smaller test inventory.
+
+#### Early LUSL formatting results
+
+**Keep the check in the Editor job, and keep it advisory for now.** For
+[#4270](https://github.com/The-Ludus-Project/Ludus/issues/4270), it agreed
+with the full test in every hosted comparison and stayed within the cost
+targets. Authors have not yet acted on the warning before the job ended, so
+the time saved below is available but not realized.
+
+The [recorded jobs](../development/evidence/lusl-early-format.csv) are the 217
+integration **Editor, shader worker and unit tests** jobs with this step in
+completed runs created from 2026-12-27 21:17 through 2026-12-29 15:36 UTC. Four
+stopped before the step. A PR is *applicable* when it changes LUSL sources,
+styles or templates, `tools/luslc` or `modules/tooling/shader_language`. p95
+is nearest rank. The CSV gives seconds: `wait` before the job starts, `early_at`
+and `full_at` from job start, `build` and `check` as durations.
+
+| Measurement | Applicable | All |
+| --- | ---: | ---: |
+| Jobs that ran the check / PRs | 80 / 28 | 213 / 112 |
+| Compared with the full `luslc_tests` result / PRs | 66 / 28 | 188 / 112 |
+| Both passed / both failed | 60 / 6 | 182 / 6 |
+| Missed failures / false alarms | 0 / 0 | 0 / 0 |
+| Queue delay before the job, median / p95 | 22 min / 121 min | 23 min / 118 min |
+| Job start to early result, median / p95 | 137 s / 171 s | 138 s / 179 s |
+| Job start to full result, median / p95 | 35.6 min / 51.1 min | 33.6 min / 51.1 min |
+| Compiler build and check, median / p95 / maximum | 2.0 s / 7.8 s / 12.7 s | 1.7 s / 7.5 s / 28.6 s |
+| Total runner time in the step | 4.3 min | 10.0 min |
+
+The step time is an upper bound on added wall time, because the full build
+reuses the compiler. The check alone took at most 0.56 s. The jobs restore the
+compiler cache. A cold local build and check took 10.2 s on four cores after
+`./init.sh`, and an unchanged repeat took 0.4 s.
+
+**Failures.** Nine jobs from seven PRs failed the early check. Six also reached
+the full test, which named the same files 26 to 52 minutes later (median 35).
+
+| PR and job | Early result (s) | Full result (s) | Job outcome |
+| --- | ---: | ---: | --- |
+| #4374 [161442621969](https://github.com/The-Ludus-Project/Ludus/actions/runs/52198949301/job/161442621969) | 121 | 2329 | Formatting only |
+| #4417 [161583489231](https://github.com/The-Ludus-Project/Ludus/actions/runs/52250936840/job/161583489231) | 130 | 3223 | Formatting only |
+| #4389 [161613906459](https://github.com/The-Ludus-Project/Ludus/actions/runs/52259494207/job/161613906459) | 145 | — | Superseded by a push |
+| #4389 [161628781947](https://github.com/The-Ludus-Project/Ludus/actions/runs/52262689445/job/161628781947) | 132 | 2338 | Formatting only |
+| #4429 [161650165253](https://github.com/The-Ludus-Project/Ludus/actions/runs/52271402546/job/161650165253) | 125 | 2090 | Formatting only |
+| #4447 [162021043283](https://github.com/The-Ludus-Project/Ludus/actions/runs/52378081829/job/162021043283) | 164 | — | Editor compile error |
+| #4465 [162115478517](https://github.com/The-Ludus-Project/Ludus/actions/runs/52408751180/job/162115478517) | 169 | — | Superseded by a push |
+| #4465 [162118397818](https://github.com/The-Ludus-Project/Ludus/actions/runs/52409569591/job/162118397818) | 194 | 2074 | Formatting only |
+| #4473 [162262964024](https://github.com/The-Ludus-Project/Ludus/actions/runs/52452811664/job/162262964024) | 135 | 1677 | Formatting only |
+
+**The warning is easy to miss.** No PR received a repairing push while its
+failing job was still running. #4389 and #4465 each received a push about two
+minutes after the warning, and the new head failed on the same file. An
+advisory step leaves the job without a failed status until the full test runs.
+
+**Enforcement needs its own review.** Failing the job at this step would have
+reported the error in its status and released about 4.5 hours of runner time
+over the nine jobs. It would also have hidden the unrelated compile error in
+#4447 until the next push. Compare that loss with the time saved before
+removing `continue-on-error`. The full test stays required in either case.
+
+**Limits.** The hosted window covers two days, not the two weeks set above. The
+[earlier replay](https://github.com/The-Ludus-Project/Ludus/pull/4331) of 26 jobs
+from December 11 to 27 found the same agreement but estimated its times. The 14
+applicable jobs without a full result are 13 cancelled jobs and #4447, and they
+are not counted as agreement. Applicability uses each PR's complete file list,
+not the files in each push.
 
 #### Linux sanitizer ordering replay
 
