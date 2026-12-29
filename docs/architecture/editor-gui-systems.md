@@ -1687,11 +1687,12 @@ root configurations supply diagnostic views. See the [canonical workflow and pro
 Redesign around the active document, using the
 [interaction contract](editor-interaction-design.md). Native hosts keep normal
 OS window decoration and platform menu conventions. Browser hosts use an app
-container without a simulated OS title bar. One compact application/context row
-exposes project, document, save state and useful actions. The central task gets
+container without a simulated OS title bar. One compact application row,
+the same on every document tab, exposes project, document, save state and useful
+actions. The central task gets
 space before optional inspector and diagnostics panels.
 
-Keep common actions visible in a stable menu or contextual strip as well as
+Keep common actions visible in a stable menu or toolbar row as well as
 shortcuts/context menus. Place frequent context actions near their work; advanced
 options and infrequent panels can be disclosed. Do not shuffle action positions
 based on live usage metrics. Narrow containers switch secondary panels to tabs or

@@ -40,6 +40,10 @@ target_link_libraries(character_demo_simulation
     PRIVATE Ludus::FoundationLogging Ludus::FoundationParsingJson)
 character_demo_configure(character_demo_simulation)
 
+if(BUILD_TESTING)
+    find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
+endif()
+
 if(BUILD_TESTING OR LUDUS_CHARACTER_HEADLESS)
     add_executable(character_demo_qualification src/qualification.cpp src/pose_ranges.cpp src/palette_blocks.cpp)
     target_compile_definitions(character_demo_qualification PRIVATE "LUDUS_CHARACTER_ASSETS=\"${character_assets}\"")
@@ -54,6 +58,11 @@ if(BUILD_TESTING OR LUDUS_CHARACTER_HEADLESS)
 endif()
 
 if(LUDUS_BUILD_TESTS AND COMMAND ludus_enable_test_exceptions)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME character_demo_profile_report COMMAND "${Python3_EXECUTABLE}" -O
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_profile_skinning.py")
+        set_tests_properties(character_demo_profile_report PROPERTIES LABELS "unit;animation" TIMEOUT 30)
+    endif()
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(character_demo_tests tests/character_motion_tests.cpp tests/animation_edit_tests.cpp tests/lod_deformation_tests.cpp
         tests/mesh_simplifier.cpp)
@@ -80,9 +89,9 @@ ludus_compile_renderer_shaders(TARGET character_demo_scene SHADERS renderer_flat
 ludus_compile_shader(TARGET character_demo_scene NAME motion_view
     SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/shaders/motion_view.lusl" VERTEX VertexMain FRAGMENT FragmentMain RASTER)
 
-add_executable(character_demo src/main.cpp src/character_capture.cpp src/character_window.cpp)
+add_executable(character_demo src/main.cpp src/character_capture.cpp src/character_window.cpp src/skinning_profile.cpp)
 target_compile_definitions(character_demo PRIVATE "LUDUS_CHARACTER_ASSETS=\"${character_assets}\"")
-target_link_libraries(character_demo PRIVATE character_demo_scene Ludus::GameplayWorld Ludus::Input Ludus::Platform
+target_link_libraries(character_demo PRIVATE character_demo_scene Ludus::FoundationParsingJson Ludus::GameplayWorld Ludus::Input Ludus::Platform
     Ludus::PlatformPacing Ludus::FoundationFilesystem Ludus::FoundationLogging Ludus::FoundationThreading
     Ludus::FoundationTime)
 character_demo_configure(character_demo)
@@ -92,6 +101,12 @@ if(BUILD_TESTING)
     set(character_capture "${CMAKE_CURRENT_BINARY_DIR}/capture")
     file(MAKE_DIRECTORY "${character_capture}")
     add_test(NAME character_demo_capture COMMAND character_demo --capture "${character_capture}")
-    set_tests_properties(character_demo_capture PROPERTIES LABELS "renderer;gpu;animation" TIMEOUT 300
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME character_demo_skinning_profile COMMAND "${Python3_EXECUTABLE}" -O
+            "${CMAKE_CURRENT_SOURCE_DIR}/profile_skinning.py" "$<TARGET_FILE:character_demo>")
+    else()
+        add_test(NAME character_demo_skinning_profile COMMAND character_demo --profile-skinning "${character_capture}")
+    endif()
+    set_tests_properties(character_demo_capture character_demo_skinning_profile PROPERTIES LABELS "renderer;gpu;animation" TIMEOUT 300
         SKIP_RETURN_CODE 77)
 endif()

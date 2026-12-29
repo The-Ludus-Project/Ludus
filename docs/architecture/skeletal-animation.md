@@ -10,8 +10,8 @@ implemented in `modules/animation` and, for skinning, the renderer; see
 [A2 ACL cooker and runtime decoder](#a2-acl-cooker-and-runtime-decoder),
 [A3 compiled pose plans](#a3-compiled-pose-plans),
 [A4 native modifiers](#a4-native-modifiers) and
-[A5 skinned character and demo](#a5-skinned-character-and-demo). The
-animation editor remains future work. The
+[A5 skinned character and demo](#a5-skinned-character-and-demo). The editor
+can [edit the A5 take](#editing-the-a5-take). The
 [Gems review](skeletal-animation-gems-review.md) records the initial design,
 consulted chapters, and revisions incorporated here.
 [World Demo](../examples/world-demo.md#player-melee-pose) (`ludus_world_demo`)
@@ -917,6 +917,11 @@ callbacks must retire before code unload, following the existing
 [live-reload contract](project-live-reload.md).
 
 ## Implementation and acceptance
+
+The [phone performance capture roadmap](phone-performance-capture.md#delivery-plan)
+extends this work with offline pose estimation and target-specific baking.
+Its [motion transfer tests](phone-performance-capture.md#transfer-and-edit-motion)
+measure foot and hand contacts on a second build.
 
 Keep the public API small. Proposed operation families are validate/bind assets,
 prepare an instance with declared capacities, prepare/commit control, evaluate a

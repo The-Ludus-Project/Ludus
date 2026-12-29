@@ -85,22 +85,6 @@ void WriteFindings(const environment_pack::PackFindings& findings) noexcept
     }
 }
 
-/// Print an operation's findings and return whether it succeeded.
-[[nodiscard]] bool ReportStatus(environment_pack::PackStatus status,
-                                const environment_pack::PackFindings& findings) noexcept
-{
-    WriteFindings(findings);
-    if (status == environment_pack::PackStatus::AllocationFailed)
-    {
-        WriteAll(2, "pack: memory is unavailable\n");
-    }
-    else if (status == environment_pack::PackStatus::InvalidArgument)
-    {
-        WriteAll(2, "pack: too many libraries\n");
-    }
-    return status == environment_pack::PackStatus::Success;
-}
-
 void WritePackName(const environment_pack::PackIdentifier& id, const environment_pack::PackVersion& version) noexcept
 {
     const environment_pack::PackVersionText text = environment_pack::FormatPackVersion(version);
@@ -128,7 +112,7 @@ void WritePackName(const environment_pack::PackIdentifier& id, const environment
             // The root is only read for project overrides, which this selection has none of.
             const environment_pack::PackStatus status =
                 environment_pack::ResolveEnvironment(entry.Root.GetView(), project, library, resolution, findings);
-            const bool isResolved = ReportStatus(status, findings);
+            const bool isResolved = ReportPackStatus(status, findings);
             WritePackName(entry.Manifest.Id, entry.Manifest.Version);
             WriteAll(1, " ");
             WriteAll(1, profile.GetView());
@@ -144,8 +128,8 @@ void WritePackName(const environment_pack::PackIdentifier& id, const environment
 {
     environment_pack::EnvironmentProjectSource source{};
     environment_pack::PackFindings findings{};
-    if (ReportStatus(environment_pack::ReadEnvironmentProjectSource(arguments.Project, source, findings), findings) ==
-        false)
+    if (ReportPackStatus(environment_pack::ReadEnvironmentProjectSource(arguments.Project, source, findings),
+                         findings) == false)
     {
         return EXIT_FAILED;
     }
@@ -157,7 +141,7 @@ void WritePackName(const environment_pack::PackIdentifier& id, const environment
         return EXIT_FAILED;
     }
     environment_pack::EnvironmentResolution resolution{};
-    if (ReportStatus(
+    if (ReportPackStatus(
             environment_pack::ResolveEnvironment(arguments.Project, source.Project, library, resolution, findings),
             findings) == false)
     {
@@ -166,8 +150,8 @@ void WritePackName(const environment_pack::PackIdentifier& id, const environment
     const environment_pack::EnvironmentInstallMode mode = arguments.Command == "install"
                                                               ? environment_pack::EnvironmentInstallMode::Publish
                                                               : environment_pack::EnvironmentInstallMode::Check;
-    if (ReportStatus(environment_pack::InstallEnvironment(arguments.Project, resolution, nullptr, mode, findings),
-                     findings) == false)
+    if (ReportPackStatus(environment_pack::InstallEnvironment(arguments.Project, resolution, nullptr, mode, findings),
+                         findings) == false)
     {
         return EXIT_FAILED;
     }
@@ -185,6 +169,21 @@ void WritePackName(const environment_pack::PackIdentifier& id, const environment
 }
 } // namespace
 
+bool ReportPackStatus(content::environment_pack::PackStatus status,
+                      const content::environment_pack::PackFindings& findings) noexcept
+{
+    WriteFindings(findings);
+    if (status == environment_pack::PackStatus::AllocationFailed)
+    {
+        WriteAll(2, "pack: memory is unavailable\n");
+    }
+    else if (status == environment_pack::PackStatus::InvalidArgument)
+    {
+        WriteAll(2, "pack: too many libraries\n");
+    }
+    return status == environment_pack::PackStatus::Success;
+}
+
 int RunPack(int argc, char** argv) noexcept
 {
     PackArguments arguments{};
@@ -194,8 +193,8 @@ int RunPack(int argc, char** argv) noexcept
     }
     environment_pack::EnvironmentPackLibrary library{};
     environment_pack::PackFindings findings{};
-    if (ReportStatus(environment_pack::LoadEnvironmentPackLibrary(arguments.Libraries.AsView(), library, findings),
-                     findings) == false)
+    if (ReportPackStatus(environment_pack::LoadEnvironmentPackLibrary(arguments.Libraries.AsView(), library, findings),
+                         findings) == false)
     {
         return EXIT_FAILED;
     }

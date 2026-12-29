@@ -1,7 +1,11 @@
 #pragma once
+#include <ludus/foundation/base/config.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
+#if defined(LUDUS_PLATFORM_WEB)
+#    include <emscripten.h>
+#endif
 // Public-only fixture: one shared quad, an offscreen emitter and a perpendicular
 // diffuse wall. Reused by installed SDK capture and real native/oracle comparison.
 namespace ludus::qa
@@ -38,6 +42,9 @@ inline rhi::RasterStatus BuildL6Snapshot(rr::Renderer& renderer,
     const auto meshStarted = time::NowTicks();
     while (status == S::Pending && time::NowTicks() - meshStarted < 10 * time::NANOSECONDS_PER_SECOND)
     {
+#if defined(LUDUS_PLATFORM_WEB)
+        emscripten_sleep(1);
+#endif
         status = renderer.GetStatus(mesh);
     }
     if (status != S::Ready)
@@ -63,6 +70,9 @@ inline rhi::RasterStatus BuildL6Snapshot(rr::Renderer& renderer,
         const auto materialStarted = time::NowTicks();
         while (status == S::Pending && time::NowTicks() - materialStarted < 10 * time::NANOSECONDS_PER_SECOND)
         {
+#if defined(LUDUS_PLATFORM_WEB)
+            emscripten_sleep(1);
+#endif
             status = renderer.GetStatus(materials[i]);
         }
         if (status != S::Ready)

@@ -456,6 +456,14 @@ TerrainRenderStatus TerrainLodHierarchy::TryBuild(uint32 patchesX,
             }
         }
     }
+    // One draw may bound commands anywhere in the buffer, and a draw's index range holds whole triangles.
+    while (next.mIndices.GetSize() % (2 * TRIANGLE_CORNERS) != 0)
+    {
+        if (next.mIndices.TryAdd(uint16{0}) == false)
+        {
+            return TerrainRenderStatus::AllocationFailed;
+        }
+    }
     if (next.appendNode(0, 0, patchesX, static_cast<uint32>(patches.GetSize() / patchesX)) == false)
     {
         return TerrainRenderStatus::AllocationFailed;

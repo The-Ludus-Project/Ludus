@@ -96,6 +96,7 @@ option(LUDUS_BUILD_NETWORK_QUALIFICATION "Build the N5 browser interoperability 
 option(LUDUS_BUILD_WEB_AUDIO "Build the isolated shared-memory browser audio package" OFF)
 option(LUDUS_BUILD_WEB_PROBES "Build browser feasibility probes" ON)
 option(LUDUS_BUILD_WEB_EDGE_PARITY "Build the browser edge record parity probe, which needs the host shader tools" OFF)
+option(LUDUS_BUILD_WEB_REFERENCE_PARITY "Build the RT1 browser parity probe with the host shader tools" OFF)
 include(EngineInitOptions)
 include(EngineEditorOptions)
 if(LUDUS_BUILD_BEHAVIOR)
@@ -635,6 +636,9 @@ add_subdirectory(modules/gameplay/wildlife)
 add_subdirectory(modules/content/procedural/ambience)
 # Shared socket assembly, wardrobe binding resolution and chassis validation (P3); Core and Math.
 add_subdirectory(modules/content/procedural/spatial)
+# Cooked regional plan contract and its planner-free runtime reader (P5); native and web.
+add_subdirectory(modules/content/plan_format)
+add_subdirectory(modules/content/region_tiles)
 # Modular assembly stages on the procedural executor (P1); Foundation-only, native and web.
 add_subdirectory(modules/content/procedural/architecture)
 # Stored-block PNG encoder shared by the human exporter and sequence capture.
@@ -692,6 +696,7 @@ if(EMSCRIPTEN)
         add_subdirectory(tools/web-rhi-probe)
         add_subdirectory(tools/web-frame-probe)
         add_subdirectory(tools/web-platform-probe)
+        add_subdirectory(tools/ui-scroll-trials EXCLUDE_FROM_ALL)
         add_subdirectory(tools/web-foundation-probe)
         add_subdirectory(tools/web-math-probe)
         add_subdirectory(tools/web-localization-probe)
@@ -701,8 +706,12 @@ if(EMSCRIPTEN)
         add_subdirectory(tools/web-voxel-probe)
         add_subdirectory(tools/web-catch2)
         add_subdirectory(tools/web-render-variables-probe)
+        add_subdirectory(tools/web-region-probe)
         if(LUDUS_BUILD_WEB_EDGE_PARITY)
             add_subdirectory(tools/web-edge-parity-probe)
+        endif()
+        if(LUDUS_BUILD_WEB_REFERENCE_PARITY)
+            add_subdirectory(tools/web-reference-parity-probe)
         endif()
         add_subdirectory(tools/web-observability-probe)
     endif()
@@ -789,6 +798,7 @@ endif()
 if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST)
     set(character_demo_install "${CMAKE_INSTALL_DATADIR}/Ludus/examples/character-demo")
     install(FILES examples/character-demo/CMakeLists.txt examples/character-demo/CMakePresets.json
+        examples/character-demo/profile_skinning.py
         DESTINATION "${character_demo_install}")
     install(DIRECTORY examples/character-demo/src examples/character-demo/shaders
         DESTINATION "${character_demo_install}")
@@ -894,7 +904,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralSpatial ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu PhysicalCameraSource SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter SpriteFormat SpriteAtlas SpriteAtlasWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain GameplayTerrain GameplayPhysics WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience GameplayWildlife VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging WorldData PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralSpatial ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu PhysicalCameraSource SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter SpriteFormat SpriteAtlas SpriteAtlasWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain GameplayTerrain GameplayPhysics WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience GameplayWildlife VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging WorldData PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent PlanFormat RegionTiles)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
@@ -916,7 +926,7 @@ if(LUDUS_BUILD_UNICODE)
     ludus_sdk_register_dependency(ICU4C "78.3" "Unicode-3.0" bundled)
 endif()
 if(NOT EMSCRIPTEN)
-    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication WorldPreparation GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
+    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication WorldPreparation WorldBoundaries GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
         ludus_sdk_register_component(${_component})
         ludus_sdk_register_feature(${_component})
     endforeach()
@@ -927,7 +937,7 @@ if(NOT EMSCRIPTEN)
         ludus_sdk_register_feature(ShaderDevelopment)
     endif()
 else()
-    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication WorldPreparation GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
+    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication WorldPreparation WorldBoundaries GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
         ludus_sdk_register_component(${_component})
         ludus_sdk_register_feature(${_component})
     endforeach()
@@ -1075,6 +1085,7 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_graph_stage_cache.py
     scripts/python/ludus_tools/render_graph_sampled_resources.py
     scripts/python/ludus_tools/render_graph_execution.py
+    scripts/python/ludus_tools/render_graph_executors.py
     scripts/python/ludus_tools/render_graph_pipeline.py scripts/python/ludus_tools/render_graph_options.py scripts/python/ludus_tools/render_graph_ray.py
     scripts/python/ludus_tools/render_graph_ray_invocation.py scripts/python/ludus_tools/render_graph_query_slots.py scripts/python/ludus_tools/render_graph_query_catalog.py
     scripts/python/ludus_tools/render_graph_metal_ray.py

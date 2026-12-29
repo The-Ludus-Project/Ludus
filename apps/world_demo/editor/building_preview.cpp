@@ -1,6 +1,7 @@
 #include "internal/building_preview.h"
 #include "building/building_world.h"
 #include "building/courtyard.h"
+#include "internal/plan_grid.h"
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/time/time.hpp>
@@ -9,7 +10,6 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QHBoxLayout>
-#include <QHeaderView>
 #include <QLabel>
 #include <QListWidget>
 #include <QPalette>
@@ -27,7 +27,6 @@ constexpr int MINIMUM_HEIGHT = 586;
 constexpr int FLOOR_ROWS = 2;
 constexpr int PLAN_ROWS = ROWS + FLOOR_ROWS;
 constexpr int CHECK_WIDTH = 160;
-constexpr int CELL_PADDING = 12;
 constexpr uint64 NS_PER_MS = 1000000;
 
 enum class Example : foundation::uint8
@@ -69,34 +68,6 @@ QString GetEvidence(Clearance check)
     return {};
 }
 
-QTableWidget* MakeGrid(QWidget& inoutParent)
-{
-    QTableWidget* grid = new QTableWidget(PLAN_ROWS, COLUMNS, &inoutParent);
-    grid->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    grid->setSelectionMode(QAbstractItemView::NoSelection);
-    grid->verticalHeader()->hide();
-    for (int x = 0; x < COLUMNS; ++x)
-    {
-        grid->setHorizontalHeaderItem(x, new QTableWidgetItem(QString::number(x)));
-    }
-    grid->horizontalHeader()->setMinimumSectionSize(grid->fontMetrics().horizontalAdvance(QStringLiteral("00")) +
-                                                    CELL_PADDING);
-    grid->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    grid->verticalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    return grid;
-}
-
-void Put(QTableWidget& inoutGrid, int row, int column, const QString& label, QPalette::ColorRole role)
-{
-    QTableWidgetItem* item = new QTableWidgetItem(label);
-    item->setToolTip(label);
-    item->setTextAlignment(Qt::AlignCenter);
-    item->setBackground(inoutGrid.palette().brush(role));
-    item->setForeground(
-        inoutGrid.palette().brush(role == QPalette::Highlight ? QPalette::HighlightedText : QPalette::Text));
-    inoutGrid.setItem(row, column, item);
-}
-
 void DrawSlot(QTableWidget& inoutGrid, const FacadeSlot& slot)
 {
     const int row = PLAN_ROWS - 1 - slot.Floor;
@@ -105,7 +76,7 @@ void DrawSlot(QTableWidget& inoutGrid, const FacadeSlot& slot)
         inoutGrid.setSpan(row, slot.Start.X, 1, slot.Width);
     }
     const QString label = QStringLiteral("%1 · %2").arg(slot.Identity.Slot).arg(slot.Module);
-    Put(inoutGrid, row, slot.Start.X, label, slot.Sill == 0 ? QPalette::AlternateBase : QPalette::Highlight);
+    PutPlanCell(inoutGrid, row, slot.Start.X, label, slot.Sill == 0 ? QPalette::AlternateBase : QPalette::Highlight);
     inoutGrid.item(row, slot.Start.X)
         ->setToolTip(QStringLiteral("Facade %1, slot %2, sill %3 cm")
                          .arg(slot.Identity.Span)
@@ -462,7 +433,7 @@ private:
                         role = door.Id == selected ? QPalette::Highlight : QPalette::Midlight;
                     }
                 }
-                Put(*mPlan, z, x, label, role);
+                PutPlanCell(*mPlan, z, x, label, role);
                 mPlan->item(z, x)->setToolTip(
                     QStringLiteral("Page %1, room %2, module %3").arg(cell.Page.X).arg(cell.Room).arg(cell.Module));
             }
@@ -486,11 +457,11 @@ private:
             }
             else
             {
-                Put(*mWorld,
-                    shape.Start.Z,
-                    shape.Start.X,
-                    QString::number(shape.Module),
-                    shape.Module == TIMBER ? QPalette::Midlight : QPalette::Base);
+                PutPlanCell(*mWorld,
+                            shape.Start.Z,
+                            shape.Start.X,
+                            QString::number(shape.Module),
+                            shape.Module == TIMBER ? QPalette::Midlight : QPalette::Base);
             }
         }
     }
@@ -505,8 +476,8 @@ private:
     QLabel* mDetail = new QLabel(this);
     QLabel* mTrial = new QLabel(this);
     QListWidget* mChecks = new QListWidget(this);
-    QTableWidget* mPlan = MakeGrid(*this);
-    QTableWidget* mWorld = MakeGrid(*this);
+    QTableWidget* mPlan = MakePlanGrid(*this, PLAN_ROWS, COLUMNS);
+    QTableWidget* mWorld = MakePlanGrid(*this, PLAN_ROWS, COLUMNS);
     foundation::time::Timestamp mStarted;
     int mWrong = 0;
     TrialStep mStep = TrialStep::Inactive;
