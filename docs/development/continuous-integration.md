@@ -1234,8 +1234,11 @@ On integration PRs the **Editor, shader worker and unit tests** job builds
 `luslc` first in the configured build tree. **Check LUSL formatting early
 (advisory)** reports failures before the full build, which reuses the target.
 The required `luslc_tests` in the quick suite repeats the same repository
-check. Follow the [pilot criteria](../architecture/engineering-quality.md#reliability-backlog-and-decision-criteria)
-to compare hosted cost and diagnostics before changing enforcement.
+check. An early failure does not fail the job until that test runs, so read the
+advisory step's log or its **LUSL formatting** warning a few minutes after the
+job starts. The [hosted results](../architecture/engineering-quality.md#early-lusl-formatting-results)
+record its cost, its agreement with the full test and what to review before
+changing enforcement.
 
 ### Quick pull-request tests
 
