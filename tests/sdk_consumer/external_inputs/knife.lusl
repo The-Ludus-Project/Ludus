@@ -15,7 +15,7 @@ float32x3 MeasureKnife(in SceneContext scene, in RayLaunch launch, inout RayQuer
         for (uint32 row = 0; row < resources.Edges.GetActiveCount(); ++row)
         {
             KnifeEdgeData edge = resources.Edges.Load(row);
-            if (TrySelectDetectorKnife(scene = scene, originWorld = edge.OriginWorld, directionWorld = edge.DirectionWorld,
+            if (TrySelectDetectorKnife(scene                 = scene, originWorld = edge.OriginWorld, directionWorld = edge.DirectionWorld,
                                        coveredDirectionWorld = edge.CoveredDirectionWorld, inoutEdgeMask <=> mask) == false)
             {
                 isValid = false;
@@ -26,8 +26,8 @@ float32x3 MeasureKnife(in SceneContext scene, in RayLaunch launch, inout RayQuer
             detector.Status = SceneDetectorStatus::QueryFailure;
         }
         float32x3 positionWorld = GetSceneDetectorSamplePosition(detector, index, 0);
-        SceneDetectorSample measured = MeasureSelectedDetectorPoint(scene = scene, queries <=> queries, detector = detector,
-                                                                     receiverWorld = positionWorld, edgeMask = mask);
+        SceneDetectorSample measured = MeasureSelectedDetectorPoint(scene         = scene, queries <=> queries, detector = detector,
+                                                                    receiverWorld = positionWorld, edgeMask = mask);
         ApplySceneDetectorResponse(detector = detector, cellIndex = index, cellSample = 0, inoutSample <=> measured);
         SceneDetectorCellSum sum = 0;
         AddSceneDetectorSample(inoutSum <=> sum, sample = measured);
