@@ -90,8 +90,12 @@ RETRY_DEFERRAL_SECONDS = 30 * 60
 # Below the retry job's 360-minute limit, so it reports instead of timing out.
 RETRY_LIMIT_SECONDS = 330 * 60
 # How long the retry job waits for a newer tick to finish capturing before it leaves
-# develop to that tick. RETRY_LIMIT_SECONDS plus this stays below the job limit.
+# develop to that tick. RETRY_LIMIT_SECONDS plus this and appearance polling stays below the job limit.
 HELD_BATCH_LIMIT_SECONDS = 15 * 60
+# A dispatched run appears in the listing after a moment. Waiting for it keeps a
+# concurrent starter or retry evaluation from requesting another batch.
+APPEARANCE_INTERVAL_SECONDS = 5
+MAX_APPEARANCE_POLLS = 12
 # GitHub's API occasionally answers a read with a server error or drops the
 # connection; one such answer must not end a watcher or runner retry (batch
 # 46701580536's retry stopped on a single 502). Only reads are repeated, because
@@ -892,24 +896,55 @@ def list_batch_runs(client: GitHub) -> list[dict]:
     return [run for run in runs if isinstance(run, dict) and isinstance(run.get("id"), int)]
 
 
-def newer_batch_state(client: GitHub, run_id: int) -> str:
-    """Return "none", "started" or "pending" for batch runs created after run_id.
+def newer_batch_snapshot(client: GitHub, run_id: int) -> tuple[str, int]:
+    """Return ("none" | "started" | "pending", highest listed run ID) for runs created after run_id.
 
     A newer tick that captured nothing runs only its capture job and cancels
     itself. A newer run with suite jobs validates a later develop commit, which
     contains this candidate, so retrying this run would only delay it.
     """
     state = "none"
-    for run in list_batch_runs(client):
+    runs = list_batch_runs(client)
+    known = max((run["id"] for run in runs), default=0)
+    for run in runs:
         if run["id"] <= run_id:
             continue
         jobs = list_run_jobs(client, run["id"])
         if any(is_suite_job(job.get("name")) for job in jobs):
-            return "started"
+            return "started", known
         capture = [job for job in jobs if job.get("name") == CAPTURE_JOB]
         if run.get("status") != "completed" and (not capture or capture[0].get("status") != "completed"):
             state = "pending"
-    return state
+    return state, known
+
+
+def newer_batch_state(client: GitHub, run_id: int) -> str:
+    """Return "none", "started" or "pending" for batch runs created after run_id."""
+    return newer_batch_snapshot(client, run_id)[0]
+
+
+def wait_for_newer_batch(client: GitHub, run_id: int, *, clock, sleep, deadline: datetime,
+                         interval_seconds: float) -> tuple[str | None, int]:
+    """Wait while newer batches are pending; return (state or None on timeout, highest run ID)."""
+    while True:
+        state, known = newer_batch_snapshot(client, run_id)
+        if state != "pending":
+            return state, known
+        if clock() >= deadline:
+            return None, known
+        sleep(interval_seconds)
+
+
+def wait_for_batch_run(client: GitHub, known_id: int, *, sleep=None) -> int | None:
+    """Wait until GitHub lists a batch run newer than known_id, or return None."""
+    if sleep is None:
+        sleep = time.sleep
+    for _ in range(MAX_APPEARANCE_POLLS):
+        sleep(APPEARANCE_INTERVAL_SECONDS)
+        newest = max((run["id"] for run in list_batch_runs(client)), default=0)
+        if newest > known_id:
+            return newest
+    return None
 
 
 def run_awaiting_retry(client: GitHub, current_run_id: int, *, now: datetime | None = None) -> int | None:
@@ -1057,7 +1092,7 @@ def held_tick(client: GitHub, run_id: int) -> int | None:
     return None
 
 
-def start_held_batch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep,
+def start_held_batch(client: GitHub, run_id: int, *, clock=None, sleep=None,
                      interval_seconds: float = WATCH_INTERVAL_SECONDS,
                      limit_seconds: float = HELD_BATCH_LIMIT_SECONDS) -> tuple[bool, list[str]]:
     """Dispatch one batch if a scheduled tick held back for run_id's retry.
@@ -1070,19 +1105,30 @@ def start_held_batch(client: GitHub, run_id: int, *, clock=None, sleep=time.slee
     the lines that report what happened.
     """
     clock = clock or (lambda: datetime.now(timezone.utc))
+    if sleep is None:
+        sleep = time.sleep
     deadline = clock() + timedelta(seconds=limit_seconds)
     try:
         # A tick still capturing may start a batch or hold back itself; let it decide first.
-        while (state := newer_batch_state(client, run_id)) == "pending":
-            if clock() >= deadline:
-                return False, ["A newer tick is still waiting to capture develop; not starting another batch."]
-            sleep(interval_seconds)
+        state, _ = wait_for_newer_batch(client, run_id, clock=clock, sleep=sleep, deadline=deadline,
+                                        interval_seconds=interval_seconds)
+        if state is None:
+            return False, ["A newer tick is still waiting to capture develop; not starting another batch."]
         tick = held_tick(client, run_id) if state == "none" else None
         if tick is None:
             return False, []
         held = f"Scheduled run {tick} held back for this retry"
         if client.request(f"actions/runs/{int(run_id)}").get("status") != "completed":
             return True, [f"{held}, but this batch is still running; dispatch the next batch when it ends."]
+        # held_tick() and the status read make several requests, during which the batch
+        # starter may have dispatched a batch. Re-check immediately before POST.
+        state, known = wait_for_newer_batch(client, run_id, clock=clock, sleep=sleep, deadline=deadline,
+                                            interval_seconds=interval_seconds)
+        if state is None:
+            return False, ["A newer tick is still waiting to capture develop; not starting another batch."]
+        if state != "none":
+            return False, [f"{held}, but a newer batch already validates a later develop commit; "
+                           "not starting another batch."]
         # Thanks to GitHub, "REST API endpoints for workflows", Create a workflow dispatch
         # event, and "Triggering a workflow": GITHUB_TOKEN may start a workflow this way.
         # https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event
@@ -1091,7 +1137,16 @@ def start_held_batch(client: GitHub, run_id: int, *, clock=None, sleep=time.slee
     except BatchError as error:
         return True, [f"Could not start a batch that may have held back for this retry: {error} "
                       "Check the batch run list and dispatch one if none is running."]
-    return False, [f"{held}; started the next batch in its place."]
+    # Waiting after POST keeps a concurrent starter from missing the new run. A read
+    # failure here must not report the accepted dispatch as failed.
+    try:
+        new_id = wait_for_batch_run(client, known, sleep=sleep)
+    except BatchError as error:
+        print(f"Batch CI: could not confirm listed batch run after dispatch: {error}", file=sys.stderr)
+        new_id = None
+    if new_id is not None:
+        return False, [f"{held}; started the next batch in its place (run {new_id})."]
+    return False, [f"{held}; started the next batch in its place; GitHub has not listed its run yet."]
 
 
 def retry_and_start_held_batch(client: GitHub, run_id: int) -> tuple[bool, list[str]]:

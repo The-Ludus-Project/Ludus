@@ -188,31 +188,48 @@ class RequestTests(unittest.TestCase):
             sleeps.append(seconds)
             if len(sleeps) == 3:
                 client.runs.insert(0, idle(44, status="queued"))
-        self.assertEqual(batch_start.request_batch(client, sleep=sleep), "Requested batch run 44.")
+        self.assertEqual(batch_start.request_batch(client, seen_run_id=43, sleep=sleep), "Requested batch run 44.")
         self.assertEqual(client.posts, [("actions/workflows/batch-ci.yml/dispatches", {"ref": "main"})])
         self.assertEqual(len(sleeps), 3)
+
+    def test_a_newer_run_before_dispatch_prevents_a_duplicate(self):
+        # Replays the 2026-12-29 race where runner retry dispatched 52546398056 between
+        # batch_start.evaluate() and batch_start.request_batch().
+        client = Client(idle(52546398056, status="queued"), batch(52477526652, job(SDK, "failure")))
+        message = batch_start.request_batch(client, seen_run_id=52477526652, sleep=lambda seconds: None)
+        self.assertEqual(message, "Batch run 52546398056 appeared before this request was sent; no batch requested.")
+        self.assertEqual(client.posts, [])
+        # Also guards when evaluate() observed an empty run list (seen_run_id=0).
+        empty_client = Client()
+        should_start, _, seen_run_id = batch_start.evaluate(empty_client, current_run_id=1000)
+        self.assertEqual((should_start, seen_run_id), (True, 0))
+        empty_client.runs.append(idle(10, status="queued"))
+        message = batch_start.request_batch(empty_client, seen_run_id=seen_run_id, sleep=lambda seconds: None)
+        self.assertEqual(message, "Batch run 10 appeared before this request was sent; no batch requested.")
+        self.assertEqual(empty_client.posts, [])
 
     def test_an_unlisted_run_is_reported_without_another_request(self):
         client = Client()
         self.assertIn("not listed", batch_start.request_batch(client, sleep=lambda seconds: None))
         self.assertEqual(len(client.posts), 1)
 
-    def run_main(self, decision, **variables):
+    def run_main(self, evaluation, **variables):
         environment = {"GITHUB_REF": "refs/heads/develop", "GITHUB_REPOSITORY": "example/engine",
                        "GH_TOKEN": "test-token", "GITHUB_RUN_ID": "1000", "COMPLETED_RUN_ID": "",
                        "GITHUB_STEP_SUMMARY": "", **variables}
         with (mock.patch.dict("os.environ", environment), mock.patch("batch_start.request_batch") as request,
-              mock.patch("batch_start.decide", side_effect=[decision]) as decide, mock.patch("builtins.print")):
+              mock.patch("batch_start.evaluate", side_effect=[evaluation]) as evaluate, mock.patch("builtins.print")):
             request.return_value = "Requested."
-            return batch_start.main(), request.call_count, decide.call_args
+            return batch_start.main(), request.call_args, evaluate.call_args
 
     def test_command_requests_only_what_was_decided_and_only_from_trusted_branches(self):
-        code, requests, call = self.run_main((True, "x"), COMPLETED_RUN_ID="42")
-        self.assertEqual((code, requests, call.kwargs), (0, 1, {"current_run_id": 1000, "completed_run_id": 42}))
-        code, requests, call = self.run_main((False, "x"), GITHUB_REF="refs/heads/main")
-        self.assertEqual((code, requests, call.kwargs["completed_run_id"]), (0, 0, None))
-        self.assertEqual(self.run_main((True, "x"), GITHUB_REF="refs/pull/7/merge")[:2], (1, 0))
-        self.assertEqual(self.run_main(batch_ci.BatchError("HTTP 502"))[:2], (1, 0))
+        code, request, call = self.run_main((True, "x", 42), COMPLETED_RUN_ID="42")
+        self.assertEqual((code, request.kwargs, call.kwargs),
+                         (0, {"seen_run_id": 42}, {"current_run_id": 1000, "completed_run_id": 42}))
+        code, request, call = self.run_main((False, "x", None), GITHUB_REF="refs/heads/main")
+        self.assertEqual((code, request, call.kwargs["completed_run_id"]), (0, None, None))
+        self.assertEqual(self.run_main((True, "x", 42), GITHUB_REF="refs/pull/7/merge")[:2], (1, None))
+        self.assertEqual(self.run_main(batch_ci.BatchError("HTTP 502"))[:2], (1, None))
 
 
 class WorkflowTests(unittest.TestCase):

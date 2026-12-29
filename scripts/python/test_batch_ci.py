@@ -1732,13 +1732,82 @@ class HeldBatchTests(unittest.TestCase):
                     (batch_ci.BatchError("HTTP 502"), True))
         for outcome, expected in outcomes:
             client.requests.clear()
-            with self.subTest(outcome=outcome), mock.patch("batch_ci.retry_unacquired", side_effect=[outcome]):
+            with (self.subTest(outcome=outcome),
+                  mock.patch("batch_ci.retry_unacquired", side_effect=[outcome]),
+                  mock.patch("batch_ci.time.sleep")):
                 needs_attention, lines = batch_ci.retry_and_start_held_batch(client, 42)
                 self.assertEqual((needs_attention, len(lines)), (expected, 2))
                 self.assertEqual(self.dispatches(client), self.ONE_BATCH)
 
+    def test_a_batch_started_during_the_held_tick_scan_prevents_a_duplicate(self):
+        base = self.client(self.tick(), notices={61: [self.HELD]})
+        state = {"checked_status": False}
+
+        def request(path, method="GET", data=None):
+            if path == "actions/runs/42":
+                state["checked_status"] = True
+            if path.startswith("actions/workflows/batch-ci.yml/runs?branch=main&per_page=") and state["checked_status"]:
+                return {"workflow_runs": [
+                    {"id": 75, "status": "in_progress"},
+                    {"id": 60, "status": "completed"},
+                ]}
+            if path.startswith("actions/runs/75/jobs?"):
+                return {"total_count": 2, "jobs": [
+                    batch_job(76, batch_ci.CAPTURE_JOB), batch_job(77, "native / changes"),
+                ]}
+            return base.request(path, method, data)
+
+        client = mock.Mock(request=request, requests=base.requests)
+        needs_attention, lines = self.start(client)
+        self.assertFalse(needs_attention)
+        self.assertIn("already validates a later develop commit", lines[-1])
+        self.assertEqual(self.dispatches(client), [])
+
+    def test_dispatched_held_batch_waits_for_listing_and_survives_post_dispatch_read_error(self):
+        base = self.client(self.tick(), notices={61: [self.HELD]})
+        polls = {"after_post": 0}
+
+        def request(path, method="GET", data=None):
+            if method == "POST":
+                base.requests.append((method, path, data))
+                polls["after_post"] = 1
+                return None
+            if path.startswith("actions/workflows/batch-ci.yml/runs?branch=main&per_page=") and polls["after_post"]:
+                polls["after_post"] += 1
+                if polls["after_post"] >= 3:
+                    return {"workflow_runs": [{"id": 80, "status": "queued"}, {"id": 60, "status": "completed"}]}
+            return base.request(path, method, data)
+
+        client = mock.Mock(request=request, requests=base.requests)
+        needs_attention, lines = self.start(client)
+        self.assertFalse(needs_attention)
+        self.assertIn("started the next batch in its place (run 80).", lines[-1])
+        self.assertEqual(self.dispatches(client), self.ONE_BATCH)
+
+        # A read failure while confirming the listing must not report a failed dispatch.
+        base_err = self.client(self.tick(), notices={61: [self.HELD]})
+        posted = {"done": False}
+
+        def request_err(path, method="GET", data=None):
+            if method == "POST":
+                base_err.requests.append((method, path, data))
+                posted["done"] = True
+                return None
+            if path.startswith("actions/workflows/batch-ci.yml/runs?branch=main&per_page=") and posted["done"]:
+                raise batch_ci.BatchError("HTTP 502")
+            return base_err.request(path, method, data)
+
+        err_client = mock.Mock(request=request_err, requests=base_err.requests)
+        with mock.patch("sys.stderr"):
+            needs_attention, lines = self.start(err_client)
+        self.assertFalse(needs_attention)
+        self.assertIn("has not listed its run yet", lines[-1])
+        self.assertEqual(self.dispatches(err_client), self.ONE_BATCH)
+
     def test_waiting_fits_the_retry_job_limit(self):
-        self.assertLess(batch_ci.RETRY_LIMIT_SECONDS + batch_ci.HELD_BATCH_LIMIT_SECONDS, 360 * 60)
+        appearance_seconds = batch_ci.APPEARANCE_INTERVAL_SECONDS * batch_ci.MAX_APPEARANCE_POLLS
+        self.assertLess(batch_ci.RETRY_LIMIT_SECONDS + batch_ci.HELD_BATCH_LIMIT_SECONDS + appearance_seconds,
+                        360 * 60)
 
 
 class FollowUpTests(unittest.TestCase):
