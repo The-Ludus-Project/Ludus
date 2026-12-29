@@ -1478,20 +1478,25 @@ Status GltfReader::loadMaterial(usize index, uint32& outMaterial) noexcept
             const bool isTransmission = key == "KHR_materials_transmission" || key == "KHR_materials_volume" ||
                                         key == "KHR_materials_diffuse_transmission";
             MessageBuilder message;
+            (void)message.Append("materials[").AppendUnsigned(index).Append("]: ");
             if (key == "KHR_materials_unlit")
             {
                 // Thanks to the Khronos 3D Formats Working Group for defining the lighting-independent
                 // appearance in KHR_materials_unlit. The static cook uses the lit core fallback.
                 // https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_unlit
-                (void)message.Append("materials[")
-                    .AppendUnsigned(index)
-                    .Append("]: KHR_materials_unlit was skipped. The metallic-roughness fallback responds to "
-                            "scene lighting. Re-export with a metallic-roughness material.");
+                (void)message.Append("KHR_materials_unlit was skipped. The metallic-roughness fallback responds to "
+                                     "scene lighting. Re-export with a metallic-roughness material.");
             }
             else
             {
-                (void)message.Append(key).Append(
-                    " was skipped. The imported material uses the base metallic-roughness inputs.");
+                // Thanks to the Khronos 3D Formats Working Group, KHR_materials_pbrSpecularGlossiness, "Best
+                // Practices": a reader without the extension uses the core metallic-roughness inputs. The author
+                // must re-export to change that result, so the index and repair precede the source's own name,
+                // which can fill the bounded message.
+                // https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Archived/KHR_materials_pbrSpecularGlossiness
+                (void)message.Append("Re-export with core metallic-roughness inputs. ")
+                    .Append(key)
+                    .Append(" was skipped. The imported material uses the base metallic-roughness inputs.");
             }
             warn(isTransmission == true ? codes::TRANSMISSION_DROPPED : codes::MATERIAL_APPROXIMATED,
                  message.GetView());
