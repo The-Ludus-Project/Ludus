@@ -572,7 +572,8 @@ independently after the same simple scenes pass.
 and [rectangular openings](../modules/foundation/geometry.md#evaluate-a-rectangular-opening)
 in plane coordinates. A [World construction](../development/editor-workspace.md#save-a-planar-construction)
 can publish parallel strips through the [planar mask provider](../development/render-graph-authoring.md#read-a-planar-mask-in-a-graph).
-Viewport construction tools and rectangular cutters remain separate steps in
+[Edit strips in the viewport](../development/editor-workspace.md#edit-strips-in-the-viewport)
+describes parallel cuts. Rectangular cutters remain a separate step in
 [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).
 
 The [slit workflow](rendering-workflows.md#build-single-and-double-slits-in-the-viewport)

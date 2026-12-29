@@ -1,0 +1,73 @@
+#pragma once
+#include "world_strip.h"
+#include <ludus/foundation/base/compiler.h>
+#include <ludus/foundation/math/transform.hpp>
+
+#include <ludus/foundation/math/matrix.hpp>
+
+#include <QLineF>
+#include <QPointF>
+#include <QRectF>
+
+namespace ludus::editor
+{
+class ViewportObjectInteraction;
+[[nodiscard]] foundation::float64 ComputeViewportDistanceSquared(QPointF point, const QLineF& line) noexcept;
+[[nodiscard]] bool TryGetScreenU(const foundation::math::Matrix4& clipToScreen,
+                                 const QRectF& framePixel,
+                                 QPointF positionPixel,
+                                 foundation::float64& outU);
+struct ViewportObjectOverlay;
+
+/// One local operand gesture. The World owns acceptance, history and scene refresh.
+class ViewportStrip final
+{
+public:
+    void Set(const QJsonObject& screen, const StripSelection& selection, const ScreenGuides& guides);
+    [[nodiscard]] LUDUS_INLINE bool IsActive() const noexcept
+    {
+        return mScreen.isEmpty() == false && mSelection.Mode != StripMode::Transform;
+    }
+    [[nodiscard]] LUDUS_INLINE bool IsDragging() const noexcept
+    {
+        return mHandle != Handle::None;
+    }
+    [[nodiscard]] LUDUS_INLINE const foundation::math::Affine3& GetScreenToEntity() const noexcept
+    {
+        return mScreenToEntity;
+    }
+    void Build(const ViewportObjectInteraction& view, ViewportObjectOverlay& outOverlay) const;
+    [[nodiscard]] bool Press(const ViewportObjectInteraction& view, QPointF positionPixel, QString& outBoundary);
+    void Move(QPointF positionPixel);
+    void Cancel();
+    [[nodiscard]] QJsonObject GetCandidate() const;
+    [[nodiscard]] bool Nudge(foundation::int32 key, QJsonObject& outCandidate);
+
+private:
+    enum class Handle : foundation::uint8
+    {
+        None,
+        Centre,
+        Lower,
+        Upper,
+        Pitch,
+        Draw
+    };
+    void projectGuides(const ViewportObjectInteraction& view,
+                       ViewportObjectOverlay* inoutOverlayOrNull,
+                       QList<QLineF>& outLines,
+                       QList<QPair<Handle, QPointF>>& outHandles) const;
+    QJsonObject mScreen;
+    StripSelection mSelection;
+    ScreenGuides mGuides;
+    foundation::math::Affine3 mScreenToEntity{};
+    Handle mHandle = Handle::None;
+    foundation::math::Matrix4 mClipToScreen{};
+    QRectF mFramePixel;
+    foundation::float64 mStartU = 0;
+    QPointF mPressPixel;
+    QPointF mUnitPixel;
+    foundation::float64 mDelta = 0;
+    foundation::float64 mDepthSlope = 0;
+};
+} // namespace ludus::editor

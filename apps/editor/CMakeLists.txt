@@ -1203,6 +1203,9 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_planar_mask.cpp
     src/internal/world_planar_screen.h
     src/world_planar_screen.cpp
+    src/internal/world_strip.h src/world_strip.cpp
+    src/internal/world_strip_panel.h src/world_strip_panel.cpp
+    src/internal/viewport_strip.h src/viewport_strip.cpp
     src/internal/world_virtual_detector.h
     src/world_virtual_detector.cpp
     src/internal/world_absorbing_medium.h

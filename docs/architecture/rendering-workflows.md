@@ -375,11 +375,10 @@ parameter sweeps from [#3700](https://github.com/The-Ludus-Project/Ludus/issues/
 
 ## Build single and double slits in the viewport
 
-**Proposed in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).**
 Use the [analytic control scenes](scene-source-format.md#analytic-diffraction-controls)
 to compare equivalent constructions. The existing [Aperture Slit preset](../development/editor-workspace.md#apertures)
-builds a finite mesh. You can already [save strips, Boolean operations and arrays](../development/editor-workspace.md#save-a-planar-construction)
-in a World file. The viewport controls below are proposed additions. Use [planar CSG](rendering-algorithms.md#planar-csg-for-slit-screens)
+builds a finite mesh. The [strip tools](../development/editor-workspace.md#edit-strips-in-the-viewport)
+edit a saved analytic construction in the World viewport. Use [planar CSG](rendering-algorithms.md#planar-csg-for-slit-screens)
 when the dimensions of the openings should drive the experiment.
 
 ### Set up the bench once
@@ -401,26 +400,25 @@ camera to work on the screen without changing the measurement.
    Save as **Single slit — two edges**. This is the simplest control and
    lets you animate either edge independently.
 2. **One editable width.** In a separate copy, replace both half-planes
-   with one analytic plane named **Screen**. Choose **Add Modifier →
-   Boolean → Difference → Create Operand → Infinite Strip**. Draw across
+   with one analytic plane named **Screen**. Set rotation X to 0° and apply.
+   Choose **Subtract infinite strip** and **Draw strip width**. Draw across
    the screen to set the width, centre the strip and enter **50 mm**.
    The strip is a cutter. Only the evaluated screen blocks light.
-3. Choose **Edit Operands**. Drag the centre to translate the opening
+3. Choose **Edit operands**. Drag the centre to translate the opening
    across the screen. Drag either width handle in **Symmetric** mode to
    keep the centre fixed, or use **Independent** to keep the other edge
    fixed. Watch the dimension label and refine it numerically. Rotate the
    common strip frame in the plane or move the whole screen in the World.
    Guide ends are only drawing aids. Keep the line pickable edge-on.
-4. Restore the control dimensions. Switch to **Evaluated Geometry →
-   Inspect Boundaries**. Check two unbounded lines and the same direct
+4. Restore the control dimensions. Switch to **Inspect boundaries**. Check two unbounded lines and the same direct
    opening and detector row as the two-edge version. Disable the difference
    to see an uncut opaque plane with zero boundaries. Undo and save.
 
 ### Repeat the opening for a double slit
 
 Select the **strip operand** in the single-cut version. Set its width to
-**40 mm**, add **Linear Array**, choose **Across slit** (local X), enable
-**Centred**, set **Count** to **2** and **Centre spacing** to **200 mm**.
+**40 mm**, apply, choose **Linear array**, enable
+**Centred**, set **Count** to **2** and **Spacing (mm)** to **200** and apply.
 The array repeats the cutter before subtraction. Repeating the whole
 screen would produce different blockers.
 
@@ -570,6 +568,10 @@ power can still be positive.
 
 ### Animate, inspect and recover
 
+The following measurement and animation comparisons are qualification
+targets. The viewport edits and inspects the geometry independently of
+the graph's measurement limits.
+
 - Change **Count** to 1, 2 and then 3 with the pitch fixed. Expect 2, 4
   and 6 lines for disjoint openings. Count 1 retains the current 40 mm
   width. Set it back to 50 mm to reproduce the single-slit control.
@@ -603,7 +605,7 @@ and binding before choosing a finite diffraction model.
    passive plane and inspection camera. Start with a fresh screen at the
    origin facing +Z. Remove any old slit blockers from this World.
 2. Select the plane **Screen**. Choose **Add Modifier → Boolean →
-   Difference → Create Operand → Rectangle**. In **Edit Operands**, draw
+   Difference → Create Operand → Rectangle**. In **Edit operands**, draw
    the opening on the screen. Drag the centre and side handles, then set
    **Centre** to (0, 0), **Width** to 100 mm, **Height** to 60 mm and
    the in-plane rotation to zero. The rectangle stays in screen coordinates.
