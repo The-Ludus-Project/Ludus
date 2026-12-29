@@ -28,7 +28,9 @@ No graphics adapter, display server or Editor is required.
 | Linux | Clang or GCC on `PATH`, with C++20 coroutines |
 | Windows | MSVC for x64. Run from a Visual Studio developer shell. |
 
-Slang chooses the compiler and the builder records its family and version in the package.
+Slang chooses the compiler and the builder records its family and version in the package. Automated
+tests build and run the CPU programs of these graphs on all three hosts. Nobody has run the installed
+CLI capture below on Windows yet.
 
 ```bash
 ludus render-graph new starter --template secondary-ray-starter \
@@ -346,7 +348,7 @@ captures from another host with tolerances.
 
 ### Timings
 
-@@TIMINGS@@
+Timings are pending.
 
 ## Execution guarantees
 
