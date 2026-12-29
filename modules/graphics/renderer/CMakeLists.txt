@@ -1546,8 +1546,8 @@ function(ludus_add_cpu_parity_tests)
         tests/render_graph_cpu_detector_parity_tests.cpp tests/render_graph_cpu_history_parity_tests.cpp
         tests/render_graph_cpu_float64_parity_tests.cpp)
     target_link_libraries(${target} PRIVATE Ludus::GraphicsRenderer ludus_render_graph_cpu_kernel_library
-        Ludus::FoundationFilesystem Ludus::FoundationParsingJson Ludus::FoundationThreading Ludus::FoundationTime
-        Catch2::Catch2WithMain)
+        Ludus::FoundationFilesystem Ludus::FoundationHash Ludus::FoundationParsingJson Ludus::FoundationThreading
+        Ludus::FoundationTime Catch2::Catch2WithMain)
     target_include_directories(${target} PRIVATE ../rhi/src "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
     target_compile_definitions(${target} PRIVATE
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
@@ -1575,17 +1575,24 @@ function(ludus_add_cpu_parity_tests)
     ludus_stage_render_graph_fixture("${templates}/visibility_buffer" "${staged}/visibility_buffer")
     configure_file("${templates}/visibility_buffer/starter.lushader.json.in"
         "${staged}/visibility_buffer/starter.lushader.json" @ONLY)
-    ludus_stage_render_graph_fixture("${templates}/virtual_detector" "${staged}/virtual_detector")
-    ludus_stage_render_graph_fixture("${templates}/compute_ray_tracing" "${staged}/compute_ray_tracing")
     ludus_compile_render_graph(TARGET ${target} NAME cpu_parity_visibility
         MANIFEST "${staged}/visibility_buffer/main.lushader.json" RUNTIME_PACKAGE)
-    ludus_compile_render_graph(TARGET ${target} NAME cpu_parity_starter
-        MANIFEST "${staged}/visibility_buffer/starter.lushader.json" RUNTIME_PACKAGE)
-    ludus_compile_render_graph(TARGET ${target} NAME cpu_parity_detector
-        MANIFEST "${staged}/virtual_detector/main.lushader.json" RUNTIME_PACKAGE)
-    ludus_compile_render_graph(TARGET ${target} NAME cpu_parity_history
-        MANIFEST "${staged}/compute_ray_tracing/main.lushader.json" CONFIGURATION ComputeBvh RUNTIME_PACKAGE)
-    set(packages visibility starter detector history)
+    set(packages visibility)
+    set(suites raster float64)
+    if(NOT WIN32)
+        # Direct3D 12 scene compute needs an ordered structured record and reads no visibility buffer, so its profile
+        # rejects these unchanged graphs. Their host cases still run there.
+        ludus_stage_render_graph_fixture("${templates}/virtual_detector" "${staged}/virtual_detector")
+        ludus_stage_render_graph_fixture("${templates}/compute_ray_tracing" "${staged}/compute_ray_tracing")
+        ludus_compile_render_graph(TARGET ${target} NAME cpu_parity_starter
+            MANIFEST "${staged}/visibility_buffer/starter.lushader.json" RUNTIME_PACKAGE)
+        ludus_compile_render_graph(TARGET ${target} NAME cpu_parity_detector
+            MANIFEST "${staged}/virtual_detector/main.lushader.json" RUNTIME_PACKAGE)
+        ludus_compile_render_graph(TARGET ${target} NAME cpu_parity_history
+            MANIFEST "${staged}/compute_ray_tracing/main.lushader.json" CONFIGURATION ComputeBvh RUNTIME_PACKAGE)
+        list(APPEND packages starter detector history)
+        list(APPEND suites starter virtual-detector history)
+    endif()
     if(NOT APPLE)
         # Metal has no binary64 shaders, so this package cannot be cooked there.
         set(RG2_TEST_PROFILES "[\"spirv\"]")
@@ -1618,16 +1625,16 @@ function(ludus_add_cpu_parity_tests)
         --compiler "${LUDUS_SLANG_COMPILER}" --helper "${helper}" --luslc "${luslc}" --output "${captures}")
     set_tests_properties(ludus_render_graph_cpu_parity_captures PROPERTIES
         LABELS "unit;graphics;render-graph" TIMEOUT 600 FIXTURES_SETUP ludus_render_graph_cpu_parity_captures)
-    # One test per graph, so a missing capability skips only the graph that needs it. The binary64 graph also runs without
-    # a device, and that result must not stand for one.
-    foreach(suite IN ITEMS raster virtual-detector history float64-host float64)
+    # The host test needs no device. The others compare one graph each, so a missing capability skips only the graph
+    # that needs it.
+    foreach(suite IN LISTS suites ITEMS host)
         add_test(NAME ludus_render_graph_cpu_parity_${suite} COMMAND ${target} "[cpu-parity][${suite}]" --durations yes)
         set_tests_properties(ludus_render_graph_cpu_parity_${suite} PROPERTIES
             LABELS "renderer;gpu;render-graph" TIMEOUT ${renderer_test_case_timeout_seconds} SKIP_RETURN_CODE 4
             FIXTURES_REQUIRED ludus_render_graph_cpu_parity_captures
             ENVIRONMENT "LUDUS_CPU_KERNEL_DIRECTORY=${captures}")
     endforeach()
-    set_tests_properties(ludus_render_graph_cpu_parity_float64-host PROPERTIES LABELS "unit;render-graph")
+    set_tests_properties(ludus_render_graph_cpu_parity_host PROPERTIES LABELS "unit;render-graph")
 endfunction()
 
 # Windows: rg2 graphs authored for the dxil profile compile through the pinned DXC, cook into

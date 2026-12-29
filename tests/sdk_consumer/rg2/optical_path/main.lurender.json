@@ -49,7 +49,8 @@
           "shader_struct": {
             "source": "main_shaders/optical_path_record.luslh",
             "type": "OpticalPathRecord",
-            "count": 64
+            "count": 64,
+            "access": "Structured"
           }
         },
         {
@@ -128,14 +129,6 @@
               "target": "color",
               "format": "RGBA8Unorm",
               "load": "Clear",
-              "store": "Store"
-            },
-            {
-              "id": "records",
-              "target": "records",
-              "type": "Buffer",
-              "format": "Bytes",
-              "load": "Load",
               "store": "Store"
             }
           ],

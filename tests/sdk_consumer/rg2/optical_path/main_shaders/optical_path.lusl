@@ -3,7 +3,8 @@
 
 // Two point sources in phase, 64 m from a row of receivers, at 550 nm (issue 4177). A path is about 116 million
 // wavelengths long. One binary32 step at 64 m is 14 wavelengths, so binary32 paths carry no phase at all, while
-// binary64 resolves 3e-8 of a wavelength. The graph needs native float64: it has no form for Metal or WebGPU.
+// binary64 resolves 3e-8 of a wavelength. The graph needs native float64: it has no form for Metal or WebGPU. Its
+// records are an ordered structured buffer, the only form that Direct3D 12 cooks for scene compute.
 
 extern slang "math.slang"
 {
@@ -17,6 +18,7 @@ static const float64 RECEIVER_DISTANCE_WORLD = 64.0;
 static const float64 SOURCE_OFFSET_WORLD = 0.00390625;
 /// Distance between neighbouring receivers, 1/4096 m.
 static const float64 RECEIVER_SPACING_WORLD = 0.000244140625;
+static const uint32 RECEIVER_COUNT = 64;
 static const int32 CENTER_RECEIVER = 32;
 
 /// Unit phasor of a path. The whole wavelengths go first: MakeComplexPolar64 reduces a phase in radians, whose
@@ -57,7 +59,7 @@ float32x3 MeasureOpticalPaths(in SceneContext scene, in RayLaunch launch, inout 
     asuint(value = power, outLow => record.Power.x, outHigh => record.Power.y);
     record.Binary32Power = MeasureBinary32Power(float32(receiverWorld));
     record.IsWritten = 1;
-    resources.Records.Store(launch.WorkItemIndex, record);
+    resources.Records[launch.WorkItemIndex] = record;
     return float32x3(0.0);
 }
 
@@ -65,8 +67,8 @@ float32x3 MeasureOpticalPaths(in SceneContext scene, in RayLaunch launch, inout 
 float32x3 DisplayOpticalPaths(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
                               in DisplayOpticalPathsResources resources)
 {
-    uint32 index = launch.PositionPixel.x * resources.Records.GetCount() / launch.ExtentPixel.x;
-    OpticalPathRecord record = resources.Records.Load(index);
+    uint32 index = launch.PositionPixel.x * RECEIVER_COUNT / launch.ExtentPixel.x;
+    OpticalPathRecord record = resources.Records[index];
     if (record.IsWritten == 0)
     {
         return float32x3(1.0, 0.0, 1.0);

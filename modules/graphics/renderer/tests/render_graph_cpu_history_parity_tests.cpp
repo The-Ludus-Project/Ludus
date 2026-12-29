@@ -14,6 +14,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/threading/jobs.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/rhi/device.h>
 
@@ -33,9 +34,6 @@ constexpr uint32 PIXEL_COUNT = RECORD_RUN_WIDTH * RECORD_RUN_HEIGHT;
 constexpr uint32 FRAME_COUNT = 4;
 constexpr uint64 REVISION = 11;
 constexpr uint32 SHADE_PASS = 1;
-constexpr float64 HIT_TOLERANCE = 1e-5;
-constexpr float64 RADIANCE_TOLERANCE = 1e-5;
-constexpr float64 EDGE_PIXEL_SHARE = 0.005;
 
 /// The words of one primary hit record (primary_hit_record.slang).
 struct HitRecord final
@@ -92,6 +90,74 @@ struct HistoryScene final
     HistoryScene(const HistoryScene&) = delete;
     HistoryScene& operator=(const HistoryScene&) = delete;
 };
+
+/// Raw history of a capture after FRAME_COUNT frames.
+struct HistoryOutput final
+{
+    Array<HitRecord> Records;
+    Array<math::Vector4> Accumulation;
+};
+
+[[nodiscard]] HistoryOutput DrawOnCpu(const HistoryScene& scene, threading::JobSystem* jobSystemOrNull)
+{
+    CpuGraphCapture capture("compute_ray_tracing");
+    renderer::RenderGraphSceneDescription description;
+    description.Meshes = {scene.Meshes.GetData(), scene.Meshes.GetSize()};
+    description.Items = {scene.Items.GetData(), scene.Items.GetSize()};
+    description.Inputs = scene.Inputs;
+    description.HasMaterialInterface = true;
+    description.SourceGeneration = REVISION;
+    capture.Prepare(description, scene.Camera);
+    for (uint32 frame = 0; frame < FRAME_COUNT; ++frame)
+    {
+        capture.Execute(jobSystemOrNull);
+    }
+    HistoryOutput output
+    {
+        .Records = capture.Read<HitRecord>(capture.FindResource("/hits")),
+        .Accumulation = capture.ReadAccumulation(SHADE_PASS),
+    };
+    REQUIRE(output.Records.GetSize() == PIXEL_COUNT);
+    REQUIRE(output.Accumulation.GetSize() == usize{PIXEL_COUNT} * renderer::RENDER_GRAPH_ACCUMULATION_WORDS);
+    return output;
+}
+} // namespace
+
+TEST_CASE("Hit records and accumulated history of the unchanged graph repeat on one host",
+          "[render-graph][render-graph-cpu][cpu-parity][host]")
+{
+    const HistoryScene scene;
+    const HistoryOutput output = DrawOnCpu(scene, nullptr);
+    uint32 wrongCounts = 0;
+    for (uint32 pixel = 0; pixel < PIXEL_COUNT; ++pixel)
+    {
+        const math::Vector4& sum = output.Accumulation[usize{pixel} * renderer::RENDER_GRAPH_ACCUMULATION_WORDS];
+        wrongCounts += std::bit_cast<uint32>(sum.W) == FRAME_COUNT ? 0U : 1U;
+    }
+    CHECK(wrongCounts == 0);
+    OutputDigest records;
+    records.Add(output.Records);
+    records.Report("hit records");
+    OutputDigest accumulation;
+    accumulation.Add(output.Accumulation);
+    accumulation.Report("accumulation");
+
+    threading::JobSystem jobs;
+    REQUIRE(jobs.Initialize({ .WorkerCount = 3 }) == threading::JobStatus::Ok);
+    const HistoryOutput parallel = DrawOnCpu(scene, &jobs);
+    CHECK(std::memcmp(parallel.Records.GetData(), output.Records.GetData(), PIXEL_COUNT * sizeof(HitRecord)) == 0);
+    CHECK(std::memcmp(parallel.Accumulation.GetData(),
+                      output.Accumulation.GetData(),
+                      output.Accumulation.GetSize() * sizeof(math::Vector4)) == 0);
+}
+
+// The Direct3D 12 profile cannot cook this graph: its passes share a packed Buffer, not one ordered structured record.
+#if defined(LUDUS_CPU_PARITY_HISTORY_DIRECTORY)
+namespace
+{
+constexpr float64 HIT_TOLERANCE = 1e-5;
+constexpr float64 RADIANCE_TOLERANCE = 1e-5;
+constexpr float64 EDGE_PIXEL_SHARE = 0.005;
 
 struct HistoryComparison final
 {
@@ -167,27 +233,16 @@ TEST_CASE("Hit records and accumulated history match between the CPU and the GPU
         .Revision = REVISION,
         .CameraOrNull = &scene.Camera,
     });
-    CpuGraphCapture capture("compute_ray_tracing");
-    renderer::RenderGraphSceneDescription description;
-    description.Meshes = {scene.Meshes.GetData(), scene.Meshes.GetSize()};
-    description.Items = {scene.Items.GetData(), scene.Items.GetSize()};
-    description.Inputs = scene.Inputs;
-    description.HasMaterialInterface = true;
-    description.SourceGeneration = REVISION;
-    capture.Prepare(description, scene.Camera);
-    capture.Execute();
     for (uint32 frame = 1; frame < FRAME_COUNT; ++frame)
     {
         run.Render();
-        capture.Execute();
     }
     Array<HitRecord> gpuRecords;
     REQUIRE(gpuRecords.TryResize(PIXEL_COUNT) == true);
     run.Read(run.FindRecordResource({}), BorrowedView<HitRecord>{gpuRecords.GetData(), gpuRecords.GetSize()});
-    const Array<HitRecord> cpuRecords = capture.Read<HitRecord>(capture.FindResource("/hits"));
-    REQUIRE(cpuRecords.GetSize() == PIXEL_COUNT);
+    const HistoryOutput cpuOutput = DrawOnCpu(scene, nullptr);
     const HistoryComparison comparison =
-        CompareHistory(cpuRecords, gpuRecords, capture.ReadAccumulation(SHADE_PASS), run.ReadAccumulation(SHADE_PASS));
+        CompareHistory(cpuOutput.Records, gpuRecords, cpuOutput.Accumulation, run.ReadAccumulation(SHADE_PASS));
     rhi::DeviceInfo information;
     REQUIRE(rhi::GetDeviceInfo(run.GetDevice(), information) == rhi::DeviceStatus::Ready);
     WARN("adapter=" << information.Adapter.Name.GetData() << " frames=" << FRAME_COUNT
@@ -204,3 +259,4 @@ TEST_CASE("Hit records and accumulated history match between the CPU and the GPU
     CHECK(comparison.MaximumHitError <= HIT_TOLERANCE);
     CHECK(comparison.MaximumMeanError <= RADIANCE_TOLERANCE * comparison.BrightestRadiance);
 }
+#endif

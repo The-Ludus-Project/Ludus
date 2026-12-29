@@ -7,6 +7,7 @@ with the resources and passes that the CLI's planner selects for that view (rend
 """
 import argparse
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 import shutil
@@ -27,6 +28,7 @@ CAPTURES = (
     ('optical_path', ROOT / 'tests/sdk_consumer/rg2/optical_path/main.lushader.json.in', 'Default',
      (COMPARED_VIEW,)),
 )
+PARALLEL_CAPTURES = 3
 PROFILES_TOKEN = re.compile(r'@[A-Z0-9_]*PROFILES@')
 RASTER_STATE = ('cull', 'front', 'depth_compare', 'blend', 'depth_write')
 
@@ -95,8 +97,11 @@ def main():
     if options.output.exists():
         shutil.rmtree(options.output)
     options.output.mkdir(parents=True)
-    for capture in CAPTURES:
-        build_capture(render_graph_cpu, render_graph_cpu_run, capture, options)
+    # Most of the time goes to one host compiler process per stage, so a second capture fills the other cores.
+    with ThreadPoolExecutor(max_workers=PARALLEL_CAPTURES) as pool:
+        for finished in [pool.submit(build_capture, render_graph_cpu, render_graph_cpu_run, capture, options)
+                         for capture in CAPTURES]:
+            finished.result()
 
 
 if __name__ == '__main__':

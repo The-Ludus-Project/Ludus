@@ -85,7 +85,7 @@
       ]
     },
     {
-      "pattern": "^ludus_render_graph_cpu_parity_(virtual-detector|history)$",
+      "pattern": "^ludus_render_graph_cpu_parity_(starter|virtual-detector|history)$",
       "capabilities": [
         "compute-storage"
       ]

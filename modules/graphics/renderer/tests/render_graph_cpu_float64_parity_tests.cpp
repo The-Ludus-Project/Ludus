@@ -128,7 +128,7 @@ void PrepareCapture(CpuGraphCapture& inoutCapture)
 } // namespace
 
 TEST_CASE("The CPU keeps binary64 through a graph that binary32 cannot evaluate",
-          "[render-graph][render-graph-cpu][cpu-parity][float64-host]")
+          "[render-graph][render-graph-cpu][cpu-parity][host]")
 {
     CpuGraphCapture capture("optical_path");
     PrepareCapture(capture);
@@ -136,6 +136,9 @@ TEST_CASE("The CPU keeps binary64 through a graph that binary32 cannot evaluate"
     const uint32 resource = capture.FindResource("/records");
     const Array<OpticalPathRecord> records = capture.Read<OpticalPathRecord>(resource);
     CheckErrors("cpu", records);
+    OutputDigest digest;
+    digest.Add(records);
+    digest.Report("optical path records");
 
     threading::JobSystem jobs;
     REQUIRE(jobs.Initialize({ .WorkerCount = 3 }) == threading::JobStatus::Ok);

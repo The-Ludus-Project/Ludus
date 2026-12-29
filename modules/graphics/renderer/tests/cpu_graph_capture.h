@@ -10,6 +10,7 @@
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/hash/sha256.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 #include <ludus/foundation/threading/jobs.hpp>
 
@@ -55,6 +56,36 @@ template <typename Value, foundation::usize Count>
     FAIL("The capture names a value that this reader does not know");
     return names[0].Meaning;
 }
+
+/// Digest of raw outputs, which shows whether two hosts wrote the same bytes.
+class OutputDigest final
+{
+public:
+    template <typename Element>
+    void Add(const foundation::Array<Element>& elements)
+    {
+        REQUIRE(mHasher.Add({reinterpret_cast<const foundation::uint8*>(elements.GetData()),
+                             elements.GetSize() * sizeof(Element)}) == true);
+    }
+
+    /// Print the start of the digest, which is enough to compare two logs.
+    void Report(const char* name) const
+    {
+        constexpr foundation::usize PRINTED_BYTES = 8;
+        constexpr char HEXADECIMAL_DIGITS[] = "0123456789abcdef";
+        const foundation::Sha256Digest digest = mHasher.Finish();
+        char text[PRINTED_BYTES * 2 + 1]{};
+        for (foundation::usize index = 0; index < PRINTED_BYTES; ++index)
+        {
+            text[index * 2] = HEXADECIMAL_DIGITS[digest.Bytes[index] >> 4];
+            text[index * 2 + 1] = HEXADECIMAL_DIGITS[digest.Bytes[index] & 0xF];
+        }
+        WARN("cpu_digest " << name << "=" << text);
+    }
+
+private:
+    foundation::Sha256Hasher mHasher;
+};
 
 /// One selected graph: its compiled programs, resources and passes. Prepare it with a scene, then execute frames.
 class CpuGraphCapture final

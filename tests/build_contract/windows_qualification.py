@@ -67,9 +67,8 @@ CPU_GRAPH_TARGETS = ("ludus_render_graph_cpu_compiled_tests", "ludus_renderer_cp
 CPU_GRAPH_TESTS = (
     "ludus_render_graph_cpu_kernels", "ludus_render_graph_cpu_compiled_tests",
     "ludus_renderer_cpu_ray_kernels", "ludus_renderer_cpu_ray_tests",
-    "ludus_render_graph_cpu_parity_captures", "ludus_render_graph_cpu_parity_raster",
-    "ludus_render_graph_cpu_parity_virtual-detector", "ludus_render_graph_cpu_parity_history",
-    "ludus_render_graph_cpu_parity_float64-host", "ludus_render_graph_cpu_parity_float64",
+    "ludus_render_graph_cpu_parity_captures", "ludus_render_graph_cpu_parity_host",
+    "ludus_render_graph_cpu_parity_raster", "ludus_render_graph_cpu_parity_float64",
 )
 ALLOCATION_TARGET_TESTS = ("ludus_text_alloc_tests", "ludus_audio_alloc_tests")
 SANITIZER_TARGET_TESTS = (

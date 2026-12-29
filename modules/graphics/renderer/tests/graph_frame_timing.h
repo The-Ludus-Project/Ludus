@@ -72,7 +72,8 @@ template <typename RenderFrame>
         rhi::GpuTiming timing;
         REQUIRE(rhi::GetGpuTiming(device, timing) == rhi::RasterStatus::Ready);
         REQUIRE(timing.State == rhi::GpuTimingState::Available);
-        return timing.DurationNanoseconds / foundation::time::NANOSECONDS_PER_MILLISECOND;
+        return timing.DurationNanoseconds /
+               static_cast<foundation::float64>(foundation::time::NANOSECONDS_PER_MILLISECOND);
     });
 }
 
@@ -96,7 +97,7 @@ inline void ReportFrameTimes(const char* name,
             const foundation::uint64 beginning = foundation::time::NowTicks();
             inoutCapture.Execute(workers == 0 ? nullptr : &jobs);
             return static_cast<foundation::float64>(foundation::time::NowTicks() - beginning) /
-                   foundation::time::NANOSECONDS_PER_MILLISECOND;
+                   static_cast<foundation::float64>(foundation::time::NANOSECONDS_PER_MILLISECOND);
         });
         // The calling thread works as well.
         WARN(name << ": cpu_threads=" << workers + 1 << " cpu_milliseconds=" << cpuMilliseconds);

@@ -35,11 +35,6 @@ namespace renderer = ludus::graphics::renderer;
 namespace rhi = ludus::graphics::rhi;
 namespace cpu_tests = ludus::graphics::render_graph_cpu::tests;
 
-constexpr RecordPackage DETECTOR_PACKAGE =
-{
-    .Directory = LUDUS_CPU_PARITY_DETECTOR_DIRECTORY,
-    .File = "cpu_parity_detector.lurgrt",
-};
 constexpr uint32 STATUS_MASK = LUDUS_DETECTOR_HEADER_STATUS_MASK << LUDUS_DETECTOR_HEADER_STATUS_SHIFT;
 
 /// One raw sample, as main_shaders/detector_records.luslh lays it out.
@@ -64,6 +59,87 @@ struct DetectorOutput final
     Array<uint8> Colors;
 };
 
+/// Copy the last frame of a capture. The whole buffers come back, so equal bytes include unused records.
+[[nodiscard]] DetectorOutput ReadCapture(const CpuGraphCapture& capture)
+{
+    return
+    {
+        .Samples = capture.Read<DetectorSampleRecord>(capture.FindResource("/samples")),
+        .Cells = capture.Read<DetectorCellBytes>(capture.FindResource("/cells")),
+        .Colors = capture.Read<uint8>(capture.FindResource("/color")),
+    };
+}
+
+[[nodiscard]] bool AreOutputsEqual(const DetectorOutput& first, const DetectorOutput& second)
+{
+    return first.Samples.GetSize() == second.Samples.GetSize() && first.Cells.GetSize() == second.Cells.GetSize() &&
+           std::memcmp(first.Samples.GetData(),
+                       second.Samples.GetData(),
+                       first.Samples.GetSize() * sizeof(DetectorSampleRecord)) == 0 &&
+           std::memcmp(first.Cells.GetData(),
+                       second.Cells.GetData(),
+                       first.Cells.GetSize() * sizeof(DetectorCellBytes)) == 0 &&
+           cpu_tests::AreEqual(first.Colors, second.Colors) == true;
+}
+
+[[nodiscard]] renderer::RenderGraphSceneDescription DescribeBench(DetectorBench& inoutBench, uint64 revision)
+{
+    renderer::RenderGraphSceneDescription description = inoutBench.Describe();
+    description.SourceGeneration = revision;
+    return description;
+}
+
+[[nodiscard]] renderer::ViewDescription MakeInspectionCamera()
+{
+    renderer::ViewDescription camera;
+    camera.OrthographicCamera = true;
+    return camera;
+}
+} // namespace
+
+TEST_CASE("The unchanged UTD detector graph matches the binary64 reference on the CPU",
+          "[render-graph][render-graph-cpu][cpu-parity][host]")
+{
+    CpuGraphCapture capture("virtual_detector");
+    threading::JobSystem jobs;
+    REQUIRE(jobs.Initialize({ .WorkerCount = 3 }) == threading::JobStatus::Ok);
+    OutputDigest samples;
+    OutputDigest cells;
+    OutputDigest colors;
+    uint64 revision = DETECTOR_FIRST_REVISION;
+    for (uint8 index = 0; index < static_cast<uint8>(DetectorScenario::Count); ++index)
+    {
+        const DetectorScenario scenario = static_cast<DetectorScenario>(index);
+        CAPTURE(index);
+        DetectorBench bench;
+        MakeDetectorScenario(scenario, bench);
+        capture.Prepare(DescribeBench(bench, revision), MakeInspectionCamera());
+        capture.Execute();
+        const DetectorOutput output = ReadCapture(capture);
+        const DetectorSummary summary =
+            CheckDetectorCells({output.Cells.GetData(), output.Cells.GetSize()}, bench, revision);
+        CheckDetectorSummary(scenario, summary, bench);
+        samples.Add(output.Samples);
+        cells.Add(output.Cells);
+        colors.Add(output.Colors);
+        capture.Execute(&jobs);
+        CHECK(AreOutputsEqual(ReadCapture(capture), output) == true);
+        ++revision;
+    }
+    samples.Report("detector samples");
+    cells.Report("detector cells");
+    colors.Report("detector colors");
+}
+
+// The Direct3D 12 profile cannot cook this graph: its passes share packed Buffers, not one ordered structured record.
+#if defined(LUDUS_CPU_PARITY_DETECTOR_DIRECTORY)
+namespace
+{
+constexpr RecordPackage DETECTOR_PACKAGE =
+{
+    .Directory = LUDUS_CPU_PARITY_DETECTOR_DIRECTORY,
+    .File = "cpu_parity_detector.lurgrt",
+};
 struct SampleComparison final
 {
     uint32 ComparedCount = 0;           ///< Samples that both executions measured.
@@ -139,17 +215,6 @@ void CompareSamples(const Array<DetectorSampleRecord>& cpuSamples,
     return output;
 }
 
-/// Copy the last frame of a capture. The whole buffers come back, so equal bytes include unused records.
-[[nodiscard]] DetectorOutput ReadCapture(const CpuGraphCapture& capture)
-{
-    return
-    {
-        .Samples = capture.Read<DetectorSampleRecord>(capture.FindResource("/samples")),
-        .Cells = capture.Read<DetectorCellBytes>(capture.FindResource("/cells")),
-        .Colors = capture.Read<uint8>(capture.FindResource("/color")),
-    };
-}
-
 /// Copy the first records of a buffer.
 template <typename Record>
 [[nodiscard]] Array<Record> TakeFirst(const Array<Record>& records, usize count)
@@ -162,32 +227,6 @@ template <typename Record>
     }
     return first;
 }
-
-[[nodiscard]] bool AreOutputsEqual(const DetectorOutput& first, const DetectorOutput& second)
-{
-    return first.Samples.GetSize() == second.Samples.GetSize() && first.Cells.GetSize() == second.Cells.GetSize() &&
-           std::memcmp(first.Samples.GetData(),
-                       second.Samples.GetData(),
-                       first.Samples.GetSize() * sizeof(DetectorSampleRecord)) == 0 &&
-           std::memcmp(first.Cells.GetData(),
-                       second.Cells.GetData(),
-                       first.Cells.GetSize() * sizeof(DetectorCellBytes)) == 0 &&
-           cpu_tests::AreEqual(first.Colors, second.Colors) == true;
-}
-
-[[nodiscard]] renderer::RenderGraphSceneDescription DescribeBench(DetectorBench& inoutBench, uint64 revision)
-{
-    renderer::RenderGraphSceneDescription description = inoutBench.Describe();
-    description.SourceGeneration = revision;
-    return description;
-}
-
-[[nodiscard]] renderer::ViewDescription MakeInspectionCamera()
-{
-    renderer::ViewDescription camera;
-    camera.OrthographicCamera = true;
-    return camera;
-}
 } // namespace
 
 TEST_CASE("The unchanged UTD detector graph preserves its raw records between the CPU and the GPU",
@@ -196,42 +235,27 @@ TEST_CASE("The unchanged UTD detector graph preserves its raw records between th
     RecordRun run;
     run.Open(DETECTOR_PACKAGE);
     CpuGraphCapture capture("virtual_detector");
-    threading::JobSystem jobs;
-    REQUIRE(jobs.Initialize({ .WorkerCount = 3 }) == threading::JobStatus::Ok);
     SampleComparison comparison;
     uint32 maximumColorDifference = 0;
-    uint32 changedPixels = 0;
     uint64 revision = DETECTOR_FIRST_REVISION;
     for (uint8 index = 0; index < static_cast<uint8>(DetectorScenario::Count); ++index)
     {
-        const DetectorScenario scenario = static_cast<DetectorScenario>(index);
         CAPTURE(index);
         DetectorBench bench;
-        MakeDetectorScenario(scenario, bench);
+        MakeDetectorScenario(static_cast<DetectorScenario>(index), bench);
         const DetectorOutput gpuOutput = DrawOnGpu(run, bench, revision);
+        static_cast<void>(CheckDetectorCells({gpuOutput.Cells.GetData(), gpuOutput.Cells.GetSize()}, bench, revision));
         capture.Prepare(DescribeBench(bench, revision), MakeInspectionCamera());
         capture.Execute();
         const DetectorOutput cpuOutput = ReadCapture(capture);
-
-        // Either execution against the independent reference.
-        const DetectorSummary summary =
-            CheckDetectorCells({cpuOutput.Cells.GetData(), cpuOutput.Cells.GetSize()}, bench, revision);
-        CheckDetectorSummary(scenario, summary, bench);
-        static_cast<void>(CheckDetectorCells({gpuOutput.Cells.GetData(), gpuOutput.Cells.GetSize()}, bench, revision));
-
-        // The two executions against each other, from the raw samples to the picture.
         CompareSamples(TakeFirst(cpuOutput.Samples, GetSampleCount(bench)), gpuOutput.Samples, comparison);
         for (usize byte = 0; byte < cpuOutput.Colors.GetSize(); ++byte)
         {
             const uint32 first = cpuOutput.Colors[byte];
             const uint32 second = gpuOutput.Colors[byte];
-            const uint32 difference = first > second ? first - second : second - first;
-            maximumColorDifference = math::Max(maximumColorDifference, difference);
-            changedPixels += difference > 1 ? 1U : 0U;
+            maximumColorDifference =
+                math::Max(maximumColorDifference, first > second ? first - second : second - first);
         }
-
-        capture.Execute(&jobs);
-        CHECK(AreOutputsEqual(ReadCapture(capture), cpuOutput) == true);
         ++revision;
     }
     rhi::DeviceInfo information;
@@ -240,8 +264,8 @@ TEST_CASE("The unchanged UTD detector graph preserves its raw records between th
                     << " status_differences=" << comparison.StatusDifferences
                     << " phase_bound_differences=" << comparison.PhaseBoundDifferences << " shadow_side_differences="
                     << comparison.ShadowSideDifferences << " maximum_field_error=" << comparison.MaximumFieldError
-                    << " maximum_diffracted_error=" << comparison.MaximumDiffractedError << " maximum_color_difference="
-                    << maximumColorDifference << " changed_color_bytes=" << changedPixels);
+                    << " maximum_diffracted_error=" << comparison.MaximumDiffractedError
+                    << " maximum_color_difference=" << maximumColorDifference);
     CHECK(comparison.ComparedCount > 1000);
     CHECK(comparison.StatusDifferences == 0);
     CHECK(comparison.MaximumFieldError < DETECTOR_FIELD_TOLERANCE);
@@ -262,3 +286,4 @@ TEST_CASE("Measure the UTD detector graph on the CPU and the GPU", "[.][cpu-timi
     capture.Prepare(DescribeBench(bench, DETECTOR_FIRST_REVISION), MakeInspectionCamera());
     ReportFrameTimes("virtual detector, 48x6 cells, 3x3 samples", run.GetDevice(), gpuMilliseconds, capture);
 }
+#endif
