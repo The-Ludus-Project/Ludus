@@ -18,7 +18,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iterator>
 #include <numbers>
 #include <tuple>
 
@@ -337,11 +336,19 @@ constexpr const char* RECT_ATTRIBUTES[] = {"x", "y", "width", "height", "rx", "r
 template <foundation::usize Count>
 [[nodiscard]] bool HasOnlyAttributes(const QXmlStreamAttributes& attributes, const char* const (&names)[Count])
 {
-    return std::all_of(attributes.begin(), attributes.end(), [&names](const QXmlStreamAttribute& attribute) {
-        return std::any_of(std::begin(names), std::end(names), [&attribute](const char* name) {
-            return attribute.qualifiedName() == QLatin1String(name);
-        });
-    });
+    for (const QXmlStreamAttribute& attribute : attributes)
+    {
+        bool isKnown = false;
+        for (const char* name : names)
+        {
+            isKnown = isKnown == true || attribute.qualifiedName() == QLatin1String(name);
+        }
+        if (isKnown == false)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 /// Whether the root asks for the unfilled round stroke Rasterise draws. Its width is not checked:
