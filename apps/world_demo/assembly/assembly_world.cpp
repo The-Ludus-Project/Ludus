@@ -141,21 +141,26 @@ constexpr uint32 CHASSIS_MESH_TRIM_SWAP = 999;
 constexpr uint32 CHASSIS_MAT_TRIM_SWAP = 888;
 constexpr foundation::float64 FRAME_SOCKET_RADIUS_M = 0.10;
 
-[[nodiscard]] SocketDescriptor MakeSocket(uint32 id,
-                                          uint32 typeId,
-                                          foundation::math::Vector3 translation,
-                                          foundation::float64 clearance,
-                                          uint64 mask) noexcept
+struct SocketSpec final
+{
+    uint32 Id = 0;
+    uint32 TypeId = 0;
+    foundation::math::Vector3 Translation{};
+    foundation::float64 Clearance = 0.0;
+    uint64 Mask = 0;
+};
+
+[[nodiscard]] SocketDescriptor MakeSocket(const SocketSpec& spec) noexcept
 {
     SocketDescriptor socket;
-    socket.SocketId = id;
-    socket.TypeId = typeId;
-    socket.LocalFrame.Translation = translation;
+    socket.SocketId = spec.Id;
+    socket.TypeId = spec.TypeId;
+    socket.LocalFrame.Translation = spec.Translation;
     socket.AllowedRange.MinimumOffset = {-SOCKET_OFFSET_LIMIT, -SOCKET_OFFSET_LIMIT, -SOCKET_OFFSET_LIMIT};
     socket.AllowedRange.MaximumOffset = {SOCKET_OFFSET_LIMIT, SOCKET_OFFSET_LIMIT, SOCKET_OFFSET_LIMIT};
     socket.AllowedRange.MaxAngleRadians = SOCKET_MAX_ANGLE_RAD;
-    socket.ClearanceRadiusMetres = clearance;
-    socket.CompatibilityMask = mask;
+    socket.ClearanceRadiusMetres = spec.Clearance;
+    socket.CompatibilityMask = spec.Mask;
     return socket;
 }
 
@@ -208,17 +213,23 @@ WardrobeCatalog MakeWardrobeCatalog(bool isPartsReversed, bool hasFallback) noex
     catalog.FallbackChoiceId = hasFallback ? OUTFIT_COASTAL_SCOUT : 0;
 
     (void)catalog.Sockets.TryAdd(
-        MakeSocket(SOCKET_TORSO, SOCKET_TYPE_TORSO, {0.0F, 0.0F, 0.0F}, TORSO_CLEARANCE_METRES, RIG_MASK_AQUATIC));
-    (void)catalog.Sockets.TryAdd(MakeSocket(SOCKET_HARNESS,
-                                            SOCKET_TYPE_HARNESS,
-                                            {0.0F, HARNESS_SOCKET_Y, 0.0F},
-                                            HARNESS_CLEARANCE_METRES,
-                                            RIG_MASK_AQUATIC));
-    (void)catalog.Sockets.TryAdd(MakeSocket(SOCKET_CREST,
-                                            SOCKET_TYPE_CREST,
-                                            {0.0F, CREST_SOCKET_Y, 0.0F},
-                                            CREST_CLEARANCE_METRES,
-                                            RIG_MASK_AQUATIC));
+        MakeSocket({SOCKET_TORSO, SOCKET_TYPE_TORSO, {0.0F, 0.0F, 0.0F}, TORSO_CLEARANCE_METRES, RIG_MASK_AQUATIC}));
+    (void)catalog.Sockets.TryAdd(MakeSocket(
+    {
+        .Id = SOCKET_HARNESS,
+        .TypeId = SOCKET_TYPE_HARNESS,
+        .Translation = {0.0F, HARNESS_SOCKET_Y, 0.0F},
+        .Clearance = HARNESS_CLEARANCE_METRES,
+        .Mask = RIG_MASK_AQUATIC,
+    }));
+    (void)catalog.Sockets.TryAdd(MakeSocket(
+    {
+        .Id = SOCKET_CREST,
+        .TypeId = SOCKET_TYPE_CREST,
+        .Translation = {0.0F, CREST_SOCKET_Y, 0.0F},
+        .Clearance = CREST_CLEARANCE_METRES,
+        .Mask = RIG_MASK_AQUATIC,
+    }));
 
     (void)catalog.Textures.TryAdd({TEXTURE_BASE_ID, TEXTURE_BASE_BYTES, TEXTURE_BASE_SIZE, TEXTURE_BASE_SIZE});
     (void)catalog.Textures.TryAdd({TEXTURE_CREST_ID, TEXTURE_CREST_BYTES, TEXTURE_CREST_WIDTH, TEXTURE_BASE_SIZE});
@@ -354,36 +365,54 @@ ChassisFamilySpec MakeChassisSpec(bool hasDecorativeEdit, bool shouldViolateGrou
     spec.MinGroundClearanceMetres = CHASSIS_MIN_CLEARANCE_M;
     spec.FrameHeightMetres = shouldViolateGroundClearance ? CHASSIS_LOW_HEIGHT_M : CHASSIS_VALID_HEIGHT_M;
 
-    (void)spec.Sockets.TryAdd(MakeSocket(CHASSIS_SOCKET_FRAME,
-                                         CHASSIS_SOCKET_TYPE_FRAME,
-                                         {0.0F, CHASSIS_FRAME_Y_M, 0.0F},
-                                         FRAME_SOCKET_RADIUS_M,
-                                         RIG_MASK_AQUATIC));
-    (void)spec.Sockets.TryAdd(MakeSocket(CHASSIS_SOCKET_FL,
-                                         CHASSIS_SOCKET_TYPE_WHEEL,
-                                         {-CHASSIS_HALF_TRACK_M, CHASSIS_WHEEL_Y_M, CHASSIS_HALF_WHEELBASE_M},
-                                         CHASSIS_WHEEL_RADIUS_M,
-                                         RIG_MASK_AQUATIC));
-    (void)spec.Sockets.TryAdd(MakeSocket(CHASSIS_SOCKET_FR,
-                                         CHASSIS_SOCKET_TYPE_WHEEL,
-                                         {CHASSIS_HALF_TRACK_M, CHASSIS_WHEEL_Y_M, CHASSIS_HALF_WHEELBASE_M},
-                                         CHASSIS_WHEEL_RADIUS_M,
-                                         RIG_MASK_AQUATIC));
-    (void)spec.Sockets.TryAdd(MakeSocket(CHASSIS_SOCKET_RL,
-                                         CHASSIS_SOCKET_TYPE_WHEEL,
-                                         {-CHASSIS_HALF_TRACK_M, CHASSIS_WHEEL_Y_M, -CHASSIS_HALF_WHEELBASE_M},
-                                         CHASSIS_WHEEL_RADIUS_M,
-                                         RIG_MASK_AQUATIC));
-    (void)spec.Sockets.TryAdd(MakeSocket(CHASSIS_SOCKET_RR,
-                                         CHASSIS_SOCKET_TYPE_WHEEL,
-                                         {CHASSIS_HALF_TRACK_M, CHASSIS_WHEEL_Y_M, -CHASSIS_HALF_WHEELBASE_M},
-                                         CHASSIS_WHEEL_RADIUS_M,
-                                         RIG_MASK_AQUATIC));
-    (void)spec.Sockets.TryAdd(MakeSocket(CHASSIS_SOCKET_TRIM,
-                                         CHASSIS_SOCKET_TYPE_TRIM,
-                                         {0.0F, CHASSIS_TRIM_Y_M, 0.0F},
-                                         FRAME_SOCKET_RADIUS_M,
-                                         RIG_MASK_AQUATIC));
+    (void)spec.Sockets.TryAdd(MakeSocket(
+    {
+        .Id = CHASSIS_SOCKET_FRAME,
+        .TypeId = CHASSIS_SOCKET_TYPE_FRAME,
+        .Translation = {0.0F, CHASSIS_FRAME_Y_M, 0.0F},
+        .Clearance = FRAME_SOCKET_RADIUS_M,
+        .Mask = RIG_MASK_AQUATIC,
+    }));
+    (void)spec.Sockets.TryAdd(MakeSocket(
+    {
+        .Id = CHASSIS_SOCKET_FL,
+        .TypeId = CHASSIS_SOCKET_TYPE_WHEEL,
+        .Translation = {-CHASSIS_HALF_TRACK_M, CHASSIS_WHEEL_Y_M, CHASSIS_HALF_WHEELBASE_M},
+        .Clearance = CHASSIS_WHEEL_RADIUS_M,
+        .Mask = RIG_MASK_AQUATIC,
+    }));
+    (void)spec.Sockets.TryAdd(MakeSocket(
+    {
+        .Id = CHASSIS_SOCKET_FR,
+        .TypeId = CHASSIS_SOCKET_TYPE_WHEEL,
+        .Translation = {CHASSIS_HALF_TRACK_M, CHASSIS_WHEEL_Y_M, CHASSIS_HALF_WHEELBASE_M},
+        .Clearance = CHASSIS_WHEEL_RADIUS_M,
+        .Mask = RIG_MASK_AQUATIC,
+    }));
+    (void)spec.Sockets.TryAdd(MakeSocket(
+    {
+        .Id = CHASSIS_SOCKET_RL,
+        .TypeId = CHASSIS_SOCKET_TYPE_WHEEL,
+        .Translation = {-CHASSIS_HALF_TRACK_M, CHASSIS_WHEEL_Y_M, -CHASSIS_HALF_WHEELBASE_M},
+        .Clearance = CHASSIS_WHEEL_RADIUS_M,
+        .Mask = RIG_MASK_AQUATIC,
+    }));
+    (void)spec.Sockets.TryAdd(MakeSocket(
+    {
+        .Id = CHASSIS_SOCKET_RR,
+        .TypeId = CHASSIS_SOCKET_TYPE_WHEEL,
+        .Translation = {CHASSIS_HALF_TRACK_M, CHASSIS_WHEEL_Y_M, -CHASSIS_HALF_WHEELBASE_M},
+        .Clearance = CHASSIS_WHEEL_RADIUS_M,
+        .Mask = RIG_MASK_AQUATIC,
+    }));
+    (void)spec.Sockets.TryAdd(MakeSocket(
+    {
+        .Id = CHASSIS_SOCKET_TRIM,
+        .TypeId = CHASSIS_SOCKET_TYPE_TRIM,
+        .Translation = {0.0F, CHASSIS_TRIM_Y_M, 0.0F},
+        .Clearance = FRAME_SOCKET_RADIUS_M,
+        .Mask = RIG_MASK_AQUATIC,
+    }));
 
     (void)spec.Axles.TryAdd({1,
                              CHASSIS_SOCKET_FL,
@@ -412,12 +441,19 @@ ChassisFamilySpec MakeChassisSpec(bool hasDecorativeEdit, bool shouldViolateGrou
     frame.SweepRadiusMetres = CHASSIS_FRAME_SWEEP_M;
     frame.CompatibilityMask = RIG_MASK_AQUATIC;
 
-    const auto makeWheel = [](uint32 partId, uint32 socketId, ChassisPartKind kind) noexcept {
+    struct WheelSpec final
+    {
+        uint32 PartId = 0;
+        uint32 SocketId = 0;
+        ChassisPartKind Kind = ChassisPartKind::Wheel;
+    };
+
+    const auto makeWheel = [](const WheelSpec& wheelSpec) noexcept {
         ChassisPartDescriptor wheel;
-        wheel.PartId = partId;
+        wheel.PartId = wheelSpec.PartId;
         (void)wheel.Name.Set("wheel-unit");
-        wheel.Kind = kind;
-        wheel.SocketId = socketId;
+        wheel.Kind = wheelSpec.Kind;
+        wheel.SocketId = wheelSpec.SocketId;
         wheel.SocketTypeId = CHASSIS_SOCKET_TYPE_WHEEL;
         wheel.VisualMeshId = CHASSIS_MESH_WHEEL;
         wheel.VisualMaterialId = CHASSIS_MAT_WHEEL;
@@ -426,7 +462,7 @@ ChassisFamilySpec MakeChassisSpec(bool hasDecorativeEdit, bool shouldViolateGrou
                       {CHASSIS_WHEEL_IXZ, CHASSIS_WHEEL_IYY, CHASSIS_WHEEL_IXZ}};
         wheel.WheelRadiusMetres = CHASSIS_WHEEL_RADIUS_M;
         wheel.SuspensionTravelMetres = CHASSIS_SUSPENSION_TRAVEL_M;
-        wheel.MaxSteerAngleRadians = kind == ChassisPartKind::SteeringWheel ? CHASSIS_MAX_STEER_RAD : 0.0;
+        wheel.MaxSteerAngleRadians = wheelSpec.Kind == ChassisPartKind::SteeringWheel ? CHASSIS_MAX_STEER_RAD : 0.0;
         wheel.SweepRadiusMetres = CHASSIS_WHEEL_SWEEP_M;
         wheel.CompatibilityMask = RIG_MASK_AQUATIC;
         return wheel;
@@ -447,10 +483,10 @@ ChassisFamilySpec MakeChassisSpec(bool hasDecorativeEdit, bool shouldViolateGrou
     trim.CompatibilityMask = RIG_MASK_AQUATIC;
 
     (void)spec.Parts.TryAdd(frame);
-    (void)spec.Parts.TryAdd(makeWheel(CHASSIS_PART_FL, CHASSIS_SOCKET_FL, ChassisPartKind::SteeringWheel));
-    (void)spec.Parts.TryAdd(makeWheel(CHASSIS_PART_FR, CHASSIS_SOCKET_FR, ChassisPartKind::SteeringWheel));
-    (void)spec.Parts.TryAdd(makeWheel(CHASSIS_PART_RL, CHASSIS_SOCKET_RL, ChassisPartKind::Wheel));
-    (void)spec.Parts.TryAdd(makeWheel(CHASSIS_PART_RR, CHASSIS_SOCKET_RR, ChassisPartKind::Wheel));
+    (void)spec.Parts.TryAdd(makeWheel({CHASSIS_PART_FL, CHASSIS_SOCKET_FL, ChassisPartKind::SteeringWheel}));
+    (void)spec.Parts.TryAdd(makeWheel({CHASSIS_PART_FR, CHASSIS_SOCKET_FR, ChassisPartKind::SteeringWheel}));
+    (void)spec.Parts.TryAdd(makeWheel({CHASSIS_PART_RL, CHASSIS_SOCKET_RL, ChassisPartKind::Wheel}));
+    (void)spec.Parts.TryAdd(makeWheel({CHASSIS_PART_RR, CHASSIS_SOCKET_RR, ChassisPartKind::Wheel}));
     (void)spec.Parts.TryAdd(trim);
     return spec;
 }

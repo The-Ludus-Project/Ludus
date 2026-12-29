@@ -58,6 +58,9 @@ inline constexpr usize MAX_WARDROBE_OUTFITS = 32;
 /// Most compatible material repair options surfaced in one diagnostic.
 inline constexpr usize MAX_WARDROBE_REPAIR_OPTIONS = 8;
 
+/// Packed sRGB opaque white default preview tint (`0xRRGGBBAA`).
+inline constexpr uint32 DEFAULT_WARDROBE_COLOR_RGBA = 0xFFFFFFFFU;
+
 /// @brief Authored texture metadata for unique residency cost accounting.
 struct WardrobeTexture final
 {
@@ -79,7 +82,7 @@ struct WardrobeMaterial final
     /// Human-readable material label.
     ResourceId Name;
     /// Packed sRGB preview tint (`0xRRGGBBAA`) used by diagnostics and preview widgets.
-    uint32 ColorRgba = 0xFFFFFFFFU;
+    uint32 ColorRgba = DEFAULT_WARDROBE_COLOR_RGBA;
     /// Bitmask of compatible part material families; binding requires a nonzero intersection.
     uint64 CompatibilityMask = 0;
     /// Number of valid entries in TextureIds (at most MAX_WARDROBE_MATERIAL_TEXTURES).

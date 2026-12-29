@@ -31,17 +31,26 @@ constexpr uint32 SOCKET_TYPE_WHEEL = 20;
 constexpr uint32 SOCKET_TYPE_FRAME = 21;
 constexpr uint32 SOCKET_TYPE_TRIM = 22;
 
-SocketDescriptor MakeSocket(uint32 id, uint32 typeId, Vector3 position, float64 radius, uint64 mask)
+struct SocketSpec final
+{
+    uint32 Id = 0;
+    uint32 TypeId = 0;
+    Vector3 Position{};
+    float64 Radius = 0.0;
+    uint64 Mask = 0;
+};
+
+SocketDescriptor MakeSocket(const SocketSpec& spec)
 {
     SocketDescriptor socket;
-    socket.SocketId = id;
-    socket.TypeId = typeId;
-    socket.LocalFrame.Translation = position;
+    socket.SocketId = spec.Id;
+    socket.TypeId = spec.TypeId;
+    socket.LocalFrame.Translation = spec.Position;
     socket.AllowedRange.MinimumOffset = {-0.2F, -0.2F, -0.2F};
     socket.AllowedRange.MaximumOffset = {0.2F, 0.2F, 0.2F};
     socket.AllowedRange.MaxAngleRadians = 1.0;
-    socket.ClearanceRadiusMetres = radius;
-    socket.CompatibilityMask = mask;
+    socket.ClearanceRadiusMetres = spec.Radius;
+    socket.CompatibilityMask = spec.Mask;
     return socket;
 }
 
@@ -51,9 +60,9 @@ WardrobeCatalog MakeTwoOutfitCatalog(bool isPartsReversed)
     catalog.RigCompatibilityMask = RIG_AQUATIC;
     catalog.FallbackChoiceId = 1;
 
-    REQUIRE(catalog.Sockets.TryAdd(MakeSocket(100, SOCKET_TYPE_TORSO, {0.0F, 0.0F, 0.0F}, 0.1, RIG_AQUATIC)));
-    REQUIRE(catalog.Sockets.TryAdd(MakeSocket(101, SOCKET_TYPE_HARNESS, {0.0F, 0.25F, 0.0F}, 0.08, RIG_AQUATIC)));
-    REQUIRE(catalog.Sockets.TryAdd(MakeSocket(102, SOCKET_TYPE_CREST, {0.0F, 0.50F, 0.0F}, 0.06, RIG_AQUATIC)));
+    REQUIRE(catalog.Sockets.TryAdd(MakeSocket({100, SOCKET_TYPE_TORSO, {0.0F, 0.0F, 0.0F}, 0.1, RIG_AQUATIC})));
+    REQUIRE(catalog.Sockets.TryAdd(MakeSocket({101, SOCKET_TYPE_HARNESS, {0.0F, 0.25F, 0.0F}, 0.08, RIG_AQUATIC})));
+    REQUIRE(catalog.Sockets.TryAdd(MakeSocket({102, SOCKET_TYPE_CREST, {0.0F, 0.50F, 0.0F}, 0.06, RIG_AQUATIC})));
 
     WardrobeTexture sharedAlbedo;
     sharedAlbedo.TextureId = 1;
@@ -186,8 +195,10 @@ WardrobeCatalog MakeTwoOutfitCatalog(bool isPartsReversed)
     REQUIRE(deepSea.Slots.TryAdd({2, 2001, 20}));
     REQUIRE(deepSea.Slots.TryAdd({1, 1002, 0}));
 
-    REQUIRE(catalog.Outfits.TryAdd(std::move(coastal)));
-    REQUIRE(catalog.Outfits.TryAdd(std::move(deepSea)));
+    const bool isCoastalAdded = catalog.Outfits.TryAdd(std::move(coastal));
+    const bool isDeepSeaAdded = catalog.Outfits.TryAdd(std::move(deepSea));
+    REQUIRE(isCoastalAdded == true);
+    REQUIRE(isDeepSeaAdded == true);
     return catalog;
 }
 
@@ -200,12 +211,12 @@ ChassisFamilySpec MakeRoverChassis()
     spec.MinGroundClearanceMetres = 0.25;
     spec.FrameHeightMetres = 0.55;
 
-    REQUIRE(spec.Sockets.TryAdd(MakeSocket(1, SOCKET_TYPE_FRAME, {0.0F, 0.55F, 0.0F}, 0.1, RIG_AQUATIC)));
-    REQUIRE(spec.Sockets.TryAdd(MakeSocket(2, SOCKET_TYPE_WHEEL, {-0.8F, 0.35F, 1.1F}, 0.35, RIG_AQUATIC)));
-    REQUIRE(spec.Sockets.TryAdd(MakeSocket(3, SOCKET_TYPE_WHEEL, {0.8F, 0.35F, 1.1F}, 0.35, RIG_AQUATIC)));
-    REQUIRE(spec.Sockets.TryAdd(MakeSocket(4, SOCKET_TYPE_WHEEL, {-0.8F, 0.35F, -1.1F}, 0.35, RIG_AQUATIC)));
-    REQUIRE(spec.Sockets.TryAdd(MakeSocket(5, SOCKET_TYPE_WHEEL, {0.8F, 0.35F, -1.1F}, 0.35, RIG_AQUATIC)));
-    REQUIRE(spec.Sockets.TryAdd(MakeSocket(6, SOCKET_TYPE_TRIM, {0.0F, 1.1F, 0.0F}, 0.1, RIG_AQUATIC)));
+    REQUIRE(spec.Sockets.TryAdd(MakeSocket({1, SOCKET_TYPE_FRAME, {0.0F, 0.55F, 0.0F}, 0.1, RIG_AQUATIC})));
+    REQUIRE(spec.Sockets.TryAdd(MakeSocket({2, SOCKET_TYPE_WHEEL, {-0.8F, 0.35F, 1.1F}, 0.35, RIG_AQUATIC})));
+    REQUIRE(spec.Sockets.TryAdd(MakeSocket({3, SOCKET_TYPE_WHEEL, {0.8F, 0.35F, 1.1F}, 0.35, RIG_AQUATIC})));
+    REQUIRE(spec.Sockets.TryAdd(MakeSocket({4, SOCKET_TYPE_WHEEL, {-0.8F, 0.35F, -1.1F}, 0.35, RIG_AQUATIC})));
+    REQUIRE(spec.Sockets.TryAdd(MakeSocket({5, SOCKET_TYPE_WHEEL, {0.8F, 0.35F, -1.1F}, 0.35, RIG_AQUATIC})));
+    REQUIRE(spec.Sockets.TryAdd(MakeSocket({6, SOCKET_TYPE_TRIM, {0.0F, 1.1F, 0.0F}, 0.1, RIG_AQUATIC})));
 
     REQUIRE(spec.Axles.TryAdd({1, 2, 3, 1.2, 2.0, 0.25, 0.5}));
     REQUIRE(spec.Axles.TryAdd({2, 4, 5, 1.2, 2.0, 0.25, 0.5}));
@@ -222,19 +233,26 @@ ChassisFamilySpec MakeRoverChassis()
     frame.SweepRadiusMetres = 0.25;
     frame.CompatibilityMask = RIG_AQUATIC;
 
-    auto makeWheel = [](uint32 partId, uint32 socketId, ChassisPartKind kind) {
+    struct WheelSpec final
+    {
+        uint32 PartId = 0;
+        uint32 SocketId = 0;
+        ChassisPartKind Kind = ChassisPartKind::Wheel;
+    };
+
+    auto makeWheel = [](const WheelSpec& wheelSpec) {
         ChassisPartDescriptor wheel;
-        wheel.PartId = partId;
+        wheel.PartId = wheelSpec.PartId;
         (void)wheel.Name.Set("wheel");
-        wheel.Kind = kind;
-        wheel.SocketId = socketId;
+        wheel.Kind = wheelSpec.Kind;
+        wheel.SocketId = wheelSpec.SocketId;
         wheel.SocketTypeId = SOCKET_TYPE_WHEEL;
         wheel.VisualMeshId = 101;
         wheel.VisualMaterialId = 201;
         wheel.Mass = {20.0, {0.0, 0.0, 0.0}, {1.2, 2.0, 1.2}};
         wheel.WheelRadiusMetres = 0.35;
         wheel.SuspensionTravelMetres = 0.18;
-        wheel.MaxSteerAngleRadians = kind == ChassisPartKind::SteeringWheel ? 0.5 : 0.0;
+        wheel.MaxSteerAngleRadians = wheelSpec.Kind == ChassisPartKind::SteeringWheel ? 0.5 : 0.0;
         wheel.SweepRadiusMetres = 0.36;
         wheel.CompatibilityMask = RIG_AQUATIC;
         return wheel;
@@ -253,10 +271,10 @@ ChassisFamilySpec MakeRoverChassis()
     trim.CompatibilityMask = RIG_AQUATIC;
 
     REQUIRE(spec.Parts.TryAdd(frame));
-    REQUIRE(spec.Parts.TryAdd(makeWheel(20, 2, ChassisPartKind::SteeringWheel)));
-    REQUIRE(spec.Parts.TryAdd(makeWheel(21, 3, ChassisPartKind::SteeringWheel)));
-    REQUIRE(spec.Parts.TryAdd(makeWheel(22, 4, ChassisPartKind::Wheel)));
-    REQUIRE(spec.Parts.TryAdd(makeWheel(23, 5, ChassisPartKind::Wheel)));
+    REQUIRE(spec.Parts.TryAdd(makeWheel({20, 2, ChassisPartKind::SteeringWheel})));
+    REQUIRE(spec.Parts.TryAdd(makeWheel({21, 3, ChassisPartKind::SteeringWheel})));
+    REQUIRE(spec.Parts.TryAdd(makeWheel({22, 4, ChassisPartKind::Wheel})));
+    REQUIRE(spec.Parts.TryAdd(makeWheel({23, 5, ChassisPartKind::Wheel})));
     REQUIRE(spec.Parts.TryAdd(trim));
     return spec;
 }
@@ -264,8 +282,8 @@ ChassisFamilySpec MakeRoverChassis()
 
 TEST_CASE("Socket layout validates order independence, masks, ranges and clearance", "[procedural][spatial]")
 {
-    const SocketDescriptor first = MakeSocket(1, SOCKET_TYPE_TORSO, {0.0F, 0.0F, 0.0F}, 0.1, RIG_AQUATIC);
-    const SocketDescriptor second = MakeSocket(2, SOCKET_TYPE_HARNESS, {0.0F, 0.1F, 0.0F}, 0.1, RIG_AQUATIC);
+    const SocketDescriptor first = MakeSocket({1, SOCKET_TYPE_TORSO, {0.0F, 0.0F, 0.0F}, 0.1, RIG_AQUATIC});
+    const SocketDescriptor second = MakeSocket({2, SOCKET_TYPE_HARNESS, {0.0F, 0.1F, 0.0F}, 0.1, RIG_AQUATIC});
     const SocketDescriptor socketsForward[2]{first, second};
     const SocketDescriptor socketsReversed[2]{second, first};
 
