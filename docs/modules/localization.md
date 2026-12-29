@@ -455,6 +455,24 @@ const ludus::text::Status status =
     ludus::text::ShapeParagraph(fontSystem, resolved.Text, paragraphSpec, draft);
 ```
 
+A variable font file holds several weights. `LoadFont` with face index 0 uses
+the file's own default, which is not always Regular: Google's variable Noto
+Sans Hebrew defaults to Thin and draws less than 40% of Regular's ink. Choose
+one of the file's named instances by its one-based position in the font's list,
+for example Regular:
+
+```cpp
+constexpr ludus::foundation::uint16 HEBREW_REGULAR = 4; // Thin, ExtraLight, Light, Regular, ...
+const ludus::text::Status loaded = ludus::text::LoadFont(
+    fontSystem, hebrewBytes, ludus::text::MakeNamedInstanceIndex(0, HEBREW_REGULAR), &hebrewFont);
+```
+
+`hb-info --list-variations font.ttf` prints the list from zero, so add one. A
+missing instance returns `UnsupportedFont`. Each loaded instance keeps its own
+copy of the file and counts toward the font limits. Widths and slants between
+the named instances are not selectable. Named instances currently advance by
+whole pixels per glyph, so spacing can differ slightly from a static font.
+
 Text computes bidi levels from logical text and visual order for each wrapped
 line. It uses ICU grapheme and line boundaries, including Thai dictionary
 breaks, and passes line context to HarfBuzz when shaping directional and script
