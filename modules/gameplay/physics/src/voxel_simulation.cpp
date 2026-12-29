@@ -752,6 +752,7 @@ Status VoxelSimulation::State::FindOccupant(const content_voxel::VoxelEditReques
 VoxelCellCoordinate VoxelSimulation::State::FindCell(math::Vector3d positionWorld) const noexcept
 {
     const math::Vector3d offsetWorld = positionWorld - Widen(GridToWorld.Translation);
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): an axis and that axis's cells.
     const auto findIndex = [&](uint32 axis, float64 cellMetres, uint32 size) noexcept -> uint32 {
         const float64 position = math::Dot(offsetWorld, Widen(GridToWorld.Columns[axis])) / (cellMetres * cellMetres);
         return position >= 0 && position < static_cast<float64>(size) ? static_cast<uint32>(position) : NO_CELL;

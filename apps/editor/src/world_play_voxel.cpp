@@ -41,6 +41,7 @@ QString DescribeGrid(const WorldDocument& world, const QString& key)
 }
 } // namespace
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the project folder, then a World inside it.
 bool EncodeWorldPlayVoxels(const QString& root,
                            const QString& relativeWorld,
                            const WorldDocument& world,

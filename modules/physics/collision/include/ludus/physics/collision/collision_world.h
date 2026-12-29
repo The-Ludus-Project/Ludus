@@ -287,6 +287,7 @@ struct SeparationInput final
     /// A mesh triangle is left out when every one of these poses lies on the same side of the triangle's plane, because
     /// a collider that never crosses the plane cannot pass through the triangle. A collider sliding along a floor is
     /// therefore not stopped by the edge of the next coplanar mesh. Convex colliders ignore the path.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const RigidPose> PathPosesWorld{};
     /// How far past a triangle's plane a path pose may reach and still count as on its near side, in
     /// [0, MAX_QUERY_DISTANCE_METERS]. Subtract any deviation of the real motion from straight lines between the poses.

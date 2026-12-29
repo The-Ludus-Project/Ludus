@@ -807,6 +807,7 @@ WalkingController::ReplaceGroups(BorrowedView<const uint32> groups,
     return StartStatus::Ready;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a box is a center and half its size.
 bool WalkingController::GetBodyBox(math::Vector3d& outCenterWorld, math::Vector3d& outHalfExtentsMetres) const noexcept
 {
     if (mIsPlaced == false)

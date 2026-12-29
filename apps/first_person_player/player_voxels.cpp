@@ -242,6 +242,7 @@ void PlayerVoxels::ReleaseColliders() noexcept
     mLentSurfaces = {};
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): an item draws a mesh with a material.
 bool PlayerVoxels::addItem(usize mesh,
                            uint32 material,
                            cooked_scene::CookedSceneInputs& inoutScene,
@@ -419,6 +420,7 @@ bool PlayerVoxels::publishGeometry(Grid& inoutGrid, cooked_scene::CookedSceneInp
     return true;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the time and place of an edit, then the edit.
 PlayerVoxelEdit PlayerVoxels::TryEdit(uint64 tick,
                                       usize grid,
                                       const voxel::VoxelEditRequest& request,

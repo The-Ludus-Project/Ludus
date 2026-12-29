@@ -91,6 +91,7 @@ void OpenCourse(Course& outCourse, math::Vector3d eyeWorld)
 }
 
 /// Advance the session clock and the player together, as the player's frame loop does.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): how long, then how fast.
 void Advance(Course& inoutCourse, usize ticks, float64 speedX = 0)
 {
     for (usize tick = 0; tick < ticks; ++tick)

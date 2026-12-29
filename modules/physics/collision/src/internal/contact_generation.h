@@ -240,8 +240,8 @@ struct MeshSeparation final
 /// Poses of the measured convex shape along its path, in the mesh's local frame.
 struct MeshSeparationPath final
 {
-    foundation::BorrowedView<const ContactShape> Poses{}; ///< Empty when the caller gives no path.
-    float64 Depth = 0.0;                                  ///< Reach past a plane that still counts as its near side.
+    foundation::BorrowedView<const ContactShape> Poses; ///< Empty when the caller gives no path.
+    float64 Depth = 0.0;                                ///< Reach past a plane that still counts as its near side.
     float64 Touch = 0.0; ///< Triangles this close to the first pose are left out; zero leaves none out.
 };
 

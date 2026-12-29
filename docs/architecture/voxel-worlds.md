@@ -300,6 +300,9 @@ runs of the same app and plan.
 | Edit to collision | **8.1 to 8.3** | 13.7 to 18.0 |
 | Then gather the draw geometry | 5.4 to 7.1 | 29.6 to 42.2 |
 
+A later run at `ac558a54e` on a quieter machine gave 6.5 ms for the courtyard and 8.8 ms
+for the larger grid.
+
 The larger grid has no declared budget, and two of its six runs exceed one tick. Its
 edits rebuild the same number of chunks, so the added time is the work on the whole
 grid: validating it, and gathering every chunk again for each edited draw mesh. That

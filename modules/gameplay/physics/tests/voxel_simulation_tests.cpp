@@ -516,8 +516,9 @@ TEST_CASE("A pile grows its contact storage instead of failing a tick", "[physic
     Start(simulation, { .MaxBodies = BODY_COUNT });
     for (uint32 index = 0; index < BODY_COUNT; ++index)
     {
-        AddBox(simulation,
-               {3.6 + 0.41 * (index % 3), FLOOR_METRES + 0.25 + 0.41 * (index / 9), 1.6 + 0.41 * (index / 3 % 3)});
+        const uint32 layer = index / 9;
+        const uint32 row = index / 3 % 3;
+        AddBox(simulation, {3.6 + 0.41 * (index % 3), FLOOR_METRES + 0.25 + 0.41 * layer, 1.6 + 0.41 * row});
     }
     StepMany(simulation, SETTLE_TICKS);
     REQUIRE(simulation.GetBodies().GetSize() == BODY_COUNT);

@@ -17,6 +17,7 @@ namespace format = content::scene_format;
 namespace
 {
 /// Read the palette index of each of the grid's scene objects, in scene order.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the grid's palette list, then the scene's objects.
 bool ReadObjects(JsonValue palette,
                  JsonValue objects,
                  const resources::SceneDefinition& scene,
