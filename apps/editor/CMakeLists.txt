@@ -230,6 +230,9 @@ set(editor_viewport_sources
     src/ray_path_overlay.cpp
     src/internal/rt1_ray_path_overlay.h
     src/rt1_ray_path_overlay.cpp
+    src/internal/camera_composition_evidence.h
+    src/camera_composition_evidence.cpp
+    src/internal/camera_composition_preview.h
     src/camera_composition_preview.cpp
     src/preview_viewport.cpp
     src/internal/viewport_debug_text.h
@@ -2161,6 +2164,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_names_layout_tests.cpp
         tests/world_hierarchy_tests.cpp
         tests/world_camera_tests.cpp
+        tests/camera_composition_tests.cpp
         tests/world_start_view_tests.cpp
         tests/viewport_debug_tests.cpp
         tests/tooltip_text_tests.cpp

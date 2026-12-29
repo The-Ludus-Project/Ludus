@@ -105,6 +105,8 @@ public:
     /// Transforms, visibility and camera change together under one revision, so no image mixes two samples.
     void SetSequencePreview(const SequencePreviewSample& sample);
     [[nodiscard]] bool IsHiddenBySequence(const QString& id) const;
+    /// Whether a nonempty sample is shown.
+    [[nodiscard]] bool HasSequencePreview() const;
     /// Whether the visible view is the sequence sample's camera, which navigation never moves.
     [[nodiscard]] bool IsShowingSequenceCamera() const noexcept;
     /// Move the free camera to a pose and lens and look through it.
