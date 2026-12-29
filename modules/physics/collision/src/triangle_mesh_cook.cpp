@@ -2,6 +2,10 @@
 
 #include "internal/mesh_arithmetic.h"
 
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+#    include "../../benchmarks/partition.h"
+#endif
+
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/array.hpp>
@@ -462,6 +466,9 @@ uint32 TriangleMeshBuilder::partition(TriangleMesh& inoutMesh,
 Status TriangleMeshBuilder::buildHierarchy(TriangleMesh& inoutMesh) noexcept
 {
     StaticArray<PendingNode, MAX_TRIANGLE_MESH_HIERARCHY_DEPTH + 1> pending{};
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+    benchmark::Trial.StackBytes = sizeof(pending);
+#endif
     usize pendingCount = 0;
     pending[pendingCount++] = { .First = 0, .Count = static_cast<uint32>(inoutMesh.mTriangles.GetSize()), .Depth = 1 };
     while (pendingCount > 0)
@@ -494,7 +501,21 @@ Status TriangleMeshBuilder::buildHierarchy(TriangleMesh& inoutMesh) noexcept
         {
             return Status::CapacityExceeded;
         }
-        const uint32 middle = partition(inoutMesh, boundsMesh, node.First, node.Count);
+        uint32 middle = 0;
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+        if (benchmark::TryPartition(inoutMesh.mTriangles,
+                                    boundsMesh,
+                                    node.First,
+                                    node.Count,
+                                    node.Depth,
+                                    node.Count / MIN_PARTITION_DIVISOR,
+                                    CENTROID_WEIGHT,
+                                    IncludePoint,
+                                    middle) == false)
+#endif
+        {
+            middle = partition(inoutMesh, boundsMesh, node.First, node.Count);
+        }
         inoutMesh.mNodes[nodeIndex].Count = 0;
         LUDUS_ASSERT(pendingCount + 2 <= pending.GetSize());
         pending[pendingCount++] =

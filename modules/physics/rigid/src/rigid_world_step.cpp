@@ -18,6 +18,10 @@
 
 #include "internal/rigid_math.h"
 
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+#    include "../../benchmarks/workload.h"
+#endif
+
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/math/scalar.hpp>
@@ -281,6 +285,10 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
     }
     // Every table was reserved at initialization with the admitted maxima: the results table holds as many entries
     // as the pending table, so nothing below can run out of storage.
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+    benchmark::Times = {};
+    const uint64 started = benchmark::NowTicks();
+#endif
     const uint64 tick = world.mNextTick;
     const float64 tickSeconds = world.mSettings.TickSeconds;
 
@@ -321,6 +329,10 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
         }
     }
 
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+    const uint64 detected = benchmark::NowTicks();
+    benchmark::Times.Detection = detected - started;
+#endif
     world.mPhase = WorldPhase::Commit;
     for (BodySlot& slot : world.mBodies)
     {
@@ -561,6 +573,10 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
         return result;
     }
 
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+    const uint64 simulated = benchmark::NowTicks();
+    benchmark::Times.Simulation = simulated - detected;
+#endif
     world.mPhase = WorldPhase::Publish;
     for (uint32 slotIndex = 0; slotIndex < world.mBodies.GetSize(); ++slotIndex)
     {
@@ -622,6 +638,9 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
     world.mPhase = WorldPhase::Idle;
     result.Result = Status::Success;
     result.Phase = WorldPhase::Idle;
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+    benchmark::Times.Publication = benchmark::NowTicks() - simulated;
+#endif
     result.Tick = tick;
     return result;
 }
