@@ -163,7 +163,7 @@
       "scene_interface": {
         "version": 1,
         "surface_queries": 1,
-        "visibility_queries": 1,
+        "visibility_queries": 3,
         "kernel_linking": "PerProgram",
         "scene_query_providers": [
           "TriangleBvh",

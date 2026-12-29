@@ -374,8 +374,8 @@ public:
     {
         const data::WorldDataPublisherDescription description
         {
-            .MaxBufferBytes = (data::WORLD_DATA_RECORDS_OFFSET + CAPACITY * EDGE_BYTES) * BACKINGS,
             .StreamCount = 1,
+            .MaxBufferBytes = (data::WORLD_DATA_RECORDS_OFFSET + CAPACITY * EDGE_BYTES) * BACKINGS,
             .IsSceneInputRequired = {},
         };
         return Expect(mPublisher.Initialize(Views[0].Device, description) == Status::Ready, "publisher") == true &&
@@ -578,7 +578,7 @@ bool RunSelection(Bench& inoutBench) noexcept
         return false;
     }
     const renderer::WorldBoundaryOwner selected = owners[SLIT_EDGES - 1];
-    const data::WorldElementId id{ .Entity = selected.Entity, .Key = selected.Key };
+    const data::WorldElementId id{ .Entity = selected.Entity.View(), .Key = selected.Key };
     renderer::WorldBoundaryProvider& boundaries = inoutBench.World.Boundaries;
     ScreenEntity& screen = *inoutBench.World.FindOrNull("screen");
     screen.Screen.Nodes[ARRAY_NODE].Count = 1;

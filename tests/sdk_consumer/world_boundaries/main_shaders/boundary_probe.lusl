@@ -43,8 +43,8 @@ float32x3 CompareBoundaries(in SceneContext scene, in RayLaunch launch, inout Ra
         record.CoveredDirection = uint32x4(asuint(edge.CoveredDirectionWorld), 0);
         if (launch.WorkItemIndex < activeCount)
         {
-            record.OriginAndCovered.w = uint32(TraceBesideEdge(scene, queries, edge, SIDE_OFFSET_WORLD));
-            record.DirectionAndOpen.w = uint32(TraceBesideEdge(scene, queries, edge, -SIDE_OFFSET_WORLD));
+            record.OriginAndCovered.w = uint32(TraceBesideEdge(scene = scene, queries <=> queries, edge = edge, offsetWorld = SIDE_OFFSET_WORLD));
+            record.DirectionAndOpen.w = uint32(TraceBesideEdge(scene = scene, queries <=> queries, edge = edge, offsetWorld = -SIDE_OFFSET_WORLD));
         }
     }
     SceneDetector detector;
