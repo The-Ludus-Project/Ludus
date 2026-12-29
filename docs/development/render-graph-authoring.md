@@ -7052,7 +7052,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | SampleIncidentLight(scene, lightIndex, receiver, launch, firstDimension, queries) | Addressed conditional proposal for one source. Returns an IncidentLightSample with its probability and measure. |
 | SampleIncidentLight(scene, lightIndex, receiver, seed, firstAddress, queries) | The same conditional proposal with an explicit Philox key and address. Preserves scope and event while advancing dimensions within the incident reservation. |
 | GetSurfaceLightIndex / GetEnvironmentLightIndex | Resolve the catalog index of an emissive hit or the environment. Return SCENE_INVALID_INDEX when absent. |
-| EvaluateIncidentLightPdfSolidAngle / EvaluateIncidentEnvironmentPdfSolidAngle | Conditional solid-angle densities for a mesh endpoint or an environment direction, excluding source selection. |
+| EvaluateIncidentLightPdfSolidAngle / EvaluateIncidentEnvironmentPdfSolidAngle(scene, directionWorld) | Conditional solid-angle densities for a mesh endpoint or an environment direction, excluding source selection. An HDR environment's density is proportional to texel luminance; see [Sample the environment](#sample-the-environment). |
 | SampleIncidentLight(scene, selected, receiver, shapeSample) | Explicit-coordinate compatibility overload returning a LightSample with the uniform source PMF. |
 | EvaluateLightPdfSolidAngle / EvaluateEnvironmentPdfSolidAngle | Compatibility helpers returning joint solid-angle densities under uniform source selection. |
 | SelectEmissiveTriangle / EvaluateEmissiveTriangleSelectionPmf | [Power-weighted emissive triangle](#select-emissive-triangles-by-power) at an explicit dimension / that selection's probability for a triangle |
@@ -8692,11 +8692,20 @@ Replace each call by its argument list.
 | `SampleSceneRandom(queries)` | `SampleUniformFloat01(queries)` |
 | `SampleSceneRandom(queries, minimumInclusive, maximumExclusive)` | `SampleUniformUInt(queries, minimumInclusive, maximumExclusive)` |
 
-Keep the arguments and their evaluation order. In LUSL, keep the explicit
-`inout` on the stream argument. The replacements preserve the draws, dimension
+For these renames, keep the arguments and their evaluation order. In LUSL, keep
+the explicit `inout` on the stream argument. The replacements preserve the draws, dimension
 consumption, and failure behavior. The SDK exports the current names, so the
 source rename is required when recompiling older graph projects. Existing built
 packages need no format migration.
+
+`EvaluateIncidentEnvironmentPdfSolidAngle(scene)` now needs the direction it
+evaluates: `EvaluateIncidentEnvironmentPdfSolidAngle(scene, directionWorld)`. Pass
+the unit world direction of the ray that reached the environment. HDR environments
+no longer have one density for every direction, so a copied shader that keeps the
+old call fails to compile instead of weighting its samples wrongly. Shaders that
+use `SampleLight`, `EvaluateLightAlongRay` or `EvaluateEnvironmentPdfSolidAngle`
+need no change. Rebuild a graph to give it the new proposal; an existing built
+package keeps the uniform one, and both estimate the same image.
 
 #### Name sampling APIs and proposal hooks
 
@@ -8722,7 +8731,7 @@ groups and the optional environment. Mesh triangles are selected by world area,
 then sampled uniformly on the triangle. Splitting a triangle does not multiply
 its source selection probability. Emission maps are sampled at the actual UV;
 black texels and back-side one-sided samples remain zero-contribution events.
-The initial environment proposal is uniform sphere, including HDR maps.
+The environment has its own proposal, described [below](#sample-the-environment).
 
 `SampleLight(scene, pointWorld, policy, queries)` draws from the same invocation
 stream as the uniform and weighted draws. Pass a position in world metres, such as a point
@@ -8767,6 +8776,82 @@ BSDF sample, pass the trace result, original receiver position and same
 selection policy to `EvaluateLightAlongRay`. Multiply its source PMF by its
 conditional solid-angle density.
 See the [light sampling architecture](../architecture/renderer-systems.md#unified-light-discovery-and-incident-sampling).
+
+#### Sample the environment
+
+`SampleLight` and `SampleIncidentLight` propose directions from an HDR environment
+map in proportion to each texel's luminance times its solid angle, as RT1 does. A
+small sun in a map then receives most of the environment's samples. The proposal
+picks a row of the map, then a texel in that row, then a direction uniform in solid
+angle inside the texel. The sample carries that texel's radiance and density, and
+`EvaluateIncidentEnvironmentPdfSolidAngle(scene, directionWorld)` returns the same
+density for a direction that another strategy sampled.
+
+| Environment | Conditional density per steradian |
+| --- | --- |
+| HDR map with radiance | `P(row) * P(texel given row) / texel solid angle`; zero in a black texel |
+| Constant colour, or a map without radiance | `1 / (4 * pi)` |
+| Atmosphere sky that lights the scene | `1 / (4 * pi)` |
+| None | `0`, with no light sample |
+
+Source selection is separate and unchanged: `LightSelectionPolicy` still gives the
+environment one share of the lights, however bright it is.
+
+The renderer stores each probability as a whole number of `2^-24` steps, the grid of
+`SampleUniformFloat01`, and rounds each row's and each texel's cumulative
+probability to a step. A row or texel with radiance always keeps at least one step,
+so a dim sky beside a sun stays reachable and the estimator stays unbiased. Each of
+`P(row)` and `P(texel given row)` therefore differs from the exact luminance
+proportion by at most one step where every lit entry is worth more than a step, plus
+binary32 rounding of their quotient (relative `2e-6` in the tests). Where a map's
+contrast leaves entries below one step, those entries are drawn more often than
+their share, and the density says so exactly.
+
+The proposal follows Matt Pharr, Wenzel Jakob and Greg Humphreys,
+[*Physically Based Rendering*, 4th edition](https://pbr-book.org/4ed/Light_Sources/Infinite_Area_Lights),
+section 12.5.2 ("Image Infinite Lights"). Thank you to the authors. The integer
+steps are a departure from the book's floating-point tables. MIS compensation, from
+the same section, is not applied.
+
+Code: `BuildEnvironmentSamplingTable` (`environment.cpp`) builds the table,
+`renderer_gpu_preview_layout.h` declares its layout, and `SampleEnvironmentMap` and
+`EvaluateEnvironmentMapPdf` (`scene_shader.lusl`) read it.
+
+Measured with the **Compute ray tracing** starter's `ComputeBvh` configuration, which
+estimates direct light with one `SampleLight` proposal per sample. The scene is a room
+open to a 256x128 map, 384x256 pixels. "Before" is the same template built from the
+SDK's previous shaders, with a uniform direction for every environment.
+
+| Map | Before, 64 samples | After, 64 samples | After, equal time |
+| --- | --- | --- | --- |
+| Sky with a 0.0017 sr sun | 2.241 | 0.0493 | 0.0495 (51 to 72 samples) |
+| The same sky without a sun | 0.0436 | 0.0329 | 0.0352 (48 to 59 samples) |
+
+The numbers are linear RGB root-mean-square errors against 4,096 samples with an
+independent seed, averaged over four seeds. They come from lavapipe (llvmpipe, LLVM
+20.1.2, Mesa 25.2.8, Ubuntu 24.04.5), where the shaders run on the CPU and time is
+whole-frame time: lavapipe's pass timestamps leave out compute work. No physical GPU
+has been timed. A constant environment gives bit-identical accumulated radiance before
+and after.
+
+![Six renders of a room under a sun-and-sky map, top, and the sky alone, bottom. Left, uniform directions: scattered bright pixels and no sun shadow. Middle, importance sampling: a clear sun shadow with fine noise. Right, the 4,096-sample reference.](../assets/renderer/environment-importance-sampling.png)
+
+*Before at 64 samples, after at 64 samples, and the reference at 4,096 samples. In the
+top row look for the sun's shadow on the left wall and floor; in the bottom row compare
+the noise on the back wall.*
+
+To repeat it, build that template's package from the earlier revision and run the
+opt-in case with its directory:
+
+```bash
+LUDUS_ENVIRONMENT_SAMPLING_BASELINE=<directory> ludus_render_graph_ray_tests "[.environment-sampling-benchmark]"
+```
+
+Tests: `[environment-sampling]` draws 4,096 directions through `SampleLight` on the GPU
+and compares every density and the direction histogram with the CPU distribution,
+including the poles, the longitude seam and a black row. The CPU build of the same
+kernel runs in `ludus_renderer_cpu_ray_tests`. The Wave tracing template's mean radiance
+under an environment map agrees with the RT1 CPU reference within four standard errors.
 
 #### Trace rough reflections
 
@@ -20130,8 +20215,9 @@ also source [light vertices](#bidirectional-optical-connections):
   includes the directional lights. The subpath then draws the direction `t` towards the
   light from next-event estimation's distribution: a point of a sun's disk, the delta
   direction of a directional light without a disk, or the environment's direction.
-  Reference captures importance-sample an environment map and sample a constant
-  environment uniformly; the template's scene interface samples the sphere uniformly.
+  Reference captures and the template both importance-sample an environment map
+  ([Sample the environment](#sample-the-environment)) and sample a constant
+  environment uniformly.
   These directions do not depend on the receiver, so next-event estimation at the light
   vertex `y_1` proposes the same `t` with the same density.
 - **Light disk.** Let `C` and `R` be the centre and radius of the sphere bounding the

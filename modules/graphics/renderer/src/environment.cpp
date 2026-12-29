@@ -8,6 +8,7 @@
 #include <cstring>
 #include <new>
 
+#include "../shaders/renderer_gpu_preview_layout.h"
 #include "internal/environment_data.h"
 #include "internal/half_float.h"
 
@@ -63,6 +64,19 @@ float64 ComputeSolidAngle(const internal::EnvironmentData& data, usize pixel) no
 math::Vector3 ReadColor(math::Vector4 value) noexcept
 {
     return {value.X, value.Y, value.Z};
+}
+constexpr math::Vector3 LUMINANCE_WEIGHTS{0.2126F, 0.7152F, 0.0722F};
+float64 ComputeLuminance(math::Vector4 pixel) noexcept
+{
+    return static_cast<float64>(math::Dot(ReadColor(pixel), LUMINANCE_WEIGHTS));
+}
+/// Exclusive end of a positive entry's tickets, given the end of the entry before it. The proportional end is rounded
+/// to a ticket, then moved so this entry and each of the positive entries after it keep one.
+uint32 ComputeEndTicket(float64 cumulative, float64 total, uint32 previousEnd, usize laterPositiveCount) noexcept
+{
+    constexpr uint32 TICKET_COUNT = LUDUS_GPU_PREVIEW_ENVIRONMENT_TICKET_COUNT;
+    const uint32 proportional = static_cast<uint32>(cumulative / total * TICKET_COUNT + 0.5);
+    return math::Clamp(proportional, previousEnd + 1, TICKET_COUNT - static_cast<uint32>(laterPositiveCount));
 }
 float32 ComputeRadicalInverse(uint32 bits) noexcept
 {
@@ -121,11 +135,83 @@ rhi::RasterStatus BuildEnvironmentDistribution(EnvironmentData& inoutData) noexc
     inoutData.Weight = 0;
     for (usize i = 0; i < inoutData.Pixels.GetSize(); ++i)
     {
-        const math::Vector3 radiance = ReadColor(inoutData.Pixels[i]);
-        const float64 solidAngle = ComputeSolidAngle(inoutData, i);
-        inoutData.Weight +=
-            static_cast<float64>(math::Dot(radiance, math::Vector3{.2126F, .7152F, .0722F})) * solidAngle;
+        inoutData.Weight += ComputeLuminance(inoutData.Pixels[i]) * ComputeSolidAngle(inoutData, i);
         inoutData.Distribution[i] = inoutData.Weight;
+    }
+    return rhi::RasterStatus::Ready;
+}
+// Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, Physically Based Rendering, 4th ed., section 12.5.2 "Image
+// Infinite Lights" and appendix A.4.7, https://pbr-book.org/4ed/Light_Sources/Infinite_Area_Lights: a marginal
+// distribution over rows and a conditional one within each row. Ludus stores integer tickets on the random stream's
+// 24-bit grid instead of binary32 cumulative values, so a dim texel beside a sun cannot round to zero probability.
+rhi::RasterStatus BuildEnvironmentSamplingTable(EnvironmentData& inoutData) noexcept
+{
+    inoutData.SamplingRows.Clear();
+    const usize width = inoutData.Width;
+    const usize height = inoutData.Height;
+    if (width > LUDUS_GPU_PREVIEW_ENVIRONMENT_TICKET_COUNT || height > LUDUS_GPU_PREVIEW_ENVIRONMENT_TICKET_COUNT)
+    {
+        return rhi::RasterStatus::CapacityExceeded;
+    }
+    // Texels of one row share a solid angle, so luminance alone sets their conditional distribution.
+    const auto sumRow = [&inoutData, width](usize row, usize& outPositiveCount) noexcept -> float64 {
+        float64 sum = 0;
+        outPositiveCount = 0;
+        for (usize column = 0; column < width; ++column)
+        {
+            const float64 luminance = ComputeLuminance(inoutData.Pixels[row * width + column]);
+            sum += luminance;
+            outPositiveCount += luminance > 0 ? 1 : 0;
+        }
+        return sum;
+    };
+    float64 total = 0;
+    usize laterRowCount = 0;
+    usize positiveCount = 0;
+    for (usize row = 0; row < height; ++row)
+    {
+        total += sumRow(row, positiveCount) * ComputeSolidAngle(inoutData, row * width);
+        laterRowCount += positiveCount > 0 ? 1 : 0;
+    }
+    if (total <= 0)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    if (inoutData.SamplingRows.TryResize(height) == false)
+    {
+        return rhi::RasterStatus::OutOfMemory;
+    }
+    float64 cumulativeRows = 0;
+    uint32 endRowTicket = 0;
+    for (usize row = 0; row < height; ++row)
+    {
+        const float64 solidAngle = ComputeSolidAngle(inoutData, row * width);
+        const float64 rowSum = sumRow(row, positiveCount);
+        if (positiveCount > 0)
+        {
+            --laterRowCount;
+            cumulativeRows += rowSum * solidAngle;
+            endRowTicket = ComputeEndTicket(cumulativeRows, total, endRowTicket, laterRowCount);
+        }
+        inoutData.SamplingRows[row] =
+        {
+            .EndTicket = endRowTicket,
+            .TexelSolidAngle = static_cast<float32>(solidAngle),
+        };
+        float64 cumulative = 0;
+        uint32 endTicket = 0;
+        for (usize column = 0; column < width; ++column)
+        {
+            math::Vector4& pixel = inoutData.Pixels[row * width + column];
+            const float64 luminance = ComputeLuminance(pixel);
+            if (luminance > 0)
+            {
+                --positiveCount;
+                cumulative += luminance;
+                endTicket = ComputeEndTicket(cumulative, rowSum, endTicket, positiveCount);
+            }
+            pixel.W = static_cast<float32>(endTicket);
+        }
     }
     return rhi::RasterStatus::Ready;
 }
