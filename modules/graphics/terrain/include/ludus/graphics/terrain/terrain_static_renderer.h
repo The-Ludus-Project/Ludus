@@ -174,12 +174,11 @@ public:
     /// @brief Read, prepare and upload a cooked revision as the pending candidate.
     ///
     /// Decodes every page from its own byte range, prepares its patches and creates one vertex buffer per page,
-    /// one shared index buffer, one palette uniform per distinct palette and, for fixed detail, the grouped draws'
-    /// buffer. Poll publishes the candidate once
-    /// its buffers, the view and its binding sets are Ready; until then Record keeps drawing the published
-    /// revision. A later call replaces a candidate that is still pending. A failure destroys the new candidate
-    /// and keeps both the published revision and any earlier pending candidate. Call between frames after
-    /// TryCreate.
+    /// one shared index buffer, one palette uniform per distinct palette and, for fixed detail, the buffer of the
+    /// grouped draws. Poll publishes the candidate once its buffers, the view and its binding sets are Ready;
+    /// until then Record keeps drawing the published revision. A later call replaces a candidate that is still
+    /// pending. A failure destroys the new candidate and keeps both the published revision and any earlier pending
+    /// candidate. Call between frames after TryCreate.
     /// @return Success when the candidate is accepted; MalformedPage, InvalidArgument, InvalidStorage,
     ///         PaletteMismatch, CoordinateOutOfRange or CapacityExceeded for the inputs; AllocationFailed; or a
     ///         device status.
@@ -211,9 +210,8 @@ public:
     ///
     /// Issues TerrainRenderStatistics::Draws indexed draws. Poll or TryLoadRevision prepared them, so the call
     /// allocates nothing and its cost follows the draws, plus one native command per patch where the device has
-    /// indirect draw offsets.
-    /// Draws the published revision with the published view. The pass must have a depth attachment and a color
-    /// format matching the description's Target.
+    /// indirect draw offsets. Draws the published revision with the published view. The pass must have a depth
+    /// attachment and a color format matching the description's Target.
     /// @return Success; NotReady before Poll has published a revision and a view; DeviceFailure or DeviceLost when
     ///         the RHI rejects a draw. Earlier accepted draws are not rolled back.
     [[nodiscard]] TerrainRenderStatus Record(rhi::DeviceHandle device) const noexcept;
