@@ -64,6 +64,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include "internal/render_preview.h"
+#include "internal/world_data_live_set.h"
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
 #    include "internal/render_graph_device_profile.h"
 #endif
@@ -3878,6 +3879,7 @@ void RendererWorkspace::SetBuildSettings(const RenderGraphBuildSettings& setting
         preferences.setValue(WORKER_SOCKET_KEY, settings.WorkerSocket);
     }
     mBuildSettings = settings;
+    refreshWorldDataContext();
     refreshShaderCodeTabs();
     mSourceAssistance->Update(mProjectRoot, mEpoch, manifestFile(), mSourceFile->currentText(), mBuildSettings);
 }
@@ -7108,9 +7110,14 @@ void RendererWorkspace::SetPreviewSource(RenderPreview* sourceOrNull)
     mPreviewValidationRequest = 0;
 #endif
     mArePreviewInputsDirty = true;
+    Q_EMIT PreviewWorldChanged();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     if (mPreviewSourceOrNull != nullptr && mPreviewOrNull != nullptr)
     {
+        connect(mPreviewSourceOrNull,
+                &RenderPreview::SourceWorldChanged,
+                this,
+                &RendererWorkspace::PreviewWorldChanged);
         mPreviewOrNull->SetForceRaster(mPreviewSourceOrNull->ShouldForceRaster());
         connect(mPreviewSourceOrNull, &RenderPreview::RendererPreferenceChanged, this, [this](bool shouldForceRaster) {
             mPreviewOrNull->SetForceRaster(shouldForceRaster);
@@ -7448,6 +7455,11 @@ void RendererWorkspace::ServicePreview()
             refreshDeviceProfile();
         }
     }
+    if (mWorldDataLiveOrNull != nullptr)
+    {
+        // An edit of this event-loop pass changes the records together with the scene.
+        mWorldDataLiveOrNull->Flush();
+    }
     if (mPreviewSourceOrNull != nullptr)
     {
         preview.SetViewportSize(mPreviewSourceOrNull->GetDrawableSize());
@@ -7495,6 +7507,16 @@ void RendererWorkspace::ServicePreview()
         const bool hasChangedScene = scene.Identity != mPreviewSceneIdentity ||
                                      worldRevision != mPreviewWorldRevision ||
                                      sequenceRevision != mSequencePreviewRevision || surfaceBake != mPreviewSurfaceBake;
+        if (hasChangedScene == true && mIsWorldDataShown == false && mWorldDataLiveOrNull != nullptr)
+        {
+            // World Data already reads a later edit. This scene needs the records of its own World state.
+            Q_EMIT PreviewWorldChanged();
+            mWorldDataLiveOrNull->Flush();
+        }
+        if (mIsWorldDataShown == true && (hasChangedScene == false || scene.ShouldUseEmptyWorldView() == true))
+        {
+            sendWorldData();
+        }
         if (scene.ShouldUseEmptyWorldView() == true)
         {
             // Nothing to extract, and no geometry to bound a finite projection. This is not a
@@ -7569,6 +7591,7 @@ void RendererWorkspace::ServicePreview()
                         extraction.ContentRevision = mPreviewRevision;
                         extraction.SequenceRevision = sequenceRevision;
                         syncWorldDataPoses(extraction.Scene);
+                        sendWorldData();
                         preview.SetExtraction(extraction);
                         hasUpdatedInputs = true;
                     }

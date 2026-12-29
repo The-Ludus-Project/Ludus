@@ -286,16 +286,27 @@ layer. They were one step of **Development and SDK**, which took 138 of that job
 170 minutes in batch 51098235001 and stopped at its first failing program. Each
 program is now a check in `scripts/ci/linux_vulkan.py`, so one run names every
 failing program, and **Development and SDK** reports without waiting for them.
-The complete renderer suite, about 105 minutes, runs last.
+The renderer suite runs last.
 
-The job installs its own SDK and restores the Development job's compiler and Conan
-caches without saving them. It fails on a validation message, on a missing success
+The complete renderer suite took 107 to 132 minutes in one process, which made this one of the
+longest batch jobs. Catch2's `--shard-count` and `--shard-index` options split its cases in
+two: this job runs the first half after its other programs, and **Vulkan renderer programs
+with validation layers** (`vulkan-renderer`) runs the second. That job uses the same
+plan with `--only shader-tools --only renderer-build --only renderer-pixels`, so it
+builds one test program and no SDK. `ci.yml` gives each job its `RENDERER_SHARD`;
+without one, `renderer-pixels` runs every case. In batch 52436951882 the halves were
+about 56 and 75 minutes. If they drift apart, compare the two **Validate the renderer
+programs** times before you change the split.
+
+The first job installs its own SDK. Both restore the Development job's compiler and Conan
+caches without saving them. A program fails on a validation message, on a missing success
 line, and, for the suites that must run completely, on a skipped case.
 
-Batches use this job only after the workflow change reaches `main`. Until then
-`main`'s **Development and SDK** job still runs these programs, so
+Batches use the second job only after the workflow change reaches `main`. Until then
+`main`'s **Vulkan pixels with validation layers** job runs the whole suite, so
 [develop health](#develop-health) accepts either job as evidence for it and prints
-both dispatches. Dispatch the one that runs the step that failed.
+both dispatches. Dispatch the one that runs the program or renderer case that failed; if
+you do not know which half runs a case, dispatch both.
 
 Only one batch is active. New `develop` commits do not cancel it or change its input.
 Concurrent scheduler ticks coalesce into at most one pending run. A tick that waited
@@ -531,7 +542,7 @@ Only the coordinator's required workflow results, ancestry checks and explicit
 lease can advance `main`. The report runs separately with read permissions.
 
 Download the **batch-outcome** artifact for the version 1 JSON record. The
-summary covers the requested attempt and up to five earlier attempts in that
+summary covers the requested attempt and up to six earlier attempts in that
 run. It lists omitted attempts, unknown captures and missing runtime counts.
 The JSON links job copies to their original attempt using name and completion
 time within the run. Copies add zero runtime. Missing times stay unknown.
@@ -1223,8 +1234,11 @@ On integration PRs the **Editor, shader worker and unit tests** job builds
 `luslc` first in the configured build tree. **Check LUSL formatting early
 (advisory)** reports failures before the full build, which reuses the target.
 The required `luslc_tests` in the quick suite repeats the same repository
-check. Follow the [pilot criteria](../architecture/engineering-quality.md#reliability-backlog-and-decision-criteria)
-to compare hosted cost and diagnostics before changing enforcement.
+check. An early failure does not fail the job until that test runs, so read the
+advisory step's log or its **LUSL formatting** warning a few minutes after the
+job starts. The [hosted results](../architecture/engineering-quality.md#early-lusl-formatting-results)
+record its cost, its agreement with the full test and what to review before
+changing enforcement.
 
 ### Quick pull-request tests
 
@@ -1444,9 +1458,14 @@ finished. A re-run attempt copies each job it does not run under a new id withou
 the original's annotations, so a later round still retries a copy whose name and
 completion time match a job already found without a runner.
 
-The retry waits five minutes, re-runs every such job in one round and stops after
-two rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`), so an outage
-cannot hold the promotion slot indefinitely. Batch 51246438429 lost two jobs when
+The retry waits five minutes and re-runs every such job in one round. It stops after
+six rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`) and starts none
+later than 5.5 hours after it began (`RETRY_LIMIT_SECONDS`), so an outage cannot hold
+the promotion slot indefinitely. It used to stop after two rounds. Batch
+52477526652 passed every suite except macOS ASan and UBSan, which found no runner
+in three attempts, so its candidate was not promoted. A round without a runner takes 15
+to 30 minutes, while a new batch takes about four hours and asks for every macOS runner
+again. Batch 51246438429 lost two jobs when
 each round re-ran only one: a newer batch started before the second round, and a
 candidate with no failing test was not promoted. GitHub's only request for several
 jobs at once re-runs the run's failed jobs, and its documentation does not say
@@ -1456,9 +1475,10 @@ of the lost jobs, the retry re-runs one job per round as before.
 A completed batch releases the promotion slot, so a waiting scheduled tick would
 start the next candidate before the delay ends. A scheduled tick therefore captures
 nothing when the previous batch lost jobs only for lack of a runner, completed
-within the last 30 minutes (`RETRY_DEFERRAL_SECONDS`) and has a retry left. Its
-notice names that batch and `develop` stays unattempted. A manual dispatch never
-waits, and a tick that cannot read the previous batch captures as usual.
+within the last 30 minutes (`RETRY_DEFERRAL_SECONDS`) and has a round left that the
+retry can still start within its time limit. Its notice names that batch and `develop`
+stays unattempted. A manual dispatch never waits, and a tick that cannot read the
+previous batch captures as usual.
 
 GitHub starts far fewer ticks than the schedule asks for: from 2026-12-20 to
 2026-12-23 they came 3 to 10 hours apart. The retry therefore starts the held batch
@@ -1477,10 +1497,10 @@ failed, when **Cancel failed batch** stopped the run, or when a newer batch is
 already validating a later `develop` commit. The native **Ubuntu Clang** gate
 fails whenever a job it reads did not succeed, so neither the retry nor the
 [early stop](#stop-a-failed-batch-early) treats that aggregate failure alone as
-rejecting the candidate. When both rounds find no runner, **Retry jobs that found
-no runner** fails with a capacity error; dispatch the coordinator with **retry**
-once capacity returns. Like every coordinator edit, the retry starts only after
-it reaches `main`.
+rejecting the candidate. When every round or the time limit passes without a runner,
+**Retry jobs that found no runner** fails with a capacity error; dispatch the
+coordinator with **retry** once capacity returns. Like every coordinator edit, the
+retry starts only after it reaches `main`.
 
 The coordinator's API reads, which the retry, the failure watcher and the batch
 outcome share, repeat a request that GitHub answers with HTTP 500, 502, 503 or 504
@@ -1704,7 +1724,11 @@ cache keys add a commit suffix, which permits refreshed snapshots after restorin
 a compatible older cache. Compiler caches are separated by
 preset and configuration (ordinary, editor). The **PCH build** job compiles without a
 cache: uncached builds took 6-10 minutes, while its cache held 2.1 GB of the
-repository's 10 GB. CMake honors
+repository's 10 GB. Each saved cache starts from the previous one, so `native-setup`
+limits a Linux compiler cache to 1.5 GB and `macos-setup` limits the macOS one to
+500 MB; both keep the most recently used objects. One Editor build takes 0.3 to 0.6 GB.
+Before the Linux limit, `develop`'s Editor cache grew to ccache's default of 5 GiB, and
+saving the next copy evicted the caches of the batch. CMake honors
 `LUDUS_ENABLE_CCACHE=1` from the environment for native builds; browser presets
 keep their separate cache policy. The native setup action installs ccache.
 
@@ -1747,7 +1771,7 @@ request, often the fix, reuses them. A failure before the build (for example in
 the native setup's initial Editor build) saves nothing for that commit. The
 **Prune superseded develop caches** job then keeps the newest entry of each family
 on `develop`, with the same rules and `actions: write` scope as the batch's
-pruning job, so `develop` holds about one Editor compiler cache (about 830 MB) and
+pruning job, so `develop` holds about one Editor compiler cache (at most 1.5 GB) and
 one Conan cache. The workflow validates nothing and reports no required check.
 
 ### Shared shader stages

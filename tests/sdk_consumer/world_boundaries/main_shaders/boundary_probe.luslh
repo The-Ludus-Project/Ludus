@@ -1,0 +1,13 @@
+#pragma once
+// What one frame of the graph observes (issue 4217), as main.cpp of this consumer decodes it.
+
+/// Work item i copies boundary row i and traces the ray of detector cell i.
+struct BoundaryProbeRecord
+{
+    uint32x4 Counts; ///< Active rows, capacity, row stride in bytes, SceneQuery of the detector cell's ray.
+    uint32x4 OriginAndCovered; ///< Raw words of the row, and SceneQuery just inside its covered side.
+    uint32x4 DirectionAndOpen; ///< Raw words of the row, and SceneQuery just outside its covered side.
+    uint32x4 CoveredDirection; ///< Raw words of the row.
+    float32x4 OriginAndMinimumWorld; ///< Ray of the detector cell toward the light.
+    float32x4 DirectionAndMaximumWorld;
+};

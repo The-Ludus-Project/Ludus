@@ -1392,6 +1392,29 @@ class HostedWindowRequestTests(unittest.TestCase):
             with self.subTest(message=message), self.assertRaises(editor_tool.ProtocolError):
                 editor_tool._validate_request(message)
 
+    def test_draft_and_snapshot_options_are_validated_for_play_world(self) -> None:
+        play = {**self.base("play_world"), "world": "room.world.json", "spawn": "start"}
+        editor_tool._validate_request({**play, "world_draft": "/tmp/draft.world.json",
+                                       "snapshot_output": "/tmp/world.luplay"})
+        editor_tool._validate_request({**play, "snapshot_output": "/tmp/world.luplay", "reuse_snapshot": True})
+        editor_tool._validate_request({**play, "snapshot_output": "/tmp/world.luplay", "prepare_only": True})
+        address = "1:" + "0f" * 32 + ":/tmp/ludus-hosted-x/window"
+        for message in (
+            {**self.base(), "world_draft": "/tmp/draft.world.json"},
+            {**play, "world_draft": "relative.world.json"},
+            {**play, "snapshot_output": "/tmp/world.json"},
+            {**play, "snapshot_output": "relative.luplay"},
+            {**play, "reuse_snapshot": True},
+            {**play, "snapshot_output": "/tmp/world.luplay", "reuse_snapshot": "yes"},
+            {**play, "prepare_only": True},
+            {**play, "snapshot_output": "/tmp/world.luplay", "prepare_only": True, "reuse_snapshot": True},
+            {**play, "snapshot_output": "/tmp/world.luplay", "prepare_only": True, "hosted_window": address},
+            {**play, "snapshot_output": "/tmp/world.luplay", "prepare_only": True,
+             "capture_next_frame": "/tmp/captures"},
+        ):
+            with self.subTest(message=message), self.assertRaises(editor_tool.ProtocolError):
+                editor_tool._validate_request(message)
+
     def test_capture_layer_needs_a_hosted_window_and_a_boolean(self) -> None:
         address = "1:" + "0f" * 32 + ":/tmp/ludus-hosted-x/window"
         editor_tool._validate_request({**self.base(), "hosted_window": address, "hosted_capture_layer": False})

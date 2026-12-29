@@ -3080,6 +3080,8 @@ def command_install_sdk(args: argparse.Namespace) -> int:
         run([cell_fixture / "ludus_building_replay", phase, cell_fixture], cwd=root, env=tool_env(root))
     for phase in ("cook", "play"):
         run([cell_fixture / "ludus_assembly_replay", phase, cell_fixture], cwd=root, env=tool_env(root))
+    for phase in ("serial", "publish", "stop", "resume", "play"):
+        run([cell_fixture / "ludus_region_replay", phase, cell_fixture / "region-replay"], cwd=root, env=tool_env(root))
     run([cell_fixture / "ludus_world_cell_replay", cell_fixture], cwd=root, env=tool_env(root))
     run([consumer_build / "gameplay_agents" / "ludus_world_checkpoint_replay",
          root / "apps/world_demo/tests/checkpoints"], cwd=root, env=tool_env(root))

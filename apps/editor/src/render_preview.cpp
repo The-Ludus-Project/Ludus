@@ -736,6 +736,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
         CameraId_.clear();
         mSelectedId.clear();
         Status_.clear();
+        Q_EMIT SourceWorldChanged();
         return true;
     }
     if (Scene_.Identity == scene.Identity)
@@ -751,6 +752,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
             followWorldCamera(previous);
         }
         SetProbeGrid(scene.ProbeGrid);
+        SetSourceWorld(scene.SourceWorld);
         return true;
     }
     // One vertex pass per published scene; per-frame conventional views and framing reuse it.
@@ -841,8 +843,14 @@ bool RenderPreview::SetScene(const RenderScene& scene)
             restartResources();
         }
     }
+    Q_EMIT SourceWorldChanged();
     Q_EMIT Changed();
     return true;
+}
+void RenderPreview::SetSourceWorld(const QSharedPointer<const WorldDocument>& world)
+{
+    Scene_.SourceWorld = world;
+    Q_EMIT SourceWorldChanged();
 }
 void RenderPreview::restartResources() noexcept
 {

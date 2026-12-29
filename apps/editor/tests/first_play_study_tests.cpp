@@ -179,32 +179,6 @@ void ChooseStart(QAction& inoutSettings, const QString& spawn)
     REQUIRE(hasChosen == true);
 }
 
-void SaveAndPlay(QAction& inoutPlay)
-{
-    bool hasSaved = false;
-    QTimer timer;
-    timer.setSingleShot(true);
-    QObject::connect(&timer, &QTimer::timeout, [&]() {
-        QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
-        if (boxOrNull != nullptr)
-        {
-            for (QAbstractButton* button : boxOrNull->buttons())
-            {
-                if (button->text() == "Save and Play"_L1)
-                {
-                    hasSaved = true;
-                    button->click();
-                    return;
-                }
-            }
-            boxOrNull->reject();
-        }
-    });
-    timer.start(0);
-    inoutPlay.trigger();
-    REQUIRE(hasSaved == true);
-}
-
 // A press reaches gameplay only if the red gate grows in the viewport. The first-person player looks down -Z.
 int CountGatePixels(PreviewViewport& inoutViewport, const QString& path)
 {
@@ -538,18 +512,11 @@ StartingView RunFirstPlay(bool shouldInterrupt, const QString& variant = {})
         WriteBytes(slow, {});
     }
     controller.ClearOutput();
-    SaveAndPlay(*playOrNull);
+    playOrNull->trigger();
     REQUIRE(QTest::qWaitFor([&] { return QFileInfo::exists(preparing); }, WAIT_MILLISECONDS) == true);
-    REQUIRE(worldOrNull->Dirty() == false);
-    const QByteArray edited = ReadBytes(worldPath);
-    REQUIRE(edited != original);
-    WorldDocument disk;
-    REQUIRE(LoadSavedProjectWorld(root.path(), WORLD, disk, error) == true);
-    const QJsonObject transform =
-        disk.Entity(ENTRANCE).value("components"_L1).toObject().value("transform"_L1).toObject();
-    CHECK(transform.value("x"_L1).toDouble() == MOVED_EYE_WORLD.X);
-    CHECK(transform.value("y"_L1).toDouble() == MOVED_EYE_WORLD.Y);
-    CHECK(transform.value("z"_L1).toDouble() == MOVED_EYE_WORLD.Z);
+    REQUIRE(worldOrNull->Dirty() == true);
+    CHECK(noticeOrNull->IsShowingUnsavedEdits() == true);
+    CHECK(ReadBytes(worldPath) == original);
     if (shouldInterrupt == true)
     {
         REQUIRE(noticeOrNull->GetStage() == PlayProgressStage::PreparingWorld);
@@ -557,9 +524,9 @@ StartingView RunFirstPlay(bool shouldInterrupt, const QString& variant = {})
         checkRestored(beforeEditPlay, "gate"_L1);
         CHECK(controller.State().Result.Kind == Outcome::Cancelled);
         CHECK(QFileInfo::exists(started) == false);
-        CHECK(ReadBytes(worldPath) == edited);
+        CHECK(ReadBytes(worldPath) == original);
         CHECK(ReadBytes(startPath) == validStart);
-        CHECK(worldOrNull->Dirty() == false);
+        CHECK(worldOrNull->Dirty() == true);
         REQUIRE(QFile::remove(slow) == true);
         playOrNull->trigger();
     }
@@ -567,7 +534,7 @@ StartingView RunFirstPlay(bool shouldInterrupt, const QString& variant = {})
     CHECK(pose != recovered);
     stopOrNull->click();
     checkRestored(beforeEditPlay, "gate"_L1);
-    CHECK(ReadBytes(worldPath) == edited);
+    CHECK(ReadBytes(worldPath) == original);
     CHECK(ReadBytes(startPath) == validStart);
     // Repeat the same slow preparation in each project with the only difference being the reference.
     const auto startSlow = [&] {
@@ -585,7 +552,7 @@ StartingView RunFirstPlay(bool shouldInterrupt, const QString& variant = {})
         CheckFirstMovement(*worldOrNull, tools);
         stopOrNull->click();
         checkRestored(beforeEditPlay, "gate"_L1);
-        CHECK(ReadBytes(worldPath) == edited);
+        CHECK(ReadBytes(worldPath) == original);
         CHECK(ReadBytes(startPath) == validStart);
     };
     if (shouldInterrupt == false)
@@ -629,11 +596,11 @@ StartingView RunFirstPlay(bool shouldInterrupt, const QString& variant = {})
         CHECK(controller.Log().Text().contains("Remove the fail marker"_L1) == true);
         CHECK(trial.Reference->isVisible() == false);
         CHECK(QFileInfo::exists(started) == false);
-        CHECK(ReadBytes(worldPath) == edited);
+        CHECK(ReadBytes(worldPath) == original);
         CHECK(ReadBytes(startPath) == validStart);
     }
     worldOrNull->StopPreview();
-    return {edited, pose};
+    return {original, pose};
 }
 } // namespace
 #endif

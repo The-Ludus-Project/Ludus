@@ -177,6 +177,8 @@ ludus_reference_fiber_tests
 ludus_reference_hdr_reference-hdr
 ludus_reflection_generator_tests
 ludus_reflection_tests
+ludus_region_tests
+ludus_region_tiles_tests
 ludus_render_callback_worker_tests
 ludus_render_callbacks_tests
 ludus_render_graph_bindings
@@ -221,6 +223,7 @@ ludus_weather_format_tests
 ludus_weather_play
 ludus_wildlife_play
 ludus_world_agent_replay
+ludus_world_boundary_tests
 ludus_world_budget_tests
 ludus_world_camera_view_tests
 ludus_world_cell_cook_tests

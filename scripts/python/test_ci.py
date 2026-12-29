@@ -479,6 +479,7 @@ class NativePrerequisiteTests(unittest.TestCase):
         cases = [
             ("Linux", "development", "linux-clang-development", True),
             ("Linux", "vulkan-pixels", "linux-clang-development", True),
+            ("Linux", "vulkan-renderer", "linux-clang-development", True),
             ("Linux", "sanitizers", "linux-clang-asan-ubsan", True),
             ("Linux", "nightly-sanitizers", "linux-clang-asan-ubsan", True),
             ("Linux", "editor", "linux-clang-development", True),
@@ -594,7 +595,7 @@ class NativePrerequisiteTests(unittest.TestCase):
                 tool.write_text("#!/bin/sh\n" + body + "\n")
                 tool.chmod(0o755)
             for editor, job in (("false", "other"), ("false", "development"), ("false", "vulkan-pixels"),
-                                ("true", "editor")):
+                                ("false", "vulkan-renderer"), ("true", "editor")):
                 environment = {**os.environ, "PATH": str(root), "WITH_EDITOR": editor, "GITHUB_JOB": job}
                 result = subprocess.run(["/bin/bash", "-e", "-c", command], env=environment,
                                         capture_output=True, text=True, check=True)
@@ -605,7 +606,8 @@ class NativePrerequisiteTests(unittest.TestCase):
                 for package in ("qt6-base-dev", "qt6-declarative-dev", "qt6-wayland"):
                     self.assertEqual(package in arguments, editor == "true", package)
                 for package in ("libvulkan1", "mesa-vulkan-drivers"):
-                    self.assertEqual(package in arguments, editor == "true" or job in ("development", "vulkan-pixels"), package)
+                    self.assertEqual(package in arguments, editor == "true" or job in (
+                        "development", "vulkan-pixels", "vulkan-renderer"), package)
 
     def write_apt_tools(self, root, apt_body, *, should_mock_timeout):
         tools = [("python3", "exit 0"), ("sudo", 'exec "$@"'), ("apt-get", apt_body),
@@ -666,6 +668,25 @@ esac
                 self.assertIn("::warning::apt-get install attempt 1 of 3 failed with exit status 124", result.stdout)
                 self.assertEqual([line for line in result.stdout.splitlines() if not line.startswith("::warning::")],
                                  expected)
+
+    def test_linux_compiler_cache_is_trimmed_before_it_can_fill_the_repository(self):
+        # Without a limit develop's Editor cache grew to ccache's default of 5 GiB, and saving the
+        # next one evicted the caches of the batch (52436951882 found no sanitizer cache).
+        action = (self.ROOT / ".github/actions/native-setup/action.yml").read_text()
+        command = action.split("    - name: Configure compiler caching\n", 1)[1]
+        command = command.split("      run: |\n", 1)[1].split("    - name:", 1)[0]
+        for enabled, expected in (("true", ["--max-size=1500M", "--cleanup", "--zero-stats"]), ("false", [])):
+            with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                calls = root / "calls"
+                calls.touch()
+                tool = root / "ccache"
+                tool.write_text(f'#!/bin/sh\necho "$1" >> "{calls}"\n')
+                tool.chmod(0o755)
+                environment = {**os.environ, "PATH": str(root), "COMPILER_CACHE": enabled,
+                               "GITHUB_ENV": str(root / "github-env")}
+                subprocess.run(["/bin/bash", "-e", "-c", command], env=environment, check=True)
+                self.assertEqual(calls.read_text().splitlines(), expected)
 
     def test_macos_cache_launchers_survive_restricted_consumer_path(self):
         action = (self.ROOT / ".github/actions/macos-setup/action.yml").read_text()
@@ -1870,7 +1891,7 @@ class MacosReferencePlanTests(unittest.TestCase):
 
 
 class LinuxVulkanPlanTests(unittest.TestCase):
-    """The Vulkan pixel programs run in their own Linux job, which reports each failing program."""
+    """The Vulkan pixel programs run in two Linux jobs, which report each failing program."""
 
     ROOT = Path(__file__).resolve().parents[2]
 
@@ -1893,7 +1914,7 @@ class LinuxVulkanPlanTests(unittest.TestCase):
 
     def test_a_program_failure_does_not_hide_the_others(self):
         checks = {check.id: check for check in load_linux_vulkan_plan()}
-        setup = {"sdk-install", "shader-tools", "build", "raster-consumers", "renderer-consumers"}
+        setup = {"sdk-install", "shader-tools", "build", "renderer-build", "raster-consumers", "renderer-consumers"}
         for check in checks.values():
             with self.subTest(check=check.id):
                 self.assertLessEqual(set(check.needs), setup, "a program must not depend on another program")
@@ -1902,6 +1923,37 @@ class LinuxVulkanPlanTests(unittest.TestCase):
         self.assertLess(order.index("sdk-install"), order.index("shader-tools"))
         # The longest suite runs last, so a stopped batch has the other results.
         self.assertEqual(order[-1], "renderer-pixels")
+
+    def test_two_jobs_run_every_renderer_case_once(self):
+        shards = []
+        for name in ("vulkan-pixels", "vulkan-renderer"):
+            job = self.read_job(name)
+            self.assertIn("      RENDERER_SHARDS: '2'\n", job)
+            shards.append(re.search(r"(?m)^      RENDERER_SHARD: '(\d)'$", job).group(1))
+        self.assertEqual(shards, ["0", "1"])
+        checks = {check.id: check for check in load_linux_vulkan_plan()}
+        program = checks["renderer-pixels"].run.split(" 2>&1", 1)[0]
+        # Batches on a main without the second job set no shard, so that job must run every case.
+        for environment, expected in (({}, ["1", "0"]), ({"RENDERER_SHARDS": "2", "RENDERER_SHARD": "1"}, ["2", "1"])):
+            with self.subTest(environment=environment):
+                arguments = program.replace(program.split(" ", 1)[0], "printf '%s\\n'", 1)
+                result = subprocess.run([*ci_checks.SHELL, arguments], env={"PATH": os.environ["PATH"], **environment},
+                                        capture_output=True, text=True, check=True)
+                self.assertEqual(result.stdout.split(), ["--shard-count", expected[0], "--shard-index", expected[1]])
+
+    def test_the_renderer_job_selects_checks_that_need_nothing_else(self):
+        job = self.read_job("vulkan-renderer")
+        self.assertIn("scripts/python/ci_checks.py scripts/ci/linux_vulkan.py", job)
+        self.assertIn("compiler-cache-writer: 'false'", job)
+        self.assertIn("conan-cache-writer: 'false'", job)
+        selected = re.findall(r"--only (\S+)", job)
+        checks = {check.id: check for check in load_linux_vulkan_plan()}
+        self.assertEqual(selected[-1], "renderer-pixels")
+        for identifier in selected:
+            # The runner assumes an unselected need has succeeded, which would hide a missing build.
+            self.assertLessEqual(set(checks[identifier].needs), set(selected), identifier)
+        needs = re.search(r"(?m)^    needs: \[(.*)\]$", self.read_job("linux"))
+        self.assertIn("vulkan-renderer", [name.strip() for name in needs.group(1).split(",")])
 
     def test_validated_programs_reject_validation_messages_and_missing_text(self):
         source = next(check for check in load_linux_vulkan_plan() if check.id == "render-graph").run

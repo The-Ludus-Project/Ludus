@@ -5,6 +5,7 @@
 // process and then warm processes against one cache directory and collects the WB* rows they print.
 
 #include "renderer_terrain_static.h"
+#include "terrain_static_scenes.h"
 #include "test_files.hpp"
 
 #include <ludus/content/foliage_cook/foliage_cook.h>
@@ -40,6 +41,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string_view>
+
+#if defined(LUDUS_PLATFORM_WINDOWS) == false
+#    include <time.h>
+#endif
 
 using namespace ludus::foundation;
 using namespace ludus::graphics::terrain;
@@ -97,6 +102,8 @@ constexpr StaticArray<uint8, 4> GROUND_COLOR{96, 128, 64, 255};
 constexpr float64 NANOSECONDS = 1.0e9;
 constexpr float64 P99 = 0.99;
 constexpr float64 P50 = 0.5;
+/// The submission comparison draws every fourth pose of the route, once per path.
+constexpr float64 COMPARISON_FRAME_STRIDE = 4;
 constexpr timing::Duration DEVICE_DEADLINE = timing::Seconds(30);
 
 /// Seconds between two monotonic timestamps.
@@ -148,6 +155,19 @@ bool TryGetCache(CacheFiles& outFiles)
     }
     outFiles = Move(files);
     return true;
+}
+
+/// CPU seconds this thread has run. It excludes the time in which other processes hold the processor, so it separates
+/// the renderer's own cost from host load. Zero on Windows, which this supplement does not cover.
+float64 GetThreadSeconds()
+{
+#if defined(LUDUS_PLATFORM_WINDOWS)
+    return 0;
+#else
+    timespec elapsed{};
+    REQUIRE(clock_gettime(CLOCK_THREAD_CPUTIME_ID, &elapsed) == 0);
+    return static_cast<float64>(elapsed.tv_sec) + static_cast<float64>(elapsed.tv_nsec) / NANOSECONDS;
+#endif
 }
 
 /// The pinned resident elevation field: one sample per lattice point of the revision domain.
@@ -418,6 +438,35 @@ void WaitReady(rhi::DeviceHandle device, Handle handle, rhi::RasterStatus status
     REQUIRE(status == rhi::RasterStatus::Ready);
 }
 
+/// The ground texture and the frame's color and depth target.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the row's frame size.
+void PrepareTarget(BaselineDevice& inoutDevice, uint32 width, uint32 height)
+{
+    WaitReady(inoutDevice.Device,
+              inoutDevice.GroundTexture,
+              rhi::CreateTexture(inoutDevice.Device,
+                                 {1, 1, rhi::RasterFormat::Rgba8Unorm},
+                                 {{GROUND_COLOR.GetData(), GROUND_COLOR.GetSize()}, GROUND_COLOR.GetSize()},
+                                 inoutDevice.GroundTexture));
+    REQUIRE(rhi::CreateTextureView(inoutDevice.Device, inoutDevice.GroundTexture, inoutDevice.GroundView) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(rhi::CreateTexture(inoutDevice.Device,
+                               {width, height, rhi::RasterFormat::Rgba8Unorm, true},
+                               {},
+                               inoutDevice.Attachment) == rhi::RasterStatus::Ready);
+}
+
+TerrainStaticRendererDescription GetRendererDescription()
+{
+    return
+    {
+        .VertexShader = ludus::shaders::renderer_terrain_static::Vertex(),
+        .FragmentShader = ludus::shaders::renderer_terrain_static::Fragment(),
+        .Target = rhi::RasterTarget::Rgba8Unorm,
+        .DepthCompare = rhi::RasterDepthCompare::Greater,
+    };
+}
+
 /// Camera pose along the pinned route at a distance travelled; the eye follows the recipe's ground height.
 struct RoutePose final
 {
@@ -489,16 +538,34 @@ struct TerrainFrameSeconds final
     float64 Selection = 0;
     /// Record: draw recording.
     float64 Record = 0;
+    /// Both, in the thread's own CPU time.
+    float64 Thread = 0;
 };
 
-/// One frame: view, publication, recording and submission.
-TerrainFrameSeconds RecordFrame(BaselineDevice& inoutDevice, const TerrainView& view, uint32 width, uint32 height)
+/// What records the published cut.
+enum class Recording : uint8
 {
+    /// TerrainStaticRenderer::Record.
+    Renderer,
+    /// One direct draw per patch, the submission that grouped draws replaced.
+    Patches,
+};
+
+/// One frame of one renderer: view, publication, recording and submission.
+TerrainFrameSeconds RecordFrame(BaselineDevice& inoutDevice,
+                                TerrainStaticRenderer& inoutRenderer,
+                                const TerrainView& view,
+                                uint32 width,
+                                uint32 height,
+                                Recording recording = Recording::Renderer)
+{
+    const float64 selectionThreadStart = GetThreadSeconds();
     const timing::Timestamp start = timing::Now();
-    REQUIRE(inoutDevice.Renderer.TrySetView(inoutDevice.Device, view) == TerrainRenderStatus::Success);
-    const TerrainRenderStatus polled = inoutDevice.Renderer.Poll(inoutDevice.Device);
+    REQUIRE(inoutRenderer.TrySetView(inoutDevice.Device, view) == TerrainRenderStatus::Success);
+    const TerrainRenderStatus polled = inoutRenderer.Poll(inoutDevice.Device);
     REQUIRE((polled == TerrainRenderStatus::Success || polled == TerrainRenderStatus::NotReady) == true);
     const float64 selectionSeconds = GetSeconds(start, timing::Now());
+    float64 threadSeconds = GetThreadSeconds() - selectionThreadStart;
     REQUIRE(rhi::SetFrameTarget(inoutDevice.Device, inoutDevice.Surface, {width, height, 0, 0, 0, 1}) ==
             rhi::DeviceStatus::Ready);
     REQUIRE(rhi::BeginFrame(inoutDevice.Device, inoutDevice.Surface) == rhi::DeviceStatus::Ready);
@@ -507,22 +574,27 @@ TerrainFrameSeconds RecordFrame(BaselineDevice& inoutDevice, const TerrainView& 
     pass.ColorLoad = rhi::RasterLoad::Clear;
     pass.ClearDepth = 0;
     REQUIRE(rhi::BeginRasterPass(inoutDevice.Device, pass) == rhi::RasterStatus::Ready);
+    const float64 recordThreadStart = GetThreadSeconds();
     const timing::Timestamp recordStart = timing::Now();
-    REQUIRE(inoutDevice.Renderer.Record(inoutDevice.Device) == TerrainRenderStatus::Success);
+    const TerrainRenderStatus recorded =
+        recording == Recording::Patches ? testing::TerrainCutReplay::RecordPatches(inoutDevice.Device, inoutRenderer)
+                                        : inoutRenderer.Record(inoutDevice.Device);
     const float64 recordSeconds = GetSeconds(recordStart, timing::Now());
+    threadSeconds += GetThreadSeconds() - recordThreadStart;
+    REQUIRE(recorded == TerrainRenderStatus::Success);
     REQUIRE(rhi::EndFrame(inoutDevice.Device) == rhi::DeviceStatus::Ready);
-    return { .Selection = selectionSeconds, .Record = recordSeconds };
+    return { .Selection = selectionSeconds, .Record = recordSeconds, .Thread = threadSeconds };
 }
 
-void PollUntilPublished(BaselineDevice& inoutDevice)
+void PollUntilPublished(BaselineDevice& inoutDevice, TerrainStaticRenderer& inoutRenderer)
 {
     timing::Deadline deadline;
     REQUIRE(deadline.Arm(timing::Now(), DEVICE_DEADLINE) == timing::TimeStatus::Ok);
-    TerrainRenderStatus status = inoutDevice.Renderer.Poll(inoutDevice.Device);
+    TerrainRenderStatus status = inoutRenderer.Poll(inoutDevice.Device);
     while (status == TerrainRenderStatus::NotReady && deadline.IsExpired(timing::Now()) == false)
     {
         threading::YieldThread();
-        status = inoutDevice.Renderer.Poll(inoutDevice.Device);
+        status = inoutRenderer.Poll(inoutDevice.Device);
     }
     REQUIRE(status == TerrainRenderStatus::Success);
 }
@@ -616,25 +688,8 @@ void RunResidentBaseline(const budget::WorldWorkload& workload, bool isCold)
     }
     const uint32 width = row.Width;
     const uint32 height = row.Height;
-    WaitReady(device.Device,
-              device.GroundTexture,
-              rhi::CreateTexture(device.Device,
-                                 {1, 1, rhi::RasterFormat::Rgba8Unorm},
-                                 {{GROUND_COLOR.GetData(), GROUND_COLOR.GetSize()}, GROUND_COLOR.GetSize()},
-                                 device.GroundTexture));
-    REQUIRE(rhi::CreateTextureView(device.Device, device.GroundTexture, device.GroundView) == rhi::RasterStatus::Ready);
-    REQUIRE(rhi::CreateTexture(device.Device,
-                               {width, height, rhi::RasterFormat::Rgba8Unorm, true},
-                               {},
-                               device.Attachment) == rhi::RasterStatus::Ready);
-    const TerrainStaticRendererDescription description
-    {
-        .VertexShader = ludus::shaders::renderer_terrain_static::Vertex(),
-        .FragmentShader = ludus::shaders::renderer_terrain_static::Fragment(),
-        .Target = rhi::RasterTarget::Rgba8Unorm,
-        .DepthCompare = rhi::RasterDepthCompare::Greater,
-    };
-    REQUIRE(device.Renderer.TryCreate(device.Device, description) == TerrainRenderStatus::Success);
+    PrepareTarget(device, width, height);
+    REQUIRE(device.Renderer.TryCreate(device.Device, GetRendererDescription()) == TerrainRenderStatus::Success);
     const timing::Timestamp started = timing::Now();
 
     const TerrainMaterialTexture material
@@ -654,7 +709,7 @@ void RunResidentBaseline(const budget::WorldWorkload& workload, bool isCold)
     math::RandomKey key;
     REQUIRE(math::TryMakeRandomKey(RESIDENT_SEED, TERRAIN_RANDOM_DOMAIN, key) == math::MathStatus::Success);
     REQUIRE(device.Renderer.TrySetView(device.Device, MakeView(key, 0, width, height)) == TerrainRenderStatus::Success);
-    PollUntilPublished(device);
+    PollUntilPublished(device, device.Renderer);
     const timing::Timestamp loaded = timing::Now();
 
     // Ground under the spawn point: decode its page as the physical query would.
@@ -671,7 +726,7 @@ void RunResidentBaseline(const budget::WorldWorkload& workload, bool isCold)
     float64 groundMetres = 0;
     REQUIRE(content_terrain::TryGetTerrainPageHeight(page, 0, 0, groundMetres) ==
             content_terrain::TerrainCookStatus::Success);
-    (void)RecordFrame(device, MakeView(key, 0, width, height), width, height);
+    (void)RecordFrame(device, device.Renderer, MakeView(key, 0, width, height), width, height);
     const timing::Timestamp controllable = timing::Now();
     record(isCold == true ? budget::WorldMetric::ColdTimeToFirstControl : budget::WorldMetric::WarmTimeToFirstControl,
            GetSeconds(opened, controllable));
@@ -685,11 +740,13 @@ void RunResidentBaseline(const budget::WorldWorkload& workload, bool isCold)
     Array<float64> terrainFrames;
     Array<float64> selectionFrames;
     Array<float64> recordFrames;
+    Array<float64> threadFrames;
     REQUIRE(cpuFrames.TryEnsureCapacity(frames) == true);
     REQUIRE(gpuFrames.TryEnsureCapacity(frames) == true);
     REQUIRE(terrainFrames.TryEnsureCapacity(frames) == true);
     REQUIRE(selectionFrames.TryEnsureCapacity(frames) == true);
     REQUIRE(recordFrames.TryEnsureCapacity(frames) == true);
+    REQUIRE(threadFrames.TryEnsureCapacity(frames) == true);
     const float64 framePeriod = 1 / row.FrameRateHertz;
     const float64 stallSeconds = budget::STALL_FRAME_PERIODS * framePeriod;
     float64 worst = 0;
@@ -719,6 +776,7 @@ void RunResidentBaseline(const budget::WorldWorkload& workload, bool isCold)
         }
         const TerrainFrameSeconds terrainSeconds =
             RecordFrame(device,
+                        device.Renderer,
                         MakeView(key, math::Min(routeLength, static_cast<float64>(frame) * step), width, height),
                         width,
                         height);
@@ -726,6 +784,7 @@ void RunResidentBaseline(const budget::WorldWorkload& workload, bool isCold)
         REQUIRE(terrainFrames.TryAdd(terrainSeconds.Selection + terrainSeconds.Record) == true);
         REQUIRE(selectionFrames.TryAdd(terrainSeconds.Selection) == true);
         REQUIRE(recordFrames.TryAdd(terrainSeconds.Record) == true);
+        REQUIRE(threadFrames.TryAdd(terrainSeconds.Thread) == true);
         REQUIRE(cpuFrames.TryAdd(cpuSeconds) == true);
         worst = math::Max(worst, cpuSeconds);
         stalls += cpuSeconds > stallSeconds ? 1 : 0;
@@ -743,8 +802,8 @@ void RunResidentBaseline(const budget::WorldWorkload& workload, bool isCold)
 
     // Replace the revision whole, as a recook or reload does, so the peak includes the candidate.
     REQUIRE(device.Renderer.TryLoadRevision(device.Device, input) == TerrainRenderStatus::Success);
-    PollUntilPublished(device);
-    (void)RecordFrame(device, MakeView(key, routeLength, width, height), width, height);
+    PollUntilPublished(device, device.Renderer);
+    (void)RecordFrame(device, device.Renderer, MakeView(key, routeLength, width, height), width, height);
     rhi::StorageUsage usage;
     REQUIRE(rhi::GetStorageUsage(device.Device, usage) == rhi::RasterStatus::Ready);
     // Staging: the upload ring's native backing, outside the logical resource bytes.
@@ -777,11 +836,15 @@ void RunResidentBaseline(const budget::WorldWorkload& workload, bool isCold)
     const float64 selectionMedian = GetPercentile(selectionFrames, P50);
     const float64 recordP99 = GetPercentile(recordFrames, P99);
     const float64 recordMedian = GetPercentile(recordFrames, P50);
+    const float64 threadP99 = GetPercentile(threadFrames, P99);
+    const float64 threadMedian = GetPercentile(threadFrames, P50);
     std::printf(
         "WBRUN,%.*s,frames=%zu,gpu_samples=%zu,route_metres=%.9g,vertex_bytes=%zu,index_bytes=%zu,"
-        "triangles=%zu,pages=%zu,placements=%zu,process_peak_resource_bytes=%llu,frame_cpu_p50=%.9g,"
+        "triangles=%zu,draws=%zu,draw_bytes=%zu,pages=%zu,placements=%zu,process_peak_resource_bytes=%llu,frame_cpu_"
+        "p50=%.9g,"
         "terrain_cpu_p50=%.9g,terrain_selection_p50=%.9g,terrain_selection_p99=%.9g,"
-        "terrain_record_p50=%.9g,terrain_record_p99=%.9g,staging_backing_bytes=%llu,staging_peak_occupied_bytes=%zu\n",
+        "terrain_record_p50=%.9g,terrain_record_p99=%.9g,terrain_thread_p50=%.9g,terrain_thread_p99=%.9g,staging_"
+        "backing_bytes=%llu,staging_peak_occupied_bytes=%zu\n",
         static_cast<int>(run.size()),
         run.data(),
         frames,
@@ -790,6 +853,8 @@ void RunResidentBaseline(const budget::WorldWorkload& workload, bool isCold)
         statistics.VertexBytes,
         statistics.IndexBytes,
         statistics.Lod.Triangles,
+        statistics.Draws,
+        statistics.DrawBytes,
         statistics.Pages,
         placements,
         static_cast<unsigned long long>(usage.PeakResourceBytes),
@@ -799,6 +864,8 @@ void RunResidentBaseline(const budget::WorldWorkload& workload, bool isCold)
         selectionP99,
         recordMedian,
         recordP99,
+        threadMedian,
+        threadP99,
         static_cast<unsigned long long>(stagingBytes),
         ring.PeakOccupiedBytes);
     const float64 samples = (static_cast<float64>(manifest.GetLayout().PagesX * workload.CellsPerPage) + 1) *
@@ -815,7 +882,141 @@ void RunResidentBaseline(const budget::WorldWorkload& workload, bool isCold)
     std::fflush(stdout);
     CHECK(groundMetres >= RESIDENT_SHAPE.MinimumElevationMetres);
 }
+
+/// Terrain CPU cost of one submission path along the route.
+struct SubmissionCost final
+{
+    const char* Name = "";
+    Array<float64> Total;
+    Array<float64> Selection;
+    Array<float64> Record;
+    Array<float64> Thread;
+    usize MaximumPatches = 0;
+    usize MaximumDraws = 0;
+    usize MaximumDrawBytes = 0;
+};
+
+/// Draw the cached resident route once per submission path, alternating the paths at every pose, so that other load on
+/// the host reaches all of them alike.
+void RunSubmissionComparison(const budget::WorldWorkload& workload)
+{
+    CacheFiles cache;
+    if (TryGetCache(cache) == false)
+    {
+        SKIP("set LUDUS_WORLD_BUDGET_CACHE to the cache of a cold baseline run");
+    }
+    uint64 readBytes = 0;
+    Array<uint8> manifestBytes;
+    Array<uint8> pageBytes;
+    ReadCacheFile(cache, MANIFEST_FILE, manifestBytes, readBytes);
+    ReadCacheFile(cache, PAGES_FILE, pageBytes, readBytes);
+    const budget::WorldBudget& row = budget::GetNativeDesktopWorldBudget(budget::WorldScale::Resident);
+    const float64 gpuLimit = row.Limits[static_cast<usize>(budget::WorldMetric::PeakGpuBytes)];
+    // The fallback renderer releases its resources before the device does.
+    struct FallbackRenderer final
+    {
+        BaselineDevice& Owner;
+        TerrainStaticRenderer Renderer;
+        ~FallbackRenderer()
+        {
+            Renderer.Destroy(Owner.Device);
+        }
+    };
+    BaselineDevice device(static_cast<uint64>(gpuLimit));
+    if (device.IsReady == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] no adapter with the portable raster profile");
+    }
+    FallbackRenderer fallback{ .Owner = device, .Renderer = {} };
+    PrepareTarget(device, row.Width, row.Height);
+    const TerrainMaterialTexture material{ .MaterialId = 1, .Albedo = device.GroundView, .RepeatMetres = 1 };
+    TerrainRevisionInput input;
+    input.ManifestBytes = manifestBytes.AsView();
+    input.PagePackBytes = pageBytes.AsView();
+    input.Mesh.CellsPerPatch = workload.CellsPerPatch;
+    input.Materials = {&material, 1};
+    input.ShouldSelectDetail = true;
+    math::RandomKey key;
+    REQUIRE(math::TryMakeRandomKey(RESIDENT_SEED, TERRAIN_RANDOM_DOMAIN, key) == math::MathStatus::Success);
+    const auto load = [&](TerrainStaticRenderer& inoutRenderer) {
+        REQUIRE(inoutRenderer.TryLoadRevision(device.Device, input) == TerrainRenderStatus::Success);
+        REQUIRE(inoutRenderer.TrySetView(device.Device, MakeView(key, 0, row.Width, row.Height)) ==
+                TerrainRenderStatus::Success);
+        PollUntilPublished(device, inoutRenderer);
+    };
+    REQUIRE(device.Renderer.TryCreate(device.Device, GetRendererDescription()) == TerrainRenderStatus::Success);
+    REQUIRE(fallback.Renderer.TryCreate(device.Device, GetRendererDescription()) == TerrainRenderStatus::Success);
+    testing::TerrainCutReplay::DisableCommands(fallback.Renderer);
+    load(device.Renderer);
+    load(fallback.Renderer);
+
+    constexpr usize PATHS = 3;
+    StaticArray<SubmissionCost, PATHS> costs;
+    costs[0].Name = "renderer";
+    costs[1].Name = "fallback";
+    costs[2].Name = "patches";
+    const float64 routeLength = GetRouteLength();
+    const float64 step = COMPARISON_FRAME_STRIDE * workload.TravelSpeedMetresPerSecond / row.FrameRateHertz;
+    const usize poses = static_cast<usize>(math::Ceil(routeLength / step)) + 1;
+    for (usize pose = 0; pose < poses; ++pose)
+    {
+        const TerrainView view =
+            MakeView(key, math::Min(routeLength, static_cast<float64>(pose) * step), row.Width, row.Height);
+        for (usize turn = 0; turn < PATHS; ++turn)
+        {
+            const usize path = (pose + turn) % PATHS;
+            TerrainStaticRenderer& renderer = path == 1 ? fallback.Renderer : device.Renderer;
+            const TerrainFrameSeconds seconds = RecordFrame(device,
+                                                            renderer,
+                                                            view,
+                                                            row.Width,
+                                                            row.Height,
+                                                            path == 2 ? Recording::Patches : Recording::Renderer);
+            SubmissionCost& cost = costs[path];
+            REQUIRE(cost.Total.TryAdd(seconds.Selection + seconds.Record) == true);
+            REQUIRE(cost.Selection.TryAdd(seconds.Selection) == true);
+            REQUIRE(cost.Record.TryAdd(seconds.Record) == true);
+            REQUIRE(cost.Thread.TryAdd(seconds.Thread) == true);
+            const TerrainRenderStatistics statistics = renderer.GetStatistics();
+            cost.MaximumPatches = math::Max(cost.MaximumPatches, statistics.Patches);
+            cost.MaximumDraws = math::Max(cost.MaximumDraws, path == 2 ? statistics.Patches : statistics.Draws);
+            cost.MaximumDrawBytes = math::Max(cost.MaximumDrawBytes, path == 2 ? 0 : statistics.DrawBytes);
+        }
+    }
+    for (SubmissionCost& cost : costs)
+    {
+        const float64 totalP99 = GetPercentile(cost.Total, P99);
+        const float64 selectionP99 = GetPercentile(cost.Selection, P99);
+        const float64 recordP99 = GetPercentile(cost.Record, P99);
+        const float64 threadP99 = GetPercentile(cost.Thread, P99);
+        std::printf("WBSUBMISSION,%s,frames=%zu,maximum_patches=%zu,maximum_draws=%zu,maximum_draw_bytes=%zu,"
+                    "terrain_cpu_p50=%.9g,terrain_cpu_p99=%.9g,terrain_selection_p50=%.9g,terrain_selection_p99=%.9g,"
+                    "terrain_record_p50=%.9g,terrain_record_p99=%.9g,"
+                    "terrain_thread_p50=%.9g,terrain_thread_p99=%.9g\n",
+                    cost.Name,
+                    cost.Total.GetSize(),
+                    cost.MaximumPatches,
+                    cost.MaximumDraws,
+                    cost.MaximumDrawBytes,
+                    GetPercentile(cost.Total, P50),
+                    totalP99,
+                    GetPercentile(cost.Selection, P50),
+                    selectionP99,
+                    GetPercentile(cost.Record, P50),
+                    recordP99,
+                    GetPercentile(cost.Thread, P50),
+                    threadP99);
+    }
+    std::fflush(stdout);
+    CHECK(costs[0].MaximumDraws < costs[2].MaximumDraws);
+    CHECK(costs[1].MaximumDraws < costs[2].MaximumDraws);
+}
 } // namespace
+
+TEST_CASE("Resident terrain submission cost of grouped, fallback and per-patch draws", "[.world-budget-submission]")
+{
+    RunSubmissionComparison(budget::GetReferenceWorldWorkload(budget::WorldScale::Resident));
+}
 
 TEST_CASE("Resident World baseline from an empty cache", "[.world-budget-cold]")
 {
@@ -846,25 +1047,8 @@ TEST_CASE("An over-budget resident spacing is rejected before loading and names 
     {
         SKIP("[capability-unavailable:portable-raster] no adapter with the portable raster profile");
     }
-    WaitReady(device.Device,
-              device.GroundTexture,
-              rhi::CreateTexture(device.Device,
-                                 {1, 1, rhi::RasterFormat::Rgba8Unorm},
-                                 {{GROUND_COLOR.GetData(), GROUND_COLOR.GetSize()}, GROUND_COLOR.GetSize()},
-                                 device.GroundTexture));
-    REQUIRE(rhi::CreateTextureView(device.Device, device.GroundTexture, device.GroundView) == rhi::RasterStatus::Ready);
-    REQUIRE(rhi::CreateTexture(device.Device,
-                               {row.Width, row.Height, rhi::RasterFormat::Rgba8Unorm, true},
-                               {},
-                               device.Attachment) == rhi::RasterStatus::Ready);
-    const TerrainStaticRendererDescription description
-    {
-        .VertexShader = ludus::shaders::renderer_terrain_static::Vertex(),
-        .FragmentShader = ludus::shaders::renderer_terrain_static::Fragment(),
-        .Target = rhi::RasterTarget::Rgba8Unorm,
-        .DepthCompare = rhi::RasterDepthCompare::Greater,
-    };
-    REQUIRE(device.Renderer.TryCreate(device.Device, description) == TerrainRenderStatus::Success);
+    PrepareTarget(device, row.Width, row.Height);
+    REQUIRE(device.Renderer.TryCreate(device.Device, GetRendererDescription()) == TerrainRenderStatus::Success);
     const TerrainMaterialTexture material{ .MaterialId = 1, .Albedo = device.GroundView, .RepeatMetres = 1 };
     TerrainRevisionInput input;
     input.ManifestBytes = revision.GetManifestBytes();

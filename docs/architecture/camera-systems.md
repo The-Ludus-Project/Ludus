@@ -614,6 +614,8 @@ from visual shake or a detached debug camera.
 The [sequencer and cinematic capture design](sequencer-cinematics.md) owns
 object/camera track authoring, exact sequence timing and image-sequence export.
 The camera contract below supplies its pose/lens evaluation boundary.
+The proposed [handheld directing pass](phone-performance-capture.md#extend-the-shot)
+would turn a tracked phone move into editable camera keys.
 
 `Ludus::GameplaySequencer` exposes the adapter in
 `ludus/gameplay/sequencer/camera_rail.hpp`. Baseline fixed, follow and orbit rigs
@@ -747,6 +749,11 @@ tracked head and per-eye projections compose above it in the rendering bridge,
 with a dedicated late-update policy. Never smooth, shake or override tracked head
 motion through ordinary follow stages. Comfort locomotion and tracking loss require
 an explicit XR design and device validation before this path is offered.
+
+The [Virtual Camera roadmap](virtual-camera.md#delivery-roadmap) covers
+handheld tracking for a single World view, independent monitors and recorded
+takes. Its [calibration](virtual-camera.md#from-tracking-space-to-world-space)
+maps room movement to a camera pose before view extraction.
 
 ## Camera authoring tiers
 

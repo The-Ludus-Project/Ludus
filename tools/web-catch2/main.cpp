@@ -15,6 +15,9 @@ TestCase* LastOrNull = nullptr;
 foundation::uint32 AssertionCount = 0;
 foundation::uint32 FailureCount = 0;
 bool IsSkipped = false;
+/// Sections met so far in this run of the test case, and the one it executes.
+foundation::uint32 SectionsMet = 0;
+foundation::uint32 SelectedSection = 0;
 } // namespace
 
 TestCase::TestCase(const char* name, void (*run)()) noexcept : Name(name), Run(run)
@@ -54,6 +57,17 @@ void ReportSkip(const char* reason) noexcept
     std::printf("SKIPPED: %s\n", reason);
 }
 
+bool EnterSection(const char* name) noexcept
+{
+    const bool isSelected = SectionsMet == SelectedSection;
+    ++SectionsMet;
+    if (isSelected == true)
+    {
+        std::printf("  SECTION: %s\n", name);
+    }
+    return isSelected;
+}
+
 Message::Message() noexcept
 {
     std::fputs("WARN: ", stdout);
@@ -88,7 +102,13 @@ bool RunTestCases() noexcept
         const foundation::uint32 failuresBefore = FailureCount;
         IsSkipped = false;
         std::printf("RUN: %s\n", testOrNull->Name);
-        testOrNull->Run();
+        SelectedSection = 0;
+        do
+        {
+            SectionsMet = 0;
+            testOrNull->Run();
+            ++SelectedSection;
+        } while (SelectedSection < SectionsMet);
         if (FailureCount != failuresBefore)
         {
             ++failed;
