@@ -244,7 +244,7 @@ links and whitespace; they do not claim the implementation commands above ran.
 
 ## MIDI delivery
 
-The [MIDI architecture](midi.md) is a proposal tracked by
+The [MIDI architecture](midi.md) includes the [M1 reader](../development/audio-content-evidence.md#midi-reader-m1) and the remaining delivery plan tracked by
 [#4529](https://github.com/The-Ludus-Project/Ludus/issues/4529). Keep the
 C0–C8 acceptance record separate. M1–M4 deliver the first desktop journey.
 M5 and M6 can proceed independently once their own inputs exist.

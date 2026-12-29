@@ -33,6 +33,7 @@ int ExerciseInstalledContainers() noexcept;
 int ExerciseInstalledFilesystem() noexcept;
 int ExerciseInstalledContent() noexcept;
 int ExerciseInstalledAudio() noexcept;
+int ExerciseInstalledMidi() noexcept;
 int ExerciseInstalledPack() noexcept;
 int ExerciseInstalledAsync() noexcept;
 int ExerciseInstalledPersistence() noexcept;
@@ -424,6 +425,10 @@ int main()
     if (PrimitiveContract() == false)
     {
         return 8;
+    }
+    if (const int result = ExerciseInstalledMidi(); result != 0)
+    {
+        return result;
     }
     if (const int result = ExerciseInstalledAudio(); result != 0)
     {
