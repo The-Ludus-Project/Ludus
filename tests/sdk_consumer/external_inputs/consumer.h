@@ -1,4 +1,5 @@
 #pragma once
+#include "preparation.hpp"
 #include "renderer_composite.h"
 
 #include <ludus/foundation/base/byte_order.hpp>
@@ -40,7 +41,7 @@ using RasterStatus = rhi::RasterStatus;
 using Error = renderer::RenderGraphExternalInputError;
 
 constexpr logging::LogCategory LOG_INPUTS{"ExternalInputs"};
-constexpr uint64 TIMEOUT = 120 * time::NANOSECONDS_PER_SECOND;
+using preparation::TIMEOUT;
 constexpr uint32 WIDTH = 8;
 constexpr uint32 HEIGHT = 2;
 constexpr usize PIXEL_COUNT = static_cast<usize>(WIDTH) * HEIGHT;

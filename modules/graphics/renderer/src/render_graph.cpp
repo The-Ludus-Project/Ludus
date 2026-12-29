@@ -215,24 +215,6 @@ Status CheckDevice(rhi::DeviceHandle device) noexcept
     }
     return information.FrameOpen == true ? Status::InvalidState : Status::Ready;
 }
-/// Artifact target whose uniform layout records describe the selected backend's emitted shaders.
-format::ShaderTarget GetTarget(rhi::Backend backend) noexcept
-{
-    switch (backend)
-    {
-        case rhi::Backend::Metal:
-            return format::ShaderTarget::Metal;
-        case rhi::Backend::WebGPU:
-            return format::ShaderTarget::Wgsl;
-        case rhi::Backend::WebGL2:
-            return format::ShaderTarget::GlslEs;
-        case rhi::Backend::Direct3D12:
-            return format::ShaderTarget::Dxil;
-        case rhi::Backend::Vulkan:
-            break;
-    }
-    return format::ShaderTarget::Spirv;
-}
 /// Largest carried block of one binding: the uniform range the layout must admit on every target.
 usize GetBindingBytes(const RenderGraphPlan& plan, usize binding) noexcept
 {
@@ -2812,7 +2794,7 @@ Status RenderGraph::BindEmptyExternalInputs() noexcept
         {
             const format::ExternalInput& declared = state.ExternalInputs[input];
             RenderGraphExternalInput empty;
-            const Status published = empty.publish(
+            const Status published = empty.create(
                 state.Device,
                 {
                     .Target = state.Target,
@@ -2822,7 +2804,7 @@ Status RenderGraph::BindEmptyExternalInputs() noexcept
                     .Revision = internal::EMPTY_EXTERNAL_INPUT_REVISION,
                     .Records = {},
                 },
-                true);
+                RenderGraphExternalInput::DataSource::Placeholder);
             if (IsAccepted(published) == false)
             {
                 return published;
@@ -3532,7 +3514,7 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
     {
         return Status::NotReady;
     }
-    const format::ShaderTarget target = GetTarget(information.Startup.SelectedBackend);
+    const format::ShaderTarget target = internal::GetShaderTarget(information.Startup.SelectedBackend);
     status = ValidateTargetUniforms(plan, target);
     if (status != Status::Ready)
     {

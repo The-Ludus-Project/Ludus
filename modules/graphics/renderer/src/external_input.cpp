@@ -52,12 +52,12 @@ template <typename Input>
 Status RenderGraphExternalInput::Publish(rhi::DeviceHandle device,
                                          const RenderGraphExternalInputDescription& description) noexcept
 {
-    return publish(device, description, false);
+    return create(device, description, DataSource::Host);
 }
 
-Status RenderGraphExternalInput::publish(rhi::DeviceHandle device,
-                                         const RenderGraphExternalInputDescription& description,
-                                         bool isPlaceholder) noexcept
+Status RenderGraphExternalInput::create(rhi::DeviceHandle device,
+                                        const RenderGraphExternalInputDescription& description,
+                                        DataSource source) noexcept
 {
     const usize stride = description.Stride;
     if (description.LayoutDigest.IsValid() == false || description.LayoutDigest.GetSize() != format::IDENTITY_BYTES ||
@@ -70,11 +70,12 @@ Status RenderGraphExternalInput::publish(rhi::DeviceHandle device,
     {
         return layout;
     }
-    const usize recordBytes = description.Records.GetSize();
-    if (recordBytes > description.Capacity * stride)
+    if (description.Records.GetSize() > description.Capacity * stride)
     {
         return Status::CapacityExceeded;
     }
+    const bool isGpuOutput = source == DataSource::Gpu;
+    const usize recordBytes = isGpuOutput == true ? description.ActiveCount * stride : description.Records.GetSize();
     if (recordBytes % stride != 0 || recordBytes < description.ActiveCount * stride)
     {
         return Status::InvalidDescription;
@@ -97,6 +98,7 @@ Status RenderGraphExternalInput::publish(rhi::DeviceHandle device,
         return Status::OutOfMemory;
     }
     // Revision zero on the wire distinguishes a missing provider from a published empty selection.
+    const bool isPlaceholder = source == DataSource::Placeholder;
     const uint64 revision = isPlaceholder == true ? 0 : description.Revision;
     WriteHeader(
         {
@@ -106,7 +108,7 @@ Status RenderGraphExternalInput::publish(rhi::DeviceHandle device,
             .RevisionHigh = static_cast<uint32>(revision >> HALF_REVISION_BITS),
         },
         {contents.GetData(), sizeof(format::ExternalInputHeader)});
-    if (recordBytes != 0)
+    if (isGpuOutput == false && recordBytes != 0)
     {
         std::memcpy(contents.GetData() + sizeof(format::ExternalInputHeader),
                     description.Records.GetDataOrNull(),
