@@ -1603,6 +1603,10 @@ can impose smaller budgets.
 Even a disabled surface must have a valid construction. A rejected edit or
 reload leaves the accepted World and its mask intact.
 
+To send the remaining edges to a shader,
+[enumerate the boundaries of the screen](render-graph-authoring.md#enumerate-the-boundaries-of-a-screen)
+in World Data.
+
 ### Place a voxel grid
 
 1. Save the bytes from [TryCookVoxelGrid](../modules/content/voxel.md) in the

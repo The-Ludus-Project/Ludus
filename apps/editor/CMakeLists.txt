@@ -1145,6 +1145,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_project_tags.cpp
     src/world_query.cpp
     src/internal/world_document_data.h src/world_document_data.cpp
+    src/internal/world_document_screens.h src/world_document_screens.cpp
     src/internal/world_renderable.h src/world_renderable.cpp
     src/internal/world_import_plan.h src/world_import_plan.cpp
     src/internal/world_visibility.h src/world_visibility.cpp
@@ -1206,6 +1207,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_aperture.cpp
     src/internal/world_planar_mask.h
     src/world_planar_mask.cpp
+    src/internal/world_planar_construction.h
     src/internal/world_planar_screen.h
     src/world_planar_screen.cpp
     src/internal/world_strip.h src/world_strip.cpp
@@ -1400,6 +1402,8 @@ target_link_libraries(ludus_editor_application
         Ludus::ProceduralBiome
         Ludus::FoundationThreading
         ludus_stb_image
+        # Lines of evaluated screens, for World Data.
+        Ludus::WorldBoundaries
         # World documents share the version-2 record constants with their owner (object handles stage 3).
         Ludus::ContentIdentity)
 if(NOT EMSCRIPTEN)
@@ -2196,6 +2200,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_query_tests.cpp
         tests/world_data_authoring_tests.cpp tests/world_data_canvas_tests.cpp tests/world_data_fixture.cpp
         tests/world_data_window_tests.cpp
+        tests/world_document_screens_tests.cpp
         tests/browser_import_tests.cpp
         tests/configuration_workspace_tests.cpp
         tests/audio_content_tests.cpp

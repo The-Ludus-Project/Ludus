@@ -203,6 +203,16 @@ if(EMSCRIPTEN)
     # tens-of-KiB RenderGraphPrograms temporaries during compilation, as Resources does.
     set_source_files_properties(src/render_graph_activation.cpp PROPERTIES COMPILE_OPTIONS -Wframe-larger-than=16384)
 endif()
+# Evaluated screens as World Data elements, for hosts that extract diffraction boundaries (#4217). No RHI work.
+add_library(ludus_world_boundaries STATIC src/world_boundaries.cpp)
+add_library(Ludus::WorldBoundaries ALIAS ludus_world_boundaries)
+set_target_properties(ludus_world_boundaries PROPERTIES EXPORT_NAME WorldBoundaries)
+target_sources(ludus_world_boundaries PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
+    FILES include/ludus/graphics/renderer/world_boundaries.hpp)
+target_link_libraries(ludus_world_boundaries PUBLIC Ludus::FoundationGeometry Ludus::GraphicsRenderer Ludus::WorldData)
+ludus_apply_project_defaults(ludus_world_boundaries)
+install(TARGETS ludus_world_boundaries EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 # Keep the World session, extraction and publication dependencies local to hosts that prepare collections.
 add_library(ludus_world_preparation STATIC src/world_preparation.cpp)
 add_library(Ludus::WorldPreparation ALIAS ludus_world_preparation)
@@ -604,6 +614,15 @@ if(LUDUS_BUILD_TESTS)
     ludus_enable_test_exceptions(ludus_reference_material_tests)
     add_test(NAME ludus_reference_material_tests COMMAND ludus_reference_material_tests)
     set_tests_properties(ludus_reference_material_tests PROPERTIES LABELS "unit;renderer;build-contract")
+
+    # Evaluated screens as World Data elements, checked against visibility without a device (#4217).
+    add_executable(ludus_world_boundary_tests tests/world_boundary_tests.cpp)
+    target_include_directories(ludus_world_boundary_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
+    target_link_libraries(ludus_world_boundary_tests PRIVATE Ludus::WorldBoundaries Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_world_boundary_tests)
+    ludus_enable_test_exceptions(ludus_world_boundary_tests)
+    add_test(NAME ludus_world_boundary_tests COMMAND ludus_world_boundary_tests)
+    set_tests_properties(ludus_world_boundary_tests PROPERTIES LABELS "unit;renderer" TIMEOUT 60)
 
     add_executable(ludus_reference_fiber_tests tests/reference_fiber_tests.cpp)
     target_link_libraries(ludus_reference_fiber_tests PRIVATE Ludus::GraphicsRenderer Catch2::Catch2WithMain)

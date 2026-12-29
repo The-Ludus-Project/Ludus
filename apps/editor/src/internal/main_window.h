@@ -89,6 +89,7 @@ class RenderCallbackPanel;
 class GraphBindingsDocument;
 class WorldDataDocument;
 class WorldDocumentData;
+class WorldDocumentScreens;
 class GraphBindingsSettings;
 struct GraphBindingScope;
 enum class WorldGraphBindingCommand : foundation::uint8;
@@ -457,6 +458,9 @@ private:
     WorldDataDocument* mWorldDataOrNull = nullptr;
     /// The World document as those declarations read it.
     foundation::UniquePtr<WorldDocumentData> mWorldDocumentData;
+    /// Reads mWorldDocumentData. The renderer's World Data host borrows its provider.
+    foundation::UniquePtr<WorldDocumentScreens> mWorldScreens;
+    QString mWorldDataPath;
     QWidget* ProjectSettings_ = nullptr;
     AudioWorkspace* Audio_ = nullptr;
     ContentWorkspace* Content_ = nullptr;

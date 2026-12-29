@@ -686,9 +686,9 @@ Compile these six operations into one plan. They describe data dependencies
 and need no separate GPU pass or intermediate buffer per step.
 
 `WorldDataSession` runs all six for host records. Providers implement
-`WorldElementProvider`. The evaluated screen adapter is
-[#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217). The Editor controls
-below are [#4207](https://github.com/The-Ludus-Project/Ludus/issues/4207).
+`WorldElementProvider`. `WorldBoundaryProvider` in `Ludus::WorldBoundaries`
+enumerates the [boundaries of evaluated screens](../development/render-graph-authoring.md#enumerate-the-boundaries-of-a-screen).
+The Editor controls below are [#4207](https://github.com/The-Ludus-Project/Ludus/issues/4207).
 
 1. **Select** entities by component predicate, collection or explicit list.
    Resolve stable IDs and deduplicate instances. A zero-field tag tests
@@ -757,6 +757,23 @@ nothing to undo.
 
 A row is identified by its entity and element key. Rows of an unaffected source
 are copied from the published version, even when they shift.
+
+#### Identify a boundary of an evaluated screen
+
+One evaluation of a screen yields both its visibility mask and its boundary list.
+Each boundary carries three identities with different lifetimes:
+
+| Identity | Made from | Lifetime |
+| --- | --- | --- |
+| Element key | The generating operand's node ID, its side and the enclosing array copies | Survives motion, spacing, width, another root and an added Boolean operation |
+| Boundary index | Position in the evaluated mask | One evaluation. It matches the edge that a visibility query excludes |
+| Row | Position after filtering and compaction | One published version |
+
+Operand sides that end at the same line share one boundary, whose key combines
+theirs. A saved key of a single side then resolves to **Ambiguous** instead of
+picking the merged line. A seam covered by another operand has no boundary, so
+it is never listed. A resolved owner also names the evaluation it was read from,
+and a lookup after the next evaluation reports it as stale.
 
 Show **Matched entities → Extracted elements → Active records → Capacity**
 and explain any reduction. Keep a **Locate** path from a packed row to the
@@ -940,6 +957,14 @@ record buffers. See the [usage guide](../development/render-graph-authoring.md#p
 Accumulation resets and scene input preparation stay with the host. The RHI
 remains the only lifetime ledger.
 
+The Editor viewport applies the same rule to a scene and its records. Each
+extracted scene names the World state that it came from, and World Data packs
+that state. The next graph update binds both. While records upload, the
+viewport keeps the previous image with its own records. It also keeps that
+image while a mapping fails for the changed World, or until a graph that
+refuses the new records is built again, because the old records describe
+another World.
+
 | State | Held | Ends when |
 | --- | --- | --- |
 | Waiting | At most one submission, copied to host memory | A newer complete submission replaces it, or it is frozen |
@@ -994,7 +1019,7 @@ The first end-to-end milestone ends at WD8. GitHub **Blocked by** tracks
 prerequisites. WD9 and WD10 extend the producer choices. WD11 adds bounded
 expansion without requiring a custom script. It works on host records with any
 provider. The [evaluated screen adapter](https://github.com/The-Ludus-Project/Ludus/issues/4217)
-is the first planned one.
+is the first one.
 
 | Issue | Review boundary |
 | --- | --- |

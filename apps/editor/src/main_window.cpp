@@ -60,6 +60,7 @@
 #include "internal/workspace_style.h"
 #include "internal/world_data_document.h"
 #include "internal/world_document_data.h"
+#include "internal/world_document_screens.h"
 #include "internal/world_json_references.h"
 #include "internal/world_workspace.h"
 #include <ludus/foundation/profiling/profiling.hpp>
