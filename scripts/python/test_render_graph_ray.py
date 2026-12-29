@@ -17,6 +17,7 @@ from ludus_tools import render_graph as graph, render_graph_build as build, rend
 from ludus_tools.errors import ToolingError
 from ludus_tools import render_graph_pipeline as pipeline
 from ludus_tools import render_graph_execution as execution
+from ludus_tools import render_graph_executors as executors
 from ludus_tools import render_graph_ray_invocation as invocation
 from ludus_tools import render_graph_reload as reload
 
@@ -1259,6 +1260,17 @@ class RayCompilerAcceptance(unittest.TestCase):
             # The fixed stage slots, then the failure summary the generation kernel counts latched pixels into.
             self.assertEqual(set(range(8)) | {ray.FAILURE_SLOT},
                              {entry['binding'] for entry in native['descriptor']['interface']['entries']})
+            requirements = executors.describe_executor_plan(
+                manifest, configuration='Hardware', helper=os.environ['LUDUS_RG1_HELPER'],
+                compiler=os.environ['LUDUS_RG1_SLANG'], view=(96, 64),
+                gpu_package=package, expected_gpu_generation=package.name)['passes'][0]
+            self.assertEqual(requirements['operation'], 'RayPipeline')
+            self.assertEqual(requirements['group'], [8, 8, 1])
+            self.assertEqual(requirements['artifact_mask'], 1 << execution.TARGET_CODES['metal'])
+            layout = requirements['layouts'][execution.TARGET_CODES['metal']]
+            self.assertTrue(layout['HasRayScene'])
+            self.assertGreaterEqual(layout['BindingSpan'], ray.FAILURE_SLOT + 1)
+            self.assertGreater(layout['StorageBindings'], 0)
             hardware_contents = execution._runtime_contents(str(package), 'Hardware')
             self.assertEqual('HardwarePipeline', hardware_contents['passes'][0]['Traversal'])
             self.assertIn(('NativeRayStages', 'compute', 'metal'), hardware_contents['artifacts'])

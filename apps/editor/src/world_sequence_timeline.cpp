@@ -1191,6 +1191,10 @@ void WorldSequenceTimeline::samplePreview()
     {
         showStatus(tr("Select an entity and set a key, drag its gizmo, or add a camera from the current view."));
     }
+    else if (mSample.HiddenLights.isEmpty() == false && mPreviewOrNull->IsProjectGraphShown() == false)
+    {
+        showStatus(tr("Show a lit project graph to preview light visibility keys."));
+    }
     else if (mLimits.Collapsed.isEmpty() == false)
     {
         showStatus(tr("Give %1 a nonzero scale before previewing its pose.")
@@ -1210,7 +1214,7 @@ void WorldSequenceTimeline::samplePreview()
     else
     {
         const bool hasTransform = mOverrides.IsEmpty() == false && mSample.Transforms.isEmpty() == true &&
-                                  mSample.HiddenObjects.isEmpty() == true;
+                                  mSample.HiddenObjects.isEmpty() == true && mSample.HiddenLights.isEmpty() == true;
         showStatus(hasTransform == true
                        ? tr("The animated entities have no visible geometry. Parent a mesh to them, or wait for the "
                             "World to load.")

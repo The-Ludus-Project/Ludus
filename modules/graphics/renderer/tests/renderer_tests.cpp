@@ -23,6 +23,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/gameplay/physics/interactive_tree.h>
 #include <ludus/graphics/renderer/foliage.hpp>
 #include <ludus/graphics/renderer/overlays.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
@@ -216,6 +217,97 @@ TEST_CASE("Cooked foliage shares one draw across a page seam and culls independe
     CHECK(session.Renderer.PrepareView(snapshot, {}, rejected, report) == RasterResult::CapacityExceeded);
     CHECK(keys[0].CellX == 4);
     CHECK(session.Renderer.GetStatus(view) == RasterResult::Ready);
+}
+
+TEST_CASE("A harvested trunk stays gone while a culled view or failed upload lags behind", "[renderer][foliage]")
+{
+    using namespace ludus::gameplay::foliage;
+    namespace pages = ludus::content::foliage_pages;
+    namespace collision = ludus::physics::collision;
+    namespace world = ludus::gameplay::world;
+    Session session;
+    const pages::FoliagePageSetDescription scene = rr::testing::MakeSeamScene();
+    pages::FoliagePageDiagnostic diagnostic;
+    Array<uint8> bytes;
+    usize size = 0;
+    REQUIRE(pages::GetFoliagePageSetBytes(scene, {}, size, diagnostic) == pages::FoliagePageStatus::Ok);
+    REQUIRE(bytes.TryResize(size) == true);
+    usize written = 0;
+    REQUIRE(pages::WriteFoliagePageSet(scene, {}, bytes.AsView(), written, diagnostic) == pages::FoliagePageStatus::Ok);
+    pages::FoliagePageSetView pagesView;
+    REQUIRE(pages::ReadFoliagePageSet(bytes.AsView(),
+                                      {scene.Header.DomainId, scene.Header.TerrainRevision},
+                                      {},
+                                      pagesView,
+                                      diagnostic) == pages::FoliagePageStatus::Ok);
+    world::EntityRegistry registry;
+    collision::GeometryStore geometry;
+    collision::CollisionWorld collisionWorld;
+    REQUIRE(registry.TryInitialize(1) == world::Status::Success);
+    REQUIRE(geometry.TryInitialize({1}) == collision::Status::Success);
+    REQUIRE(collisionWorld.TryInitialize(geometry, {1}) == collision::Status::Success);
+    InteractiveTree tree(registry, geometry, collisionWorld);
+    constexpr TreeRecipe RECIPE{ .Key = {11, -1, 0, 1, 0}, .SpeciesKey = 7, .HeightMetres = 2, .RadiusMetres = 0.1F };
+    REQUIRE(tree.TryInstall(pagesView, RECIPE) == world::Status::Success);
+    const TreeFrame& frame = tree.GetFrame();
+    REQUIRE(tree.TryCommit(frame.Version, true, TreeAction::UpdateDemand) == world::Status::Success);
+    rr::SceneItem item = session.Item(1);
+    rr::FoliageExtraction extraction{ .SpeciesKey = RECIPE.SpeciesKey, .MaximumBytes = 1024, .MaximumPages = 2 };
+    rr::FoliageResidency residency;
+    REQUIRE(rr::ExtractFoliage(pagesView, extraction, item.FoliageOrNull, residency) == RasterResult::Ready);
+    REQUIRE(residency.Placements == rr::testing::SEAM_ROOT_COUNT);
+    CHECK(item.FoliageOrNull->Roots[1].Transform == frame.RootToWorld);
+    collision::ColliderDescription trunk;
+    REQUIRE(collisionWorld.TryGetCollider(frame.Trunk, trunk) == collision::Status::Success);
+    CHECK(trunk.Pose.PositionWorld == math::Vector3d{-0.5, 1, 0});
+    rr::Snapshot standing;
+    REQUIRE(session.Renderer.CreateSnapshot(&item, 1, standing) == RasterResult::Ready);
+    StaticArray<rr::FoliageKey, rr::testing::SEAM_ROOT_COUNT> keys{};
+    rr::ViewReport report;
+    report.DetailCapacity = keys.GetSize();
+    report.FoliageKeysOrNull = keys.GetData();
+    rr::PreparedView displayed;
+    REQUIRE(session.Renderer.PrepareView(standing, {}, displayed, report) == RasterResult::Ready);
+    REQUIRE(report.Visible == 4);
+    CHECK(keys[1] == RECIPE.Key);
+    const TreeVersion displayedVersion = frame.Version;
+    rr::ViewDescription away;
+    away.WorldToClip.Columns[3].X = -2;
+    rr::PreparedView culled;
+    REQUIRE(session.Renderer.PrepareView(standing, away, culled, report) == RasterResult::Ready);
+    CHECK(report.Visible == 1);
+    CHECK(keys[0] != RECIPE.Key);
+    CHECK(collisionWorld.GetColliderCount() == 1);
+    REQUIRE(tree.TryCommit(frame.Version, true, TreeAction::Harvest) == world::Status::Success);
+    extraction.SuppressedKey = frame.SuppressedKey;
+    REQUIRE(rr::ExtractFoliage(pagesView, extraction, item.FoliageOrNull, residency) == RasterResult::Ready);
+    REQUIRE(residency.Placements == rr::testing::SEAM_ROOT_COUNT - 1);
+    rr::Snapshot harvested;
+    REQUIRE(session.Renderer.CreateSnapshot(&item, 1, harvested) == RasterResult::Ready);
+    rr::ViewDescription delayed;
+    delayed.ScheduledUpload = true;
+    rr::PreparedView pending;
+    REQUIRE(session.Renderer.PrepareView(harvested, delayed, pending, report) == RasterResult::Pending);
+    CHECK(displayedVersion != frame.Version);
+    CHECK(collisionWorld.GetColliderCount() == 0);
+    for (RasterResult& transfer : rhi::reference::Transfers[0])
+    {
+        transfer = RasterResult::Failed;
+    }
+    REQUIRE(rhi::PollLifetime(session.Device) == RasterResult::Ready);
+    CHECK(session.Renderer.GetStatus(pending) == RasterResult::Failed);
+    REQUIRE(session.Renderer.GetStatus(displayed) == RasterResult::Ready);
+    CHECK(registry.IsActive(frame.Harvest) == true);
+    CHECK(collisionWorld.GetColliderCount() == 0);
+    rr::PreparedView retry;
+    REQUIRE(session.Renderer.PrepareView(harvested, {}, retry, report) == RasterResult::Ready);
+    REQUIRE(report.Visible == 3);
+    for (usize index = 0; index < report.Visible; ++index)
+    {
+        CHECK(keys[index] != RECIPE.Key);
+    }
+    rhi::SubmissionToken completion;
+    CHECK(session.Renderer.Submit(retry, session.Surface, completion) == RasterResult::Ready);
 }
 
 TEST_CASE("Foliage hysteresis belongs to the accepted camera and failed uploads preserve it", "[renderer][foliage]")

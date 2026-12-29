@@ -7,6 +7,7 @@ add_library(ludus_graphics_terrain STATIC
     src/terrain_patch_mesh.cpp
     src/terrain_lod_mesh.cpp
     src/terrain_lod_selection.cpp
+    src/terrain_static_draws.cpp
     src/terrain_static_renderer.cpp)
 add_library(Ludus::GraphicsTerrain ALIAS ludus_graphics_terrain)
 set_target_properties(ludus_graphics_terrain PROPERTIES EXPORT_NAME GraphicsTerrain)

@@ -759,10 +759,11 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   [Editor icons](#editor-icons) for attribution and contribution instructions.
   **View → Toolbars** hides or shows the Standard and Play and Build toolbars. Explorer rows show
   document names without file extensions, whatever their kind; the tooltip keeps the whole
-  file name, and two rows that share a name and a folder name their type. Documents have no
-  command rows of their own: **File → New Render Graph...** and **Open Render
-  Graph...** open graphs, and the **Build** menu holds every render-graph
-  command, including Cook Render Graph Runtime and Cancel Render Graph Job.
+  file name, and two rows that share a name and a folder name their type. The Render
+  Graph document has no row of file or build commands: **File → New Render Graph...**
+  and **Open Render Graph...** open graphs, and the **Build** menu holds every
+  render-graph command, including Cook Render Graph Runtime and Cancel Render Graph
+  Job. The World document keeps its own commands in the row above its viewport.
 - **Empty and error states** share one `StateView`: an icon, one sentence, at most
   one primary action with its shortcut, and for an error the cause, what to do
   about it and a **Copy Details** button that puts all of it on the clipboard.
@@ -881,6 +882,11 @@ panel and its emission direction in the viewport.
 
 The same menu adds a [First Person Player](#explore-from-a-first-person-player)
 for exploring the scene from a saved spawn.
+
+**Add World Preset → Kit Assembly** lists the assemblies of the
+[construction kits](village-construction-kit.md) installed in the project. Choosing one
+adds and selects all its pieces in one undo step. Without an installed kit, the
+menu points to **Tools → Environment Packs…**.
 
 Choose **Add World Preset → Add Terrain…** or right-click the World
 viewport and choose **Add Terrain…**. The Terrain panel opens beside the
@@ -1596,6 +1602,10 @@ on its own can have up to 255 separated slits. Graphs and measurements
 can impose smaller budgets.
 Even a disabled surface must have a valid construction. A rejected edit or
 reload leaves the accepted World and its mask intact.
+
+To send the remaining edges to a shader,
+[enumerate the boundaries of the screen](render-graph-authoring.md#enumerate-the-boundaries-of-a-screen)
+in World Data.
 
 #### Cut a rectangle in a screen
 

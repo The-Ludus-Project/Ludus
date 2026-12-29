@@ -66,7 +66,7 @@ target_sources(ludus_graphics_renderer PRIVATE src/external_input.cpp src/render
 target_sources(ludus_graphics_renderer PRIVATE src/rain.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/world_optics.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/planar_screen.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/cpu_geometry.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/cpu_geometry.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
@@ -132,6 +132,7 @@ set_target_properties(ludus_graphics_renderer PROPERTIES EXPORT_NAME GraphicsRen
 target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
     include/ludus/graphics/renderer/cpu_ray.hpp
     include/ludus/graphics/renderer/cpu_graph.hpp
+    include/ludus/graphics/renderer/graph_executors.hpp
     include/ludus/graphics/renderer/static_cluster_view.hpp
     include/ludus/graphics/renderer/foliage.hpp
     include/ludus/graphics/renderer/dynamic_ray_scene.hpp
@@ -203,6 +204,16 @@ if(EMSCRIPTEN)
     # tens-of-KiB RenderGraphPrograms temporaries during compilation, as Resources does.
     set_source_files_properties(src/render_graph_activation.cpp PROPERTIES COMPILE_OPTIONS -Wframe-larger-than=16384)
 endif()
+# Evaluated screens as World Data elements, for hosts that extract diffraction boundaries (#4217). No RHI work.
+add_library(ludus_world_boundaries STATIC src/world_boundaries.cpp)
+add_library(Ludus::WorldBoundaries ALIAS ludus_world_boundaries)
+set_target_properties(ludus_world_boundaries PROPERTIES EXPORT_NAME WorldBoundaries)
+target_sources(ludus_world_boundaries PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
+    FILES include/ludus/graphics/renderer/world_boundaries.hpp)
+target_link_libraries(ludus_world_boundaries PUBLIC Ludus::FoundationGeometry Ludus::GraphicsRenderer Ludus::WorldData)
+ludus_apply_project_defaults(ludus_world_boundaries)
+install(TARGETS ludus_world_boundaries EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 # Keep the World session, extraction and publication dependencies local to hosts that prepare collections.
 add_library(ludus_world_preparation STATIC src/world_preparation.cpp)
 add_library(Ludus::WorldPreparation ALIAS ludus_world_preparation)
@@ -513,6 +524,7 @@ if(LUDUS_BUILD_TESTS)
     # Direct reference backend objects satisfy the RHI archive's backend symbols before
     # its native device objects are considered. Production renderer/RHI sources compile once.
     add_executable(ludus_renderer_tests
+        tests/graph_executors_tests.cpp
         tests/renderer_tests.cpp
         tests/world_grid_tests.cpp
         tests/tone_mapping_tests.cpp
@@ -575,7 +587,7 @@ if(LUDUS_BUILD_TESTS)
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>"
     )
     target_include_directories(ludus_renderer_tests PRIVATE ../rhi/src ../rhi/tests "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
-    target_link_libraries(ludus_renderer_tests PRIVATE Ludus::GraphicsRenderer Ludus::GraphicsTerrain ludus_rhi_reference_backend ludus_rhi_reference_device
+    target_link_libraries(ludus_renderer_tests PRIVATE Ludus::GameplayPhysics Ludus::GraphicsRenderer Ludus::GraphicsTerrain ludus_rhi_reference_backend ludus_rhi_reference_device
         ludus_renderer_test_oracles
         Ludus::FoundationStrings Ludus::FoundationContainers Ludus::FoundationThreadingProfiling
         Ludus::FoundationTime Ludus::Resources Ludus::FoundationHash Ludus::FoundationParsingJson Ludus::SceneSource ludus_test_files
@@ -604,6 +616,15 @@ if(LUDUS_BUILD_TESTS)
     ludus_enable_test_exceptions(ludus_reference_material_tests)
     add_test(NAME ludus_reference_material_tests COMMAND ludus_reference_material_tests)
     set_tests_properties(ludus_reference_material_tests PROPERTIES LABELS "unit;renderer;build-contract")
+
+    # Evaluated screens as World Data elements, checked against visibility without a device (#4217).
+    add_executable(ludus_world_boundary_tests tests/world_boundary_tests.cpp)
+    target_include_directories(ludus_world_boundary_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
+    target_link_libraries(ludus_world_boundary_tests PRIVATE Ludus::WorldBoundaries Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_world_boundary_tests)
+    ludus_enable_test_exceptions(ludus_world_boundary_tests)
+    add_test(NAME ludus_world_boundary_tests COMMAND ludus_world_boundary_tests)
+    set_tests_properties(ludus_world_boundary_tests PROPERTIES LABELS "unit;renderer" TIMEOUT 60)
 
     add_executable(ludus_reference_fiber_tests tests/reference_fiber_tests.cpp)
     target_link_libraries(ludus_reference_fiber_tests PRIVATE Ludus::GraphicsRenderer Catch2::Catch2WithMain)
@@ -645,14 +666,14 @@ if(LUDUS_BUILD_THREADING_BENCHMARK AND NOT EMSCRIPTEN)
         Ludus::GraphicsRenderer Ludus::FoundationContainers Ludus::FoundationThreadingProfiling Ludus::FoundationTime Ludus::Resources)
     ludus_apply_project_defaults(ludus_static_lighting_benchmark)
 endif()
+# The monolithic reference kernel takes 111 s even with Mesa's bounded-JIT CI profile.
+# Share the cold capture and per-case budgets with the editor's reference tests.
+set(renderer_test_reference_cold_gpu_timeout_seconds 180)
 if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # Software-adapter shader preparation belongs to correctness qualification.
     # Sanitizer allocation interception also affects the driver's compiler;
     # give that cold work room without changing warm-frame or numerical checks.
     set(renderer_test_cold_gpu_timeout_seconds 120)
-    # The monolithic reference kernel takes 111 s even with Mesa's bounded-JIT CI profile.
-    # Share the cold capture and per-case budgets with the editor's reference tests.
-    set(renderer_test_reference_cold_gpu_timeout_seconds 180)
     set(renderer_test_case_timeout_seconds 300)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
         # Hosted runners differ by up to three times on the same case. Batch 52253218714 spent 300 s on the
@@ -674,9 +695,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
     set_target_properties(ludus_graphics_renderer PROPERTIES
-        LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS "${renderer_test_reference_cold_gpu_timeout_seconds}"
         LUDUS_REFERENCE_TEST_CASE_TIMEOUT_SECONDS "${renderer_test_case_timeout_seconds}")
 endif()
+set_target_properties(ludus_graphics_renderer PROPERTIES
+    LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS "${renderer_test_reference_cold_gpu_timeout_seconds}")
 if(LUDUS_BUILD_TESTS AND LUDUS_SLANG_COMPILER AND
    ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY)))
     add_executable(ludus_native_float64_tests tests/native_float64_tests.cpp)

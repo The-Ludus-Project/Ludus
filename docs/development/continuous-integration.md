@@ -437,6 +437,18 @@ Compared against the baseline observation in batch
 | Replacement capture | [51999880000](https://github.com/The-Ludus-Project/Ludus/actions/runs/51999880000) | 2026-12-26 19:51:35 | 2026-12-26 19:52:18 | 43s | 4m 48s | Captured `05da36b8b` above `8de1a98f6` ([outcome 52022439693](https://github.com/The-Ludus-Project/Ludus/actions/runs/52022439693)) |
 | No-op skip | [52044911801](https://github.com/The-Ludus-Project/Ludus/actions/runs/52044911801) | 2026-12-27 02:32:34 | 2026-12-27 02:32:54 | — | — | Logged `develop cd57ea871... was already attempted`; cancelled at 02:33:03 ([outcome 52044989819](https://github.com/The-Ludus-Project/Ludus/actions/runs/52044989819)) |
 | Starter deferral | [52174696415](https://github.com/The-Ludus-Project/Ludus/actions/runs/52174696415) | — | — | — | — | Refused duplicate batch behind red `52170809548` lacking `Batch-Fix:` for `windows / MSVC host and D3D12 / Ninja` |
+| Duplicate dispatch race (fixed) | [52546398056](https://github.com/The-Ludus-Project/Ludus/actions/runs/52546398056) / [52546455935](https://github.com/The-Ludus-Project/Ludus/actions/runs/52546455935) | 2026-12-29 14:55:31 / 14:55:50 | — | — | — | Retry [52517771151](https://github.com/The-Ludus-Project/Ludus/actions/runs/52517771151) dispatched `52546398056` while starter [52546320620](https://github.com/The-Ludus-Project/Ludus/actions/runs/52546320620) ran `decide()`, which then blindly dispatched `52546455935` 19 s later |
+
+To close the cross-workflow coalescing race between `batch-start.yml` and
+`batch-runner-retry.yml`, `batch_start.py` now records the highest run ID seen
+by `evaluate()` and skips dispatching if a newer run appears before `POST`,
+while `start_held_batch()` in `scripts/python/batch_ci.py` re-checks
+`newer_batch_snapshot()` immediately before `POST` and waits for the
+dispatched run to appear in the run listing (sharing
+`APPEARANCE_INTERVAL_SECONDS` / `MAX_APPEARANCE_POLLS` with `batch_start.py`).
+The `push` path of `batch-start.yml` takes effect as soon as this change lands
+on `develop`; `start_held_batch()` and the `workflow_run` / `workflow_dispatch`
+paths of `batch-start.yml` take effect after promotion to `main`.
 
 **Captured revision survival across a newer `develop` advance (IEEE Software 35(2))**
 
@@ -542,7 +554,7 @@ Only the coordinator's required workflow results, ancestry checks and explicit
 lease can advance `main`. The report runs separately with read permissions.
 
 Download the **batch-outcome** artifact for the version 1 JSON record. The
-summary covers the requested attempt and up to five earlier attempts in that
+summary covers the requested attempt and up to six earlier attempts in that
 run. It lists omitted attempts, unknown captures and missing runtime counts.
 The JSON links job copies to their original attempt using name and completion
 time within the run. Copies add zero runtime. Missing times stay unknown.
@@ -1234,8 +1246,11 @@ On integration PRs the **Editor, shader worker and unit tests** job builds
 `luslc` first in the configured build tree. **Check LUSL formatting early
 (advisory)** reports failures before the full build, which reuses the target.
 The required `luslc_tests` in the quick suite repeats the same repository
-check. Follow the [pilot criteria](../architecture/engineering-quality.md#reliability-backlog-and-decision-criteria)
-to compare hosted cost and diagnostics before changing enforcement.
+check. An early failure does not fail the job until that test runs, so read the
+advisory step's log or its **LUSL formatting** warning a few minutes after the
+job starts. The [hosted results](../architecture/engineering-quality.md#early-lusl-formatting-results)
+record its cost, its agreement with the full test and what to review before
+changing enforcement.
 
 ### Quick pull-request tests
 
@@ -1455,9 +1470,14 @@ finished. A re-run attempt copies each job it does not run under a new id withou
 the original's annotations, so a later round still retries a copy whose name and
 completion time match a job already found without a runner.
 
-The retry waits five minutes, re-runs every such job in one round and stops after
-two rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`), so an outage
-cannot hold the promotion slot indefinitely. Batch 51246438429 lost two jobs when
+The retry waits five minutes and re-runs every such job in one round. It stops after
+six rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`) and starts none
+later than 5.5 hours after it began (`RETRY_LIMIT_SECONDS`), so an outage cannot hold
+the promotion slot indefinitely. It used to stop after two rounds. Batch
+52477526652 passed every suite except macOS ASan and UBSan, which found no runner
+in three attempts, so its candidate was not promoted. A round without a runner takes 15
+to 30 minutes, while a new batch takes about four hours and asks for every macOS runner
+again. Batch 51246438429 lost two jobs when
 each round re-ran only one: a newer batch started before the second round, and a
 candidate with no failing test was not promoted. GitHub's only request for several
 jobs at once re-runs the run's failed jobs, and its documentation does not say
@@ -1467,9 +1487,10 @@ of the lost jobs, the retry re-runs one job per round as before.
 A completed batch releases the promotion slot, so a waiting scheduled tick would
 start the next candidate before the delay ends. A scheduled tick therefore captures
 nothing when the previous batch lost jobs only for lack of a runner, completed
-within the last 30 minutes (`RETRY_DEFERRAL_SECONDS`) and has a retry left. Its
-notice names that batch and `develop` stays unattempted. A manual dispatch never
-waits, and a tick that cannot read the previous batch captures as usual.
+within the last 30 minutes (`RETRY_DEFERRAL_SECONDS`) and has a round left that the
+retry can still start within its time limit. Its notice names that batch and `develop`
+stays unattempted. A manual dispatch never waits, and a tick that cannot read the
+previous batch captures as usual.
 
 GitHub starts far fewer ticks than the schedule asks for: from 2026-12-20 to
 2026-12-23 they came 3 to 10 hours apart. The retry therefore starts the held batch
@@ -1488,10 +1509,10 @@ failed, when **Cancel failed batch** stopped the run, or when a newer batch is
 already validating a later `develop` commit. The native **Ubuntu Clang** gate
 fails whenever a job it reads did not succeed, so neither the retry nor the
 [early stop](#stop-a-failed-batch-early) treats that aggregate failure alone as
-rejecting the candidate. When both rounds find no runner, **Retry jobs that found
-no runner** fails with a capacity error; dispatch the coordinator with **retry**
-once capacity returns. Like every coordinator edit, the retry starts only after
-it reaches `main`.
+rejecting the candidate. When every round or the time limit passes without a runner,
+**Retry jobs that found no runner** fails with a capacity error; dispatch the
+coordinator with **retry** once capacity returns. Like every coordinator edit, the
+retry starts only after it reaches `main`.
 
 The coordinator's API reads, which the retry, the failure watcher and the batch
 outcome share, repeat a request that GitHub answers with HTTP 500, 502, 503 or 504

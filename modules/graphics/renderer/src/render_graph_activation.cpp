@@ -2540,7 +2540,12 @@ struct RenderGraphActivation::State final
                     return bound;
                 }
             }
-            if (isOffered == true && bound != Status::Ready)
+            // Only the candidate can read these records. The drawing generation has none of its own, so it keeps its
+            // empty set. A refused scene would otherwise hold back the candidate as well.
+            const bool canStayEmpty = MissingExternalInput == RenderGraphMissingExternalInput::UseEmpty &&
+                                      &inoutGeneration == Active.Get() && Candidate.Get() != nullptr &&
+                                      (declared.IsBound == false || declared.IsPlaceholder == true);
+            if (isOffered == true && bound != Status::Ready && canStayEmpty == false)
             {
                 return bound;
             }

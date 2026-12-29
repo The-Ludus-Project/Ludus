@@ -1,5 +1,7 @@
 #include "internal/world_planar_screen.h"
 
+#include "internal/world_planar_construction.h"
+
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/geometry/planar_contour.hpp>
@@ -148,10 +150,89 @@ QString DescribeRejection(const geometry::GeometryDiagnostic& diagnostic)
         .arg(property, QString::fromLatin1(geometry::GetStatusName(diagnostic.Code)));
 }
 
-bool ReadConstruction(const QJsonObject& screen,
-                      Array<Node>& outNodes,
-                      geometry::PlanarConstruction& outConstruction,
-                      QString& outError)
+// A mask can represent one closed opaque interval, including either unbounded tail.
+// Split only after evaluation and binary32 order checks. No synthetic endpoints are introduced.
+bool PartitionScreen(const geometry::PlanarRegion& region, WorldScreenMasks& outMasks, QString& outError)
+{
+    if (region.Intervals.GetSize() > format::MAX_ANALYTIC_SURFACES)
+    {
+        outError = QStringLiteral("Screen needs %1 opaque intervals, limit %2. Reduce the copy count.")
+                       .arg(region.Intervals.GetSize())
+                       .arg(format::MAX_ANALYTIC_SURFACES);
+        return false;
+    }
+    for (const geometry::PlanarInterval& interval : region.Intervals)
+    {
+        const format::PlanarMask mask = graphics::renderer::MakePlanarIntervalMask(interval);
+        if (format::FindPlanarMaskProblem(mask).Error != format::PlanarMaskError::None)
+        {
+            outError = QStringLiteral("Keep all screen ends within ±%1 m. Reduce centre spacing or count.")
+                           .arg(static_cast<float64>(format::MAX_PLANAR_MASK_COORDINATE));
+            return false;
+        }
+        outMasks.append(mask);
+    }
+    return true;
+}
+
+bool EvaluateScreen(const QJsonObject& screen, WorldScreenMasks& outMasks, QString& outError)
+{
+    Array<Node> nodes;
+    geometry::PlanarConstruction construction;
+    if (ReadWorldPlanarConstruction(screen, nodes, construction, outError) == false)
+    {
+        return false;
+    }
+    geometry::GeometryDiagnostic diagnostic;
+    format::PlanarMask mask;
+    const bool isContour = screen.value("version"_L1).toInt() == SCREEN_CONTOUR_VERSION;
+    const geometry::GeometryStatus status =
+        isContour == true ? graphics::renderer::TryBuildContourMask(construction, mask, &diagnostic)
+                          : graphics::renderer::TryBuildPlanarMask(construction, mask, &diagnostic);
+    if (status == geometry::GeometryStatus::Success)
+    {
+        outMasks.append(mask);
+        return true;
+    }
+    if (isContour == true)
+    {
+        if (QLatin1StringView(diagnostic.Property) == "FullPlane"_L1)
+        {
+            return true;
+        }
+        outError =
+            QStringLiteral("Screen node %1, %2 (%3). Separate touching corners or overlap the cuts clearly. "
+                           "Keep a nonempty plate, at most %4 finite sides and coordinates within ±%5 m.")
+                .arg(diagnostic.SourceElement + 1)
+                .arg(QString::fromLatin1(diagnostic.Property), QString::fromLatin1(geometry::GetStatusName(status)))
+                .arg(format::MAX_PLANAR_SEGMENTS)
+                .arg(static_cast<float64>(format::MAX_PLANAR_MASK_COORDINATE));
+        return false;
+    }
+    if (screen.value("version"_L1).toInt() == SCREEN_ARRAY_VERSION &&
+        QLatin1StringView(diagnostic.Property) == "FullPlane"_L1)
+    {
+        return true;
+    }
+    if (status == geometry::GeometryStatus::CapacityExceeded &&
+        screen.value("version"_L1).toInt() == SCREEN_ARRAY_VERSION &&
+        QLatin1StringView(diagnostic.Property) == "Openings"_L1)
+    {
+        geometry::PlanarRegion region;
+        if (geometry::TryEvaluatePlanarRegion(construction, region, &diagnostic) == geometry::GeometryStatus::Success)
+        {
+            return PartitionScreen(region, outMasks, outError);
+        }
+    }
+    outError = DescribeRejection(diagnostic);
+    return false;
+}
+} // namespace
+
+bool ReadWorldPlanarConstruction(const QJsonObject& screen,
+                                 Array<Node>& outNodes,
+                                 geometry::PlanarConstruction& outConstruction,
+                                 QString& outError)
 {
     const QJsonArray table = screen.value("nodes"_L1).toArray();
     const QJsonValue strict = screen.value("strictSlits"_L1);
@@ -262,95 +343,6 @@ bool ReadConstruction(const QJsonObject& screen,
     return true;
 }
 
-// A mask can represent one closed opaque interval, including either unbounded tail.
-// Split only after evaluation and binary32 order checks. No synthetic endpoints are introduced.
-bool PartitionScreen(const geometry::PlanarRegion& region, WorldScreenMasks& outMasks, QString& outError)
-{
-    if (region.Intervals.GetSize() > format::MAX_ANALYTIC_SURFACES)
-    {
-        outError = QStringLiteral("Screen needs %1 opaque intervals, limit %2. Reduce the copy count.")
-                       .arg(region.Intervals.GetSize())
-                       .arg(format::MAX_ANALYTIC_SURFACES);
-        return false;
-    }
-    for (const geometry::PlanarInterval& interval : region.Intervals)
-    {
-        format::PlanarMask mask;
-        if (interval.Lower.IsInfinite == false)
-        {
-            mask.Flags |= format::PLANAR_MASK_OPEN_BELOW;
-            mask.Openings[mask.OpeningCount++].EndLocal = static_cast<float32>(interval.Lower.U);
-        }
-        if (interval.Upper.IsInfinite == false)
-        {
-            mask.Flags |= format::PLANAR_MASK_OPEN_ABOVE;
-            mask.Openings[mask.OpeningCount++].BeginLocal = static_cast<float32>(interval.Upper.U);
-        }
-        if (format::FindPlanarMaskProblem(mask).Error != format::PlanarMaskError::None)
-        {
-            outError = QStringLiteral("Keep all screen ends within ±%1 m. Reduce centre spacing or count.")
-                           .arg(static_cast<float64>(format::MAX_PLANAR_MASK_COORDINATE));
-            return false;
-        }
-        outMasks.append(mask);
-    }
-    return true;
-}
-
-bool EvaluateScreen(const QJsonObject& screen, WorldScreenMasks& outMasks, QString& outError)
-{
-    Array<Node> nodes;
-    geometry::PlanarConstruction construction;
-    if (ReadConstruction(screen, nodes, construction, outError) == false)
-    {
-        return false;
-    }
-    geometry::GeometryDiagnostic diagnostic;
-    format::PlanarMask mask;
-    const bool isContour = screen.value("version"_L1).toInt() == SCREEN_CONTOUR_VERSION;
-    const geometry::GeometryStatus status =
-        isContour == true ? graphics::renderer::TryBuildContourMask(construction, mask, &diagnostic)
-                          : graphics::renderer::TryBuildPlanarMask(construction, mask, &diagnostic);
-    if (status == geometry::GeometryStatus::Success)
-    {
-        outMasks.append(mask);
-        return true;
-    }
-    if (isContour == true)
-    {
-        if (QLatin1StringView(diagnostic.Property) == "FullPlane"_L1)
-        {
-            return true;
-        }
-        outError =
-            QStringLiteral("Screen node %1, %2 (%3). Separate touching corners or overlap the cuts clearly. "
-                           "Keep a nonempty plate, at most %4 finite sides and coordinates within ±%5 m.")
-                .arg(diagnostic.SourceElement + 1)
-                .arg(QString::fromLatin1(diagnostic.Property), QString::fromLatin1(geometry::GetStatusName(status)))
-                .arg(format::MAX_PLANAR_SEGMENTS)
-                .arg(static_cast<float64>(format::MAX_PLANAR_MASK_COORDINATE));
-        return false;
-    }
-    if (screen.value("version"_L1).toInt() == SCREEN_ARRAY_VERSION &&
-        QLatin1StringView(diagnostic.Property) == "FullPlane"_L1)
-    {
-        return true;
-    }
-    if (status == geometry::GeometryStatus::CapacityExceeded &&
-        screen.value("version"_L1).toInt() == SCREEN_ARRAY_VERSION &&
-        QLatin1StringView(diagnostic.Property) == "Openings"_L1)
-    {
-        geometry::PlanarRegion region;
-        if (geometry::TryEvaluatePlanarRegion(construction, region, &diagnostic) == geometry::GeometryStatus::Success)
-        {
-            return PartitionScreen(region, outMasks, outError);
-        }
-    }
-    outError = DescribeRejection(diagnostic);
-    return false;
-}
-} // namespace
-
 math::Affine3 GetScreenToEntity(const QJsonObject& screen) noexcept
 {
     const float32 angle = math::DegreesToRadians(static_cast<float32>(screen.value("angleDegrees"_L1).toDouble()));
@@ -363,7 +355,7 @@ bool InspectWorldContours(const QJsonObject& screen, geometry::PlanarContours& o
 {
     Array<Node> nodes;
     geometry::PlanarConstruction construction;
-    return ReadConstruction(screen, nodes, construction, outError) == true &&
+    return ReadWorldPlanarConstruction(screen, nodes, construction, outError) == true &&
            geometry::TryEvaluatePlanarContours(construction, outContours) == geometry::GeometryStatus::Success;
 }
 
@@ -371,7 +363,7 @@ bool InspectWorldPlanarScreen(const QJsonObject& screen, geometry::PlanarRegion&
 {
     Array<Node> nodes;
     geometry::PlanarConstruction construction;
-    if (ReadConstruction(screen, nodes, construction, outError) == false)
+    if (ReadWorldPlanarConstruction(screen, nodes, construction, outError) == false)
     {
         return false;
     }
