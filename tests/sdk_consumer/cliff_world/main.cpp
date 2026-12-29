@@ -152,7 +152,7 @@ bool Capture(const PlayableSnapshot& snapshot,
         LUDUS_LOG_ERROR(LOG_CLIFF, "Keep the Metal window visible.");
         return false;
     }
-    return player.MeasureRaster(surface, destination);
+    return player.MeasureRaster(surface, destination, scene, view);
 }
 } // namespace
 

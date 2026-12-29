@@ -1101,6 +1101,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 .PresentationSeconds = elapsed,
                 .SimulationSeconds = static_cast<float64>(world.Simulation.GetTick() - previousTick) * TICK_SECONDS,
             });
+        rr::ViewDescription view;
         if (hasRenderLogicChange == true || hasInstanceChange == true || hasInteractionLightChange == true ||
             hasFlickerChange == true || hasFluidChange == true || isResized == true || hasPresented == false ||
             world.EyeWorld != priorEyeWorld ||
@@ -1108,7 +1109,6 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
              (motion.Horizontal != 0 || motion.Vertical != 0 || world.HasAnimatedAtmosphere() == true)) ||
             hasSkyChange == true)
         {
-            rr::ViewDescription view;
             if (world.BuildView({ .Width = width, .Height = height }, elapsed, view) == false)
             {
                 return false;
@@ -1208,7 +1208,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         if (gRasterTrialDirectory.empty() == false)
         {
-            if (world.Renderer.MeasureRaster(surface, gRasterTrialDirectory) == false)
+            if (world.Renderer.MeasureRaster(surface, gRasterTrialDirectory, world.Scene, view) == false)
             {
                 LUDUS_LOG_ERROR(LOG_PLAYER,
                                 "Raster trial failed. Use a visible window, an empty output directory "
