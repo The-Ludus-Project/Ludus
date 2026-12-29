@@ -56,6 +56,10 @@ if(NOT Qt6_FOUND)
         "For native Linux setup, run ./init.sh --cli --with-editor from the repository root. For browser setup, follow docs/development/browser-editor.md. For an existing Qt installation set Qt6_DIR; or disable the editor with -DLUDUS_BUILD_EDITOR=OFF.")
 endif()
 
+if(NOT EMSCRIPTEN)
+    add_subdirectory("${PROJECT_SOURCE_DIR}/tools/ui-scroll-trials" "${PROJECT_BINARY_DIR}/tools/ui-scroll-trials" EXCLUDE_FROM_ALL)
+endif()
+
 # QT_NO_KEYWORDS forbids the unprefixed signals/slots/emit macros so Qt's macro
 # vocabulary cannot collide with engine/standard identifiers; use Q_SIGNALS/
 # Q_SLOTS/Q_EMIT and the typed (pointer-to-member) connect overloads instead.

@@ -801,14 +801,96 @@ All five targeted macOS CTest suites passed (2026-12-25):
   below the unique workload across two full scroll replays while preserving
   focus on the original action ID.
 
-### Remaining items and dropped scope
+### Run the U4 scrolling trials
 
-- **Real-device input and player sessions.** Live trackpad/mouse-wheel device
-  traces on browser and native hosts, and human participant trials comparing
-  baseline vs opt-in section boundary slowdown and compact overview, have not
-  been executed in this headless change. Both opt-in behaviors therefore remain
-  `Off` by default.
-- **Spoken section cue (dropped).** Per the repository policy in `AGENTS.md`
-  ("Screen-reader evidence is not required"), the TOCHI 19(2) spoken-cue
-  section-index trial wording in `#1222` is treated as dropped rather than a
-  coverage gap.
+[Issue #4160](https://github.com/The-Ludus-Project/Ludus/issues/4160) tracks live input and
+player evidence. Both hosts use the benchmark's 1,024 variable-height rows, eight
+sections and 480 × 360 viewport. Each run starts at the same section for its task.
+The controls select the physical device, condition and task. The number beside
+**Finish** identifies the frame drawn by the application.
+
+![Browser trial with the first row of Display highlighted and a frame number below the viewport](../assets/ui/scroll-trials.png)
+
+After [native editor setup](../development/building.md) or
+[browser toolchain setup](../development/web-packaging.md), build the desired host
+explicitly. The native fixture uses the editor's Qt dependency. Neither fixture is
+part of the default build. From the repository root on Linux, run the native host
+in a writable results directory.
+
+```bash
+cmake --preset linux-clang-development -DLUDUS_BUILD_EDITOR=ON -DLUDUS_EDITOR_RENDER_PREVIEW=OFF
+cmake --build out/build/linux-clang-development --target ludus_ui_scroll_trials
+mkdir -p out/trials
+(cd out/trials && ../build/linux-clang-development/tools/ui-scroll-trials/ludus_ui_scroll_trials)
+```
+
+For the browser, serve the generated files locally and open
+[the trial page](http://127.0.0.1:8416/). The browser downloads one CSV per run.
+
+```bash
+cmake --preset web-emscripten-development -DLUDUS_BUILD_WEB_PROBES=ON -DLUDUS_LUSLC="$(./scripts/bootstrap-luslc)"
+cmake --build out/build/web-emscripten-development --target ludus_ui_scroll_trials
+python3 -m http.server 8416 --bind 127.0.0.1 --directory out/build/web-emscripten-development/tools/ui-scroll-trials
+```
+
+#### Record device traces first
+
+1. Note the build, OS, device, browser or Qt version and scrolling settings.
+   Select **Trace** and the actual input device. Press **Start**, scroll quickly
+   in one direction over the list, pause for a second, then reverse. Let the view
+   settle and choose **Finish and save**. Repeat for wheel and precision trackpad
+   on both hosts. Confirm the hardware separately. A device label or trusted event
+   alone cannot establish physical input.
+2. Keep the filenames. Copy the downloaded CSVs to the results directory and run
+   `python3 tools/ui-scroll-trials/report.py out/trials/*.csv`. Inspect the individual
+   events around each reversal before interpreting a player's overshoot.
+   Keep raw sessions local and report anonymous summaries by device and host.
+3. Each input (`kind=0`) has a source timestamp in milliseconds, raw vertical delta,
+   unit, converted displacement, offsets before and after application, and the
+   next frame number. Several inputs may share a frame (`kind=1`). Compare the
+   last input with that frame's offset in **Trace**. Use `elapsed_ms` for the
+   shared application clock. Source event clocks have their own origins.
+   Frame numbers identify Qt paint or browser animation callbacks, without
+   measuring compositor latency or proving physical scanout. For presentation
+   evidence, match the displayed counter to a recording of the trial window.
+
+| Host | Raw unit codes | Conversion to positive-down logical pixels |
+| --- | --- | --- |
+| Browser | 0 pixels, 1 lines, 2 pages | Actual Platform `WheelY` in CSS pixels, with factors 1, 16 and canvas height respectively |
+| Native Qt | 0 pixel delta, 3 angle delta in eighths of a degree | Negate pixel delta, otherwise use 60 logical pixels per 120 angle units, matching editor canvas pan scaling |
+
+Native Platform has no browser-style wheel stream. Report the Qt adapter separately.
+For automated checks only, pass `--replay` to the native executable or run
+`node tools/web-browser-tests/scroll_trials.mjs` with the local server and
+[Playwright dependencies](../development/tools/web-browser-tests.md) ready.
+These synthesize events. The browser check covers equivalent pixel, line and page
+displacements, clamping near the top, slowdown and overview entry and exit.
+
+#### Compare the kinetic conditions
+
+Keep the device, settings and host fixed for each player's comparisons. In every
+kinetic condition a wheel input adds an impulse equal to converted displacement
+times the list's default friction. A reversal cancels residual velocity.
+`StepKineticScroll` advances the list at input and redraw times. This tests the
+list's kinetic policy with the same input adapter in each condition. Record any
+host momentum delivered as additional inputs.
+
+- Have each player align **Graphics / 1** at the top from Display and from HUD
+  (tasks 0 and 1), let motion settle, then finish. Compare **Baseline** with
+  **Slowdown** in both directions. Alternate condition order between players.
+- Include long baseline traversals to **Privacy / 1** and **Controls / 1**
+  (tasks 2 and 3). Ask whether players lost their place. Only if disorientation
+  recurs, repeat those tasks with **Overview** and compare against baseline.
+- Report completed and missed targets, maximum distance past each target,
+  final absolute error, observed correction gestures and start-to-finish time.
+  Count corrections from observation. Input direction changes can include
+  momentum and do not identify distinct gestures. Check slowdown steps and
+  overview frames to confirm each aid engaged. Record retained list bytes
+  and median and p95 list update time alongside the observations. Browser
+  clock precision can round short updates to zero. Keep both aids off by
+  default unless the comparison shows a benefit.
+
+### Remaining evidence
+
+Physical device traces and player comparisons remain pending. The synthetic
+replays above exercise the capture workflow only.
