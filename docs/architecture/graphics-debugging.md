@@ -893,7 +893,8 @@ This completes the cutout-containing matched replay evidence requested by
 [#1258](https://github.com/The-Ludus-Project/Ludus/issues/1258), using the masked-depth path in
 [#2561](https://github.com/The-Ludus-Project/Ludus/issues/2561). The fixture's emissive materials also
 produce real mesh-light shadow work, retained in the replay but outside the prepass comparison.
-G4 selected-World producer comparison and G5 installed-SDK capture remain separate acceptance work.
+This fixture does not exercise [G4 selected-World capture](#g4-capture-review-on-macos)
+or G5 installed-SDK capture.
 
 ### PIX and DRED on Windows
 
@@ -1518,10 +1519,27 @@ The sixth slice adds [handoff notes](#hand-off-a-capture-finding) that find one
 capture finding again after its bundles move, without resolving to another capture
 with the same name.
 
-Remaining G4 work is acceptance: identifying the hosted-only draw through viewer
-replay with an author and a second reviewer, the stale hosted target at arming
-time, World navigation, resize and edits during capture, and a reviewer run of
-the handoff note.
+#### G4 capture review on macOS
+
+To inspect a game's draws, capture the hosted player. In the
+[G4 acceptance run](https://github.com/The-Ludus-Project/Ludus/issues/1259#issuecomment-7449677554)
+on 2026-12-05 (Metal, Apple M5), Xcode showed the terrain draw under
+`Main/raster/draw` in the player's trace. The compositor trace showed one Qt
+draw sampling the player's image. The viewport presented the edited World
+after navigation, resize and a spawn edit. When the selected player stopped
+or another player replaced it, the editor refused capture and asked the
+author to select a target again.
+
+An independent reviewer agent received only the note, the relocated bundles
+and the documentation. Both player traces had the same filename and pass.
+`ludus capture resolve` used the bundle ID to find the cited player and frame.
+With that bundle removed, it returned `missing` even though the other trace
+was still present. The reviewer could verify the frame's identity but flagged
+an unverified claim about pass order in the note.
+
+[Issue #1259 closed after promotion](https://github.com/The-Ludus-Project/Ludus/issues/1259#issuecomment-7586573324)
+of the fixes in [#2942](https://github.com/The-Ludus-Project/Ludus/pull/2942).
+Other backends and installed-SDK replay require their own evidence.
 
 ### Compare a missing draw with a rejected mask
 
@@ -1909,7 +1927,7 @@ adapters. It does not wait for G2/G3 or for a full pass-timing implementation.
 | G1 Capture contract | Implemented: session/request ownership, bounded state machine, capabilities, destinations and manifest publication, with private adapter hooks; G2/G3 register their native adapters. Depends on G0 identities. | Production-path tests cover admission, skipped frames, deadlines, cancellation, stale replies, shutdown and output preservation. |
 | G2 Metal capture | Implemented: programmatic device `.gputrace`, `MTL_CAPTURE_ENABLED` startup enablement, verified artifact and `shaderSource` manifest field, and the `tests/sdk_consumer/metal_capture` fixture. Qualified in Xcode 27.2 on macOS 26.6 (Apple M5), 2026-11-27. Depends on G1; first local platform adapter. | A real Mac capture opens in Xcode, contains the intended frame and exposes named resources/passes and recorded shader-source capability. |
 | G3 RenderDoc capture | Implemented: Linux/Vulkan launch detection, application API 1.4.0 negotiation, explicit frame capture/discard and verified `.rdc` bundles; headless opaque and masked Default/ZPrepass replay pairs are verified. See [the delivered contract](#delivered-g3-renderdoc-contract-and-replay). Depends on G1. | A real `.rdc` replays in the tested RenderDoc version with named resources/passes, correct offscreen boundaries and explicit feature limits. |
-| G4 Editor and hosted target control | Editor scene viewport controls, target selection with stale-selection refusal and manifest target identity implemented ([delivered slice](#delivered-g4-editor-capture-controls)). Hosted-game capture from the editor's controls, editor compositor capture and the standalone launch fallback are implemented ([hosted capture](editor-gui-systems.md#hosted-capture), [delivered slices](#delivered-g4-editor-capture-controls)). Handoff notes for moved bundles are implemented; the reviewer acceptance runs remain. Depends on qualified G2/G3 adapters. | Selected-world viewport and hosted-game captures target the correct process through edits/navigation/resize; failed capture retains the last drawable view. |
+| G4 Editor and hosted target control | [Editor controls](#delivered-g4-editor-capture-controls) cover the viewport, [hosted game](editor-gui-systems.md#hosted-capture), compositor and standalone fallback. The [macOS Metal review](#g4-capture-review-on-macos) verified producer identity, stale selection refusal and handoff after bundles moved. Depends on qualified G2/G3 adapters. | Selected-world viewport and hosted-game captures target the correct process through edits/navigation/resize; failed capture retains the last drawable view. |
 | G5 Shader investigation and automation | Debug/performance shader artifacts, source mapping evidence, CLI/SDK controls and reproducible capture bundles. | Installed-SDK reproduction opens without the developer's original build tree; source-display/stepping claims and overhead have recorded evidence. |
 | G6 Additional platform and vendor adapters | [RenderDoc on Windows/D3D12](#renderdoc-on-windows-and-direct3d-12), PIX/D3D12, Android, browser tooling, vendor profiling and crash diagnostics. Depends on each platform and feature qualification. | Each adapter has its own tested capability matrix, lifecycle tests, artifact/viewer acceptance and documented limitations. |
 
