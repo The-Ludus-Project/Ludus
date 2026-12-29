@@ -207,10 +207,15 @@ ResolveCacheRoot(const SceneImportCacheRequest& request, String& outRoot, Failur
     return true;
 }
 
-[[nodiscard]] bool ComputeEntryKeyFromNodes(std::string_view sourceEntry,
-                                            std::string_view targetProfile,
-                                            std::string_view importerDigest,
-                                            std::string_view publisherDigest,
+struct EntryKeyContext final
+{
+    std::string_view SourceEntry;
+    std::string_view TargetProfile;
+    std::string_view ImporterDigest;
+    std::string_view PublisherDigest;
+};
+
+[[nodiscard]] bool ComputeEntryKeyFromNodes(const EntryKeyContext& context,
                                             const JsonTree& sourceTree,
                                             JsonIndex optionsNode,
                                             JsonIndex inputsNode,
@@ -221,14 +226,14 @@ ResolveCacheRoot(const SceneImportCacheRequest& request, String& outRoot, Failur
     JsonTree tree;
     const JsonIndex root = tree.AddObject();
     tree.SetMember(root, "absent_optional_inputs", tree.CopyFrom(sourceTree, absentOptionalNode));
-    tree.SetMember(root, "importer_code_sha256", tree.AddString(importerDigest));
+    tree.SetMember(root, "importer_code_sha256", tree.AddString(context.ImporterDigest));
     tree.SetMember(root, "inputs", tree.CopyFrom(sourceTree, inputsNode));
     tree.SetMember(root, "options", tree.CopyFrom(sourceTree, optionsNode));
     tree.SetMember(root, "output_schema", tree.AddInteger(IMPORT_CACHE_OUTPUT_SCHEMA));
-    tree.SetMember(root, "publisher_code_sha256", tree.AddString(publisherDigest));
+    tree.SetMember(root, "publisher_code_sha256", tree.AddString(context.PublisherDigest));
     tree.SetMember(root, "schema", tree.AddInteger(IMPORT_CACHE_SCHEMA_VERSION));
-    tree.SetMember(root, "source_entry", tree.AddString(sourceEntry));
-    tree.SetMember(root, "target_profile", tree.AddString(targetProfile));
+    tree.SetMember(root, "source_entry", tree.AddString(context.SourceEntry));
+    tree.SetMember(root, "target_profile", tree.AddString(context.TargetProfile));
     Array<uint8> canonicalBytes;
     if (WriteCanonical(tree, root, canonicalBytes, inoutFailure) == false)
     {
@@ -532,13 +537,17 @@ void AddFileDescriptor(JsonTree& inoutTree,
     return PublishBytes(clockPath.GetView(), GetSpan(bytes), PublishMode::Replace, nullptr, inoutFailure);
 }
 
-[[nodiscard]] bool ReadEntrySummary(std::string_view entryDirectory,
-                                    std::string_view expectedKey,
-                                    uint64& outTotalBytes,
-                                    uint64& outLastUsed) noexcept
+struct EntrySummaryTarget final
+{
+    std::string_view Directory;
+    std::string_view ExpectedKey;
+};
+
+[[nodiscard]] bool
+ReadEntrySummary(const EntrySummaryTarget& target, uint64& outTotalBytes, uint64& outLastUsed) noexcept
 {
     String metaPath;
-    if (Concatenate(metaPath, {entryDirectory, "/", META_FILE_NAME}) == false)
+    if (Concatenate(metaPath, {target.Directory, "/", META_FILE_NAME}) == false)
     {
         return false;
     }
@@ -550,15 +559,15 @@ void AddFileDescriptor(JsonTree& inoutTree,
         return false;
     }
     const JsonIndex keyNode = meta.Tree.GetMember(meta.Root, "key");
-    return IsLowerHexDigest(expectedKey) == true && keyNode != NO_JSON_NODE &&
-           meta.Tree.IsString(keyNode, expectedKey) == true &&
+    return IsLowerHexDigest(target.ExpectedKey) == true && keyNode != NO_JSON_NODE &&
+           meta.Tree.IsString(keyNode, target.ExpectedKey) == true &&
            IsNumberEqual(meta.Tree, meta.Tree.GetMember(meta.Root, "schema"), IMPORT_CACHE_SCHEMA_VERSION) == true &&
            GetUnsignedMember(meta.Tree, meta.Root, "total_bytes", outTotalBytes) == true &&
            GetUnsignedMember(meta.Tree, meta.Root, "last_used", outLastUsed) == true;
 }
 
 [[nodiscard]] bool
-TouchEntryLastUsed(std::string_view cacheRoot, std::string_view entryDirectory, const HexDigest& key) noexcept
+TouchEntryLastUsed(std::string_view cacheRoot, const HexDigest& key, std::string_view entryDirectory) noexcept
 {
     String lockPath;
     if (Concatenate(lockPath, {cacheRoot, "/", CACHE_LOCK_FILE}) == false)
@@ -604,8 +613,8 @@ TouchEntryLastUsed(std::string_view cacheRoot, std::string_view entryDirectory, 
 }
 
 void EnforceCacheBudget(std::string_view cacheRoot,
-                        std::string_view protectedKey,
                         uint64 budgetBytes,
+                        std::string_view protectedKey,
                         SceneImportCacheReport& inoutReport) noexcept
 {
     String entriesRoot;
@@ -630,7 +639,12 @@ void EnforceCacheBudget(std::string_view cacheRoot,
         }
         uint64 entryBytes = 0;
         uint64 lastUsed = 0;
-        if (item.IsDirectory == false || ReadEntrySummary(entryPath.GetView(), name, entryBytes, lastUsed) == false)
+        const EntrySummaryTarget target
+        {
+            .Directory = entryPath.GetView(),
+            .ExpectedKey = name,
+        };
+        if (item.IsDirectory == false || ReadEntrySummary(target, entryBytes, lastUsed) == false)
         {
             if (name != protectedKey)
             {
@@ -796,7 +810,12 @@ void EnforceCacheBudget(std::string_view cacheRoot,
         }
         uint64 entryBytes = 0;
         uint64 lastUsed = 0;
-        if (ReadEntrySummary(entryPath.GetView(), item.Name.GetView(), entryBytes, lastUsed) == true)
+        const EntrySummaryTarget target
+        {
+            .Directory = entryPath.GetView(),
+            .ExpectedKey = item.Name.GetView(),
+        };
+        if (ReadEntrySummary(target, entryBytes, lastUsed) == true)
         {
             totalBytes += entryBytes;
         }
@@ -913,10 +932,14 @@ bool LookupSceneImportCache(const SceneImportCacheRequest& request,
         return false;
     }
     HexDigest expectedKey;
-    if (ComputeEntryKeyFromNodes(options.SourceEntry,
-                                 request.TargetProfile,
-                                 importerDigest,
-                                 publisherDigest,
+    const EntryKeyContext originKeyContext
+    {
+        .SourceEntry = options.SourceEntry,
+        .TargetProfile = request.TargetProfile,
+        .ImporterDigest = importerDigest,
+        .PublisherDigest = publisherDigest,
+    };
+    if (ComputeEntryKeyFromNodes(originKeyContext,
                                  originTree,
                                  originOptions,
                                  originInputs,
@@ -1014,10 +1037,14 @@ bool LookupSceneImportCache(const SceneImportCacheRequest& request,
         return markCorrupt();
     }
     HexDigest metaExpectedKey;
-    if (ComputeEntryKeyFromNodes(options.SourceEntry,
-                                 request.TargetProfile,
-                                 importerDigest,
-                                 publisherDigest,
+    const EntryKeyContext metaKeyContext
+    {
+        .SourceEntry = options.SourceEntry,
+        .TargetProfile = request.TargetProfile,
+        .ImporterDigest = importerDigest,
+        .PublisherDigest = publisherDigest,
+    };
+    if (ComputeEntryKeyFromNodes(metaKeyContext,
                                  metaTree,
                                  metaOptions,
                                  metaInputs,
@@ -1101,7 +1128,7 @@ bool LookupSceneImportCache(const SceneImportCacheRequest& request,
     }
     loaded.Profile = staticProfile;
     outCook = std::move(loaded);
-    (void)TouchEntryLastUsed(cacheRoot.GetView(), entryDirectory.GetView(), expectedKey);
+    (void)TouchEntryLastUsed(cacheRoot.GetView(), expectedKey, entryDirectory.GetView());
     outReport.Outcome = SceneImportCacheOutcome::Hit;
     outReport.Hits = 1;
     outReport.Misses = 0;
@@ -1179,16 +1206,15 @@ void StoreSceneImportCache(const SceneImportCacheRequest& request,
         return;
     }
     HexDigest entryKey;
-    if (ComputeEntryKeyFromNodes(options.SourceEntry,
-                                 request.TargetProfile,
-                                 importerDigest,
-                                 publisherDigest,
-                                 metaTree,
-                                 metaOptions,
-                                 metaInputs,
-                                 metaAbsent,
-                                 entryKey,
-                                 failure) == false)
+    const EntryKeyContext entryKeyContext
+    {
+        .SourceEntry = options.SourceEntry,
+        .TargetProfile = request.TargetProfile,
+        .ImporterDigest = importerDigest,
+        .PublisherDigest = publisherDigest,
+    };
+    if (ComputeEntryKeyFromNodes(entryKeyContext, metaTree, metaOptions, metaInputs, metaAbsent, entryKey, failure) ==
+        false)
     {
         inoutReport.Outcome = SceneImportCacheOutcome::SkippedStorageFailure;
         return;
@@ -1295,7 +1321,7 @@ void StoreSceneImportCache(const SceneImportCacheRequest& request,
         inoutReport.Outcome = SceneImportCacheOutcome::SkippedStorageFailure;
         return;
     }
-    EnforceCacheBudget(cacheRoot.GetView(), entryKey.View(), budgetBytes, inoutReport);
+    EnforceCacheBudget(cacheRoot.GetView(), budgetBytes, entryKey.View(), inoutReport);
 }
 
 bool AddSceneImportCacheReportJson(JsonTree& inoutTree,

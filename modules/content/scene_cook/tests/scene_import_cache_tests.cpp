@@ -76,6 +76,7 @@ void WriteFile(const std::filesystem::path& path, std::string_view bytes)
     REQUIRE(stream.good() == true);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): source precedes destination, matching std::filesystem::copy.
 void CopyDirectory(const std::filesystem::path& source, const std::filesystem::path& destination)
 {
     std::filesystem::create_directories(destination);
@@ -195,7 +196,7 @@ struct CacheFixture final
         return level;
     }
 
-    std::filesystem::path CacheRoot() const
+    [[nodiscard]] std::filesystem::path CacheRoot() const
     {
         return Project / ".cache" / "scene-imports";
     }
