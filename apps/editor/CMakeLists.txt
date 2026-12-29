@@ -2122,6 +2122,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_ambience_zones_tests.cpp
         tests/world_sequence_timeline_tests.cpp
         tests/world_workspace_tests.cpp
+        tests/world_lighting_scene_tests.cpp
         tests/world_terrain_tests.cpp
         tests/world_terrain_layers_tests.cpp
         tests/world_coverage_tests.cpp
