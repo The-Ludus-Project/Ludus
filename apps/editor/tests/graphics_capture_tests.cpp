@@ -580,11 +580,12 @@ TEST_CASE("The selected World viewport retains its graph while taking a native c
     REQUIRE(graph.GetImage() == before);
     const GraphicsCaptureResult result = controller.GetLastResult();
     const QJsonObject manifest = ReadManifest(result.Manifest);
-    CHECK(manifest.value(QStringLiteral("targetRole")).toString() == QStringLiteral("EditorViewport"));
-    CHECK(manifest.value(QStringLiteral("world")).toString() == project.relativeFilePath(worldPath));
-    CHECK(manifest.value(QStringLiteral("surfaceGeneration")).toInteger() ==
-          static_cast<qint64>(preview.GetDeviceSerial()));
-    CHECK(manifest.value(QStringLiteral("capturedFrame")).toInteger() == static_cast<qint64>(result.CapturedFrame));
+    REQUIRE(manifest.value(QStringLiteral("producerIdentity")).toInteger() == QCoreApplication::applicationPid());
+    REQUIRE(manifest.value(QStringLiteral("targetRole")).toString() == QStringLiteral("EditorViewport"));
+    REQUIRE(manifest.value(QStringLiteral("world")).toString() == project.relativeFilePath(worldPath));
+    REQUIRE(manifest.value(QStringLiteral("surfaceGeneration")).toInteger() ==
+            static_cast<qint64>(preview.GetDeviceSerial()));
+    REQUIRE(manifest.value(QStringLiteral("capturedFrame")).toInteger() == static_cast<qint64>(result.CapturedFrame));
 
     // The viewport still is a neighbouring frame. Native replay must inspect the captured export.
     const QDir evidence(result.Directory);
@@ -592,6 +593,8 @@ TEST_CASE("The selected World viewport retains its graph while taking a native c
     const QJsonObject observation{
         {QStringLiteral("world"), project.relativeFilePath(worldPath)},
         {QStringLiteral("navigation"), navigation},
+        {QStringLiteral("producerIdentity"), QCoreApplication::applicationPid()},
+        {QStringLiteral("surfaceGeneration"), static_cast<qint64>(preview.GetDeviceSerial())},
         {QStringLiteral("graphGeneration"), QString::fromLatin1(source.Generation)},
         {QStringLiteral("runtimeSha256"), QString::fromLatin1(runtimeIdentity)},
         {QStringLiteral("capturedFrame"), static_cast<qint64>(result.CapturedFrame)},
