@@ -117,6 +117,7 @@ nav:
       - Render graph frame capture proposal: architecture/render-graph-frame-capture.md
       - Virtual Camera roadmap: architecture/virtual-camera.md
       - Sequencer and cinematic capture proposal: architecture/sequencer-cinematics.md
+      - Phone performance capture roadmap: architecture/phone-performance-capture.md
       - Benchmark scenes and suites: development/benchmark-scenes.md
       - Runtime profiling: development/runtime-profiling.md
       - Best-effort scene import: development/best-effort-scene-import.md
