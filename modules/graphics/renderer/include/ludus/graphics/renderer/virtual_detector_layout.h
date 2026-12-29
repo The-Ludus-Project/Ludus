@@ -50,10 +50,12 @@
 #define LUDUS_DETECTOR_GRID_WORD 3U
 #define LUDUS_DETECTOR_IDENTITY_WORD 4U
 #define LUDUS_DETECTOR_SOURCE_WORD 5U
-// Options: bit 0 lets geometry without a diffraction model block paths, bit 1 marks a plane wave, and bits [8, 16)
-// hold the status that a scene without a supported source or geometry gives every cell (zero: supported).
+// Options: bit 0 lets geometry without a diffraction model block paths, bit 1 marks a plane wave, bit 2 selects the X
+// ramp. Bits [8, 16) hold the status that a scene without a supported source or geometry gives every cell (zero:
+// supported).
 #define LUDUS_DETECTOR_OPTION_BLOCK_ONLY 1U
 #define LUDUS_DETECTOR_OPTION_PLANE_WAVE 2U
+#define LUDUS_DETECTOR_OPTION_LINEAR_X_V1 4U
 #define LUDUS_DETECTOR_OPTION_STATUS_SHIFT 8U
 #define LUDUS_DETECTOR_OPTION_STATUS_MASK 0xffU
 
@@ -76,14 +78,16 @@
 #define LUDUS_DETECTOR_STATUS_COUNT 14U
 
 // Record header: bits [0, 8) hold the layout revision and [8, 16) the status. Bit 16 marks a visible direct path and
-// bit 17 a path that geometry without a diffraction model blocked.
+// bit 17 a path that geometry without a diffraction model blocked. Bit 18 identifies the linear X response.
 #define LUDUS_DETECTOR_RECORD_REVISION 1U
 #define LUDUS_DETECTOR_HEADER_REVISION_MASK 0xffU
 #define LUDUS_DETECTOR_HEADER_STATUS_SHIFT 8U
 #define LUDUS_DETECTOR_HEADER_STATUS_MASK 0xffU
 #define LUDUS_DETECTOR_HEADER_DIRECT 0x10000U
 #define LUDUS_DETECTOR_HEADER_BLOCKED 0x20000U
-// One field sample, two uint4 words: field.xy and diffracted field.xy as float bits; header and three zeros.
+#define LUDUS_DETECTOR_HEADER_LINEAR_X_V1 0x40000U
+// One sample, two uint4 words: field.xy and diffracted field.xy as float bits, then header, linear sensitivity
+// as float bits (unused for uniform response) and two zeros.
 #define LUDUS_DETECTOR_SAMPLE_BYTES 32U
 // One cell, three uint4 words. 0: field.xy at the centre, relative power over the footprint, header. 1: centre
 // position in metres, columns | rows << 16. 2: diffracted field.xy at the centre, scene generation low and high.

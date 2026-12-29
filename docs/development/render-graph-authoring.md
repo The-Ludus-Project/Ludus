@@ -2761,6 +2761,123 @@ and both read one publication with 0, 2 and 4 of 4 records active. The sample
 moves one edge while holding a capture, compares the raw GPU results with the
 extracted records and reports the bytes uploaded with patches and full uploads.
 
+### Prepare World collections on the GPU
+
+Use the optional `Ludus::WorldPreparation` SDK target when several graphs
+need the same derived records. The native example in
+`tests/sdk_consumer/external_inputs` transforms local knife edges into
+`KnifeEdgeData` once. The Directions and Probe graphs keep their existing
+read-only ports. The Editor's World Data mapping continues to pack on the CPU.
+
+1. Declare two streams in one [World Data publisher](#publish-world-data-across-frames-in-flight).
+   Use identical capacity, activation and ordered entity keys. If both expand
+   entities, match the element keys and owners too. For a rigid knife, stream
+   zero holds the local origin, tangent and covered direction. Stream one holds
+   the three rotation columns and translation. Keep their versions independent
+   so moving a knife only stages the changed poses.
+2. Compile a one-dimensional compute shader with `ludus_compile_shader`.
+   In `orient.lusl` every field occupies one padded `uint32x4`. Element zero of
+   each buffer holds the four header words. Guard the final group by the active
+   count. Transform the origin as a point and the two directions as vectors.
+   Write all active rows and padding. Leave the output header intact. The
+   scheduler validates the slots and access modes. The kernel owns indexing,
+   complete writes and the interpretation of the packed lanes.
+3. Include `<ludus/graphics/renderer/world_preparation.hpp>`. Initialize once
+   per World activation, device and shader. Select the two input keys from the
+   source declarations and `layout` from the consuming graph's `WORLD_RECORDS`.
+   Use the slots generated with the shader.
+
+```cpp
+using namespace ludus::graphics;
+namespace slots = ludus::shaders::orient_edges::slots;
+renderer::WorldPreparation producer;
+renderer::WorldPreparationDescription plan;
+plan.Reads[0] = {0, slots::GEOMETRY, local.Key, local.Stride};
+plan.Reads[1] = {1, slots::POSES, poses.Key, poses.Stride};
+plan.Output = {2, slots::ORIENTED, layout.Key, layout.Stride};
+plan.Capacity = layout.Capacity;
+plan.IsPersistent = true;
+plan.Shader = ludus::shaders::orient_edges::Compute();
+const rhi::RasterStatus setup = producer.Initialize(device, plan);
+```
+
+After setup returns `Ready`, call `Prepare(surface, snapshot)` on the device
+thread during presentation, between frames, after the publisher has a
+coherent snapshot. Use an offscreen surface. The producer submits its own
+ordered graph. On `Pending` or `NotReady`, keep the previous view and poll
+again next presentation. A zero-sized target skips submission and preserves
+the graph for retry. An empty collection publishes a zero count without a
+dispatch. A failed replacement leaves the last publication intact.
+
+On `Ready`, get `producer.GetPublication()` and pass the same owner and its
+`GetRevision()` to each activation's `SetExternalInput` before `Update`.
+Check both binding results. Keep the snapshot with the publication for a
+frozen capture. Replay the saved pair directly. Feeding an older snapshot
+back into the live producer is rejected. `GetWorldRevision()` identifies
+the last admitted snapshot. When the publisher itself reuses that snapshot,
+`GetRepresentedRevision()` on the publisher tells how far it remains current.
+
+**Limits and recovery**
+
+- The admitted schedule is `Target` and `InputsChanged`. Use one persistent
+  output with an index outside the snapshot table. A read of that index,
+  another writable slot, an input with different owners or a transient
+  output fails admission. Correct the declaration or selection and retry.
+  Recreate the producer after re-entering a World or changing a shader.
+- Each array must fit both the graph's 256 MiB buffer limit and the device
+  storage range. The dispatch must fit the device's X group limit. At most
+  three output versions can have live owners, including the candidate.
+  Release unused captures or reduce capacity on `CapacityExceeded`. The RHI
+  retains submitted uses through completion.
+- A shader load requests no host copy. For diagnostics set `HasReadback`
+  before initialization. Call `RequestReadback` on a nonempty publication,
+  poll the returned ticket, copy the active rows and release the ticket.
+  The copy must fit the device's transfer ring. This path excludes the header.
+- The native sample builds SPIR-V on Linux and Metal on macOS. The producer
+  needs compute storage and a matching cooked target. WebGL2 and CPU graph
+  execution cannot run it. The browser would need event-loop polling and a
+  single external input per consuming pass. See the
+  [GPU coverage ledger](gpu-coverage-ledger.md) for physical device evidence.
+
+**Compare the paths**
+
+Run `ctest -R ludus_sdk_ray_storage_external_inputs -V` in the configured
+consumer build. Each run starts with a full collection, then moves and turns
+one more knife per presentation. The two CPU paths transform and pack either
+all rows or just the changed row with `WorldRecordPlan`. Both publish through
+the same staging service as the GPU inputs. The GPU recomputes every active
+row when a pose changes. The test compares the raw GPU result with both CPU
+results on every frame, including padding. Integer-valued positions and
+quarter turns make this comparison exact.
+
+On an Intel UHD Graphics 620 (WHL GT2) running Vulkan with Mesa 26.2.4,
+the [installed SDK run](https://github.com/The-Ludus-Project/Ludus/issues/4211#issuecomment-8166966630)
+gave these median totals over three runs of 32 presentations each, with
+validation off. Wall time includes packing or staging, submission and
+waiting for publication. Device time covers the preparation submissions
+when timestamps are available. Both exclude the separate verification
+readbacks of 49,152 and 6,291,456 bytes respectively.
+
+| Rows | Path | Wall ms | Device ms | Groups | Resident input bytes | Output bytes per version | Staged bytes | Output initialization bytes |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | Full CPU | 18.72 | — | 0 | 3,104 | 0 | 49,664 | 0 |
+| 32 | Incremental CPU | 40.74 | — | 0 | 3,104 | 0 | 6,464 | 0 |
+| 32 | GPU | 69.15 | 1.26 | 32 | 5,680 | 1,552 | 10,000 | 49,664 |
+| 4,096 | Full CPU | 152.23 | — | 0 | 393,248 | 0 | 6,291,968 | 0 |
+| 4,096 | Incremental CPU | 93.16 | — | 0 | 393,248 | 0 | 396,608 | 0 |
+| 4,096 | GPU | 133.33 | 4.79 | 2,048 | 720,944 | 196,624 | 725,264 | 6,291,968 |
+
+Resident bytes count publication buffers including headers. The CPU
+publishes the packed input directly. GPU replacement holds the previous
+output and a candidate, plus any retained capture within the version limit.
+These figures exclude host scratch and driver allocations. Each dispatch
+uses 64 lanes per group and initializes a full output buffer on the host.
+That initialization cost remains even when staging a single changed pose.
+
+For this sparse animation, full CPU packing won at 32 rows and incremental
+packing won at 4,096. Keep CPU packing as the default. Measure with the
+intended device, kernel and edit density before opting into GPU preparation.
+
 ### Map World fields in the Editor
 
 The **World Data** window fills a named graph input from entities of the open
@@ -7700,7 +7817,7 @@ Detector tab compares its cells with the CPU reference.
 
 **In C++.** Point `SceneShaderInputs::DetectorOrNull` at a `VirtualDetector`
 (`ludus/graphics/renderer/virtual_detector.hpp`). It sets the window's centre, two
-unit axes, size in metres, columns and rows, footprint samples and wavelength.
+unit axes, size in metres, columns and rows, footprint samples, response and wavelength.
 `MeasureVirtualDetector` is the binary64 CPU reference.
 `MeasureVirtualDetectorPaths` can also write one `DetectorPaths` per cell.
 It records the existing centre queries in order, including untested legs after
@@ -7716,6 +7833,7 @@ whose providers include `Analytic`:
 | --- | --- |
 | `TryGetSceneDetector(scene, out detector)` | The scene's detector; false without one |
 | `GetSceneDetectorCellCount`, `GetSceneDetectorCellSampleCount`, `GetSceneDetectorSamplePosition` | The sampling: cells, samples per cell and a sample's world position |
+| `GetSceneDetectorSensitivity(detector, cellIndex, cellSample)` | Dimensionless weight at that position, before normalization |
 | `MeasureSceneDetectorSample(scene, inout queries, sampleIndex)` | Measure one sample. Launch a buffer-only pass of `LUDUS_DETECTOR_MAX_SAMPLES` work items |
 | `AddSceneDetectorSample(inout sum, sample)`, `FinishSceneDetectorCell(scene, detector, cellIndex, sum)` | Resolve a cell's samples into its record |
 | `GetSceneDetectorStatus(header)` | Whether a record holds a measurement, or why not |
@@ -7727,14 +7845,13 @@ whose providers include `Analytic`:
 | --- | --- | --- |
 | Field | Total field at the cell's centre, divided by the field that the unobstructed light would give there. Phase follows exp(−ikr), with k = 2π/λ | 1 |
 | Diffracted field | The edges' part of that field. The rest is the direct field, one or zero | 1 |
-| Relative power | Mean \|field\|² over the cell's footprint | 1 |
+| Relative power | Sensitivity-weighted mean \|field\|² over the cell's footprint | 1 |
 | Position | World position of the cell's centre | m |
 | Status | **Measured**, or the reason that the cell is unresolved | |
 
-One footprint sample measures the power at the centre: a point sample. N footprint
-samples average N × N midpoints of the cell's area, which approaches the integrated
-relative power divided by that area as N grows. The complex field always belongs to
-the centre, because averaging a field over a cell would cancel its phase.
+One footprint sample measures the power at the centre. With N > 1, only the
+N × N midpoints contribute to power. The separate centre sample supplies the
+complex field. Averaging fields across the footprint would cancel phase.
 
 The field at a sample is
 
@@ -7752,6 +7869,70 @@ The screens are **absorbing**: `u_h` is the mean of the soft and hard perfect
 conductors' fields, in which the reflected terms cancel. On the shadow boundary of
 one half-plane a plane wave leaves one half of the field, so the relative power is
 one quarter.
+
+#### Calibrate a planar detector
+
+Keep the [saved slit](editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
+and switch only `VirtualDetector::Response`. Write `u` for distance along local X
+from the left edge divided by window width. Both responses have support on
+the window alone and unit mean sensitivity. `UniformV1` uses `s = 1`.
+`LinearXV1` uses `s = 2u`, a synthetic calibration fixed to the detector,
+independent of row, frame, wavelength and field. The dark edge has zero area.
+Moving or rotating the window carries the ramp with it. Curved sensors need
+a different position map, normals, area measure and inverse mapping.
+
+For cell area `A = width × height / (columns × rows)` in m², midpoint k
+represents `A/N²` m². At the point setting use N = 1. Obtain each position
+and sensitivity with `GetVirtualDetectorSamplePosition` and
+`GetVirtualDetectorSensitivity` before applying the response.
+
+```text
+P_cell = sum(s_k × |field_k|²) / sum(s_k)
+A_effective = A × sum(s_k) / N²
+integrated relative power = sum over included cells of A_effective × P_cell
+weighted mean = integrated relative power / sum of included A_effective
+```
+
+The cell centre gives the exact average sensitivity for both linear laws.
+`IntegrateVirtualDetectorPower` therefore works on raw CPU or decoded GPU
+cells without resampling. The integral has units of m² because the input is
+relative power. The mean has unit 1. Neither gives watts or intercepted flux.
+A constant input of one gives 0.64 m² and 1 respectively on the full control.
+For input power `u`, the uniform mean is 1/2. The ramp gives 2/3 with midpoint
+error `1/(6 M²)` for M equally spaced samples across the window.
+
+One unresolved sample invalidates the cell, including an unresolved centre.
+Nonzero mask bytes exclude whole cells from the SDK integral. Only measured,
+unmasked cells contribute to either sum. Report their count and effective
+area, and leave the mean undefined with zero coverage. Never extrapolate
+partial coverage to the full window. A blocked path under **Block Only**
+still contributes its modelled power.
+
+Preserve the entire sample header between passes. Bit 18 identifies the
+ramp and the second header lane carries its binary32 sensitivity. The cell
+header retains the response bit even on failure. Rebuild an older graph if
+its records identify a different response. The shipped graph uses the same
+field solver and record sizes for both settings.
+
+**Measured on Apple M5 Metal, macOS 26.6, revision `f60e56e90`.** The
+[Editor and installed SDK](gpu-coverage-ledger.md) each measured the same
+25 cells behind the saved single slit with 4 × 4 midpoints per cell.
+The table gives maximum absolute differences from each program's binary64
+reference before display, rounded up. Limits are 0.0015 for the complex
+field difference, 0.004 for relative power and 1 µm for position.
+
+| Response and window centre X | Editor field | Editor power | SDK field | SDK power |
+| --- | ---: | ---: | ---: | ---: |
+| Uniform, 0 m | 5.36e-7 | 4.76e-7 | 5.69e-7 | 1.92e-7 |
+| Linear X, 0 m | 5.36e-7 | 3.79e-7 | 5.69e-7 | 3.37e-7 |
+| Linear X, 0.1 m | 1.36e-6 | 3.22e-7 | 1.01e-6 | 1.44e-7 |
+
+Every cell passed the position check. There were no status disagreements
+or phase-precision exclusions. Camera changes left values unchanged.
+The Editor refused linear records paired with uniform metadata and
+recommended rebuilding the graph. The separate blocked-footprint test
+rejected a missing path and measured 0.75 under **Block Only**, compared
+with 0.5 for the uniform response.
 
 #### Unresolved cells
 
@@ -8736,7 +8917,7 @@ even when its ray kernels draw the Atmosphere sky and aerial perspective.
 | Voxel grids | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add Voxel to scene_interface.scene_query_providers and use interface v2 closest and visibility queries. | The World's voxel assets are not drawn. | Cells are opaque. Emission is visible to continuation rays without a light proposal. Raster passes omit the grid. |
 | Distance fields | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Field" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's distance fields are not drawn. | Interface v2 queries march them within each field's step budget, with constant opaque materials; a march that runs out is a failed query, not a miss. They supply no diffracting edges, and raster passes of the same graph omit them. |
 | Foliage | — | Use the default raster graph with static species meshes and opaque or masked materials. | This graph cannot draw cooked foliage. Select the default raster graph to display the stand. | — |
-| Rain and wet surfaces | — | Use the clustered deferred raster graph and a World climate with precipitation. | Surfaces look dry and drops are hidden. Gameplay still resolves rain and shelter. | — |
+| Rain, snow and surfaces | — | Use the clustered deferred raster graph and a World climate with precipitation. | Drops, flakes, wetness and snow cover are hidden. Gameplay still resolves precipitation and shelter. | — |
 | Height and local fog | — | Use Engine Raster with a perspective camera and an Atmosphere that lights the scene. | Height fog, the local fog box and its light shaft are absent. | — |
 
 <!-- END GENERATED WORLD FEATURES -->

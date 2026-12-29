@@ -37,6 +37,12 @@ enum class VirtualDetectorGeometry : foundation::uint8
     /// The geometry blocks that path and adds no diffracted field of its own. Its edges are missing from the result.
     BlockOnly,
 };
+/// Dimensionless sensitivity on the active rectangle, calibrated to unit mean over the full window.
+enum class VirtualDetectorResponse : foundation::uint8
+{
+    UniformV1, ///< Equal sensitivity at every point.
+    LinearXV1, ///< Twice the fraction of the window traversed along local X, from zero to two.
+};
 /// A detector window and its sampling. SceneShaderInputs::DetectorOrNull borrows one.
 struct VirtualDetector final
 {
@@ -49,11 +55,13 @@ struct VirtualDetector final
     foundation::uint32 Columns = 1;                   ///< Cells along AxisXWorld.
     foundation::uint32 Rows = 1;                      ///< Cells along AxisYWorld.
     /// Midpoint samples along each axis of a cell, 1 to MAX_VIRTUAL_DETECTOR_FOOTPRINT_SAMPLES. One measures the power
-    /// at the cell's centre. N > 1 averages |field|^2 over N by N samples of the cell's area and also samples the
-    /// centre, whose complex field the cell keeps.
+    /// at the cell's centre. N > 1 weights |field|^2 by sensitivity over N by N samples of the cell's area and also
+    /// samples the centre, whose complex field the cell keeps.
     foundation::uint32 FootprintSamples = 1;
     foundation::float32 WavelengthWorld = 0; ///< Wavelength of the measured field, in metres.
     VirtualDetectorGeometry Geometry = VirtualDetectorGeometry::Reject; ///< Treatment of unmodelled geometry.
+    VirtualDetectorResponse Response =
+        VirtualDetectorResponse::UniformV1; ///< Power response, independent of the field.
 };
 /// Why a detector was refused. No field is measured and the scene is not prepared.
 enum class VirtualDetectorError : foundation::uint8
@@ -67,6 +75,7 @@ enum class VirtualDetectorError : foundation::uint8
     Samples,    ///< The cells and their footprints need more than MAX_VIRTUAL_DETECTOR_SAMPLES samples.
     Wavelength, ///< The wavelength is not positive and finite.
     WavelengthConflict, ///< The active source and detector specify different wavelengths.
+    Response,           ///< Unknown sensitivity calibration.
 };
 /// Whether a cell holds a field, or why it does not. Every value above Measured is unresolved: its field and power are
 /// zero and stand for no measurement. Values are the shader's LUDUS_DETECTOR_STATUS_* tags.
@@ -114,7 +123,7 @@ struct VirtualDetectorCell final
     WaveField Field{};                                               ///< Total field at the centre.
     WaveField DiffractedField{}; ///< The edges' part of Field; the rest is the direct field, one or zero.
     foundation::float64 RelativePower =
-        0;                        ///< Mean |field|^2 over the footprint; see VirtualDetector::FootprintSamples.
+        0; ///< Sensitivity-weighted mean |field|^2 over the footprint, see VirtualDetector::FootprintSamples.
     bool IsDirectVisible = false; ///< Nothing crosses the straight path from the source to the centre.
     /// Under VirtualDetectorGeometry::BlockOnly, geometry whose edges are not modelled blocked a path of the cell.
     bool HasBlockedPath = false;
@@ -182,6 +191,31 @@ GetVirtualDetectorWindowPosition(const VirtualDetector& detector, foundation::ma
                                                     foundation::math::Vector3d originWorld,
                                                     foundation::math::Vector3d directionWorld,
                                                     VirtualDetectorPlaneHit& outHit) noexcept;
+/// Dimensionless sensitivity at the sample identified as in GetVirtualDetectorSamplePosition.
+/// Sample zero also gives the exact mean sensitivity of the cell for both v1 responses. For a finite footprint,
+/// use only samples 1 through N squared in the power sum, dividing by their summed sensitivity.
+[[nodiscard]] foundation::float64 GetVirtualDetectorSensitivity(const VirtualDetector& detector,
+                                                                foundation::uint32 cellIndex,
+                                                                foundation::uint32 cellSample) noexcept;
+/// Physical area in square metres of each cell of a valid detector, independent of sampling.
+[[nodiscard]] foundation::float64 GetVirtualDetectorCellArea(const VirtualDetector& detector) noexcept;
+/// Response over measured, unmasked cells only. No source intensity or distance conversion enters these values.
+struct VirtualDetectorPower final
+{
+    foundation::uint32 MeasuredCells = 0;            ///< Number contributing to both sums.
+    foundation::float64 EffectiveArea = 0;           ///< Integral of sensitivity in square metres.
+    foundation::float64 IntegratedRelativePower = 0; ///< Integral of sensitivity times relative power in square metres.
+    foundation::float64 MeanRelativePower = 0; ///< Dimensionless weighted mean, undefined if MeasuredCells is zero.
+};
+/// Integrate a grid from the same detector, omitting unresolved cells without extrapolating to the full window.
+/// @param detector Frame, grid and response used to measure cells.
+/// @param cells One row-major entry per cell, borrowed for the call.
+/// @param mask Optional borrowed grid of the same size. Nonzero entries exclude the corresponding cell.
+/// @return Zero coverage for invalid inputs or empty support.
+[[nodiscard]] VirtualDetectorPower
+IntegrateVirtualDetectorPower(const VirtualDetector& detector,
+                              foundation::BorrowedView<const VirtualDetectorCell> cells,
+                              foundation::BorrowedView<const foundation::uint8> mask = {}) noexcept;
 /// Select the source that a detector measures: the scene's only light with a positive intensity, which must be a point
 /// light or a directional light without angular radius or coherence width. A light's intensity, colour and range do not
 /// change relative fields. Emissive surfaces, panels and the environment are not measured and do not count.
@@ -239,6 +273,7 @@ struct VirtualDetectorRecord final
     foundation::uint32 Columns = 0;          ///< Grid that the pass measured.
     foundation::uint32 Rows = 0;             ///< Grid that the pass measured.
     foundation::uint64 SourceGeneration = 0; ///< RenderGraphSceneDescription::SourceGeneration of the measured scene.
+    VirtualDetectorResponse Response = VirtualDetectorResponse::UniformV1; ///< Response applied by the graph.
 };
 /// Decode one SceneDetectorCell record as a shader stored it, little-endian.
 /// @param bytes Exactly LUDUS_DETECTOR_CELL_BYTES bytes, borrowed for the call.

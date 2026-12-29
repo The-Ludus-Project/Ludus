@@ -195,6 +195,10 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
     {
         uniform.Sampling[2] |= LUDUS_REFERENCE_MULTIPLE_SCATTERING_FLAG;
     }
+    if (inoutJob.Description.VisibleNormalProposal == ReferenceVisibleNormalProposal::SphericalCap)
+    {
+        uniform.Sampling[2] |= LUDUS_REFERENCE_SPHERICAL_CAP_VNDF_FLAG;
+    }
     if (inoutJob.Description.OpticalConnection == ReferenceOpticalConnection::UtdEdgeDiffraction)
     {
         uniform.Sampling[2] |= LUDUS_REFERENCE_UTD_CONNECTION_FLAG;
@@ -523,11 +527,11 @@ bool SameReferenceIntegral(const ReferenceJob& a,
         d.SecondaryDistance != b.SecondaryDistance || d.Environment != b.Environment ||
         a.EnvironmentOrNull != Access::GetEnvironment(b.EnvironmentTextureOrNull) || d.TextureMip != b.TextureMip ||
         d.Seed != b.Seed || d.CenterRays != b.CenterRays || d.Lens != b.Lens || d.LightSampling != b.LightSampling ||
-        d.MaterialProfile != b.MaterialProfile || d.OpticalWavelengthWorld != b.OpticalWavelengthWorld ||
-        d.OpticalConnection != b.OpticalConnection || d.OpticalSpectrum != b.OpticalSpectrum ||
-        d.OpticalPathSampling != b.OpticalPathSampling || d.OpticalLightSampling != b.OpticalLightSampling ||
-        d.OpticalPolarization != b.OpticalPolarization || d.HasOpticalAnalyzer != b.HasOpticalAnalyzer ||
-        d.HasOpticalLightPolarizer != b.HasOpticalLightPolarizer ||
+        d.MaterialProfile != b.MaterialProfile || d.VisibleNormalProposal != b.VisibleNormalProposal ||
+        d.OpticalWavelengthWorld != b.OpticalWavelengthWorld || d.OpticalConnection != b.OpticalConnection ||
+        d.OpticalSpectrum != b.OpticalSpectrum || d.OpticalPathSampling != b.OpticalPathSampling ||
+        d.OpticalLightSampling != b.OpticalLightSampling || d.OpticalPolarization != b.OpticalPolarization ||
+        d.HasOpticalAnalyzer != b.HasOpticalAnalyzer || d.HasOpticalLightPolarizer != b.HasOpticalLightPolarizer ||
         d.OpticalAnalyzerAxisWorld != b.OpticalAnalyzerAxisWorld ||
         d.OpticalLightPolarizerAxisWorld != b.OpticalLightPolarizerAxisWorld ||
         d.OpticalEdgeBoundary != b.OpticalEdgeBoundary ||
@@ -630,6 +634,11 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
     }
     if (d.MaterialProfile != ReferenceMaterialProfile::SingleScattering &&
         d.MaterialProfile != ReferenceMaterialProfile::MultipleScatteringGgx)
+    {
+        return Status::InvalidDescription;
+    }
+    if (d.VisibleNormalProposal != ReferenceVisibleNormalProposal::DiskWarp &&
+        d.VisibleNormalProposal != ReferenceVisibleNormalProposal::SphericalCap)
     {
         return Status::InvalidDescription;
     }
@@ -2056,6 +2065,7 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
     job->Info.Traversal = Reference->Options.Traversal;
     job->Info.LightSampling = description.LightSampling;
     job->Info.MaterialProfile = description.MaterialProfile;
+    job->Info.VisibleNormalProposal = description.VisibleNormalProposal;
     job->Info.SamplerVersion = internal::GetReferenceSamplerVersion(description.LightSampling);
     job->Info.Seed = description.Seed;
     job->Info.Width = description.Width;

@@ -54,6 +54,8 @@ inline constexpr foundation::uint32 HDR_LIGHT_SUBPATHS_FLAG = 262144;
 inline constexpr foundation::uint32 HDR_CONDUCTING_EDGE_FLAG = 524288;
 /// A positive ReferenceThinLens::ApertureDiameterWorld.
 inline constexpr foundation::uint32 HDR_THIN_LENS_FLAG = 1048576;
+/// ReferenceVisibleNormalProposal::SphericalCap.
+inline constexpr foundation::uint32 HDR_SPHERICAL_CAP_VNDF_FLAG = 2097152;
 
 /// Combinations one flag admits. BeginReferenceCapture rejects the same ones, so no written file breaks a rule.
 struct ReferenceHdrFlagRule final
@@ -66,7 +68,7 @@ struct ReferenceHdrFlagRule final
     foundation::uint32 Excludes = 0;
 };
 
-inline constexpr foundation::usize REFERENCE_HDR_FLAG_COUNT = 21;
+inline constexpr foundation::usize REFERENCE_HDR_FLAG_COUNT = 22;
 
 /// Every known flag, in bit order.
 inline constexpr foundation::StaticArray<ReferenceHdrFlagRule, REFERENCE_HDR_FLAG_COUNT> REFERENCE_HDR_FLAG_RULES{
@@ -99,6 +101,7 @@ inline constexpr foundation::StaticArray<ReferenceHdrFlagRule, REFERENCE_HDR_FLA
     ReferenceHdrFlagRule{HDR_LIGHT_SUBPATHS_FLAG, HDR_OPTICAL_FLAG, HDR_CONDUCTING_EDGE_FLAG},
     ReferenceHdrFlagRule{HDR_CONDUCTING_EDGE_FLAG, HDR_UTD_CONNECTION_FLAG | HDR_UTD_MULTIPLE_EDGE_CONNECTION_FLAG, 0},
     ReferenceHdrFlagRule{HDR_THIN_LENS_FLAG, 0, HDR_ORTHOGRAPHIC_FLAG},
+    ReferenceHdrFlagRule{HDR_SPHERICAL_CAP_VNDF_FLAG, 0, 0},
 };
 
 /// Whether every set bit is known and satisfies its rule. The sampler version, wavelength, medium and lens fields that
@@ -151,6 +154,8 @@ inline constexpr foundation::StaticArray<ReferenceHdrFlagRule, REFERENCE_HDR_FLA
            select(pathSampling == ReferenceOpticalPathSampling::BidirectionalLightSubpaths, HDR_LIGHT_SUBPATHS_FLAG) |
            select(description.OpticalEdgeBoundary == ReferenceOpticalEdgeBoundary::Conducting,
                   HDR_CONDUCTING_EDGE_FLAG) |
-           select(description.Lens.ApertureDiameterWorld > 0, HDR_THIN_LENS_FLAG);
+           select(description.Lens.ApertureDiameterWorld > 0, HDR_THIN_LENS_FLAG) |
+           select(description.VisibleNormalProposal == ReferenceVisibleNormalProposal::SphericalCap,
+                  HDR_SPHERICAL_CAP_VNDF_FLAG);
 }
 } // namespace ludus::graphics::renderer::internal

@@ -52,13 +52,16 @@ def read_leb(data: bytes, offset: int) -> tuple[int, int]:
     raise ValueError("Invalid wasm section length")
 
 
-# 64 KiB wasm pages: 32 MiB initial; 256 MiB for players/smoke, 2 GiB for the browser editor cook.
-INITIAL_MEMORY_PAGES = 512
+# 64 KiB wasm pages. Players and smoke: 32 to 256 MiB. The browser editor: 64 MiB, which holds its
+# static data and stack, to 2 GiB for in-process cooks (apps/editor/CMakeLists.txt sets both).
+PLAYER_INITIAL_MEMORY_PAGES = 512
 PLAYER_MAXIMUM_MEMORY_PAGES = 4096
+EDITOR_INITIAL_MEMORY_PAGES = 1024
 EDITOR_MAXIMUM_MEMORY_PAGES = 32768
 
 
-def validate_wasm(data: bytes, maximum_pages: int = PLAYER_MAXIMUM_MEMORY_PAGES) -> None:
+def validate_wasm(data: bytes, initial_pages: int = PLAYER_INITIAL_MEMORY_PAGES,
+                  maximum_pages: int = PLAYER_MAXIMUM_MEMORY_PAGES) -> None:
     if data[:8] != b"\0asm\x01\0\0\0":
         raise ValueError("Invalid wasm module")
     offset = 8
@@ -79,7 +82,7 @@ def validate_wasm(data: bytes, maximum_pages: int = PLAYER_MAXIMUM_MEMORY_PAGES)
             flags, position = read_leb(data, position)
             initial, position = read_leb(data, position)
             maximum, position = read_leb(data, position)
-            if (count != 1 or flags != 1 or initial != INITIAL_MEMORY_PAGES or maximum != maximum_pages or
+            if (count != 1 or flags != 1 or initial != initial_pages or maximum != maximum_pages or
                     position != end):
                 raise ValueError("Unexpected wasm memory policy")
             memory_found = True

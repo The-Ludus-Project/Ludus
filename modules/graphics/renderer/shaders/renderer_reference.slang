@@ -87,6 +87,7 @@ static const uint LIGHT_SUBPATHS_FLAG = LUDUS_REFERENCE_LIGHT_SUBPATHS_FLAG;
 static const uint WAVE_LIGHT_SAMPLING_FLAG = LUDUS_REFERENCE_WAVE_LIGHT_SAMPLING_FLAG;
 static const uint POLARIZATION_FLAG = LUDUS_REFERENCE_POLARIZATION_FLAG;
 static const uint CONDUCTING_EDGE_FLAG = LUDUS_REFERENCE_CONDUCTING_EDGE_FLAG;
+static const uint SPHERICAL_CAP_VNDF_FLAG = LUDUS_REFERENCE_SPHERICAL_CAP_VNDF_FLAG;
 static const uint LINEAR_FILTER_FLAG = 1;
 static const uint REPEAT_U_FLAG = 2;
 static const uint REPEAT_V_FLAG = 4;
@@ -584,6 +585,11 @@ bool IsResampled()
 bool IsMultipleScatteringProfile()
 {
     return (Sampling.z & MULTIPLE_SCATTERING_FLAG) != 0;
+}
+// ReferenceVisibleNormalProposal::SphericalCap: directional GGX uses Dupuy and Benyoub's spherical-cap mapping.
+bool UseSphericalCapVndf()
+{
+    return (Sampling.z & SPHERICAL_CAP_VNDF_FLAG) != 0;
 }
 // ReferenceLightSampling::ResampledFormFactor, sampler version 3: the approximate target and its frozen counts.
 bool HasFormFactorTarget()
@@ -1119,12 +1125,21 @@ float3 SampleBsdfDirection(Bsdf bsdf, float3 normalWorld, float3 viewWorld, floa
     float diskX = disk.x;
     float diskY = disk.y;
     if (HasDirectionalGgx(bsdf) == true)
+    {
+        if (UseSphericalCapVndf() == true)
+            return SampleDirectionalGgxSphericalCapReflection(float2(bsdf.Alpha, bsdf.AlphaV),
+                                                              normalWorld,
+                                                              bsdf.TangentWorld,
+                                                              GetReferenceGgxRotation(bsdf),
+                                                              viewWorld,
+                                                              samples.yz);
         return SampleDirectionalGgxReflection(float2(bsdf.Alpha, bsdf.AlphaV),
                                               normalWorld,
                                               bsdf.TangentWorld,
                                               GetReferenceGgxRotation(bsdf),
                                               viewWorld,
                                               float2(diskX, diskY));
+    }
     float3 directionWorld;
     if (samples.x >= GetVisibleNormalProbability(bsdf, dot(normalWorld, viewWorld)))
         directionWorld = axisXWorld * diskX + axisYWorld * diskY + normalWorld * sqrt(max(0, 1 - samples.y));

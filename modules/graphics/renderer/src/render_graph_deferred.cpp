@@ -1050,7 +1050,10 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
         };
         parameters.GroundResponse = packResponse(rain.Wetness);
         parameters.ReceiverResponse = packResponse(rain.ReceiverWetness);
-        parameters.RainFilm = {rain.Wetness, 0, rain.Intensity, rain.PhaseSeconds};
+        parameters.RainFilm = {rain.Wetness,
+                               rain.SnowCover,
+                               rain.Intensity * (1 - rain.SnowFraction),
+                               rain.PhaseSeconds};
         parameters.RoofBoundsWorld = rain.RoofBoundsWorld;
         const math::Vector3 minimumWorld = rain.ReceiverMinimumWorld;
         const math::Vector3 maximumWorld = rain.ReceiverMaximumWorld;

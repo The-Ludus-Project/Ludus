@@ -52,6 +52,13 @@ template <typename Input>
 Status RenderGraphExternalInput::Publish(rhi::DeviceHandle device,
                                          const RenderGraphExternalInputDescription& description) noexcept
 {
+    return create(device, description, false);
+}
+
+Status RenderGraphExternalInput::create(rhi::DeviceHandle device,
+                                        const RenderGraphExternalInputDescription& description,
+                                        bool isGpuOutput) noexcept
+{
     const usize stride = description.Stride;
     if (description.LayoutDigest.IsValid() == false || description.LayoutDigest.GetSize() != format::IDENTITY_BYTES ||
         description.Records.IsValid() == false)
@@ -63,11 +70,11 @@ Status RenderGraphExternalInput::Publish(rhi::DeviceHandle device,
     {
         return layout;
     }
-    const usize recordBytes = description.Records.GetSize();
-    if (recordBytes > description.Capacity * stride)
+    if (description.Records.GetSize() > description.Capacity * stride)
     {
         return Status::CapacityExceeded;
     }
+    const usize recordBytes = isGpuOutput == true ? description.ActiveCount * stride : description.Records.GetSize();
     if (recordBytes % stride != 0 || recordBytes < description.ActiveCount * stride)
     {
         return Status::InvalidDescription;
@@ -97,7 +104,7 @@ Status RenderGraphExternalInput::Publish(rhi::DeviceHandle device,
             .RevisionHigh = static_cast<uint32>(description.Revision >> HALF_REVISION_BITS),
         },
         {contents.GetData(), sizeof(format::ExternalInputHeader)});
-    if (recordBytes != 0)
+    if (isGpuOutput == false && recordBytes != 0)
     {
         std::memcpy(contents.GetData() + sizeof(format::ExternalInputHeader),
                     description.Records.GetDataOrNull(),
