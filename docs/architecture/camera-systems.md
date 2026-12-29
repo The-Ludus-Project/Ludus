@@ -1845,7 +1845,9 @@ framing point. The numbers describe this route and are not comfort limits.
 
 #### Run a paired trial with a person
 
-Nobody has run this trial yet, so no comfort benefit is claimed. To run it:
+Nobody has run this trial yet, so no comfort benefit is claimed.
+[Ludus#4520](https://github.com/The-Ludus-Project/Ludus/issues/4520)
+tracks it. To run it:
 
 1. Write down the display, its size and refresh rate, and the viewport size.
    Keep them for every run. Tell the participant that they can stop at any time,
@@ -1906,6 +1908,13 @@ mesh triangles; analytic surfaces, voxels and distance fields do not block them.
 turned to either side and the opposite side. Clear **Allow other sides of the
 group** to keep the original view and see why it does not meet the shot.
 
+![Four viewport images beside the composition window. A blue wall hides the green subject, a view from the side reveals it, the opposite side reverses the order, and a limited shot has the red subject across the left edge of the safe rectangle.](../development/images/camera-composition.png)
+
+From top to bottom: the wall hides "Rival" although both subjects fit; screen
+order and **Minimum visible** choose a side view that reveals it; the opposite
+order; and a shot limited by a dolly of 0. The windows show the readouts of the
+first and last.
+
 **Play roll impulse** plays one effect at the chosen **Roll strength**.
 **Run route** moves the first subject along the
 [trial route](#comfort-and-follow-trial) in the viewport. A Sequencer preview
@@ -1922,7 +1931,9 @@ must be closed first, because both draw temporary transforms.
 The rendered-image test ran on Mesa lavapipe. The
 [paired trial](#run-a-paired-trial-with-a-person) and the
 [first-adjustment comparison](#compare-first-adjustments-with-and-without-the-named-edge)
-need people and are not done.
+need people and are not done;
+[Ludus#4520](https://github.com/The-Ludus-Project/Ludus/issues/4520)
+tracks them.
 
 C3 credits these sources for the ideas adapted here:
 
