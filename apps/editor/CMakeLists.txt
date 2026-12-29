@@ -240,6 +240,7 @@ set(editor_viewport_sources
     src/mesh_silhouette.cpp
     src/internal/viewport_object_interaction.h
     src/viewport_object_interaction.cpp
+    src/terrain_probe_overlay.cpp
     src/internal/viewport_analytic_surface.h
     src/viewport_analytic_surface.cpp
     src/internal/viewport_gizmo_readout.h
@@ -1151,6 +1152,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_analysis.cpp
     src/world_terrain_sampled_heights.cpp
     src/world_terrain_editing.cpp
+    src/world_terrain_probe.cpp
     src/internal/world_voxel_panel.h
     src/world_voxel_panel.cpp
     src/internal/voxel_edit_session.h
@@ -1345,6 +1347,7 @@ target_link_libraries(ludus_editor_application
         Ludus::SequenceContent
         ludus_editor_file_write
         Ludus::GameplayWorld
+        Ludus::GameplayPhysics
         Ludus::ContentVoxel
         Ludus::GraphicsRenderer
         # Sprites of a World whose game draws them, over the raster viewport.
@@ -2107,6 +2110,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_terrain_layers_tests.cpp
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
+        tests/terrain_probe_tests.cpp
         tests/world_foliage_tests.cpp
         tests/world_foliage_workspace_tests.cpp
         tests/world_terrain_stroke_tests.cpp
@@ -2811,6 +2815,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_cells COMMAND ludus_editor_tests "[world-cells]")
     set_tests_properties(ludus_editor_world_cells PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    string(APPEND editor_shard_filter "~[terrain-probe]")
+    add_test(NAME ludus_editor_terrain_probe COMMAND ludus_editor_tests "[terrain-probe]")
+    set_tests_properties(ludus_editor_terrain_probe PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     string(APPEND editor_shard_filter "~[terrain-stream]")
     add_test(NAME ludus_editor_terrain_stream COMMAND ludus_editor_tests "[terrain-stream]" -s)
