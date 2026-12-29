@@ -204,6 +204,26 @@ See the [detector operations](../development/render-graph-authoring.md#measure-a
   in two views and a frozen capture. Compare the saved and reopened graph
   with a clean installed project using identical inputs.
 
+### Inspect the measured slit
+
+In this Editor run, the two selected half-planes share a hinge. Read the
+last two rows of the Mapping tab. Both edges point along +Y. The covered
+directions point away from the opening and the admitted render uses both
+records, 96 bytes in total.
+
+![The World Data Mapping tab shows two admitted edges at −25 and +25 mm with opposite covered directions](../assets/editor/moving-knife.png)
+
+The [saved graph measurement](../assets/editor/moving-knife-slit.ludetector)
+and the power image below come from the same reopened World at `bc96e401a`
+on Apple M5 Metal. Open the measurement with **Reference… → Detector → Open…**.
+For this capture use 65 columns and 33 rows with the 0.8 m square window.
+At zero-based column 32, row 16, the normalized field was
+1.060819 + 0.445365i and the relative power was 1.323688. Selecting just
+the left edge reduced centre power to 1.111332. With no tagged edges it was
+1.0. The direct path stayed open in all three measurements.
+
+![Slit relative power across the same detector window, with a bright central band and dimmer side bands](../assets/editor/moving-knife-slit-power.png)
+
 ### Reproduce the knife in an installed project
 
 Copy `tests/sdk_consumer/external_inputs`, `tests/sdk_consumer/world_records`
