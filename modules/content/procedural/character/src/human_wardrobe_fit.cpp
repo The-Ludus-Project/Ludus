@@ -216,11 +216,17 @@ void MeasureAccessory(const HumanSocket& socket,
     inoutSample.Drift = Distance(ToDouble(inoutSample.AccessoryPosition - offset), center);
 }
 
-GenerationStatus Reject(HumanFitIssue issue, float64 value, float64 limit, HumanFitReport& inoutReport) noexcept
+struct FitMeasurement final
+{
+    float64 Value;
+    float64 Limit;
+};
+
+GenerationStatus Reject(HumanFitIssue issue, FitMeasurement measurement, HumanFitReport& inoutReport) noexcept
 {
     inoutReport.Issue = issue;
-    inoutReport.Value = value;
-    inoutReport.Limit = limit;
+    inoutReport.Value = measurement.Value;
+    inoutReport.Limit = measurement.Limit;
     return GenerationStatus::ConstraintFailed;
 }
 
@@ -264,13 +270,18 @@ GenerationStatus TryMeasurePose(const HumanRig& rig,
     sample.BodyGap = MAX_COORDINATE_METRES;
     if (posed.Surface.GetSize() == 0)
     {
-        return Reject(HumanFitIssue::Clearance, 0, library.MinimumGap, inoutReport);
+        return Reject(HumanFitIssue::Clearance, { .Value = 0, .Limit = library.MinimumGap }, inoutReport);
     }
     MeasureAccessory(socket, pose.GetJoints()[fit.AccessoryJoint], fit.AccessoryLocal, posed, sample);
     if (sample.Drift > rig.Tolerances.SocketDrift)
     {
         inoutReport.Requested.SlotId = library.AccessorySlot;
-        return Reject(HumanFitIssue::Drift, sample.Drift, rig.Tolerances.SocketDrift, inoutReport);
+        return Reject(HumanFitIssue::Drift,
+                      {
+                          .Value = sample.Drift,
+                          .Limit = rig.Tolerances.SocketDrift,
+                      },
+                      inoutReport);
     }
     for (const HumanFittedGarment& garment : fit.Garments)
     {
@@ -282,12 +293,12 @@ GenerationStatus TryMeasurePose(const HumanRig& rig,
         sample.Penetration = Max(0.0, -sample.BodyGap);
         if (sample.Seam > library.MaximumSeam)
         {
-            return Reject(HumanFitIssue::Seam, sample.Seam, library.MaximumSeam, inoutReport);
+            return Reject(HumanFitIssue::Seam, { .Value = sample.Seam, .Limit = library.MaximumSeam }, inoutReport);
         }
         const float64 gap = posed.HasOverlap == true ? Min(sample.BodyGap, sample.LayerGap) : sample.BodyGap;
         if (gap < library.MinimumGap)
         {
-            return Reject(HumanFitIssue::Clearance, gap, library.MinimumGap, inoutReport);
+            return Reject(HumanFitIssue::Clearance, { .Value = gap, .Limit = library.MinimumGap }, inoutReport);
         }
     }
     // No mask is applied here. Crossings between samples also fail the fit.
@@ -311,7 +322,7 @@ GenerationStatus TryMeasurePose(const HumanRig& rig,
                     break;
                 }
             }
-            return Reject(HumanFitIssue::Clearance, 0, library.MinimumGap, inoutReport);
+            return Reject(HumanFitIssue::Clearance, { .Value = 0, .Limit = library.MinimumGap }, inoutReport);
         }
     }
     return GenerationStatus::Success;

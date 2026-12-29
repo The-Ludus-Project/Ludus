@@ -75,8 +75,8 @@ constexpr uint32 VEST_VERTICES = 50;
 constexpr uint32 JACKET_VERTICES = 80;
 constexpr uint32 POSITION_COMPONENTS = 3;
 constexpr uint32 TRIANGLE_CORNERS = 3;
-constexpr uint32 VERTEX_BYTES = POSITION_COMPONENTS * sizeof(ludus::foundation::float32) + sizeof(uint32);
-constexpr uint32 FACE_BYTES = TRIANGLE_CORNERS * sizeof(uint32);
+constexpr usize VERTEX_BYTES = POSITION_COMPONENTS * sizeof(ludus::foundation::float32) + sizeof(uint32);
+constexpr usize FACE_BYTES = TRIANGLE_CORNERS * sizeof(uint32);
 constexpr ludus::foundation::float64 MINIMUM_GAP = 0.001;
 constexpr ludus::foundation::float64 MAXIMUM_SEAM = 0.0005;
 constexpr ludus::foundation::float64 OPEN_SEAM = 0.002;
@@ -132,22 +132,30 @@ bool TryPose(std::string_view root, std::string_view motion, Build& inoutBuild)
            inoutBuild.Poses.TryAdd(Move(pose)) == true;
 }
 
-bool TryAddPart(Build& inoutBuild, uint32 partId, uint32 slot, uint32 socketId, std::string_view name)
+struct PartDefinition final
+{
+    uint32 PartId;
+    uint32 SlotId;
+    uint32 SocketId;
+    std::string_view Name;
+};
+
+bool TryAddPart(Build& inoutBuild, const PartDefinition& definition)
 {
     SocketDescriptor socket;
-    socket.SocketId = socketId;
-    socket.TypeId = slot;
+    socket.SocketId = definition.SocketId;
+    socket.TypeId = definition.SlotId;
     socket.CompatibilityMask = 1;
     WardrobePart part;
-    part.PartId = partId;
-    part.SlotId = slot;
-    part.SocketId = socketId;
-    part.SocketTypeId = slot;
-    part.MeshId = partId;
+    part.PartId = definition.PartId;
+    part.SlotId = definition.SlotId;
+    part.SocketId = definition.SocketId;
+    part.SocketTypeId = definition.SlotId;
+    part.MeshId = definition.PartId;
     part.RigCompatibilityMask = 1;
     part.MaterialCompatibilityMask = 1;
-    part.DefaultMaterialId = slot == HAND ? BRASS : TEAL;
-    if (slot == HAND)
+    part.DefaultMaterialId = definition.SlotId == HAND ? BRASS : TEAL;
+    if (definition.SlotId == HAND)
     {
         constexpr ludus::foundation::float32 DROP = -0.06F;
         socket.AllowedRange.MinimumOffset.Y = DROP;
@@ -155,11 +163,12 @@ bool TryAddPart(Build& inoutBuild, uint32 partId, uint32 slot, uint32 socketId, 
     }
     else
     {
-        part.VertexCount = partId == VEST ? VEST_VERTICES : JACKET_VERTICES;
-        const usize faces = partId == VEST ? ARMHOLE - MIDRIFF : COLLAR - WAIST;
+        part.VertexCount = definition.PartId == VEST ? VEST_VERTICES : JACKET_VERTICES;
+        const usize faces = definition.PartId == VEST ? ARMHOLE - MIDRIFF : COLLAR - WAIST;
         part.GeometryBytes = part.VertexCount * VERTEX_BYTES + (faces - EXCLUDED_FACES) * FACE_BYTES;
     }
-    return part.Name.Set(name) == true && TryGetHumanSocketFrame(inoutBuild.Rig, socketId, socket.LocalFrame) == true &&
+    return part.Name.Set(definition.Name) == true &&
+           TryGetHumanSocketFrame(inoutBuild.Rig, definition.SocketId, socket.LocalFrame) == true &&
            inoutBuild.Library.Catalog.Sockets.TryAdd(socket) == true &&
            inoutBuild.Library.Catalog.Parts.TryAdd(part) == true;
 }
@@ -226,9 +235,9 @@ bool TryPrepareLibrary(Build& inoutBuild, bool isReordered)
     library.MaximumSeam = MAXIMUM_SEAM;
     library.AccessorySlot = HAND;
     if (library.Rig.Set("ludus/neutral-adult/rig") == false || library.AccessorySocket.Set("left-grip") == false ||
-        TryAddPart(inoutBuild, VEST, INNER, BELT, "vest") == false ||
-        TryAddPart(inoutBuild, JACKET, OUTER, BACK, "jacket") == false ||
-        TryAddPart(inoutBuild, LANTERN, HAND, GRIP, "lantern") == false)
+        TryAddPart(inoutBuild, { .PartId = VEST, .SlotId = INNER, .SocketId = BELT, .Name = "vest" }) == false ||
+        TryAddPart(inoutBuild, { .PartId = JACKET, .SlotId = OUTER, .SocketId = BACK, .Name = "jacket" }) == false ||
+        TryAddPart(inoutBuild, { .PartId = LANTERN, .SlotId = HAND, .SocketId = GRIP, .Name = "lantern" }) == false)
     {
         return false;
     }
@@ -511,12 +520,19 @@ bool Save(std::string_view directory, const Build& build, const HumanWardrobe& f
                Status::Ok;
 }
 
-bool Cook(std::string_view root, std::string_view directory)
+struct ReplayPaths final
+{
+    std::string_view Family;
+    std::string_view Directory;
+};
+
+bool Cook(const ReplayPaths& paths)
 {
     Build narrow;
     Build broad;
     Session session;
-    if (TryBuild(root, NARROW, false, narrow) == false || TryBuild(root, BROAD, false, broad) == false ||
+    if (TryBuild(paths.Family, NARROW, false, narrow) == false ||
+        TryBuild(paths.Family, BROAD, false, broad) == false ||
         TryFit(broad, {TRAIL, {}, {}, broad.Poses}, session) == false ||
         TryFit(narrow, {TRAIL, {}, {}, narrow.Poses}, session) == false)
     {
@@ -569,14 +585,15 @@ bool Cook(std::string_view root, std::string_view directory)
            session.Report.HasReusedFit == true && session.Report.Stages.DidExecuteGeometry == false &&
            session.Report.Stages.DidExecuteBindings == true &&
            positions == session.Fit.Garments[1].Positions.GetData() && material != session.Fit.Assembly.BindingDigest &&
-           session.Fit.FitKey == repaired && Save(directory, broad, session.Fit) == true;
+           session.Fit.FitKey == repaired && Save(paths.Directory, broad, session.Fit) == true;
 }
 
-bool Reopen(std::string_view root, std::string_view directory)
+bool Reopen(const ReplayPaths& paths)
 {
     Build broad;
     Bytes saved;
-    if (TryBuild(root, BROAD, true, broad) == false || ReadFile(directory, SAVE, SAVE_LIMIT, saved) != Status::Ok ||
+    if (TryBuild(paths.Family, BROAD, true, broad) == false ||
+        ReadFile(paths.Directory, SAVE, SAVE_LIMIT, saved) != Status::Ok ||
         saved.Data().size() <= GENERATION_DIGEST_BYTES)
     {
         return false;
@@ -661,9 +678,8 @@ int main(int argumentCount, char** arguments)
     config.EnableFile = false;
     (void)LogSystem::Initialize(config);
     const std::string_view phase = arguments[1];
-    const bool isOk = phase == "cook"
-                          ? Cook(arguments[2], arguments[DIRECTORY_ARGUMENT])
-                          : phase == "reopen" && Reopen(arguments[2], arguments[DIRECTORY_ARGUMENT]) == true;
+    const ReplayPaths paths{ .Family = arguments[2], .Directory = arguments[DIRECTORY_ARGUMENT] };
+    const bool isOk = phase == "cook" ? Cook(paths) : phase == "reopen" && Reopen(paths) == true;
     (void)LogSystem::Shutdown();
     return isOk == true ? 0 : 1;
 }
