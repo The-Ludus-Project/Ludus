@@ -12,7 +12,7 @@ views, macOS app bundle, wiki branding and browser editor package. The productio
 theme now applies the light/dark roles below to the Qt workspace and project
 creation dialog. The [multiplatform GUI systems](editor-gui-systems.md) and
 [interaction design](editor-interaction-design.md) continue to own the compact
-contextual row, useful central documents and optional secondary panels. Native
+toolbar row, useful central documents and optional secondary panels. Native
 OS decoration/menu conventions stay native; the browser gets no simulated OS
 title bar. A shared semantic component/token layer must style Qt controls
 coherently; surrounding HTML cannot theme a Qt canvas. See the
