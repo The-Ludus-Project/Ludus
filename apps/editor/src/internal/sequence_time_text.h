@@ -85,4 +85,9 @@ TryParseSequenceValue(const QString& text, content::sequence_content::SequenceKe
 [[nodiscard]] bool TryParseSequenceVector(const QString& text, foundation::math::Vector3d& outValue);
 /// Shortest text that reads back as the same float32.
 [[nodiscard]] QString FormatFloat32(foundation::float32 value);
+/// Map an offset to the same fraction of a new duration. Reject fractional or out-of-range ticks.
+[[nodiscard]] bool TryRetimeSequenceOffset(foundation::uint64 offset,
+                                           foundation::uint64 duration,
+                                           foundation::uint64 newDuration,
+                                           foundation::uint64& outOffset) noexcept;
 } // namespace ludus::editor
