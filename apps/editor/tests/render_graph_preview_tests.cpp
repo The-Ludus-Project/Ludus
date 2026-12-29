@@ -6211,6 +6211,19 @@ TEST_CASE("Selected project World edits reach the delegated graph viewport", "[e
     {
         REQUIRE(world.grab().save(capture) == true);
     }
+    // While a monitor frame is open, the primary graph and other captures must both yield.
+    const uint64 revisionBeforeMonitor = preview->GetPresentedRevision();
+    submitted.clear();
+    source.SetMonitorSubmissionOpen(true);
+    CHECK(source.HasOpenViewportSubmission() == true);
+    source.Orbit(1, 0);
+    workspace.ServicePreview();
+    QTest::qWait(PAUSE_OBSERVATION_MILLISECONDS);
+    CHECK(submitted.count() == 0);
+    source.SetMonitorSubmissionOpen(false);
+    CHECK(source.HasActiveGpuCapture() == false);
+    REQUIRE(waitFor([&]() { return preview->GetPresentedRevision() > revisionBeforeMonitor; }) == true);
+
     world.StopPreview();
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();
@@ -8203,6 +8216,22 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
     CHECK(world.GetRenderPreview().Navigation() == navigation);
     CHECK(world.GetRenderPreview().GetWorldRevision() == revision);
     CHECK(world.Dirty() == isInitiallyDirty);
+    const QString captureDirectory = qEnvironmentVariable("LUDUS_EDITOR_VIRTUAL_CAMERA_CAPTURE");
+    if (captureDirectory.isEmpty() == false)
+    {
+        RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
+        REQUIRE(graphOrNull != nullptr);
+        const uint64 beforeOrbit = graphOrNull->GetPresentedRevision();
+        world.GetRenderPreview().Orbit(45, 15);
+        REQUIRE(QTest::qWaitFor(
+                    [&]() {
+                        workspace.ServicePreview();
+                        return graphOrNull->GetPresentedRevision() > beforeOrbit;
+                    },
+                    TIMEOUT_MILLISECONDS) == true);
+        REQUIRE(viewportOrNull->grab().save(QDir(captureDirectory).filePath(QStringLiteral("world.png"))) == true);
+        REQUIRE(monitorOrNull->grab().save(QDir(captureDirectory).filePath(QStringLiteral("camera.png"))) == true);
+    }
     monitorOrNull->close();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     CHECK(viewportOrNull->findChild<QDialog*>(QStringLiteral("virtualCameraReplay")) == nullptr);

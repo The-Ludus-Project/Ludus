@@ -68,6 +68,11 @@ public:
         start();
     }
 
+    ~VirtualCameraWindow() override
+    {
+        releaseCapture();
+    }
+
 protected:
     void resizeEvent(QResizeEvent* event) override
     {
@@ -84,10 +89,20 @@ private:
         }
     }
 
+    void releaseCapture()
+    {
+        const bool hasOpenFrame = mCapture.HasOpenSubmission();
+        mCapture.Release();
+        if (hasOpenFrame == true && mPreview.isNull() == false)
+        {
+            mPreview->SetMonitorSubmissionOpen(false);
+        }
+    }
+
     void stop()
     {
         mTimer.stop();
-        mCapture.Release();
+        releaseCapture();
         if (mOverlay.isNull() == false)
         {
             mOverlay->SetCameraFrustum({});
@@ -97,14 +112,14 @@ private:
     void fail(const QString& error)
     {
         mTimer.stop();
-        mCapture.Release();
+        releaseCapture();
         mStatus->setText(error +
                          QStringLiteral(" Check the World and raster graph, then restart from the current view."));
     }
 
     void start()
     {
-        mCapture.Release();
+        releaseCapture();
         if (mPreview.isNull() == true || mPreview->HasDevice() == false ||
             mReplay.Start(mPreview->GetVisibleCameraSample(), static_cast<uint64>(qHash(mPath)) | 1U) == false)
         {
@@ -128,21 +143,29 @@ private:
             close();
             return;
         }
-        // Yield to the primary viewport, Play and exclusive captures on this device.
-        if (mPreview->HasOpenViewportSubmission() == true || mPreview->HasActiveGpuCapture() == true ||
-            mPreview->IsPausedForPlay() == true)
+        // Only the producer holding an unfinished frame can resume it on the shared surface.
+        const bool hasOpenFrame = mCapture.HasOpenSubmission();
+        if (hasOpenFrame == false &&
+            (mGraph->HasOpenSubmission() == true || mPreview->HasOpenViewportSubmission() == true ||
+             mPreview->HasActiveGpuCapture() == true || mPreview->IsPausedForPlay() == true))
         {
             return;
         }
         const uint64 revision = mPreview->GetWorldRevision();
-        if (mHasExtraction == true && (revision != mRevision || mPackage != mGraph->GetRequestedPackagePath()))
+        if (hasOpenFrame == false && mHasExtraction == true &&
+            (revision != mRevision || mPackage != mGraph->GetRequestedPackagePath()))
         {
-            mCapture.Release();
+            releaseCapture();
             mHasExtraction = false;
         }
         if (mCapture.GetPhase() == ViewportRasterPhase::Rendering)
         {
             const ViewportRasterPhase phase = mCapture.Service();
+            const bool isOpen = mCapture.HasOpenSubmission();
+            if (hasOpenFrame != isOpen)
+            {
+                mPreview->SetMonitorSubmissionOpen(isOpen);
+            }
             if (phase == ViewportRasterPhase::Failed)
             {
                 fail(mCapture.GetError());

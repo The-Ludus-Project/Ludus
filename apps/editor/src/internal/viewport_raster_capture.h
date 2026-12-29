@@ -93,6 +93,8 @@ public:
     void EnableContinuousPresentation() noexcept;
     /// Update only the camera after a completed continuous frame. Reload on World changes.
     [[nodiscard]] bool AdvanceCamera(const graphics::renderer::ViewDescription& view) noexcept;
+    /// Whether the private graph still owns the device frame between service ticks.
+    [[nodiscard]] bool HasOpenSubmission() const noexcept;
     /// Advance the private producer without waiting; returns the resulting phase.
     ViewportRasterPhase Service() noexcept;
     /// Detach and destroy the private producer, keeping a completed image. Idempotent.

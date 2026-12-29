@@ -189,6 +189,11 @@ bool ViewportRasterCapture::AdvanceCamera(const renderer::ViewDescription& view)
     return true;
 }
 
+bool ViewportRasterCapture::HasOpenSubmission() const noexcept
+{
+    return mGraph.Get() != nullptr && mGraph->HasOpenSubmission() == true;
+}
+
 ViewportRasterPhase ViewportRasterCapture::Service() noexcept
 {
     if (mPhase != ViewportRasterPhase::Rendering || mGraph.Get() == nullptr)
@@ -203,7 +208,8 @@ ViewportRasterPhase ViewportRasterCapture::Service() noexcept
                  .arg(graph.GetDisplayStatus()));
         return mPhase;
     }
-    if (graph.GetPresentedRevision() != mRevision || graph.GetOutputTexture().IsValid() == false)
+    if (graph.HasOpenSubmission() == true || graph.GetPresentedRevision() != mRevision ||
+        graph.GetOutputTexture().IsValid() == false)
     {
         return mPhase;
     }

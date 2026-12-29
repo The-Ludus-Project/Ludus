@@ -1784,10 +1784,27 @@ bool RenderPreview::IsPausedForPlay() const noexcept
 {
     return mIsHostingPlay == true || mIsPlayingElsewhere == true;
 }
+void RenderPreview::SetMonitorSubmissionOpen(bool isOpen) noexcept
+{
+    if (mIsMonitorSubmissionOpen == isOpen)
+    {
+        return;
+    }
+    mIsMonitorSubmissionOpen = isOpen;
+    if (isOpen == true)
+    {
+        BeginGpuCapture();
+    }
+    else
+    {
+        EndGpuCapture();
+    }
+}
 bool RenderPreview::HasOpenViewportSubmission() const noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
-    return mIsRasterSubmissionOpen == true || (mResources.Get() != nullptr && mResources->IsShadowFrameOpen == true);
+    return mIsMonitorSubmissionOpen == true || mIsRasterSubmissionOpen == true ||
+           (mResources.Get() != nullptr && mResources->IsShadowFrameOpen == true);
 #else
     return false;
 #endif
