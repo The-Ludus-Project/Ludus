@@ -331,6 +331,73 @@ TEST_CASE("A body starting within the target gap is not frozen by its sweep", "[
     CHECK(fixture.GetState(ball).Pose.PositionWorld.X > 0.4);
 }
 
+TEST_CASE("A tumbling body is never stopped twice by the surface it landed on", "[rigid][continuous]")
+{
+    // A sweep stops a turning body somewhere in a band above the surface. The next tick starts inside that band.
+    const bool isMesh = GENERATE(false, true);
+    const float64 spin = GENERATE(-9.0, -4.0, 2.0, 7.0, 13.0);
+    const float64 fall = GENERATE(-5.0, -11.0, -25.0);
+    CAPTURE(isMesh, spin, fall);
+    constexpr float64 HEIGHT = 1.5;
+    constexpr float64 FAST_FALL = -20.0; // Slower landings can stay inside the contact offset.
+    constexpr uint32 TICK_COUNT = 90;
+    ContinuousFixture fixture;
+    fixture.CreateStatic(isMesh == true ? fixture.MeshFloor : fixture.Floor, {0.0, isMesh == true ? 0.0 : -0.5, 0.0});
+    fixture.Create(
+        {
+            .Pose = { .PositionWorld = {0.0, HEIGHT, 0.0} },
+            .LinearVelocityWorld = {0.0, fall, 0.0},
+            .AngularVelocityWorld = {1.0, 0.0, spin},
+            .Continuous = ContinuousMode::AgainstStatic,
+        },
+        { .Shape = fixture.Capsule });
+    usize hitCount = 0;
+    for (uint32 tick = 0; tick < TICK_COUNT; ++tick)
+    {
+        fixture.StepOrFail();
+        const SweepState sweep = fixture.ExportSweeps()[0];
+        hitCount += sweep.Outcome == SweepOutcome::Hit ? 1U : 0U;
+        REQUIRE(sweep.StopSeconds > 0.0);
+    }
+    CHECK((hitCount > 0 || fall > FAST_FALL));
+}
+
+TEST_CASE("A body sliding on a mesh stops at a wall of the same mesh", "[rigid][continuous]")
+{
+    // A floor that turns up into a wall at x = 2. The ball touches the floor throughout.
+    constexpr float32 HALF_WIDTH = 2.0f;
+    constexpr float64 WALL_X = 2.0;
+    const float64 speed = GENERATE(20.0, 60.0, 90.0);
+    CAPTURE(speed);
+    ContinuousFixture fixture;
+    const StaticArray<Vector3, 6> positions{Vector3{-HALF_WIDTH, 0.0f, -HALF_WIDTH},
+                                            Vector3{-HALF_WIDTH, 0.0f, HALF_WIDTH},
+                                            Vector3{HALF_WIDTH, 0.0f, HALF_WIDTH},
+                                            Vector3{HALF_WIDTH, 0.0f, -HALF_WIDTH},
+                                            Vector3{HALF_WIDTH, HALF_WIDTH, HALF_WIDTH},
+                                            Vector3{HALF_WIDTH, HALF_WIDTH, -HALF_WIDTH}};
+    const StaticArray<uint32, 12> indices{0, 1, 2, 0, 2, 3, 3, 2, 4, 3, 4, 5};
+    collision::TriangleMesh mesh;
+    REQUIRE(collision::TriangleMesh::TryCook(
+                {
+                    .PositionsMesh = BorrowedView<const Vector3>(positions.GetData(), positions.GetSize()),
+                    .Indices = BorrowedView<const uint32>(indices.GetData(), indices.GetSize()),
+                },
+                { .Sidedness = collision::TriangleSidedness::SolidBoundary },
+                mesh)
+                .Result == collision::Status::Success);
+    collision::ShapeHandle corner;
+    REQUIRE(fixture.Store.TryAddTriangleMesh(ludus::foundation::Move(mesh), corner) == collision::Status::Success);
+    fixture.CreateStatic(corner, {});
+    const BodyHandle ball =
+        fixture.CreateBall({0.0, BALL_RADIUS, 0.0}, {speed, 0.0, 0.0}, ContinuousMode::AgainstStatic);
+    for (uint32 tick = 0; tick < 30; ++tick)
+    {
+        fixture.StepOrFail();
+        REQUIRE(fixture.GetState(ball).Pose.PositionWorld.X < WALL_X);
+    }
+}
+
 TEST_CASE("A continuous body slides and rolls across the seam of two coplanar meshes", "[rigid][continuous]")
 {
     const float64 speed = GENERATE(1.0, 4.0, 10.0, 30.0);

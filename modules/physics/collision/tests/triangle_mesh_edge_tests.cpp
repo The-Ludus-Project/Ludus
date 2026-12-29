@@ -174,10 +174,23 @@ TEST_CASE("Edge settings are validated and unknown triangles are reported", "[co
                                   },
                                   mesh)
                 .Result == Status::InvalidArgument);
+    REQUIRE(TriangleMesh::TryCook(fold.GetSource(),
+                                  {
+                                      .Sidedness = static_cast<TriangleSidedness>(7),
+                                  },
+                                  mesh)
+                .Result == Status::InvalidArgument);
     REQUIRE(mesh.IsCooked() == false);
     TriangleFeatureFlags flags = ALL_TRIANGLE_FEATURES_ACTIVE;
     REQUIRE(mesh.TryGetTriangleFeatures(0, flags) == Status::NoGeometry);
+    TriangleMesh solid;
+    TriangleMesh clone;
+    REQUIRE(TriangleMesh::TryCook(fold.GetSource(), { .Sidedness = TriangleSidedness::SolidBoundary }, solid).Result ==
+            Status::Success);
+    REQUIRE(solid.TryClone(clone) == Status::Success);
+    REQUIRE(clone.GetSidedness() == TriangleSidedness::SolidBoundary);
     const TriangleMesh cooked = CookOrFail(fold);
+    REQUIRE(cooked.GetSidedness() == TriangleSidedness::TwoSided);
     REQUIRE(cooked.TryGetTriangleFeatures(2, flags) == Status::IndexOutOfRange);
     REQUIRE(flags == ALL_TRIANGLE_FEATURES_ACTIVE);
 }

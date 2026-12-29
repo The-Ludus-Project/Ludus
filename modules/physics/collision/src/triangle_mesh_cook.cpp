@@ -212,6 +212,7 @@ TriangleMeshCookResult TriangleMeshBuilder::validate(const TriangleMeshSource& s
         (settings.DegeneratePolicy != DegenerateTrianglePolicy::Reject &&
          settings.DegeneratePolicy != DegenerateTrianglePolicy::Skip) ||
         (settings.EdgePolicy != InternalEdgePolicy::Classify && settings.EdgePolicy != InternalEdgePolicy::KeepAll) ||
+        (settings.Sidedness != TriangleSidedness::TwoSided && settings.Sidedness != TriangleSidedness::SolidBoundary) ||
         math::IsFinite(settings.ActiveEdgeCosine) == false || math::Abs(settings.ActiveEdgeCosine) > 1.0)
     {
         return { .Result = Status::InvalidArgument };
@@ -645,6 +646,7 @@ TriangleMeshCookResult TriangleMeshBuilder::Cook(const TriangleMeshSource& sourc
     {
         return { .Result = hierarchyStatus };
     }
+    candidate.mSidedness = settings.Sidedness;
     outMesh = foundation::Move(candidate);
     return {};
 }
@@ -678,6 +680,7 @@ Status TriangleMesh::TryClone(TriangleMesh& outMesh) const noexcept
         return Status::AllocationFailure;
     }
     copy.mHierarchyDepth = mHierarchyDepth;
+    copy.mSidedness = mSidedness;
     copy.mSkippedTriangleCount = mSkippedTriangleCount;
     outMesh = foundation::Move(copy);
     return Status::Success;

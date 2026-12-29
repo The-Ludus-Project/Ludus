@@ -52,6 +52,9 @@ inline bool MakeCourse(voxel::VoxelGrid& outGrid) noexcept
     {
         return false;
     }
+    grid.Palette[FLOOR_MATERIAL - 1] = { .Red = 118, .Green = 132, .Blue = 104 };
+    grid.Palette[STEP_MATERIAL - 1] = { .Red = 196, .Green = 178, .Blue = 140 };
+    grid.Palette[WALL_MATERIAL - 1] = { .Red = 150, .Green = 84, .Blue = 66 };
     FillCells(grid,
               { .Minimum = {}, .Maximum = { .X = SIZE_X - 1, .Y = FLOOR_CELLS - 1, .Z = SIZE_Z - 1 } },
               FLOOR_MATERIAL);

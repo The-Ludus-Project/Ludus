@@ -78,6 +78,18 @@ bool StaysOnOneSide(const internal::MeshSeparationPath& path, const internal::Co
     }
     return true;
 }
+
+/// Whether the path starts within its touch distance of the triangle.
+bool StartsInTouch(const internal::MeshSeparationPath& path, const internal::ContactShape& triangle) noexcept
+{
+    if (path.Poses.GetSize() == 0 || path.Touch <= 0.0)
+    {
+        return false;
+    }
+    internal::Penetration penetration;
+    internal::FindPenetration(path.Poses[0], triangle, path.Touch, penetration);
+    return penetration.HasContact == true && penetration.Separation <= path.Touch;
+}
 } // namespace
 
 /// Contact traversal of a cooked mesh, with access to its triangles and hierarchy.
@@ -96,6 +108,7 @@ public:
 
 private:
     static void testTriangle(const TriangleMesh::Triangle& triangle,
+                             TriangleSidedness sidedness,
                              const internal::ContactShape& convex,
                              const Reach& reach,
                              float64 contactOffset,
@@ -103,6 +116,7 @@ private:
 };
 
 void TriangleMeshContacts::testTriangle(const TriangleMesh::Triangle& triangle,
+                                        TriangleSidedness sidedness,
                                         const internal::ContactShape& convex,
                                         const Reach& reach,
                                         float64 contactOffset,
@@ -123,6 +137,12 @@ void TriangleMeshContacts::testTriangle(const TriangleMesh::Triangle& triangle,
                                shape.TriangleNormal);
     LUDUS_ASSERT(hasNormal == true);
     (void)hasNormal;
+    const bool isFrontSide =
+        math::Dot(internal::GetContactInterior(convex) - shape.Corners[0], shape.TriangleNormal) >= 0.0;
+    if (isFrontSide == false && sidedness == TriangleSidedness::SolidBoundary)
+    {
+        return;
+    }
     ++inoutPair.TriangleTestCount;
     internal::Penetration penetration;
     internal::FindPenetration(convex, shape, contactOffset, penetration);
@@ -131,8 +151,6 @@ void TriangleMeshContacts::testTriangle(const TriangleMesh::Triangle& triangle,
         return;
     }
     const float64 scale = internal::GetPairScale(convex, shape);
-    const bool isFrontSide =
-        math::Dot(internal::GetContactInterior(convex) - shape.Corners[0], shape.TriangleNormal) >= 0.0;
     // Which part of the triangle faces the shape along the contact normal: its face, an edge or a corner.
     internal::FeaturePolygon touched;
     internal::FindSupportFeature(shape, -penetration.Normal, scale * internal::CONTACT_RELATIVE_TOLERANCE, touched);
@@ -214,7 +232,7 @@ void TriangleMeshContacts::Collect(const TriangleMesh& mesh,
         }
         for (uint32 index = node.First; index < node.First + node.Count; ++index)
         {
-            testTriangle(mesh.mTriangles[index], convex, reach, contactOffset, inoutPair);
+            testTriangle(mesh.mTriangles[index], mesh.mSidedness, convex, reach, contactOffset, inoutPair);
         }
     }
 }
@@ -278,9 +296,17 @@ void TriangleMeshContacts::Separate(const TriangleMesh& mesh,
             (void)hasNormal;
             internal::Penetration penetration;
             internal::FindPenetration(convex, shape, maxDistance, penetration);
-            if (penetration.HasContact == true &&
-                (separation.IsWithinReach == false || penetration.Separation < separation.Closest.Separation) &&
-                StaysOnOneSide(path, shape) == false)
+            if (penetration.HasContact == false ||
+                (separation.IsWithinReach == true && penetration.Separation >= separation.Closest.Separation))
+            {
+                continue;
+            }
+            if (StartsInTouch(path, shape) == true)
+            {
+                separation.HasTouchedTriangle = true;
+                continue;
+            }
+            if (StaysOnOneSide(path, shape) == false)
             {
                 separation.IsWithinReach = true;
                 separation.Closest = penetration;

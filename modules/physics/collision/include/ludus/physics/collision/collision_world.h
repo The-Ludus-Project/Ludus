@@ -291,6 +291,10 @@ struct SeparationInput final
     /// How far past a triangle's plane a path pose may reach and still count as on its near side, in
     /// [0, MAX_QUERY_DISTANCE_METERS]. Subtract any deviation of the real motion from straight lines between the poses.
     float64 PathDepthMeters = 0.0;
+    /// Leave out every mesh triangle within this distance of the collider at the first path pose, in
+    /// [0, MAX_QUERY_DISTANCE_METERS]; SeparationResult::HasTouchedTriangle reports one. Zero leaves none out. A sweep
+    /// passes the gap below which contacts already resolve the triangle, so the rest of the mesh still stops the body.
+    float64 PathTouchMeters = 0.0;
 };
 
 /// @brief Result of a separation query.
@@ -305,6 +309,8 @@ struct SeparationResult final
     foundation::math::Vector3d NormalWorld{};      ///< Unit direction from the other collider toward the moving one.
     foundation::math::Vector3d PositionWorld{};    ///< Midpoint between the two closest surface points.
     uint32 TriangleIndex = INVALID_TRIANGLE_INDEX; ///< Source triangle of the closest point on a mesh.
+    /// Whether SeparationInput::PathTouchMeters left out a triangle that was nearer than the reported one.
+    bool HasTouchedTriangle = false;
 };
 
 class CollisionWorld;

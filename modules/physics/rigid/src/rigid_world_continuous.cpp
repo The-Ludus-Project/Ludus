@@ -299,45 +299,39 @@ bool RigidWorldContinuous::BodySweep::measure(SweepTime time,
             }
             inoutState.CandidateCount += isFirstPass == true ? 1U : 0U;
             ++inoutDiagnostics.MeasurementCount;
+            collision::SeparationInput input
+            {
+                .Moving = attachment.Collider,
+                .MovingPoseWorld = colliderPose,
+                .Other = other,
+                .MaxDistanceMeters = maxDistance,
+                .PathPosesWorld = foundation::BorrowedView<const collision::RigidPose>(pathPoses.GetData(), mPathCount),
+                .PathDepthMeters = mPathDepth,
+                .PathTouchMeters = mHitThreshold,
+            };
             collision::SeparationResult separation;
-            if (mView.MeasureSeparation(
-                    {
-                        .Moving = attachment.Collider,
-                        .MovingPoseWorld = colliderPose,
-                        .Other = other,
-                        .MaxDistanceMeters = maxDistance,
-                        .PathPosesWorld =
-                            foundation::BorrowedView<const collision::RigidPose>(pathPoses.GetData(), mPathCount),
-                        .PathDepthMeters = mPathDepth,
-                    },
-                    separation) != collision::Status::Success)
+            if (mView.MeasureSeparation(input, separation) != collision::Status::Success)
             {
                 return false;
             }
+            inoutState.InitialOverlapCount += isFirstPass == true && separation.HasTouchedTriangle == true ? 1U : 0U;
             if (separation.IsWithinReach == true && separation.SeparationMeters <= mHitThreshold)
             {
-                // A collider already this close at the start of the tick is the discrete contacts' to resolve.
+                // Geometry already this close at the start of the tick is the discrete contacts' to resolve. The band
+                // is the one a sweep stops in: a narrower one would stop the body again at every tick's start. A path
+                // leaves out the touched triangles themselves, so the rest of a touched mesh still stops the body.
                 bool isInitialOverlap = time.IsStart();
                 if (isInitialOverlap == false)
                 {
                     collision::SeparationResult start;
                     ++inoutDiagnostics.MeasurementCount;
-                    if (mView.MeasureSeparation(
-                            {
-                                .Moving = attachment.Collider,
-                                .MovingPoseWorld = ComposePose(startPose, attachment.Pose),
-                                .Other = other,
-                                .MaxDistanceMeters = mHitThreshold,
-                            },
-                            start) != collision::Status::Success)
+                    input.MovingPoseWorld = ComposePose(startPose, attachment.Pose);
+                    input.MaxDistanceMeters = mHitThreshold;
+                    if (mView.MeasureSeparation(input, start) != collision::Status::Success)
                     {
                         return false;
                     }
-                    isInitialOverlap = start.IsWithinReach == true && start.SeparationMeters <= mTarget;
-                }
-                else
-                {
-                    isInitialOverlap = separation.SeparationMeters <= mTarget;
+                    isInitialOverlap = start.IsWithinReach == true;
                 }
                 if (isInitialOverlap == true)
                 {

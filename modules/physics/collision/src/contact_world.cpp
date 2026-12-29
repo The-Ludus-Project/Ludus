@@ -41,12 +41,13 @@ Status ValidatePath(const SeparationInput& input) noexcept
     {
         return Status::InvalidArgument;
     }
-    if (math::IsFinite(input.PathDepthMeters) == false)
+    if (math::IsFinite(input.PathDepthMeters) == false || math::IsFinite(input.PathTouchMeters) == false)
     {
         return Status::NonFiniteInput;
     }
     if (input.PathPosesWorld.GetSize() > MAX_SEPARATION_PATH_POSES || input.PathDepthMeters < 0.0 ||
-        input.PathDepthMeters > MAX_QUERY_DISTANCE_METERS)
+        input.PathDepthMeters > MAX_QUERY_DISTANCE_METERS || input.PathTouchMeters < 0.0 ||
+        input.PathTouchMeters > MAX_QUERY_DISTANCE_METERS)
     {
         return Status::OutOfRange;
     }
@@ -417,11 +418,13 @@ Status CollisionWorldContacts::Separate(const CollisionWorld& world,
             {
                 .Poses = foundation::BorrowedView<const internal::ContactShape>(pathShapes.GetData(), pathCount),
                 .Depth = input.PathDepthMeters,
+                .Touch = input.PathTouchMeters,
             },
             input.MaxDistanceMeters,
             separation);
         result.IsWithinReach = separation.IsWithinReach;
         result.TriangleIndex = separation.TriangleIndex;
+        result.HasTouchedTriangle = separation.HasTouchedTriangle;
         // The kernels measure from the convex shape toward the triangle: flip toward the moving collider.
         closest = separation.Closest;
         closest.Normal = -closest.Normal;

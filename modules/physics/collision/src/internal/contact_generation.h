@@ -234,6 +234,7 @@ struct MeshSeparation final
     bool IsWithinReach = false;                    ///< Whether any triangle is within the reach.
     Penetration Closest{};                         ///< Normal from the convex shape toward the triangle.
     uint32 TriangleIndex = INVALID_TRIANGLE_INDEX; ///< Source index of the closest triangle.
+    bool HasTouchedTriangle = false;               ///< Whether MeshSeparationPath::Touch left out a nearer triangle.
 };
 
 /// Poses of the measured convex shape along its path, in the mesh's local frame.
@@ -241,11 +242,12 @@ struct MeshSeparationPath final
 {
     foundation::BorrowedView<const ContactShape> Poses{}; ///< Empty when the caller gives no path.
     float64 Depth = 0.0;                                  ///< Reach past a plane that still counts as its near side.
+    float64 Touch = 0.0; ///< Triangles this close to the first pose are left out; zero leaves none out.
 };
 
 /// @brief Find the smallest separation between a convex shape, posed in a mesh's local frame, and the mesh's
-/// triangles within `maxDistance`, ignoring internal-edge classification. Triangles whose plane no pose of `path`
-/// crosses are left out. Ties keep the first triangle visited.
+/// triangles within `maxDistance`, ignoring internal-edge classification. Triangles that the first pose of
+/// `path` touches, and those whose plane no pose of it crosses, are left out. Ties keep the first triangle visited.
 void FindMeshSeparation(const TriangleMesh& mesh,
                         const ContactShape& convex,
                         const MeshSeparationPath& path,

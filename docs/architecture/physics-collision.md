@@ -53,7 +53,7 @@ Cooking validates before it allocates, in source order:
 
 | Check | Failure |
 | --- | --- |
-| Both views valid, index count a multiple of three, known policies, `ActiveEdgeCosine` finite and in [-1, 1] | `InvalidArgument` |
+| Both views valid, index count a multiple of three, known policies and sidedness, `ActiveEdgeCosine` finite and in [-1, 1] | `InvalidArgument` |
 | At least one triangle | `NoGeometry` |
 | At most `MAX_TRIANGLE_MESH_TRIANGLES` (8 000 000) triangles | `CapacityExceeded` |
 | Every index refers to a position | `IndexOutOfRange` with the triangle |
@@ -717,9 +717,19 @@ depend on the order triangles were visited in.
 ### Convex shapes against a mesh
 
 A convex collider against a mesh collider tests the triangles whose bounds the
-shape's bounds reach, widened by the contact offset. Each triangle is a
-two-sided sheet: the side the shape's interior point is on decides which way
+shape's bounds reach, widened by the contact offset. By default each triangle is
+a two-sided sheet: the side the shape's interior point is on decides which way
 the contact pushes. A shape under a surface is pushed down, away from it.
+
+That is wrong for a mesh that bounds a solid. A box that stands beside a ledge,
+with its center below the ledge's top, is behind the top triangles, and they
+would push it into the floor. Cook such a mesh with
+`TriangleMeshCookSettings::Sidedness` set to `TriangleSidedness::SolidBoundary`:
+a triangle then ignores every shape whose interior point is behind it. The
+winding normals must point out of the solid. A shape whose interior point is
+inside the solid gets no contacts, so a fast body also needs
+[continuous collision](physics-rigid.md#continuous-collision). Queries, casts and
+separation stay two-sided under either value.
 
 The kernel's normal says which part of the triangle faces the shape: its
 face, an edge or a corner.
@@ -768,7 +778,9 @@ on a read view:
   plane the collider never goes deeper into than that depth, at the current pose
   and at every path pose, is then left out. A body sliding along a floor made of several
   meshes is therefore not stopped by the coplanar triangles of the next one,
-  while a triangle that the motion crosses still counts.
+  while a triangle that the motion crosses still counts. `PathTouchMeters` also
+  leaves out the triangles within that distance at the first path pose, which the
+  body's contacts already resolve, and `HasTouchedTriangle` reports one.
 
 ## Query debug lines
 

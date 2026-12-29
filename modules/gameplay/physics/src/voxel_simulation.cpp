@@ -438,7 +438,8 @@ Status VoxelSimulation::State::CookSurface(const VoxelChunkSurface& surface, col
             .Indices = surface.Indices.AsView(),
             .NeighbourIndices = surface.NeighbourIndices.AsView(),
         },
-        {},
+        // Occupied cells are solid: the top of a step must not push down a body that stands beside the step.
+        { .Sidedness = collision::TriangleSidedness::SolidBoundary },
         outMesh);
     if (cooked.Result == collision::Status::Success)
     {

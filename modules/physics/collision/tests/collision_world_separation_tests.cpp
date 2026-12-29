@@ -193,6 +193,43 @@ TEST_CASE("Triangles whose plane a path never crosses are left out", "[collision
     CHECK(result.SeparationMeters == kept.SeparationMeters);
 }
 
+TEST_CASE("Triangles a path starts in touch with are left out and the rest of the mesh still counts",
+          "[collision][separation]")
+{
+    const MeshData grid = MakeGrid(4);
+    ContactScene scene;
+    const ColliderHandle floor = scene.AddCollider({ .Shape = MakeMeshSpec(grid) });
+    const ColliderHandle sphere = scene.AddCollider({ .Shape = MakeSphereSpec(0.5) });
+    CollisionReadView view;
+    REQUIRE(scene.World.TryAcquireReadView(view) == Status::Success);
+    constexpr float64 GAP = 0.003;
+    constexpr float64 TOUCH = 0.01;
+    // Over the middle of a triangle, and moving down through the floor.
+    const StaticArray<RigidPose, 2> path{RigidPose{ .PositionWorld = {1.3, 0.5 + GAP, 1.6} },
+                                         RigidPose{ .PositionWorld = {1.3, -1.0, 1.6} }};
+    SeparationInput input
+    {
+        .Moving = sphere,
+        .MovingPoseWorld = path[0],
+        .Other = floor,
+        .MaxDistanceMeters = REACH,
+        .PathPosesWorld = BorrowedView<const RigidPose>(path.GetData(), path.GetSize()),
+    };
+    SeparationResult nearest;
+    REQUIRE(view.MeasureSeparation(input, nearest) == Status::Success);
+    CHECK(math::Abs(nearest.SeparationMeters - GAP) <= EXACT_TOLERANCE);
+    CHECK(nearest.HasTouchedTriangle == false);
+    input.PathTouchMeters = TOUCH;
+    SeparationResult next;
+    REQUIRE(view.MeasureSeparation(input, next) == Status::Success);
+    CHECK(next.HasTouchedTriangle == true);
+    REQUIRE(next.IsWithinReach == true);
+    CHECK(next.SeparationMeters > TOUCH);
+    CHECK(next.TriangleIndex != nearest.TriangleIndex);
+    input.PathTouchMeters = -TOUCH;
+    CHECK(view.MeasureSeparation(input, next) == Status::OutOfRange);
+}
+
 TEST_CASE("Sweep candidates reach beyond the contact offset", "[collision][separation]")
 {
     ContactScene scene;

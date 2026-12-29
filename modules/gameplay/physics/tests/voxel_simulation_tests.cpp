@@ -10,6 +10,7 @@
 #include <ludus/physics/rigid/body.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 bool ExerciseInstalledVoxelPhysics() noexcept;
 
@@ -257,6 +258,55 @@ TEST_CASE("A one-cell step and a wall block bodies, and a body rests on the step
     REQUIRE(farthestBlocked < STEP_X - HALF_BOX + REST_TOLERANCE);
     REQUIRE(math::Abs(GetState(simulation, resting).Pose.PositionWorld.Y - STEP_TOP - HALF_BOX) < REST_TOLERANCE);
     REQUIRE(farthestFast < WALL_X - HALF_BOX + REST_TOLERANCE);
+}
+
+TEST_CASE("A box that slides into a step or a wall stops there and comes to rest", "[physics][voxel]")
+{
+    // The centre of a box on the floor is below the top of the step, and the wall is taller than the box.
+    constexpr float64 STEP_X = STEP_FIRST_X * CELL_METRES;
+    constexpr float64 RUN_UP = 1.2;
+    constexpr float64 REST_SPEED = 0.001;
+    constexpr float64 REST_HEIGHT = FLOOR_METRES + HALF_BOX;
+    constexpr float64 LIFT_TOLERANCE = 0.1;
+    constexpr float64 TIPPING_SPEED = 10.0; // Faster, the box may tip over against the low step.
+    const float64 speed = GENERATE(4.5, 6.0, 8.0, 12.0, 20.0);
+    const float64 laneZ = GENERATE(1.0, 2.125, 3.2);
+    const bool isWall = GENERATE(false, true);
+    CAPTURE(speed, laneZ, isWall);
+    voxel::VoxelGrid grid;
+    REQUIRE(MakeCourse(grid) == true);
+    if (isWall == true)
+    {
+        FillCells(grid,
+                  {
+                      .Minimum = { .X = STEP_FIRST_X, .Y = FLOOR_CELLS },
+                      .Maximum = { .X = STEP_FIRST_X, .Y = WALL_CELLS - 1, .Z = SIZE_Z - 1 },
+                  },
+                  WALL_MATERIAL);
+    }
+    VoxelSimulation simulation;
+    REQUIRE(simulation.TryInitialize(Move(grid), {}) == Status::Success);
+    const rigid::BodyHandle body = AddBox(simulation, {STEP_X - RUN_UP, REST_HEIGHT + 0.05, laneZ}, {speed, 0, 0});
+    float64 highest = 0;
+    float64 farthest = 0;
+    for (uint32 tick = 0; tick < SETTLE_TICKS; ++tick)
+    {
+        StepMany(simulation, 1);
+        const math::Vector3d position = GetState(simulation, body).Pose.PositionWorld;
+        farthest = math::Max(farthest, position.X);
+        highest = math::Max(highest, position.Y);
+        REQUIRE(position.X < STEP_X);
+    }
+    const rigid::BodyState rest = GetState(simulation, body);
+    REQUIRE(math::Length(rest.LinearVelocityWorld) < REST_SPEED);
+    REQUIRE(math::Abs(rest.Pose.PositionWorld.Y - REST_HEIGHT) < REST_TOLERANCE);
+    // A fast box tips against the step, which is lower than its top, and lands behind where it hit.
+    REQUIRE(farthest > STEP_X - HALF_BOX - REST_TOLERANCE);
+    REQUIRE(rest.Pose.PositionWorld.X > STEP_X - RUN_UP);
+    if (isWall == true || speed < TIPPING_SPEED)
+    {
+        REQUIRE(highest < REST_HEIGHT + LIFT_TOLERANCE);
+    }
 }
 
 TEST_CASE("Removing the cells under a resting body lets it fall out of the grid", "[physics][voxel]")

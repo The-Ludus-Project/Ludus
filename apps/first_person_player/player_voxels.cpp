@@ -102,9 +102,12 @@ rr::SceneShaderMaterial MakePaletteMaterial(const voxel::VoxelMaterial& entry) n
 
 rr::SceneShaderMaterial MakeBoxMaterial() noexcept
 {
+    // Orange stands out on stone, soil and leaves. The finish is satin.
+    constexpr math::Vector3 BOX_COLOR{0.8F, 0.35F, 0.05F};
+    constexpr float32 BOX_ROUGHNESS = 0.6F;
     rr::SceneShaderMaterial material;
-    material.BaseColor = {0.8F, 0.35F, 0.05F}; // ludus-style: magic-number a plain orange that stands out on stone
-    material.Roughness = 0.6F;                 // ludus-style: magic-number a satin finish
+    material.BaseColor = BOX_COLOR;
+    material.Roughness = BOX_ROUGHNESS;
     return material;
 }
 

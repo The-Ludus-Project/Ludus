@@ -21,7 +21,6 @@
 #include <ludus/content/voxel/magica_voxel.h>
 #include <ludus/content/voxel/voxel_cook.h>
 #include <ludus/content/voxel/voxel_raycast.h>
-#include <ludus/content/voxel/voxel_surface.h>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -711,14 +710,18 @@ TEST_CASE("Play receives the cells of a Voxel Grid that has a Static Collider",
         hasEqualCells = hasEqualCells == true && prepared.Grid.Cells[cell] == grid.Cells[cell];
     }
     CHECK(hasEqualCells == true);
-    // Every palette material has its own drawn object, whose colour is that entry's.
+    // Every palette material has its own drawn object, whose baked texture is that entry's colour.
     REQUIRE(prepared.Objects.GetSize() == grid.Palette.GetSize());
     for (const first_person::PlayerVoxelObject& object : prepared.Objects)
     {
         const resources::SceneObject& drawn = snapshot.Scene.Objects[object.ObjectIndex];
-        const content::voxel::VoxelSurface surface =
-            content::voxel::ResolveVoxelSurface(grid.Palette[object.Material - 1]);
-        CHECK(math::Length(snapshot.Scene.Materials[drawn.Material].Reflectance - surface.BaseColor) < 1.0e-5F);
+        const content::voxel::VoxelMaterial& entry = grid.Palette[object.Material - 1];
+        const resources::SceneTexture& texture =
+            snapshot.Scene.Textures[snapshot.Scene.Materials[drawn.Material].Texture];
+        REQUIRE(texture.Pixels.GetSize() >= content::scene_format::TEXEL_BYTES);
+        CHECK(texture.Pixels[0] == entry.Red);
+        CHECK(texture.Pixels[1] == entry.Green);
+        CHECK(texture.Pixels[2] == entry.Blue);
     }
 
     // Without the component Play still draws the grid, as a surface that nothing collides with.

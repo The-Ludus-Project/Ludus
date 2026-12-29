@@ -601,10 +601,13 @@ never passes the first contact. A query failure, which leaves the sweep unable
 to prove where the body may stop, faults the step with
 `FaultReason::ContinuousQueryFailed`.
 
-An obstacle the body already touches within the target gap at the start of
-the tick (`InitialOverlapCount`) is left to the discrete contacts while it
-stays that close, so a body resting on or sliding along a floor is not frozen
-by its own sweep.
+What the body already touches at the start of the tick (`InitialOverlapCount`)
+is left to the discrete contacts while it stays that close, so a body resting on
+or sliding along a floor is not frozen by its own sweep. Touching means within
+the gap a `Hit` can stop at, the target gap plus a quarter of it: with a
+narrower band, a tumbling body that a sweep stopped would be stopped again at
+the start of every later tick. Against a mesh the rule applies to each triangle,
+so a body sliding on a floor is still swept against a wall of the same mesh.
 
 A floor is often several meshes, such as one per voxel or terrain chunk, and the
 body does not touch the next one yet. The sweep therefore passes the poses of
@@ -615,11 +618,13 @@ that the motion stays on one side of. Four limits follow:
   The next tick's contacts push it out.
 - A body that turns more than one radian in a substep is swept against every
   triangle, so a small, fast-rolling ball can still stop for a tick at a seam
-  between two meshes.
+  between two meshes. A mesh that such a body touches is left to discrete
+  contacts as a whole.
 - The rule reads mesh triangles only. Neighbouring convex colliders, such as a
   row of static boxes, can still stop a sliding body at their seams.
-- A mesh the body touches at the start of the tick is left to discrete contacts
-  as a whole, including a wall in the same mesh as the floor.
+- A convex collider or triangle that the body touches at the start of the tick
+  is left to discrete contacts for all of the body. The far end of a long body
+  can swing through the triangle that its near end stands on.
 
 ### Sweep export and diagnostics
 
@@ -1218,6 +1223,11 @@ The continuous suite, `rigid_continuous_tests.cpp`, checks:
   every wall.
 - **Initial overlap:** a ball sunk 1 cm into a box or mesh floor and sliding at
   30 m/s is a `Miss` with one initial overlap, not frozen.
+- **Landing while turning:** a capsule that falls and tumbles onto a box or mesh
+  floor at 15 spin and speed combinations is never stopped at the start of a
+  tick, so no sweep holds it in the air.
+- **Wall of a touched mesh:** a ball that slides along a mesh floor at 20, 60 and
+  90 m/s stops at a wall of the same mesh.
 - **Angular contact:** a capsule of half height 1 m spinning 1.2 rad per tick
   passes a post between two clear endpoint poses. The sweep stops it between
   the analytic times its axis comes within the hit threshold and within the
