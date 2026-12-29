@@ -361,6 +361,8 @@ Status ReadScene(std::span<const uint8> entryBytes,
         outScene.Camera.Target = source.Camera.TargetWorld;
         outScene.Camera.Up = source.Camera.UpWorld;
         outScene.Camera.VerticalFov = source.Camera.VerticalFovRadians;
+        outScene.Camera.HasPhysicalSettings = source.Camera.HasPhysicalSettings;
+        outScene.Camera.Physical = source.Camera.Physical;
     }
     ReportEmitterSurfaces(source, inoutLog);
     return Status::Ok;

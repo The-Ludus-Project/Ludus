@@ -96,11 +96,12 @@ private:
     struct DisplaySlot final
     {
         graphics::rhi::TextureHandle Texture{};
+        /// Latest submission that used the texture: its copy or composition, or a later composition that sampled it.
         graphics::rhi::SubmissionToken Producer{};
         foundation::uint32 Width = 0;
         foundation::uint32 Height = 0;
         foundation::uint32 Readers = 0;
-        /// Producer identity of the image held by the current readers.
+        /// Latest producer identity among the current readers.
         foundation::uint64 ReadProducerOrdinal = 0;
         /// World to clip of the camera that rendered the image; meaningful when HasView is true.
         foundation::math::Matrix4 WorldToClip{};

@@ -74,7 +74,7 @@
 // opaque: what lies behind would add under a thousandth, except the Sun's disk, which a cloud must hide.
 #define LUDUS_CLOUD_WEATHER_MINIMUM_TRANSMITTANCE 0.001
 // float4 rows of the packed layer in the sky and deferred uniforms (CloudLayerUniform).
-#define LUDUS_CLOUD_LAYER_UNIFORM_ROWS 26
+#define LUDUS_CLOUD_LAYER_UNIFORM_ROWS 37
 #define LUDUS_CLOUD_MAP_SIDE 3
 #define LUDUS_CLOUD_MAP_CELLS 9
 // Midpoint samples of procedural density along a ray toward the Sun, or the Moon. A receiver's shadow ray can cross

@@ -11,6 +11,8 @@
 #include <ludus/foundation/memory/shared_ptr.hpp>
 
 #include <ludus/content/identity_records/world_query.h>
+#include <ludus/content/render_graph_format/external_input.h>
+#include <ludus/graphics/renderer/external_input.hpp>
 #include <ludus/graphics/rhi/raster.h>
 #include <ludus/runtime/render_script_staging/world_record.hpp>
 #include <ludus/runtime/world_data/session.hpp>
@@ -29,13 +31,7 @@ struct SnapshotAccess;
 
 /// First 16 bytes of every published storage buffer, written little-endian before the packed records.
 /// The count shares the allocation with the records, so a reader cannot pair one version's count with another's rows.
-struct WorldDataBufferHeader final
-{
-    uint32 ActiveCount = 0;  ///< Rows that hold records. Later rows may keep bytes of an earlier version.
-    uint32 Capacity = 0;     ///< Declared maximum rows. The buffer may hold fewer, never fewer than ActiveCount.
-    uint32 RevisionLow = 0;  ///< Low word of the record version.
-    uint32 RevisionHigh = 0; ///< High word of the record version.
-};
+using WorldDataBufferHeader = content::render_graph_format::ExternalInputHeader;
 /// Words of WorldDataBufferHeader, for shaders that read a buffer as 32-bit words.
 inline constexpr usize WORLD_DATA_HEADER_WORDS = 4;
 /// Byte offset of the first record in a published buffer.
@@ -107,7 +103,7 @@ struct WorldDataBufferView final
 ///
 /// Hold one owner per view or capture and release it after the last graph that reads it was submitted. An owner pins
 /// its buffers, so the publisher writes later versions elsewhere. Use the device owner thread.
-class WorldDataSnapshot final
+class WorldDataSnapshot final : public graphics::renderer::RenderGraphExternalInputSnapshot
 {
 public:
     /// Construct an empty snapshot. WorldDataPublisher fills the ones it publishes.
@@ -128,6 +124,10 @@ public:
     /// One record array, or an empty view with Version zero for an unknown index.
     /// @param stream Declaration index in the session.
     [[nodiscard]] WorldDataBufferView GetStream(usize stream) const noexcept;
+    /// Borrow the named graph input view of a published array. An unknown stream returns an empty view.
+    /// Pass the owning snapshot to RenderGraphExternalInput::Import to keep this storage pinned across updates.
+    [[nodiscard]] graphics::renderer::RenderGraphExternalInputView
+    GetExternalInput(usize stream) const noexcept override;
     /// One scene input. Version zero means the publisher does not require it and the host supplied none.
     /// @param input Input to read.
     [[nodiscard]] const WorldSceneInputVersion& GetSceneInput(WorldSceneInput input) const noexcept;
@@ -153,6 +153,7 @@ public:
 private:
     /// @cond INTERNAL
     friend struct internal::SnapshotAccess;
+    graphics::rhi::DeviceHandle mDevice{};
     uint64 mId = 0;
     uint64 mRevision = 0;
     usize mStreamCount = 0;

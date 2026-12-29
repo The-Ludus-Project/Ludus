@@ -455,6 +455,17 @@ void WorldSequenceTimeline::SetWorld(const WorldDocument& world,
         {
             mViewportOrNull->disconnect(this);
         }
+        if (mPreviewOrNull.isNull() == false)
+        {
+            mPreviewOrNull->disconnect(this);
+        }
+        connect(&inoutPreview, &RenderPreview::DrawableSizeChanged, this, [this]() {
+            // A physical camera fits its sensor to the viewport, so a new shape needs a new sample.
+            if (mSample.HasCamera == true && mSample.Camera.Optics != gameplay::camera::CameraOptics{})
+            {
+                samplePreview();
+            }
+        });
         connect(
             &inoutViewport,
             &PreviewViewport::ImagePresented,
@@ -1077,12 +1088,16 @@ bool WorldSequenceTimeline::trySample(uint64 tick, SequencePreviewSample& outSam
     }
     mAccepted.Adapter.MakePreview({mOverrides.GetData(), mOverrides.GetSize()}, outSample, mLimits);
     sequencer::SequenceCameraSelection selection;
-    outSample.HasCamera = sequencer::TryEvaluateSequenceCameraSelection(scene.GetPlan(), {tick}, selection) ==
-                              sequencer::SequenceStatus::Success &&
-                          sequencer::TryEvaluateSequenceCamera(scene.GetPlan().GetSequence(),
-                                                               selection.CameraBindingId,
-                                                               {tick},
-                                                               outSample.Camera) == sequencer::SequenceStatus::Success;
+    outSample.HasCamera =
+        sequencer::TryEvaluateSequenceCameraSelection(scene.GetPlan(), {tick}, selection) ==
+            sequencer::SequenceStatus::Success &&
+        sequencer::TryEvaluateSequenceCamera(scene.GetPlan().GetSequence(),
+                                             selection.CameraBindingId,
+                                             {tick},
+                                             {
+                                                 .ViewportAspect = mPreviewOrNull->GetViewportAspect(),
+                                             },
+                                             outSample.Camera) == sequencer::SequenceStatus::Success;
     return true;
 }
 

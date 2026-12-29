@@ -174,6 +174,10 @@ public:
     [[nodiscard]] static TriangleMeshCookResult
     TryCook(const TriangleMeshSource& source, const TriangleMeshCookSettings& settings, TriangleMesh& outMesh) noexcept;
 
+    /// Copy a cooked mesh and its acceleration data into independent storage at a loading barrier.
+    /// Returns InvalidArgument for an empty mesh or AllocationFailure without changing the destination.
+    [[nodiscard]] Status TryClone(TriangleMesh& outMesh) const noexcept;
+
     /// @brief Find the nearest triangle along a ray.
     ///
     /// Uses a watertight ray/triangle test, so a ray through a shared edge or vertex of adjacent triangles hits at

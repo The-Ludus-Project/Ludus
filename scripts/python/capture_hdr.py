@@ -21,7 +21,7 @@ REFERENCE_FLAGS = {
     'gpu_compute': 64, 'resampled_light': 128, 'optical': 256, 'medium': 512, 'multiple_scattering': 1024,
     'utd_connection': 2048, 'fraunhofer_connection': 4096, 'visible_spectrum': 8192, 'bidirectional': 16384,
     'utd_multiple_edge_connection': 32768, 'wave_light_sampling': 65536, 'polarimetric': 131072,
-    'light_subpaths': 262144, 'conducting_edge': 524288,
+    'light_subpaths': 262144, 'conducting_edge': 524288, 'thin_lens': 1048576,
 }
 # Flag: (at least one of these is required, none of these is allowed). Each excluded pair is listed once.
 REFERENCE_FLAG_RULES = {
@@ -41,6 +41,7 @@ REFERENCE_FLAG_RULES = {
     'polarimetric': (('optical',), ('light_subpaths',)),
     'light_subpaths': (('optical',), ('conducting_edge',)),
     'conducting_edge': (('utd_connection', 'utd_multiple_edge_connection'), ()),
+    'thin_lens': ((), ('orthographic',)),
 }
 # Reported optical setting: (value when every flag is clear, {flag: value}).
 OPTICAL_SETTINGS = {
@@ -58,7 +59,7 @@ OPTICAL_SETTINGS = {
 # depth only select an estimator of it; the scene fingerprint and camera are compared separately.
 INTEGRAL_SETTINGS = ('optical_wavelength_world', 'optical_connection', 'optical_spectrum', 'optical_polarization',
                      'optical_edge_boundary', 'medium', 'material_profile', 'max_depth', 'secondary_distance',
-                     'center_rays', 'texture_mip')
+                     'center_rays', 'texture_mip', 'thin_lens')
 # Polarimetric capture settings that change the image and have no header field.
 UNRECORDED_POLARIMETRIC_SETTINGS = ('optical_analyzer', 'optical_light_polarizer', 'optical_plate')
 
@@ -164,6 +165,16 @@ def decode(data, *, keep_pixels=True):
             raise ValueError('Invalid medium absorption, scattering, phase or boundary')
     elif medium_triangles != 0 or any(absorption) or any(scattering) or phase != 0:
         raise ValueError('Medium fields without the medium flag')
+    # Flag 1048576 marks ReferenceThinLens: FP32 aperture diameter and focus distance at 216 and 220 in world units (zero
+    # focus is infinity), the uint32 blade count at 224 and the FP32 blade rotation in radians at 228.
+    aperture, focus = struct.unpack_from('<2f', data, 216)
+    blades, rotation = struct.unpack_from('<If', data, 224)
+    if 'thin_lens' in names:
+        if not (0 < aperture < math.inf and 0 <= focus < math.inf and math.isfinite(rotation)) \
+                or (blades != 0 and not 3 <= blades <= 32):
+            raise ValueError('Invalid thin-lens aperture, focus or blades')
+    elif aperture != 0 or focus != 0 or blades != 0 or rotation != 0:
+        raise ValueError('Lens fields without the thin-lens flag')
     minimum, maximum, pixels = read_pixels(data, 16777215, keep_pixels)
     if 'partial' not in names and minimum < target:
         raise ValueError('Complete capture has uncommitted pixels')
@@ -181,6 +192,8 @@ def decode(data, *, keep_pixels=True):
                     light_sampling={1: 'uniform_area', 2: 'resampled_projected_solid_angle',
                                     3: 'resampled_form_factor', 4: 'separate_directional'}[sampler],
                     material_profile='multiple_scattering_ggx' if 'multiple_scattering' in names else 'single_scattering',
+                    thin_lens=dict(aperture_diameter_world=aperture, focus_distance_world=focus or None,
+                                   blade_count=blades, blade_rotation_radians=rotation) if 'thin_lens' in names else None,
                     **{name: name in names for name in ('center_rays', 'orthographic', 'reverse_depth', 'infinite_far',
                                                      'partial')},
                     minimum_samples=minimum, maximum_samples=maximum,

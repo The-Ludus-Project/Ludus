@@ -228,7 +228,7 @@ struct WorldPreparation::State final
         {
             Frozen = snapshot;
             Owners[slot] = Candidate.mPublication;
-            Counters.InitializationBytes += Candidate.mPublication->Bytes;
+            Counters.InitializationBytes += Candidate.mPublication->ByteSize;
         }
         return created;
     }
@@ -245,7 +245,7 @@ struct WorldPreparation::State final
         {
             .Binding = Output.Binding,
             .Buffer = Candidate.mPublication->Buffer,
-            .Size = Candidate.mPublication->Bytes,
+            .Size = Candidate.mPublication->ByteSize,
         };
         const Status status = rhi::CreateBindingSet(Device, Layout, resources, Bindings);
         if (IsAccepted(status) == true)
@@ -268,7 +268,7 @@ struct WorldPreparation::State final
             READ,
             {
                 .Access = rhi::GraphAccessMode::StorageReadWrite,
-                .Size = Candidate.mPublication->Bytes,
+                .Size = Candidate.mPublication->ByteSize,
                 .Visibility = rhi::RasterVisibility::Compute,
             },
         }};

@@ -18,7 +18,7 @@ target_sources(ludus_scene_cook PUBLIC FILE_SET public_headers TYPE HEADERS BASE
     include/ludus/content/scene_cook/best_effort_import.h include/ludus/content/scene_cook/limits.h)
 target_link_libraries(ludus_scene_cook
     PUBLIC Ludus::Content Ludus::FoundationParsingJson Ludus::FoundationGeometry Ludus::FoundationContainers Ludus::FoundationIdentity Ludus::FoundationStrings
-    PRIVATE Ludus::SceneFormat Ludus::SceneSource Ludus::ContentVoxel Ludus::FoundationMath Ludus::FoundationHash Ludus::FoundationThreading ludus_stb_image ludus_mikktspace)
+    PRIVATE Ludus::GameplayCamera Ludus::PhysicalCameraSource Ludus::SceneFormat Ludus::SceneSource Ludus::ContentVoxel Ludus::FoundationMath Ludus::FoundationHash Ludus::FoundationThreading ludus_stb_image ludus_mikktspace)
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     # Win32 file operations; the POSIX ones in native_files.cpp compile out.
     target_sources(ludus_scene_cook PRIVATE src/native_files_windows.cpp)
@@ -140,7 +140,7 @@ if(LUDUS_BUILD_TESTS)
     add_executable(ludus_best_effort_import_tests tests/best_effort_import_tests.cpp tests/mesh_compaction_tests.cpp)
     target_include_directories(ludus_best_effort_import_tests PRIVATE src)
     target_link_libraries(ludus_best_effort_import_tests PRIVATE
-        Ludus::SceneCook Ludus::SceneFormat Ludus::Resources Ludus::FoundationMath Ludus::FoundationStrings
+        Ludus::GameplayCamera Ludus::SceneCook Ludus::SceneFormat Ludus::Resources Ludus::FoundationMath Ludus::FoundationStrings
         ludus_test_files Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_best_effort_import_tests)
     ludus_enable_test_exceptions(ludus_best_effort_import_tests)
@@ -158,7 +158,7 @@ if(LUDUS_BUILD_TESTS)
         LUDUS_SCENE_IMPORT_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
         LUDUS_TEST_SCENES_DIR="${PROJECT_SOURCE_DIR}/tests/scenes")
     target_link_libraries(ludus_scene_import_tests PRIVATE
-        Ludus::SceneCook Ludus::SceneFormat Ludus::Resources Ludus::FoundationMath Ludus::FoundationStrings
+        Ludus::GameplayCamera Ludus::SceneCook Ludus::SceneFormat Ludus::Resources Ludus::FoundationMath Ludus::FoundationStrings
         Ludus::FoundationThreading Ludus::ContentVoxel ludus_voxel_golden_corpus ludus_test_files Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_scene_import_tests)
     ludus_enable_test_exceptions(ludus_scene_import_tests)
@@ -176,7 +176,7 @@ if(LUDUS_BUILD_SCENE_COOK_FUZZERS)
     target_compile_options(ludus_scene_cook PRIVATE -fsanitize=fuzzer-no-link)
     add_executable(ludus_scene_cook_pbrt_fuzzer tests/pbrt_fuzzer.cpp)
     target_include_directories(ludus_scene_cook_pbrt_fuzzer PRIVATE src)
-    target_link_libraries(ludus_scene_cook_pbrt_fuzzer PRIVATE Ludus::SceneCook Ludus::FoundationMath)
+    target_link_libraries(ludus_scene_cook_pbrt_fuzzer PRIVATE Ludus::GameplayCamera Ludus::SceneCook Ludus::FoundationMath)
     ludus_apply_project_defaults(ludus_scene_cook_pbrt_fuzzer)
     target_compile_options(ludus_scene_cook_pbrt_fuzzer PRIVATE -fsanitize=fuzzer,address,undefined)
     target_link_options(ludus_scene_cook_pbrt_fuzzer PRIVATE -fsanitize=fuzzer,address,undefined)
@@ -184,7 +184,7 @@ if(LUDUS_BUILD_SCENE_COOK_FUZZERS)
     # glTF/GLB and OBJ front-ends, HDR/EXR/JPEG decoders and tangent generation.
     add_executable(ludus_scene_cook_import_fuzzer tests/scene_import_fuzzer.cpp)
     target_include_directories(ludus_scene_cook_import_fuzzer PRIVATE src)
-    target_link_libraries(ludus_scene_cook_import_fuzzer PRIVATE Ludus::SceneCook Ludus::FoundationMath)
+    target_link_libraries(ludus_scene_cook_import_fuzzer PRIVATE Ludus::GameplayCamera Ludus::SceneCook Ludus::FoundationMath)
     ludus_apply_project_defaults(ludus_scene_cook_import_fuzzer)
     target_compile_options(ludus_scene_cook_import_fuzzer PRIVATE -fsanitize=fuzzer,address,undefined)
     target_link_options(ludus_scene_cook_import_fuzzer PRIVATE -fsanitize=fuzzer,address,undefined)

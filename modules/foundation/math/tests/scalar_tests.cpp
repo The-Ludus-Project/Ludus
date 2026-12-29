@@ -115,6 +115,11 @@ TEST_CASE("TryApproachExponential decay behaviour", "[math][scalar]")
 
 TEST_CASE("Double scalar exponential and rounding preserve mathematical direction", "[math][scalar]")
 {
+    CHECK(Log2(8.0) == 3.0);
+    CHECK(Log2(0.125) == -3.0);
+    CHECK(Exp2(-4.0) == 0.0625);
+    CHECK(std::abs(Exp2(Log2(6400.0)) - 6400.0) < 1e-9);
+    CHECK(IsNaN(Log2(-1.0)) == true);
     CHECK(Exp(0.0) == 1.0);
     CHECK(std::abs(Exp(-1.0) - 0.36787944117144233) < 1e-15);
     CHECK(Floor(-1.25) == -2.0);

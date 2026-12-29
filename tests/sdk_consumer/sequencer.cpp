@@ -106,6 +106,31 @@ bool ExerciseInstalledCameraRail() noexcept
            sample.Camera.Lens == direct.Camera.Lens;
 }
 
+// An f-number pull from f/2 to f/8 passes f/4 halfway: equal times are equal stops.
+bool ExerciseInstalledLensTrack() noexcept
+{
+    using namespace ludus::gameplay::sequencer;
+    namespace camera = ludus::gameplay::camera;
+    constexpr ludus::foundation::float32 APERTURE_WORLD = 0.0125F;
+    constexpr ludus::foundation::float32 APERTURE_TOLERANCE = 1.0e-6F;
+    const ludus::foundation::StaticArray<SequenceOpticsKey, 2> stops{
+        SequenceOpticsKey{ .Tick = 0, .Value = 2 },
+        SequenceOpticsKey{ .Tick = 2, .Value = 8 }, // ludus-style: magic-number f/8, two stops of two from f/2
+    };
+    SequenceCameraTrack track{ .BindingId = 1, .HasPhysicalSettings = true };
+    track.BaseSample.Lens = { .Projection = camera::CameraProjection::PerspectiveInfinite, .NearPlane = 0.5F };
+    track.Physical.Lens.Authority = camera::CameraFieldOfViewAuthority::FocalLength;
+    track.Physical.Lens.VerticalFov = 0;
+    track.Physical.Lens.FocalLengthMillimetres = 50; // ludus-style: magic-number a 50 mm lens
+    track.Physical.Effects.DepthOfField = camera::CameraEffectPolicy::Physical;
+    track.FNumberKeys = {stops.GetData(), stops.GetSize()};
+    PreparedSequence sequence;
+    camera::CameraSample sample;
+    return TryPrepareSequence({ .Cameras = {&track, 1} }, {}, sequence) == SequenceStatus::Success &&
+           TryEvaluateSequenceCamera(sequence, 1, { .Tick = 1 }, sample) == SequenceStatus::Success &&
+           ludus::foundation::math::Abs(sample.Optics.ApertureDiameter - APERTURE_WORLD) <= APERTURE_TOLERANCE;
+}
+
 /// A moved parent carries its untracked child, halfway between two keys.
 bool ExerciseInstalledSceneExtraction() noexcept
 {
@@ -185,5 +210,5 @@ bool ExerciseInstalledSequencer() noexcept
     return TryEvaluateSequenceCamera(sequence, 1, time, sample) == SequenceStatus::Success &&
            sequence.GetCameraCount() == 1 && sample.Pose.Position.X == position.PositionWorld.X &&
            sample.Pose.Position.Y == 2 && sample.Pose.Position.Z == 3 && ExerciseInstalledCameraRail() == true &&
-           ExerciseInstalledSceneExtraction() == true;
+           ExerciseInstalledLensTrack() == true && ExerciseInstalledSceneExtraction() == true;
 }

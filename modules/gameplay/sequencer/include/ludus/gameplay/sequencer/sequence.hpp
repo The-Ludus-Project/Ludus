@@ -6,6 +6,7 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
+#include <ludus/gameplay/camera/physical_camera.hpp>
 #include <ludus/gameplay/sequencer/time.hpp>
 
 namespace ludus::gameplay::sequencer
@@ -67,6 +68,18 @@ struct SequenceLensKey final
     SequenceInterpolation Interpolation = SequenceInterpolation::Linear; ///< A projection-kind change requires Step.
 };
 
+/// One value of a physical camera channel: a focal length in millimetres, an f-number, an exposure time in seconds, an
+/// ISO speed or a focus distance in world units.
+struct SequenceOpticsKey final
+{
+    foundation::uint64 Tick = 0;   ///< Nonnegative authored time, strictly increasing within its channel.
+    foundation::float32 Value = 1; ///< Positive value that the base settings accept; ignored when IsInfinite.
+    bool IsInfinite = false;       ///< Focus-distance keys only: focus at infinity.
+    /// Outgoing span kind. A Linear focus span is linear in dioptres (reciprocal distance), so it may start or end at
+    /// infinity; every other channel is linear in log2, so equal times are equal stops or zoom ratios.
+    SequenceInterpolation Interpolation = SequenceInterpolation::Linear;
+};
+
 /// Borrowed source channels for one resolved object binding. Empty channels keep the base value.
 /// The adapter owns durable World/source identity resolution and parent composition;
 /// BindingId is a nonzero sequence-local identity, never a persisted runtime handle.
@@ -86,6 +99,10 @@ struct SequenceObjectTrack final
 };
 
 /// Borrowed source channels for one unparented sequence camera; absent channels keep BaseSample.
+///
+/// With physical settings the lens and optics of every sample are resolved from Physical and the optics channels, so
+/// LensKeys must be empty; BaseSample.Lens supplies the perspective projection and clip planes. Without them the optics
+/// channels must be empty.
 struct SequenceCameraTrack final
 {
     foundation::uint64 BindingId = 0;  ///< Unique nonzero identity across both object and camera groups.
@@ -96,6 +113,20 @@ struct SequenceCameraTrack final
     foundation::BorrowedView<const SequenceRotationKey> RotationKeys{nullptr, 0};
     /// Complete lens values.
     foundation::BorrowedView<const SequenceLensKey> LensKeys{nullptr, 0};
+    /// Whether Physical and the optics channels define the lens.
+    bool HasPhysicalSettings = false;
+    /// Valid base settings when HasPhysicalSettings; each optics channel replaces one of them.
+    camera::PhysicalCameraSettings Physical{};
+    /// Focal lengths in millimetres; Physical must author a focal length.
+    foundation::BorrowedView<const SequenceOpticsKey> FocalLengthKeys{nullptr, 0};
+    /// F-numbers.
+    foundation::BorrowedView<const SequenceOpticsKey> FNumberKeys{nullptr, 0};
+    /// Exposure times in seconds; Physical must author an exposure time rather than a shutter angle.
+    foundation::BorrowedView<const SequenceOpticsKey> ExposureTimeKeys{nullptr, 0};
+    /// ISO speeds.
+    foundation::BorrowedView<const SequenceOpticsKey> IsoKeys{nullptr, 0};
+    /// Focus distances in world units, or infinity.
+    foundation::BorrowedView<const SequenceOpticsKey> FocusDistanceKeys{nullptr, 0};
 };
 
 /// Source tracks borrowed only until TryPrepareSequence returns. At least one group is required.
@@ -163,6 +194,7 @@ private:
     friend SequenceStatus TryEvaluateSequenceCamera(const PreparedSequence& sequence,
                                                     foundation::uint64 bindingId,
                                                     SequenceTime time,
+                                                    const camera::PhysicalCameraView& view,
                                                     camera::CameraSample& outSample) noexcept;
     foundation::UniquePtr<detail::SequenceStorage> mStorage;
 };
@@ -193,7 +225,22 @@ TryPrepareSequence(const SequenceSource& source, const SequenceLimits& limits, P
 
 /// Sample one rigid camera's pose/lens at an absolute time; retain BaseSample's metadata.
 /// Uses the same boundary/ownership rules as TryEvaluateSequenceObject. Position remains float64.
+/// A camera with physical settings resolves its lens and optics for the view from the sampled settings.
 /// The caller owns shot selection, history/cut revisions, presentation counters and scene publication.
+/// @param sequence Prepared immutable owner retained for the call.
+/// @param bindingId Nonzero camera binding identity.
+/// @param time Nonnegative proper-fraction authored ticks.
+/// @param view Viewport aspect and optional meter reading; read only by cameras with physical settings.
+/// @param outSample Replaced only on Success; a numerically invalid interpolated lens preserves it.
+/// @return Success, Unprepared, MissingBinding, InvalidArgument or OutOfRange. Allocation-free.
+[[nodiscard]] SequenceStatus TryEvaluateSequenceCamera(const PreparedSequence& sequence,
+                                                       foundation::uint64 bindingId,
+                                                       SequenceTime time,
+                                                       const camera::PhysicalCameraView& view,
+                                                       camera::CameraSample& outSample) noexcept;
+
+/// Sample one camera for the default view: a DEFAULT_CAMERA_VIEWPORT_ASPECT viewport without a meter reading. A caller
+/// that draws a camera with physical settings at another aspect passes its view instead.
 /// @param sequence Prepared immutable owner retained for the call.
 /// @param bindingId Nonzero camera binding identity.
 /// @param time Nonnegative proper-fraction authored ticks.

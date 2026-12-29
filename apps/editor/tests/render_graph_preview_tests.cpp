@@ -5,6 +5,7 @@
 // drawable view as documented, and that preview pixels equal the live path's pixels. Hosts
 // without a GPU adapter skip; this is not native Qt presentation evidence.
 #include "../../../tests/scenes/materials/normal_minification/sweep.h"
+#include "../../../tests/sdk_consumer/fog_partition.h"
 #include "../../../tests/sdk_consumer/foliage_scene.h"
 #include "../../../tests/sdk_consumer/l0_scene.h"
 #include "../../../tests/sdk_consumer/scene_lifecycle.h"
@@ -9719,7 +9720,7 @@ TEST_CASE("Viewport Work Light follows the live camera without entering the scen
     // Moving the camera beyond the light's range leaves the test triangle dark even with Work Light on.
     const uint64 litRevision = graph->GetPresentedRevision();
     constexpr float32 DISTANCE_BEYOND_WORK_LIGHT_METRES = 24;
-    source.SetFocusDistance(DISTANCE_BEYOND_WORK_LIGHT_METRES);
+    source.SetOrbitDistance(DISTANCE_BEYOND_WORK_LIGHT_METRES);
     REQUIRE(waitForRevision(litRevision) == true);
     const QImage distant = graph->GetImage();
     const uint64 distantRevision = graph->GetPresentedRevision();
@@ -10111,6 +10112,9 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
             hasClouds == true ? QJsonValue(tests::MakeGoldenWorldClimate()) : QJsonValue(QJsonValue::Undefined);
         REQUIRE(document.SetClimate(climate, error) == true);
         atmosphere.insert(QStringLiteral("clouds"), false);
+        atmosphere.insert(QStringLiteral("localFog"), hasClouds == true ? 0.1 : 0.0);
+        atmosphere.insert(QStringLiteral("fogVolume"), cubeId);
+        atmosphere.insert(QStringLiteral("climateFog"), hasClouds);
         components.insert(atmosphereComponent, atmosphere);
         REQUIRE(document.Edit(atmosphereId, components, entity.value(QStringLiteral("name")).toString(), error) ==
                 true);
@@ -10166,6 +10170,7 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     // Thanks to Fan Lei et al., "GeoLinter: A Linting Framework for Choropleth Maps", IEEE TVCG 30(2), 2024,
     // https://arxiv.org/abs/2310.13707. This fixture checks the warning's diagnosis and applies its suggested repair.
     CHECK(forwardWarning.contains(QStringLiteral("Cloud layer")) == true);
+    CHECK(forwardWarning.contains(QStringLiteral("Height and local fog")) == true);
     CHECK(forwardWarning.contains(QStringLiteral("Force raster")) == true);
     renderer::WorldFeatureSupport support{};
     REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::CloudLayer, support) == true);
@@ -10201,6 +10206,9 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     CHECK(preview.CanSwitchToRasterFallback() == false);
     renderer::ViewDescription restored;
     REQUIRE(preview.TryGetPresentedView(restored) == true);
+    CHECK(restored.Atmosphere.Fog.LocalExtinctionPerMetre == 0.1F);
+    CHECK(restored.Atmosphere.Fog.Volume.HalfSizeWorld.X > 0);
+    CHECK(restored.Atmosphere.Fog.ShouldUseClimate == true);
     CHECK(restored.Atmosphere.Clouds.Weather.Map == authoredMap);
     CHECK(restored.Atmosphere.Clouds.Weather.Erosion > 0);
 
@@ -11336,10 +11344,14 @@ TEST_CASE("Graph display frames draw the selection outline on the GPU and move i
     rhi::NativeDeviceLease nativeLease;
     REQUIRE(rhi::AcquireNativeDevice(device.Device, nativeLease) == rhi::RasterStatus::Ready);
     ViewportFrameRead cleanRead;
+    ViewportFrameRead restoredRead;
     const QScopeGuard releaseNativeRead([&]() {
-        if (cleanRead.Token != 0)
+        for (ViewportFrameRead* read : {&cleanRead, &restoredRead})
         {
-            display.DrainFrameRead(cleanRead);
+            if (read->Token != 0)
+            {
+                display.DrainFrameRead(*read);
+            }
         }
         static_cast<void>(rhi::ReleaseNativeDevice(nativeLease));
     });
@@ -11380,9 +11392,15 @@ TEST_CASE("Graph display frames draw the selection outline on the GPU and move i
     const uint64 movedSerial = display.GetLatestSerial();
     display.ClearSelectionOutline();
     REQUIRE(TickUntil(preview, [&]() { return display.GetLatestSerial() > movedSerial; }) == true);
-    // Qt can still hold a read of the clean snapshot from before the outline was shown.
+    // Qt can still hold a read of the clean snapshot from before the outline was shown, and takes another to show it
+    // again. The compositions sampled that snapshot in between, so its last submission is no longer its copy.
+    REQUIRE(display.TakeFrameRead(nativeLease, native.Identity, restoredRead) == rhi::RasterStatus::Ready);
+    CHECK(restoredRead.Slot == cleanRead.Slot);
+    CHECK(restoredRead.Token == display.GetLatestSerial());
     display.DrainFrameRead(cleanRead);
     CHECK(cleanRead.Token == 0);
+    display.DrainFrameRead(restoredRead);
+    CHECK(restoredRead.Token == 0);
     QImage restored;
     readShown(restored);
     CHECK(restored == clean);
@@ -11635,6 +11653,185 @@ TEST_CASE("The selected World viewport renders its authored Atmosphere entity",
     CHECK(graphViewOrNull->GetImage() != below);
     world.StopPreview();
     rendererWorkspace.SetPreviewSource(nullptr);
+    rhi::Shutdown();
+}
+
+TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport resize",
+          "[editor][render-graph][world-graph][atmosphere][fog]")
+{
+    rhi::Shutdown();
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString relative = QStringLiteral("fog-window.world.json");
+    const QString file = project.filePath(relative);
+    REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/fixtures/first_play/fog-window.world.json"),
+                        file) == true);
+    const QString output = qEnvironmentVariable("LUDUS_EDITOR_FOG_CAPTURE", project.path());
+    REQUIRE(QDir().mkpath(output) == true);
+    QString error;
+    const bool isPrepared = PrepareSavedPlayableWorld(project.path(),
+                                                      relative,
+                                                      QStringLiteral("raster"),
+                                                      QDir(output).filePath(QStringLiteral("window.luplay")),
+                                                      error);
+    INFO(error.toStdString());
+    REQUIRE(isPrepared == true);
+    RendererWorkspace workspace({});
+    WorldWorkspace world;
+    world.UseProjectGraph(workspace);
+    RenderPreview& source = world.GetRenderPreview();
+    workspace.SetPreviewSource(&source);
+    QObject::connect(&world, &WorldWorkspace::RenderPreviewChanged, &workspace, [&]() {
+        workspace.SetPreviewSource(&source);
+    });
+    workspace.EnableWorldRendering();
+    workspace.SetProject(project.path(), 1);
+    world.SetProject(project.path(), 1);
+    world.resize(1000, 700);
+    world.show();
+    REQUIRE(world.Open(QFileInfo(file).canonicalFilePath()) == true);
+    world.ResumePreview();
+    PreviewViewport* viewportOrNull = world.findChild<PreviewViewport*>(QStringLiteral("worldViewport"));
+    REQUIRE(viewportOrNull != nullptr);
+    RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(graphOrNull != nullptr);
+    QComboBox* sizeOrNull = viewportOrNull->findChild<QComboBox*>(QStringLiteral("viewportSize"));
+    REQUIRE(sizeOrNull != nullptr);
+    // Like the other native viewport journeys, service Qt Quick even when the test window is occluded.
+    // An idle display link can otherwise leave both presentation and the asynchronous grab waiting.
+    const auto waitForFrame = [&](const auto& isReady) {
+        constexpr int32 TIMEOUT_MILLISECONDS = LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS * 1000;
+        constexpr int32 DRAW_INTERVAL_MILLISECONDS = 100;
+        qint64 nextDraw = DRAW_INTERVAL_MILLISECONDS;
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            QTest::qWait(1);
+            workspace.ServicePreview();
+            if (graphOrNull->HasGpuFrame() == true && timer.elapsed() >= nextDraw)
+            {
+                QQuickWindow* windowOrNull = FindLiveViewportWindowOrNull();
+                if (windowOrNull != nullptr)
+                {
+                    static_cast<void>(windowOrNull->grabWindow());
+                }
+                nextDraw = timer.elapsed() + DRAW_INTERVAL_MILLISECONDS;
+            }
+        }
+        return isReady();
+    };
+    REQUIRE(waitForFrame([&]() { return source.HasDevice() == true && source.Scene().Identity.isEmpty() == false; }) ==
+            true);
+    source.SetExposureMode(ViewportExposureMode::Graph);
+    const auto capture = [&](const QString& name,
+                             int32 eyeZ,
+                             const QString& size,
+                             int32 height,
+                             float32 extinction = 0,
+                             float32 stride = 0,
+                             const ludus::testing::FogProbe* probeOrNull = nullptr) {
+        const int32 index = sizeOrNull->findText(size);
+        REQUIRE(index >= 0);
+        const uint64 revision = graphOrNull->GetPresentedRevision();
+        if (stride > 0 || probeOrNull != nullptr)
+        {
+            RenderScene control = source.MakeSequencePreviewScene();
+            if (probeOrNull != nullptr)
+            {
+                probeOrNull->Apply(control.Atmosphere);
+            }
+            else
+            {
+                ludus::testing::SetFogPartition(control.Atmosphere, extinction, stride);
+            }
+            // A saved edit normally changes the scene identity. These synthetic controls share its assets.
+            control.Identity = name.toUtf8();
+            REQUIRE(source.SetScene(control) == true);
+        }
+        sizeOrNull->setCurrentIndex(index);
+        QJsonObject navigation = source.Navigation();
+        navigation.insert(QStringLiteral("camera"), QString{});
+        const float32 x = probeOrNull == nullptr ? 0 : probeOrNull->EyeX;
+        const float32 halfAngle = probeOrNull == nullptr ? 0 : std::asin(probeOrNull->Sine) * 0.5F;
+        navigation.insert(QStringLiteral("eyeX"), static_cast<float64>(x));
+        navigation.insert(QStringLiteral("eyeY"), 2);
+        navigation.insert(QStringLiteral("eyeZ"), eyeZ);
+        navigation.insert(QStringLiteral("rotationX"), static_cast<float64>(std::sin(halfAngle)));
+        navigation.insert(QStringLiteral("rotationY"), 0);
+        navigation.insert(QStringLiteral("rotationZ"), 0);
+        navigation.insert(QStringLiteral("rotationW"), static_cast<float64>(std::cos(halfAngle)));
+        source.RestoreNavigation(navigation);
+        renderer::ViewDescription view;
+        const auto hasPresented = [&]() {
+            return graphOrNull->GetPresentedRevision() > revision && graphOrNull->TryGetPresentedView(view) == true &&
+                   view.CameraPosition.Z == static_cast<float32>(eyeZ) && view.CameraPosition.Y == 2 &&
+                   view.Atmosphere.Fog.MinimumLocalStepMetres == stride && view.CameraPosition.X == x &&
+                   (stride > 0 || probeOrNull != nullptr ? view.Atmosphere.Fog.LocalExtinctionPerMetre == extinction
+                                                         : view.Atmosphere.Fog.LocalExtinctionPerMetre > 0) &&
+                   (graphOrNull->HasGpuFrame() == true ? viewportOrNull->GetPresentedGraphFrameSerial() ==
+                                                             graphOrNull->GetDisplayFrames().GetLatestSerial()
+                                                       : graphOrNull->GetImage().height() == height);
+        };
+        const bool isPresented = waitForFrame(hasPresented);
+        CAPTURE(revision,
+                graphOrNull->GetPresentedRevision(),
+                viewportOrNull->GetPresentedGraphFrameSerial(),
+                graphOrNull->GetDisplayFrames().GetLatestSerial());
+        INFO(graphOrNull->GetStatus().toStdString());
+        INFO(workspace.GetRenderProblem().toStdString());
+        REQUIRE(isPresented == true);
+        if (stride == 0 && probeOrNull == nullptr)
+        {
+            CHECK(view.Atmosphere.Fog.LightRangeMetres == 16);
+            CHECK(view.Atmosphere.Fog.SecondBlocker.HalfSizeWorld.Z > 0);
+        }
+        CHECK(graphOrNull->GetUnrenderedWorldFeatures() == 0);
+        const QString path = QDir(output).filePath(name);
+        REQUIRE(viewportOrNull->SaveScreenshot(path, error) == true);
+        REQUIRE(waitForFrame([&]() { return viewportOrNull->IsTakingScreenshot() == false; }) == true);
+        INFO(viewportOrNull->GetScreenshotError().toStdString());
+        REQUIRE(viewportOrNull->GetScreenshotError().isEmpty() == true);
+        REQUIRE(viewportOrNull->GetScreenshotPath() == path);
+        const QImage image(path);
+        REQUIRE(image.height() == height);
+        return image;
+    };
+    const QImage window = capture(QStringLiteral("window.png"), 0, QStringLiteral("720p"), 720);
+    const QImage exterior = capture(QStringLiteral("exterior.png"), -5, QStringLiteral("1080p"), 1080);
+    CHECK(exterior.pixelColor(exterior.width() / 2, exterior.height() / 2) !=
+          window.pixelColor(window.width() / 2, window.height() / 2));
+    CHECK(capture(QStringLiteral("returned.png"), 0, QStringLiteral("720p"), 720) == window);
+    for (const float32 extinction : {0.0F, 0.00001F, 0.15F, 2.0F})
+    {
+        int32 first = 0;
+        for (const float32 stride : {7.0F, 1.0F, 2.0F})
+        {
+            const QString path = QStringLiteral("partition-%1-%2.png")
+                                     .arg(static_cast<float64>(extinction))
+                                     .arg(static_cast<float64>(stride));
+            const QImage image = capture(path, 0, QStringLiteral("720p"), 720, extinction, stride);
+            const int32 green = image.pixelColor(image.width() / 2, image.height() / 2).green();
+            if (stride == 7)
+            {
+                first = green;
+            }
+            CAPTURE(extinction, stride, first, green);
+            CHECK(std::abs(first - green) <= 1);
+        }
+    }
+    if (qEnvironmentVariableIsSet("LUDUS_EDITOR_FOG_CAPTURE") == true)
+    {
+        int32 index = 0;
+        const auto captureProbe = [&](const ludus::testing::FogProbe& probe) {
+            const QString path = QStringLiteral("probe-%1.png").arg(++index);
+            const QImage image = capture(path, probe.EyeZ, QStringLiteral("720p"), 720, probe.Extinction, 0, &probe);
+            return image.isNull() == false;
+        };
+        REQUIRE(ludus::testing::CheckFogProbes(captureProbe) == true);
+    }
+    world.StopPreview();
+    workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();
 }
 

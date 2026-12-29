@@ -6,6 +6,8 @@
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/viewport_object_interaction.h"
+#include "internal/world_camera.h"
+#include "internal/world_camera_panel.h"
 #include "internal/world_play_behavior.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
@@ -42,7 +44,9 @@ using namespace foundation;
 namespace
 {
 constexpr int32 AXIS_COUNT = ViewportObjectInteraction::AXIS_COUNT;
-}
+/// Significant digits of a picked focus distance in its status message.
+constexpr int32 FOCUS_STATUS_DIGITS = 4;
+} // namespace
 void WorldWorkspace::setSwitchLightPickOwner(const QString& entity)
 {
     if (mSwitchPickOwner == entity)
@@ -131,7 +135,22 @@ void WorldWorkspace::bindViewportInteraction()
                 &WorldWorkspace::commitViewportPlacement);
     }
     // Only the scene viewport shows a level, so only it can store a start view.
-    connect(&Scene_->GetViewport().GetStartViewSaveAction(), &QAction::triggered, this, &WorldWorkspace::saveStartView);
+    PreviewViewport& sceneViewport = Scene_->GetViewport();
+    connect(&sceneViewport.GetStartViewSaveAction(), &QAction::triggered, this, &WorldWorkspace::saveStartView);
+    connect(&sceneViewport.GetFocusPickAction(), &QAction::triggered, this, &WorldWorkspace::beginFocusPick);
+    connect(&sceneViewport, &PreviewViewport::FocusPickFinished, this, &WorldWorkspace::finishFocusPick);
+    connect(mCameraPanel, &WorldCameraPanel::StartViewRequested, this, &WorldWorkspace::saveStartView);
+    connect(mCameraPanel, &WorldCameraPanel::FocusPickRequested, this, &WorldWorkspace::beginFocusPick);
+    connect(mCameraPanel,
+            &WorldCameraPanel::SettingsEdited,
+            this,
+            [this](const gameplay::camera::PhysicalCameraSettings& settings) {
+                applyCameraSettings(settings, QStringLiteral("Camera updated. Undo is available."));
+            });
+    RenderPreview& scenePreview = Scene_->GetRenderPreview();
+    connect(&scenePreview, &RenderPreview::DrawableSizeChanged, mCameraPanel, [this, &scenePreview]() {
+        mCameraPanel->SetViewportAspect(scenePreview.GetViewportAspect());
+    });
 }
 bool WorldWorkspace::eventFilter(QObject* watched, QEvent* event)
 {
@@ -460,6 +479,9 @@ void WorldWorkspace::updateViewportInteraction()
     QAction& saveStartView = Scene_->GetViewport().GetStartViewSaveAction();
     saveStartView.setVisible(Document_.Loaded() == true && Document_.Draft().contains(QStringLiteral("scene")) == true);
     saveStartView.setEnabled(Pending_ == false && SceneBusy() == false);
+    QAction& focusPick = Scene_->GetViewport().GetFocusPickAction();
+    focusPick.setVisible(saveStartView.isVisible());
+    focusPick.setEnabled(saveStartView.isEnabled());
     applyTerrainInteraction();
     const bool hasSelectedPlayer =
         mSelectedEntities.size() == 1 && HasWorldFirstPersonPlayer(Document_, Selected_) == true;
@@ -874,14 +896,119 @@ void WorldWorkspace::saveStartView()
                                "field of view."));
         return;
     }
+    // The new view keeps the camera's lens, focus and exposure settings; only its framing changes.
+    PreviewStartView stored;
+    if (TryParseStartView(Document_.SceneLevel().value(QStringLiteral("camera")).toObject(), stored) == true &&
+        stored.HasPhysicalSettings == true)
+    {
+        SetPhysicalCamera(
+            MatchPhysicalCameraFov(stored.Physical, view.VerticalFov, Scene_->GetRenderPreview().GetViewportAspect()),
+            view);
+    }
     QString error;
     if (Document_.SetSceneStartView(MakeStartViewJson(view), error) == false)
     {
         Changed(error);
         return;
     }
+    renderCamera();
     Snapshot();
     Changed(QStringLiteral("Start view set. The World opens here; Undo restores the previous start view and Save "
                            "World keeps it."));
+}
+
+void WorldWorkspace::renderCamera()
+{
+    const QJsonObject level = Document_.SceneLevel();
+    PreviewStartView view;
+    WorldCameraAvailability availability = WorldCameraAvailability::NoScene;
+    if (Document_.Loaded() == true && level.isEmpty() == false)
+    {
+        const bool hasCamera = TryParseStartView(level.value(QStringLiteral("camera")).toObject(), view);
+        availability = hasCamera == true ? WorldCameraAvailability::Editable : WorldCameraAvailability::NoCamera;
+    }
+    mCameraPanel->SetViewportAspect(Scene_->GetRenderPreview().GetViewportAspect());
+    mCameraPanel->SetCamera(availability, view);
+}
+
+void WorldWorkspace::applyCameraSettings(const gameplay::camera::PhysicalCameraSettings& settings,
+                                         const QString& message)
+{
+    if (Pending_ == true || SceneBusy() == true)
+    {
+        mCameraPanel->ShowError(
+            QStringLiteral("Apply or discard the pending World edits and wait for the scene, then try again."));
+        return;
+    }
+    PreviewStartView view;
+    if (TryParseStartView(Document_.SceneLevel().value(QStringLiteral("camera")).toObject(), view) == false)
+    {
+        mCameraPanel->ShowError(QStringLiteral("This World's scene has no camera. Move the viewport to the view the "
+                                               "World should open at, then choose Set start view from this view in "
+                                               "its View menu."));
+        return;
+    }
+    RenderPreview& preview = Scene_->GetRenderPreview();
+    const foundation::float32 previousFov = ComputeStartViewFov(view, preview.GetViewportAspect());
+    QString error;
+    if (CheckPhysicalCamera(settings, error) == true)
+    {
+        SetPhysicalCamera(settings, view);
+        static_cast<void>(Document_.SetSceneStartView(MakeStartViewJson(view), error, "Edit Camera"));
+    }
+    if (error.isEmpty() == false)
+    {
+        mCameraPanel->ShowError(error);
+        return;
+    }
+    // Show a new field of view where the user is looking. Other settings leave navigation alone.
+    const foundation::float32 fov = ComputeStartViewFov(view, preview.GetViewportAspect());
+    if (fov != previousFov &&
+        preview.GetVisibleCameraSample().Lens.Projection != gameplay::camera::CameraProjection::OrthographicFinite)
+    {
+        preview.SetVerticalFovDegrees(foundation::math::RadiansToDegrees(fov));
+    }
+    Render();
+    Snapshot();
+    mCameraPanel->ShowStatus(message);
+    Changed(message);
+}
+
+void WorldWorkspace::beginFocusPick()
+{
+    mWorldLists->setCurrentWidget(mCameraPanel);
+    QString error;
+    PreviewStartView view;
+    if (Pending_ == true || SceneBusy() == true)
+    {
+        error = QStringLiteral("Apply or discard the pending World edits and wait for the scene, then pick again.");
+    }
+    else if (TryParseStartView(Document_.SceneLevel().value(QStringLiteral("camera")).toObject(), view) == false)
+    {
+        error = QStringLiteral("This World's scene has no camera to focus. Choose Set start view from this view in the "
+                               "viewport's View menu first.");
+    }
+    else if (Scene_->GetViewport().BeginFocusPick(error) == true)
+    {
+        mCameraPanel->ShowStatus(QStringLiteral("Click a surface in the viewport to focus on it. Esc cancels."));
+        return;
+    }
+    mCameraPanel->ShowError(error);
+    Changed(error);
+}
+
+void WorldWorkspace::finishFocusPick(foundation::float32 focusDistance, const QString& error)
+{
+    if (error.isEmpty() == false)
+    {
+        mCameraPanel->ShowError(error);
+        return;
+    }
+    gameplay::camera::PhysicalCameraSettings settings = mCameraPanel->GetSettings();
+    settings.Lens.IsFocusedAtInfinity = false;
+    settings.Lens.FocusDistance = focusDistance;
+    applyCameraSettings(settings,
+                        QStringLiteral("Focus set to %1 world units from this view. Undo is available.")
+                            .arg(static_cast<foundation::float64>(focusDistance), 0, 'g', FOCUS_STATUS_DIGITS));
 }
 } // namespace ludus::editor

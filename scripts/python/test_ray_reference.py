@@ -164,9 +164,9 @@ class ReferenceFlagTests(unittest.TestCase):
                         self.CPU | 256 | operator | 524288)
 
     def test_unknown_bits_are_named(self):
-        highest = capture_hdr.REFERENCE_FLAGS['conducting_edge']
-        hdr.decode(self.make(self.CPU | 256 | 32768 | highest))
-        self.reject('Unknown capture flags 0x100000', self.CPU | 256 | 32768 | highest | highest << 1)
+        accepted = self.CPU | 256 | 32768 | capture_hdr.REFERENCE_FLAGS['conducting_edge']
+        hdr.decode(self.make(accepted))
+        self.reject('Unknown capture flags 0x200000', accepted | max(capture_hdr.REFERENCE_FLAGS.values()) << 1)
         self.reject('Unknown capture flags 0x80000000', self.CPU | 1 << 31)
 
     def test_malformed_length_and_counts_keep_their_cause(self):
@@ -289,6 +289,30 @@ class ReferenceExportTests(unittest.TestCase):
                 struct.pack_into('<I', data, 44, flags)
                 metadata, _ = hdr.decode(data)
                 self.assertEqual(metadata['center_rays'], center_rays)
+
+    def test_thin_lens_capture_reports_its_aperture_and_focus(self):
+        thin_lens = 32 | 64 | 1048576
+        data = self.capture()
+        struct.pack_into('<I', data, 44, thin_lens)
+        struct.pack_into('<2fIf', data, 216, 0.25, 4.0, 5, 0.5)
+        metadata, _ = hdr.decode(data)
+        self.assertEqual(metadata['thin_lens'], dict(aperture_diameter_world=0.25, focus_distance_world=4.0,
+                                                     blade_count=5, blade_rotation_radians=0.5))
+        struct.pack_into('<f', data, 220, 0)
+        metadata, _ = hdr.decode(data)
+        self.assertIsNone(metadata['thin_lens']['focus_distance_world'])
+        for lens in ((0, 4, 0, 0), (-1, 4, 0, 0), (float('inf'), 4, 0, 0), (0.25, -1, 0, 0), (0.25, 4, 2, 0),
+                     (0.25, 4, 33, 0), (0.25, 4, 5, float('nan'))):
+            with self.subTest(lens=lens):
+                struct.pack_into('<2fIf', data, 216, *lens)
+                with self.assertRaises(ValueError): hdr.decode(data)
+        # The fields need the flag, and an orthographic camera has no aperture.
+        struct.pack_into('<2fIf', data, 216, 0.25, 4.0, 5, 0.5)
+        for flags in (32 | 64, thin_lens | 4):
+            with self.subTest(flags=flags):
+                struct.pack_into('<I', data, 44, flags)
+                with self.assertRaises(ValueError): hdr.decode(data)
+        self.assertIsNone(hdr.decode(self.capture())[0]['thin_lens'])
 
     def test_material_profile_flag_is_named(self):
         for flags, profile in ((96, 'single_scattering'), (1120, 'multiple_scattering_ggx'),

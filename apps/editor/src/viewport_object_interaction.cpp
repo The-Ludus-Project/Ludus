@@ -432,13 +432,17 @@ void ViewportObjectInteraction::SetTerrainFootprint(const QJsonObject& recipe)
     mTerrainBaseElevation = base;
     Q_EMIT Changed();
 }
-void ViewportObjectInteraction::SetTerrainCookedPages(const QString& key, const QList<QList<math::Vector3>>& linesMesh)
+void ViewportObjectInteraction::SetTerrainCookedPages(const QString& key,
+                                                      const QList<QList<math::Vector3>>& linesMesh,
+                                                      const TerrainProbeOverlay& probe)
 {
     const QList<QList<math::Vector3>> lines = key.isEmpty() == true ? QList<QList<math::Vector3>>{} : linesMesh;
-    if (mTerrainCookedPagesKey == key && mTerrainCookedPageLinesMesh == lines)
+    const TerrainProbeOverlay visible = key.isEmpty() == true ? TerrainProbeOverlay{} : probe;
+    if (mTerrainCookedPagesKey == key && mTerrainCookedPageLinesMesh == lines && mTerrainProbe == visible)
     {
         return;
     }
+    mTerrainProbe = visible;
     mTerrainCookedPagesKey = key;
     mTerrainCookedPageLinesMesh = lines;
     Q_EMIT Changed();
@@ -1014,6 +1018,49 @@ QString ViewportObjectInteraction::PickMesh(QPointF positionPixel, const QRectF&
 {
     math::Vector3 hitMesh;
     return pick(positionPixel, resolveFrame(outerFramePixel), hitMesh, nullptr, nullptr);
+}
+bool ViewportObjectInteraction::TryPickSurfacePoint(QPointF positionPixel,
+                                                    const QRectF& outerFramePixel,
+                                                    math::Vector3d& outPositionWorld)
+{
+    const QRectF framePixel = resolveFrame(outerFramePixel);
+    math::Vector3 hitMesh;
+    float64 distance = UNBOUNDED_PICK_DISTANCE;
+    const bool hasMesh = pick(positionPixel, framePixel, hitMesh, nullptr, nullptr, &distance).isEmpty() == false;
+    math::Matrix4 worldToClip;
+    math::Matrix4 clipToWorld;
+    math::Ray3 rayWorld;
+    if (framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false ||
+        math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success ||
+        TryMakePixelRay(clipToWorld, framePixel, positionPixel, rayWorld) == false)
+    {
+        return false;
+    }
+    AnalyticSurfacePick analytic;
+    if (TryPickAnalyticSurface(mPreviewOrNull->Scene(),
+                               rayWorld,
+                               distance,
+                               clipToWorld,
+                               analytic,
+                               mAreAnalyticSurfacesShown,
+                               mAreVoxelsShown,
+                               mAreFieldsShown) == true &&
+        // A field whose march failed is selectable but has no surface point.
+        analytic.NormalWorld != math::Vector3d{})
+    {
+        outPositionWorld = analytic.PositionWorld;
+        return true;
+    }
+    if (hasMesh == false)
+    {
+        return false;
+    }
+    outPositionWorld = {
+        static_cast<float64>(rayWorld.Origin.X) + static_cast<float64>(rayWorld.Direction.X) * distance,
+        static_cast<float64>(rayWorld.Origin.Y) + static_cast<float64>(rayWorld.Direction.Y) * distance,
+        static_cast<float64>(rayWorld.Origin.Z) + static_cast<float64>(rayWorld.Direction.Z) * distance,
+    };
+    return true;
 }
 ViewportObjectInteraction::ReceiverHit ViewportObjectInteraction::PickReceiver(QPointF positionPixel,
                                                                                const QRectF& outerFramePixel,
@@ -2615,6 +2662,7 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     }
     appendTerrainFootprint(outOverlay);
     appendClimateOutlines(outOverlay);
+    appendTerrainProbe(outOverlay);
     appendTerrainLines(mTerrainCookedPagesKey, mTerrainCookedPageLinesMesh, outOverlay);
     appendTerrainLines(mTerrainWaterKey, mTerrainWaterLinesMesh, outOverlay);
     appendTerrainLines(mTerrainLandformKey, mTerrainLandformLinesMesh, outOverlay);
@@ -2678,6 +2726,44 @@ void ViewportObjectInteraction::appendTerrainBrush(ViewportObjectOverlay& inoutO
             }
             previousMesh = nextMesh;
         }
+        return;
+    }
+}
+void ViewportObjectInteraction::appendTerrainProbe(ViewportObjectOverlay& inoutOverlay) const
+{
+    if (mTerrainProbe.Readout.isEmpty() == true)
+    {
+        return;
+    }
+    for (const PreviewObject& object : mPreviewOrNull->Scene().Objects)
+    {
+        if (object.Id != mTerrainCookedPagesKey)
+        {
+            continue;
+        }
+        QPointF anchor;
+        if (project(math::TransformPoint(object.Transform, mTerrainProbe.AnchorMesh), anchor) == true)
+        {
+            if (inoutOverlay.ReadoutText.isEmpty() == true)
+            {
+                inoutOverlay.ReadoutAnchorPixel = anchor;
+                inoutOverlay.ReadoutText = mTerrainProbe.Readout;
+            }
+            if (mTerrainProbe.HasNormal == true &&
+                inoutOverlay.OutlineLinesPixel.GetSize() + PROBE_MARKER_LINES <= MAX_OUTLINE_LINES)
+            {
+                QPointF tip;
+                if (project(math::TransformPoint(object.Transform, mTerrainProbe.NormalTipMesh), tip) == false)
+                {
+                    tip = anchor;
+                }
+                for (const QLineF& line : MakeProbeMarker(anchor, tip))
+                {
+                    inoutOverlay.OutlineLinesPixel.Add(line);
+                }
+            }
+        }
+        appendLines(mTerrainProbe.LinesMesh, object.Transform, inoutOverlay);
         return;
     }
 }

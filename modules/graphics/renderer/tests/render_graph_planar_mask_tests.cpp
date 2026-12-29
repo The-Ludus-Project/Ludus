@@ -1,6 +1,7 @@
 // The planar mask and detector frame queries (issue 4166) of a graph that never calls the field estimator: raw GPU
 // records against the CPU reference and against openings written out by hand.
 
+#include "../../../../tests/sdk_consumer/planar_screen_fixture.h"
 #include "../src/internal/reference_data.h"
 #include "render_graph_record_run.h"
 #include "virtual_detector_bench.h"
@@ -159,6 +160,11 @@ CellSummary CheckCells(testing::RecordRun& inoutRun, const DetectorBench& bench)
         CHECK(record.Mapping.X == cell);
         CHECK(record.Mapping.Y == cell);
         // Membership over a sweep of the mask's local x.
+        if (cell < boundaries.Count)
+        {
+            CHECK(record.LocalAndSweep.W == boundaries.ValuesLocal[cell]);
+            CHECK(record.Mapping.W == 0);
+        }
         CHECK(record.Mapping.W ==
               (format::IsPlanarMaskOpen(boundaries, static_cast<float64>(record.LocalAndSweep.W)) == true ? 1U : 0U));
         // The closest hit of the recorded segment, which the CPU traces from the same words.
@@ -246,12 +252,23 @@ TEST_CASE("A graph of its own reads the same planar mask and detector frame as t
         const CellSummary skewed = draw(bench);
         CHECK(skewed.Open == straight.Open);
     }
+    for (const bool isCut : {false, true})
     {
+        CAPTURE(isCut);
+        renderer::PlanarMask evaluated;
+        REQUIRE(ludus::testing::screens::BuildDoubleSlit(isCut, evaluated) == true);
+        DetectorBench straight;
+        MakeRow(straight);
+        straight.AddMask(evaluated, {});
+        const CellSummary summary = draw(straight);
+        CHECK(summary.Open > 0);
+        CHECK(summary.Blocked > 0);
+        CHECK(summary.BlockedLegs == 0);
         // An unrelated half-plane behind the mask blocks some receiver legs, and a mirrored, stretched mask keeps its
         // openings (the double slit is symmetric).
         DetectorBench bench;
         MakeRow(bench);
-        bench.AddMask(testing::BENCH_DOUBLE_SLIT, {{{-1, 0, 0}, {0, 3, 0}, {0, 0, 1}}, {}});
+        bench.AddMask(evaluated, {{{-1, 0, 0}, {0, 3, 0}, {0, 0, 1}}, {}});
         bench.AddSurface(AnalyticSurfaceKind::HalfPlane, {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0.15F, 0, -0.5F}});
         testing::MoveBench(bench, testing::MakeSkewedBenchFrame());
         CHECK(draw(bench).BlockedLegs > 0);

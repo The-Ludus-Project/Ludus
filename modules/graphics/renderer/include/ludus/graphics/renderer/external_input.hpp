@@ -5,6 +5,7 @@
 
 #include <ludus/content/render_graph_format/external_input.h>
 #include <ludus/foundation/base/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/graphics/rhi/raster.h>
 
@@ -34,6 +35,38 @@ struct RenderGraphExternalInputDescription final
     /// ones are uploaded but no generated load can reach them.
     foundation::BorrowedView<const foundation::uint8> Records;
 };
+
+/// One read-only array in an immutable GPU snapshot. The storage starts with an ExternalInputHeader in little-endian
+/// order followed by the active records. ByteSize covers the actual allocation, which may hold fewer rows than
+/// Capacity.
+struct RenderGraphExternalInputView
+{
+    rhi::DeviceHandle Device{};                          ///< Device that owns Buffer.
+    rhi::BufferHandle Buffer{};                          ///< Storage held by the snapshot, never written by a graph.
+    foundation::usize ByteSize = 0;                      ///< Allocated bytes, aligned to a graph buffer word.
+    content::render_graph_format::ShaderTarget Target{}; ///< Shader target of the generated layout.
+    /// Digest from the same generated layout as Target.
+    foundation::StaticArray<foundation::uint8, content::render_graph_format::IDENTITY_BYTES> LayoutDigest{};
+    foundation::usize Stride = 0;      ///< Bytes per packed record.
+    foundation::usize Capacity = 0;    ///< Declared maximum row count.
+    foundation::usize ActiveCount = 0; ///< Rows readable through the named port.
+    foundation::uint64 Revision = 0;   ///< Nonzero record version in the header.
+    foundation::uint64 Activation = 0; ///< Nonzero producer generation within which revisions identify records.
+};
+
+/// Producer of immutable storage for RenderGraphExternalInput::Import. A shared owner must keep every reported
+/// allocation and its contents unchanged until the last release. Access and release on the device owner thread.
+class RenderGraphExternalInputSnapshot
+{
+public:
+    /// Return the array at the producer's stream index, or an empty view for an unknown index.
+    [[nodiscard]] virtual RenderGraphExternalInputView GetExternalInput(foundation::usize stream) const noexcept = 0;
+
+protected:
+    /// Destroy through the shared owner of the concrete snapshot.
+    ~RenderGraphExternalInputSnapshot() = default;
+};
+
 /// Immutable read-only GPU publication of one external input's records and their active count.
 ///
 /// The object is a shared owner: copies and every graph that binds it keep the storage alive, so a producer may replace
@@ -52,9 +85,18 @@ public:
     /// active element; OutOfMemory; otherwise the device's status. Failure keeps the previous publication.
     [[nodiscard]] rhi::RasterStatus Publish(rhi::DeviceHandle device,
                                             const RenderGraphExternalInputDescription& description) noexcept;
+    /// Share one snapshot stream without allocating another GPU buffer or uploading records.
+    /// @param snapshot Owner of the complete, immutable storage. Graphs retain it independently of this object.
+    /// @param stream Declaration index in the snapshot.
+    /// @return Ready on success. NotReady while storage is pending, InvalidDescription for an empty owner, unknown
+    /// stream or malformed view, CapacityExceeded for an oversized array, OutOfMemory or the device error otherwise.
+    /// Only Ready replaces this publication. Retry a pending import between frames.
+    [[nodiscard]] rhi::RasterStatus
+    Import(const foundation::SharedPtr<const RenderGraphExternalInputSnapshot>& snapshot,
+           foundation::usize stream) noexcept;
     /// Readiness of the uploaded storage; NotReady for an empty owner. Bind a publication only when this is Ready.
     [[nodiscard]] rhi::RasterStatus GetStatus() const noexcept;
-    /// Whether Publish succeeded for this owner, or for the owner it was copied from.
+    /// Whether Publish or Import succeeded for this owner, or for the owner it was copied from.
     [[nodiscard]] bool IsPublished() const noexcept;
     /// Records the shader may load; zero for an empty set or an empty owner.
     [[nodiscard]] foundation::usize GetActiveCount() const noexcept;
@@ -62,6 +104,8 @@ public:
     [[nodiscard]] foundation::usize GetCapacity() const noexcept;
     /// Producer revision; zero for an empty owner.
     [[nodiscard]] foundation::uint64 GetRevision() const noexcept;
+    /// Producer activation of an imported array, or zero for an empty owner or a host upload.
+    [[nodiscard]] foundation::uint64 GetActivation() const noexcept;
     /// Drop this owner's share. Graphs that bound the publication keep reading it.
     void Reset() noexcept;
 
@@ -106,5 +150,6 @@ struct RenderGraphExternalInputState final
     bool IsPlaceholder = false;                ///< Whether that publication is BindEmptyExternalInputs' empty set.
     foundation::usize ActiveCount = 0;         ///< Active records of the accepted publication.
     foundation::uint64 Revision = 0;           ///< Revision of the accepted publication; zero for a placeholder.
+    foundation::uint64 Activation = 0;         ///< Producer activation for an imported stream, zero otherwise.
 };
 } // namespace ludus::graphics::renderer

@@ -12,6 +12,7 @@
 
 #include "mesh_silhouette.h"
 #include "selection_outline_request.h"
+#include "terrain_probe_overlay.h"
 #include "viewport_analytic_surface.h"
 #include "viewport_object_overlay.h"
 #include "world_probe_volume.h"
@@ -129,7 +130,9 @@ public:
     /// Draw the page borders of a terrain's cooked revision over the preview object with this key.
     /// @param key Preview object of the terrain; empty removes the overlay.
     /// @param linesMesh Polylines in the terrain's local space, through the decoded heights on each page edge.
-    void SetTerrainCookedPages(const QString& key, const QList<QList<foundation::math::Vector3>>& linesMesh);
+    void SetTerrainCookedPages(const QString& key,
+                               const QList<QList<foundation::math::Vector3>>& linesMesh,
+                               const TerrainProbeOverlay& probe = {});
     /// Draw authored terrain water over the preview object with this key: river lines, shores and constraint markers.
     /// @param key Preview object of the terrain; empty removes the overlay.
     /// @param linesMesh Polylines in the terrain's local space.
@@ -285,6 +288,10 @@ public:
     /// Objects whose cached mesh bounds the ray misses, or reaches only beyond the nearest hit so far,
     /// skip their triangles. The cache is rebuilt once after each scene identity change.
     [[nodiscard]] QString PickMesh(QPointF positionPixel, const QRectF& framePixel);
+    /// World position of the nearest visible surface under a point: a mesh, analytic surface, voxel or distance field,
+    /// through the displayed camera. Selection is unchanged. A miss leaves outPositionWorld unchanged.
+    [[nodiscard]] bool
+    TryPickSurfacePoint(QPointF positionPixel, const QRectF& framePixel, foundation::math::Vector3d& outPositionWorld);
     enum class ReceiverHit : foundation::uint8
     {
         Miss,
@@ -400,6 +407,7 @@ private:
                      const foundation::math::Affine3& linesToWorld,
                      ViewportObjectOverlay& inoutOverlay) const;
     void appendTerrainBrush(ViewportObjectOverlay& inoutOverlay) const;
+    void appendTerrainProbe(ViewportObjectOverlay& inoutOverlay) const;
     void appendTerrainLines(const QString& key,
                             const QList<QList<foundation::math::Vector3>>& linesMesh,
                             ViewportObjectOverlay& inoutOverlay) const;
@@ -460,6 +468,7 @@ private:
     QList<QList<foundation::math::Vector3>> mClimateWindLinesWorld;
     /// The World Map's named areas, drawn like climate outlines.
     QList<ClimateOutline> mMapAreaOutlines;
+    TerrainProbeOverlay mTerrainProbe;
     QString mTerrainCookedPagesKey;
     QList<QList<foundation::math::Vector3>> mTerrainCookedPageLinesMesh;
     QString mTerrainLandformKey;

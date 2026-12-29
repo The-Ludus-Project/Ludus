@@ -6,6 +6,8 @@
 #include <ludus/content/render_graph_format/external_input.h>
 #include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/memory/shared_ptr.hpp>
+#include <ludus/graphics/renderer/external_input.hpp>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/raster.h>
 #include <ludus/graphics/rhi/rhi.h>
@@ -50,27 +52,25 @@ TrimTerminator(foundation::BorrowedView<const char> name) noexcept
     const bool isTerminated = name.IsValid() == true && name.IsEmpty() == false && name[name.GetSize() - 1] == '\0';
     return isTerminated == true ? foundation::BorrowedView<const char>{name.GetDataOrNull(), name.GetSize() - 1} : name;
 }
-/// Storage and identity of one RenderGraphExternalInput, immutable after Publish. The last owner destroys the buffer;
-/// RHI completion delays its physical release past submitted work.
-struct ExternalInputPublication final
+/// A host upload owns its buffer directly. An imported array keeps the producer's entire snapshot alive instead.
+struct ExternalInputPublication final : RenderGraphExternalInputView
 {
     ExternalInputPublication() noexcept = default;
+    ExternalInputPublication(const RenderGraphExternalInputView& view,
+                             const foundation::SharedPtr<const RenderGraphExternalInputSnapshot>& snapshot) noexcept
+        : RenderGraphExternalInputView(view), Snapshot(snapshot)
+    {
+    }
     ExternalInputPublication(const ExternalInputPublication&) = delete;
     ExternalInputPublication& operator=(const ExternalInputPublication&) = delete;
     ~ExternalInputPublication() noexcept
     {
-        static_cast<void>(rhi::Destroy(Device, Buffer));
+        if (Snapshot.Get() == nullptr)
+        {
+            static_cast<void>(rhi::Destroy(Device, Buffer));
+        }
     }
-    rhi::DeviceHandle Device{};
-    rhi::BufferHandle Buffer{};
-    /// Header and uploaded records, a multiple of RAY_BUFFER_WORD_BYTES.
-    foundation::usize Bytes = 0;
-    content::render_graph_format::ShaderTarget Target = content::render_graph_format::ShaderTarget::Spirv;
-    foundation::StaticArray<foundation::uint8, content::render_graph_format::IDENTITY_BYTES> LayoutDigest{};
-    foundation::usize Stride = 0;
-    foundation::usize Capacity = 0;
-    foundation::usize ActiveCount = 0;
-    foundation::uint64 Revision = 0;
+    foundation::SharedPtr<const RenderGraphExternalInputSnapshot> Snapshot;
     /// RenderGraph::BindEmptyExternalInputs created this empty set because the host has no producer.
     bool IsPlaceholder = false;
 };

@@ -6,6 +6,7 @@
 #include "internal/voxel_edit_session.h"
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_aperture.h"
+#include "internal/world_camera.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
 #include "internal/world_demo_support.h"
@@ -14,6 +15,7 @@
 #include "internal/world_foliage_cook.h"
 #include "internal/world_foliage_scene.h"
 #include "internal/world_planar_mask.h"
+#include "internal/world_planar_screen.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
 #include "internal/world_static_groom.h"
@@ -1041,6 +1043,8 @@ bool ReadDistanceField(const QJsonObject& values,
 }
 /// Read an analytic surface's shape, constant material and placement; its identity is the caller's.
 bool ReadAnalyticSurface(const QJsonObject& values,
+                         const QJsonValue& construction,
+                         const WorldPlanarScreens& screens,
                          const math::TransformTRS& placement,
                          PreviewAnalyticSurface& outSurface,
                          QString& outError)
@@ -1062,7 +1066,10 @@ bool ReadAnalyticSurface(const QJsonObject& values,
     else if (IsWorldPlanarMask(values) == true)
     {
         surface.Kind = rr::AnalyticSurfaceKind::PlanarMask;
-        if (ReadWorldPlanarMask(values, surface.Mask, outError) == false)
+        const bool isValid = construction.isUndefined() == true
+                                 ? ReadWorldPlanarMask(values, surface.Mask, outError)
+                                 : ReadWorldPlanarScreen(construction, screens, surface.Mask, outError);
+        if (isValid == false)
         {
             return false;
         }
@@ -1319,7 +1326,85 @@ void ApplyWorldClimateClouds(const gameplay::weather::WeatherSimulation& simulat
     if (first_person::TryApplyPlayableClouds(deck, simulation.GetCloudDisplacementWorld(), candidate) == true)
     {
         inoutAtmosphere.Clouds = candidate.Clouds;
+        inoutAtmosphere.Fog = candidate.Fog;
     }
+}
+
+bool TryExtractWorldFog(const WorldDocument& world,
+                        const QJsonObject& transformBinding,
+                        const rr::LightSelection& lights,
+                        const QJsonObject& properties,
+                        rr::FogDescription& outFog,
+                        QString& outError)
+{
+    rr::FogDescription fog;
+    fog.ShouldUseClimate = properties.value(QStringLiteral("climateFog")).toBool();
+    fog.HeightExtinctionPerMetre = static_cast<float32>(properties.value(QStringLiteral("heightFog")).toDouble());
+    fog.ScaleHeightMetres =
+        static_cast<float32>(properties.value(QStringLiteral("fogScaleHeight"))
+                                 .toDouble(static_cast<float64>(rr::FogDescription::DEFAULT_SCALE_HEIGHT_METRES)));
+    fog.LocalExtinctionPerMetre = static_cast<float32>(properties.value(QStringLiteral("localFog")).toDouble());
+    fog.Albedo = static_cast<float32>(properties.value(QStringLiteral("fogAlbedo")).toDouble(1));
+    const auto readBox = [&](const QString& key, rr::FogBox& outBox) {
+        const QString id = properties.value(key).toString();
+        if (id.isEmpty() == true)
+        {
+            return true;
+        }
+        math::TransformTRS placement;
+        QString error;
+        if (Transform(Values(world.Entity(id), transformBinding), placement, error) == false)
+        {
+            return Fail(
+                outError,
+                QStringLiteral("Select an entity with a valid Transform for Atmosphere %1. %2").arg(key, error));
+        }
+        outBox = {placement.Translation, placement.Scale * 0.5F};
+        return true;
+    };
+    if (readBox(QStringLiteral("fogVolume"), fog.Volume) == false ||
+        readBox(QStringLiteral("fogShelter"), fog.Shelter) == false ||
+        readBox(QStringLiteral("fogBlocker"), fog.Blocker) == false ||
+        readBox(QStringLiteral("fogSecondBlocker"), fog.SecondBlocker) == false)
+    {
+        return false;
+    }
+    if (fog.LocalExtinctionPerMetre > 0 && fog.Volume.HalfSizeWorld.X == 0)
+    {
+        return Fail(outError, QStringLiteral("Choose a Fog volume on the Atmosphere or set Local extinction to zero."));
+    }
+    const QString lightId = properties.value(QStringLiteral("fogLight")).toString();
+    if (lightId.isEmpty() == false)
+    {
+        const uint64 sourceId = ComputeSourceId(lightId);
+        for (usize index = 0; index < lights.Count; ++index)
+        {
+            const rr::DirectLight& light = lights.Lights[index];
+            if (light.SourceId == sourceId && light.Kind == rr::LightKind::Point)
+            {
+                fog.LightPositionWorld = light.Position;
+                fog.LightIntensity = light.Color * (light.Intensity * light.RasterIntensityMultiplier);
+                fog.LightRangeMetres = light.Range;
+                break;
+            }
+        }
+        if (fog.LightRangeMetres == 0)
+        {
+            // Disabled lights and lights on hidden fixtures are absent from AuthoredLights.
+            // Keep their fog and dry interval, with no point source until the light returns.
+            const QJsonObject light = GetAtmosphereLightValues(world.Entity(lightId), world);
+            const bool isHidden =
+                GetHiddenSceneEntityKeys(world.Draft()).contains(light.value(WORLD_LIGHT_FIXTURE_MESH).toString());
+            if (light.value(QStringLiteral("kind")).toString() != QStringLiteral("point") ||
+                (light.value(QStringLiteral("enabled")).toBool() == true && isHidden == false))
+            {
+                return Fail(outError,
+                            QStringLiteral("Choose a point light for Atmosphere Fog light or clear the reference."));
+            }
+        }
+    }
+    outFog = fog;
+    return true;
 }
 
 void ExtractWorldAtmosphere(const WorldDocument& world,
@@ -1385,6 +1470,15 @@ void ExtractWorldAtmosphere(const WorldDocument& world,
         .ShouldLightScene = true,
     };
     ExtractWorldCloudLayer(properties, placement, inoutScene.Atmosphere.Clouds);
+    if (TryExtractWorldFog(world,
+                           transformBinding,
+                           inoutScene.AuthoredLights,
+                           properties,
+                           inoutScene.Atmosphere.Fog,
+                           error) == false)
+    {
+        inoutScene.AtmosphereStatus = error;
+    }
     ApplyWorldClimateClouds(simulation, placement, inoutScene.Atmosphere);
     inoutScene.Atmosphere.Aurora =
     {
@@ -1732,7 +1826,6 @@ bool RenderScene::Load(const QString& root,
         }
         candidate.Rain = first_person::MakePlayableRain(rain, simulation);
     }
-    ExtractWorldAtmosphere(world, transform, simulation, candidate);
     bool bounds = false;
     bool hasAuthoredLighting = false;
     usize terrainVertices = 0;
@@ -2100,7 +2193,17 @@ bool RenderScene::Load(const QString& root,
                                                       "choose another Shape.")
                                            .arg(GetWorldPlanarMaskProperties().join(QStringLiteral(", "))));
                 }
-                if (ReadAnalyticSurface(values, opticalPlacement, surface, outError) == false)
+                const QJsonValue construction =
+                    hasBuiltInSchema == true && analyticBinding.value(QStringLiteral("component")).toString() ==
+                                                    GetAnalyticSurfaceComponentId()
+                        ? components.value(GetAnalyticSurfaceComponentId()).toObject().value(WORLD_PLANAR_SCREEN)
+                        : QJsonValue(QJsonValue::Undefined);
+                if (ReadAnalyticSurface(values,
+                                        construction,
+                                        world.GetPlanarScreens(),
+                                        opticalPlacement,
+                                        surface,
+                                        outError) == false)
                 {
                     return Fail(outError, name + QStringLiteral(": ") + outError);
                 }
@@ -2460,6 +2563,7 @@ bool RenderScene::Load(const QString& root,
         return Fail(outError, QStringLiteral("Invalid light color/intensity/range or conflicting source identity."));
     }
     candidate.AuthoredLights = normalized;
+    ExtractWorldAtmosphere(world, transform, simulation, candidate);
     if (rr::NormalizePanelLuminaires(luminaires.GetData(), luminaireCount, candidate.Luminaires) !=
         graphics::rhi::RasterStatus::Ready)
     {
@@ -2840,8 +2944,11 @@ bool RenderScene::DescribeSavedView(uint32 width,
 {
     EditorCameraController camera;
     if (HasStartView == false ||
-        camera.TrySetLookAt(StartView.EyeWorld, StartView.TargetWorld, StartView.UpWorld, StartView.VerticalFov) ==
-            false)
+        camera.TrySetLookAt(
+            StartView.EyeWorld,
+            StartView.TargetWorld,
+            StartView.UpWorld,
+            ComputeStartViewFov(StartView, static_cast<float32>(width) / static_cast<float32>(height))) == false)
     {
         return Fail(
             outError,
@@ -4068,7 +4175,7 @@ bool TryParseStartView(const QJsonObject& camera, PreviewStartView& outView)
     {
         return false;
     }
-    outView =
+    PreviewStartView view
     {
         .EyeWorld = vectors[0],
         .TargetWorld = vectors[1],
@@ -4077,16 +4184,28 @@ bool TryParseStartView(const QJsonObject& camera, PreviewStartView& outView)
                     static_cast<float32>(vectors[2].Z)},
         .VerticalFov = static_cast<float32>(fov.toDouble()),
     };
+    QString error;
+    if (TryReadPhysicalCamera(camera, view, error) == false)
+    {
+        return false;
+    }
+    outView = view;
     return true;
 }
 QJsonObject MakeStartViewJson(const PreviewStartView& view)
 {
-    return {{QStringLiteral("eye"), QJsonArray{view.EyeWorld.X, view.EyeWorld.Y, view.EyeWorld.Z}},
-            {QStringLiteral("target"), QJsonArray{view.TargetWorld.X, view.TargetWorld.Y, view.TargetWorld.Z}},
-            {QStringLiteral("up"),
-             QJsonArray{static_cast<float64>(view.UpWorld.X),
-                        static_cast<float64>(view.UpWorld.Y),
-                        static_cast<float64>(view.UpWorld.Z)}},
-            {QStringLiteral("fov"), static_cast<float64>(view.VerticalFov)}};
+    QJsonObject camera{
+        {QStringLiteral("eye"), QJsonArray{view.EyeWorld.X, view.EyeWorld.Y, view.EyeWorld.Z}},
+        {QStringLiteral("target"), QJsonArray{view.TargetWorld.X, view.TargetWorld.Y, view.TargetWorld.Z}},
+        {QStringLiteral("up"),
+         QJsonArray{static_cast<float64>(view.UpWorld.X),
+                    static_cast<float64>(view.UpWorld.Y),
+                    static_cast<float64>(view.UpWorld.Z)}},
+        {QStringLiteral("fov"), static_cast<float64>(view.VerticalFov)}};
+    if (view.HasPhysicalSettings == true)
+    {
+        camera.insert(QStringLiteral("physical"), MakePhysicalCameraJson(view.Physical));
+    }
+    return camera;
 }
 } // namespace ludus::editor

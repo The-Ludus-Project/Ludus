@@ -410,6 +410,62 @@ python3 scripts/python/rigid_replay_compare.py native.log wasm.log
 The optional behavioral comparison with Box3D builds separately; see
 [Comparison with Box3D](../../architecture/physics-rigid.md#comparison-with-box3d).
 
+## Bind an entity to a terrain page
+
+Use the installed `Ludus::GameplayPhysics` target and include
+`<ludus/gameplay/physics/terrain_simulation.h>`. The first binding supports
+one dynamic sphere on one solid page. Positions are metres from the page's
+minimum X and Z sample, with absolute elevation. The actor uses discrete
+contacts. Keep the sphere footprint inside the page and use low speeds.
+
+1. Cook heights with `TryCookTerrainRevision`. Give the manifest and a
+   physical page index to `TerrainStream::TryBegin`, supply the requested
+   page-pack range, and commit the generation between ticks. See the
+   [physical coverage contract](../../architecture/terrain.md#query-and-physics-contracts).
+2. In the entity registry's structural phase call
+   `TerrainSimulation::TryInstall(registry, entity, stream, page, motion)`.
+   The adapter pins the committed page while copying its triangles, feature
+   flags and hierarchy into an independent geometry store. Budget for both
+   generations during replacement. Release the stream when no other user
+   needs it. A missing physical page returns `NotResident`.
+3. In the simulation phase of each default 60 Hz `TickDriver` callback,
+   disable structural mutation, call `TryStep(registry)`, then restore the
+   structural phase. Return the step status to the driver. Pending destruction
+   or a reused entity slot rejects the tick. A page exit restores the
+   pre-step checkpoint and returns `InvalidConfiguration`.
+4. Copy `GetFrame()` after each success to record the entity, accepted
+   revision, page, tick, motion, contact count and same-build solver hash.
+   While a new revision loads, queries keep using the accepted world.
+   Install the newer committed revision at a structural barrier with the last
+   accepted motion. A failed installation preserves the old world.
+5. For hot reload, save the motion values, terrain identity and authored
+   entity key. Resolve a fresh entity and reinstall into a fresh simulation.
+   Contacts and solver caches rebuild. For exact continuation within a
+   generation use [rigid checkpoints](#checkpoint-and-replay-a-run).
+
+The installed SDK check in `tests/sdk_consumer/terrain_physics.cpp` runs the
+fixed-step loop, replays 120 ticks and reloads onto a lower page. A separate
+particle integrator uses the pinned mesh directly and stops at first contact.
+
+### Inspect a frozen sweep
+
+In the Editor open **World → Add Terrain** or edit a terrain with square
+cells. Select **Show cooked pages** and **Inspect frozen collision**. The
+inspector pauses an independent copy of the central page at tick zero.
+The sweep starts two local metres above its highest sample. The viewport
+shows the start sphere, path, first contact and projected normal. Look from
+the side to see a vertical normal. The panel identifies the accepted preview,
+terrain revision and collision epoch even while another preview is pending.
+
+Raise **End Y** to shorten the sweep. The readout gives distance to first
+contact or total distance travelled on a miss. Hiding the probe clears
+the overlay. Neither operation changes the authored World or advances Play.
+
+The Editor and SDK tests share a flat four-metre square with one-metre cells,
+zero elevation and a 0.25 m sphere at (2, 2, 2). Sweeping to Y = −1 m hits
+after 1.750 m with an upward normal. Ending at Y = 1 m misses over 1.000 m.
+A sweep outside the covered page returns `NotResident` before drawing.
+
 ## Limits
 
 Continuous collision against moving bodies is unsupported and the solver is serial. Tall stacks and large mass ratios need more

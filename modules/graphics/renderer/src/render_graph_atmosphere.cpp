@@ -513,14 +513,68 @@ bool TryResolveAtmosphereMoon(const AtmosphereDescription& atmosphere, math::Vec
     return true;
 }
 
+namespace
+{
+bool IsFogBoxValid(const FogBox& box) noexcept
+{
+    const math::Vector3 size = box.HalfSizeWorld;
+    return math::IsFinite(box.CenterWorld) == true && math::IsFinite(size) == true &&
+           ((size.X == 0 && size.Y == 0 && size.Z == 0) || (size.X > 0 && size.Y > 0 && size.Z > 0));
+}
+
+bool TryPackFog(const FogDescription& fog, math::Vector3 eyeWorld, CloudLayerUniform& inoutUniform) noexcept
+{
+    const math::Vector3 intensity = fog.LightIntensity;
+    if (math::IsFinite(fog.MinimumLocalStepMetres) == false || fog.MinimumLocalStepMetres < 0 ||
+        math::IsFinite(fog.HeightExtinctionPerMetre) == false || fog.HeightExtinctionPerMetre < 0 ||
+        math::IsFinite(fog.LocalExtinctionPerMetre) == false || fog.LocalExtinctionPerMetre < 0 ||
+        math::IsFinite(fog.ScaleHeightMetres) == false || fog.ScaleHeightMetres <= 0 ||
+        math::IsFinite(fog.Albedo) == false || fog.Albedo < 0 || fog.Albedo > 1 ||
+        math::IsFinite(fog.LightRangeMetres) == false || fog.LightRangeMetres < 0 ||
+        math::IsFinite(fog.LightPositionWorld) == false || math::IsFinite(intensity) == false || intensity.X < 0 ||
+        intensity.Y < 0 || intensity.Z < 0 || IsFogBoxValid(fog.Volume) == false ||
+        IsFogBoxValid(fog.Shelter) == false || IsFogBoxValid(fog.Blocker) == false ||
+        IsFogBoxValid(fog.SecondBlocker) == false ||
+        (fog.LocalExtinctionPerMetre > 0 && fog.Volume.HalfSizeWorld.X == 0))
+    {
+        return false;
+    }
+    const auto pack = [](math::Vector3 value, float32 scalar = 0) noexcept {
+        return math::Vector4{value.X, value.Y, value.Z, scalar};
+    };
+    inoutUniform.FogMedium = {fog.HeightExtinctionPerMetre,
+                              fog.ScaleHeightMetres,
+                              fog.LocalExtinctionPerMetre,
+                              fog.Albedo};
+    inoutUniform.FogCenterWorld = pack(fog.Volume.CenterWorld - eyeWorld);
+    inoutUniform.FogHalfSizeWorld = pack(fog.Volume.HalfSizeWorld, fog.MinimumLocalStepMetres);
+    inoutUniform.ShelterCenterWorld = pack(fog.Shelter.CenterWorld - eyeWorld);
+    inoutUniform.ShelterHalfSizeWorld = pack(fog.Shelter.HalfSizeWorld);
+    inoutUniform.BlockerCenterWorld = pack(fog.Blocker.CenterWorld - eyeWorld);
+    inoutUniform.BlockerHalfSizeWorld = pack(fog.Blocker.HalfSizeWorld);
+    inoutUniform.SecondBlockerCenterWorld = pack(fog.SecondBlocker.CenterWorld - eyeWorld);
+    inoutUniform.SecondBlockerHalfSizeWorld = pack(fog.SecondBlocker.HalfSizeWorld);
+    inoutUniform.FogLightWorld = pack(fog.LightPositionWorld - eyeWorld, fog.LightRangeMetres);
+    inoutUniform.FogLightIntensity = pack(intensity);
+    return true;
+}
+} // namespace
+
 bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
                        const ViewDescription& camera,
                        CloudLayerUniform& outUniform) noexcept
 {
     const CloudLayerDescription& clouds = atmosphere.Clouds;
+    CloudLayerUniform uniform;
+    const FogDescription& fog = atmosphere.Fog;
+    if ((fog.HeightExtinctionPerMetre != 0 || fog.LocalExtinctionPerMetre != 0) &&
+        TryPackFog(fog, camera.CameraPosition, uniform) == false)
+    {
+        return false;
+    }
     if (clouds.IsEnabled == false && atmosphere.MoonSourceId == 0)
     {
-        outUniform = {};
+        outUniform = uniform;
         return true;
     }
     math::Vector3 sunWorld;
@@ -535,7 +589,6 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
     }
     // The air and clouds share these two rows even without a cloud layer. A Moon below the camera's
     // horizon can still light high samples, so only the Sun's elevation gates the second light.
-    CloudLayerUniform uniform;
     const float64 radiusRatio = GROUND_RADIUS_METRES / (GROUND_RADIUS_METRES + altitudeMetres);
     const float64 horizonCosine = -math::Sqrt(math::Max(1 - radiusRatio * radiusRatio, 0.0));
     const bool isNight = static_cast<float64>(math::Dot(sunWorld, radialUpWorld)) < horizonCosine;
@@ -552,6 +605,7 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
         outUniform = uniform;
         return true;
     }
+    const CloudLayerUniform withoutClouds = uniform;
     math::Vector3 upWorld;
     if (IsCloudLayerValid(clouds) == false ||
         math::TryNormalize(atmosphere.SurfaceUpWorld, upWorld) != math::MathStatus::Success)
@@ -593,9 +647,7 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
         isEmptyWeather == true)
     {
         // Validate before omitting a layer, preserving clear-air lunar inputs for every pass.
-        outUniform = {};
-        outUniform.MoonWorld = uniform.MoonWorld;
-        outUniform.LunarIlluminance = uniform.LunarIlluminance;
+        outUniform = withoutClouds;
         return true;
     }
     const CloudLayerValidation& validation = clouds.Validation;

@@ -248,6 +248,34 @@ TEST_CASE("Every cook allocation failure preserves an empty or cooked mesh", "[c
     }
 }
 
+TEST_CASE("Cloning a cooked mesh preserves the destination on failure", "[collision][alloc]")
+{
+    MeshData floorData;
+    AddFloorQuad(floorData);
+    TriangleMesh destination = CookOrFail(floorData);
+    const TriangleMesh empty;
+    CHECK(empty.TryClone(destination) == Status::InvalidArgument);
+    const TriangleMesh source = CookOrFail(MakeGrid(16, nullptr));
+    for (long failedAllocation = 0;; ++failedAllocation)
+    {
+        gFailAfter = failedAllocation;
+        const Status result = source.TryClone(destination);
+        gFailAfter = -1;
+        if (result == Status::Success)
+        {
+            CHECK(failedAllocation > 0);
+            break;
+        }
+        REQUIRE(result == Status::AllocationFailure);
+        CHECK(destination.GetTriangleCount() == 2);
+        RaycastResult hit;
+        REQUIRE(destination.RaycastClosest(MakeProbeRay(), hit) == Status::Success);
+        CHECK(hit.HasHit == true);
+    }
+    CHECK(destination.GetTriangleCount() == source.GetTriangleCount());
+    CHECK(destination.GetNodeCount() == source.GetNodeCount());
+}
+
 TEST_CASE("Every hull cook allocation failure preserves an empty or cooked hull", "[collision][alloc][hull]")
 {
     const Array<Vector3> small = MakeHullPoints(0.5f);

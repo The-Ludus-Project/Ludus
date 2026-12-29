@@ -10,6 +10,7 @@
 
 #include "internal/document_history.h"
 #include "internal/light_switches.h"
+#include "internal/world_planar_screen.h"
 #include "internal/world_properties.h"
 
 #include <QByteArray>
@@ -267,10 +268,12 @@ public:
     [[nodiscard]] QJsonObject GetSharedCoating(const QString& material) const;
     /// Set the World-owned instance shared by inherited slots of this material as one undo step.
     [[nodiscard]] bool SetSharedCoating(const QString& material, const QJsonObject& coating, QString& outError);
-    /// Replace the scene level's start view (`scene.camera`: eye, target, up, fov) as one undo
+    /// Replace the scene level's start view (`scene.camera`: eye, target, up, fov and physical) as one undo
     /// step. Fails without a scene level or when the World's validation rejects the camera;
     /// failure preserves the draft and history, and an unchanged camera adds no history.
-    [[nodiscard]] bool SetSceneStartView(const QJsonObject& camera, QString& outError);
+    /// @param commandName Static text naming the step in Undo.
+    [[nodiscard]] bool
+    SetSceneStartView(const QJsonObject& camera, QString& outError, const char* commandName = "Set Start View");
     /// Imported light sources this World switches off (the root `disabled_lights` list), in
     /// canonical order. Empty for Worlds without a scene level or without disabled sources.
     [[nodiscard]] LightSwitchSet GetLightSwitches() const;
@@ -357,6 +360,11 @@ public:
     [[nodiscard]] QJsonObject MakeDraftWithoutScenePlacements() const;
     [[nodiscard]] bool
     Validate(const QJsonObject& candidate, QString& outError, QString* outInvalidEntityOrNull = nullptr) const;
+    /// Local evaluations retained with the last accepted construction edit. Always match the full construction.
+    [[nodiscard]] LUDUS_INLINE const WorldPlanarScreens& GetPlanarScreens() const noexcept
+    {
+        return mPlanarScreens;
+    }
     [[nodiscard]] QByteArray Encode() const;
     // Restored candidates must keep the open World's version and document identity.
     /// @param name Undo history name with static storage duration, such as "Paint Terrain".
@@ -370,6 +378,11 @@ public:
     ParseValue(const QJsonObject& property, const QString& text, QJsonValue& value, QString& error);
 
 private:
+    [[nodiscard]] bool validateCandidate(const QJsonObject& candidate,
+                                         QString& outError,
+                                         QString* outInvalidEntityOrNull,
+                                         WorldPlanarScreens* outScreensOrNull) const;
+    WorldPlanarScreens mPlanarScreens;
     [[nodiscard]] bool
     validateTransformParents(const QJsonArray& entities, const QString& keyMember, QString& outError) const;
     [[nodiscard]] bool commit(const QJsonObject& candidate, QString& outError, const char* name);

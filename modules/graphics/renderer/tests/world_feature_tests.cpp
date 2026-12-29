@@ -36,7 +36,8 @@ constexpr StaticArray<renderer::WorldFeature, renderer::WORLD_FEATURE_COUNT> FEA
      renderer::WorldFeature::VoxelGrids,
      renderer::WorldFeature::DistanceFields,
      renderer::WorldFeature::Foliage,
-     renderer::WorldFeature::Rain}};
+     renderer::WorldFeature::Rain,
+     renderer::WorldFeature::Fog}};
 
 renderer::AtmosphereDescription MakeAtmosphere()
 {

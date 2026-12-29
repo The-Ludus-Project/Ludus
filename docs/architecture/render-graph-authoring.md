@@ -619,7 +619,7 @@ from committed changes. WD11 [expands one entity into several elements](../devel
 before packing. WD4 [publishes the records to the GPU](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
 across frames in flight. WD5 [binds published records to named inputs](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input).
 WD6 [maps World fields and inspects live records in the Editor](../development/render-graph-authoring.md#map-world-fields-in-the-editor).
-Binding a WD4 snapshot to a named input remains planned.
+A host can [bind a snapshot by name](../development/render-graph-authoring.md#bind-a-snapshot-by-name).
 A resource grant authorizes access. A variable can name a revision, but it
 cannot carry an RHI handle into project code.
 
@@ -805,8 +805,10 @@ keeps its original bindings until its last reader finishes.
 
 **Implemented by WD5.** The package declares an external input, and the host
 [publishes its records](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input).
-A `RenderGraphExternalInput` is one immutable upload. It does not select, watch
-or patch anything: extraction and coherent multi-input publication sit above it.
+A `RenderGraphExternalInput` owns a host upload or shares an immutable snapshot.
+The renderer defines the read-only `RenderGraphExternalInputSnapshot` interface.
+The runtime implements it in `WorldDataSnapshot`, keeping extraction, patching
+and coherent multi-input publication outside the renderer.
 
 One storage buffer holds a 16-byte header and the packed records. The header is
 `ExternalInputHeader`: active count, capacity and the revision's two words.
@@ -825,6 +827,7 @@ different number of inputs use separate kernels.
 | Apply and cook | Declaration version, World Data record, read-only port, compute invocation, inputs per pass and per configuration, WebGPU storage limit |
 | Package load | Table bounds, a layout digest for each cooked kernel target, unique names, no unread row or slot gap |
 | `Publish` | Whole records, active count, buffer range, nonzero revision |
+| `Import` | Snapshot owner, nonzero stream version and activation, layout bounds, allocation covering the header and active rows, device storage limit and readiness |
 | `SetExternalInput` | Device, target, layout digest, capacity, expected revision, storage readiness |
 | `Update` | Every declared input has a publication before any pass is recorded |
 
@@ -840,6 +843,13 @@ the publications it prepared, and the RHI retires the buffer after the last
 submission that read it completes. The activation keeps publications by name and
 layout, so a hot-reloaded graph receives the current records without a new
 upload.
+
+An import retains the snapshot and binds its actual byte range. A buffer can be
+shorter than its declared capacity because generated loads check the active count.
+For a work-item pass, a change of buffer, stream version or World activation
+replaces the binding. Otherwise the graph adopts the new snapshot owner and
+reuses the binding. Releasing the last owner lets the publisher consider the
+buffer for later patches once the RHI reports it free.
 
 ### Schedule construction and updates
 
@@ -992,6 +1002,7 @@ is the first planned one.
 | [WD3 · Incremental extraction](https://github.com/The-Ludus-Project/Ludus/issues/4204) | Compare dirty updates to full extraction, including one move among 10,000 records |
 | [WD4 · Snapshot publication](https://github.com/The-Ludus-Project/Ludus/issues/4205) | Lagged readers, stale backing, bounded memory and sustained motion |
 | [WD5 · Named ports](https://github.com/The-Ludus-Project/Ludus/issues/4206) | Count and read-only binding in two graphs |
+| [Snapshot imports](https://github.com/The-Ludus-Project/Ludus/issues/4408) | Two graphs, short buffers, activation changes, capture replay and upload bytes during motion |
 | [WD6 · Editor](https://github.com/The-Ludus-Project/Ludus/issues/4207) | Author, inspect, repair and reopen with Properties hidden |
 | [WD7 · Optical geometry](https://github.com/The-Ludus-Project/Ludus/issues/4208) | [Oriented half-plane, source and passive frame](../development/render-graph-authoring.md#resolve-world-optical-geometry) in the SDK and [Editor](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector) |
 | [WD8 · Moving knife](https://github.com/The-Ludus-Project/Ludus/issues/4209) | Editor and installed SDK controls with paired CPU and GPU evidence |

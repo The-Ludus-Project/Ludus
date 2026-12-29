@@ -149,6 +149,11 @@ template <typename ScalarType>
 [[nodiscard]] float64 Exp(float64 value) noexcept;
 /// Natural logarithm with the platform libm log (NaN for negative input, -infinity at zero).
 [[nodiscard]] float64 Log(float64 value) noexcept;
+/// Base-2 exponential with the platform libm exp2: exact for integral inputs whose result is normal.
+[[nodiscard]] float64 Exp2(float64 value) noexcept;
+/// Base-2 logarithm with the platform libm log2: exact for powers of two, NaN for negative input and
+/// -infinity at zero. Photographic stops (exposure value, focal length and f-number keys) use this domain.
+[[nodiscard]] float64 Log2(float64 value) noexcept;
 [[nodiscard]] float64 Floor(float64 value) noexcept;
 [[nodiscard]] float64 Ceil(float64 value) noexcept;
 /// Raise base to exponent with the platform libm pow (IEEE special cases apply).

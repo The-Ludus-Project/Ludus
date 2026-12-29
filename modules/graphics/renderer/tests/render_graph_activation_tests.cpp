@@ -1271,10 +1271,12 @@ TEST_CASE("A graph without clustered deferred programs draws a World with an Atm
     fixture.Cameras[0].Atmosphere.Aurora.EmissionPerMetre = 0;
     REQUIRE(fixture.Update(report, 6) == rhi::RasterStatus::Ready);
     CHECK(report.UnrenderedWorldFeatures == renderer::GetWorldFeatureBit(renderer::WorldFeature::AtmosphereSky));
+    fixture.Cameras[0].Atmosphere.Fog.HeightExtinctionPerMetre = 0.01F;
     fixture.Cameras[0].Atmosphere.Clouds.IsEnabled = true;
     REQUIRE(fixture.Update(report, 7) == rhi::RasterStatus::Ready);
     CHECK(report.UnrenderedWorldFeatures == (renderer::GetWorldFeatureBit(renderer::WorldFeature::AtmosphereSky) |
-                                             renderer::GetWorldFeatureBit(renderer::WorldFeature::CloudLayer)));
+                                             renderer::GetWorldFeatureBit(renderer::WorldFeature::CloudLayer) |
+                                             renderer::GetWorldFeatureBit(renderer::WorldFeature::Fog)));
     fixture.Render();
     // Turning the Atmosphere off clears the report on the next accepted extraction.
     fixture.Cameras[0].Atmosphere.IsEnabled = false;

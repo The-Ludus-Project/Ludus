@@ -393,6 +393,119 @@ TEST_CASE("A numerically collapsed interpolated lens cannot replace the accepted
     REQUIRE(sample.Lens.Projection == camera::CameraProjection::OrthographicFinite);
 }
 
+namespace
+{
+/// A physical camera with a 50 mm lens on the default 36 x 24 mm sensor.
+SequenceCameraTrack MakePhysicalTrack()
+{
+    SequenceCameraTrack track{ .BindingId = CAMERA_BINDING, .HasPhysicalSettings = true };
+    track.BaseSample.Lens.Projection = camera::CameraProjection::PerspectiveInfinite;
+    track.BaseSample.Lens.NearPlane = 0.1F;
+    track.Physical.Lens.Authority = camera::CameraFieldOfViewAuthority::FocalLength;
+    track.Physical.Lens.VerticalFov = 0;
+    track.Physical.Lens.FocalLengthMillimetres = 50;
+    track.Physical.Lens.FNumber = 2;
+    track.Physical.Lens.FocusDistance = 4;
+    track.Physical.Exposure.Policy = camera::CameraExposurePolicy::Physical;
+    track.Physical.Effects.DepthOfField = camera::CameraEffectPolicy::Physical;
+    track.Physical.Effects.MotionBlur = camera::CameraEffectPolicy::Physical;
+    return track;
+}
+} // namespace
+
+TEST_CASE("Physical lens tracks interpolate in stops and dioptres", "[sequencer][camera][physical]")
+{
+    const foundation::StaticArray<SequenceOpticsKey, PAIR_COUNT> focalLengths{{{0, 25}, {8, 100}}};
+    const foundation::StaticArray<SequenceOpticsKey, PAIR_COUNT> fNumbers{{{0, 2}, {8, 8}}};
+    const foundation::StaticArray<SequenceOpticsKey, PAIR_COUNT> exposureTimes{{{0, 0.01F}, {8, 0.04F}}};
+    const foundation::StaticArray<SequenceOpticsKey, PAIR_COUNT> isoSpeeds{{{0, 100}, {8, 1600}}};
+    const foundation::StaticArray<SequenceOpticsKey, PAIR_COUNT> focus{{
+        {0, 2},
+        { .Tick = 8, .IsInfinite = true },
+    }};
+    SequenceCameraTrack track = MakePhysicalTrack();
+    track.FocalLengthKeys = BorrowKeys(focalLengths);
+    track.FNumberKeys = BorrowKeys(fNumbers);
+    track.ExposureTimeKeys = BorrowKeys(exposureTimes);
+    track.IsoKeys = BorrowKeys(isoSpeeds);
+    track.FocusDistanceKeys = BorrowKeys(focus);
+    PreparedSequence sequence;
+    REQUIRE(TryPrepareSequence({ .Cameras = {&track, 1} }, {}, sequence) == SequenceStatus::Success);
+
+    // Halfway: 50 mm, f/4, 1/50 s and ISO 400 are the geometric means; focus is at 1 / (0.5 / 2) = 4 units.
+    camera::CameraSample sample;
+    REQUIRE(TryEvaluateSequenceCamera(sequence, CAMERA_BINDING, {4}, sample) == SequenceStatus::Success);
+    CHECK(math::Abs(sample.Optics.FocalLengthMillimetres - 50) < 1e-4F);
+    CHECK(math::Abs(sample.Lens.VerticalFov - 2 * math::Atan2(12.0F, 50.0F)) < 1e-6F);
+    CHECK(math::Abs(sample.Optics.ApertureDiameter - 0.0125F) < 1e-7F);
+    CHECK(math::Abs(sample.Optics.ShutterSeconds - 0.02F) < 1e-7F);
+    // EV100 = log2(4^2 / 0.02) - log2(400 / 100) = 9.643856 - 2.
+    CHECK(math::Abs(sample.Optics.ExposureValue100 - 7.643856F) < 1e-5F);
+    CHECK(sample.Optics.IsFocusedAtInfinity == false);
+    CHECK(math::Abs(sample.Optics.FocusDistance - 4) < 1e-5F);
+
+    // A quarter of the f-number span is half a stop, not a quarter of the difference.
+    REQUIRE(TryEvaluateSequenceCamera(sequence, CAMERA_BINDING, {2}, sample) == SequenceStatus::Success);
+    const float32 fNumber = sample.Optics.FocalLengthMillimetres / (sample.Optics.ApertureDiameter * 1000);
+    CHECK(math::Abs(fNumber - math::Sqrt(8.0F)) < 1e-4F);
+
+    REQUIRE(TryEvaluateSequenceCamera(sequence, CAMERA_BINDING, {8}, sample) == SequenceStatus::Success);
+    CHECK(sample.Optics.IsFocusedAtInfinity == true);
+    CHECK(sample.Optics.FocalLengthMillimetres == 100);
+
+    // The view's aspect reaches the gate fit: a horizontal fit keeps the width, so a square view sees more height.
+    track.Physical.Sensor.GateFit = camera::CameraGateFit::Horizontal;
+    REQUIRE(TryPrepareSequence({ .Cameras = {&track, 1} }, {}, sequence) == SequenceStatus::Success);
+    REQUIRE(TryEvaluateSequenceCamera(sequence, CAMERA_BINDING, {4}, { .ViewportAspect = 1 }, sample) ==
+            SequenceStatus::Success);
+    CHECK(math::Abs(sample.Lens.VerticalFov - 2 * math::Atan2(18.0F, 50.0F)) < 1e-6F);
+}
+
+TEST_CASE("Physical lens tracks reject channels their settings do not author", "[sequencer][camera][physical]")
+{
+    const SequenceOpticsKey valid{0, 30};
+    const SequenceOpticsKey zero{0, 0};
+    const SequenceOpticsKey infinite{ .Tick = 0, .IsInfinite = true };
+    const SequenceOpticsKey tooSensitive{0, 1.0e8F};
+    const SequenceLensKey lens{ .Tick = 0, .Value = MakePhysicalTrack().BaseSample.Lens };
+    PreparedSequence sequence;
+    const auto prepare = [&sequence](const SequenceCameraTrack& track) {
+        return TryPrepareSequence({ .Cameras = {&track, 1} }, {}, sequence);
+    };
+    SequenceCameraTrack track = MakePhysicalTrack();
+    REQUIRE(prepare(track) == SequenceStatus::Success);
+
+    track.LensKeys = {&lens, 1};
+    CHECK(prepare(track) == SequenceStatus::InvalidArgument);
+    track = MakePhysicalTrack();
+    track.HasPhysicalSettings = false;
+    track.IsoKeys = {&valid, 1};
+    CHECK(prepare(track) == SequenceStatus::InvalidArgument);
+    track = MakePhysicalTrack();
+    track.Physical.Lens = {};
+    track.FocalLengthKeys = {&valid, 1};
+    CHECK(prepare(track) == SequenceStatus::InvalidArgument);
+    track = MakePhysicalTrack();
+    track.Physical.Shutter.Authority = camera::CameraShutterAuthority::Angle;
+    track.Physical.Shutter.AngleDegrees = 180;
+    track.Physical.Shutter.ExposureTimeSeconds = 0;
+    REQUIRE(prepare(track) == SequenceStatus::Success);
+    track.ExposureTimeKeys = {&valid, 1};
+    CHECK(prepare(track) == SequenceStatus::InvalidArgument);
+    track = MakePhysicalTrack();
+    track.FNumberKeys = {&zero, 1};
+    CHECK(prepare(track) == SequenceStatus::InvalidKeys);
+    track.FNumberKeys = {&infinite, 1};
+    CHECK(prepare(track) == SequenceStatus::InvalidKeys);
+    track = MakePhysicalTrack();
+    track.IsoKeys = {&tooSensitive, 1};
+    CHECK(prepare(track) == SequenceStatus::InvalidKeys);
+    track = MakePhysicalTrack();
+    track.BaseSample.Lens.Projection = camera::CameraProjection::OrthographicFinite;
+    CHECK(prepare(track) == SequenceStatus::InvalidArgument);
+    CHECK(sequence.IsPrepared() == true);
+}
+
 TEST_CASE("Invalid source channels preserve the accepted prepared revision", "[sequencer]")
 {
     foundation::StaticArray<SequenceVectorKey, PAIR_COUNT> keys{{{0, {1, 1, 1}}, {10, {2, 2, 2}}}};
