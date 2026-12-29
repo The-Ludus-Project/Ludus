@@ -1142,6 +1142,8 @@ TEST_CASE("A physical sequence camera keeps its lens tracks through timeline edi
     binding.Physical.Lens.FocalLengthMillimetres = 50;
     binding.Physical.Sensor.GateFit = camera::CameraGateFit::Horizontal;
     binding.Physical.Effects.DepthOfField = camera::CameraEffectPolicy::Physical;
+    // Adding a track replaces the document's storage, so the settings compared below are a copy.
+    const camera::PhysicalCameraSettings physical = binding.Physical;
     sequence::SequenceContentError error;
     const uint64 stopTrack = sequence::GetNextSequenceId(document);
     REQUIRE(sequence::TryAddSequenceTrack(
@@ -1175,9 +1177,9 @@ TEST_CASE("A physical sequence camera keeps its lens tracks through timeline edi
     CHECK(preview.GetVisibleCameraSample().Optics.ApertureDiameter == Catch::Approx(0.0125));
     // The sensor is fitted to the viewport's own shape, before and after a resize.
     const auto checkFit = [&]() {
-        const float gateHeight = binding.Physical.Sensor.WidthMillimetres / preview.GetViewportAspect();
+        const float gateHeight = physical.Sensor.WidthMillimetres / preview.GetViewportAspect();
         CHECK(preview.GetVisibleCameraSample().Lens.VerticalFov ==
-              Catch::Approx(2 * std::atan(gateHeight / (2 * binding.Physical.Lens.FocalLengthMillimetres))));
+              Catch::Approx(2 * std::atan(gateHeight / (2 * physical.Lens.FocalLengthMillimetres))));
     };
     checkFit();
     preview.Resize(900, 300);

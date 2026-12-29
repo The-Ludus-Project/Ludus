@@ -21,8 +21,15 @@ inline void SettleFocus(QWidget& inoutWidget)
     // A dialog closed within this event-loop turn has not reported its own focus yet, so the widget still
     // appears to hold it. Deliver what is queued before reading the state.
     QCoreApplication::processEvents();
-    inoutWidget.activateWindow();
-    inoutWidget.setFocus();
-    REQUIRE(QTest::qWaitFor([&inoutWidget]() { return inoutWidget.hasFocus(); }) == true);
+    // An activation event that native Windows delivers after the request can move the focus away again, so ask until
+    // the widget has it.
+    REQUIRE(QTest::qWaitFor([&inoutWidget]() {
+                if (inoutWidget.hasFocus() == false)
+                {
+                    inoutWidget.activateWindow();
+                    inoutWidget.setFocus();
+                }
+                return inoutWidget.hasFocus();
+            }) == true);
 }
 } // namespace ludus::editor::tests

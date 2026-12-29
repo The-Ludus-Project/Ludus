@@ -171,6 +171,7 @@ struct SceneDetector
     uint32x2 LightId; ///< Identity of the coherent source, zero without a supported one.
     float32x3 LightWorld; ///< Position of a point light, or a directional light's unit propagation direction.
     bool IsPlaneWave;
+    bool HasLinearXV1; ///< Sensitivity increases from zero to two along the window.
     bool IsBlockOnly; ///< Geometry without a diffraction model blocks a path instead of leaving it unresolved.
     SceneDetectorStatus Status; ///< Measured, or why every cell of this scene is unresolved.
 };
@@ -215,6 +216,7 @@ bool TryGetSceneDetector(SceneContext scene, out SceneDetector detector)
     detector.Cells = grid.xy;
     detector.FootprintSamples = grid.z;
     detector.IsBlockOnly = (grid.w & LUDUS_DETECTOR_OPTION_BLOCK_ONLY) != 0;
+    detector.HasLinearXV1 = (grid.w & LUDUS_DETECTOR_OPTION_LINEAR_X_V1) != 0;
     detector.IsPlaneWave = (grid.w & LUDUS_DETECTOR_OPTION_PLANE_WAVE) != 0;
     uint32 status = (grid.w >> LUDUS_DETECTOR_OPTION_STATUS_SHIFT) & LUDUS_DETECTOR_OPTION_STATUS_MASK;
     detector.Status = status == 0 ? SceneDetectorStatus::Measured : SceneDetectorStatus(status);
@@ -233,10 +235,9 @@ uint32 GetSceneDetectorCellSampleCount(SceneDetector detector)
 {
     return detector.FootprintSamples > 1 ? 1 + detector.FootprintSamples * detector.FootprintSamples : 1;
 }
-/// World position of one sample of a cell, in metres.
-float32x3 GetSceneDetectorSamplePosition(SceneDetector detector, uint32 cellIndex, uint32 cellSample)
+/// Cell-local midpoint in fractions of a cell, including the separate centre sample.
+float32x2 GetSceneDetectorMidpoint(SceneDetector detector, uint32 cellSample)
 {
-    float32x2 cell = float32x2(float32(cellIndex % detector.Cells.x), float32(cellIndex / detector.Cells.x));
     float32x2 within = float32x2(0.5);
     if (cellSample > 0)
     {
@@ -244,6 +245,20 @@ float32x3 GetSceneDetectorSamplePosition(SceneDetector detector, uint32 cellInde
         float32x2 step = float32x2(float32(index % detector.FootprintSamples), float32(index / detector.FootprintSamples));
         within = (step + 0.5) / float32(detector.FootprintSamples);
     }
+    return within;
+}
+/// Dimensionless sample sensitivity. At the centre this is also the mean sensitivity over the cell.
+float32 GetSceneDetectorSensitivity(SceneDetector detector, uint32 cellIndex, uint32 cellSample)
+{
+    float32 column = float32(cellIndex % detector.Cells.x);
+    float32 within = GetSceneDetectorMidpoint(detector, cellSample).x;
+    return detector.HasLinearXV1 == true ? 2 * (column + within) / float32(detector.Cells.x) : 1;
+}
+/// World position of one sample of a cell, in metres.
+float32x3 GetSceneDetectorSamplePosition(SceneDetector detector, uint32 cellIndex, uint32 cellSample)
+{
+    float32x2 cell = float32x2(float32(cellIndex % detector.Cells.x), float32(cellIndex / detector.Cells.x));
+    float32x2 within = GetSceneDetectorMidpoint(detector, cellSample);
     float32x2 offsetWorld =
         ((cell + within) / float32x2(float32(detector.Cells.x), float32(detector.Cells.y)) - 0.5) * detector.SizeWorld;
     return detector.CenterWorld + detector.AxisXWorld * offsetWorld.x + detector.AxisYWorld * offsetWorld.y;
@@ -468,8 +483,15 @@ SceneDetectorSample MeasureSceneDetectorSample(SceneContext scene, inout RayQuer
     {
         return result;
     }
-    float32x3 receiverWorld = GetSceneDetectorSamplePosition(detector, cellIndex, sampleIndex % cellSamples);
-    return MeasureSceneDetectorPoint(scene = scene, queries <=> queries, detector = detector, receiverWorld = receiverWorld);
+    uint32 cellSample = sampleIndex % cellSamples;
+    float32x3 receiverWorld = GetSceneDetectorSamplePosition(detector, cellIndex, cellSample);
+    result = MeasureSceneDetectorPoint(scene = scene, queries <=> queries, detector = detector, receiverWorld = receiverWorld);
+    if (detector.HasLinearXV1 == true)
+    {
+        result.Header.x |= LUDUS_DETECTOR_HEADER_LINEAR_X_V1;
+        result.Header.y = asuint(GetSceneDetectorSensitivity(detector, cellIndex, cellSample));
+    }
+    return result;
 }
 /// Running sum of one cell's samples: begin from zero, add every sample in order, then call FinishSceneDetectorCell.
 struct SceneDetectorCellSum
@@ -477,6 +499,7 @@ struct SceneDetectorCellSum
     float32x4 CenterFields;
     float32 Power;
     uint32 PowerSamples;
+    float32 Sensitivity;
     uint32 Samples;
     uint32 Flags;
     SceneDetectorStatus Status; ///< The first sample's status that is not Measured.
@@ -491,17 +514,19 @@ void AddSceneDetectorSample(inout SceneDetectorCellSum sum, SceneDetectorSample 
     if (sum.Samples == 0)
     {
         sum.CenterFields = sample.Fields;
-        sum.Flags = sample.Header.x & LUDUS_DETECTOR_HEADER_DIRECT;
+        sum.Flags = sample.Header.x & (LUDUS_DETECTOR_HEADER_DIRECT | LUDUS_DETECTOR_HEADER_LINEAR_X_V1);
     }
     else
     {
-        sum.Power += dot(sample.Fields.xy, sample.Fields.xy);
+        float32 weight = (sample.Header.x & LUDUS_DETECTOR_HEADER_LINEAR_X_V1) != 0 ? asfloat(sample.Header.y) : 1;
+        sum.Power += weight * dot(sample.Fields.xy, sample.Fields.xy);
+        sum.Sensitivity += weight;
         ++sum.PowerSamples;
     }
     sum.Flags |= sample.Header.x & LUDUS_DETECTOR_HEADER_BLOCKED;
     ++sum.Samples;
 }
-/// The cell's record: the centre's fields and the mean |field|^2 over its footprint, or over the centre when that is
+/// The cell's record: the centre's fields and the weighted mean |field|^2 over its footprint, or over the centre when that is
 /// its only sample. One unresolved sample leaves the whole cell unresolved, with zero fields and power.
 SceneDetectorCell FinishSceneDetectorCell(SceneContext scene, SceneDetector detector, uint32 cellIndex, SceneDetectorCellSum sum)
 {
@@ -511,10 +536,12 @@ SceneDetectorCell FinishSceneDetectorCell(SceneContext scene, SceneDetector dete
     cell.Diffracted.zw = scene.Generation;
     if (sum.Status != SceneDetectorStatus::Measured)
     {
-        cell.Field.w = PackSceneDetectorHeader(sum.Status, 0);
+        cell.Field.w = PackSceneDetectorHeader(sum.Status, sum.Flags & LUDUS_DETECTOR_HEADER_LINEAR_X_V1);
         return cell;
     }
-    float32 power = sum.PowerSamples > 0 ? sum.Power / float32(sum.PowerSamples) : dot(sum.CenterFields.xy, sum.CenterFields.xy);
+    // Uniform estimators such as the optical slice count every draw, including null draws with zero power.
+    float32 weight = (sum.Flags & LUDUS_DETECTOR_HEADER_LINEAR_X_V1) != 0 ? sum.Sensitivity : float32(sum.PowerSamples);
+    float32 power = sum.PowerSamples > 0 ? sum.Power / weight : dot(sum.CenterFields.xy, sum.CenterFields.xy);
     cell.Field = uint32x4(asuint(sum.CenterFields.xy), asuint(power), PackSceneDetectorHeader(sum.Status, sum.Flags));
     cell.Diffracted.xy = asuint(sum.CenterFields.zw);
     return cell;

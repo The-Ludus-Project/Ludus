@@ -87,6 +87,8 @@ constexpr usize EVEN_CELLS = 120;
 /// Grids that leave room for finite footprints within MAX_VIRTUAL_DETECTOR_SAMPLES.
 constexpr usize ODD_FOOTPRINT_CELLS = 61;
 constexpr usize EVEN_FOOTPRINT_CELLS = 60;
+constexpr usize CALIBRATION_CELLS = 5;
+constexpr usize CALIBRATION_SAMPLES = 4;
 
 /// The detector's point-source error is at most this over kL per edge, plus the transition function's accuracy; see
 /// docs/development/render-graph-authoring.md, "Measure a field on a virtual detector".
@@ -309,6 +311,7 @@ TEST_CASE("The shipped diffraction Worlds hold only their boundaries, source and
     CHECK(detector.Columns == ODD_CELLS);
     CHECK(detector.Rows == ODD_CELLS);
     CHECK(detector.FootprintSamples == 1);
+    CHECK(detector.Response == renderer::VirtualDetectorResponse::UniformV1);
     CHECK(detector.WavelengthWorld == static_cast<float32>(WAVELENGTH_WORLD));
     CHECK(detector.Geometry == renderer::VirtualDetectorGeometry::Reject);
 }
@@ -549,6 +552,54 @@ TEST_CASE("The shipped diffraction Worlds save, reopen, move and undo each bound
     REQUIRE(world.Undo() == true);
     RequireEqualCells(shipped, Measure(LoadScene(world)));
     CHECK(world.Draft() == OpenWorld(GetWorldPath(Experiment::SingleSlit)).Draft());
+}
+
+TEST_CASE("A saved slit keeps its field while its power response changes",
+          "[editor][world][virtual-detector][diffraction-worlds]")
+{
+    const Experiment experiment = GENERATE(Experiment::SingleSlit, Experiment::DoubleSlit);
+    WorldDocument world = OpenWorld(GetWorldPath(experiment));
+    const DetectorMeasurement uniform =
+        MeasureGrid(world, { .Cells = CALIBRATION_CELLS, .Footprint = CALIBRATION_SAMPLES });
+    RequireMeasured(uniform);
+    REQUIRE(uniform.Detector.Response == renderer::VirtualDetectorResponse::UniformV1);
+    EditDetector(world, {{QStringLiteral("response"), QStringLiteral("linearXV1")}});
+    const QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString copy = directory.filePath(QStringLiteral("calibrated.world.json"));
+    SaveWorld(copy, world);
+    const DetectorMeasurement linear = Measure(LoadScene(OpenWorld(copy)));
+    RequireMeasured(linear);
+    REQUIRE(linear.Detector.Response == renderer::VirtualDetectorResponse::LinearXV1);
+    CHECK(AreDetectorsEqual(linear.Detector, uniform.Detector) == false);
+    CHECK(HasMatchingDetectorSampling(linear.Detector, uniform.Detector) == true);
+    const ScreenBench bench = MakeReference(experiment);
+    const wave_test::ReceiverWindow window = MakeWindow(CALIBRATION_CELLS);
+    const wave_test::CellSamples samples{ .AcrossX = CALIBRATION_SAMPLES, .AcrossY = CALIBRATION_SAMPLES };
+    float64 largestChange = 0;
+    for (qsizetype index = 0; index < linear.Cells.size(); ++index)
+    {
+        const VirtualDetectorCell& cell = linear.Cells[index];
+        CHECK(cell.PositionWorld == uniform.Cells[index].PositionWorld);
+        CHECK(wave_test::ComputeDistance(cell.Field, uniform.Cells[index].Field) == 0);
+        largestChange = math::Max(largestChange, math::Abs(cell.RelativePower - uniform.Cells[index].RelativePower));
+        const wave_test::ReceiverCell position
+        {
+            .Column = static_cast<usize>(index) % CALIBRATION_CELLS,
+            .Row = static_cast<usize>(index) / CALIBRATION_CELLS,
+        };
+        const float64 expected = AverageScreensPower(bench, window, position, samples, true);
+        CHECK(math::Abs(expected - cell.RelativePower) < GetPowerBound(GetFieldBound(bench), expected));
+    }
+    CHECK(largestChange > EXACT_TOLERANCE);
+    CHECK(CompareDetectors(linear, uniform).LargestPower == largestChange);
+    DetectorMeasurement reopened;
+    REQUIRE(DecodeDetectorMeasurement(EncodeDetectorMeasurement(linear), reopened).isEmpty() == true);
+    CHECK(AreDetectorsEqual(reopened.Detector, linear.Detector) == true);
+    RequireEqualCells(linear, reopened);
+    CHECK(DescribeDetectorMeasurement(reopened).contains(QStringLiteral("integrated relative power")) == true);
+    REQUIRE(world.Undo() == true);
+    RequireEqualCells(uniform, Measure(LoadScene(world)));
 }
 
 TEST_CASE("The shipped double slit changes only the screen of the shipped single slit",
@@ -1081,6 +1132,13 @@ ReadGraph(RenderGraphPreview& inoutGraph, const RenderScene& scene, const Detect
     INFO(problem.toStdString() << " " << inoutGraph.GetDisplayStatus().toStdString());
     REQUIRE(hasRead == true);
     DetectorMeasurement measured;
+    if (reference.Detector.Response == renderer::VirtualDetectorResponse::LinearXV1)
+    {
+        DetectorMeasurement other = reference;
+        other.Detector.Response = renderer::VirtualDetectorResponse::UniformV1;
+        CHECK(DecodeGraphDetector(records, other, measured).contains(QStringLiteral("response")) == true);
+        CHECK(measured.Cells.isEmpty() == true);
+    }
     problem = DecodeGraphDetector(records, reference, measured);
     INFO(problem.toStdString());
     REQUIRE(problem.isEmpty() == true);
@@ -1230,6 +1288,36 @@ TEST_CASE("The Virtual detector graph measures the shipped diffraction Worlds as
             const DetectorMeasurement blocked = Measure(LoadScene(blockedWorld));
             CheckGraph(blocked, ReadGraph(graph, preview.Scene(), blocked));
         }
+    }
+    else
+    {
+        const DetectorMeasurement uniform =
+            MeasureGrid(world, { .Cells = CALIBRATION_CELLS, .Footprint = CALIBRATION_SAMPLES });
+        Submit(preview, graph, world, resized, ++revision);
+        CheckGraph(uniform, ReadGraph(graph, preview.Scene(), uniform));
+        EditDetector(world, {{QStringLiteral("response"), QStringLiteral("linearXV1")}});
+        const QTemporaryDir directory;
+        REQUIRE(directory.isValid() == true);
+        const QString copy = directory.filePath(QStringLiteral("calibrated.world.json"));
+        SaveWorld(copy, world);
+        WorldDocument calibrated = OpenWorld(copy);
+        const DetectorMeasurement linear = Measure(LoadScene(calibrated));
+        RequireMeasured(linear);
+        Submit(preview, graph, calibrated, resized, ++revision);
+        const DetectorMeasurement graphLinear = ReadGraph(graph, preview.Scene(), linear);
+        CheckGraph(linear, graphLinear);
+        preview.Navigate(0, {-60, 20}, 0.5F, false);
+        const QSize square(VIEW_PIXELS, VIEW_PIXELS);
+        graph.SetReferenceSize(square);
+        REQUIRE(preview.DescribeConventionalView(VIEW_PIXELS, VIEW_PIXELS, view, error) == true);
+        graph.SetCamera(view, ++revision);
+        RequireEqualCells(graphLinear, ReadGraph(graph, preview.Scene(), linear));
+        Place(calibrated, QStringLiteral("Virtual Detector"), {{QStringLiteral("x"), MOVED_WINDOW_WORLD}});
+        const DetectorMeasurement shifted = Measure(LoadScene(calibrated));
+        RequireMeasured(shifted);
+        CHECK(shifted.Cells.first().PositionWorld != linear.Cells.first().PositionWorld);
+        Submit(preview, graph, calibrated, square, ++revision);
+        CheckGraph(shifted, ReadGraph(graph, preview.Scene(), shifted));
     }
 }
 #endif

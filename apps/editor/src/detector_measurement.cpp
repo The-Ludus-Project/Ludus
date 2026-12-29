@@ -2,6 +2,7 @@
 
 #include "internal/render_graph_extraction.h"
 #include "internal/render_scene.h"
+#include "internal/world_virtual_detector.h"
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -28,10 +29,11 @@ namespace
 {
 /// Host memory for the frozen scene of one CPU measurement.
 constexpr usize SCENE_BYTE_BUDGET = usize{512} * 1024 * 1024;
-constexpr int32 FILE_VERSION = 1;
+constexpr int32 FILE_VERSION = 2;
 const QString FILE_FORMAT = QStringLiteral("ludus.detector-measurement");
 const QString QUANTITY = QStringLiteral("complex scalar field relative to the unobstructed source");
-const QString POWER_QUANTITY = QStringLiteral("mean |field|^2 over the cell footprint");
+const QString POWER_QUANTITY = QStringLiteral("sensitivity-weighted mean |field|^2 over the cell footprint");
+const QString LEGACY_POWER_QUANTITY = QStringLiteral("mean |field|^2 over the cell footprint");
 const QString UNIT = QStringLiteral("1");
 const QString PHASE_CONVENTION = QStringLiteral("exp(-i k r)");
 const QString BOUNDARY_CONDITION =
@@ -240,14 +242,9 @@ QString DescribeSliceReplay(const renderer::SceneShaderInputs& inputs, const QBy
     }
     return text;
 }
-float64 GetFootprintArea(const VirtualDetector& detector)
-{
-    return static_cast<float64>(detector.WidthWorld) / detector.Columns * static_cast<float64>(detector.HeightWorld) /
-           detector.Rows;
-}
 } // namespace
 
-bool AreDetectorsEqual(const VirtualDetector& first, const VirtualDetector& second) noexcept
+bool HasMatchingDetectorSampling(const VirtualDetector& first, const VirtualDetector& second) noexcept
 {
     return first.SourceId == second.SourceId && first.CenterWorld == second.CenterWorld &&
            first.AxisXWorld == second.AxisXWorld && first.AxisYWorld == second.AxisYWorld &&
@@ -255,6 +252,11 @@ bool AreDetectorsEqual(const VirtualDetector& first, const VirtualDetector& seco
            first.Columns == second.Columns && first.Rows == second.Rows &&
            first.FootprintSamples == second.FootprintSamples && first.WavelengthWorld == second.WavelengthWorld &&
            first.Geometry == second.Geometry;
+}
+
+bool AreDetectorsEqual(const VirtualDetector& first, const VirtualDetector& second) noexcept
+{
+    return HasMatchingDetectorSampling(first, second) == true && first.Response == second.Response;
 }
 
 QString MeasureWorldDetector(const RenderScene& scene, DetectorMeasurement& outMeasurement)
@@ -343,6 +345,11 @@ DecodeGraphDetector(const QByteArray& bytes, const DetectorMeasurement& referenc
             record.Rows != reference.Detector.Rows || record.SourceGeneration != measurement.SourceGeneration)
         {
             return QStringLiteral("The graph has not measured the current detector yet.");
+        }
+        if (record.Response != reference.Detector.Response)
+        {
+            return QStringLiteral(
+                "The graph measured another power response. Rebuild the Virtual detector graph and measure again.");
         }
         measurement.Cells[index] = record.Cell;
     }
@@ -436,7 +443,8 @@ QByteArray EncodeDetectorMeasurement(const DetectorMeasurement& measurement)
              {QStringLiteral("columns"), static_cast<int32>(detector.Columns)},
              {QStringLiteral("rows"), static_cast<int32>(detector.Rows)},
              {QStringLiteral("footprintSamples"), static_cast<int32>(detector.FootprintSamples)},
-             {QStringLiteral("footprintAreaSquareMetres"), GetFootprintArea(detector)},
+             {QStringLiteral("footprintAreaSquareMetres"), renderer::GetVirtualDetectorCellArea(detector)},
+             {QStringLiteral("response"), GetDetectorResponseName(detector.Response)},
              {QStringLiteral("wavelengthMetres"), static_cast<float64>(detector.WavelengthWorld)},
              {QStringLiteral("geometry"),
               detector.Geometry == renderer::VirtualDetectorGeometry::BlockOnly ? QStringLiteral("blockOnly")
@@ -472,10 +480,11 @@ QString DecodeDetectorMeasurement(const QByteArray& bytes, DetectorMeasurement& 
     {
         return damaged;
     }
-    if (root.value(QStringLiteral("version")).toInt() != FILE_VERSION ||
-        root.value(QStringLiteral("quantity")).toString() != QUANTITY ||
+    const int32 version = root.value(QStringLiteral("version")).toInt();
+    if ((version != 1 && version != FILE_VERSION) || root.value(QStringLiteral("quantity")).toString() != QUANTITY ||
         root.value(QStringLiteral("unit")).toString() != UNIT ||
-        root.value(QStringLiteral("powerQuantity")).toString() != POWER_QUANTITY ||
+        root.value(QStringLiteral("powerQuantity")).toString() !=
+            (version == 1 ? LEGACY_POWER_QUANTITY : POWER_QUANTITY) ||
         root.value(QStringLiteral("powerUnit")).toString() != UNIT ||
         root.value(QStringLiteral("phaseConvention")).toString() != PHASE_CONVENTION ||
         root.value(QStringLiteral("boundaryCondition")).toString() != BOUNDARY_CONDITION)
@@ -513,6 +522,12 @@ QString DecodeDetectorMeasurement(const QByteArray& bytes, DetectorMeasurement& 
     detector.Columns = ReadCount(window, QStringLiteral("columns"));
     detector.Rows = ReadCount(window, QStringLiteral("rows"));
     detector.FootprintSamples = ReadCount(window, QStringLiteral("footprintSamples"));
+    if ((version == 1 && window.contains(QStringLiteral("response")) == true) ||
+        (version == FILE_VERSION &&
+         ReadDetectorResponse(window.value(QStringLiteral("response")).toString(), detector.Response) == false))
+    {
+        return QStringLiteral("Unknown detector response. Export a uniform v1 or linear X v1 measurement.");
+    }
     detector.WavelengthWorld = ReadLength(window, QStringLiteral("wavelengthMetres"));
     detector.Geometry = window.value(QStringLiteral("geometry")).toString() == QStringLiteral("blockOnly")
                             ? renderer::VirtualDetectorGeometry::BlockOnly
@@ -634,10 +649,22 @@ QString DescribeDetectorMeasurement(const DetectorMeasurement& measurement)
         blocked += cell.HasBlockedPath == true ? 1 : 0;
         ++measured;
     }
+    const renderer::VirtualDetectorPower power = renderer::IntegrateVirtualDetectorPower(
+        detector,
+        {measurement.Cells.constData(), static_cast<usize>(measurement.Cells.size())});
+    report += QStringLiteral("Response %1 · cell area %2 m²\n")
+                  .arg(GetDetectorResponseName(detector.Response),
+                       FormatValue(renderer::GetVirtualDetectorCellArea(detector)));
     report += QStringLiteral("%1 of %2 cells measured").arg(measured).arg(measurement.Cells.size());
     if (measured > 0)
     {
         report += QStringLiteral(" · relative power %1 to %2").arg(FormatValue(lowest), FormatValue(highest));
+        report +=
+            QStringLiteral(
+                "\nMeasured cells only · effective area %1 m² · weighted mean %2 · integrated relative power %3 m²")
+                .arg(FormatValue(power.EffectiveArea),
+                     FormatValue(power.MeanRelativePower),
+                     FormatValue(power.IntegratedRelativePower));
     }
     report += QLatin1Char('\n');
     if (blocked > 0)

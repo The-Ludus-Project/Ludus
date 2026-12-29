@@ -89,6 +89,15 @@ struct ReflectionHemisphereMass final
     float64 Lower = 0;
 };
 
+/// Closed-form upper-hemisphere acceptance probability at exact normal view for unbounded GGX VNDF proposals.
+/// With uniform squared disk radius u and azimuth phi, the stretched normal reflects into the upper hemisphere when
+/// u < 1 / (1 + alphaX^2 cos^2 phi + alphaY^2 sin^2 phi); averaging over phi gives 1 / sqrt((1 + alphaX^2)(1 +
+/// alphaY^2)). Thanks to Henrik Engstad, "Elliptic Stretch", https://engstad.github.io/elliptic-stretch.html.
+inline float64 EvaluateAnalyticNormalViewAcceptance(DistributionWidths widths)
+{
+    return 1 / std::sqrt((1 + widths.X * widths.X) * (1 + widths.Y * widths.Y));
+}
+
 /// Integrate the full-sphere weak white furnace of Heitz, JCGT 3(2), 2014, section 3.4,
 /// https://jcgt.org/published/0003/02/03/paper.pdf, by midpoint azimuth and cosine quadrature.
 inline ReflectionHemisphereMass IntegrateReflectionMass(DistributionWidths widths, math::Vector3d viewTangent)
@@ -112,6 +121,46 @@ inline ReflectionHemisphereMass IntegrateReflectionMass(DistributionWidths width
         }
     }
     return {mass.Upper * SOLID_ANGLE_PER_CELL, mass.Lower * SOLID_ANGLE_PER_CELL};
+}
+
+/// Integrate the visible-normal reflection mass over the stretched half-vector hemisphere in binary64.
+/// Because D(h) d(omega_h) = (|A h_s| / pi) d(omega_hs) for h = normalize(A h_s), A = diag(alphaX, alphaY, 1),
+/// the integrand has no sharp ridge for elongated lobes such as (0.05, 0.95) at grazing views.
+inline ReflectionHemisphereMass IntegrateReflectionMassStretched(DistributionWidths widths, math::Vector3d viewTangent)
+{
+    constexpr usize COSINE_INTERVALS = 384;
+    constexpr usize AZIMUTH_INTERVALS = 512;
+    const math::Vector3d unitView = NormalizeAnisotropyProbe(viewTangent);
+    const float64 viewSlopeX = widths.X * unitView.X / unitView.Z;
+    const float64 viewSlopeY = widths.Y * unitView.Y / unitView.Z;
+    const float64 masking = 2 / (1 + std::sqrt(1 + viewSlopeX * viewSlopeX + viewSlopeY * viewSlopeY));
+    const float64 scale = 2 * masking / (unitView.Z * COSINE_INTERVALS * AZIMUTH_INTERVALS);
+    ReflectionHemisphereMass mass;
+    for (usize row = 0; row < COSINE_INTERVALS; ++row)
+    {
+        const float64 stretchedZ = (static_cast<float64>(row) + 0.5) / COSINE_INTERVALS;
+        const float64 radius = std::sqrt(1 - stretchedZ * stretchedZ);
+        for (usize column = 0; column < AZIMUTH_INTERVALS; ++column)
+        {
+            const float64 angle = math::kTau * (static_cast<float64>(column) + 0.5) / AZIMUTH_INTERVALS;
+            const math::Vector3d unnormalizedHalf{
+                widths.X * radius * std::cos(angle),
+                widths.Y * radius * std::sin(angle),
+                stretchedZ,
+            };
+            const float64 stretchedLength = math::Length(unnormalizedHalf);
+            const math::Vector3d halfTangent = unnormalizedHalf * (1 / stretchedLength);
+            const float64 viewHalfCosine = math::Dot(unitView, halfTangent);
+            if (viewHalfCosine <= 0)
+            {
+                continue;
+            }
+            const float64 weight = viewHalfCosine * stretchedLength;
+            const float64 reflectedZ = 2 * viewHalfCosine * halfTangent.Z - unitView.Z;
+            (reflectedZ > 0 ? mass.Upper : mass.Lower) += weight;
+        }
+    }
+    return {mass.Upper * scale, mass.Lower * scale};
 }
 
 } // namespace ludus::renderer_tests

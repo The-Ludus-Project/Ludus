@@ -16,6 +16,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/graphics/renderer/cpu_graph.hpp>
 #include <ludus/graphics/renderer/cpu_ray.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
 #include <ludus/graphics/renderer/scene_shader_layout.h>
@@ -802,4 +803,112 @@ TEST_CASE("CPU ray scenes and passes reject what the GPU path rejects", "[render
     CHECK(harness.Store.GetSnapshot().LiveVersionCount == before.LiveVersionCount);
     REQUIRE(pass.Initialize(harness.Store, scene, kernel, valid) == CpuGraphStatus::Success);
     CHECK(pass.Initialize(harness.Store, scene, kernel, valid) == CpuGraphStatus::AlreadyInitialized);
+}
+
+TEST_CASE("A CPU graph publishes a single frame including Buffer records and accumulation, even across reset")
+{
+    using ludus::content::render_graph_format::CpuTextureFormat;
+    const PackagePass primary("compute_ray_tracing/primary");
+    const PackagePass shade("compute_ray_tracing/shade");
+    const ShadowScene source;
+    constexpr usize RECORD_BYTES = PIXEL_COUNT * HIT_RECORD_BYTES;
+    const renderer::CpuGraphResource resources[] = {
+        { .BufferBytes = RECORD_BYTES, .Initial = {} },
+        { .Texture = {CpuTextureFormat::Rgba32Float, WIDTH, HEIGHT}, .IsExported = true, .Initial = {} },
+        { .Texture = {CpuTextureFormat::Rgba32Float, WIDTH, HEIGHT}, .Initial = {} },
+    };
+    const renderer::CpuGraphBinding binding{GRAPH_BUFFER, 0, true};
+    renderer::CpuGraphOperation operations[] = {
+        {
+            .Color = 2,
+            .ComputeOrNull = &primary.Library.Kernel,
+            .Launch = primary.Describe(source.Camera),
+            .Bindings = {&binding, 1},
+        },
+        {
+            .Color = 1,
+            .ComputeOrNull = &shade.Library.Kernel,
+            .Launch = shade.Describe(source.Camera),
+            .Bindings = {&binding, 1},
+        },
+    };
+    operations[1].Launch.AccumulationSamples = 4;
+    renderer::CpuRenderGraph graph;
+    REQUIRE(graph.Prepare(source.Description, source.Camera, resources, operations) == CpuGraphStatus::Success);
+    CpuExecutionReport report;
+    Array<uint8> color;
+    Array<HitRecord> records;
+    Array<math::Vector4> history;
+    REQUIRE(color.TryResize(PIXEL_COUNT * sizeof(math::Vector4)) == true);
+    REQUIRE(records.TryResize(PIXEL_COUNT) == true);
+    REQUIRE(history.TryResize(PIXEL_COUNT * renderer::RENDER_GRAPH_ACCUMULATION_WORDS) == true);
+    const BorrowedView<uint8> recordBytes{reinterpret_cast<uint8*>(records.GetData()), RECORD_BYTES};
+    const BorrowedView<uint8> historyBytes{reinterpret_cast<uint8*>(history.GetData()),
+                                           history.GetSize() * sizeof(math::Vector4)};
+    const BorrowedView<uint8> colorBytes{color.GetData(), color.GetSize()};
+    CHECK(graph.ReadOutput(1, colorBytes) == CpuGraphStatus::NotInitialized);
+    const auto checkFrame = [&](uint32 frame) {
+        CHECK(graph.GetFrameCount() == frame);
+        REQUIRE(graph.ReadAccumulation(1, historyBytes) == CpuGraphStatus::Success);
+        CHECK(std::bit_cast<uint32>(history[0].W) == frame);
+        REQUIRE(graph.ReadOutput(0, recordBytes) == CpuGraphStatus::Success);
+        CHECK(CountWrongRecords(records, frame - 1) == 0);
+        REQUIRE(graph.ReadOutput(1, colorBytes) == CpuGraphStatus::Success);
+        CHECK(graph.ReadOutput(2, colorBytes) == CpuGraphStatus::InvalidResource);
+    };
+    REQUIRE(graph.Execute({}, report) == CpuGraphStatus::Success);
+    checkFrame(1);
+    REQUIRE(graph.Execute({}, report) == CpuGraphStatus::Success);
+    checkFrame(2);
+    const CpuResourceStoreSnapshot steady = graph.GetStorage();
+    const Array<uint8> previous = [&]() {
+        Array<uint8> copy;
+        REQUIRE(copy.TryResize(color.GetSize()) == true);
+        std::memcpy(copy.GetData(), color.GetData(), color.GetSize());
+        return copy;
+    }();
+    uint32 progress = 0;
+    const renderer::CpuGraphFrame cancelled
+    {
+        .ShouldReset = true,
+        .Progress = {[](void* context, const CpuExecutionReport& current, uint32 total) noexcept {
+                         if (total == 4 && current.CompletedPassCount == *static_cast<uint32*>(context) + 1)
+                         {
+                             *static_cast<uint32*>(context) = current.CompletedPassCount;
+                         }
+                     },
+                     &progress},
+        .Cancellation = {[](void* context) noexcept { return *static_cast<uint32*>(context) == 4; }, &progress},
+    };
+    REQUIRE(graph.Execute(cancelled, report) == CpuGraphStatus::Cancelled);
+    CHECK(progress == 4);
+    checkFrame(2);
+    CHECK(std::memcmp(previous.GetData(), color.GetData(), color.GetSize()) == 0);
+    CHECK(graph.GetStorage().LiveBytes == steady.LiveBytes);
+    CHECK(graph.Prepare(source.Description, source.Camera, resources, operations, { .MaxBytes = 1 }) !=
+          CpuGraphStatus::Success);
+    checkFrame(2);
+    for (uint32 cycle = 0; cycle < 8; ++cycle)
+    {
+        for (uint32 frame = 1; frame <= 4; ++frame)
+        {
+            REQUIRE(graph.Execute({ .ShouldReset = frame == 1 }, report) == CpuGraphStatus::Success);
+            checkFrame(frame);
+            CHECK(graph.GetStorage().LiveVersionCount == steady.LiveVersionCount);
+            CHECK(graph.GetStorage().LiveBytes == steady.LiveBytes);
+            CHECK(graph.GetStorage().PeakLiveBytes == steady.PeakLiveBytes);
+        }
+    }
+
+    // The primary uses the complete scene. The shade pass omits Lights, so the lit half becomes dark.
+    namespace format = ludus::content::render_graph_format;
+    CHECK(history[0].X > 0);
+    operations[1].SceneData = format::SCENE_DATA_GEOMETRY | format::SCENE_DATA_MATERIALS;
+    REQUIRE(graph.Prepare(source.Description, source.Camera, resources, operations) == CpuGraphStatus::Success);
+    REQUIRE(graph.Execute({}, report) == CpuGraphStatus::Success);
+    checkFrame(1);
+    CHECK(history[0].X == 0);
+    operations[1].SceneData = format::SCENE_DATA_LIGHTS;
+    CHECK(graph.Prepare(source.Description, source.Camera, resources, operations) == CpuGraphStatus::InvalidArgument);
+    checkFrame(1);
 }

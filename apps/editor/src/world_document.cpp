@@ -1819,6 +1819,9 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
                 {
                     // Older Worlds may omit fields added by the built-in schema extensions. A World
                     // saved before the aurora or cloud layers keeps those layers off by default.
+                    const bool isOptionalDetectorResponse = HasBuiltInSchema() == true &&
+                                                            c.key() == GetVirtualDetectorComponentId() &&
+                                                            property == QStringLiteral("response");
                     const bool isNewAtmosphereField =
                         HasBuiltInSchema() == true && c.key() == GetWorldAtmosphereComponentId() &&
                         (property == QStringLiteral("moon") || property == QStringLiteral("stars") ||
@@ -1853,8 +1856,8 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
                         (isBuiltInLight == true && property == QStringLiteral("wavelength")) ||
                         (HasBuiltInSchema() == true && c.key() == GetAnalyticSurfaceComponentId() &&
                          property == QStringLiteral("flipCoveredSide"));
-                    if (isOptionalOptics == true || isOptionalCoverage == true || isNewAtmosphereField == true ||
-                        isNewTerrainField == true || isNewProbeVolumeField == true ||
+                    if (isOptionalOptics == true || isOptionalDetectorResponse == true || isOptionalCoverage == true ||
+                        isNewAtmosphereField == true || isNewTerrainField == true || isNewProbeVolumeField == true ||
                         isOptionalProceduralWater == true || isOptionalDoor == true || isNewPlanarMaskField == true ||
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||
