@@ -199,8 +199,11 @@ the ZIP from a clean extraction. A project with `ludus.rendering.json` also
 packages the Starting World's [bound graph](#play-a-world-with-its-bound-render-graph).
 Extract `game.zip` and open **Ludus World.app**
 from any folder. The app starts in the saved World without an Editor, SDK or
-project source tree. `build-info.json` records the SDK and target identities,
-World and start digests, and the exact runtime snapshot digest.
+project source tree. From the first controllable frame, its window title names
+the movement, jump and mouse look keys. The player also logs them, but Release
+SDKs compile those Info lines out by default. `build-info.json` records the SDK
+and target identities, World and start digests, and the exact runtime snapshot
+digest.
 
 **Review gap for bound graphs.** The player can come from an explicit
 Release SDK while graph helpers are resolved again from the project default.
@@ -1052,6 +1055,8 @@ When the game shows its first frame, the notice says how to control it and its
   the Editor.
 - In its own window, click the game window, then **WASD** moves, **Space**
   jumps and **Enter** turns on mouse look. **Escape** gives the pointer back.
+  The window title names these keys until an action such as **E: Pick up** is in
+  reach.
 
 **Stop** on the notice or **Shift+F6** in the Editor ends the game. For a game
 in the viewport, the Editor sees the first frame arrive itself. A game in its own
