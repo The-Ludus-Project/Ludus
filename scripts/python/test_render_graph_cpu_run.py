@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -46,6 +47,68 @@ class SelectedFrameTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('LUDUS_CPU_SDK'), 'set LUDUS_CPU_SDK and put the installed ludus on PATH')
 class InstalledCaptureTests(unittest.TestCase):
+    def test_sdk_executor_header_admits_an_authenticated_starter_without_a_gpu(self):
+        sdk = Path(os.environ['LUDUS_CPU_SDK']).resolve()
+        compiler = os.environ.get('LUDUS_SLANG_COMPILER') or shutil.which('slangc')
+        cli = shutil.which('ludus')
+        self.assertTrue(cli and compiler)
+        environment = dict(os.environ, VK_DRIVER_FILES='missing-driver.json', VK_ICD_FILENAMES='missing-driver.json')
+        for key in ('PYTHONPATH', 'CMAKE_PREFIX_PATH', 'CONAN_HOME', 'DISPLAY', 'WAYLAND_DISPLAY'):
+            environment.pop(key, None)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def run(*arguments):
+                result = subprocess.run(arguments, cwd=root, env=environment, text=True, capture_output=True, timeout=300)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+            run(cli, 'render-graph', 'new', 'starter', '--template', 'secondary-ray-starter', '--renderer-static',
+                '--output', 'offscreen', '--profiles', 'spirv')
+            # Load the SDK's own tools in an isolated interpreter. No imports from the source checkout.
+            run(sys.executable, '-I', '-c', """
+import os
+from pathlib import Path
+import sys
+sdk = Path(sys.argv[1])
+tools = sdk / 'lib/cmake/Ludus'
+sys.path.insert(0, str(tools / 'render_graph'))
+from ludus_tools import render_graph_cpu as cpu, render_graph_executors as executors
+manifest = Path('starter/main.lushader.json')
+options = dict(helper=tools / 'shaders', compiler=Path(sys.argv[2]),
+               luslc=sdk / 'bin' / ('luslc.exe' if os.name == 'nt' else 'luslc'))
+generation = cpu.build_cpu_package(manifest, Path('host'), **options)['package']
+key = os.urandom(32)
+cpu.sign_cpu_package(generation, key_id='test', signing_key=key)
+description = executors.describe_executor_plan(manifest, view=(32, 24), cpu_package=generation,
+    trust_policy={'mode': 'authenticated', 'trusted_keys': {'test': key}}, **options)
+Path('selected_graph.hpp').write_text(executors.executor_header(description), encoding='utf-8')
+""", str(sdk), compiler)
+            (root / 'CMakeLists.txt').write_text("""cmake_minimum_required(VERSION 3.29)
+project(ExecutorConsumer LANGUAGES CXX)
+find_package(Ludus CONFIG REQUIRED)
+add_executable(consumer main.cpp)
+target_compile_features(consumer PRIVATE cxx_std_23)
+set_target_properties(consumer PROPERTIES CXX_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON)
+target_link_libraries(consumer PRIVATE Ludus::GraphicsRenderer)
+""", encoding='utf-8')
+            (root / 'main.cpp').write_text("""#include "selected_graph.hpp"
+
+int main()
+{
+    using namespace ludus::graphics::renderer;
+    GraphEligibility result;
+    const GraphEligibilityStatus status = DescribeGraphExecutors(selected_graph::PLAN, {.IsCpuAllowed = true}, result);
+    return status == GraphEligibilityStatus::Ready && result.ExecutorCount == 1 &&
+                   result.Executors[0].IsCpu == true && result.PassCount == selected_graph::PASS_COUNT
+               ? 0
+               : 1;
+}
+""", encoding='utf-8')
+            run('cmake', '-G', 'Ninja', '-S', '.', '-B', 'build', f'-DLudus_DIR={sdk / "lib/cmake/Ludus"}',
+                '-DCMAKE_BUILD_TYPE=RelWithDebInfo')
+            run('cmake', '--build', 'build')
+            run(str(root / 'build' / ('consumer.exe' if os.name == 'nt' else 'consumer')))
+
     def test_secondary_ray_starter_and_display_nodes(self):
         sdk = Path(os.environ['LUDUS_CPU_SDK']).resolve()
         compiler = os.environ.get('LUDUS_SLANG_COMPILER') or shutil.which('slangc')
