@@ -453,7 +453,7 @@ row above the shader returns there too (see
 
 **Shader Explorer** lists every shader stage of the open render graph and every
 source it compiles, so you can reach a shader without the canvas. Open it from
-**View → Shader Explorer**, or choose **Shader Explorer** above a package
+**View → Shader Tools → Shader Explorer**, or choose **Shader Explorer** above a package
 shader (**Shader tools** in the Rendering Workspace) to reveal that source.
 
 - **Passes** groups stages by the root graph's configuration, then by pass

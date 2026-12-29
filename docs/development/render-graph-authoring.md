@@ -1318,7 +1318,7 @@ the open package and the selected SDK. Open it in one of these ways:
   **Choose Query Provider...**. Properties can stay hidden.
 - In Properties or modal Details, press **Choose from Library…** in the
   Invocation part.
-- Choose **View → Algorithm Library** for a tool window that stays open, or run
+- Choose **View → Shader Tools → Algorithm Library** for a tool window that stays open, or run
   **Show in Algorithm Library** in the Code tab of a provider source.
 
 Bind a provider from a clean project:
@@ -14420,9 +14420,9 @@ package lies outside the project.
 
 **Tools → Options... → Render Graph** holds the render-graph build settings and
 shows the paths the last automatic build resolved. Its **Override detected shader
-tools (advanced)** checkbox explicitly enables manual paths for an exceptional tool
-setup; an override needs at least the SDK shader helper and the Slang compiler, and
-the dialog refuses OK until both are set. Turning the override off keeps the paths
+tools (advanced)** checkbox reveals manual path fields. Supply both the SDK
+shader helper and Slang compiler. If either is missing, **OK** returns to
+this page and focuses the missing field. Turning the override off keeps the paths
 for later but builds detect tools again. Old editor-wide path preferences do not
 override project detection, and switching projects clears these overrides.
 Each automatic build resolves selection again, so SDK switches and repairs take

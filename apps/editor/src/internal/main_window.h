@@ -234,9 +234,6 @@ private:
     /// code-editor action (CE07/CE17). Called after BuildUi creates the actions
     /// and whenever the profile or an override changes.
     void applyKeymap();
-    /// On the first run with no stored keymap profile, offer the Ludus / VS Code
-    /// choice and persist it; a no-op once a profile has been chosen.
-    void chooseKeymapOnFirstUse();
     /// Give each tool window tab its dock's icon. Qt names the tabs but does not set their icons.
     void syncDockTabIcons();
     /// Size the default arrangement for this window: the Properties width and the bottom resources group (collapsed
@@ -355,7 +352,7 @@ private:
     void renderActiveDocument();
     /// The Project Explorer and Properties states for no project and for nothing selected.
     void renderEmptyStates();
-    /// Show the context strip while a render graph is current in any group and Focus Viewport is off.
+    /// Keep pinned, visible graph and pending build controls available outside Focus Viewport.
     void updateContextStrip();
     /// Refresh the status bar's activity chip and problem counts from the current work.
     void renderActivity();
@@ -556,6 +553,7 @@ private:
     QAction* mCaptureFrameAction;
     QToolBar* mStandardToolbar;
     QToolBar* mRenderGraphToolbar;
+    QAction* mPinGraphToolbarAction;
     /// The Live Play session's Pause, Step, Resume, Fast-forward and Reload Code; shown only while a session runs.
     QToolBar* mSessionToolbar;
     QAction* mNewGraphAction;
@@ -607,6 +605,8 @@ private:
     QString mParsedBuildOutput;
     // Set when no saved layout was restored, so the first show sizes the default docks.
     bool mShouldSizeDefaultDocks = true;
+    // Distinguish a temporarily hidden panel on the Start Page from one the author closed.
+    bool mShouldRestoreWorldLists = false;
 
     /// What the setup notice is showing. It walks Needs repair, Working, Ready as a repair runs and succeeds.
     enum class SetupNoticeStage : foundation::uint8
@@ -679,6 +679,7 @@ private:
     QPushButton* mRecentRemoveMissingButtonOrNull = nullptr;
     /// Whether the Start Page lists the missing recent projects; closed until the person opens the group.
     bool mIsMissingRecentProjectsOpen = false;
+    QPushButton* mSampleButtonOrNull = nullptr;
     QPushButton* BrowseProjectButton_ = nullptr;
     QMenu* RecentMenu_ = nullptr;
     QAction* ClearRecentAction_ = nullptr;

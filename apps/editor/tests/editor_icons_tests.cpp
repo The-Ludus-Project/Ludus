@@ -113,21 +113,22 @@ TEST_CASE("Editor icons draw in the palette and cache one pixmap per variant", "
     const QIcon icon = GetEditorIcon(EditorIcon::Save);
     REQUIRE(icon.isNull() == false);
     const QSize size(EDITOR_ICON_SIZE, EDITOR_ICON_SIZE);
-    const QPixmap normal = icon.pixmap(size, QIcon::Normal);
+    // Request one device pixel per logical pixel even when the test runs on a scaled display.
+    const QPixmap normal = icon.pixmap(size, 1.0, QIcon::Normal);
     CHECK(normal.size() == size);
     const QImage normalImage = normal.toImage();
     CHECK(CountInkPixels(normalImage) > MINIMUM_VISIBLE_PIXELS);
     const QPalette palette = QApplication::palette();
     CHECK(FindOpaqueColour(normalImage) == palette.color(QPalette::Active, QPalette::ButtonText));
 
-    const QImage disabledImage = icon.pixmap(size, QIcon::Disabled).toImage();
+    const QImage disabledImage = icon.pixmap(size, 1.0, QIcon::Disabled).toImage();
     CHECK(FindOpaqueColour(disabledImage) == palette.color(QPalette::Disabled, QPalette::ButtonText));
 
     // Asking again reuses the cached pixmaps instead of drawing them again.
     const int cached = GetEditorIconCacheCount();
     CHECK(cached == 2);
-    static_cast<void>(icon.pixmap(size, QIcon::Normal));
-    static_cast<void>(icon.pixmap(size, QIcon::Disabled));
+    static_cast<void>(icon.pixmap(size, 1.0, QIcon::Normal));
+    static_cast<void>(icon.pixmap(size, 1.0, QIcon::Disabled));
     CHECK(GetEditorIconCacheCount() == cached);
 
     // A high-density pixmap has more device pixels for the same logical size.

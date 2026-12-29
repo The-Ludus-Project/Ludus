@@ -9,6 +9,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QDialogButtonBox>
+#include <QDockWidget>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -59,14 +60,18 @@ QString StripMnemonic(QString text)
     return text;
 }
 
-void CollectFromMenu(const QMenu& menu, const QString& group, QList<PaletteEntry>& outEntries)
+void CollectFromMenu(const QMenu& menu,
+                     const QString& group,
+                     QList<PaletteEntry>& outEntries,
+                     QSet<const QAction*>& inoutSeen)
 {
     for (QAction* action : menu.actions())
     {
-        if (action->isSeparator() == true)
+        if (action->isSeparator() == true || inoutSeen.contains(action) == true)
         {
             continue;
         }
+        inoutSeen.insert(action);
         if (action->menu() != nullptr)
         {
             const QString name = StripMnemonic(action->text());
@@ -74,7 +79,8 @@ void CollectFromMenu(const QMenu& menu, const QString& group, QList<PaletteEntry
                             group.isEmpty() == true
                                 ? name
                                 : group + QStringLiteral(" ") + GROUP_SEPARATOR + QStringLiteral(" ") + name,
-                            outEntries);
+                            outEntries,
+                            inoutSeen);
             continue;
         }
         const QString id = action->objectName();
@@ -87,6 +93,20 @@ void CollectFromMenu(const QMenu& menu, const QString& group, QList<PaletteEntry
         if (entry.Label.isEmpty() == true)
         {
             continue;
+        }
+        // Window toggles can close a panel. View commands reveal it even if it is behind another tab.
+        QDockWidget* dockOrNull = qobject_cast<QDockWidget*>(action->parent());
+        if (dockOrNull != nullptr && dockOrNull->toggleViewAction() == action)
+        {
+            const bool isOpen = action->isChecked();
+            if (isOpen == false && action->shortcut().isEmpty() == true &&
+                std::any_of(outEntries.cbegin(), outEntries.cend(), [&entry](const PaletteEntry& prior) {
+                    return prior.Label == entry.Label && prior.IsEnabled == true;
+                }) == true)
+            {
+                continue;
+            }
+            entry.Label = (isOpen == true ? QStringLiteral("Hide %1") : QStringLiteral("Show %1")).arg(entry.Label);
         }
         entry.Group = group;
         entry.Shortcut = action->shortcut().toString(QKeySequence::NativeText);
@@ -188,11 +208,12 @@ QString GetSecondaryText(const PaletteEntry& entry)
 QList<PaletteEntry> CollectPaletteEntries(const QMenuBar& menuBar)
 {
     QList<PaletteEntry> entries;
+    QSet<const QAction*> seen;
     for (QAction* top : menuBar.actions())
     {
         if (top->menu() != nullptr)
         {
-            CollectFromMenu(*top->menu(), StripMnemonic(top->text()), entries);
+            CollectFromMenu(*top->menu(), StripMnemonic(top->text()), entries, seen);
         }
     }
     return entries;
@@ -257,6 +278,27 @@ QList<PaletteEntry> CollectWindowPaletteEntries(const QMainWindow& window)
 
 PaletteIndexList RankPaletteEntries(const QList<PaletteEntry>& entries, const QString& query, bool isEnabledOnly)
 {
+    PaletteIndexList indices;
+    indices.reserve(entries.size());
+    if (query.isEmpty() == true)
+    {
+        // Opening needs menu order within each availability group, without scoring or sorting.
+        const auto appendGroup = [&entries, &indices](bool isEnabled) {
+            for (int index = 0; index < entries.size(); ++index)
+            {
+                if (entries.at(index).IsEnabled == isEnabled)
+                {
+                    indices.append(index);
+                }
+            }
+        };
+        appendGroup(true);
+        if (isEnabledOnly == false)
+        {
+            appendGroup(false);
+        }
+        return indices;
+    }
     struct Ranked final
     {
         int Index;
@@ -287,7 +329,6 @@ PaletteIndexList RankPaletteEntries(const QList<PaletteEntry>& entries, const QS
         }
         return left.Score > right.Score;
     });
-    QList<int> indices;
     for (const Ranked& item : ranked)
     {
         indices.append(item.Index);
@@ -314,6 +355,7 @@ CommandPalette::CommandPalette(QList<PaletteEntry> entries, bool isEnabledOnly, 
     mSearchOrNull->setAccessibleName(QStringLiteral("Search commands"));
     mSearchOrNull->setPlaceholderText(isEnabledOnly == true ? QStringLiteral("Run a command available here...")
                                                             : QStringLiteral("Search commands..."));
+    mSearchOrNull->setClearButtonEnabled(true);
     mSearchOrNull->installEventFilter(this);
     layout->addWidget(mSearchOrNull);
     mListOrNull = new QListWidget(this);
@@ -322,6 +364,7 @@ CommandPalette::CommandPalette(QList<PaletteEntry> entries, bool isEnabledOnly, 
     mListOrNull->setFocusPolicy(Qt::NoFocus);
     mListOrNull->setItemDelegate(new PaletteDelegate(mListOrNull));
     mListOrNull->setUniformItemSizes(true);
+    mListOrNull->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     layout->addWidget(mListOrNull);
     // Keyboard first: say how to drive it, in the quiet secondary style.
     QLabel* hint = new QLabel(QStringLiteral("↑ ↓ choose   Enter run   Esc close"), this);
@@ -331,7 +374,12 @@ CommandPalette::CommandPalette(QList<PaletteEntry> entries, bool isEnabledOnly, 
     setFixedWidth(PALETTE_WIDTH);
     connect(mListOrNull, &QListWidget::currentRowChanged, this, [this]() { describeCurrent(); });
     connect(mSearchOrNull, &QLineEdit::textChanged, this, [this]() { refresh(); });
-    connect(mListOrNull, &QListWidget::itemActivated, this, [this]() { runCurrent(); });
+    connect(mListOrNull, &QListWidget::itemClicked, this, [this](const QListWidgetItem* item) {
+        if (item == mListOrNull->currentItem())
+        {
+            runCurrent();
+        }
+    });
     connect(mSearchOrNull, &QLineEdit::returnPressed, this, [this]() { runCurrent(); });
     refresh();
     const int rowHeight =
@@ -473,7 +521,10 @@ void CommandPalette::refresh()
         QListWidgetItem* item = new QListWidgetItem(entry.Label, mListOrNull);
         item->setData(ENTRY_INDEX_ROLE, indices.at(row));
         item->setData(SECONDARY_TEXT_ROLE, GetSecondaryText(entry));
-        item->setData(MATCHED_POSITIONS_ROLE, QVariant::fromValue(FindFuzzyMatchPositions(query, entry.Label)));
+        if (query.isEmpty() == false)
+        {
+            item->setData(MATCHED_POSITIONS_ROLE, QVariant::fromValue(FindFuzzyMatchPositions(query, entry.Label)));
+        }
         item->setToolTip(entry.Action != nullptr ? entry.Action->statusTip() : QString());
         if (entry.IsEnabled == false)
         {
@@ -482,7 +533,8 @@ void CommandPalette::refresh()
     }
     if (shown == 0)
     {
-        QListWidgetItem* none = new QListWidgetItem(QStringLiteral("No matching commands."), mListOrNull);
+        QListWidgetItem* none =
+            new QListWidgetItem(QStringLiteral("No matches. Try a shorter name or clear the search."), mListOrNull);
         none->setFlags(Qt::NoItemFlags);
     }
     else

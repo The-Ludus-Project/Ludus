@@ -93,6 +93,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSet>
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QStackedWidget>
@@ -142,6 +143,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
       mCaptureFrameAction(CreateEditorCommand(PROFILING_CAPTURE_FRAME_COMMAND, this)),
       mStandardToolbar(new QToolBar(QStringLiteral("Standard"), this)),
       mRenderGraphToolbar(new QToolBar(QStringLiteral("Render Graph"), this)),
+      mPinGraphToolbarAction(new QAction(QStringLiteral("Always Show Render Graph"), this)),
       mSessionToolbar(new QToolBar(QStringLiteral("Live Play Session"), this)),
       mNewGraphAction(CreateEditorCommand(RENDER_GRAPH_NEW_COMMAND, this)),
       mOpenGraphAction(CreateEditorCommand(RENDER_GRAPH_OPEN_COMMAND, this)),
@@ -215,15 +217,22 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
     setupRenderCallbacks();
 #endif
     BuildMenus();
-    // Apply the active keymap profile over the catalogue defaults now that every
-    // shell action exists (CE07/CE17). The first-use profile choice runs once the
-    // window is shown (showEvent), then re-applies.
+    // Apply saved shortcuts after creating every shell action.
     applyKeymap();
     InitializeWorkspace();
+    connect(mWorldListsDock->toggleViewAction(), &QAction::triggered, this, [this]() {
+        mShouldRestoreWorldLists = false;
+    });
+    if (Controller_->State().Document != DocumentState::ProjectLoaded && mWorldListsDock->isHidden() == false)
+    {
+        mShouldRestoreWorldLists = true;
+        mWorldListsDock->hide();
+    }
     connect(mDocuments, &DocumentWell::ActiveDocumentChanged, this, &MainWindow::renderActiveDocument);
     connect(mDocuments, &DocumentWell::LayoutChanged, this, &MainWindow::updateContextStrip);
-    // Restoring a saved layout (one saved while the strip was hidden, for example), resetting it or leaving Focus
-    // Viewport can hide the strip; the queued check shows it again outside Focus Viewport.
+    // Restore context after loading a saved layout and when a background build becomes cancellable.
+    connect(mPinGraphToolbarAction, &QAction::toggled, this, &MainWindow::updateContextStrip);
+    connect(mCancelGraphAction, &QAction::enabledChanged, this, &MainWindow::updateContextStrip);
     connect(mRenderGraphToolbar,
             &QToolBar::visibilityChanged,
             this,
@@ -514,6 +523,7 @@ void MainWindow::BuildMenus()
     });
 #endif
     auto* samples = fileMenu->addMenu(QStringLiteral("Open &Sample"));
+    mSampleButtonOrNull->setMenu(samples);
     samples->setObjectName(QStringLiteral("openSampleMenu"));
     for (const auto& id : {QStringLiteral("cornell-box"),
                            QStringLiteral("live-edit-game"),
@@ -739,6 +749,8 @@ void MainWindow::BuildMenus()
     mStandardToolbar->addSeparator();
     mStandardToolbar->addAction(UndoAction_);
     mStandardToolbar->addAction(RedoAction_);
+    mStandardToolbar->addSeparator();
+    mStandardToolbar->addAction(mCommandPaletteAction);
     GameToolbar_ = addToolBar(QStringLiteral("Play and Build"));
     GameToolbar_->setObjectName(QStringLiteral("gameToolbar"));
     GameToolbar_->setToolButtonStyle(Qt::ToolButtonTextOnly);
@@ -953,6 +965,7 @@ void MainWindow::BuildMenus()
     useIcon(mStandardToolbar, SaveAction_, EditorIcon::Save, labelled);
     useIcon(mStandardToolbar, UndoAction_, EditorIcon::Undo, iconOnly);
     useIcon(mStandardToolbar, RedoAction_, EditorIcon::Redo, iconOnly);
+    useIcon(mStandardToolbar, mCommandPaletteAction, EditorIcon::Search, labelled);
     // Build Game, Build and Launch (and, on macOS, Build and Run Without a Window) and Debug sit in the Build split
     // button; their icons show in its menu.
     BuildAction_->setIcon(GetEditorIcon(EditorIcon::Build));
@@ -994,17 +1007,7 @@ void MainWindow::BuildMenus()
     };
     addToolWindowCommand(VIEW_PROJECT_EXPLORER_COMMAND, mProjectExplorerDock);
     addToolWindowCommand(VIEW_PROPERTIES_COMMAND, mPropertiesDock);
-#if !defined(Q_OS_WASM)
-    QDockWidget* nativeDebugDockOrNull = findChild<QDockWidget*>(QStringLiteral("nativeDebuggerDock"));
-    if (nativeDebugDockOrNull != nullptr)
-    {
-        addToolWindowCommand(VIEW_NATIVE_DEBUGGER_COMMAND, nativeDebugDockOrNull);
-    }
-    QAction* logicAction = CreateEditorCommand(VIEW_LOGIC_COMMAND, this);
-    connect(logicAction, &QAction::triggered, this, &MainWindow::showRenderCallbacks);
-    viewMenu->addAction(logicAction);
-#endif
-    addToolWindowCommand(VIEW_ERROR_LIST_COMMAND, mErrorListDock);
+    addToolWindowCommand(VIEW_CONTENT_COMMAND, mContentDock);
     viewMenu->addAction(mHistoryActionOrNull);
     // The Search tool window (CE07) gets a plain View-menu entry so it is
     // discoverable; its keymap binding (Find in Files) is added with the keymap
@@ -1029,48 +1032,53 @@ void MainWindow::BuildMenus()
         connect(referencesAction, &QAction::triggered, this, [this]() { showToolWindow(mReferencesDockOrNull); });
         viewMenu->addAction(referencesAction);
     }
-    if (mShaderUsagesDockOrNull != nullptr)
-    {
-        QAction* usagesAction = new QAction(QStringLiteral("&Used By"), this);
-        usagesAction->setObjectName(QStringLiteral("viewShaderUsagesToolWindow"));
-        connect(usagesAction, &QAction::triggered, this, [this]() { showToolWindow(mShaderUsagesDockOrNull); });
-        viewMenu->addAction(usagesAction);
-    }
-    if (mShaderExplorerDockOrNull != nullptr)
-    {
-        QAction* explorerAction = new QAction(QStringLiteral("Shader E&xplorer"), this);
-        explorerAction->setObjectName(QStringLiteral("viewShaderExplorerToolWindow"));
-        connect(explorerAction, &QAction::triggered, this, [this]() { showToolWindow(mShaderExplorerDockOrNull); });
-        viewMenu->addAction(explorerAction);
-    }
-    if (mProviderLibraryDockOrNull != nullptr)
-    {
-        QAction* libraryAction = new QAction(QStringLiteral("Al&gorithm Library"), this);
-        libraryAction->setObjectName(QStringLiteral("viewAlgorithmLibraryToolWindow"));
-        connect(libraryAction, &QAction::triggered, this, [this]() { showToolWindow(mProviderLibraryDockOrNull); });
-        viewMenu->addAction(libraryAction);
-    }
-    if (mShaderTargetDockOrNull != nullptr)
-    {
-        QAction* targetAction = new QAction(QStringLiteral("Tar&get Code"), this);
-        targetAction->setObjectName(QStringLiteral("viewShaderTargetToolWindow"));
-        connect(targetAction, &QAction::triggered, this, [this]() { showToolWindow(mShaderTargetDockOrNull); });
-        viewMenu->addAction(targetAction);
-    }
+    viewMenu->addSeparator();
     addToolWindowCommand(VIEW_OUTPUT_COMMAND, OutputDock_);
-    addToolWindowCommand(VIEW_CONTENT_COMMAND, mContentDock);
-    addToolWindowCommand(VIEW_RENDER_PREVIEW_COMMAND, mRenderPreviewDock);
+    addToolWindowCommand(VIEW_ERROR_LIST_COMMAND, mErrorListDock);
+#if !defined(Q_OS_WASM)
+    QDockWidget* nativeDebugDockOrNull = findChild<QDockWidget*>(QStringLiteral("nativeDebuggerDock"));
+    if (nativeDebugDockOrNull != nullptr)
+    {
+        addToolWindowCommand(VIEW_NATIVE_DEBUGGER_COMMAND, nativeDebugDockOrNull);
+    }
+    QAction* logicAction = CreateEditorCommand(VIEW_LOGIC_COMMAND, this);
+    connect(logicAction, &QAction::triggered, this, &MainWindow::showRenderCallbacks);
+    viewMenu->addAction(logicAction);
+#endif
     addToolWindowCommand(VIEW_LIVE_INSPECTOR_COMMAND, InspectorDock_);
     addToolWindowCommand(VIEW_TIMING_COMMAND, TimingDock_);
     addToolWindowCommand(VIEW_PROFILING_COMMAND, mProfilingDock);
     viewMenu->addSeparator();
+    addToolWindowCommand(VIEW_RENDER_PREVIEW_COMMAND, mRenderPreviewDock);
+    QMenu* shaders = viewMenu->addMenu(QStringLiteral("Shader Tools"));
+    const auto addShaderTool = [this, shaders](const QString& label, const QString& name, QDockWidget* dockOrNull) {
+        if (dockOrNull != nullptr)
+        {
+            QAction* action = shaders->addAction(label, this, [this, dockOrNull]() { showToolWindow(dockOrNull); });
+            action->setObjectName(name);
+        }
+    };
+    addShaderTool(QStringLiteral("Shader E&xplorer"),
+                  QStringLiteral("viewShaderExplorerToolWindow"),
+                  mShaderExplorerDockOrNull);
+    addShaderTool(QStringLiteral("Al&gorithm Library"),
+                  QStringLiteral("viewAlgorithmLibraryToolWindow"),
+                  mProviderLibraryDockOrNull);
+    addShaderTool(QStringLiteral("&Used By"), QStringLiteral("viewShaderUsagesToolWindow"), mShaderUsagesDockOrNull);
+    addShaderTool(QStringLiteral("Tar&get Code"),
+                  QStringLiteral("viewShaderTargetToolWindow"),
+                  mShaderTargetDockOrNull);
+    shaders->menuAction()->setVisible(shaders->isEmpty() == false);
+    viewMenu->addSeparator();
     QMenu* toolbars = viewMenu->addMenu(QStringLiteral("&Toolbars"));
-    // The Render Graph group stays in place outside Focus Viewport, and the Live Play session group follows the
-    // session, so neither has an entry here.
     for (QToolBar* toolbar : {mStandardToolbar, GameToolbar_})
     {
         toolbars->addAction(toolbar->toggleViewAction());
     }
+    mPinGraphToolbarAction->setObjectName(QStringLiteral("view.pinGraphToolbar"));
+    mPinGraphToolbarAction->setCheckable(true);
+    mPinGraphToolbarAction->setStatusTip(QStringLiteral("Keep shader controls visible outside graph and shader tabs."));
+    toolbars->addAction(mPinGraphToolbarAction);
     viewMenu->addSeparator();
     viewMenu->addAction(mBottomPanelAction);
     // Triggering follows what is on screen, not the action's own check state, which a dock closed by its title bar
@@ -1109,6 +1117,7 @@ void MainWindow::BuildMenus()
     });
 #endif
 #if LUDUS_TARGET_OS != LUDUS_OS_WEB
+    toolsMenu->addSeparator();
     toolsMenu->addAction(QStringLiteral("Localization…"), this, [this]() {
         OpenLocalizationWorkflow(*this,
                                  QFileInfo(Controller_->State().DescriptorPath).absolutePath(),
@@ -1120,6 +1129,7 @@ void MainWindow::BuildMenus()
     toolsMenu->addAction(QStringLiteral("Character Animation…"), this, [this]() {
         OpenAnimationWorkflow(*this, Controller_->State().DescriptorPath, Controller_->Tooling().ToolingRoot);
     });
+    toolsMenu->addSeparator();
     toolsMenu->addAction(QStringLiteral("Biome Definitions…"), this, [this]() {
         OpenBiomeWorkflow(*this, QFileInfo(Controller_->State().DescriptorPath).absolutePath());
     });
@@ -1135,6 +1145,7 @@ void MainWindow::BuildMenus()
 #endif
     toolsMenu->setObjectName(QStringLiteral("toolsMenu"));
     addWorldDataMenu(*toolsMenu);
+    toolsMenu->addSeparator();
     // The Configuration document works without a project, so it stays reachable when the Explorer hides it.
     toolsMenu->addAction(QStringLiteral("&Configuration"), this, [this]() {
         static_cast<void>(mDocuments->OpenDocument(Configuration_));
@@ -1650,6 +1661,8 @@ void MainWindow::OnStateChanged()
     {
         // Capture the project's dock sizes and documents before Welcome replaces them.
         SetProjectWorkspace({}, false);
+        mShouldRestoreWorldLists = mWorldListsDock->isHidden() == false;
+        mWorldListsDock->hide();
     }
     // Configuration also supports offline previews when no project is open.
     for (QWidget* document : mDocuments->GetDocuments())
@@ -1667,6 +1680,11 @@ void MainWindow::OnStateChanged()
         // A project opens on its World, like a solution opening on its startup document, with
         // Project Settings (setup status and build commands) as a background tab. A saved
         // per-project arrangement may replace this below.
+        if (mShouldRestoreWorldLists == true)
+        {
+            mShouldRestoreWorldLists = false;
+            mWorldListsDock->show();
+        }
         static_cast<void>(mDocuments->OpenDocument(ProjectSettings_));
         static_cast<void>(mDocuments->OpenDocument(World_));
         World_->setFocus();
@@ -1794,13 +1812,19 @@ void MainWindow::OnStateChanged()
 
 void MainWindow::RenderRecentProjects()
 {
-    const auto& projects = Controller_->RecentProjects();
+    const QList<RecentProject>& projects = Controller_->RecentProjects();
     QStringList stamp;
+    QSet<QString> missingPaths;
     for (const RecentProject& project : projects)
     {
         stamp.append(project.Name);
         stamp.append(project.DescriptorPath);
-        stamp.append(QFileInfo(project.DescriptorPath).isFile() ? QString() : QStringLiteral("Missing"));
+        const bool isMissing = QFileInfo(project.DescriptorPath).isFile() == false;
+        if (isMissing == true)
+        {
+            missingPaths.insert(project.DescriptorPath);
+        }
+        stamp.append(isMissing == true ? QStringLiteral("Missing") : QString());
     }
     StateViewContent recentEmpty;
     recentEmpty.Icon = EditorIcon::OpenProject;
@@ -1810,6 +1834,8 @@ void MainWindow::RenderRecentProjects()
     mRecentEmptyStateOrNull->SetContent(recentEmpty);
     mRecentEmptyStateOrNull->setVisible(projects.isEmpty());
     RecentList_->setVisible(projects.isEmpty() == false);
+    RecentOpenButton_->setVisible(projects.isEmpty() == false);
+    mRecentRemoveButtonOrNull->setVisible(projects.isEmpty() == false);
     if (stamp == RecentProjectsStamp_)
     {
         return;
@@ -1826,7 +1852,7 @@ void MainWindow::RenderRecentProjects()
     QList<RecentProject> missing;
     for (const RecentProject& project : projects)
     {
-        (QFileInfo(project.DescriptorPath).isFile() == true ? listed : missing).append(project);
+        (missingPaths.contains(project.DescriptorPath) == true ? missing : listed).append(project);
     }
     const qsizetype missingStart = listed.size();
     listed.append(missing);
@@ -1876,7 +1902,7 @@ void MainWindow::RenderRecentProjects()
     }
     for (const RecentProject& project : projects)
     {
-        const bool isMissing = QFileInfo(project.DescriptorPath).isFile() == false;
+        const bool isMissing = missingPaths.contains(project.DescriptorPath);
         const QString name = isMissing ? QStringLiteral("%1 (missing)").arg(project.Name) : project.Name;
         // Escape ampersands so project names/paths are literal menu labels.
         QString label = name + QStringLiteral(" — ") + project.DescriptorPath;
@@ -2149,6 +2175,7 @@ void MainWindow::RenderCapabilities()
                                           hasSelectedRecentProject() == true);
     mRecentRemoveMissingButtonOrNull->setEnabled(caps.CanOpen && Content_->Importing() == false);
     BrowseProjectButton_->setEnabled(caps.CanOpen && Content_->Importing() == false);
+    mSampleButtonOrNull->setEnabled(BrowseProjectButton_->isEnabled());
     ClearRecentAction_->setEnabled(caps.CanOpen && Controller_->RecentProjects().isEmpty() == false);
     RenderDocumentActions();
     ReloadAction_->setEnabled(caps.CanReload && Content_->Importing() == false);

@@ -303,8 +303,10 @@ private:
     graphics::renderer::MaterialProgram mProgram{};
     graphics::renderer::Snapshot mSnapshot{};
     graphics::renderer::Snapshot mPosedSnapshot{};
+#if defined(LUDUS_EDITOR_GPU_PREVIEW)
     foundation::uint64 mPoseRevision = 0;
     foundation::uint64 mPoseBakePublication = 0;
+#endif
     PreviewReferenceSetup mReference{};
 
     PreparationStage mStage = PreparationStage::Renderer;

@@ -560,7 +560,7 @@ inline constexpr EditorCommand TOOLS_COMMAND_PALETTE_COMMAND
 {
     .Id = "tools.commandPalette",
     .Text = "&Command Palette...",
-    .ToolbarText = "",
+    .ToolbarText = "Find Command",
     .Shortcut = "Ctrl+K",
     .Help = "Search every command by name and run it.",
     .IsCheckable = false,
