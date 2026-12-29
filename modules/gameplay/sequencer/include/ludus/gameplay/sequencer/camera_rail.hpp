@@ -38,6 +38,7 @@ private:
                                                         SequenceTime time,
                                                         bool shouldLoop,
                                                         foundation::BorrowedView<const struct SequenceRailShot> shots,
+                                                        const camera::PhysicalCameraView& view,
                                                         struct SequenceRailCameraSample& outSample) noexcept;
 
     foundation::geometry::PreparedPath mPath;
@@ -98,10 +99,19 @@ struct SequenceRailCameraSample final
 /// @param time Absolute proper-fraction time in sequence ticks.
 /// @param shouldLoop Repeat the entire sequence range when true; otherwise reject times past the end.
 /// @param shots Borrowed interval-indexed adapters. Empty uses ordinary cameras; otherwise supply one per interval.
+/// @param view Viewport aspect and optional meter reading for a camera with physical settings.
 /// @param outSample Replaced only on Success. Evaluation does not allocate or require thread affinity.
 /// @return Success; ordinary camera or selection failures; ConflictingWriter for keyed position on a rail camera;
 /// Unprepared for a missing rail cache or empty track; InvalidArgument for bad shot settings;
 /// BudgetExceeded for distance inversion exhaustion; OutOfRange for unevaluable geometry or distance.
+[[nodiscard]] SequenceStatus TryEvaluateSequenceRailCamera(const PreparedSequencePlan& plan,
+                                                           SequenceTime time,
+                                                           bool shouldLoop,
+                                                           foundation::BorrowedView<const SequenceRailShot> shots,
+                                                           const camera::PhysicalCameraView& view,
+                                                           SequenceRailCameraSample& outSample) noexcept;
+
+/// Sample the cinematic camera for the default view, as TryEvaluateSequenceCamera without a view does.
 [[nodiscard]] SequenceStatus TryEvaluateSequenceRailCamera(const PreparedSequencePlan& plan,
                                                            SequenceTime time,
                                                            bool shouldLoop,

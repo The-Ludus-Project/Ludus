@@ -56,10 +56,36 @@ bool IsObjectChannel(SequenceChannel channel) noexcept
            channel == SequenceChannel::Scale || channel == SequenceChannel::Visibility;
 }
 
+bool IsOpticsChannel(SequenceChannel channel) noexcept
+{
+    return channel == SequenceChannel::CameraFocalLength || channel == SequenceChannel::CameraFNumber ||
+           channel == SequenceChannel::CameraExposureTime || channel == SequenceChannel::CameraIso ||
+           channel == SequenceChannel::CameraFocusDistance;
+}
+
 bool IsCameraChannel(SequenceChannel channel) noexcept
 {
     return channel == SequenceChannel::CameraPosition || channel == SequenceChannel::CameraRotation ||
-           channel == SequenceChannel::CameraLens;
+           channel == SequenceChannel::CameraLens || IsOpticsChannel(channel) == true;
+}
+
+/// Whether a camera with these settings has a value for the channel to replace.
+bool DoesCameraAcceptChannel(const SequenceBinding& binding, SequenceChannel channel) noexcept
+{
+    if (channel == SequenceChannel::CameraLens)
+    {
+        // A complete lens and physical settings would both define the field of view.
+        return binding.HasPhysicalSettings == false;
+    }
+    if (IsOpticsChannel(channel) == false)
+    {
+        return true;
+    }
+    return binding.HasPhysicalSettings == true &&
+           (channel != SequenceChannel::CameraFocalLength ||
+            binding.Physical.Lens.Authority == camera::CameraFieldOfViewAuthority::FocalLength) &&
+           (channel != SequenceChannel::CameraExposureTime ||
+            binding.Physical.Shutter.Authority == camera::CameraShutterAuthority::ExposureTime);
 }
 
 bool IsObjectKind(SequenceBindingKind kind) noexcept
@@ -71,7 +97,7 @@ bool AreTrackViewsValid(const SequenceTrack& track) noexcept
 {
     return track.VectorKeys.IsValid() == true && track.RotationKeys.IsValid() == true &&
            track.PositionKeys.IsValid() == true && track.VisibilityKeys.IsValid() == true &&
-           track.LensKeys.IsValid() == true;
+           track.LensKeys.IsValid() == true && track.OpticsKeys.IsValid() == true;
 }
 
 /// Number of keys in the view that matches the track's channel.
@@ -91,6 +117,12 @@ usize GetChannelKeyCount(const SequenceTrack& track) noexcept
             return track.VisibilityKeys.GetSize();
         case SequenceChannel::CameraLens:
             return track.LensKeys.GetSize();
+        case SequenceChannel::CameraFocalLength:
+        case SequenceChannel::CameraFNumber:
+        case SequenceChannel::CameraExposureTime:
+        case SequenceChannel::CameraIso:
+        case SequenceChannel::CameraFocusDistance:
+            return track.OpticsKeys.GetSize();
     }
     return 0;
 }
@@ -98,7 +130,7 @@ usize GetChannelKeyCount(const SequenceTrack& track) noexcept
 usize GetTotalKeyCount(const SequenceTrack& track) noexcept
 {
     return track.VectorKeys.GetSize() + track.RotationKeys.GetSize() + track.PositionKeys.GetSize() +
-           track.VisibilityKeys.GetSize() + track.LensKeys.GetSize();
+           track.VisibilityKeys.GetSize() + track.LensKeys.GetSize() + track.OpticsKeys.GetSize();
 }
 
 usize FindBinding(const SequenceDefinition& definition, uint64 bindingId) noexcept
@@ -131,6 +163,16 @@ bool IsVersion4(const identity::Uuid& value) noexcept
     return identity::ValidateUuid(value, identity::UuidPolicy::RequireVersion4) == identity::UuidStatus::Success;
 }
 
+/// Whether the settings are in use and resolve with the binding's lens in the default view.
+bool ArePhysicalSettingsValid(const SequenceBinding& binding) noexcept
+{
+    camera::PhysicalCameraResolution resolution;
+    camera::PhysicalCameraDiagnostic diagnostic;
+    return binding.HasPhysicalSettings == true &&
+           camera::TryResolvePhysicalCamera(binding.Physical, binding.Camera.Lens, {}, resolution, diagnostic) ==
+               camera::CameraStatus::Success;
+}
+
 SequenceStatus ValidateBindingFields(const SequenceBinding& binding) noexcept
 {
     if (binding.BindingId == 0 || IsBindingKindValid(binding.Kind) == false)
@@ -139,7 +181,9 @@ SequenceStatus ValidateBindingFields(const SequenceBinding& binding) noexcept
     }
     const bool hasNoObject = binding.Object.IsNil() == true && binding.SubobjectKey == 0;
     const bool hasNoLegacyKey = binding.LegacyKey.empty() == true;
-    const bool hasNoCamera = binding.Camera == camera::CameraSample{};
+    const bool hasNoSettings =
+        binding.HasPhysicalSettings == false && binding.Physical == camera::PhysicalCameraSettings{};
+    const bool hasNoCamera = binding.Camera == camera::CameraSample{} && hasNoSettings == true;
     switch (binding.Kind)
     {
         case SequenceBindingKind::WorldObject:
@@ -153,7 +197,8 @@ SequenceStatus ValidateBindingFields(const SequenceBinding& binding) noexcept
                        : SequenceStatus::InvalidArgument;
         case SequenceBindingKind::SequenceCamera:
             return camera::ValidateCameraSample(binding.Camera) == camera::CameraStatus::Success &&
-                           hasNoObject == true && hasNoLegacyKey == true
+                           hasNoObject == true && hasNoLegacyKey == true &&
+                           (hasNoSettings == true || ArePhysicalSettingsValid(binding) == true)
                        ? SequenceStatus::Success
                        : SequenceStatus::InvalidArgument;
     }
@@ -224,7 +269,8 @@ SequenceStatus ValidateTrackShape(const SequenceDefinition& definition,
         return Fail(SequenceStatus::MissingBinding, outDiagnostic);
     }
     const bool isObjectBinding = IsObjectKind(definition.Bindings[bindingIndex].Kind);
-    if (isObjectBinding != IsObjectChannel(track.Channel))
+    if (isObjectBinding != IsObjectChannel(track.Channel) ||
+        DoesCameraAcceptChannel(definition.Bindings[bindingIndex], track.Channel) == false)
     {
         return Fail(SequenceStatus::UnsupportedChannel, outDiagnostic);
     }
@@ -362,6 +408,11 @@ void AssignChannel(const SequenceTrack& track, SequenceObjectTrack& inoutGroup) 
         case SequenceChannel::CameraPosition:
         case SequenceChannel::CameraRotation:
         case SequenceChannel::CameraLens:
+        case SequenceChannel::CameraFocalLength:
+        case SequenceChannel::CameraFNumber:
+        case SequenceChannel::CameraExposureTime:
+        case SequenceChannel::CameraIso:
+        case SequenceChannel::CameraFocusDistance:
             break;
     }
 }
@@ -379,12 +430,40 @@ void AssignChannel(const SequenceTrack& track, SequenceCameraTrack& inoutGroup) 
         case SequenceChannel::CameraLens:
             inoutGroup.LensKeys = track.LensKeys;
             break;
+        case SequenceChannel::CameraFocalLength:
+            inoutGroup.FocalLengthKeys = track.OpticsKeys;
+            break;
+        case SequenceChannel::CameraFNumber:
+            inoutGroup.FNumberKeys = track.OpticsKeys;
+            break;
+        case SequenceChannel::CameraExposureTime:
+            inoutGroup.ExposureTimeKeys = track.OpticsKeys;
+            break;
+        case SequenceChannel::CameraIso:
+            inoutGroup.IsoKeys = track.OpticsKeys;
+            break;
+        case SequenceChannel::CameraFocusDistance:
+            inoutGroup.FocusDistanceKeys = track.OpticsKeys;
+            break;
         case SequenceChannel::Translation:
         case SequenceChannel::Rotation:
         case SequenceChannel::Scale:
         case SequenceChannel::Visibility:
             break;
     }
+}
+
+/// A camera's sampler group without channels.
+SequenceCameraTrack MakeCameraGroup(const SequenceBinding& binding) noexcept
+{
+    const SequenceCameraTrack group
+    {
+        .BindingId = binding.BindingId,
+        .BaseSample = binding.Camera,
+        .HasPhysicalSettings = binding.HasPhysicalSettings,
+        .Physical = binding.Physical,
+    };
+    return group;
 }
 
 /// Validate one track's keys alone, so a failure names the track that holds them.
@@ -404,7 +483,7 @@ SequenceStatus ValidateTrackKeys(const SequenceDefinition& definition,
     }
     else
     {
-        SequenceCameraTrack group{ .BindingId = binding.BindingId, .BaseSample = binding.Camera };
+        SequenceCameraTrack group = MakeCameraGroup(binding);
         AssignChannel(track, group);
         status = TryPrepareSequence({ .Cameras = {&group, 1} }, limits, candidate);
     }
@@ -476,7 +555,7 @@ SequenceStatus BuildSamplerGroups(const SequenceDefinition& definition,
         }
         if (binding.Kind == SequenceBindingKind::SequenceCamera)
         {
-            SequenceCameraTrack group{ .BindingId = binding.BindingId, .BaseSample = binding.Camera };
+            SequenceCameraTrack group = MakeCameraGroup(binding);
             for (const SequenceTrack& track : definition.Tracks)
             {
                 if (track.IsEnabled == true && track.BindingId == binding.BindingId)

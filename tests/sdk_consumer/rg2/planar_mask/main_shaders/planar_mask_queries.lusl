@@ -82,6 +82,12 @@ float32x3 QueryMaskCells(in SceneContext scene, in RayLaunch launch, inout RayQu
         record.Mapping.z = TestEdgeLegs(scene, detector.LightWorld, footprint.CenterWorld);
         float32 fraction = float32(launch.WorkItemIndex) / float32(GetSceneDetectorCellCount(detector) - 1);
         float32 sweptLocal = SWEEP_EXTENT_LOCAL * (2.0 * fraction - 1.0);
+        // Probe each exact rim before sampling the rest of the sweep. Every rim belongs to the opaque set.
+        if (launch.WorkItemIndex < GetSceneScreenEdgeCount(scene, 0))
+        {
+            SceneScreenEdge rim = GetSceneScreenEdge(scene, 0, launch.WorkItemIndex);
+            sweptLocal = rim.BoundaryLocal;
+        }
         ScenePlanarMask mask = GetAnalyticSurface(scene, 0).Mask;
         record.Mapping.w = IsScenePlanarMaskOpen(mask, sweptLocal) == true ? 1 : 0;
 

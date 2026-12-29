@@ -1,0 +1,35 @@
+#pragma once
+#include "foundation_math.luslh"
+
+// Uniform points of a camera aperture: a port of FoundationMath's ludus/foundation/math/aperture.hpp with the same
+// arithmetic. modules/graphics/renderer/tests/aperture_gpu_tests.cpp checks it on every GPU backend against the CPU
+// reference.
+// Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering", 4th edition, sections 5.2.3,
+// "The Thin Lens Model and Depth of Field", and A.5.1, "Sampling a Unit Disk",
+// https://pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models, for the lens samples of a circular aperture. The
+// regular polygon applies the same area-preserving square root to the triangle between the centre and one blade edge.
+
+/// Fewest edges of a polygon with an area.
+static const uint32 UNIT_APERTURE_MIN_EDGES = 3;
+
+/// Map two uniform samples in [0, 1) to a uniformly distributed point of a unit camera aperture. Fewer than three
+/// blades is the unit disk; otherwise the regular polygon inscribed in the unit circle with its first vertex on +X.
+float32x2 SampleUnitAperture(uint32 bladeCount, float32x2 unitSample)
+{
+    if (bladeCount < UNIT_APERTURE_MIN_EDGES)
+    {
+        float32 diskRadius = sqrt(unitSample.x);
+        float32 diskAngle = 2 * PI * unitSample.y;
+        return float32x2(diskRadius * cos(diskAngle), diskRadius * sin(diskAngle));
+    }
+    float32 edges = float32(bladeCount);
+    float32 scaled = unitSample.x * edges;
+    float32 edge = float32(min(uint32(scaled), bladeCount - 1));
+    float32 radius = sqrt(min(scaled - edge, 1.0));
+    float32 firstAngle = 2 * PI * edge / edges;
+    float32 secondAngle = 2 * PI * (edge + 1) / edges;
+    float32 firstWeight = radius * (1 - unitSample.y);
+    float32 secondWeight = radius * unitSample.y;
+    return float32x2(firstWeight * cos(firstAngle) + secondWeight * cos(secondAngle),
+                     firstWeight * sin(firstAngle) + secondWeight * sin(secondAngle));
+}

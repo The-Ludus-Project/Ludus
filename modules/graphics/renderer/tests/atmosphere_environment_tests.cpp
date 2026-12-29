@@ -410,6 +410,60 @@ TEST_CASE("Atmosphere meter reads daylight, darkness and invalid inputs", "[atmo
     CHECK(preserved == SENTINEL);
 }
 
+TEST_CASE("Fog packing tracks the eye and rejects invalid boxes without replacing a clear deck", "[atmosphere][fog]")
+{
+    renderer::AtmosphereDescription atmosphere;
+    atmosphere.IsEnabled = true;
+    atmosphere.Fog =
+    {
+        .HeightExtinctionPerMetre = 0.01F,
+        .LocalExtinctionPerMetre = 0.2F,
+        .Volume = {{10, 2, 3}, {5, 1, 2}},
+        .Shelter = {{8, 2, 6}, {1, 1, 1}},
+        .LightPositionWorld = {10, 1, 0},
+        .LightIntensity = {1, 2, 3},
+        .LightRangeMetres = 10,
+    };
+    renderer::ViewDescription camera;
+    camera.CameraPosition = {8, 1, 4};
+    renderer::internal::CloudLayerUniform uniform;
+    REQUIRE(renderer::internal::TryPackCloudLayer(atmosphere, camera, uniform) == true);
+    CHECK(uniform.FogCenterWorld == math::Vector4{2, 1, -1, 0});
+    CHECK(uniform.ShelterCenterWorld == math::Vector4{0, 1, 2, 0});
+    CHECK(uniform.FogLightWorld == math::Vector4{2, 0, -4, 10});
+    atmosphere.Clouds.IsEnabled = true;
+    atmosphere.Clouds.Weather.IsEnabled = true;
+    atmosphere.Clouds.Weather.Coverage = 0;
+    camera.CameraPosition.Z = 0;
+    REQUIRE(renderer::internal::TryPackCloudLayer(atmosphere, camera, uniform) == true);
+    CHECK(uniform.AxisXWorld.W == 0);
+    CHECK(uniform.FogCenterWorld.Z == 3);
+    CHECK(uniform.FogMedium.Z == 0.2F);
+    const auto reject = [&](renderer::FogDescription invalid) {
+        renderer::AtmosphereDescription candidate = atmosphere;
+        candidate.Fog = invalid;
+        renderer::internal::CloudLayerUniform previous = uniform;
+        REQUIRE(renderer::internal::TryPackCloudLayer(candidate, camera, previous) == false);
+        CHECK(previous.FogMedium == uniform.FogMedium);
+        CHECK(previous.FogCenterWorld == uniform.FogCenterWorld);
+    };
+    renderer::FogDescription invalid = atmosphere.Fog;
+    invalid.Volume.HalfSizeWorld.Y = 0;
+    reject(invalid);
+    invalid = atmosphere.Fog;
+    invalid.ScaleHeightMetres = 0;
+    reject(invalid);
+    invalid = atmosphere.Fog;
+    invalid.Albedo = 2;
+    reject(invalid);
+    invalid = atmosphere.Fog;
+    invalid.MinimumLocalStepMetres = -1;
+    reject(invalid);
+    atmosphere.Fog = {};
+    REQUIRE(renderer::internal::TryPackCloudLayer(atmosphere, camera, uniform) == true);
+    CHECK(uniform.FogMedium == math::Vector4{});
+}
+
 TEST_CASE("Cloud layer packing validates its fields and places the eye in the layer frame", "[atmosphere][cloud-layer]")
 {
     renderer::AtmosphereDescription atmosphere;

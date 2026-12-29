@@ -31,6 +31,8 @@
 #include "internal/world_entity_search.h"
 #include "internal/world_grid_save.h"
 #include "internal/world_light_flicker.h"
+#include "internal/world_planar_mask.h"
+#include "internal/world_planar_screen.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_property_editor.h"
 #include "internal/world_renderable.h"
@@ -58,6 +60,7 @@
 #if !defined(Q_OS_WASM)
 #    include "internal/world_cells_dialog.h"
 #endif
+#include "internal/world_camera_panel.h"
 #include "internal/world_climate.h"
 #include "internal/world_climate_generation.h"
 #include "internal/world_climate_terrain.h"
@@ -161,6 +164,17 @@ namespace ludus::editor
 {
 namespace
 {
+bool HasScreenConstruction(const WorldDocument& world, const QString& component, const QJsonObject& values)
+{
+    return world.HasBuiltInSchema() == true && component == GetAnalyticSurfaceComponentId() &&
+           values.contains(WORLD_PLANAR_SCREEN) == true;
+}
+
+bool IsDirectMaskField(const QString& property)
+{
+    return property == QStringLiteral("shape") || IsWorldPlanarMaskProperty(property) == true;
+}
+
 #if defined(Q_OS_WASM)
 // Opt-in browser test trace for the World extraction that actually entered the preview.
 // clang-format off
@@ -1548,6 +1562,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mMaterialsPanel = new WorldMaterialsPanel(mWorldLists);
     mWorldLists->addTab(mLightsPanel, QStringLiteral("Lights"));
     mWorldLists->addTab(mMaterialsPanel, QStringLiteral("Materials"));
+    mCameraPanel = new WorldCameraPanel(mWorldLists);
+    mWorldLists->addTab(mCameraPanel, QStringLiteral("Camera"));
     mEnvironmentPanel = new WorldEnvironmentPanel(mWorldLists);
     mWorldLists->addTab(mEnvironmentPanel, QStringLiteral("Environment"));
     mComparisonPanel = new WorldEnvironmentComparisonPanel(mWorldLists);
@@ -3122,6 +3138,7 @@ void WorldWorkspace::Render()
     renderLights();
     mMaterialsPanel->SetRows(
         CollectWorldMaterialRows(Document_, Scene_->GetPresentedLevel(), Scene_->GetPresentedScene()));
+    renderCamera();
     mEnvironmentPanel->SetTerrains(ListClimateTerrains(Document_));
     mEnvironmentPanel->SetRainSettings(Document_.Draft().value(WORLD_RAIN));
     mEnvironmentPanel->SetCommittedClimate(Document_.Draft().value(WORLD_CLIMATE),
@@ -5716,6 +5733,15 @@ void WorldWorkspace::RenderInspector()
             continue;
         }
         QJsonObject values = attached.value(cid).toObject();
+        const bool hasConstruction = HasScreenConstruction(Document_, cid, values);
+        if (hasConstruction == true)
+        {
+            QLabel* description = new QLabel(tr("Planar Mask uses a construction. Edit its nodes in the World file "
+                                                "and use Transform to place the screen."),
+                                             group);
+            description->setWordWrap(true);
+            rows->addRow(description);
+        }
         if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light"))
         {
             // The light shows the World's shared Earth date, time and location. The first Earth preset of a
@@ -5849,7 +5875,7 @@ void WorldWorkspace::RenderInspector()
             const QJsonObject property = value.toObject();
             const QString propertyId = property.value(QLatin1StringView("id")).toString();
             const QString type = property.value(QLatin1StringView("type")).toString();
-            if (type == WORLD_NUMBER_LIST_TYPE)
+            if (type == WORLD_NUMBER_LIST_TYPE || (hasConstruction == true && IsDirectMaskField(propertyId) == true))
             {
                 continue;
             }
@@ -6629,6 +6655,7 @@ void WorldWorkspace::Changed(const QString& message)
     mEntitySearch->setEnabled(mEntities->isEnabled());
     mLightsPanel->setEnabled(Pending_ == false && isBusy == false);
     mMaterialsPanel->setEnabled(Pending_ == false && isBusy == false);
+    mCameraPanel->setEnabled(Pending_ == false && isBusy == false);
     mEnvironmentPanel->setEnabled(Pending_ == false && isBusy == false);
     mComparisonPanel->setEnabled(Pending_ == false && isBusy == false);
     const bool isWorkerActive = isSceneWorkerActive();
@@ -7268,7 +7295,8 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
         {
             const auto p = definition.toObject();
             const auto pid = p.value(QStringLiteral("id")).toString();
-            if (p.value(QStringLiteral("type")) == QJsonValue(WORLD_NUMBER_LIST_TYPE))
+            if (p.value(QStringLiteral("type")) == QJsonValue(WORLD_NUMBER_LIST_TYPE) ||
+                (HasScreenConstruction(Document_, c.key(), values) == true && IsDirectMaskField(pid) == true))
             {
                 continue;
             }

@@ -148,11 +148,16 @@ struct CameraFrameInput final
     /// Scene queries over this presentation's collision snapshot, borrowed for this call. Required when the
     /// selected rig enables collision; ignored otherwise.
     const CameraCollisionQueries* CollisionQueriesOrNull = nullptr;
-    /// Physical drawable width divided by height. Framing and collision require a finite positive ratio.
+    /// Physical drawable width divided by height. Framing, collision and physical camera settings require a finite
+    /// positive ratio.
     /// For collision across several drawables, use the widest ratio to size the near-plane guard.
     foundation::float32 ViewportAspect = 0.0F;
     /// Group spheres borrowed for this update. Required when framing is enabled, even for one subject.
     foundation::BorrowedView<const CameraFramingTarget> FramingTargets{nullptr, 0};
+    /// Whether MeterExposureValue100 holds a scene meter reading for rigs with metered physical settings.
+    bool HasMeterReading = false;
+    /// EV100 the scene meter asks for, before exposure compensation.
+    foundation::float32 MeterExposureValue100 = 0.0F;
     /// Target regions borrowed for this update, posed like Targets. Measured when the selected rig enables
     /// collision and its visibility stage; ignored otherwise. An empty view skips the measurement.
     foundation::BorrowedView<const CameraVisibilityTarget> VisibilityTargets{nullptr, 0};

@@ -71,9 +71,16 @@ QString GetSequenceFieldError(const sequence::SequenceContentError& error)
             .arg(error.Sequence.TrackId)
             .arg(error.Sequence.OtherTrackId);
     }
-    return field.empty() == true ? SequenceDocumentSession::tr("The sequence could not be read or saved.")
-                                 : SequenceDocumentSession::tr("Check the sequence field %1.")
-                                       .arg(QString::fromUtf8(field.data(), static_cast<qsizetype>(field.size())));
+    if (field.empty() == true)
+    {
+        return SequenceDocumentSession::tr("The sequence could not be read or saved.");
+    }
+    const QString fieldText = QString::fromUtf8(field.data(), static_cast<qsizetype>(field.size()));
+    const std::string_view reason = error.Reason.View();
+    return reason.empty() == true
+               ? SequenceDocumentSession::tr("Check the sequence field %1.").arg(fieldText)
+               : SequenceDocumentSession::tr("Check the sequence field %1: %2.")
+                     .arg(fieldText, QString::fromUtf8(reason.data(), static_cast<qsizetype>(reason.size())));
 }
 
 SequenceDocumentSession::SequenceDocumentSession(QObject* parentOrNull) : QObject(parentOrNull)

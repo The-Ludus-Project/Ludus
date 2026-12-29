@@ -43,6 +43,8 @@ bool TrySamplePlayableClouds(const weather::WeatherSimulation& simulation, Playa
     }
     PlayableClouds candidate;
     const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
+    candidate.FogExtinctionPerMetre = static_cast<float32>(conditions.FogExtinctionPerMetre);
+    candidate.FogScaleHeightMetres = static_cast<float32>(conditions.FogScaleHeightMetres);
     candidate.Deck = weather::ResolveCloudDeck(conditions);
     if (climate.GetRegions().IsEmpty() == true)
     {
@@ -111,6 +113,13 @@ bool TryApplyPlayableClouds(const PlayableClouds& clouds,
     layer.Weather.DisplacementZMetres = project(math::Cross(axisXWorld, upWorld));
     layer.Weather.Erosion = EDGE_EROSION;
     layer.Weather.Map = clouds.Map;
+    if (inoutAtmosphere.Fog.ShouldUseClimate == true)
+    {
+        inoutAtmosphere.Fog.HeightExtinctionPerMetre = clouds.FogExtinctionPerMetre;
+        inoutAtmosphere.Fog.ScaleHeightMetres = clouds.FogScaleHeightMetres > 0
+                                                    ? clouds.FogScaleHeightMetres
+                                                    : renderer::FogDescription::DEFAULT_SCALE_HEIGHT_METRES;
+    }
     return true;
 }
 } // namespace ludus::first_person

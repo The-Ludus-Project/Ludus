@@ -9,6 +9,17 @@ extern slang
         float32 TopHeight;
         float32x3 BaseRadiance;
     };
+    struct AtmosphereSegment
+    {
+        float32x3 Radiance;
+        float32x3 Transmittance;
+        float32x3 ScatteringFraction;
+    };
+    float32x3 ComputeDensity(float32 height);
+    float32x3 ComputeExtinction(in float32x3 density);
+    AtmosphereSegment IntegrateShadedAtmosphere(Texture2D<float32x4> transmittanceTable, Texture2D<float32x4> multipleTable,
+                                                float32 height, float32 zenithCosine, float32 solarZenithCosine, float32 scatteringCosine,
+                                                float32 distance, uint32 stepCount, bool hasMultiple, in AtmosphereCloudShade shade);
     float32 ComputeAltitude(float32 height, float32 zenithCosine, float32 distance);
     float32 ComputeHorizonCosine(float32 height);
     static const float32 GROUND_RADIUS;
@@ -126,6 +137,18 @@ struct CloudLayerParameters
     float32x4 Detail; // x: erosion, y: evaluate even at zero and unit density.
     float32x4 MapTransform; // xy: centre relative to the anchor in World XZ metres, zw: inverse spacing.
     float32x4 MapCells[CLOUD_MAP_CELLS]; // threshold, type and density relative to the layer maximum.
+    // Height extinction, scale height, local extinction, scattering albedo. All positions are relative to the eye.
+    float32x4 FogMedium;
+    float32x4 FogCenterWorld;
+    float32x4 FogHalfSizeWorld; // w is an optional minimum step length in metres.
+    float32x4 ShelterCenterWorld;
+    float32x4 ShelterHalfSizeWorld;
+    float32x4 BlockerCenterWorld;
+    float32x4 BlockerHalfSizeWorld;
+    float32x4 SecondBlockerCenterWorld;
+    float32x4 SecondBlockerHalfSizeWorld;
+    float32x4 FogLightWorld; // w is range in metres.
+    float32x4 FogLightIntensity;
 };
 
 // The coefficients of the layer at one point before the edge fade: extinction per metre and the test source
@@ -178,6 +201,18 @@ CloudLayerParameters UnpackCloudLayer(in float32x4 rows[CLOUD_LAYER_UNIFORM_ROWS
     {
         cloud.MapCells[i] = rows[FIRST_CELL_ROW + i];
     }
+    static const uint32 FOG_ROW = FIRST_CELL_ROW + CLOUD_MAP_CELLS;
+    cloud.FogMedium = rows[FOG_ROW + 0];
+    cloud.FogCenterWorld = rows[FOG_ROW + 1];
+    cloud.FogHalfSizeWorld = rows[FOG_ROW + 2];
+    cloud.ShelterCenterWorld = rows[FOG_ROW + 3];
+    cloud.ShelterHalfSizeWorld = rows[FOG_ROW + 4];
+    cloud.BlockerCenterWorld = rows[FOG_ROW + 5];
+    cloud.BlockerHalfSizeWorld = rows[FOG_ROW + 6];
+    cloud.SecondBlockerCenterWorld = rows[FOG_ROW + 7];
+    cloud.SecondBlockerHalfSizeWorld = rows[FOG_ROW + 8];
+    cloud.FogLightWorld = rows[FOG_ROW + 9];
+    cloud.FogLightIntensity = rows[FOG_ROW + 10];
     return cloud;
 }
 
@@ -1095,13 +1130,14 @@ float32x4 EvaluateCloudLayerLight(Texture2D<float32x4> transmittanceTable,
 // of the optional incident sky, direct Sun scattering attenuated by the air and the slab, and the slab's
 // multiply scattered solar light (ComputeCloudLayerDiffuseRadiance); with HasCloudLayerMoon, the same two terms of
 // the Moon (EvaluateCloudLayerLight).
-void AccumulateCloudLayerPart(Texture2D<float32x4> transmittanceTable,
-                              in CloudLayerParameters cloud,
-                              in CloudLayerRay ray,
-                              float32 startMetres,
-                              float32 endMetres,
-                              inout CloudLayerSegment segment)
+void IntegrateCloudLayerStep(Texture2D<float32x4> transmittanceTable,
+                             in CloudLayerParameters cloud,
+                             in CloudLayerRay ray,
+                             float32 startMetres,
+                             float32 endMetres,
+                             inout CloudLayerSegment segment, out float32 stepDepth)
 {
+    stepDepth = 0;
     float32 partLength = endMetres - startMetres;
     if (partLength <= 0)
     {
@@ -1121,6 +1157,7 @@ void AccumulateCloudLayerPart(Texture2D<float32x4> transmittanceTable,
     float32 extinction = fade * medium.Extinction * weather * profile;
     float32 scattering = hasTestField == true ? extinction * cloud.Phase.z : fade * cloud.Medium.w * weather * profile;
     float32 opticalDepth = extinction * partLength;
+    stepDepth = opticalDepth;
     float32 partTransmittance = exp(-opticalDepth);
     float32 integrated =
         opticalDepth < OPTICAL_DEPTH_LINEAR_THRESHOLD ? 1 - opticalDepth * 0.5 : (1 - partTransmittance) / opticalDepth;
@@ -1165,6 +1202,15 @@ void AccumulateCloudLayerPart(Texture2D<float32x4> transmittanceTable,
         }
     }
     segment.Transmittance *= partTransmittance;
+}
+
+void AccumulateCloudLayerPart(Texture2D<float32x4> transmittanceTable, in CloudLayerParameters cloud,
+                              in CloudLayerRay ray, float32 startMetres, float32 endMetres,
+                              inout CloudLayerSegment segment)
+{
+    float32 stepDepth;
+    IntegrateCloudLayerStep(transmittanceTable = transmittanceTable, cloud = cloud, ray = ray,
+                            startMetres        = startMetres, endMetres = endMetres, segment <=> segment, stepDepth => stepDepth);
 }
 
 // Steps of the view march over a clipped path of pathMetres: the validation override, or CLOUD_LAYER_STEPS. A weather
@@ -1283,6 +1329,391 @@ void MarchCloudWeatherPiece(Texture2D<float32x4> transmittanceTable,
     }
 }
 
+CloudLayerRay MakeCloudLayerRay(Texture2D<float32x4> skyTable, in CloudLayerParameters cloud,
+                                in float32x3 directionWorld, in float32x3 upWorld, in float32x3 sunWorld,
+                                in float32x3 solarIlluminance, float32 height, float32 zenithCosine, float32 solarZenithCosine)
+{
+    CloudLayerRay ray = void;
+    ray.RayLocal = ToCloudLayerLocal(cloud, directionWorld);
+    ray.SunLocal = ToCloudLayerLocal(cloud, sunWorld);
+    ray.SolarIlluminance = solarIlluminance;
+    ray.IncidentSkyRadiance =
+        EvaluateCloudIncidentSky(skyTable, cloud, directionWorld, upWorld, sunWorld, solarIlluminance, height);
+    ray.ScatteringCosine = clamp(dot(directionWorld, sunWorld), -1, 1);
+    ray.Phase = EvaluateCloudLayerPhase(cloud.Phase.x, ray.ScatteringCosine);
+    ray.Height = height;
+    ray.ZenithCosine = zenithCosine;
+    ray.SolarZenithCosine = solarZenithCosine;
+    ray.MoonLocal = 0;
+    ray.LunarIlluminance = 0;
+    ray.LunarPhase = 0;
+    ray.LunarScatteringCosine = 0;
+    ray.LunarZenithCosine = 0;
+    if (HasCloudLayerMoon(cloud) == true)
+    {
+        float32x3 moonWorld = cloud.MoonWorld.xyz;
+        ray.MoonLocal = ToCloudLayerLocal(cloud, moonWorld);
+        ray.LunarIlluminance = cloud.LunarIlluminance.xyz;
+        ray.LunarScatteringCosine = clamp(dot(directionWorld, moonWorld), -1, 1);
+        ray.LunarPhase = EvaluateCloudLayerPhase(cloud.Phase.x, ray.LunarScatteringCosine);
+        ray.LunarZenithCosine = clamp(dot(moonWorld, upWorld), -1, 1);
+    }
+    static const float32 MIDPOINT = 0.5;
+    ray.SampleOffset = HasCloudLayerWeather(cloud) == true ? HashCloudWeatherStepOffset(ray.RayLocal) : MIDPOINT;
+    return ray;
+}
+
+// Camera-relative World metres. An empty interval is (0,0), including a disabled box.
+float32x2 ClipFogBox(in float32x3 centerWorld, in float32x3 halfSizeWorld, in float32x3 directionWorld, float32 limit)
+{
+    if (halfSizeWorld.x <= 0)
+    {
+        return float32x2(0);
+    }
+    float32 near = 0;
+    float32 far = limit;
+    ClipCloudLayerAxis(origin = -centerWorld.x, direction = directionWorld.x, minimum = -halfSizeWorld.x, maximum = halfSizeWorld.x, near <=> near, far <=> far);
+    ClipCloudLayerAxis(origin = -centerWorld.y, direction = directionWorld.y, minimum = -halfSizeWorld.y, maximum = halfSizeWorld.y, near <=> near, far <=> far);
+    ClipCloudLayerAxis(origin = -centerWorld.z, direction = directionWorld.z, minimum = -halfSizeWorld.z, maximum = halfSizeWorld.z, near <=> near, far <=> far);
+    return far > near ? float32x2(near, far) : float32x2(0);
+}
+
+static const float32 FOG_HEIGHT_RANGE_METRES = 2048;
+static const uint32 FOG_HEIGHT_STEPS = 16;
+static const uint32 FOG_LOCAL_STEPS = 32;
+static const float32 FOG_ISOTROPIC_PHASE = 1 / (4 * PI);
+
+bool HasFog(in CloudLayerParameters cloud)
+{
+    return cloud.FogMedium.x > 0 || cloud.FogMedium.z > 0;
+}
+
+float32 GetFogEnd(in CloudLayerParameters cloud, in float32x3 directionWorld, float32 limit)
+{
+    float32 end = cloud.FogMedium.x > 0 ? min(limit, FOG_HEIGHT_RANGE_METRES) : 0;
+    if (cloud.FogMedium.z > 0)
+    {
+        end = max(end, ClipFogBox(cloud.FogCenterWorld.xyz, cloud.FogHalfSizeWorld.xyz, directionWorld, limit).y);
+    }
+    return end;
+}
+
+float32 GetFogIntervalLength(in float32x2 interval, in float32x2 shelter)
+{
+    float32 overlap = max(0, min(interval.y, shelter.y) - max(interval.x, shelter.x));
+    return interval.y - interval.x - overlap;
+}
+
+// The integral of exp(-height / scale) along a straight segment in the local tangent frame.
+float32 GetFogHeightDepth(in CloudLayerParameters cloud, float32 heightMetres, float32 slope, float32 distanceMetres)
+{
+    float32 first = max(0, heightMetres);
+    float32 last = max(0, heightMetres + slope * distanceMetres);
+    float32 change = abs(last - first) / cloud.FogMedium.y;
+    float32 weight = change < OPTICAL_DEPTH_LINEAR_THRESHOLD ? 1 - change * 0.5 : (1 - exp(-change)) / change;
+    return distanceMetres * cloud.FogMedium.x * exp(-min(first, last) / cloud.FogMedium.y) * weight;
+}
+
+float32 GetFogLightDepth(in CloudLayerParameters cloud, in float32x3 positionWorld, in float32x3 lightWorld,
+                         float32 heightMetres, float32 slope, float32 distanceMetres)
+{
+    float32x2 local = ClipFogBox(cloud.FogCenterWorld.xyz - positionWorld, cloud.FogHalfSizeWorld.xyz, lightWorld, distanceMetres);
+    float32x2 shelter = ClipFogBox(cloud.ShelterCenterWorld.xyz - positionWorld, cloud.ShelterHalfSizeWorld.xyz, lightWorld, distanceMetres);
+    float32 depth = GetFogIntervalLength(local, shelter) * cloud.FogMedium.z;
+    if (cloud.FogMedium.x > 0)
+    {
+        float32 end = min(distanceMetres, FOG_HEIGHT_RANGE_METRES);
+        depth += GetFogHeightDepth(cloud, heightMetres, slope, end);
+        depth -= GetFogHeightDepth(cloud, heightMetres + slope * shelter.x, slope, max(0, min(end, shelter.y) - shelter.x));
+    }
+    return max(depth, 0);
+}
+
+// An inverse-square point light on the ray can fall between every midpoint sample. Within four
+// strides, integrate 1 / max(h^2 + t^2, r^2) over the step. h is the perpendicular miss distance,
+// t is signed distance along the ray and r is the same one-centimetre core as the surface light.
+// atan2 takes the difference of two arctangents without cancellation on either side of the core.
+float32 GetFogPointFalloff(in float32x3 offsetWorld, in float32x3 directionWorld, float32 span)
+{
+    static const float32 CORE_SQUARED_METRES = 0.0001;
+    static const float32 REFINEMENT_STRIDES = 4;
+    static const float32 MINIMUM_MISS_METRES = 0.000001;
+    float32 square = dot(offsetWorld, offsetWorld);
+    float32 threshold = REFINEMENT_STRIDES * span;
+    if (square > threshold * threshold)
+    {
+        return 1 / max(square, CORE_SQUARED_METRES);
+    }
+    float32 h = max(length(cross(offsetWorld, directionWorld)), MINIMUM_MISS_METRES);
+    float32 boundary = sqrt(max(0, CORE_SQUARED_METRES - h * h));
+    float32 middle = dot(offsetWorld, directionWorld);
+    float32 first = middle - 0.5 * span;
+    float32 last = middle + 0.5 * span;
+    float32 left = clamp(-boundary, first, last);
+    float32 right = clamp(boundary, first, last);
+    float32 outside = atan2(h * (left - first), h * h + first * left) +
+        atan2(h * (last - right), h * h + last * right);
+    return (outside / h + (right - left) / CORE_SQUARED_METRES) / span;
+}
+
+// The point light uses the same squared range window as ComputePunctualAttenuation. A shadow is binary even
+// where both opaque proxies cover the same sample. Thanks to Billeter et al., Real Time Volumetric Shadows
+// using Polygonal Light Volumes, HPG 2010, section 3. https://www.cse.chalmers.se/~uffe/volumetricshadows.pdf
+float32x3 EvaluateFogPointLight(in CloudLayerParameters cloud, in float32x3 positionWorld, in float32x3 upWorld,
+                                float32 heightMetres, in float32x3 airExtinction, in float32x3 directionWorld, float32 span)
+{
+    float32x3 offsetWorld = cloud.FogLightWorld.xyz - positionWorld;
+    float32 square = dot(offsetWorld, offsetWorld);
+    float32 rangeSquared = cloud.FogLightWorld.w * cloud.FogLightWorld.w;
+    if (square >= rangeSquared)
+    {
+        return float32x3(0);
+    }
+    float32 distanceMetres = sqrt(square);
+    float32x3 lightWorld = distanceMetres > 0 ? offsetWorld / distanceMetres : directionWorld;
+    if (ClipFogBox(cloud.BlockerCenterWorld.xyz - positionWorld, cloud.BlockerHalfSizeWorld.xyz, lightWorld, distanceMetres).y > 0 ||
+        ClipFogBox(cloud.SecondBlockerCenterWorld.xyz - positionWorld, cloud.SecondBlockerHalfSizeWorld.xyz, lightWorld, distanceMetres).y > 0)
+    {
+        return float32x3(0);
+    }
+    float32 depth = GetFogLightDepth(cloud, positionWorld, lightWorld, heightMetres, dot(upWorld, lightWorld), distanceMetres);
+    float32 ratio = square / rangeSquared;
+    float32 edge = 1 - ratio * ratio;
+    float32 attenuation = edge * edge * GetFogPointFalloff(offsetWorld, directionWorld, span);
+    return cloud.FogLightIntensity.xyz * attenuation * exp(-depth - airExtinction * distanceMetres);
+}
+
+// Thanks to Sébastien Hillaire, Physically Based and Unified Volumetric Rendering in Frostbite,
+// SIGGRAPH 2015, slides 27–29. Integrate the changing view transmittance inside every interval.
+// https://www.slideshare.net/slideshow/physically-based-and-unified-volumetric-rendering-in-frostbite/51840934
+float32x3 GetFogStepWeight(in float32x3 depth)
+{
+    return select(depth < float32x3(OPTICAL_DEPTH_LINEAR_THRESHOLD), 1 - depth * 0.5,
+                  (1 - exp(-depth)) / max(depth, OPTICAL_DEPTH_LINEAR_THRESHOLD));
+}
+
+float32 ClipFogStep(float32 start, float32 end, in float32x2 interval)
+{
+    if (start < interval.x)
+    {
+        return min(end, interval.x);
+    }
+    return start < interval.y ? min(end, interval.y) : end;
+}
+
+// Intersect a finite segment from the light with a blocker. Reciprocal directions are shared by both
+// blockers. A parallel ray must be within the closed slab, including either face.
+bool IsFogBlocked(in float32x3 centerWorld, in float32x3 halfSizeWorld, in float32x3 lightWorld,
+                  in float32x3 offsetWorld, in float32x3 reciprocalWorld)
+{
+    float32x3 center = centerWorld - lightWorld;
+    float32x3 middle = center * reciprocalWorld;
+    float32x3 radius = halfSizeWorld * abs(reciprocalWorld);
+    float32x3 near = select(offsetWorld == float32x3(0), float32x3(0), middle - radius);
+    float32x3 far = select(offsetWorld == float32x3(0), float32x3(1), middle + radius);
+    return halfSizeWorld.x > 0 && max(0, max(near.x, max(near.y, near.z))) < min(1, min(far.x, min(far.y, far.z))) &&
+        all(abs(select(offsetWorld == float32x3(0), center, float32x3(0))) <= halfSizeWorld) == true;
+}
+
+// Thanks to Dobashi, Yamamoto and Nishita, Interactive Rendering of Atmospheric Scattering Effects
+// Using Graphics Hardware, GH 2002, section 4.2. Sample rapidly changing visibility more often than
+// the smooth illumination. With both endpoints in a convex homogeneous volume the entire light chord
+// has the same coefficients. Hold the air coefficients at the midpoint of a short near-field ray.
+void ComposeLocalFog(Texture2D<float32x4> transmittanceTable, Texture2D<float32x4> multipleTable,
+                     in CloudLayerParameters cloud, in float32x3 directionWorld, in float32x3 sunWorld,
+                     in float32x3 solarIlluminance, float32 height, float32 zenith, float32 solar,
+                     in float32x2 local, inout float32x3 radiance, inout float32x3 transmittance)
+{
+    float32 lengthMetres = local.y - local.x;
+    float32 extinction = cloud.FogMedium.z;
+    float32 depth = extinction * lengthMetres;
+    float32 excess = exp(-depth);
+    float32 altitude = ComputeAltitude(height, zenith, (local.x + local.y) * 0.5 / CLOUD_LAYER_METRES_PER_KILOMETRE);
+    float32x3 air = ComputeExtinction(ComputeDensity(altitude)) / CLOUD_LAYER_METRES_PER_KILOMETRE;
+    float32x3 joint = air + extinction;
+    float32x3 airFront = exp(-air * local.x);
+    AtmosphereSegment prefix = IntegrateShadedAtmosphere(transmittanceTable, multipleTable, height, zenith, solar,
+                                                         dot(directionWorld, sunWorld), local.y / CLOUD_LAYER_METRES_PER_KILOMETRE,
+                                                         1, true, GetClearAtmosphereShade());
+    float32x3 airLight = solarIlluminance * prefix.Radiance;
+    float32x3 airSource = airLight / (local.y * GetFogStepWeight(air * local.y));
+    float32x3 result = airSource * (local.x * GetFogStepWeight(air * local.x) +
+                                    airFront * lengthMetres * GetFogStepWeight(joint * lengthMetres));
+    float32x3 light = float32x3(0);
+    if (solar >= ComputeHorizonCosine(altitude))
+    {
+        static const uint32 SUN_SAMPLES = 4;
+        float32 span = lengthMetres / float32(SUN_SAMPLES);
+        float32x3 sum = float32x3(0);
+        [loop] for (uint32 i = 0; i < SUN_SAMPLES; ++i)
+        {
+            float32 distance = float32(i) * span;
+            float32x3 positionWorld = directionWorld * (local.x + distance + 0.5 * span);
+            float32 chord = ClipFogBox(cloud.FogCenterWorld.xyz - positionWorld, cloud.FogHalfSizeWorld.xyz, sunWorld, FOG_HEIGHT_RANGE_METRES).y;
+            sum += exp(-joint * distance - extinction * chord);
+        }
+        light = span * GetFogStepWeight(joint * span) * sum * solarIlluminance * SampleTransmittance(transmittanceTable, altitude, solar);
+    }
+    if (cloud.FogLightWorld.w > 0)
+    {
+        static const uint32 LIGHT_SAMPLES = FOG_LOCAL_STEPS;
+        float32 span = lengthMetres / float32(LIGHT_SAMPLES);
+        float32x3 sum = float32x3(0);
+        float32 rangeSquared = cloud.FogLightWorld.w * cloud.FogLightWorld.w;
+        [loop] for (uint32 i = 0; i < LIGHT_SAMPLES; ++i)
+        {
+            float32 distance = float32(i) * span;
+            float32x3 offsetWorld = directionWorld * (local.x + distance + 0.5 * span) - cloud.FogLightWorld.xyz;
+            float32x3 reciprocalWorld = 1 / select(offsetWorld == float32x3(0), float32x3(1), offsetWorld);
+            bool isBlocked = IsFogBlocked(cloud.BlockerCenterWorld.xyz, cloud.BlockerHalfSizeWorld.xyz, cloud.FogLightWorld.xyz, offsetWorld, reciprocalWorld) == true ||
+                IsFogBlocked(cloud.SecondBlockerCenterWorld.xyz, cloud.SecondBlockerHalfSizeWorld.xyz, cloud.FogLightWorld.xyz, offsetWorld, reciprocalWorld) == true;
+            float32 square = dot(offsetWorld, offsetWorld);
+            float32 ratio = square / rangeSquared;
+            float32 edge = max(0, 1 - ratio * ratio);
+            float32 attenuation = isBlocked == true ? 0 : edge * edge * GetFogPointFalloff(offsetWorld, directionWorld, span);
+            sum += attenuation * exp(-joint * (distance + sqrt(square)));
+        }
+        light += span * GetFogStepWeight(joint * span) * sum * cloud.FogLightIntensity.xyz;
+    }
+    result += airFront * extinction * cloud.FogMedium.w * FOG_ISOTROPIC_PHASE * light;
+    radiance = result + excess * max(radiance - airLight, float32x3(0));
+    transmittance *= excess;
+}
+
+// Replace the air prefix of the already lit ray with the joint integral. The remaining air and the boundary
+// are already attenuated by that air prefix, so only the excess optical depth multiplies the remainder.
+void ComposeFog(Texture2D<float32x4> transmittanceTable, Texture2D<float32x4> multipleTable,
+                Texture2D<float32x4> skyTable, in CloudLayerParameters cloud, in float32x3 directionWorld,
+                in float32x3 upWorld, in float32x3 sunWorld, in float32x3 solarIlluminance, float32 height,
+                float32 limit, inout float32x3 radiance, inout float32x3 transmittance)
+{
+    float32 end = GetFogEnd(cloud, directionWorld, limit);
+    if (end <= 0)
+    {
+        return;
+    }
+    float32x2 local = ClipFogBox(cloud.FogCenterWorld.xyz, cloud.FogHalfSizeWorld.xyz, directionWorld, end);
+    float32x2 shelter = ClipFogBox(cloud.ShelterCenterWorld.xyz, cloud.ShelterHalfSizeWorld.xyz, directionWorld, end);
+    float32 zenith = clamp(dot(directionWorld, upWorld), -1, 1);
+    float32 solar = clamp(dot(sunWorld, upWorld), -1, 1);
+    static const float32 NEAR_LIMIT_METRES = 64;
+    if (cloud.AxisXWorld.w <= 0 && cloud.FogMedium.x == 0 && cloud.ShelterHalfSizeWorld.x == 0 &&
+        cloud.FogHalfSizeWorld.w == 0 && end <= NEAR_LIMIT_METRES &&
+        (cloud.FogLightWorld.w == 0 || all(abs(cloud.FogLightWorld.xyz - cloud.FogCenterWorld.xyz) <= cloud.FogHalfSizeWorld.xyz) == true))
+    {
+        ComposeLocalFog(transmittanceTable = transmittanceTable, multipleTable = multipleTable, cloud = cloud,
+                        directionWorld     = directionWorld, sunWorld = sunWorld, solarIlluminance = solarIlluminance,
+                        height             = height, zenith = zenith, solar = solar, local = local,
+                        radiance          <=> radiance, transmittance <=> transmittance);
+        return;
+    }
+    CloudLayerRay ray = MakeCloudLayerRay(skyTable, cloud, directionWorld, upWorld, sunWorld, solarIlluminance, height, zenith, solar);
+    ray.SampleOffset = 0.5;
+    float32x2 deck = float32x2(0);
+    float32x2 farDeck = float32x2(0);
+    if (cloud.AxisXWorld.w > 0)
+    {
+        float32 entry;
+        float32 exit;
+        if (IntersectCloudLayerPiece(cloud         = cloud, originLocal = cloud.CameraLocal.xyz, directionLocal = ray.RayLocal,
+                                     maximumMetres = end, piece = CloudLayerPiece::Near, near => entry, far => exit) == true)
+        {
+            deck = float32x2(entry, exit);
+        }
+        if (IntersectCloudLayerPiece(cloud         = cloud, originLocal = cloud.CameraLocal.xyz, directionLocal = ray.RayLocal,
+                                     maximumMetres = end, piece = CloudLayerPiece::Far, near => entry, far => exit) == true)
+        {
+            farDeck = float32x2(entry, exit);
+        }
+    }
+    AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(cloud, transmittanceTable, sunWorld);
+    float32x3 airThroughput = float32x3(1);
+    float32x3 airRadiance = float32x3(0);
+    float32x3 joint = float32x3(0);
+    float32 excess = 1;
+    float32 start = 0;
+    float32 splitMetres = HasCloudLayerTestField(cloud) == true
+        ? GetCloudLayerSplitDistance(cloud, cloud.CameraLocal.xyz, ray.RayLocal, end) : end;
+    // Four intervals, a cloud region boundary, the height limit and a final step for rounding.
+    static const uint32 CUT_ALLOWANCE = 11;
+    [loop] for (uint32 step = 0; step < FOG_HEIGHT_STEPS + FOG_LOCAL_STEPS + CUT_ALLOWANCE && start < end; ++step)
+    {
+        bool isLocal = start >= local.x && start < local.y;
+        float32 stride = isLocal == true ? max((local.y - local.x) / float32(FOG_LOCAL_STEPS), cloud.FogHalfSizeWorld.w)
+            : end / float32(FOG_HEIGHT_STEPS);
+        float32 next = ClipFogStep(start, min(end, start + stride), local);
+        next = ClipFogStep(start, next, shelter);
+        next = ClipFogStep(start, next, deck);
+        next = ClipFogStep(start, next, farDeck);
+        if (start < splitMetres)
+        {
+            next = min(next, splitMetres);
+        }
+        if (start < FOG_HEIGHT_RANGE_METRES)
+        {
+            next = min(next, FOG_HEIGHT_RANGE_METRES);
+        }
+        if (next <= start)
+        {
+            next = isLocal == true ? local.y : end;
+        }
+        float32 midpoint = (start + next) * 0.5;
+        float32 span = next - start;
+        float32 distance = midpoint / CLOUD_LAYER_METRES_PER_KILOMETRE;
+        float32 altitude = ComputeAltitude(height, zenith, distance);
+        float32 heightMetres = altitude * CLOUD_LAYER_METRES_PER_KILOMETRE;
+        float32x3 positionWorld = directionWorld * midpoint;
+        float32x3 airExtinction = ComputeExtinction(ComputeDensity(altitude)) / CLOUD_LAYER_METRES_PER_KILOMETRE;
+        float32x3 airDepth = airExtinction * span;
+        float32 sampleSolar = clamp(((GROUND_RADIUS + height) * solar + distance * ray.ScatteringCosine) / (GROUND_RADIUS + altitude), -1, 1);
+        float32 startHeight = ComputeAltitude(height, zenith, start / CLOUD_LAYER_METRES_PER_KILOMETRE);
+        AtmosphereSegment air = IntegrateShadedAtmosphere(transmittanceTable, multipleTable, startHeight, zenith,
+                                                          solar, ray.ScatteringCosine, span / CLOUD_LAYER_METRES_PER_KILOMETRE, 1, true, shade);
+        float32x3 airLight = solarIlluminance * air.Radiance;
+        float32x3 source = airLight / GetFogStepWeight(airDepth);
+        float32 additional = 0;
+        if ((midpoint >= deck.x && midpoint < deck.y) || (midpoint >= farDeck.x && midpoint < farDeck.y))
+        {
+            CloudLayerSegment part = void;
+            part.Transmittance = 1;
+            part.Radiance = 0;
+            float32 cloudDepth;
+            IntegrateCloudLayerStep(transmittanceTable = transmittanceTable, cloud = cloud, ray = ray,
+                                    startMetres        = start, endMetres = next, segment <=> part, stepDepth => cloudDepth);
+            additional += cloudDepth;
+            source += part.Radiance / GetFogStepWeight(float32x3(cloudDepth));
+        }
+        if (midpoint < shelter.x || midpoint >= shelter.y)
+        {
+            float32 localDepth = isLocal == true ? cloud.FogMedium.z * span : 0;
+            float32 fogDepth = localDepth;
+            if (midpoint < FOG_HEIGHT_RANGE_METRES)
+            {
+                fogDepth += GetFogHeightDepth(cloud, startHeight * CLOUD_LAYER_METRES_PER_KILOMETRE, zenith, span);
+            }
+            additional += fogDepth;
+            float32x3 illumination = float32x3(0);
+            if (fogDepth > 0 && sampleSolar >= ComputeHorizonCosine(altitude))
+            {
+                float32 lightDepth = GetFogLightDepth(cloud, positionWorld, sunWorld, heightMetres, sampleSolar, FOG_HEIGHT_RANGE_METRES);
+                illumination = fogDepth * solarIlluminance * SampleTransmittance(transmittanceTable, altitude, sampleSolar) * exp(-lightDepth);
+            }
+            if (localDepth > 0 && cloud.FogLightWorld.w > 0)
+            {
+                illumination += localDepth * EvaluateFogPointLight(cloud, positionWorld, upWorld, heightMetres, airExtinction, directionWorld, span);
+            }
+            source += cloud.FogMedium.w * FOG_ISOTROPIC_PHASE * illumination;
+        }
+        joint += airThroughput * excess * GetFogStepWeight(airDepth + additional) * source;
+        airRadiance += airThroughput * airLight;
+        airThroughput *= exp(-airDepth);
+        excess *= exp(-additional);
+        start = next;
+    }
+    radiance = joint + excess * max(radiance - airRadiance, float32x3(0));
+    transmittance *= excess;
+}
+
 // Integrate one piece of the slab along a camera ray, pieceIndex holding a CloudLayerPiece. A caller composes the
 // CLOUD_LAYER_PIECES pieces back to front, each with the air in front of its own entry, so the far deck beyond a dip
 // below the base does not vanish when the camera rises through the base height. height is the camera's altitude in
@@ -1326,33 +1757,18 @@ CloudLayerSegment IntegrateCloudLayerPiece(Texture2D<float32x4> transmittanceTab
     {
         return segment;
     }
+    if (HasFog(cloud) == true)
+    {
+        entryMetres = max(entryMetres, GetFogEnd(cloud, directionWorld, maximumMetres));
+        if (entryMetres >= exitMetres)
+        {
+            return segment;
+        }
+    }
     segment.EntryMetres = entryMetres;
     segment.ExitMetres = exitMetres;
-    ray.SunLocal = ToCloudLayerLocal(cloud, sunWorld);
-    ray.SolarIlluminance = solarIlluminance;
-    ray.IncidentSkyRadiance =
-        EvaluateCloudIncidentSky(skyTable, cloud, directionWorld, upWorld, sunWorld, solarIlluminance, height);
-    ray.ScatteringCosine = clamp(dot(directionWorld, sunWorld), -1, 1);
-    ray.Phase = EvaluateCloudLayerPhase(cloud.Phase.x, ray.ScatteringCosine);
-    ray.Height = height;
-    ray.ZenithCosine = zenithCosine;
-    ray.SolarZenithCosine = solarZenithCosine;
-    ray.MoonLocal = 0;
-    ray.LunarIlluminance = 0;
-    ray.LunarPhase = 0;
-    ray.LunarScatteringCosine = 0;
-    ray.LunarZenithCosine = 0;
-    if (HasCloudLayerMoon(cloud) == true)
-    {
-        float32x3 moonWorld = cloud.MoonWorld.xyz;
-        ray.MoonLocal = ToCloudLayerLocal(cloud, moonWorld);
-        ray.LunarIlluminance = cloud.LunarIlluminance.xyz;
-        ray.LunarScatteringCosine = clamp(dot(directionWorld, moonWorld), -1, 1);
-        ray.LunarPhase = EvaluateCloudLayerPhase(cloud.Phase.x, ray.LunarScatteringCosine);
-        ray.LunarZenithCosine = clamp(dot(moonWorld, upWorld), -1, 1);
-    }
-    static const float32 MIDPOINT = 0.5;
-    ray.SampleOffset = HasCloudLayerWeather(cloud) == true ? HashCloudWeatherStepOffset(ray.RayLocal) : MIDPOINT;
+    ray = MakeCloudLayerRay(skyTable, cloud, directionWorld, upWorld, sunWorld, solarIlluminance, height,
+                            zenithCosine, solarZenithCosine);
     float32 splitMetres = GetCloudLayerSplitDistance(cloud, cloud.CameraLocal.xyz, ray.RayLocal, exitMetres);
     uint32 stepCount = GetCloudLayerViewStepCount(cloud, exitMetres - entryMetres);
     float32 stepLength = (exitMetres - entryMetres) / float32(stepCount);

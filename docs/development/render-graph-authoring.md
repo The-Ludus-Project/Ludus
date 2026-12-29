@@ -2517,8 +2517,10 @@ bool PublishKnives(const WorldDataSession& session, WorldDataPublisher& inoutPub
 `ReportToUser` stands for the host's own error display. A Blocked result
 keeps the previous snapshot, so the function still returns something to draw.
 
-Import `GetStream(i).Buffer` with `ImportGraphBuffer` and bind it as read-only
-storage. It starts with the 16-byte `WorldDataBufferHeader`, then the packed
+For a [named graph input](#bind-a-snapshot-by-name), import the snapshot
+directly. For a hand-written binding, import `GetStream(i).Buffer` with
+`ImportGraphBuffer` and bind it as read-only storage. It starts with the
+16-byte `WorldDataBufferHeader`, then the packed
 records. Bound shader loops by its active count. Later rows can hold bytes of an
 older version. An empty selection still has a valid buffer with a count of zero.
 Never write the buffer.
@@ -2676,11 +2678,49 @@ records and their count together and restarts accumulation. `RenderGraph` has th
 same call by input index. Include
 `<ludus/graphics/renderer/external_input.hpp>` for the publication type.
 
-- **Follow the World.** Publish the `Bytes` of `WorldDataSession::GetRecords`
-  again when their `Version` or `Activation` changes, with `GetActiveCount` as
-  the count. A named input does not accept a
-  [`WorldDataPublisher` snapshot](#publish-world-data-across-frames-in-flight) yet,
-  so each publication uploads every record.
+#### Bind a snapshot by name
+
+When a [World Data publisher](#publish-world-data-across-frames-in-flight)
+already holds the records on the device, call `Import` on the RHI owner thread.
+It shares the storage without copying records or uploading them again. Here
+`edges` is a persistent `RenderGraphExternalInput` and stream zero is the
+declaration that matches the graph's `layout`.
+
+```cpp
+using namespace ludus::graphics;
+using namespace ludus::runtime::world_data;
+const ludus::foundation::SharedPtr<const WorldDataSnapshot> snapshot = publisher.GetSnapshot();
+if (snapshot.Get() != nullptr)
+{
+    const WorldDataBufferView stream = snapshot->GetStream(0);
+    rhi::RasterStatus status = edges.Import(snapshot, 0);
+    if (status == rhi::RasterStatus::Ready)
+    {
+        status = activation.SetExternalInput(layout.Resource, edges, stream.Version);
+    }
+    // Update the graph only on Ready. Keep drawing the accepted frame otherwise.
+}
+```
+
+Use the stream's `Version` for the expected revision. The snapshot's World
+revision can advance while the records stay the same. A new World activation
+can also restart the version sequence. Pass each new snapshot to the graph,
+even if the version repeats. The graph reuses a work-item binding while its
+buffer, version and activation match. The host still
+[matches the scene inputs](#match-the-scene-inputs) to the snapshot.
+
+If `Import` returns `NotReady`, retry between frames. A failed import leaves
+`edges` intact. The generated `GetActiveCount` and `Load` work unchanged,
+including when storage holds just the header or fewer rows than `count`.
+
+Each imported owner pins the entire snapshot. Keep a copy to replay a capture.
+Call `Reset` on unused copies and `ClearExternalInputs` when a graph or
+activation no longer needs its requests. Prepared frames keep their own owners
+until replaced or destroyed. Leave enough free buffers in `BackingsPerStream`
+for publication to continue while captures are held.
+
+#### Share and validate inputs
+
 - **Share it.** Two graphs, or two instances of one subgraph, can bind the same
   publication when their record type, stride, fields and `count` agree. The
   graph's name for the Buffer does not matter. Each binding keeps the storage
@@ -2717,7 +2757,9 @@ adds the Buffer for you. **Edit buffer sizing** keeps its `external_input`.
 
 `tests/sdk_consumer/external_inputs` is a complete host. One graph paints each
 active edge's direction as a color, a second stores what every accessor returned,
-and both read one publication with 0, 2 and 4 of 4 records active.
+and both read one publication with 0, 2 and 4 of 4 records active. The sample
+moves one edge while holding a capture, compares the raw GPU results with the
+extracted records and reports the bytes uploaded with patches and full uploads.
 
 ### Map World fields in the Editor
 
@@ -7559,6 +7601,26 @@ or another surface is added.
 (`ludus/graphics/renderer/analytic_surface.hpp`). `TryGetAnalyticEdge` and
 `IsAnalyticScreenSegmentBlocked` are the binary64 references of the shader functions.
 
+An installed host can also include `ludus/graphics/renderer/planar_screen.hpp`
+and call `renderer::TryBuildPlanarMask` with a FoundationGeometry
+`PlanarConstruction`, a destination mask and an optional diagnostic.
+Set `MaxBytes` for scratch and result arrays. C++ operands use table indices.
+The [World reader](editor-workspace.md#save-a-planar-construction) resolves the saved
+IDs to those indices. Supply placement on the analytic surface.
+
+Only the root produces a mask. It must leave opaque material and one or two
+openings, including any unbounded ends. Finite boundaries must stay within
+±1,000,000 local metres and remain strictly ordered in binary32. Over-budget,
+unsupported or collapsed results leave the destination unchanged. Publish
+one surface per screen with its entity identity and a new scene revision.
+Closest hit, direct visibility, both legs of an edge path and oriented edges
+then read the same evaluated openings. Cutters add no blockers.
+
+World composition cooks this evaluated surface into the existing LUSCN mask
+record. Installed hosts can consume that record or build the mask directly.
+The editable nodes stay in the World. Neither `.luscene.json` v1 nor finite
+mesh apertures change.
+
 **In a shader.** `scene_shader.luslh` declares these functions for any ray graph whose
 providers include `Analytic`. `SCENE_PLANAR_MASK_API_VERSION` is their version,
 now 1. A half-plane answers them as a mask with one boundary.
@@ -7856,6 +7918,10 @@ RGB contribution to a scalar sampling target. It returns the dot product with
 clamp or support floor in your estimator. For example, ReSTIR DI applies
 `max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA)`
 so a sample can retain support at a different receiver.
+
+To sample a camera aperture in a Slang shader, add `#include "aperture.slang"` and call
+[`SampleUnitAperture`](../modules/foundation/math.md#aperture-sampling). The scene
+interface does not include it, and the Shader API panel lists its declaration.
 
 A LUSL shader can include `spatial_antialiasing.luslh` for the FXAA 3.11 edge
 search that the [Antialias node](#antialias-raster-output) and the viewport share.
@@ -8671,6 +8737,7 @@ even when its ray kernels draw the Atmosphere sky and aerial perspective.
 | Distance fields | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Field" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's distance fields are not drawn. | Interface v2 queries march them within each field's step budget, with constant opaque materials; a march that runs out is a failed query, not a miss. They supply no diffracting edges, and raster passes of the same graph omit them. |
 | Foliage | — | Use the default raster graph with static species meshes and opaque or masked materials. | This graph cannot draw cooked foliage. Select the default raster graph to display the stand. | — |
 | Rain and wet surfaces | — | Use the clustered deferred raster graph and a World climate with precipitation. | Surfaces look dry and drops are hidden. Gameplay still resolves rain and shelter. | — |
+| Height and local fog | — | Use Engine Raster with a perspective camera and an Atmosphere that lights the scene. | Height fog, the local fog box and its light shaft are absent. | — |
 
 <!-- END GENERATED WORLD FEATURES -->
 

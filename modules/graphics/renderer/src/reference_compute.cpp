@@ -905,6 +905,7 @@ Status CreateReferenceComputeJob(const ReferenceComputeInputs& inputs, Reference
     {
         inoutJob.Info.GpuBandCount = bands;
         std::memcpy(job->Uniform.Scene.GetData(), inputs.Parameters.GetDataOrNull(), inputs.Parameters.GetSize());
+        job->Uniform.LensWord = inputs.LensWord;
         status = CreateBandParameters(inoutJob.Info, *job);
     }
     if (Accepted(status) == true)

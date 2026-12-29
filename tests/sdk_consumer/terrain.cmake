@@ -4,10 +4,11 @@
 function(ludus_add_sdk_terrain_exercise target)
     set(tests "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     target_sources(${target} PRIVATE "${tests}/terrain.cpp" "${tests}/terrain_readback_corpus.cpp"
-        "${tests}/terrain_drainage_fixtures.cpp" "${tests}/terrain_stream_route.cpp" "${tests}/../support/test_files.cpp")
+        "${tests}/terrain_drainage_fixtures.cpp" "${tests}/terrain_stream_route.cpp"
+        "${tests}/terrain_physics.cpp" "${tests}/../support/test_files.cpp")
     target_include_directories(${target} PRIVATE "${tests}/../support")
     # terrain.cpp reads the installed EG0 environment fields (Ludus::ProceduralEnvironment).
-    target_link_libraries(${target} PRIVATE Ludus::GameplayTerrain Ludus::GraphicsTerrain Ludus::ContentTerrain
+    target_link_libraries(${target} PRIVATE Ludus::GameplayTerrain Ludus::GameplayPhysics Ludus::GraphicsTerrain Ludus::ContentTerrain
         Ludus::TerrainFormat Ludus::ProceduralEnvironment Ludus::PhysicsCollision Ludus::FoundationBase
         Ludus::FoundationContainers Ludus::FoundationFilesystem Ludus::FoundationMath Ludus::FoundationStrings
         Ludus::FoundationTime)

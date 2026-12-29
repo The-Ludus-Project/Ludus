@@ -394,7 +394,16 @@ TEST_CASE("A sprite view that is still uploading is kept until it is drawable", 
         renderer::ViewDescription view;
         view.ScheduledUpload = true;
         renderer::ViewReport report;
-        REQUIRE(generation.UpdateView(view, EXTENT_PIXELS, EXTENT_PIXELS, report) == rhi::RasterStatus::Pending);
+        // A software GPU can finish a small upload before the call returns, and that view is drawable at once. Ask
+        // until one is still uploading.
+        rhi::RasterStatus requested = rhi::RasterStatus::Ready;
+        static_cast<void>(QTest::qWaitFor(
+            [&]() {
+                requested = generation.UpdateView(view, EXTENT_PIXELS, EXTENT_PIXELS, report);
+                return requested != rhi::RasterStatus::Ready;
+            },
+            WAIT_MILLISECONDS));
+        REQUIRE(requested == rhi::RasterStatus::Pending);
         REQUIRE(generation.Viewport.HasPendingView() == true);
         // A camera that moves on every tick asks again before the upload is done.
         CHECK(generation.UpdateView(view, EXTENT_PIXELS, EXTENT_PIXELS, report) == rhi::RasterStatus::NotReady);
@@ -423,6 +432,8 @@ TEST_CASE("The World viewport shows the World-demo game's sprite pixels at two s
     Project project;
     MakeProject(project, MakeWorld(2, "art/marker.luspr"));
     WorldWorkspace workspace;
+    // Windows limits a window with a frame to the size of the screen, and a hosted runner's screen is 1024x768.
+    workspace.setWindowFlag(Qt::FramelessWindowHint);
     workspace.resize(1200, 850);
     workspace.show();
     workspace.SetProject(project.Root, 1);
@@ -442,11 +453,18 @@ TEST_CASE("The World viewport shows the World-demo game's sprite pixels at two s
         int32 Height = 0;
     };
     const WindowSize sizes[]{{1200, 850}, {1000, 520}};
+    const auto showSize = [&workspace, &awaitFrames](const WindowSize& size) {
+        workspace.resize(size.Width, size.Height);
+        awaitFrames();
+        // Both captures of one size must come from windows of that size.
+        REQUIRE(workspace.windowHandle() != nullptr);
+        CAPTURE(workspace.windowHandle()->width(), workspace.windowHandle()->height());
+        REQUIRE(workspace.windowHandle()->size() == QSize(size.Width, size.Height));
+    };
     QImage edited[2];
     for (usize i = 0; i < 2; ++i)
     {
-        workspace.resize(sizes[i].Width, sizes[i].Height);
-        awaitFrames();
+        showSize(sizes[i]);
         edited[i] = GrabViewport();
         REQUIRE(edited[i].isNull() == false);
         SaveShot(edited[i], QStringLiteral("sprites-editor-%1").arg(i));
@@ -460,9 +478,9 @@ TEST_CASE("The World viewport shows the World-demo game's sprite pixels at two s
     REQUIRE(AwaitCondition([&]() { return &viewport->GetFrameSource() != &preview; }));
     for (usize i = 2; i-- > 0;)
     {
-        workspace.resize(sizes[i].Width, sizes[i].Height);
-        awaitFrames();
+        showSize(sizes[i]);
         const QImage played = GrabViewport();
+        CAPTURE(i, played.width(), played.height(), edited[i].width(), edited[i].height());
         REQUIRE(played.size() == edited[i].size());
         SaveShot(played, QStringLiteral("sprites-play-%1").arg(i));
         INFO("size " << played.width() << "x" << played.height());
@@ -578,12 +596,16 @@ TEST_CASE("A walking World-demo guard steps from slot 2 to 3 and wraps from slot
     workspace.SetProject(project.Root, 1);
     REQUIRE(workspace.Open(project.World));
     RenderPreview& preview = workspace.GetRenderPreview();
-    // The Editor has no presentation clock while editing: it holds the clip's first frame.
-    REQUIRE(AwaitCondition([]() { return FindWalkingSlot(GrabViewport()) == 0; }));
-    SaveShot(GrabViewport(), QStringLiteral("sprites-walk-editor"));
     PreviewViewport* viewport =
         static_cast<PreviewViewport*>(workspace.findChild<QWidget*>(QStringLiteral("worldViewport")));
     REQUIRE(viewport != nullptr);
+    // Qt creates the window's GPU device with its first frame; on Metal, a capture before that can leave every
+    // later capture empty.
+    REQUIRE(
+        AwaitCondition([&]() { return preview.Running() == true && viewport->PresentedFrames() >= PRESENTED_FRAMES; }));
+    // The Editor has no presentation clock while editing: it holds the clip's first frame.
+    REQUIRE(AwaitCondition([]() { return FindWalkingSlot(GrabViewport()) == 0; }));
+    SaveShot(GrabViewport(), QStringLiteral("sprites-walk-editor"));
     QProcess game;
     StartPlayer(workspace, project.World, game);
     REQUIRE(AwaitCondition([&]() { return &viewport->GetFrameSource() != &preview; }));

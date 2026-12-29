@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Ludus CONFIG REQUIRED COMPONENTS GameplayTerrain GraphicsTerrain ContentTerrain TerrainFormat
+find_package(Ludus CONFIG REQUIRED COMPONENTS GameplayTerrain GameplayPhysics GraphicsTerrain ContentTerrain TerrainFormat
     ProceduralEnvironment PhysicsCollision FoundationFilesystem FoundationTime)
 add_executable(ludus_sdk_terrain_consumer main.cpp)
 include("${CMAKE_CURRENT_LIST_DIR}/../terrain.cmake")

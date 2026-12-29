@@ -29,6 +29,38 @@ struct Placement final
     return {static_cast<float64>(value.X), static_cast<float64>(value.Y), static_cast<float64>(value.Z)};
 }
 
+/// Resolve the lens and optics a definition publishes in one view.
+[[nodiscard]] CameraStatus TryResolveLens(const CameraRigDefinition& definition,
+                                          const PhysicalCameraView& view,
+                                          CameraLens& outLens,
+                                          CameraOptics& outOptics) noexcept
+{
+    if (definition.HasPhysicalSettings == false)
+    {
+        outLens = definition.Lens;
+        outOptics = {};
+        return CameraStatus::Success;
+    }
+    PhysicalCameraResolution resolution;
+    PhysicalCameraDiagnostic diagnostic;
+    const CameraStatus status =
+        TryResolvePhysicalCamera(definition.Physical, definition.Lens, view, resolution, diagnostic);
+    if (status == CameraStatus::Success)
+    {
+        outLens = resolution.Lens;
+        outOptics = resolution.Optics;
+    }
+    return status;
+}
+
+[[nodiscard]] bool ArePhysicalSettingsValid(const CameraRigDefinition& definition) noexcept
+{
+    PhysicalCameraDiagnostic diagnostic;
+    return definition.HasPhysicalSettings == false ||
+           (definition.Lens.Projection != CameraProjection::OrthographicFinite &&
+            ValidatePhysicalCameraSettings(definition.Physical, diagnostic) == CameraStatus::Success);
+}
+
 [[nodiscard]] bool IsNonnegative(float32 value) noexcept
 {
     return math::IsFinite(value) == true && value >= 0;
@@ -132,7 +164,7 @@ CameraStatus ValidateCameraSample(const CameraSample& sample) noexcept
         math::Abs(math::Dot(pose.Orientation, pose.Orientation) - 1.0F) > 1e-4F || sample.OutputId == 0 ||
         sample.DefinitionRevision == 0 || sample.PreviousTick > sample.CurrentTick ||
         math::IsFinite(sample.RenderAlpha) == false || sample.RenderAlpha < 0 || sample.RenderAlpha > 1 ||
-        math::IsFinite(lens.NearPlane) == false)
+        math::IsFinite(lens.NearPlane) == false || ValidateCameraOptics(sample.Optics) != CameraStatus::Success)
     {
         return CameraStatus::InvalidInput;
     }
@@ -176,7 +208,8 @@ CameraStatus ValidateCameraRigDefinition(const CameraRigDefinition& definition) 
         IsNonnegative(definition.Damping.PivotSmoothTimeSeconds) == false ||
         IsNonnegative(definition.Damping.LookHalfLifeSeconds) == false ||
         ValidateCameraCollisionParameters(definition.Collision) != CameraStatus::Success ||
-        AreFramingParametersValid(definition.Framing, definition.Lens) == false)
+        AreFramingParametersValid(definition.Framing, definition.Lens) == false ||
+        ArePhysicalSettingsValid(definition) == false)
     {
         return CameraStatus::InvalidInput;
     }
@@ -233,6 +266,11 @@ CameraStatus TryEvaluateCamera(const CameraRigDefinition& definition,
         ValidateCameraRigDefinition(definition) != CameraStatus::Success)
     {
         return CameraStatus::InvalidInput;
+    }
+    const CameraStatus lensStatus = TryResolveLens(definition, context.View, candidate.Lens, candidate.Optics);
+    if (lensStatus != CameraStatus::Success)
+    {
+        return lensStatus;
     }
     Placement placement;
     const CameraStatus status = TryComputePlacement(definition, context, target, placement);

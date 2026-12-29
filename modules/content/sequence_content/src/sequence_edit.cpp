@@ -45,6 +45,17 @@ SequenceKey ToKey(const sequencer::SequenceLensKey& stored) noexcept
     return { .Tick = stored.Tick, .Interpolation = stored.Interpolation, .Lens = stored.Value };
 }
 
+SequenceKey ToKey(const sequencer::SequenceOpticsKey& stored) noexcept
+{
+    return
+    {
+        .Tick = stored.Tick,
+        .Interpolation = stored.Interpolation,
+        .Optics = stored.Value,
+        .IsInfinite = stored.IsInfinite,
+    };
+}
+
 void StoreKey(const SequenceKey& key, sequencer::SequenceVectorKey& outStored) noexcept
 {
     outStored = { .Tick = key.Tick, .Value = key.Vector, .Interpolation = key.Interpolation };
@@ -70,6 +81,17 @@ void StoreKey(const SequenceKey& key, sequencer::SequenceLensKey& outStored) noe
     outStored = { .Tick = key.Tick, .Value = key.Lens, .Interpolation = key.Interpolation };
 }
 
+void StoreKey(const SequenceKey& key, sequencer::SequenceOpticsKey& outStored) noexcept
+{
+    outStored =
+    {
+        .Tick = key.Tick,
+        .Value = key.Optics,
+        .IsInfinite = key.IsInfinite,
+        .Interpolation = key.Interpolation,
+    };
+}
+
 /// Call `visitor` with the document key array that stores a channel.
 /// @return The visitor's result, or false for an unknown channel.
 template <typename DocumentType, typename VisitorType>
@@ -89,6 +111,12 @@ bool VisitKeys(DocumentType& inoutDocument, SequenceChannel channel, const Visit
             return visitor(inoutDocument.VisibilityKeys);
         case SequenceChannel::CameraLens:
             return visitor(inoutDocument.LensKeys);
+        case SequenceChannel::CameraFocalLength:
+        case SequenceChannel::CameraFNumber:
+        case SequenceChannel::CameraExposureTime:
+        case SequenceChannel::CameraIso:
+        case SequenceChannel::CameraFocusDistance:
+            return visitor(inoutDocument.OpticsKeys);
     }
     return false;
 }
@@ -96,11 +124,26 @@ bool VisitKeys(DocumentType& inoutDocument, SequenceChannel channel, const Visit
 /// Tag for the array that stores a channel's keys: the first channel sharing that array.
 SequenceChannel GetStorageChannel(SequenceChannel channel) noexcept
 {
-    if (channel == SequenceChannel::Scale)
+    switch (channel)
     {
-        return SequenceChannel::Translation;
+        case SequenceChannel::Scale:
+            return SequenceChannel::Translation;
+        case SequenceChannel::CameraRotation:
+            return SequenceChannel::Rotation;
+        case SequenceChannel::CameraFNumber:
+        case SequenceChannel::CameraExposureTime:
+        case SequenceChannel::CameraIso:
+        case SequenceChannel::CameraFocusDistance:
+            return SequenceChannel::CameraFocalLength;
+        case SequenceChannel::Translation:
+        case SequenceChannel::Rotation:
+        case SequenceChannel::Visibility:
+        case SequenceChannel::CameraPosition:
+        case SequenceChannel::CameraLens:
+        case SequenceChannel::CameraFocalLength:
+            break;
     }
-    return channel == SequenceChannel::CameraRotation ? SequenceChannel::Rotation : channel;
+    return channel;
 }
 
 SequenceContentStatus FailTrack(SequenceContentError& outError,

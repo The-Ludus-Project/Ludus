@@ -7,6 +7,8 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/memory/allocation_domain.hpp>
 
+#include <ludus/graphics/renderer/external_input.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 using namespace ludus::runtime::world_data;
@@ -14,6 +16,7 @@ using namespace ludus::runtime::world_data::tests;
 
 namespace
 {
+namespace renderer = ludus::graphics::renderer;
 constexpr usize ROW_COUNT = 20;
 
 /// Publish a first version, then hold a second one that is not uploaded yet.
@@ -28,6 +31,21 @@ void StartSecondVersion(PublicationLoop& inoutLoop)
     inoutLoop.Sequence.Move({2});
     REQUIRE(inoutLoop.Submit() == Progress::Pending);
 }
+
+// Simulate a producer whose storage still awaits backend validation.
+struct PendingSnapshot final : renderer::RenderGraphExternalInputSnapshot
+{
+    renderer::RenderGraphExternalInputView View;
+
+    [[nodiscard]] renderer::RenderGraphExternalInputView GetExternalInput(usize) const noexcept override
+    {
+        return View;
+    }
+    ~PendingSnapshot() noexcept
+    {
+        static_cast<void>(rhi::Destroy(View.Device, View.Buffer));
+    }
+};
 
 class CountedResource final : public WorldSceneInputResource
 {
@@ -480,4 +498,75 @@ TEST_CASE("Unusable descriptions, malformed submissions and inactive publishers 
     REQUIRE(loop.Publisher.Submit({ .Revision = 2, .Records = {&records, 1}, .SceneInputs = {&single, 1} }) ==
             Progress::Denied);
     loop.RequireDrawable(1);
+}
+
+TEST_CASE("An imported array pins its snapshot beyond publisher shutdown and releases it with the last copy")
+{
+    const ReferenceDevice device;
+    renderer::RenderGraphExternalInput input;
+    ludus::foundation::WeakPtr<const WorldDataSnapshot> held;
+    rhi::BufferHandle buffer;
+    {
+        PublicationLoop loop(device);
+        loop.Sequence.SetCount(ROW_COUNT);
+        loop.Sequence.Publish();
+        loop.Publish();
+        const SnapshotOwner snapshot = loop.Publisher.GetSnapshot();
+        held = snapshot;
+        const WorldDataBufferView view = snapshot->GetStream(0);
+        buffer = view.Buffer;
+        REQUIRE(input.Import(snapshot, 0) == RasterStatus::Ready);
+        REQUIRE(input.GetRevision() == view.Version);
+        REQUIRE(input.GetActivation() == view.Activation);
+        REQUIRE(input.GetActiveCount() == ROW_COUNT);
+        REQUIRE(input.GetCapacity() == ROW_CAPACITY);
+        REQUIRE(view.ByteSize < HEADER_BYTES + ROW_CAPACITY * ROW_STRIDE);
+    }
+    renderer::RenderGraphExternalInput capture = input;
+    input.Reset();
+    REQUIRE(held.IsExpired() == false);
+    REQUIRE(capture.GetStatus() == RasterStatus::Ready);
+    capture.Reset();
+    REQUIRE(held.IsExpired() == true);
+    REQUIRE(rhi::GetStatus(device.Device, buffer) == RasterStatus::InvalidHandle);
+}
+
+TEST_CASE("A missing, undersized or pending stream preserves the last ready input")
+{
+    const ReferenceDevice device;
+    PublicationLoop loop(device);
+    loop.Sequence.SetCount(ROW_COUNT);
+    loop.Sequence.Publish();
+    loop.Publish();
+    renderer::RenderGraphExternalInput input;
+    const SnapshotOwner snapshot = loop.Publisher.GetSnapshot();
+    REQUIRE(input.Import(snapshot, 0) == RasterStatus::Ready);
+    REQUIRE(input.Import({}, 0) == RasterStatus::InvalidDescription);
+    REQUIRE(input.Import(snapshot, 1) == RasterStatus::InvalidDescription);
+
+    SharedPtr<PendingSnapshot> next;
+    REQUIRE(ludus::foundation::TryMakeShared(ludus::foundation::GetSystemAllocationDomain(), next) ==
+            ludus::foundation::OwnershipStatus::Ok);
+    loop.Sequence.Move({1});
+    loop.Publish();
+    const renderer::RenderGraphExternalInputView view = loop.Publisher.GetSnapshot()->GetExternalInput(0);
+    const Array<uint8> bytes = ReadBuffer(device.Device, view.Buffer, view.ByteSize);
+    next->View = view;
+    next->View.Buffer = {};
+    next->View.ByteSize = HEADER_BYTES;
+    REQUIRE(input.Import(next, 0) == RasterStatus::InvalidDescription);
+    next->View.ByteSize = bytes.GetSize();
+    rhi::reference::Next = RasterStatus::Pending;
+    const RasterStatus created = rhi::CreateBuffer(device.Device,
+                                                   { .Role = rhi::BufferRole::Storage, .Size = next->View.ByteSize },
+                                                   bytes,
+                                                   next->View.Buffer);
+    rhi::reference::Next = RasterStatus::Ready;
+    REQUIRE(created == RasterStatus::Pending);
+    REQUIRE(input.Import(next, 0) == RasterStatus::NotReady);
+    REQUIRE(input.GetRevision() == snapshot->GetStream(0).Version);
+    REQUIRE(input.GetStatus() == RasterStatus::Ready);
+    rhi::internal::RasterComplete(rhi::reference::LastRequest, RasterStatus::Ready);
+    REQUIRE(input.Import(next, 0) == RasterStatus::Ready);
+    REQUIRE(input.GetRevision() == next->View.Revision);
 }
