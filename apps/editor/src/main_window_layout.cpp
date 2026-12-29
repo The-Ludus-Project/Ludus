@@ -207,6 +207,8 @@ void MainWindow::BuildUi()
     addToolBar(mPlayProgressOrNull);
     addToolBarBreak();
     connect(mPlayProgressOrNull, &PlayProgressNotice::StopRequested, this, &MainWindow::stopRun);
+    connect(mPlayProgressOrNull, &PlayProgressNotice::RestartRequested, this, &MainWindow::restartBuiltInPlay);
+    connect(mPlayProgressOrNull, &PlayProgressNotice::PlayWithLatestRequested, this, &MainWindow::playWithLatestEdits);
     connect(mSetupNoticeRepairOrNull, &QPushButton::clicked, this, [this]() {
         if (mSetupNoticeRepairOrNull->property("opensSettings").toBool() == true)
         {

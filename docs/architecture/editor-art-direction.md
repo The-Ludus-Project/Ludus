@@ -12,7 +12,7 @@ views, macOS app bundle, wiki branding and browser editor package. The productio
 theme now applies the light/dark roles below to the Qt workspace and project
 creation dialog. The [multiplatform GUI systems](editor-gui-systems.md) and
 [interaction design](editor-interaction-design.md) continue to own the compact
-contextual row, useful central documents and optional secondary panels. Native
+toolbar row, useful central documents and optional secondary panels. Native
 OS decoration/menu conventions stay native; the browser gets no simulated OS
 title bar. A shared semantic component/token layer must style Qt controls
 coherently; surrounding HTML cannot theme a Qt canvas. See the
@@ -207,7 +207,9 @@ icons are drawn rather than scaled: `scripts/python/render_small_icons.py` redra
 and the L's five planes from the reference's construction with flat brand colours, corners
 snapped to the pixel grid, into `docs/wiki/assets/small` (the Editor's window icon picks the
 nearest of these) and the setup window's `init_assets`. The ICNS still derives from the
-reference, and a production vector master remains future refinement.
+reference, and a production vector master remains future refinement. Every wiki page loads
+the 32 pixel icon as its favicon and `small/ludus-mark-144.png`, a Lanczos downscale of the
+standalone mark, in its header.
 
 The letter should read as a building block: substantial, approachable and
 precise. Preserve the upright stem, projecting foot, open inner corner and

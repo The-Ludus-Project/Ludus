@@ -11,7 +11,7 @@ shared by the wiki and offline readers.
 - [frame/tick policy](../../architecture/frame-update.md)
 - [World environment, climate and weather](../../architecture/world-environment.md)
 - [Regional climate and deterministic weather](../../modules/gameplay/weather.md)
-- [sequencer, cinematic tracks and controlled image capture proposal](../../architecture/sequencer-cinematics.md)
+- [sequencer, cinematic tracks and controlled image capture](../../architecture/sequencer-cinematics.md)
 - [the reference application](../../examples/world-demo.md)
 - [gameplay foundation extension](../../architecture/gameplay-foundations.md)
 - [Gems review](../../architecture/gameplay-foundations-gems-review.md)

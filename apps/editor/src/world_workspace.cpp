@@ -1226,10 +1226,10 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     PlayButton_ = compact(new QPushButton(QStringLiteral("Play This World"), this));
     PlayButton_->setObjectName(QStringLiteral("worldPlay"));
     PlayButton_->setIcon(GetEditorIcon(EditorIcon::Play));
-    PlayButton_->setToolTip(QStringLiteral("Play this World from its saved file, asking to save unsaved edits first, "
-                                           "in the viewport or a separate window as chosen beside it. Play on the "
-                                           "main toolbar plays the project's Starting World; Build and Launch runs "
-                                           "the built game outside the editor."));
+    PlayButton_->setToolTip(QStringLiteral("Play this World from its latest applied snapshot (including unsaved "
+                                           "edits), in the viewport or a separate window as chosen beside it. Play on "
+                                           "the main toolbar plays the project's Starting World; Build and Launch "
+                                           "runs the built game outside the editor."));
     files->addWidget(PlayButton_);
     connect(PlayButton_, &QPushButton::clicked, this, [this]() { Q_EMIT PlayActionRequested(GetPlayMode()); });
     mPlayModeBox = new QComboBox(this);
@@ -1556,6 +1556,13 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                     isSceneWorkerActive() == false);
     });
     connect(generateTerrain, &QAction::triggered, this, [this]() { showTerrainAuthoring(); });
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
+    QMenu* kitAssemblies = objectMenu->addMenu(QStringLiteral("Kit Assembly"));
+    kitAssemblies->setObjectName(QStringLiteral("worldKitAssemblies"));
+    connect(kitAssemblies, &QMenu::aboutToShow, this, [this, kitAssemblies]() {
+        populateKitAssemblies(*kitAssemblies);
+    });
+#endif
 
     mWorldLists = new WorldListTabs(sections);
     mWorldLists->setObjectName(QStringLiteral("worldSidebarLists"));
@@ -8259,6 +8266,10 @@ void WorldWorkspace::UseProjectGraph(RendererWorkspace& inoutWorkspace)
     enterScripts(Path_);
     connectRenderVariables(inoutWorkspace);
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mSequenceTimelineOrNull != nullptr)
+    {
+        mSequenceTimelineOrNull->SetCaptureWorkspace(inoutWorkspace);
+    }
     ViewportGraphBinding* binding = inoutWorkspace.GetViewportBindingOrNull();
     LUDUS_REQUIRE(binding != nullptr);
     connect(this, &WorldWorkspace::RenderTargetChanged, binding, [binding](const QString& path) {
@@ -8334,9 +8345,14 @@ PlayWindow WorldWorkspace::PreparePlay(PlayMode mode, QString& outAddress)
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool WorldWorkspace::getSavedBuiltInPlayWorld(QString& outWorld, QString& outError) const
 {
-    if (Document_.HasBuiltInSchema() == false || Dirty() == true || QFileInfo(Path_).isFile() == false)
+    if (Document_.HasBuiltInSchema() == false || NeedsSavePath() == true)
     {
         outError = QStringLiteral("Save this built-in World before starting Play.");
+        return false;
+    }
+    if (Pending_ == true)
+    {
+        outError = QStringLiteral("Apply or correct the pending inspector edit before starting Play.");
         return false;
     }
     const QString relative = QDir(Root_).relativeFilePath(Path_);
@@ -8631,6 +8647,76 @@ bool WorldWorkspace::Dirty() const noexcept
 {
     return Pending_ || Unsaved_ || Document_.Dirty() ||
            (mVoxelPanelOrNull != nullptr && mVoxelPanelOrNull->IsDirty() == true);
+}
+bool WorldWorkspace::HasUnsavedAppliedEdits() const noexcept
+{
+    return Document_.Loaded() == true && Document_.Dirty() == true;
+}
+bool WorldWorkspace::NeedsSavePath() const noexcept
+{
+    return Document_.Loaded() == true &&
+           (Unsaved_ == true || Path_.isEmpty() == true || QFileInfo(Path_).isFile() == false);
+}
+QString WorldWorkspace::FocusPendingInspectorEdit()
+{
+    if (Pending_ == false)
+    {
+        return {};
+    }
+    if (mPropertyEditorOrNull != nullptr && mPropertyEditorOrNull->HasDraft() == true)
+    {
+        mPropertyEditorOrNull->setFocus();
+        const QString message = QStringLiteral("Apply or reset the pending inspector edit before starting Play.");
+        Changed(message);
+        return message;
+    }
+    WorldDocument candidate = Document_;
+    QString error;
+    QWidget* invalidOrNull = nullptr;
+    bool hasInheritedEarthObserver = false;
+    if (readDraft(candidate, error, invalidOrNull, true, &hasInheritedEarthObserver) == false)
+    {
+        if (invalidOrNull != nullptr)
+        {
+            invalidOrNull->setFocus();
+        }
+        showHairCardError(invalidOrNull, error);
+        showSkinError(invalidOrNull, error);
+        showEyeError(invalidOrNull, error);
+        const QString message =
+            error.isEmpty() == true
+                ? QStringLiteral("Correct or reset the incomplete inspector edit before starting Play.")
+                : error;
+        Changed(message);
+        return message;
+    }
+    if (Apply_ != nullptr)
+    {
+        Apply_->setFocus();
+    }
+    const QString message = QStringLiteral("Apply or reset the pending inspector edit before starting Play.");
+    Changed(message);
+    return message;
+}
+bool WorldWorkspace::SetNewWorldSavePath(const QString& path, QString& outError)
+{
+    if (NeedsSavePath() == false)
+    {
+        outError = QStringLiteral("This World already has a saved file.");
+        return false;
+    }
+    if (Inside(path, false) == false)
+    {
+        outError = QStringLiteral("Choose a new World path inside the project's source folder.");
+        return false;
+    }
+    const QString absolutePath = QFileInfo(path).absoluteFilePath();
+    Path_ = absolutePath;
+    Document_.SetDirectory(QFileInfo(absolutePath).absolutePath());
+    Q_EMIT RenderTargetChanged(Path_);
+    Render();
+    outError.clear();
+    return true;
 }
 bool WorldWorkspace::CanUndo() const noexcept
 {

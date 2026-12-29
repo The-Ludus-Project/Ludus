@@ -52,6 +52,11 @@ public:
                (Dependencies.TryAdd(HashKey(entity)) == true || refuse(WorldDataStatus::OutOfMemory));
     }
 
+    [[nodiscard]] bool TryAddMerged(const Digest& key) noexcept override
+    {
+        return Status == WorldDataStatus::Ready && (Merged.TryAdd(key) == true || refuse(WorldDataStatus::OutOfMemory));
+    }
+
     void AddOmission() noexcept override
     {
         ++OmittedCount;
@@ -62,6 +67,7 @@ public:
     Array<Digest> Keys;
     Array<HostValue> Lanes;
     Array<uint64> Dependencies;
+    Array<Digest> Merged;
     usize OmittedCount = 0;
 
 private:
@@ -238,6 +244,18 @@ usize SourceElements::Find(const Digest& key) const noexcept
         }
     }
     return Keys.GetSize();
+}
+
+bool SourceElements::IsMerged(const Digest& key) const noexcept
+{
+    for (const Digest& merged : Merged)
+    {
+        if (merged == key)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 void ElementCache::Reset() noexcept
@@ -474,6 +492,7 @@ WorldDataStatus ElementCache::extract(const ElementDefinition& definition,
     inoutItem.Order.Swap(order);
     inoutItem.Local.Swap(collector.Lanes);
     inoutItem.Dependencies.Swap(collector.Dependencies);
+    inoutItem.Merged.Swap(collector.Merged);
     inoutItem.OmittedCount = collector.OmittedCount;
     inoutItem.Revision = inoutItem.Inspection.Revision;
     inoutItem.HasElements = true;
@@ -497,11 +516,14 @@ WorldDataStatus ElementCache::checkSubset(const ElementDefinition& definition, W
         {
             continue;
         }
-        (void)Fail(outError,
-                   WorldDataStatus::Unresolved,
-                   hasSource == true ? "Rebind the saved element, which this entity no longer has"
-                                     : "Rebind the saved element, whose entity is no longer selected",
-                   saved.Entity.View());
+        const char* repair = "Rebind the saved element, whose entity is no longer selected";
+        if (hasSource == true)
+        {
+            repair = mSources[source].IsMerged(saved.Key) == true
+                         ? "Rebind the saved element, which is ambiguous because it now coincides with another one"
+                         : "Rebind the saved element, which this entity no longer has";
+        }
+        (void)Fail(outError, WorldDataStatus::Unresolved, repair, saved.Entity.View());
         outError.Element = saved.Key;
         outError.HasElement = true;
         return WorldDataStatus::Unresolved;

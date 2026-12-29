@@ -1,10 +1,13 @@
 #include "internal/renderer_workspace.h"
 
+#include "internal/automatic_shader_format.h"
 #include "internal/code_conflict_banner.h"
 #include "internal/code_document_tab.h"
 #include "internal/code_editor_area.h"
 #include "internal/code_reference_assistance.h"
 #include "internal/code_references_window.h"
+#include "internal/code_text.h"
+#include "internal/code_whitespace_map.h"
 #include "internal/render_graph_history.h"
 #include "internal/render_graph_json_references.h"
 #include "internal/render_graph_live_build.h"
@@ -17,11 +20,13 @@
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMap>
 #include <QMenu>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -833,6 +838,84 @@ CodeNavigation* RendererWorkspace::ActivateNavigationView(CodeNavigation* viewOr
     }
     CodeDocumentTab* tabOrNull = file.isEmpty() == true ? nullptr : openShaderCodeTab(file, true);
     return tabOrNull == nullptr ? nullptr : &tabOrNull->GetEditor().GetNavigation();
+}
+
+QString RendererWorkspace::prepareShaderSave()
+{
+    // Save owns the entire package, including dirty files whose views have closed. Cancel delayed
+    // typing edits even when the user chose Off for Save, so they cannot dirty a just-saved file.
+    mSourceFormatting->Cancel();
+    if (mShaderCodeArea.isNull() == false)
+    {
+        for (CodeDocumentTab* tab : mShaderCodeArea->GetTabs())
+        {
+            ShaderFormatting* formattingOrNull = tab->findChild<ShaderFormatting*>();
+            if (tab->GetSessionKey().startsWith(SHADER_TAB_PREFIX) == true && formattingOrNull != nullptr)
+            {
+                formattingOrNull->Cancel();
+            }
+        }
+    }
+    const foundation::uint64 revision = mDocument.GetRevision();
+    QMap<QString, QByteArray> replacements;
+    QElapsedTimer clock;
+    clock.start();
+    for (const QString& file : mDocument.GetFiles())
+    {
+        if (IsRenderGraphShaderSource(file) == false || mDocument.IsFileDirty(file) == false)
+        {
+            continue;
+        }
+        ShaderFormatContext context = GetShaderFormatContext(nullptr);
+        context.SourcePath = QDir(mDocument.GetPackageRoot()).filePath(file);
+        const CodeLanguage language = IsLuslShaderSource(file) == true ? CodeLanguage::Lusl : CodeLanguage::Slang;
+        const foundation::int32 remaining =
+            static_cast<foundation::int32>(qMax<qint64>(0, SHADER_SAVE_MILLISECONDS - clock.elapsed()));
+        const ShaderSaveLayout layout =
+            PrepareShaderSave(language, context, mDocument.GetDraft(file), mDocument.GetSaved(file), remaining);
+        if (layout.Warning.isEmpty() == false)
+        {
+            return file + QStringLiteral(": ") + layout.Warning;
+        }
+        if (layout.Replacement.isNull() == false)
+        {
+            replacements.insert(file, layout.Replacement);
+        }
+    }
+    if (replacements.isEmpty() == true)
+    {
+        return {};
+    }
+    const CodeDocumentTab* activeOrNull = activeGraphCodeTab();
+    const CodeDocumentController& controller =
+        activeOrNull == nullptr ? *mSourceController : activeOrNull->GetController();
+    const RenderGraphTextState before{activeOrNull == nullptr ? GetSourceFile() : activeOrNull->GetPath(),
+                                      controller.CaptureSelection()};
+    RenderGraphTextState after = before;
+    if (replacements.contains(before.File) == true)
+    {
+        const QByteArray original = mDocument.GetDraft(before.File);
+        const QByteArray formatted = replacements.value(before.File);
+        QString oldText;
+        QString newText;
+        CodeWhitespaceMap map;
+        CodeSecondaryCursor cursor;
+        if (DecodeCodeText(original, oldText) == true && DecodeCodeText(formatted, newText) == true &&
+            CodeWhitespaceMap::MakeForShader(oldText, newText, map) == true &&
+            GetCodeCursorPosition(original, before.Selection.AnchorBytes, cursor.Anchor) == true &&
+            GetCodeCursorPosition(original, before.Selection.CaretBytes, cursor.Caret) == true)
+        {
+            cursor = map.MapSelection(cursor);
+            static_cast<void>(GetCodeByteOffset(formatted, cursor.Anchor, after.Selection.AnchorBytes));
+            static_cast<void>(GetCodeByteOffset(formatted, cursor.Caret, after.Selection.CaretBytes));
+        }
+    }
+    if (mDocument.ReplaceTexts(revision, replacements, "Format shaders on save", before, after) != CodeEditStatus::Ok)
+    {
+        return QStringLiteral("Saved without formatting. Check shader sizes and run Format Document.");
+    }
+    mSourceController->Synchronize();
+    return {};
 }
 
 void RendererWorkspace::refreshShaderCodeTabs()

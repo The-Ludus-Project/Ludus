@@ -392,14 +392,39 @@ TEST_CASE("Cocoa Release packages the saved switch target, not an unsaved retarg
     REQUIRE(worldOrNull->Dirty() == true);
     REQUIRE(GetSwitchTarget(worldPath) == QStringLiteral("lamp.a"));
 
-    // Play asks to save before it starts. Cancelling keeps revision A on disk and starts no game.
+    // Play starts from the latest applied unsaved edits with no save prompt, shows "Playing unsaved edits", and
+    // toggles Lamp B once while Lamp A stays in its initial state. The World file stays at revision A and dirty.
     REQUIRE(worldOrNull->SelectEntity(QStringLiteral("entrance")) == true);
     QPushButton* playOrNull = window.findChild<QPushButton*>(QStringLiteral("worldPlay"));
+    QLabel* unsavedOrNull = noticeOrNull->findChild<QLabel*>(QStringLiteral("playProgressUnsaved"));
     REQUIRE(playOrNull != nullptr);
-    CHECK(AnswerModal("playSaveWorld"_L1, "Cancel"_L1, [playOrNull]() { playOrNull->click(); }) == true);
-    CHECK(controller.State().ActiveJob == 0);
+    REQUIRE(unsavedOrNull != nullptr);
+    CHECK(AnswerModal("playSaveWorld"_L1, "Cancel"_L1, [playOrNull]() { playOrNull->click(); }) == false);
+    REQUIRE(QTest::qWaitFor([noticeOrNull] { return noticeOrNull->GetStage() == PlayProgressStage::Controllable; },
+                            PLAY_TIMEOUT) == true);
+    CHECK(unsavedOrNull->isHidden() == false);
+    CHECK(unsavedOrNull->text() == QStringLiteral("Playing unsaved edits"));
+    CHECK(noticeOrNull->IsShowingUnsavedEdits() == true);
+    stopOrNull->click();
+    REQUIRE(QTest::qWaitFor(
+                [&controller, noticeOrNull] {
+                    return controller.State().OperationPhase == Phase::Idle &&
+                           noticeOrNull->GetStage() == PlayProgressStage::Hidden;
+                },
+                PLAY_TIMEOUT) == true);
+    CHECK(unsavedOrNull->isHidden() == true);
     CHECK(GetSha256(worldPath) == revisionA);
+    CHECK(GetSwitchTarget(worldPath) == QStringLiteral("lamp.a"));
     CHECK(worldOrNull->Dirty() == true);
+    RunFixture({QStringLiteral("verify-play-start"),
+                QStringLiteral("--player"),
+                QStringLiteral(LUDUS_FIRST_PERSON_PLAYER),
+                QStringLiteral("--snapshot"),
+                QDir(recording).filePath("play.luplay"_L1),
+                QStringLiteral("--spawn"),
+                QStringLiteral("entrance"),
+                QStringLiteral("--target"),
+                QStringLiteral("lamp.b")});
 
     // Release asks before saving. Cancel keeps revision A on disk and the earlier archive unchanged.
     before = ListPackages(project);

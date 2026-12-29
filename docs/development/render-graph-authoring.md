@@ -2392,10 +2392,9 @@ Use a [producer collection](#compute-world-data-in-project-c) instead when
 project C++ computes the rows. One declaration uses either an element plan or
 a producer, not both. `Replace` can switch between them.
 
-The engine does not include a provider yet. The adapter for evaluated CSG
-screens is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
-A host can implement `WorldElementProvider` from
-`<ludus/runtime/world_data/elements.hpp>` today.
+The engine includes a provider for the [boundaries of evaluated screens](#enumerate-the-boundaries-of-a-screen).
+A host can add its own by implementing `WorldElementProvider` from
+`<ludus/runtime/world_data/elements.hpp>`.
 
 ```cpp
 using namespace ludus::runtime::world_data;
@@ -2478,6 +2477,107 @@ These cases are not supported:
   in one declaration. Activation rejects it.
 
 The tests in `modules/runtime/world_data/tests` use a synthetic fence provider.
+A provider that finds several generating parts at one place calls
+`WorldElementWriter::TryAddMerged` for each part's own key. A saved selection of
+such a key then asks for a rebind that names the merge.
+
+### Enumerate the boundaries of a screen
+
+**Enumerate Boundaries** lists the straight edges that remain after a planar
+screen is evaluated, one element per edge. Use it to give a diffraction graph
+its edges without placing or tagging each one. The visibility of the scene comes
+from the same evaluation, so both describe the same openings.
+
+| Analytic Surface | Edges |
+| --- | --- |
+| Half Plane | 1 |
+| Planar Mask with authored openings | 1 or 2 per opening |
+| Planar Mask with a [saved construction](editor-workspace.md#save-a-planar-construction) | Every edge between an opaque and an open part. Covered seams are absent |
+| Plane, or any surface with **Enabled** off | 0 |
+| Sphere, mesh, finite or curved shape | Refused with the entity's name |
+
+Each element has these fields. Origins and directions are in the requested space.
+
+| Field | Lanes | Meaning |
+| --- | --- | --- |
+| `Origin` | 3 `Float32`, metres | Point of the edge at local y = 0 |
+| `Direction` | 3 `Float32` | Unit vector along the edge, local +Y |
+| `CoveredDirection` | 3 `Float32` | Unit vector in the screen, from the edge into its opaque side |
+| `Domain` | 1 `UInt32` | 1 for an infinite line, the only kind so far |
+| `Surface` | 2 `UInt32` | Source ID of the scene's surface, low word first |
+| `BoundaryId` | 1 `UInt32` | Edge of that surface for `GetSceneScreenEdge`. Do not save it |
+
+**In the Editor.** Follow [Map World fields in the Editor](#map-world-fields-in-the-editor)
+with these choices:
+
+1. In **Selection**, choose **Analytic Surface** and, for a World that also has
+   spheres, a **Kind or shape** or a **Required tag**.
+2. In **Extraction**, choose **Evaluated Geometry → Enumerate Boundaries**. Keep
+   **World** as the target space. Add the condition `Domain` = 1 if the shader
+   handles only infinite lines.
+3. In **Mapping**, map `Origin`, `Direction` and `CoveredDirection` to the three
+   vectors of the shader struct. The Transform of the screen has one position
+   and cannot stand in for several edges.
+
+**In a host.** Link `Ludus::WorldBoundaries` and implement `WorldScreenSource`
+from `<ludus/graphics/renderer/world_boundaries.hpp>`. `ReadScreen` returns the
+authored shape of one entity. Set `ScreenToEntity` for a common angle of its lines. Then select the operation:
+
+```cpp
+namespace renderer = ludus::graphics::renderer;
+
+// Component IDs whose edits can change a screen. The provider borrows both arguments.
+static constexpr std::string_view SCREEN_COMPONENT = "screen";
+renderer::WorldBoundaryProvider boundaries(screens, {&SCREEN_COMPONENT, 1});
+
+declaration.Elements.ProviderOrNull = &boundaries;
+declaration.Elements.Operation = renderer::ENUMERATE_BOUNDARIES_OPERATION;
+declaration.Elements.InputDomain = renderer::EVALUATED_GEOMETRY_DOMAIN;
+declaration.Elements.ElementType = renderer::BOUNDARY_ELEMENT;
+declaration.Elements.MaxElements = MAX_BOUNDARIES;
+```
+
+Build the visibility of the same World state from the provider's evaluations:
+
+1. After `WorldDataSession::Present`, call `GetEvaluationOrNull` for each screen.
+2. Call `TryMakeWorldScreenSurface` with the presented pose for every index below
+   `GetSurfaceCount`. The count is zero for a screen without opaque parts.
+3. When the records are uploaded, call `SetExternalInput` and then
+   `RenderGraphActivation::Update` with the new `SceneShaderInputs::AnalyticSurfaces`.
+   One update binds both. Until then keep drawing the previous pair. A capture
+   keeps its own copy of both.
+
+Motion places the stored edges again without another evaluation. An edit of the
+shape evaluates only that screen. A filter or subset changes the records, never
+what blocks light.
+
+**Follow one edge.** Save the entity and element key of a row, not its index.
+
+| Call | Result |
+| --- | --- |
+| `ResolveRows` | One owner per packed row, with its key, surface and boundary index |
+| `FindBoundary` | **Found**, **Lost** when the edge no longer exists, or **Ambiguous** when it merged with another edge |
+| `CheckOwner` | **Stale** after the screen was evaluated again. Look the edge up by its key |
+
+A width, spacing or pose edit keeps the keys. Turning copies off removes their
+edges, and turning them on again restores the same keys. After **Lost** or
+**Ambiguous**, let the user pick another edge.
+
+Limits:
+
+- Edges are infinite lines on parallel strips. Finite segments and corners are
+  [#4223](https://github.com/The-Ludus-Project/Ludus/issues/4223).
+- A scene surface holds two openings. The Editor gives every opaque interval of a
+  larger version 2 construction its own surface, and `Surface` names the one that
+  has the edge. A host does the same by filling `WorldScreen::IntervalSourceIds`.
+  Without those IDs the construction is refused.
+- Directions need a pose without shear or uneven scale. A mirrored pose is
+  refused. Turn the entity instead.
+- The Editor uses authored poses. A playing Sequence does not move analytic
+  surfaces in the viewport, and World Data does not move their edges either.
+
+`tests/sdk_consumer/world_boundaries` is a complete installed host. It compares
+the shader's loads with the packed bytes and traces both sides of every edge.
 They compare edits, motion, failures and repairs with a full extraction.
 The installed fixture is `tests/sdk_consumer/world_elements.cpp`.
 
@@ -2932,7 +3032,12 @@ Three lines above the records tell the states apart:
 
 The counts read **Matched sources → Extracted elements → Active records →
 Capacity**. Too many records are an error, never a truncated array. After a
-failure the window and the drawn graph keep the last valid version.
+failed mapping edit the window and the drawn graph keep the last valid version.
+
+The viewport draws a World and its records together. After a World edit it keeps
+the previous image until the new scene and its records are both ready. If the
+mapping fails for the edited World, or the graph must be built again to read its
+records, the viewport keeps the last complete image until you repair that.
 
 ![The Extraction tab with a test provider's operation, target space, coverage and one element condition, which keeps three of the six elements from two sources](images/world-data-extraction.png)
 
@@ -2966,8 +3071,8 @@ renamed field. The confirmation lists what changes and
   **Kind or shape → halfPlane** to map **World covered direction**. This
   unit vector follows visibility through **Flip Covered Side**. Keep **World
   X axis** for the unflipped axis. **World Y axis** gives the tangent.
-- No production provider ships yet, so projects see only **Read Component**. The
-  first provider is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
+- **Evaluated Geometry** is the only provider. It lists the
+  [boundaries of planar screens](#enumerate-the-boundaries-of-a-screen).
 - The [moving knife host](../architecture/rendering-workflows.md#reproduce-the-knife-in-an-installed-project)
   declares the same mapping in C++. Loading the Editor's `ludus.world-data.json`
   automatically in a player remains outside this workflow.
@@ -15143,7 +15248,7 @@ opened from the Project Explorer.
 
 Only the space between tokens changes. Each cursor and selection stays with its
 code, folds and scroll position are kept, and one Undo restores the previous
-layout. Formatting never saves a file or runs on Save.
+layout. The two commands leave the file on disk unchanged.
 
 When a selection starts or ends inside a statement, nothing changes and a menu
 opens at the selection. **Expand to Statement** and **Select Enclosing
@@ -15178,6 +15283,35 @@ debounced. Source editing itself requires no compiler or language server.
 Extreme single-line files remain a known Qt layout performance limit; the
 ordinary-line and plain-Qt comparison probes are opt-in `[.benchmark]` tests in
 `ludus_code_editor_tests`.
+
+##### Automatic shader formatting
+
+In the desktop editor, right-click a shader and open **Automatic formatting
+(LUSL)** or **Automatic formatting (Slang)**. These preferences are personal
+and independent for each language. Start with **Modified functions** if you
+want to keep reviews focused on the code you changed.
+
+| Format on Save | What changes |
+| --- | --- |
+| Off (default) | Save your text as written. |
+| Modified regions | Format edited statements and adjacent assignment rows in the same alignment group. |
+| Modified functions | Format changed functions, structures and global declarations, including their attributes and leading documentation. |
+| Entire document | Format the whole edited source. |
+
+Save compares the draft with the last successful save or accepted load. Undoing
+all edits or deleting a whole function leaves the surviving functions alone in
+the two modified scopes. A graph save covers dirty shader files even after you
+close their tabs. If a style error, incomplete statement or timeout prevents
+formatting, **Saved without formatting** means the editor wrote your original
+draft. Fix the reported problem and run **Format Document** to retry. A disk
+conflict still requires resolution before the editor can write.
+
+Enter continues a documentation prefix or indents a hanging call locally.
+Enable **Format statement on ;** or **Format block on }** to request a
+background edit after a short typing pause. These switches start off. The
+editor ignores loop separators, comments, strings, initializer braces and
+pasted punctuation. Keep typing to supersede a pending edit. Undo reverses
+a finished background edit separately from the keystroke.
 
 ### Create a shared shader file
 

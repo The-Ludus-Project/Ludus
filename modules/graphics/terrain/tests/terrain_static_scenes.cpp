@@ -383,6 +383,39 @@ void TerrainCutReplay::Destroy(rhi::DeviceHandle device) noexcept
     *this = {};
 }
 
+TerrainRenderStatus TerrainCutReplay::RecordPatches(rhi::DeviceHandle device,
+                                                    const TerrainStaticRenderer& renderer) noexcept
+{
+    const TerrainStaticRenderer::Revision& revision = renderer.mState.Published;
+    for (usize i = 0; i < TerrainStaticRenderer::getCutSize(revision); ++i)
+    {
+        const TerrainLodDraw selected = TerrainStaticRenderer::getCutPatch(revision, i);
+        const TerrainStaticRenderer::PatchDraw& patch = revision.Draws[selected.Patch];
+        const TerrainStaticRenderer::DrawGroup& group = revision.Groups[patch.Group];
+        const rhi::RasterVertexSlice slice{revision.PageBuffers[group.Page],
+                                           usize{patch.FirstVertex} * TERRAIN_VERTEX_STRIDE_BYTES,
+                                           usize{revision.VertexCount} * TERRAIN_VERTEX_STRIDE_BYTES};
+        rhi::RasterDraw draw;
+        draw.Pipeline = renderer.mState.Pipeline;
+        draw.Bindings = revision.Palettes[group.Palette].Bindings;
+        draw.Vertices = {&slice, 1};
+        draw.Indices = revision.Indices;
+        draw.IndexOffset = selected.FirstIndex * sizeof(uint16);
+        draw.IndexCount = selected.IndexCount;
+        draw.VertexCount = revision.VertexCount;
+        if (rhi::DrawIndexed(device, draw) != rhi::RasterStatus::Ready)
+        {
+            return TerrainRenderStatus::DeviceFailure;
+        }
+    }
+    return TerrainRenderStatus::Success;
+}
+
+void TerrainCutReplay::DisableCommands(TerrainStaticRenderer& inoutRenderer) noexcept
+{
+    inoutRenderer.mState.MaximumCommands = 0;
+}
+
 bool TryBuildStitchScene(usize frame, TerrainScene& outScene) noexcept
 {
     if (frame >= STITCH_VIEWS)
