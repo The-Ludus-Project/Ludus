@@ -105,6 +105,7 @@ bool AreSceneCapturesEqual(const ReferenceCaptureDescription& left, const Refere
            left.LightCount == right.LightCount && left.TextureMip == right.TextureMip && left.Seed == right.Seed &&
            left.CenterRays == right.CenterRays && left.Lens == right.Lens &&
            left.LightSampling == right.LightSampling && left.MaterialProfile == right.MaterialProfile &&
+           left.VisibleNormalProposal == right.VisibleNormalProposal &&
            left.OpticalWavelengthWorld == right.OpticalWavelengthWorld &&
            left.OpticalConnection == right.OpticalConnection && left.OpticalSpectrum == right.OpticalSpectrum &&
            left.OpticalPathSampling == right.OpticalPathSampling &&
@@ -2348,8 +2349,9 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     {
         return Status::Unsupported;
     }
-    // The GPU preview shades single-scattering GGX only; the RT1 profile is not silently replaced.
-    if (description.MaterialProfile != ReferenceMaterialProfile::SingleScattering)
+    // The GPU preview shades single-scattering GGX with disk-warp visible-normal sampling only.
+    if (description.MaterialProfile != ReferenceMaterialProfile::SingleScattering ||
+        description.VisibleNormalProposal != ReferenceVisibleNormalProposal::DiskWarp)
     {
         return Status::Unsupported;
     }
