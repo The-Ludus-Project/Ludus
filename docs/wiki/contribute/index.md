@@ -47,6 +47,13 @@ them. Apply the same rule to new issues and reused cards.
 Keep P1 for the current focus, at most a few milestones at once. When most
 of the backlog shares one priority, Priority no longer distinguishes work.
 
+Keep optional ideas open. When a **Backlog** card has no current need, add the
+[`implement when required`](https://github.com/The-Ludus-Project/Ludus/labels/implement%20when%20required)
+label instead of closing it. Start a labeled card only when a game, a milestone
+or a measured problem needs it. Then remove the label, reassess **Priority**
+and name that need in the rationale. Do not label a card that another open
+issue waits on.
+
 Two derived fields show what can start. The
 [Kanban dependency fields](https://github.com/The-Ludus-Project/Ludus/blob/develop/.github/workflows/kanban-dependencies.yml)
 workflow recomputes them hourly and when an issue closes or reopens. Do not
