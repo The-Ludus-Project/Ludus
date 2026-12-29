@@ -211,6 +211,9 @@ _FUNCTION_HEAD = re.compile(
 _STRUCT_HEAD = re.compile(r'\bstruct\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[^{]+)?\{')
 _CONST_DECL = re.compile(
     r'(?:^|[;\n}])\s*(?:static\s+)?const\s+([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]+);')
+# A scene kernel includes each authored source in its own namespace and calls its functions by qualified name.
+_AUTHORED_CALLBACK = re.compile(r'\bGraphSource[0-9]+::([A-Za-z_][A-Za-z0-9_]*)\s*\(')
+_LINE_DIRECTIVE = re.compile(r'#line ([0-9]+) "([^"]+)"')
 _CONTROL_KEYWORDS = frozenset(('if', 'for', 'while', 'switch', 'else', 'do', 'return', 'struct', 'class', 'namespace', 'cbuffer'))
 _NON_CODE_FILES = ('.json', '.h')
 
@@ -432,6 +435,19 @@ def _collect_global_storage(closure, snapshot):
     return storage
 
 
+def _map_lowered_finding(finding, snapshot):
+    """Name the authored file and line of a finding in Slang that luslc lowered, from its #line directives."""
+    if not finding['source'].endswith('.lusl.slang'):
+        return finding
+    lines = snapshot.files[finding['source']].decode('utf-8').split('\n')
+    for index in range(finding['line'] - 2, -1, -1):
+        directive = _LINE_DIRECTIVE.match(lines[index])
+        if directive is not None:
+            # The directive numbers the line after it.
+            return {**finding, 'source': directive[2], 'line': int(directive[1]) + finding['line'] - index - 2}
+    return finding
+
+
 def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
     """Derive semantic feature requirements by walking only definitions reachable from entry_names."""
     functions, structs, constants = _extract_definitions(closure, snapshot)
@@ -487,9 +503,11 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
         for source, line, body in functions[current]:
             check_snippet(source, line, body)
 
-    # Fallback: if an entry point wasn't matched syntactically (e.g. macro-generated), scan only the
-    # entry file itself for explicit requirement tokens while ignoring comments and strings.
-    if not visited_functions and entry_names:
+    # Fallback: if an entry point wasn't matched syntactically (e.g. macro-generated, or defined by a scene
+    # kernel's generated wrapper), scan only the files that name it for explicit requirement tokens while
+    # ignoring comments and strings.
+    unresolved = [name for name in entry_names if name not in functions]
+    if unresolved:
         for relative in closure:
             if relative.endswith(_NON_CODE_FILES):
                 continue
@@ -500,7 +518,7 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
                 text = _strip_comments_and_strings(raw.decode('utf-8'))
             except UnicodeError:
                 continue
-            if any(re.search(r'\b' + re.escape(entry) + r'\b', text) for entry in entry_names):
+            if any(re.search(r'\b' + re.escape(entry) + r'\b', text) for entry in unresolved):
                 reachable_storage.update({name: value for name, value in global_storage.items() if value[2] == relative})
                 for feature, pattern in (
                     ('float64', _FLOAT64_TOKEN),
@@ -533,14 +551,15 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
         'storage_atomics': bool(findings['storage_atomics']),
         'group_atomics': bool(findings['group_atomics']),
         'derivatives': bool(findings['derivatives']),
-        'evidence': {key: value[0] for key, value in findings.items() if value},
+        'evidence': {key: _map_lowered_finding(value[0], snapshot) for key, value in findings.items() if value},
     }
 
 
 def _program_entry_names(program):
     if 'ray_wrapper' in program:
-        names = ['EvaluateGraphRay', 'rgEntry', program['function']]
-        return names
+        # Only the generated wrapper calls the authored callbacks, and it is not part of the captured closure.
+        callbacks = sorted(set(_AUTHORED_CALLBACK.findall(program['ray_wrapper'])))
+        return ['EvaluateGraphRay', 'rgEntry', program['function'], *callbacks]
     if 'forward_wrapper' in program:
         return ['rgEntry', program['function']]
     return [program['function']]

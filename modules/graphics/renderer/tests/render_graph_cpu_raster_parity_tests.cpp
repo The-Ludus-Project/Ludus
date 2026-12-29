@@ -14,8 +14,9 @@
 //
 // Thanks to Khronos, "Vulkan Specification", chapters "Rasterization" and "Required Limits" (subPixelPrecisionBits),
 // https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html, for the fixed-point freedom that the mask covers.
-#include "../../render_graph_cpu/tests/compiled_kernel.hpp"
 #include "../src/internal/visibility_buffer.h"
+#include "cpu_graph_capture.h"
+#include "graph_frame_timing.h"
 #include "render_graph_gpu_fixture.h"
 #include "renderer_composite.h"
 
@@ -45,8 +46,13 @@ constexpr float64 DEPTH_ROUNDING = 1.0 / 2097152;
 constexpr float64 MAXIMUM_MASKED_SHARE = 0.15;
 constexpr uint32 PIXEL_COUNT = WIDTH * HEIGHT;
 constexpr uint32 CORNER_COUNT = 3;
+/// The timed view, 960 by 640 pixels, keeps the compared view's aspect ratio.
+constexpr uint32 TIMED_VIEW_SCALE = 10;
 constexpr float32 NEAR_PLANE = 1;
 constexpr float32 FAR_PLANE = 12;
+constexpr math::Vector3 CAMERA_POSITION_WORLD{0, 1.5F, 5};
+constexpr PackageLocation VISIBILITY_PACKAGE{LUDUS_CPU_PARITY_VISIBILITY_DIRECTORY, "cpu_parity_visibility.lurgrt"};
+constexpr PackageLocation STARTER_PACKAGE{LUDUS_CPU_PARITY_STARTER_DIRECTORY, "cpu_parity_starter.lurgrt"};
 
 struct GridExtent final
 {
@@ -137,7 +143,8 @@ struct ParityScene final
             REQUIRE(Items.TryAdd(item) == true);
         }
         math::Matrix4 worldToView;
-        REQUIRE(math::TryLookAt({0, 1.5F, 5}, {0, 0.6F, 0}, {0, 1, 0}, worldToView) == math::MathStatus::Success);
+        REQUIRE(math::TryLookAt(CAMERA_POSITION_WORLD, {0, 0.6F, 0}, {0, 1, 0}, worldToView) ==
+                math::MathStatus::Success);
         // Conventional depth: the near plane maps to zero and the far plane to one.
         constexpr float32 FOCAL_LENGTH = 1.6F;
         math::Matrix4 viewToClip{};
@@ -254,8 +261,8 @@ struct CpuInstance final
 [[nodiscard]] RasterImage
 RenderOnCpu(const ParityScene& scene, threading::JobSystem* jobSystemOrNull, const RasterChange& change = {})
 {
-    const cpu_tests::LoadedKernel vertex({"Geometry", "EvaluateStage"});
-    const cpu_tests::LoadedKernel fragment({"Color", "EvaluateStage"});
+    const cpu_tests::LoadedKernel vertex({"visibility/Geometry", "EvaluateStage"});
+    const cpu_tests::LoadedKernel fragment({"visibility/Color", "EvaluateStage"});
     cpu::CpuResourceStore store;
     cpu::CpuGraphExecutor executor;
     REQUIRE(store.Initialize({ .MaxRetainedBytes = 0 }) == cpu::CpuGraphStatus::Success);
@@ -389,58 +396,92 @@ void WaitForGraph(renderer::RenderGraph& inoutGraph, rhi::RasterStatus status)
     return pixels;
 }
 
-/// Render the scene with the cooked template and read both exports.
-[[nodiscard]] RasterImage RenderOnGpu(GraphGpuFixture& inoutFixture, const ParityScene& scene)
+/// The scene and camera as the renderer's scene interface takes them. Borrows the scene and itself.
+struct SubmittedScene final
 {
-    const core::UniquePtr<renderer::RenderGraphPackage> package =
-        LoadPackage({LUDUS_CPU_PARITY_VISIBILITY_DIRECTORY, "cpu_parity_visibility.lurgrt"});
-    const renderer::RenderGraphPlan plan = package->GetPlan();
-    REQUIRE(plan.Passes.GetSize() == 1);
+    StaticArray<renderer::RenderGraphMesh, MeshCount> Meshes{};
+    Array<renderer::RenderGraphItem> Items;
+    renderer::ViewDescription Camera;
+    renderer::SceneShaderMaterial Material;
+    uint32 MaterialIndex = 0;
+
+    explicit SubmittedScene(const ParityScene& scene)
+    {
+        for (uint32 mesh = 0; mesh < MeshCount; ++mesh)
+        {
+            const TestMesh& source = scene.Meshes[mesh];
+            Meshes[mesh].Geometry = {source.Positions.GetData(),
+                                     source.Positions.GetSize(),
+                                     source.Indices.GetData(),
+                                     source.Indices.GetSize()};
+            Meshes[mesh].MaterialBindings = {&MaterialIndex, 1};
+        }
+        REQUIRE(Items.TryResize(scene.Items.GetSize()) == true);
+        for (usize item = 0; item < Items.GetSize(); ++item)
+        {
+            Items[item].MeshIndex = scene.Items[item].Mesh;
+            Items[item].SourceId = item + 1;
+            Items[item].MeshToWorld = scene.Items[item].MeshToWorld;
+        }
+        Camera.WorldToClip = scene.WorldToClip;
+        Camera.CameraPosition = CAMERA_POSITION_WORLD;
+        // Keep the authored draw order, which decides equal depths, instead of the front-to-back order.
+        Camera.Reference = true;
+    }
+    SubmittedScene(const SubmittedScene&) = delete;
+    SubmittedScene& operator=(const SubmittedScene&) = delete;
+
+    [[nodiscard]] renderer::SceneShaderInputs MakeInputs() const
+    {
+        renderer::SceneShaderInputs inputs;
+        inputs.Materials = {&Material, 1};
+        return inputs;
+    }
+
+    [[nodiscard]] renderer::RenderGraphSceneDescription Describe() const
+    {
+        renderer::RenderGraphSceneDescription description;
+        description.Meshes = {Meshes.GetData(), Meshes.GetSize()};
+        description.Items = {Items.GetData(), Items.GetSize()};
+        description.Inputs = MakeInputs();
+        description.HasMaterialInterface = true;
+        description.SourceGeneration = 1;
+        return description;
+    }
+};
+
+/// Prepare a cooked template and publish the scene to it. Returns the package, which outlives the plan's use.
+[[nodiscard]] core::UniquePtr<renderer::RenderGraphPackage>
+PrepareOnGpu(GraphGpuFixture& inoutFixture, const PackageLocation& location, const SubmittedScene& scene, uint32 scale)
+{
+    core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(location);
     renderer::RenderGraph& graph = inoutFixture.Graph;
     WaitForGraph(graph,
                  graph.Initialize(inoutFixture.Device,
-                                  plan,
+                                  package->GetPlan(),
                                   package->GetPrograms(shaders::renderer_composite::Vertex(),
                                                        shaders::renderer_composite::Fragment()),
                                   nullptr,
-                                  WIDTH,
-                                  HEIGHT));
-    renderer::RenderGraphMesh meshes[MeshCount];
-    const uint32 materialIndex = 0;
-    for (uint32 mesh = 0; mesh < MeshCount; ++mesh)
-    {
-        const TestMesh& source = scene.Meshes[mesh];
-        meshes[mesh].Geometry = {source.Positions.GetData(),
-                                 source.Positions.GetSize(),
-                                 source.Indices.GetData(),
-                                 source.Indices.GetSize()};
-        meshes[mesh].MaterialBindings = {&materialIndex, 1};
-    }
-    Array<renderer::RenderGraphItem> items;
-    REQUIRE(items.TryResize(scene.Items.GetSize()) == true);
-    for (usize item = 0; item < items.GetSize(); ++item)
-    {
-        items[item].MeshIndex = scene.Items[item].Mesh;
-        items[item].SourceId = item + 1;
-        items[item].MeshToWorld = scene.Items[item].MeshToWorld;
-    }
-    renderer::ViewDescription camera;
-    camera.WorldToClip = scene.WorldToClip;
-    // Keep the authored draw order, which decides equal depths, instead of the front-to-back order.
-    camera.Reference = true;
-    const renderer::SceneShaderMaterial material;
-    renderer::SceneShaderInputs inputs;
-    inputs.Materials = {&material, 1};
+                                  WIDTH * scale,
+                                  HEIGHT * scale));
+    const renderer::SceneShaderInputs inputs = scene.MakeInputs();
     renderer::RenderGraphReport report;
     WaitForGraph(graph,
-                 graph.Update({meshes, MeshCount},
-                              {items.GetData(), items.GetSize()},
-                              {&camera, 1},
+                 graph.Update({scene.Meshes.GetData(), scene.Meshes.GetSize()},
+                              {scene.Items.GetData(), scene.Items.GetSize()},
+                              {&scene.Camera, 1},
                               1,
                               renderer::RenderGraphCoveragePolicy::RejectIncomplete,
                               report,
                               &inputs,
                               1));
+    return package;
+}
+
+/// Render the prepared graph once and read the identity and depth that its first pass wrote.
+[[nodiscard]] RasterImage RenderOnGpu(GraphGpuFixture& inoutFixture, const renderer::RenderGraphPlan& plan)
+{
+    const renderer::RenderGraph& graph = inoutFixture.Graph;
     inoutFixture.Render();
     RasterImage image;
     rhi::TextureHandle texture;
@@ -713,6 +754,22 @@ CompareImages(const Array<ProjectedTriangle>& triangles, const RasterImage& cpuI
     return result;
 }
 
+/// Require the documented edge rule and tolerances of a comparison, and print what it measured.
+void CheckComparison(const Comparison& comparison, rhi::DeviceHandle device)
+{
+    rhi::DeviceInfo information;
+    REQUIRE(rhi::GetDeviceInfo(device, information) == rhi::DeviceStatus::Ready);
+    WARN("adapter=" << information.Adapter.Name.GetData() << " pixels=" << PIXEL_COUNT << " masked="
+                    << comparison.MaskedCount << " masked_identity_differences=" << comparison.MaskedIdentityMismatches
+                    << " unmasked_identity_differences=" << comparison.IdentityMismatches << " depth_failures="
+                    << comparison.DepthMismatches << " maximum_depth_error=" << comparison.MaximumDepthError
+                    << " maximum_displacement_pixels=" << comparison.MaximumDisplacement);
+    CHECK(comparison.MaskedCount <= MAXIMUM_MASKED_SHARE * PIXEL_COUNT);
+    CHECK(comparison.IdentityMismatches == 0);
+    CHECK(comparison.UnexplainedMasked == 0);
+    CHECK(comparison.DepthMismatches == 0);
+}
+
 /// Count the pixels that show an item.
 [[nodiscard]] uint32 CountItemPixels(const RasterImage& image, uint32 item)
 {
@@ -723,14 +780,87 @@ CompareImages(const Array<ProjectedTriangle>& triangles, const RasterImage& cpuI
     }
     return count;
 }
+/// Picture and raster exports of the secondary-ray starter.
+struct StarterImage final
+{
+    Array<uint8> Colors;
+    RasterImage Raster;
+};
+
+[[nodiscard]] StarterImage ReadStarter(const CpuGraphCapture& capture)
+{
+    return
+    {
+        .Colors = capture.Read<uint8>(capture.FindResource("/color")),
+        .Raster =
+        {
+            .Identities = capture.Read<uint8>(capture.FindResource("/visibility")),
+            .Depths = capture.Read<float32>(capture.FindResource("/depth")),
+        },
+    };
+}
+
+/// The bytes that the starter's shader stores for a world normal: 0.5 n + 0.5, rounded to eight bits.
+[[nodiscard]] uint8 EncodeNormal(float64 component)
+{
+    return static_cast<uint8>((component * 0.5 + 0.5) * 255 + 0.5);
+}
+
+/// Largest byte difference of two RGB texels.
+[[nodiscard]] uint32 GetColorDifference(const uint8* first, const uint8* second)
+{
+    uint32 difference = 0;
+    for (usize channel = 0; channel < 3; ++channel)
+    {
+        const uint32 a = first[channel];
+        const uint32 b = second[channel];
+        difference = math::Max(difference, a > b ? a - b : b - a);
+    }
+    return difference;
+}
+
+/// Difference between a stored color and the flat normal of the triangle that an identity names, computed here from the
+/// mesh. The sign of the normal is the scene interface's choice, so the nearer of the two counts.
+[[nodiscard]] uint32 GetNormalDifference(const ParityScene& scene, uint32 identity, const uint8* color)
+{
+    constexpr uint32 PRIMITIVE_MASK = 0xffffff;
+    const TestItem& item = scene.Items[(identity >> 24U) - 1];
+    const TestMesh& mesh = scene.Meshes[item.Mesh];
+    math::Vector3d corners[CORNER_COUNT];
+    for (uint32 corner = 0; corner < CORNER_COUNT; ++corner)
+    {
+        const math::Vector3 position =
+            math::TransformPoint(item.MeshToWorld,
+                                 mesh.Positions[mesh.Indices[(identity & PRIMITIVE_MASK) * CORNER_COUNT + corner]]);
+        corners[corner] = {static_cast<float64>(position.X),
+                           static_cast<float64>(position.Y),
+                           static_cast<float64>(position.Z)};
+    }
+    const math::Vector3d normal = math::Cross(corners[1] - corners[0], corners[2] - corners[0]);
+    const float64 length = math::Sqrt(math::Dot(normal, normal));
+    uint32 difference = 255;
+    for (const float64 sign : {1.0, -1.0})
+    {
+        const float64 scale = sign / length;
+        const uint8 expected[3] = {EncodeNormal(normal.X * scale),
+                                   EncodeNormal(normal.Y * scale),
+                                   EncodeNormal(normal.Z * scale)};
+        difference = math::Min(difference, GetColorDifference(color, expected));
+    }
+    return difference;
+}
 } // namespace
 
 TEST_CASE("The CPU raster pass matches the GPU identity and depth of the visibility template",
-          "[render-graph][render-graph-cpu][gpu][visibility-buffer][cpu-parity]")
+          "[render-graph][render-graph-cpu][gpu][visibility-buffer][cpu-parity][raster]")
 {
     GraphGpuFixture fixture;
     const ParityScene scene;
-    const RasterImage gpuImage = RenderOnGpu(fixture, scene);
+    const SubmittedScene submitted(scene);
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        PrepareOnGpu(fixture, VISIBILITY_PACKAGE, submitted, 1);
+    REQUIRE(package->GetPlan().Passes.GetSize() == 1);
+    const RasterImage gpuImage = RenderOnGpu(fixture, package->GetPlan());
     const RasterImage cpuImage = RenderOnCpu(scene, nullptr);
     const Array<ProjectedTriangle> triangles = ProjectScene(scene);
     const Comparison comparison = CompareImages(triangles, cpuImage, gpuImage);
@@ -745,17 +875,7 @@ TEST_CASE("The CPU raster pass matches the GPU identity and depth of the visibil
     CHECK(CountItemPixels(cpuImage, 3) == 0);
     CHECK(CountItemPixels(gpuImage, 3) == 0);
 
-    rhi::DeviceInfo information;
-    REQUIRE(rhi::GetDeviceInfo(fixture.Device, information) == rhi::DeviceStatus::Ready);
-    WARN("adapter=" << information.Adapter.Name.GetData() << " pixels=" << PIXEL_COUNT << " masked="
-                    << comparison.MaskedCount << " masked_identity_differences=" << comparison.MaskedIdentityMismatches
-                    << " unmasked_identity_differences=" << comparison.IdentityMismatches << " depth_failures="
-                    << comparison.DepthMismatches << " maximum_depth_error=" << comparison.MaximumDepthError
-                    << " maximum_displacement_pixels=" << comparison.MaximumDisplacement);
-    CHECK(comparison.MaskedCount <= MAXIMUM_MASKED_SHARE * PIXEL_COUNT);
-    CHECK(comparison.IdentityMismatches == 0);
-    CHECK(comparison.UnexplainedMasked == 0);
-    CHECK(comparison.DepthMismatches == 0);
+    CheckComparison(comparison, fixture.Device);
 
     // Workers do not change a byte.
     threading::JobSystem jobs;
@@ -769,4 +889,80 @@ TEST_CASE("The CPU raster pass matches the GPU identity and depth of the visibil
     CHECK(CompareImages(triangles, wrongTies, gpuImage).IdentityMismatches > 0);
     const RasterImage shifted = RenderOnCpu(scene, nullptr, { .ShiftPixels = 0.25F });
     CHECK(CompareImages(triangles, shifted, gpuImage).IdentityMismatches > 0);
+}
+
+TEST_CASE("The unchanged secondary-ray starter matches between the CPU and the GPU",
+          "[render-graph][render-graph-cpu][gpu][visibility-buffer][cpu-parity][raster]")
+{
+    GraphGpuFixture fixture;
+    const ParityScene scene;
+    const SubmittedScene submitted(scene);
+    const core::UniquePtr<renderer::RenderGraphPackage> package = PrepareOnGpu(fixture, STARTER_PACKAGE, submitted, 1);
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    REQUIRE(plan.Passes.GetSize() == 2);
+    StarterImage gpuImage;
+    gpuImage.Raster = RenderOnGpu(fixture, plan);
+    rhi::TextureHandle texture;
+    rhi::TextureAspect aspect = rhi::TextureAspect::Color;
+    REQUIRE(fixture.Graph.GetExport(plan.Passes[1].Color, texture, aspect) == rhi::RasterStatus::Ready);
+    gpuImage.Colors = ReadIdentities(fixture.Device, texture);
+
+    CpuGraphCapture capture("starter");
+    capture.Prepare(submitted.Describe(), submitted.Camera);
+    capture.Execute();
+    const StarterImage cpuImage = ReadStarter(capture);
+
+    // Raw intermediates first: the ray pass reads the identity and depth that this compares.
+    CheckComparison(CompareImages(ProjectScene(scene), cpuImage.Raster, gpuImage.Raster), fixture.Device);
+    uint32 surfacePixels = 0;
+    uint32 maximumColorDifference = 0;
+    uint32 maximumNormalDifference = 0;
+    for (uint32 pixel = 0; pixel < PIXEL_COUNT; ++pixel)
+    {
+        const uint8* cpuColor = &cpuImage.Colors[usize{pixel} * TEXEL_BYTES];
+        const uint8* gpuColor = &gpuImage.Colors[usize{pixel} * TEXEL_BYTES];
+        const uint32 identity = cpuImage.Raster.GetIdentity(pixel);
+        if (identity == gpuImage.Raster.GetIdentity(pixel))
+        {
+            maximumColorDifference = math::Max(maximumColorDifference, GetColorDifference(cpuColor, gpuColor));
+        }
+        if (identity != 0)
+        {
+            ++surfacePixels;
+            maximumNormalDifference =
+                math::Max(maximumNormalDifference, GetNormalDifference(scene, identity, cpuColor));
+        }
+    }
+    WARN("surface_pixels=" << surfacePixels << " maximum_color_difference=" << maximumColorDifference
+                           << " maximum_normal_difference=" << maximumNormalDifference);
+    CHECK(surfacePixels > PIXEL_COUNT / 2);
+    // Two shader compilers may round an eight-bit color to neighbouring values.
+    CHECK(maximumColorDifference <= 1);
+    CHECK(maximumNormalDifference <= 1);
+
+    // One host reproduces every byte, for any number of workers and in every frame.
+    threading::JobSystem jobs;
+    REQUIRE(jobs.Initialize({ .WorkerCount = 3 }) == threading::JobStatus::Ok);
+    capture.Execute(&jobs);
+    const StarterImage parallelImage = ReadStarter(capture);
+    CHECK(cpu_tests::AreEqual(parallelImage.Colors, cpuImage.Colors) == true);
+    CHECK(cpu_tests::AreEqual(parallelImage.Raster.Identities, cpuImage.Raster.Identities) == true);
+    CHECK(cpu_tests::AreEqual(parallelImage.Raster.Depths, cpuImage.Raster.Depths) == true);
+}
+
+TEST_CASE("Measure the secondary-ray starter on the CPU and the GPU", "[.][cpu-timing]")
+{
+    GraphGpuFixture fixture({}, { .Width = WIDTH, .Height = HEIGHT }, true);
+    const ParityScene scene;
+    const SubmittedScene submitted(scene);
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        PrepareOnGpu(fixture, STARTER_PACKAGE, submitted, TIMED_VIEW_SCALE);
+    const float64 gpuMilliseconds = MeasureGpuFrames(fixture.Device, [&fixture] {
+        rhi::SubmissionToken completion;
+        REQUIRE(fixture.Graph.Render(fixture.Surface, WIDTH, HEIGHT, completion) == rhi::RasterStatus::Ready);
+        WaitForSubmission(fixture.Device, completion);
+    });
+    CpuGraphCapture capture("starter", { .Width = WIDTH * TIMED_VIEW_SCALE, .Height = HEIGHT * TIMED_VIEW_SCALE });
+    capture.Prepare(submitted.Describe(), submitted.Camera);
+    ReportFrameTimes("starter 960x640", fixture.Device, gpuMilliseconds, capture);
 }

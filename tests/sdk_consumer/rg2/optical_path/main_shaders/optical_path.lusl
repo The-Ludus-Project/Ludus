@@ -1,0 +1,78 @@
+#include "graph_resources.luslh"
+#include "scene_shader.luslh"
+
+// Two point sources in phase, 64 m from a row of receivers, at 550 nm (issue 4177). A path is about 116 million
+// wavelengths long. One binary32 step at 64 m is 14 wavelengths, so binary32 paths carry no phase at all, while
+// binary64 resolves 3e-8 of a wavelength. The graph needs native float64: it has no form for Metal or WebGPU.
+
+extern slang "math.slang"
+{
+    void asuint(float64 value, out uint32 outLow, out uint32 outHigh);
+    float64 asdouble(uint32 low, uint32 high);
+};
+
+static const float64 WAVELENGTH_WORLD = 550e-9;
+static const float64 RECEIVER_DISTANCE_WORLD = 64.0;
+/// Each source lies this far from the axis, 1/256 m.
+static const float64 SOURCE_OFFSET_WORLD = 0.00390625;
+/// Distance between neighbouring receivers, 1/4096 m.
+static const float64 RECEIVER_SPACING_WORLD = 0.000244140625;
+static const int32 CENTER_RECEIVER = 32;
+
+/// Unit phasor of a path. The whole wavelengths go first: MakeComplexPolar64 reduces a phase in radians, whose
+/// rounding would grow with the path.
+Complex64 MakePathPhasor(in float64 pathWorld)
+{
+    float64 wavelengths = pathWorld / WAVELENGTH_WORLD;
+    float64 fraction = wavelengths - float64(int32(wavelengths));
+    return MakeComplexPolar64(1.0, fraction * TAU_F64);
+}
+
+/// Relative power of the same two paths in binary32.
+float32 MeasureBinary32Power(in float32 receiverWorld)
+{
+    float32 first = length(float32x2(receiverWorld - float32(SOURCE_OFFSET_WORLD), float32(RECEIVER_DISTANCE_WORLD)));
+    float32 second = length(float32x2(receiverWorld + float32(SOURCE_OFFSET_WORLD), float32(RECEIVER_DISTANCE_WORLD)));
+    float32 amplitude = cos(PI * (first - second) / float32(WAVELENGTH_WORLD));
+    return amplitude * amplitude;
+}
+
+float32x3 MeasureOpticalPaths(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                              in MeasureOpticalPathsResources resources)
+{
+    float64 receiverWorld = float64(int32(launch.WorkItemIndex) - CENTER_RECEIVER) * RECEIVER_SPACING_WORLD;
+    // The magnitude helper keeps binary64 on Direct3D 12, where sqrt has only a binary32 form.
+    float64 firstWorld =
+        ComputeComplexMagnitude64(MakeComplex64(RECEIVER_DISTANCE_WORLD, receiverWorld - SOURCE_OFFSET_WORLD));
+    float64 secondWorld =
+        ComputeComplexMagnitude64(MakeComplex64(RECEIVER_DISTANCE_WORLD, receiverWorld + SOURCE_OFFSET_WORLD));
+    Complex64 field = ScaleComplex64(AddComplex64(MakePathPhasor(firstWorld), MakePathPhasor(secondWorld)), 0.5);
+
+    OpticalPathRecord record = 0;
+    asuint(value = firstWorld, outLow => record.PathsWorld.x, outHigh => record.PathsWorld.y);
+    asuint(value = secondWorld, outLow => record.PathsWorld.z, outHigh => record.PathsWorld.w);
+    asuint(value = field.Real, outLow => record.Field.x, outHigh => record.Field.y);
+    asuint(value = field.Imaginary, outLow => record.Field.z, outHigh => record.Field.w);
+    float64 power = ComputeComplexSquaredMagnitude64(field);
+    asuint(value = power, outLow => record.Power.x, outHigh => record.Power.y);
+    record.Binary32Power = MeasureBinary32Power(float32(receiverWorld));
+    record.IsWritten = 1;
+    resources.Records.Store(launch.WorkItemIndex, record);
+    return float32x3(0.0);
+}
+
+/// Binary64 power as a grey fringe in the upper half of the picture and the binary32 power below it.
+float32x3 DisplayOpticalPaths(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                              in DisplayOpticalPathsResources resources)
+{
+    uint32 index = launch.PositionPixel.x * resources.Records.GetCount() / launch.ExtentPixel.x;
+    OpticalPathRecord record = resources.Records.Load(index);
+    if (record.IsWritten == 0)
+    {
+        return float32x3(1.0, 0.0, 1.0);
+    }
+    Complex64 field = MakeComplex64(asdouble(record.Field.x, record.Field.y), asdouble(record.Field.z, record.Field.w));
+    bool isBinary64 = launch.PositionPixel.y < launch.ExtentPixel.y / 2;
+    float32 power = isBinary64 == true ? float32(ComputeComplexSquaredMagnitude64(field)) : record.Binary32Power;
+    return float32x3(saturate(power));
+}

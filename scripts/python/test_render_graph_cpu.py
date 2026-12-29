@@ -404,6 +404,27 @@ class CpuReflectionTests(unittest.TestCase):
                 self.assertEqual(requirements['storage_atomics'], has_storage_atomics)
                 self.assertEqual(requirements['group_atomics'], has_group_atomics)
 
+    def test_scene_callbacks_are_scanned_through_the_generated_wrapper(self):
+        # Only the wrapper, which is not a captured source, calls an authored scene callback.
+        callback = ('float3 Measure(uint index)\n{\n    return float3(float(double(index) * 0.5));\n}\n'
+                    'float3 Unused(uint index)\n{\n    InterlockedAdd(counters[0], 1);\n    return 0;\n}\n')
+        wrapper = 'switch (program) { case 0: return GraphSource0::Measure(index); }'
+        entries = cpu._program_entry_names({'ray_wrapper': wrapper, 'function': 'rgEntry'})
+        self.assertIn('Measure', entries)
+        self.assertNotIn('Unused', entries)
+        files = {
+            'main_shaders/measure.lusl.slang':
+                f'uint LudusHelper()\n{{\n    return 0;\n}}\n#line 41 "main_shaders/measure.lusl"\n{callback}',
+            # The kernel file names the wrapper's own function, so its tokens still count.
+            '_ludus_ray/renderer.slang': 'RWStructuredBuffer<uint> counters;\n// EvaluateGraphRay\n',
+        }
+        snapshot = type('Snapshot', (), {'files': {name: text.encode() for name, text in files.items()}})()
+        requirements = cpu._scan_reachable_requirements(entries, list(files), snapshot, stage='compute')
+        self.assertTrue(requirements['float64'])
+        self.assertFalse(requirements['storage_atomics'])
+        self.assertEqual({'source': 'main_shaders/measure.lusl', 'line': 43, 'symbol': 'double'},
+                         requirements['evidence']['float64'])
+
 
 class CpuArtifactBuildTests(unittest.TestCase):
     def setUp(self):
@@ -1361,6 +1382,27 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
                 (written,), (read,) = rays['cases']['buffers'], rays['resolve']['buffers']
                 self.assertEqual(written['resource'], read['resource'])
                 self.assertEqual(written['output_version'], read['input_version'])
+
+    def test_binary64_scene_graph_is_rejected_by_a_host_without_it(self):
+        if self.luslc is None:
+            self.skipTest('luslc not available locally')
+        source = self.root / 'optical_path'
+        shutil.copytree(SDK_FIXTURES / 'optical_path', source)
+        manifest = source / 'main.lushader.json'
+        # The WGSL profile has no binary64 either. The CPU build must not depend on it.
+        manifest.write_text((source / 'main.lushader.json.in').read_text(encoding='utf-8')
+                            .replace('@RG2_TEST_PROFILES@', '["wgsl"]'), encoding='utf-8')
+        with patch.object(cpu, '_compile_cpu_stage') as compile_stage, self.assertRaises(ToolingError) as caught:
+            cpu.build_cpu_package(manifest, self.root / 'optical_path-out', helper=self.helper, compiler=self.slangc,
+                                  luslc=self.luslc, host=cpu.host_profile(float64=False))
+        compile_stage.assert_not_called()
+        self.assertEqual('RenderGraphCpuAdmission', caught.exception.code)
+        for diagnostic in caught.exception.diagnostics:
+            self.assertEqual('float64', diagnostic['missing_requirement'])
+            self.assertEqual('main_shaders/optical_path.lusl', diagnostic['source'])
+            self.assertIn('binary64', diagnostic['repair'])
+        self.assertEqual(['OpticalPath/measure', 'OpticalPath/display'],
+                         [diagnostic['node'] for diagnostic in caught.exception.diagnostics])
 
     def test_scene_record_accessors_come_from_reflection(self):
         # The editor's placeholder accessors load zeros and store nothing, so a kernel that kept them would build and

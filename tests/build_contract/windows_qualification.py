@@ -60,6 +60,17 @@ OTHER_TESTS = (
     "ludus_behavior_profiles", "ludus_behavior_evidence", "ludus_localization_cooker",
     "ludus_localization_release", "ludus_rhi_windows_profile_smoke",
 )
+# Unchanged render graphs on the CPU executor and on Direct3D 12. The sanitized lane leaves them out: the CPU builder's
+# stage libraries carry no instrumentation, and Linux and macOS cover the executor under ASan.
+CPU_GRAPH_TARGETS = ("ludus_render_graph_cpu_compiled_tests", "ludus_renderer_cpu_ray_tests",
+                     "ludus_render_graph_cpu_parity_tests")
+CPU_GRAPH_TESTS = (
+    "ludus_render_graph_cpu_kernels", "ludus_render_graph_cpu_compiled_tests",
+    "ludus_renderer_cpu_ray_kernels", "ludus_renderer_cpu_ray_tests",
+    "ludus_render_graph_cpu_parity_captures", "ludus_render_graph_cpu_parity_raster",
+    "ludus_render_graph_cpu_parity_virtual-detector", "ludus_render_graph_cpu_parity_history",
+    "ludus_render_graph_cpu_parity_float64-host", "ludus_render_graph_cpu_parity_float64",
+)
 ALLOCATION_TARGET_TESTS = ("ludus_text_alloc_tests", "ludus_audio_alloc_tests")
 SANITIZER_TARGET_TESTS = (
     "ludus_foundation_base_tests", "ludus_foundation_memory_tests",
@@ -149,8 +160,8 @@ def find_shards(target, tests):
 def select_tests(is_sanitized):
     """Return the CTest names the lane requires besides the SHARDED_TARGET_TESTS shards."""
     sanitizer_tests = SANITIZER_TARGET_TESTS if is_sanitized else ()
-    allocation_tests = () if is_sanitized else ALLOCATION_TARGET_TESTS
-    expected = tuple(dict.fromkeys(TARGET_TESTS + OTHER_TESTS + sanitizer_tests + allocation_tests))
+    release_tests = () if is_sanitized else ALLOCATION_TARGET_TESTS + CPU_GRAPH_TESTS
+    expected = tuple(dict.fromkeys(TARGET_TESTS + OTHER_TESTS + sanitizer_tests + release_tests))
     if is_sanitized:
         expected += ("ludus_asan_control",)
     return expected
@@ -296,9 +307,9 @@ def qualify(args):
     run("cmake", "--fresh", "--preset", args.preset, "-DLUDUS_BUILD_SHADER_WORKER=ON", "-DLUDUS_BUILD_BEHAVIOR=ON",
         "-DLUDUS_BUILD_BEHAVIOR_ACCEPTANCE=ON", environment=environment)
     sanitizer_tests = SANITIZER_TARGET_TESTS if args.preset == ASAN_PRESET else ()
-    allocation_tests = () if sanitizer_tests else ALLOCATION_TARGET_TESTS
+    release_targets = () if sanitizer_tests else ALLOCATION_TARGET_TESTS + CPU_GRAPH_TARGETS
     targets = tuple(dict.fromkeys(TARGET_TESTS + SHARDED_TARGET_TESTS + OTHER_TARGETS + sanitizer_tests
-                                  + allocation_tests))
+                                  + release_targets))
     if sanitizer_tests:
         targets += ("ludus_asan_control_child",)
     build_timeout = MSVC_ASAN_BUILD_TIMEOUT_SECONDS if sanitizer_tests else COMMAND_TIMEOUT_SECONDS
