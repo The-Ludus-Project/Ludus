@@ -98,6 +98,23 @@ QJsonObject EncodeAtmosphere(const graphics::renderer::AtmosphereDescription& sk
         planets.append(QJsonObject{{"directionWorld"_L1, MakeVector(planet.DirectionWorld)},
                                    {"illuminance"_L1, MakeVector(planet.Illuminance)}});
     }
+    const graphics::renderer::FogDescription& fog = sky.Fog;
+    const auto encodeBox = [](const graphics::renderer::FogBox& box) {
+        return QJsonObject{{"centerWorld"_L1, MakeVector(box.CenterWorld)},
+                           {"halfSizeWorld"_L1, MakeVector(box.HalfSizeWorld)}};
+    };
+    const QJsonObject fogData{{"shouldUseClimate"_L1, fog.ShouldUseClimate},
+                              {"heightExtinctionPerMetre"_L1, fog.HeightExtinctionPerMetre},
+                              {"scaleHeightMetres"_L1, fog.ScaleHeightMetres},
+                              {"localExtinctionPerMetre"_L1, fog.LocalExtinctionPerMetre},
+                              {"albedo"_L1, fog.Albedo},
+                              {"volume"_L1, encodeBox(fog.Volume)},
+                              {"shelter"_L1, encodeBox(fog.Shelter)},
+                              {"blocker"_L1, encodeBox(fog.Blocker)},
+                              {"secondBlocker"_L1, encodeBox(fog.SecondBlocker)},
+                              {"lightPositionWorld"_L1, MakeVector(fog.LightPositionWorld)},
+                              {"lightIntensity"_L1, MakeVector(fog.LightIntensity)},
+                              {"lightRangeMetres"_L1, fog.LightRangeMetres}};
     const graphics::renderer::CloudLayerDescription& clouds = sky.Clouds;
     const QJsonObject cloudLayer{{"enabled"_L1, clouds.IsEnabled},
                                  {"baseMetres"_L1, clouds.BaseHeightMetres},
@@ -140,6 +157,7 @@ QJsonObject EncodeAtmosphere(const graphics::renderer::AtmosphereDescription& sk
             {"galacticCenterWorld"_L1, MakeVector(celestial.GalacticCenterWorld)},
             {"toSunAtMoonWorld"_L1, MakeVector(celestial.DirectionToSunAtMoonWorld)},
             {"planets"_L1, planets},
+            {"fog"_L1, fogData},
             {"clouds"_L1, cloudLayer},
             {"aurora"_L1, auroraLayer}};
 }

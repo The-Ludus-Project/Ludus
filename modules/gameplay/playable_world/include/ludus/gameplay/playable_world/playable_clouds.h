@@ -17,6 +17,11 @@ struct PlayableClouds final
     /// Regional coverage, type and density. A uniform climate uses the deck alone.
     graphics::renderer::CloudWeatherMap Map{};
 
+    /// Ground extinction in inverse metres at the climate reference position.
+    foundation::float32 FogExtinctionPerMetre = 0;
+    /// E-folding height in metres, zero for an absent profile.
+    foundation::float32 FogScaleHeightMetres = 0;
+
     /// Compare the resolved samples, independently of the wind integral.
     [[nodiscard]] friend constexpr bool operator==(const PlayableClouds&, const PlayableClouds&) noexcept = default;
 };

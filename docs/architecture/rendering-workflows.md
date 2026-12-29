@@ -41,7 +41,7 @@ model cannot be mistaken for an acceleration speedup.
 **Proposed workflow for [the optical bench](rendering-algorithms.md#reusable-utd-test-bench).**
 Use the [analytic controls](scene-source-format.md#analytic-diffraction-controls)
 as the first saved experiments: the
-[knife-edge and single-slit Worlds](../development/editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
+[knife-edge, single-slit and double-slit Worlds](../development/editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
 ship with the engine. Keep a single measurement graph open.
 
 1. Open the knife-edge World. Inspect the point source, mask and detector
@@ -70,7 +70,8 @@ can build on those controls separately.
 
 ## Send tagged knife edges to LUSL
 
-**Proposed Editor journey for [#4201](https://github.com/The-Ludus-Project/Ludus/issues/4201).**
+**Editor journey for [#4201](https://github.com/The-Ludus-Project/Ludus/issues/4201). The analytic
+half-plane, passive plane binding and installed player steps are proposed.**
 The goal is to turn a knife into a slit by duplicating and moving a World
 entity, keeping the shader and its bindings unchanged. The Editor already
 [creates shared headers](../development/render-graph-authoring.md#create-a-shared-shader-file)
@@ -79,14 +80,16 @@ and [reflects buffer records](../development/render-graph-authoring.md#size-an-o
 [SDK host packing](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values)
 and [SDK publication across frames](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
 are available. A host can also [publish packed records to a named input](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input),
-and the shader reads their active count. For a distance that follows both
-the knife and the source, [compute the field in project C++](../development/render-graph-authoring.md#compute-world-data-in-project-c)
+and the shader reads their active count. The
+[World Data window](../development/render-graph-authoring.md#map-world-fields-in-the-editor)
+provides the selection, mapping and inspection steps below. For a distance that
+follows both the knife and the source,
+[compute the field in project C++](../development/render-graph-authoring.md#compute-world-data-in-project-c)
 without changing the graph input.
 
 The [World optical queries](../development/render-graph-authoring.md#resolve-world-optical-geometry)
 and [viewport controls](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)
-use the existing Virtual Detector as the passive frame. The World Data mapping
-controls below remain a design target. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
+use the existing Virtual Detector as the passive frame. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
 and the [World Data delivery plan](render-graph-authoring.md#world-data-delivery)
 separately. This example uses one record per half-plane.
 
@@ -132,15 +135,15 @@ struct KnifeEdgeData
 };
 ```
 
-Choose **Rendering → World Data → New** and name the resource `KnifeEdges`.
-From the canvas, **Add Node → World Data → New** opens the same document.
+Choose **Tools → World Data → New World Data…** and name the resource `KnifeEdges`.
+From the canvas background menu, **World Data → New World Data…** opens the same document.
 
 | Tab | Action | Check before applying |
 | --- | --- | --- |
-| Selection | Match enabled analytic half-planes carrying `Optics.KnifeEdge`. | One match. **Locate** and **Highlight** identify `Knife`. Remove only the tag predicate to select all eligible half-planes. |
+| Selection | Match enabled analytic half-planes carrying `Optics.KnifeEdge`. | One match. **Locate** and **Highlight All** identify `Knife`. Remove only the tag predicate to select all eligible half-planes. |
 | Extraction | Keep **Read Component**, world space and all elements. | One half-plane yields one element. The [extraction pipeline](render-graph-authoring.md#world-data-extraction-pipeline) can also enumerate multiple elements before mapping. |
-| Output Layout | Choose **Array → From shader struct**, the shared header and `KnifeEdgeData`. Choose automatic storage and a maximum of 16 records for this experiment. | Inspect reflected field offsets, stride, active bytes and capacity. The tag occupies no record bytes. |
-| Mapping | Choose **Field Mapping**. Drag the three sources below or review **Auto Map**. | Every destination has one compatible source. Locate and fix missing or ambiguous rows here. |
+| Output Layout | Choose `KnifeEdgeData` from the shared header under **Array of** and set **Capacity** to 16 for this experiment. | Inspect reflected field offsets, stride, active bytes and capacity. The tag occupies no record bytes. |
+| Mapping | Drag the three sources below or review **Auto Map…**. | Every destination has one compatible source. Locate and fix missing or ambiguous rows here. |
 | Scheduling | Keep **World**, **Inputs Changed**, automatic dependencies. | Check membership and resolved transforms, including parents. The inspection camera should be absent. |
 
 | Destination | Source on the analytic half-plane | Expected first record |
@@ -149,7 +152,7 @@ From the canvas, **Add Node → World Data → New** opens the same document.
 | `DirectionWorld` | Unit tangent along local +Y | (0, 1, 0) |
 | `CoveredDirectionWorld` | Unit in-plane direction into the occupied side | (1, 0, 0) |
 
-Open **Preview Records**. Rotate the knife +90° about World Z. Expect
+Read the packed records below the tabs. Rotate the knife +90° about World Z. Expect
 (−1, 0, 0) for the tangent and (0, 1, 0) for the covered direction.
 Undo, **Apply** and **Save**. Compare the draft preview with the version
 actually bound to the render. The inspector identifies the source entity,
@@ -375,8 +378,8 @@ parameter sweeps from [#3700](https://github.com/The-Ludus-Project/Ludus/issues/
 **Proposed in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).**
 Use the [analytic control scenes](scene-source-format.md#analytic-diffraction-controls)
 to compare equivalent constructions. The existing [Aperture Slit preset](../development/editor-workspace.md#apertures)
-builds a finite mesh. The unbounded strips, Boolean and array controls here
-are proposed additions. Use [planar CSG](rendering-algorithms.md#planar-csg-for-slit-screens)
+builds a finite mesh. You can already [save strips, Boolean operations and arrays](../development/editor-workspace.md#save-a-planar-construction)
+in a World file. The viewport controls below are proposed additions. Use [planar CSG](rendering-algorithms.md#planar-csg-for-slit-screens)
 when the dimensions of the openings should drive the experiment.
 
 ### Set up the bench once
@@ -466,13 +469,13 @@ Plane − Array(Strip) → Screen ──→ scene visibility ──────�
    here, choose [New Shared Shader File](../development/render-graph-authoring.md#create-a-shared-shader-file)
    and declare `KnifeEdgeData` with the three `float32x3` fields below
    in order. Keep the same declaration for all constructions.
-3. From the canvas choose **Add Node → World Data → New**. Name the array
+3. From the canvas menu choose **World Data → New World Data…**. Name the array
    `DiffractionEdges`. In **Selection** match enabled geometry with
    `DiffractionGeometry`. Under **Extraction** choose **Evaluated Geometry →
    Enumerate Boundaries**, transform to **World** space and filter for
    **Infinite Lines**. Require full coverage for the control. An unsupported
    boundary must produce a diagnostic instead of vanishing from the result.
-4. In **Output Layout → From shader struct** select `KnifeEdgeData`.
+4. In **Output Layout** choose `KnifeEdgeData` under **Array of**.
    In **Mapping** drag from the extracted **Boundary** element. The
    Transform on the root cannot supply four different edge positions.
 
@@ -482,8 +485,8 @@ Plane − Array(Strip) → Screen ──→ scene visibility ──────�
 | `DirectionWorld` | `Boundary.DirectionWorld` | Unit vector along the common slit axis |
 | `CoveredDirectionWorld` | `Boundary.CoveredDirectionWorld` | Unit vector from the edge into the opaque region |
 
-Keep **World → Inputs Changed** in **Scheduling**. Choose **Preview Records**.
-Expect one match, four extracted lines and four active records. For the
+Keep **World → Inputs Changed** in **Scheduling**. In the packed records below the
+tabs expect one match, four extracted lines and four active records. For the
 unrotated centred array inspect the following rows in local X order.
 
 | Row | Opening side | OriginWorld (m) | DirectionWorld | CoveredDirectionWorld |
@@ -646,7 +649,7 @@ struct CornerData
 };
 ```
 
-1. Choose **Add Node → World Data → New**. Name it `DiffractionEdges`.
+1. From the canvas menu choose **World Data → New World Data…**. Name it `DiffractionEdges`.
    Select enabled geometry tagged `DiffractionGeometry`. Set **Extraction**
    to **Evaluated Geometry → Enumerate Boundaries**, space to **World**
    and filter to **Finite Segment**. In **Output Layout → From shader

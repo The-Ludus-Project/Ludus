@@ -9,6 +9,7 @@
 #include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/containers/stable_sort.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/aperture.hpp>
 #include <ludus/foundation/math/status.hpp>
 
 #include <cstring>
@@ -484,6 +485,88 @@ rhi::RasterStatus CameraRay(const ReferenceJob& job, float32 x, float32 y, rhi::
         return rhi::RasterStatus::InvalidDescription;
     }
     output = result;
+    return rhi::RasterStatus::Ready;
+}
+// Aperture plane of the capture's thin lens. The clip w row of a perspective matrix is the view axis and its x and y
+// rows add only their projection offset along that axis, so an off-centre projection keeps an untilted lens.
+rhi::RasterStatus PrepareReferenceLens(const ReferenceJob& job, ReferenceLensFrame& outLens) noexcept
+{
+    outLens = {};
+    const ReferenceThinLens& lens = job.Description.Lens;
+    if (lens.ApertureDiameterWorld == 0)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    const math::Matrix4& worldToClip = job.Description.WorldToClip;
+    const math::Vector4& columnX = worldToClip.Columns[0];
+    const math::Vector4& columnY = worldToClip.Columns[1];
+    const math::Vector4& columnZ = worldToClip.Columns[2];
+    math::Vector3 rightWorld{columnX.X, columnY.X, columnZ.X};
+    math::Vector3 upWorld{columnX.Y, columnY.Y, columnZ.Y};
+    math::Vector3 forwardWorld{columnX.W, columnY.W, columnZ.W};
+    forwardWorld = ReferenceNormalize(forwardWorld);
+    rightWorld = ReferenceNormalize(rightWorld - forwardWorld * math::Dot(rightWorld, forwardWorld));
+    upWorld = ReferenceNormalize(upWorld - forwardWorld * math::Dot(upWorld, forwardWorld));
+    if (math::Length(forwardWorld) == 0 || math::Length(rightWorld) == 0 || math::Length(upWorld) == 0)
+    {
+        return rhi::RasterStatus::InvalidDescription;
+    }
+    const float32 radius = 0.5F * lens.ApertureDiameterWorld;
+    const math::Vector3 camera = job.Description.CameraPosition;
+    if (math::Max(math::Max(math::Abs(camera.X), math::Abs(camera.Y)), math::Abs(camera.Z)) + radius >
+        MAX_WORLD_COORDINATE)
+    {
+        return rhi::RasterStatus::InvalidDescription;
+    }
+    const float32 rotation = lens.BladeCount == 0 ? 0 : lens.BladeRotationRadians;
+    const float32 cosine = math::Cos(rotation);
+    const float32 sine = math::Sin(rotation);
+    outLens =
+    {
+        .AxisXWorld = rightWorld * cosine + upWorld * sine,
+        .AxisYWorld = upWorld * cosine - rightWorld * sine,
+        .ForwardWorld = forwardWorld,
+        .RadiusWorld = radius,
+        .InverseFocusDistanceWorld = lens.IsFocusedAtInfinity == true ? 0 : 1 / lens.FocusDistanceWorld,
+        .BladeCount = lens.BladeCount,
+    };
+    return rhi::RasterStatus::Ready;
+}
+// Replace a pinhole ray by the ray of the same film point through one aperture point. The pinhole ray crosses the
+// plane of focus at depth F at direction / cosine * F from the pupil's centre, and the ray from offset L reaches that
+// point along direction / cosine - L / F: unit depth per unit of its parameter, exact at infinity where 1 / F is zero.
+// The clip planes keep their depths, so the segment scales by the ratio of the two rays' lengths per unit depth.
+// Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering", 4th edition, section 5.2.3,
+// "The Thin Lens Model and Depth of Field", https://pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models. This
+// form divides by the focus distance instead of intersecting its plane. BendCameraRay is the GPU port.
+rhi::RasterStatus
+BendReferenceCameraRay(const ReferenceJob& job, const ReferencePath& path, rhi::RayInput& inoutRay) noexcept
+{
+    const ReferenceLensFrame& lens = job.Lens;
+    const math::Vector3 pinholeWorld{inoutRay.Direction[0], inoutRay.Direction[1], inoutRay.Direction[2]};
+    const math::Vector3 cameraWorld{inoutRay.Origin[0], inoutRay.Origin[1], inoutRay.Origin[2]};
+    const float32 forwardCosine = math::Dot(pinholeWorld, lens.ForwardWorld);
+    if (forwardCosine <= 0)
+    {
+        return rhi::RasterStatus::InvalidDescription;
+    }
+    const math::Vector2 lensSample{ReferenceRandom(job, path, LUDUS_REFERENCE_LENS_FIRST_DIMENSION),
+                                   ReferenceRandom(job, path, LUDUS_REFERENCE_LENS_FIRST_DIMENSION + 1)};
+    const math::Vector2 aperturePoint = math::SampleUnitAperture(lens.BladeCount, lensSample) * lens.RadiusWorld;
+    const math::Vector3 lensOffsetWorld = lens.AxisXWorld * aperturePoint.X + lens.AxisYWorld * aperturePoint.Y;
+    const math::Vector3 slopeWorld =
+        pinholeWorld * (1 / forwardCosine) - lensOffsetWorld * lens.InverseFocusDistanceWorld;
+    const float32 distanceScale = forwardCosine * math::Length(slopeWorld);
+    // An infinite projection's segment ends beyond the scene bounds rather than on a plane.
+    const float32 maximumDistance = job.Description.InfiniteFar == false ? inoutRay.MaxDistance * distanceScale
+                                                                         : inoutRay.MaxDistance + lens.RadiusWorld;
+    if (math::IsFinite(maximumDistance) == false)
+    {
+        return rhi::RasterStatus::InvalidDescription;
+    }
+    const float32 minimumDistance = inoutRay.MinDistance * distanceScale;
+    inoutRay = ReferenceRay(cameraWorld + lensOffsetWorld, ReferenceNormalize(slopeWorld), maximumDistance);
+    inoutRay.MinDistance = minimumDistance;
     return rhi::RasterStatus::Ready;
 }
 } // namespace
@@ -1205,6 +1288,11 @@ rhi::RasterStatus PrepareReferenceCamera(ReferenceJob& job) noexcept
             return rhi::RasterStatus::InvalidDescription;
         }
     }
+    const rhi::RasterStatus lensStatus = PrepareReferenceLens(job, job.Lens);
+    if (lensStatus != rhi::RasterStatus::Ready)
+    {
+        return lensStatus;
+    }
     rhi::RayInput ray;
     for (usize corner = 0; corner < 4; ++corner)
     {
@@ -1212,6 +1300,11 @@ rhi::RasterStatus PrepareReferenceCamera(ReferenceJob& job) noexcept
         if (status != rhi::RasterStatus::Ready)
         {
             return status;
+        }
+        if (job.Lens.RadiusWorld > 0 &&
+            math::Dot({ray.Direction[0], ray.Direction[1], ray.Direction[2]}, job.Lens.ForwardWorld) <= 0)
+        {
+            return rhi::RasterStatus::InvalidDescription;
         }
     }
     return rhi::RasterStatus::Ready;
@@ -1228,9 +1321,11 @@ rhi::RasterStatus GenerateReferencePrimary(const ReferenceJob& job, ReferencePat
     const auto x = path.Pixel % d.Width, y = path.Pixel / d.Width;
     const auto jitterX = d.CenterRays ? 0.5F : ReferenceRandom(job, path, 0);
     const auto jitterY = d.CenterRays ? 0.5F : ReferenceRandom(job, path, 1);
-    return CameraRay(job,
-                     2 * (float32(x) + jitterX) / float32(d.Width) - 1,
-                     1 - 2 * (float32(y) + jitterY) / float32(d.Height),
-                     output);
+    const rhi::RasterStatus status = CameraRay(job,
+                                               2 * (float32(x) + jitterX) / float32(d.Width) - 1,
+                                               1 - 2 * (float32(y) + jitterY) / float32(d.Height),
+                                               output);
+    return status == rhi::RasterStatus::Ready && job.Lens.RadiusWorld > 0 ? BendReferenceCameraRay(job, path, output)
+                                                                          : status;
 }
 } // namespace ludus::graphics::renderer::internal

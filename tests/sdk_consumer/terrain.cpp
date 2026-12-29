@@ -8,10 +8,13 @@
 #include <ludus/content/procedural/environment/environment_fields.h>
 #include <ludus/foundation/containers/static_array.hpp>
 
+bool ExerciseInstalledTerrainPhysics() noexcept;
+
 bool ExerciseInstalledTerrainReadback() noexcept
 {
     ludus::gameplay::terrain::testing::ReturnTrace trace;
-    if (ludus::gameplay::terrain::testing::TryRunTerrainRoute(trace) == false ||
+    if (ExerciseInstalledTerrainPhysics() == false ||
+        ludus::gameplay::terrain::testing::TryRunTerrainRoute(trace) == false ||
         ludus::content::terrain::testing::RunTerrainReadbackCorpus() == false)
     {
         return false;

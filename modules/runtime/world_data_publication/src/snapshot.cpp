@@ -57,6 +57,28 @@ WorldDataBufferView WorldDataSnapshot::GetStream(usize stream) const noexcept
     };
 }
 
+graphics::renderer::RenderGraphExternalInputView WorldDataSnapshot::GetExternalInput(usize stream) const noexcept
+{
+    if (stream >= mStreamCount)
+    {
+        return {};
+    }
+    const WorldDataBufferView view = GetStream(stream);
+    return
+    {
+        .Device = mDevice,
+        .Buffer = view.Buffer,
+        .ByteSize = view.ByteSize,
+        .Target = view.LayoutKey.Target,
+        .LayoutDigest = view.LayoutKey.Digest,
+        .Stride = view.Stride,
+        .Capacity = view.Capacity,
+        .ActiveCount = view.ActiveCount,
+        .Revision = view.Version,
+        .Activation = view.Activation,
+    };
+}
+
 const WorldSceneInputVersion& WorldDataSnapshot::GetSceneInput(WorldSceneInput input) const noexcept
 {
     return mSceneInputs[static_cast<usize>(input)];

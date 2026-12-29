@@ -1,5 +1,6 @@
 #include "entropy_fixture.h"
 #include "internal/builtin_world.h"
+#include "internal/controller.h"
 #include "internal/playable_world.h"
 #include "internal/render_graph_extraction.h"
 #include "internal/render_graph_preview.h"
@@ -9,9 +10,15 @@
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_document.h"
 #include "internal/world_planar_mask.h"
+#include "internal/world_planar_screen.h"
+#include "internal/world_workspace.h"
+#include "planar_screen_fixture.h"
 #include "viewport_project_graph.h"
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QLineEdit>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/voxel/voxel_cook.h>
 #include <ludus/content/voxel/voxel_source.h>
@@ -268,14 +275,27 @@ TEST_CASE("A planar mask keeps its openings from authoring through the cooked pa
     WorldDocument world = MakeDefaultWorld();
     const QString maskId = AddPreset(world, QStringLiteral("Analytic Planar Mask"));
     QString error;
-    // Two 40 mm openings with an opaque centre, turned about the vertical and stretched along the mask's X.
-    REQUIRE(EditComponent(world,
-                          maskId,
-                          GetAnalyticSurfaceComponentId(),
-                          {{QStringLiteral("maskOpenings"), 2},
-                           {QStringLiteral("opening1Begin"), -0.12},
-                           {QStringLiteral("opening1End"), -0.08}},
-                          error) == true);
+    // Both sources must cook to the same four boundaries. The construction retains the preset's inactive
+    // single-slit default so a lost construction cannot accidentally satisfy the checks below.
+    SECTION("Direct intervals")
+    {
+        // Two 40 mm openings with an opaque centre, turned about the vertical and stretched along the mask's X.
+        REQUIRE(EditComponent(world,
+                              maskId,
+                              GetAnalyticSurfaceComponentId(),
+                              {{QStringLiteral("maskOpenings"), 2},
+                               {QStringLiteral("opening1Begin"), -0.12},
+                               {QStringLiteral("opening1End"), -0.08}},
+                              error) == true);
+    }
+    SECTION("Editable screen")
+    {
+        REQUIRE(EditComponent(world,
+                              maskId,
+                              GetAnalyticSurfaceComponentId(),
+                              {{WORLD_PLANAR_SCREEN, tests::MakeSlitConstruction()}},
+                              error) == true);
+    }
     REQUIRE(EditComponent(world,
                           maskId,
                           QStringLiteral("transform"),
@@ -284,6 +304,7 @@ TEST_CASE("A planar mask keeps its openings from authoring through the cooked pa
     WorldDocument reopened;
     REQUIRE(reopened.LoadSchema(ReadSchema(), error) == true);
     REQUIRE(reopened.Load(world.Encode(), error) == true);
+    CHECK(reopened.Entity(maskId) == world.Entity(maskId));
     const RenderScene scene = LoadScene(reopened);
     REQUIRE(scene.AnalyticSurfaces.size() == 1);
     CHECK(scene.AnalyticSurfaces[0].Kind == renderer::AnalyticSurfaceKind::PlanarMask);
@@ -338,6 +359,145 @@ TEST_CASE("A planar mask keeps its openings from authoring through the cooked pa
     CHECK(definition.AnalyticSurfaces[0].Mask.OpeningCount == 2);
     CHECK(definition.AnalyticSurfaces[0].Mask.Openings[0].BeginLocal == -0.12F);
     CHECK(definition.AnalyticSurfaces[0].Mask.Openings[1].EndLocal == 0.12F);
+}
+
+TEST_CASE("Properties moves a screen assembled from opaque pieces without replacing its operands",
+          "[editor][world][analytic-surface][planar-mask][planar-csg]")
+{
+    using namespace Qt::StringLiterals;
+    const QJsonArray nodes{
+        QJsonObject{{"id"_L1, 1}, {"operation"_L1, "halfPlane"_L1}, {"centreU"_L1, -0.12}, {"side"_L1, "negative"_L1}},
+        QJsonObject{{"id"_L1, 2}, {"operation"_L1, "strip"_L1}, {"centreU"_L1, 0}, {"width"_L1, 0.16}},
+        QJsonObject{{"id"_L1, 3}, {"operation"_L1, "halfPlane"_L1}, {"centreU"_L1, 0.12}, {"side"_L1, "positive"_L1}},
+        QJsonObject{{"id"_L1, 4},
+                    {"operation"_L1, "union"_L1},
+                    {"first"_L1, 1},
+                    {"second"_L1, 2},
+                    {"enabled"_L1, true}},
+        QJsonObject{{"id"_L1, 5},
+                    {"operation"_L1, "union"_L1},
+                    {"first"_L1, 4},
+                    {"second"_L1, 3},
+                    {"enabled"_L1, true}},
+    };
+    const QJsonObject screen{{"version"_L1, 1}, {"strictSlits"_L1, false}, {"root"_L1, 5}, {"nodes"_L1, nodes}};
+    WorldDocument world = MakeDefaultWorld();
+    const QString key = AddPreset(world, QStringLiteral("Analytic Planar Mask"));
+    const QString component = GetAnalyticSurfaceComponentId();
+    QString error;
+    REQUIRE(EditComponent(world, key, component, {{WORLD_PLANAR_SCREEN, screen}}, error) == true);
+    const QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    QFile file(QDir(root).filePath(QStringLiteral("screen.world.json")));
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    const QByteArray saved = world.Encode();
+    REQUIRE(file.write(saved) == saved.size());
+    file.close();
+    ToolingPaths tooling;
+    tooling.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    WorldWorkspace workspace(tooling, nullptr);
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Open(file.fileName()) == true);
+    REQUIRE(workspace.SelectEntity(key) == true);
+    CHECK(workspace.findChild<QWidget*>(QStringLiteral("worldField:analyticSurface/opening1Begin")) == nullptr);
+    QLineEdit* positionOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldField:transform/x"));
+    REQUIRE(positionOrNull != nullptr);
+    positionOrNull->selectAll();
+    QTest::keyClicks(positionOrNull, QStringLiteral("2"));
+    REQUIRE(workspace.Apply() == true);
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(file.open(QIODevice::ReadOnly) == true);
+    REQUIRE(world.Load(file.readAll(), error) == true);
+    const QJsonObject components = world.Entity(key).value("components"_L1).toObject();
+    CHECK(components.value(component).toObject().value(WORLD_PLANAR_SCREEN).toObject() == screen);
+    CHECK(components.value("transform"_L1).toObject().value("x"_L1).toDouble() == 2);
+    const RenderScene scene = LoadScene(world);
+    REQUIRE(scene.AnalyticSurfaces.size() == 1);
+    const renderer::PlanarMask& mask = scene.AnalyticSurfaces[0].Mask;
+    REQUIRE(mask.OpeningCount == 2);
+    CHECK(mask.Openings[0].BeginLocal == -0.12F);
+    CHECK(mask.Openings[0].EndLocal == -0.08F);
+    CHECK(mask.Openings[1].BeginLocal == 0.08F);
+    CHECK(mask.Openings[1].EndLocal == 0.12F);
+}
+
+TEST_CASE("A rejected construction preserves the saved screen, its history and the local evaluation",
+          "[editor][world][analytic-surface][planar-mask][planar-csg]")
+{
+    using namespace Qt::StringLiterals;
+    WorldDocument world = MakeDefaultWorld();
+    const QString key = AddPreset(world, QStringLiteral("Analytic Planar Mask"));
+    QString error;
+    const auto edit = [&](const QJsonValue& screen) {
+        return EditComponent(world, key, GetAnalyticSurfaceComponentId(), {{WORLD_PLANAR_SCREEN, screen}}, error);
+    };
+    const QJsonObject original = tests::MakeSlitConstruction();
+    REQUIRE(edit(original) == true);
+    REQUIRE(world.GetPlanarScreens().size() == 1);
+    const QByteArray saved = world.Encode();
+    const auto reject = [&](const QJsonValue& screen) {
+        CHECK(edit(screen) == false);
+        CHECK(error.isEmpty() == false);
+        CHECK(world.Encode() == saved);
+        REQUIRE(world.GetPlanarScreens().size() == 1);
+        REQUIRE(LoadScene(world).AnalyticSurfaces[0].Mask.OpeningCount == 2);
+    };
+    reject(QJsonValue(QJsonValue::Null));
+    QJsonObject invalid = original;
+    invalid.insert("version"_L1, 2);
+    reject(invalid);
+    invalid = original;
+    invalid.insert("strictSlits"_L1, 1);
+    reject(invalid);
+    invalid = original;
+    invalid.insert("root"_L1, 999);
+    reject(invalid);
+    const auto changeArray = [&](const QString& field, const QJsonValue& value) {
+        QJsonObject changed = original;
+        QJsonArray nodes = changed.value("nodes"_L1).toArray();
+        QJsonObject modifier = nodes.at(2).toObject();
+        modifier.insert(field, value);
+        nodes.replace(2, modifier);
+        changed.insert("nodes"_L1, nodes);
+        return changed;
+    };
+    reject(changeArray("id"_L1, 10));
+    reject(changeArray("first"_L1, 40));
+    reject(changeArray("enabled"_L1, "false"_L1));
+    reject(changeArray("rotation"_L1, 1));
+    reject(changeArray("count"_L1, 1.5));
+    QByteArray badFile = saved;
+    badFile.replace("strictSlits", "unknownMode");
+    REQUIRE(world.Load(badFile, error) == false);
+    CHECK(world.Encode() == saved);
+    CHECK(world.GetPlanarScreens().size() == 1);
+    reject(changeArray("count"_L1, 3));
+    CHECK(error.contains("limit 2"_L1) == true);
+    reject(changeArray("count"_L1, 5000));
+    reject(changeArray("pitch"_L1, 0.04));
+    CHECK(error.contains("strictSlits"_L1) == true);
+    QJsonObject touching = changeArray("pitch"_L1, 0.04);
+    touching.insert("strictSlits"_L1, false);
+    REQUIRE(edit(touching) == true);
+    CHECK(LoadScene(world).AnalyticSurfaces[0].Mask.OpeningCount == 1);
+    REQUIRE(world.Undo() == true);
+    CHECK(world.Encode() == saved);
+    CHECK(LoadScene(world).AnalyticSurfaces[0].Mask.OpeningCount == 2);
+    REQUIRE(world.Redo() == true);
+    REQUIRE(edit(changeArray("enabled"_L1, false)) == true);
+    CHECK(LoadScene(world).AnalyticSurfaces[0].Mask.Openings[0].EndLocal == 0.02F);
+    REQUIRE(edit(changeArray("centred"_L1, false)) == true);
+    CHECK(LoadScene(world).AnalyticSurfaces[0].Mask.Openings[1].EndLocal == 0.22F);
+    const QJsonObject entity = world.Entity(key);
+    QJsonObject components = entity.value("components"_L1).toObject();
+    const QString component = GetAnalyticSurfaceComponentId();
+    QJsonObject surface = components.value(component).toObject();
+    surface.remove(WORLD_PLANAR_SCREEN);
+    components.insert(component, surface);
+    REQUIRE(world.Edit(key, components, entity.value("name"_L1).toString(), error) == true);
+    CHECK(world.GetPlanarScreens().isEmpty() == true);
+    CHECK(LoadScene(world).AnalyticSurfaces[0].Mask.Openings[0].EndLocal == 0.025F);
 }
 
 TEST_CASE("A refused planar mask names the opening, its numbers and the repair",

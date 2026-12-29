@@ -563,6 +563,23 @@ Status TriangleMesh::TryGetTriangleFeatures(uint32 sourceTriangleIndex, Triangle
     return Status::IndexOutOfRange;
 }
 
+Status TriangleMesh::TryClone(TriangleMesh& outMesh) const noexcept
+{
+    if (mTriangles.IsEmpty() == true)
+    {
+        return Status::InvalidArgument;
+    }
+    TriangleMesh copy;
+    if (copy.mTriangles.TryAddRange(mTriangles.AsView()) == false || copy.mNodes.TryAddRange(mNodes.AsView()) == false)
+    {
+        return Status::AllocationFailure;
+    }
+    copy.mHierarchyDepth = mHierarchyDepth;
+    copy.mSkippedTriangleCount = mSkippedTriangleCount;
+    outMesh = foundation::Move(copy);
+    return Status::Success;
+}
+
 TriangleMeshCookResult TriangleMesh::TryCook(const TriangleMeshSource& source,
                                              const TriangleMeshCookSettings& settings,
                                              TriangleMesh& outMesh) noexcept

@@ -198,7 +198,7 @@ rhi::RasterStatus TraceReferenceShadow(const ReferenceSceneData& scene,
     {
         return status;
     }
-    inoutPath.ShadowTransmittances[shadow] = outVisibility.Hit == 0 ? 1 : 0;
+    inoutPath.ShadowTransmittances[shadow] = outVisibility.Hit == 0 ? 1.0F : 0.0F;
     if (outVisibility.Hit == 0 || inoutPath.CanCrossPanes[shadow] == false)
     {
         return rhi::RasterStatus::Ready;

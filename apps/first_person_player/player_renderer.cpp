@@ -448,6 +448,15 @@ Status PlayerRenderer::Present(rhi::SurfaceHandle surface, float32 fadeOpacity) 
                        "Choose Engine Raster and prepare Play again to draw the clouds.");
     }
     mHasReportedMissingCloud = isMissingCloud;
+    const bool isMissingFog =
+        (mGraph.GetReport().UnrenderedWorldFeatures & rr::GetWorldFeatureBit(rr::WorldFeature::Fog)) != 0;
+    if (isMissingFog == true && mHasReportedMissingFog == false)
+    {
+        LUDUS_LOG_WARN(LOG_PLAYER_RENDERER,
+                       "This view omits fog. Choose Engine Raster and a perspective camera "
+                       "with a lit Atmosphere, then prepare Play again.");
+    }
+    mHasReportedMissingFog = isMissingFog;
     return Status::Ready;
 }
 bool PlayerRenderer::ReadFixturePixel(uint32 x, uint32 y, uint32& outRgb) noexcept

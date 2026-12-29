@@ -7,6 +7,7 @@
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_ambience_zones.h"
 #include "internal/world_aperture.h"
+#include "internal/world_camera.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
 #include "internal/world_coverage.h"
@@ -17,6 +18,7 @@
 #include "internal/world_map.h"
 #include "internal/world_material_creation.h"
 #include "internal/world_planar_mask.h"
+#include "internal/world_planar_screen.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_project_tags.h"
 #include "internal/world_renderable.h"
@@ -1280,6 +1282,14 @@ QJsonObject WorldDocument::Entity(const QString& id) const
 }
 bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QString* outInvalidEntityOrNull) const
 {
+    return validateCandidate(candidate, outError, outInvalidEntityOrNull, nullptr);
+}
+
+bool WorldDocument::validateCandidate(const QJsonObject& candidate,
+                                      QString& outError,
+                                      QString* outInvalidEntityOrNull,
+                                      WorldPlanarScreens* outScreensOrNull) const
+{
     QString& error = outError;
     if (outInvalidEntityOrNull != nullptr)
     {
@@ -1672,11 +1682,25 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                        "Analytic Planar Mask, or remove those components first."));
         }
         const QJsonObject analytic = components.value(GetAnalyticSurfaceComponentId()).toObject();
-        if (HasBuiltInSchema() == true && analytic.value(QStringLiteral("enabled")).toBool() == true &&
-            IsWorldPlanarMask(analytic) == true)
+        const bool hasConstruction = HasBuiltInSchema() == true && analytic.contains(WORLD_PLANAR_SCREEN) == true;
+        if (hasConstruction == true && IsWorldPlanarMask(analytic) == false)
+        {
+            return Fail(error,
+                        QStringLiteral("%1: choose Planar Mask or remove its construction.")
+                            .arg(e.value(QStringLiteral("name")).toString()));
+        }
+        if (hasConstruction == true ||
+            (HasBuiltInSchema() == true && analytic.value(QStringLiteral("enabled")).toBool() == true &&
+             IsWorldPlanarMask(analytic) == true))
         {
             graphics::renderer::PlanarMask unusedMask;
-            if (ReadWorldPlanarMask(analytic, unusedMask, error) == false)
+            const bool isValid = hasConstruction == true ? ReadWorldPlanarScreen(analytic.value(WORLD_PLANAR_SCREEN),
+                                                                                 mPlanarScreens,
+                                                                                 unusedMask,
+                                                                                 error,
+                                                                                 outScreensOrNull)
+                                                         : ReadWorldPlanarMask(analytic, unusedMask, error);
+            if (isValid == false)
             {
                 error = QStringLiteral("%1: %2").arg(e.value(QStringLiteral("name")).toString(), error);
                 return false;
@@ -1799,7 +1823,9 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                         HasBuiltInSchema() == true && c.key() == GetWorldAtmosphereComponentId() &&
                         (property == QStringLiteral("moon") || property == QStringLiteral("stars") ||
                          property == QStringLiteral("aurora") || property == QStringLiteral("auroraEmission") ||
-                         property == QStringLiteral("auroraTime") || property.startsWith(QStringLiteral("cloud")));
+                         property == QStringLiteral("auroraTime") || property.startsWith(QStringLiteral("cloud")) ||
+                         property == QStringLiteral("climateFog") || property == QStringLiteral("heightFog") ||
+                         property == QStringLiteral("localFog") || property.startsWith(QStringLiteral("fog")));
                     const bool isNewTerrainField =
                         HasBuiltInTerrain() == true && c.key() == terrainComponent &&
                         (IsTerrainSurfaceProperty(property) == true || property == GetTerrainNoiseLayoutKey());
@@ -1932,7 +1958,8 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                 }
             }
             const qsizetype extensionFields =
-                terrainPayloads + (hasCoverage == true ? 1 : 0) + (hasFlicker == true ? 1 : 0);
+                terrainPayloads + (hasCoverage == true ? 1 : 0) + (hasFlicker == true ? 1 : 0) +
+                (hasConstruction == true && c.key() == GetAnalyticSurfaceComponentId() ? 1 : 0);
             if (recognizedPropertyCount + extensionFields != props.size())
             {
                 return Fail(error,
@@ -2055,10 +2082,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
             }
         }
         const auto camera = scene.value(QStringLiteral("camera")).toObject();
-        if (camera.size() != 4 ||
-            Fields(camera,
-                   {QStringLiteral("eye"), QStringLiteral("target"), QStringLiteral("up"), QStringLiteral("fov")}) ==
-                false)
+        if (HasStartViewMembers(camera) == false)
         {
             return Fail(error, QStringLiteral("Invalid scene camera."));
         }
@@ -2091,6 +2115,12 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
             foundation::math::Dot(cross, cross) <= 1e-12F)
         {
             return Fail(error, QStringLiteral("Degenerate scene camera."));
+        }
+        PreviewStartView cameraView{ .VerticalFov = static_cast<foundation::float32>(fov.toDouble()) };
+        QString cameraError;
+        if (TryReadPhysicalCamera(camera, cameraView, cameraError) == false)
+        {
+            return Fail(error, QStringLiteral("The scene camera's physical settings: %1").arg(cameraError));
         }
         const auto imports = scene.value(QStringLiteral("imports")).toArray();
         if (imports.size() > 128)
@@ -2306,10 +2336,13 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
 bool WorldDocument::Load(const QByteArray& bytes, QString& error)
 {
     QJsonObject candidate;
-    if (Decode(bytes, MAX_BYTES, candidate, error) == false || Validate(candidate, error) == false)
+    WorldPlanarScreens screens;
+    if (Decode(bytes, MAX_BYTES, candidate, error) == false ||
+        validateCandidate(candidate, error, nullptr, &screens) == false)
     {
         return false;
     }
+    mPlanarScreens = foundation::Move(screens);
     Draft_ = Saved_ = candidate;
     mHistory.Reset();
     mPropertySession = QSharedPointer<WorldPropertySession>::create();
@@ -2325,6 +2358,7 @@ bool WorldDocument::New(QString& error)
     {
         return false;
     }
+    mPlanarScreens.clear();
     Draft_ = Saved_ = candidate;
     mHistory.Reset();
     mPropertySession = QSharedPointer<WorldPropertySession>::create();
@@ -2333,6 +2367,7 @@ bool WorldDocument::New(QString& error)
 }
 void WorldDocument::Clear()
 {
+    mPlanarScreens.clear();
     Draft_ = {};
     Saved_ = {};
     Schema_ = {};
@@ -2345,7 +2380,8 @@ void WorldDocument::Clear()
 }
 bool WorldDocument::commit(const QJsonObject& candidate, QString& outError, const char* name)
 {
-    if (Loaded_ == false || Validate(candidate, outError) == false)
+    WorldPlanarScreens screens;
+    if (Loaded_ == false || validateCandidate(candidate, outError, nullptr, &screens) == false)
     {
         return false;
     }
@@ -2374,6 +2410,7 @@ bool WorldDocument::commit(const QJsonObject& candidate, QString& outError, cons
     {
         return Fail(outError, QStringLiteral("History revision exhausted; save and reopen."));
     }
+    mPlanarScreens = foundation::Move(screens);
     Draft_ = candidate;
     return true;
 }
@@ -2965,7 +3002,7 @@ QJsonObject WorldDocument::GetSceneMaterialDefinition(const QString& material) c
         .toObject();
 }
 
-bool WorldDocument::SetSceneStartView(const QJsonObject& camera, QString& outError)
+bool WorldDocument::SetSceneStartView(const QJsonObject& camera, QString& outError, const char* commandName)
 {
     QJsonObject scene = Draft_.value(QStringLiteral("scene")).toObject();
     if (scene.isEmpty() == true)
@@ -2975,7 +3012,7 @@ bool WorldDocument::SetSceneStartView(const QJsonObject& camera, QString& outErr
     scene.insert(QStringLiteral("camera"), camera);
     QJsonObject candidate = Draft_;
     candidate.insert(QStringLiteral("scene"), scene);
-    return commit(candidate, outError, "Set Start View");
+    return commit(candidate, outError, commandName);
 }
 LightSwitchSet WorldDocument::GetLightSwitches() const
 {

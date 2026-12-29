@@ -847,14 +847,18 @@ a number:
 
 | Label | Meaning | Channels |
 | --- | --- | --- |
-| **Shown** | The viewport draws it | Sun, Moon and sky, clouds, cloud movement, rain, snowfall, wet surfaces and snow cover |
-| **Simulated, not drawn** | The value is exact for the tick, but the picture ignores it | Ground wind, fog, temperature, humidity, rain and snowfall with zero particles |
+| **Shown** | The viewport draws it | Sun, Moon and sky, clouds, cloud movement, rain, snowfall, wet surfaces, snow cover and enabled climate fog |
+| **Simulated, not drawn** | The value is exact for the tick, but the picture ignores it | Ground wind, temperature, humidity, rain and snowfall with zero particles, and fog when climate fog is off |
 | **Not simulated** | No system produces it yet | Seasonal foliage |
 | **Unavailable** | It exists, but not for this state; the row names the repair | For example, clouds in a World without a climate |
 
 The project's render graph draws the shown channels. While a built-in view is
 selected they read **Not in this view**, because those views draw the World's
 saved light.
+
+For height fog in Engine Raster, enable **Climate fog** on the Atmosphere.
+The Compare tab marks fog as **Shown** when the Atmosphere and its cloud
+weather are also enabled.
 
 The Clouds row reports local coverage at the inspected position and the
 shared base height. The sky interpolates samples at the centres of nine

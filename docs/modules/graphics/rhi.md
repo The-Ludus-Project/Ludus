@@ -37,9 +37,9 @@ session.
 All backends accept `SetFrameTarget` between frames. Zero dimensions skip frame
 acquisition. `GetFrameInfo` gives the actual acquired extent and attachment
 encoding after a successful begin. In a browser, beginning a presented frame sets
-the canvas width and height to its target, which clears the canvas. Platform already
-sizes the canvases it owns. Leave the dimensions of any other canvas alone, so its
-last image stays visible until the frame for a new size draws. Resize retains
+the canvas width and height to its target, which clears the canvas. Platform sizes
+a canvas it owns only before the first frame. Leave a canvas's dimensions alone after
+that, so its last image stays visible until the frame for a new size draws. Resize retains
 resources unless the native surface format changes, in which case the session fails
 and requires restart.
 Frame acquisition timeout/outdated surfaces skip; device loss and unrecoverable

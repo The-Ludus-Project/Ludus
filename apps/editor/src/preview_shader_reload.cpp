@@ -73,17 +73,23 @@ public:
 };
 
 PreviewShaderReload::PreviewShaderReload(RenderPreview& inoutPreview, QObject* parentOrNull)
-    : PreviewShaderReload(inoutPreview, GetBuildSources(), {}, GetHostTarget(), parentOrNull)
+    : PreviewShaderReload(inoutPreview,
+                          GetBuildSources(),
+                          {},
+                          GetHostTarget(),
+                          QString::fromUtf8(shader_reload_paths::SPIRV_VALIDATOR),
+                          parentOrNull)
 {
-    mValidatorPath = QString::fromUtf8(shader_reload_paths::SPIRV_VALIDATOR);
 }
 
 PreviewShaderReload::PreviewShaderReload(RenderPreview& inoutPreview,
                                          const PreviewShaderSources& sources,
                                          UniquePtr<PreviewShaderCompiler> compiler,
                                          compiler::Target target,
+                                         QString validatorPath,
                                          QObject* parentOrNull)
-    : QObject(parentOrNull), mPreview(inoutPreview), mSources(sources), mTarget(target), mCompiler(Move(compiler))
+    : QObject(parentOrNull), mPreview(inoutPreview), mSources(sources), mTarget(target),
+      mValidatorPath(Move(validatorPath)), mCompiler(Move(compiler))
 {
     mIsCompilerInjected = mCompiler.Get() != nullptr;
     mThread.setObjectName(QStringLiteral("LudusShaderReload"));

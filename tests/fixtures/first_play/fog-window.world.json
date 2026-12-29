@@ -1,0 +1,372 @@
+{
+  "version": 1,
+  "schema": "ludus.world.default.v1",
+  "entities": [
+    {
+      "id": "floor",
+      "name": "Floor",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 0,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 20,
+          "sy": 1,
+          "sz": 20
+        },
+        "renderable": {
+          "mesh": "mesh.plane",
+          "texture": "",
+          "visible": true,
+          "r": 0.6,
+          "g": 0.6,
+          "b": 0.6
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "wall.left",
+      "name": "Left Wall",
+      "components": {
+        "transform": {
+          "x": -4.5,
+          "y": 1.5,
+          "z": -4,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 7,
+          "sy": 3,
+          "sz": 0.4
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.6,
+          "g": 0.6,
+          "b": 0.6
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "wall.right",
+      "name": "Right Wall",
+      "components": {
+        "transform": {
+          "x": 4.5,
+          "y": 1.5,
+          "z": -4,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 7,
+          "sy": 3,
+          "sz": 0.4
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.6,
+          "g": 0.6,
+          "b": 0.6
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "gate",
+      "name": "Lintel",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 3,
+          "z": -4,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 8,
+          "sy": 0.6,
+          "sz": 0.4
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.36,
+          "g": 0.46,
+          "b": 0.55
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 5,
+          "z": 0,
+          "rx": -8,
+          "ry": 30,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "light": {
+          "kind": "directional",
+          "enabled": true,
+          "r": 1,
+          "g": 1,
+          "b": 1,
+          "intensity": 1.5,
+          "range": 10,
+          "innerAngle": 25,
+          "outerAngle": 30
+        }
+      }
+    },
+    {
+      "id": "entrance",
+      "name": "Entrance",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 2,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "firstPersonPlayer": {
+          "speed": 6
+        }
+      }
+    },
+    {
+      "id": "doorway",
+      "name": "Doorway",
+      "components": {
+        "transform": {
+          "x": -1.1,
+          "y": 1.6,
+          "z": -4,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "firstPersonPlayer": {
+          "speed": 6
+        }
+      }
+    },
+    {
+      "id": "sill",
+      "name": "Window sill",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 0.5,
+          "z": -4,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 2,
+          "sy": 1,
+          "sz": 0.4
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.36,
+          "g": 0.46,
+          "b": 0.55
+        }
+      }
+    },
+    {
+      "id": "shelter",
+      "name": "Dry room",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 2,
+          "z": -1,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 8,
+          "sy": 4,
+          "sz": 6
+        }
+      }
+    },
+    {
+      "id": "volume",
+      "name": "Outdoor fog",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 2,
+          "z": -8,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 8,
+          "sy": 4,
+          "sz": 8
+        }
+      }
+    },
+    {
+      "id": "light",
+      "name": "Shaft light",
+      "components": {
+        "transform": {
+          "x": 4,
+          "y": 2,
+          "z": -8,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "light": {
+          "kind": "point",
+          "enabled": true,
+          "r": 1,
+          "g": 0.65,
+          "b": 0.32,
+          "intensity": 240,
+          "range": 16,
+          "innerAngle": 25,
+          "outerAngle": 30
+        }
+      }
+    },
+    {
+      "id": "blocker0",
+      "name": "Screen 0",
+      "components": {
+        "transform": {
+          "x": 2,
+          "y": 2,
+          "z": -7.0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 0.1,
+          "sy": 4,
+          "sz": 1.6
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.2,
+          "g": 0.23,
+          "b": 0.25
+        }
+      }
+    },
+    {
+      "id": "blocker1",
+      "name": "Screen 1",
+      "components": {
+        "transform": {
+          "x": 2,
+          "y": 2,
+          "z": -9.0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 0.1,
+          "sy": 4,
+          "sz": 1.6
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.2,
+          "g": 0.23,
+          "b": 0.25
+        }
+      }
+    },
+    {
+      "id": "target",
+      "name": "Far receiver",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 2,
+          "z": -13,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 10,
+          "sy": 4,
+          "sz": 0.2
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.16,
+          "g": 0.22,
+          "b": 0.27
+        }
+      }
+    },
+    {
+      "id": "sky",
+      "name": "Atmosphere",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 0,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "atmosphere": {
+          "preset": "Earth clear sky",
+          "sun": "sun",
+          "solarRadius": 0.26786,
+          "stars": false,
+          "heightFog": 0.01,
+          "fogScaleHeight": 20,
+          "localFog": 0.15,
+          "fogAlbedo": 0.8,
+          "fogVolume": "volume",
+          "fogShelter": "shelter",
+          "fogLight": "light",
+          "fogBlocker": "blocker0",
+          "fogSecondBlocker": "blocker1"
+        }
+      }
+    }
+  ]
+}

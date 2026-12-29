@@ -42,6 +42,7 @@ QString ReadShaderApi(bool isScene)
                                             QStringLiteral(":/shader-api/complex.slang"),
                                             QStringLiteral(":/shader-api/double_float.slang"),
                                             QStringLiteral(":/shader-api/orthonormal_basis.slang"),
+                                            QStringLiteral(":/shader-api/aperture.slang"),
                                             QStringLiteral(":/shader-api/prepared_categorical.slang"),
                                             QStringLiteral(":/shader-api/stochastic_pairwise_mis.slang"),
                                             QStringLiteral(":/shader-api/stochastic_reuse.slang"),

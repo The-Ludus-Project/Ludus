@@ -360,8 +360,11 @@ void WorldEnvironmentSession::appendWeatherChannels(const RenderScene& scene,
     {
         .Name = QStringLiteral("Fog"),
         .Value = FormatNumber(conditions.FogExtinctionPerMetre, "/m", FOG_DECIMALS),
-        .Support = Support::SimulatedOnly,
-        .Detail = QStringLiteral("Climate fog is not drawn."),
+        .Support = canDrawClouds == true && scene.Atmosphere.Fog.ShouldUseClimate == true ? Support::Shown
+                                                                                          : Support::SimulatedOnly,
+        .Detail = scene.Atmosphere.Fog.ShouldUseClimate == true
+                      ? QStringLiteral("Engine Raster uses the climate reference sample for height fog.")
+                      : QStringLiteral("Enable Climate fog on the Atmosphere to draw height fog in Engine Raster."),
     });
     inoutChannels.append(
     {

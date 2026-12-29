@@ -130,6 +130,7 @@ providers; no arrow permits a link cycle or a worker to mutate the world.
 | `modules/terrain/content`, `Ludus::TerrainContent` | Terrain source schema, validation, recipe execution, codecs, cook manifests and loading | Terrain, Content, Parsing; Threading privately when used |
 | `modules/graphics/terrain`, `Ludus::GraphicsTerrain` ([T2 static adapter](../modules/graphics/terrain.md)) | Patch preparation, draw descriptions and GPU pages; visibility, detail cuts and retirement in later slices | ContentTerrain, GraphicsRhi |
 | `Ludus::GameplayTerrain` | Bounded page admission, physical pins and tick-safe shape replacement | ContentTerrain, PhysicsCollision |
+| `Ludus::GameplayPhysics` | [Bind an entity to one physical page and inspect frozen sweeps](../wiki/guides/rigid-bodies.md#bind-an-entity-to-a-terrain-page) | GameplayWorld, GameplayTerrain, PhysicsRigid |
 | Editor-private terrain controller | Brush transactions, layers, undo, import UI and previews | TerrainContent, editor document/UI facilities |
 
 The [T0 in-tree implementation](../modules/content/terrain.md#canonical-tiled-terrain)

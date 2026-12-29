@@ -252,6 +252,9 @@ TEST_CASE("GPU preview transports emissive RGB on GPU and preserves leased outpu
     rejected = capture;
     rejected.Width = rejected.Height = 4096;
     CHECK(renderer.BeginGpuPreview(snapshot, rejected, preview) == S::CapacityExceeded);
+    rejected = capture;
+    rejected.Lens.ApertureDiameterWorld = .1F;
+    CHECK(renderer.BeginGpuPreview(snapshot, rejected, preview) == S::Unsupported);
     REQUIRE(BeginPreview(renderer, snapshot, capture, preview) == S::Ready);
     REQUIRE(renderer.Release(snapshot) == S::Ready);
     REQUIRE(renderer.Release(program) == S::Ready);

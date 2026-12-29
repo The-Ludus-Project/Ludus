@@ -49,6 +49,8 @@ namespace ludus::editor
 {
 class BrowserRenderGraph;
 class PreviewGpuGeneration;
+struct FittedStartView;
+struct ResolvedWorldCamera;
 /// How the World viewport chooses the base exposure of its clustered deferred graph output.
 enum class ViewportExposureMode : foundation::uint8
 {
@@ -206,9 +208,15 @@ public:
     /// start view, or for a degenerate one, the camera is preserved and false is returned.
     /// A scene's first load already opens at its start view unless navigation was restored.
     bool GoToStartView();
-    /// Describe the visible camera as a start view: its eye, a target at the focus distance along
+    /// Width over height of the requested drawable.
+    [[nodiscard]] foundation::float32 GetViewportAspect() const noexcept;
+    /// Resolve the World camera's physical settings through the visible lens.
+    /// @return False without settings, in an orthographic view and while viewing through an authored camera entity,
+    /// which has its own lens; outCamera is then unchanged.
+    [[nodiscard]] bool TryResolveCamera(ResolvedWorldCamera& outCamera) const;
+    /// Describe the visible camera as a start view: its eye, a target at the orbit distance along
     /// the view, its up direction and its vertical field of view. Orthographic views have no
-    /// field of view and fail; failure preserves outView.
+    /// field of view and fail; failure preserves outView. The description carries no physical settings.
     [[nodiscard]] bool TryDescribeStartView(PreviewStartView& outView) const noexcept;
     void SetSelection(const QString& id);
     [[nodiscard]] bool FrameSelection() noexcept;
@@ -233,7 +241,7 @@ public:
     }
     void Look(foundation::float32 deltaX, foundation::float32 deltaY);
     void Fly(foundation::math::Vector3 movementControls, foundation::float32 deltaSeconds, foundation::float32 speed);
-    [[nodiscard]] foundation::float32 GetFocusDistance() const noexcept;
+    [[nodiscard]] foundation::float32 GetOrbitDistance() const noexcept;
     /// Persist the local viewport renderer preference; emits RendererPreferenceChanged on change.
     void SetForceRaster(bool shouldForceRaster);
     [[nodiscard]] LUDUS_INLINE bool ShouldForceRaster() const noexcept
@@ -456,7 +464,7 @@ public:
     void Orbit(foundation::float32 deltaX, foundation::float32 deltaY);
     void Pan(foundation::float32 deltaX, foundation::float32 deltaY, foundation::float32 heightLogical = 480);
     void Zoom(foundation::float32 steps);
-    void SetFocusDistance(foundation::float32 distance);
+    void SetOrbitDistance(foundation::float32 distance);
     [[nodiscard]] QJsonObject Navigation() const;
     /// Exact world bounds of every object in Scene(), computed once when the scene is published.
     /// False when the scene has no finite geometry; outBoundsWorld is then unchanged.
@@ -679,6 +687,10 @@ private:
                                           QString& outError) const;
     [[nodiscard]] bool beginNavigation();
     void navigationChanged();
+    /// Keep the free camera's lens on the World camera after its settings or the viewport's aspect changed.
+    /// The pose, a shown authored camera and an orthographic projection stay as they are.
+    /// @param previous The World camera and aspect before the change; Scene_ and the drawable hold the new ones.
+    void followWorldCamera(const FittedStartView& previous);
     void invalidateView();
     EditorCameraController mCameraController;
     gameplay::camera::CameraSample mCameraCompositionSample{};

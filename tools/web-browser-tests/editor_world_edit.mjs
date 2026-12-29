@@ -63,7 +63,30 @@ export async function exposeEditor(page) {
   });
 }
 
+// Ask the editor to publish its World authoring state on #screen.
+export async function traceWorldActions(page) {
+  await page.addInitScript(() => addEventListener('DOMContentLoaded', () => {
+    // A new tab's about:blank document also runs this script; only the editor page has a screen.
+    const screen = document.querySelector('#screen');
+    if (screen !== null) screen.dataset.measureWorldEdits = 'true';
+  }));
+}
+
+// Run one import and wait until the World holds its scene and Save and Import scene are enabled again.
+// The viewport draws a candidate scene before the editor publishes it, and both actions stay disabled
+// until then, so neither drawn frames nor the asset catalog show that a click on them will work.
+// The page needs traceWorldActions before it opens the editor.
+export async function publishImport(page, startImport) {
+  const previous = await page.evaluate(() => Number(document.querySelector('#screen').dataset.worldImports ?? 0));
+  await startImport();
+  await page.waitForFunction(previous => {
+    const {worldImports, worldSaveEnabled, worldImportEnabled} = document.querySelector('#screen').dataset;
+    return Number(worldImports) > previous && worldSaveEnabled === 'true' && worldImportEnabled === 'true';
+  }, previous, {timeout: timeLimit});
+}
+
 async function observeEditor(page) {
+  await traceWorldActions(page);
   await exposeEditor(page);
   await page.addInitScript(({worldFile, recoveryFile}) => {
     const createWritable = FileSystemFileHandle.prototype.createWritable;
@@ -153,7 +176,6 @@ async function observeEditor(page) {
       // A new tab's about:blank document also runs this script; only the editor page has a screen.
       const screen = document.querySelector('#screen');
       if (screen === null) return;
-      screen.dataset.measureWorldEdits = 'true';
       const observer = new MutationObserver(records => {
         for (const record of records) {
           if (record.attributeName === 'data-editor-state' && document.body.dataset.editorState === 'ready') {
@@ -417,14 +439,7 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
       const seed = await context.newPage();
       await configurePage(seed);
       await open(seed, query, {beforeNewWorld: () => mountProject(seed, true)});
-      const previousViewports = await seed.locator('.ludus-gpu-viewport')
-        .evaluateAll(canvases => canvases.map(viewport => viewport.id));
-      await importScene(seed);
-      // The empty World can already be drawing when the import starts. Its
-      // frames do not prove the imported scene has taken over the viewport.
-      await seed.waitForFunction(previous => [...document.querySelectorAll('.ludus-gpu-viewport')]
-        .some(viewport => !previous.includes(viewport.id) && viewport.style.display === 'block' &&
-          Number(viewport.dataset.frames) > 2), previousViewports, {timeout: timeLimit});
+      await publishImport(seed, () => importScene(seed));
       await rendered(seed);
       await click(seed, 142, 157); // Save the seed World.
       const world = JSON.parse(await waitForSavedPlacement(seed, null, 0));

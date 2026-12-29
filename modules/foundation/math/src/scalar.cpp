@@ -225,6 +225,14 @@ float64 Log(float64 value) noexcept
 {
     return std::log(value);
 }
+float64 Exp2(float64 value) noexcept
+{
+    return std::exp2(value);
+}
+float64 Log2(float64 value) noexcept
+{
+    return std::log2(value);
+}
 float64 Floor(float64 value) noexcept
 {
     return std::floor(value);

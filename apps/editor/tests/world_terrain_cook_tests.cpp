@@ -32,6 +32,7 @@
 #include <QCheckBox>
 #include <QDialog>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -536,7 +537,8 @@ TEST_CASE("Terrain inspection names the square-cell repair for rectangular cells
     CHECK(inspection.Revision.IsEmpty() == true);
 }
 
-TEST_CASE("Show cooked pages draws the ready terrain's page borders with Properties hidden", "[editor][world][terrain]")
+TEST_CASE("Show cooked pages draws the ready terrain's page borders with Properties hidden",
+          "[editor][world][terrain][terrain-probe]")
 {
 #if defined(Q_OS_WIN)
     const tests::ScopedViewportMode viewportMode(QByteArrayLiteral("native"));
@@ -587,6 +589,29 @@ TEST_CASE("Show cooked pages draws the ready terrain's page borders with Propert
     ViewportObjectOverlay withPages;
     interaction.BuildOverlay(framePixel, withPages);
     CHECK(withPages.OutlineLinesPixel.GetSize() > withoutPages.OutlineLinesPixel.GetSize());
+
+    const QJsonObject authored = workspace.Document().Draft();
+    const bool wasDirty = workspace.Dirty();
+    QCheckBox* probeOrNull = panelOrNull->findChild<QCheckBox*>(QStringLiteral("worldTerrainProbe"));
+    QDoubleSpinBox* endOrNull = panelOrNull->findChild<QDoubleSpinBox*>(QStringLiteral("worldTerrainProbeEnd"));
+    REQUIRE(probeOrNull != nullptr);
+    REQUIRE(endOrNull != nullptr);
+    probeOrNull->setChecked(true);
+    ViewportObjectOverlay hit;
+    interaction.BuildOverlay(framePixel, hit);
+    CHECK(hit.ReadoutText.contains(QStringLiteral("Hit at")) == true);
+    CHECK(hit.OutlineLinesPixel.GetSize() > withPages.OutlineLinesPixel.GetSize());
+    endOrNull->setValue(endOrNull->maximum() - 0.5);
+    ViewportObjectOverlay miss;
+    interaction.BuildOverlay(framePixel, miss);
+    CHECK(miss.ReadoutText.contains(QStringLiteral("Miss over")) == true);
+    probeOrNull->setChecked(false);
+    ViewportObjectOverlay hidden;
+    interaction.BuildOverlay(framePixel, hidden);
+    CHECK(hidden.ReadoutText == withPages.ReadoutText);
+    CHECK(hidden.OutlineLinesPixel.GetSize() == withPages.OutlineLinesPixel.GetSize());
+    CHECK(workspace.Document().Draft() == authored);
+    CHECK(workspace.Dirty() == wasDirty);
 
     // Rectangular cells cannot be cooked; the summary names the repair and the borders disappear.
     depthOrNull->setText(QStringLiteral("16"));

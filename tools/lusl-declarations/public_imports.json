@@ -222,6 +222,7 @@
         "SampleMaterialProgramDirection",
         "SampleProjectBrdfDirection",
         "SampleSubsurfaceExit",
+        "SampleUnitAperture",
         "TraceBvh",
         "TransformReferenceTangentToWorld",
         "TransportSubsurfaceView",

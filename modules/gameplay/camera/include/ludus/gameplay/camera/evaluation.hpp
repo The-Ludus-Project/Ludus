@@ -6,6 +6,7 @@
 #include <ludus/gameplay/camera/collision.hpp>
 #include <ludus/gameplay/camera/composition.hpp>
 #include <ludus/gameplay/camera/control.hpp>
+#include <ludus/gameplay/camera/physical_camera.hpp>
 
 namespace ludus::gameplay::camera
 {
@@ -76,6 +77,12 @@ struct CameraRigDefinition final
     CameraCollisionParameters Collision{};
     /// Optional group framing applied by CameraDirector after placement and before collision.
     CameraFramingParameters Framing{};
+    /// Whether Physical resolves this rig's field of view and optics. False publishes Lens unchanged with a
+    /// pinhole, an instantaneous shutter and the view's own exposure policy.
+    bool HasPhysicalSettings = false;
+    /// Authored physical camera; its field of view replaces Lens.VerticalFov, so Lens must be perspective. Resolved
+    /// at evaluation because the gate fit reads the viewport aspect. Ignored unless HasPhysicalSettings.
+    PhysicalCameraSettings Physical{};
     /// Exact memberwise comparison.
     [[nodiscard]] friend constexpr bool operator==(const CameraRigDefinition&, const CameraRigDefinition&) = default;
 };
@@ -108,6 +115,8 @@ struct CameraUpdateContext final
     foundation::uint64 DiscontinuityRevision = 0;
     /// Authoritative aim from the completed ticks; read only by the orbit recipe.
     CameraControlView Control{};
+    /// Viewport aspect and optional meter reading; read only by rigs with physical settings.
+    PhysicalCameraView View{};
 };
 
 /// Optional copied checkpoints; debugging owns its ring/capture storage.
@@ -128,8 +137,9 @@ struct CameraTrace final
 };
 
 /// Check a definition before it is stored or evaluated: a valid authored pose and lens, a nonzero revision,
-/// finite nonnegative damping, valid collision parameters, and the recipe's own constraints (orthographic
-/// identity-rotation follow, finite orbit offsets and a valid pitch range). No allocation.
+/// finite nonnegative damping, valid collision parameters, valid physical settings on a perspective lens, and the
+/// recipe's own constraints (orthographic identity-rotation follow, finite orbit offsets and a valid pitch range). No
+/// allocation.
 [[nodiscard]] CameraStatus ValidateCameraRigDefinition(const CameraRigDefinition& definition) noexcept;
 
 /// Evaluate the undamped desired shot of a fixed, XY orthographic follow or orbit rig, without allocations.

@@ -113,6 +113,11 @@ extern slang
     float32 GetDistanceToTop(float32 height, float32 zenithCosine);
     AtmosphereSegment IntegrateAtmosphere(Texture2D<float32x4> transmittanceTable, Texture2D<float32x4> multipleTable, float32 height, float32 zenithCosine, float32 solarZenithCosine, float32 scatteringCosine, float32 distance, uint32 stepCount, bool hasMultiple);
     float32x3 IntegrateAuroraLayer(in AuroraLayerParameters aurora, in float32x3 upWorld, in float32x3 directionWorld, float32 height, float32 maximumKilometres);
+    bool HasFog(in CloudLayerParameters cloud);
+    void ComposeFog(Texture2D<float32x4> transmittanceTable, Texture2D<float32x4> multipleTable,
+                    Texture2D<float32x4> skyTable, in CloudLayerParameters cloud, in float32x3 directionWorld,
+                    in float32x3 upWorld, in float32x3 sunWorld, in float32x3 solarIlluminance, float32 height,
+                    float32 limit, inout float32x3 radiance, inout float32x3 transmittance);
     CloudLayerSegment IntegrateCloudLayerPiece(Texture2D<float32x4> transmittanceTable, Texture2D<float32x4> skyTable, in CloudLayerParameters cloud, in float32x3 directionWorld, in float32x3 upWorld, in float32x3 sunWorld, in float32x3 solarIlluminance, float32 height, float32 zenithCosine, float32 solarZenithCosine, float32 maximumMetres, uint32 pieceIndex);
     AtmosphereSegment IntegrateShadedAtmosphere(Texture2D<float32x4> transmittanceTable, Texture2D<float32x4> multipleTable, float32 height, float32 zenithCosine, float32 solarZenithCosine, float32 scatteringCosine, float32 distance, uint32 stepCount, bool hasMultiple, in AtmosphereCloudShade shade);
     struct VoxelCloudParameters
@@ -789,7 +794,7 @@ void IntegrateAtmosphereViewSegment(in float32x3 positionWorld, out float32x3 tr
     VoxelCloudParameters voxelCloud = UnpackVoxelCloud(deferredView.AtmosphereVoxelCloud);
     bool hasVoxelCloud = voxelCloud.AxisXWorld.w > 0;
 #endif
-    if (cloud.AxisXWorld.w <= 0 && aurora.AxisXWorld.w <= 0 && hasVoxelCloud == false)
+    if (cloud.AxisXWorld.w <= 0 && aurora.AxisXWorld.w <= 0 && hasVoxelCloud == false && HasFog(cloud) == false)
     {
         return;
     }
@@ -830,6 +835,17 @@ void IntegrateAtmosphereViewSegment(in float32x3 positionWorld, out float32x3 tr
                                                                  CLOUD_LAYER_PIECES - 1 - order);
             ComposeAtmosphereCloudSegment(segment = segment, originWorld = originWorld, rayWorld = rayWorld, transmittance <=> transmittance, inscattered <=> inscattered);
         }
+    }
+    if (HasFog(cloud) == true)
+    {
+        float32 height = deferredView.AtmosphereRadialUpWorld.w;
+        float32 cosine = clamp(dot(rayWorld, upWorld), -1, 1);
+        float32 boundary = cosine < ComputeHorizonCosine(height) ? GetDistanceToGround(height, cosine) : GetDistanceToTop(height, cosine);
+        ComposeFog(transmittanceTable = atmosphereTransmittanceTexture, multipleTable = atmosphereMultipleTexture,
+                   skyTable           = atmosphereSkyTexture, cloud = cloud, directionWorld = rayWorld, upWorld = upWorld,
+                   sunWorld           = sunWorld, solarIlluminance = deferredView.AtmosphereIlluminance.rgb, height = height,
+                   limit              = min(distanceMetres, boundary / ATMOSPHERE_KILOMETRES_PER_METRE),
+                   radiance          <=> inscattered, transmittance <=> transmittance);
     }
 #if LUDUS_DEFERRED_SKIN == 0
     if (hasVoxelCloud == true)

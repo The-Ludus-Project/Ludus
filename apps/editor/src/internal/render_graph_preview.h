@@ -25,6 +25,7 @@
 #include "internal/texture_inspection.h"
 #include "internal/viewport_statistics.h"
 #include "internal/viewport_trace.h"
+#include "internal/world_data_render_state.h"
 #include "internal/world_surface_bake.h"
 
 #include <QByteArray>
@@ -261,6 +262,12 @@ public:
     [[nodiscard]] RenderGraphUniformRepair GetUniformRepair() const;
     /// Replace only the camera and publication revision of the retained extraction.
     void SetCamera(const graphics::renderer::ViewDescription& view, foundation::uint64 revision);
+    /// Replace the World Data of every external input. The shown frame keeps the records it was drawn with until a
+    /// newer version is uploaded and compatible; WorldDataReady then asks for a new extraction or camera revision. An
+    /// input that is left out reads an empty set. The records survive a device change.
+    void SetWorldData(const QVector<WorldDataRecordSet>& records);
+    /// What the shown frame read for one input, and why it does not read the newest version.
+    [[nodiscard]] WorldDataRenderState GetWorldDataState(const QString& input) const;
     /// Replace the live pass values of render scripts. They take effect with the next extraction or camera revision and
     /// follow a replacement generation, which draws only once they are in place. Passes absent here use their authored
     /// inputs. No shader, resource or scene is rebuilt.
@@ -550,6 +557,8 @@ Q_SIGNALS:
     void TargetsChanged();
     /// GetInspectedTexture or GetInspectionStatus changed.
     void TargetInspected();
+    /// Records of SetWorldData can be drawn. Offer a new extraction or camera revision, which binds them.
+    void WorldDataReady();
     /// The freeze, its staleness or the ray path capture's state changed.
     void RayPathCaptureChanged();
     /// ViewportSlowFrameMonitor::SLOW_FRAME_STREAK consecutive frames of the active ray generation each took at

@@ -76,6 +76,94 @@
       "help": "Preview a moment in the 120-second loop. Play starts the animation here."
     },
     {
+      "id": "climateFog",
+      "label": "Climate fog",
+      "type": "boolean",
+      "default": false,
+      "unit": "",
+      "help": "Use climate extinction and scale height for height fog when a climate is mounted."
+    },
+    {
+      "id": "heightFog",
+      "label": "Height extinction",
+      "type": "number",
+      "default": 0,
+      "unit": "/m",
+      "min": 0,
+      "max": 1,
+      "help": "Excess extinction at the ground. Zero disables manual height fog."
+    },
+    {
+      "id": "fogScaleHeight",
+      "label": "Fog scale height",
+      "type": "number",
+      "default": 100,
+      "unit": "m",
+      "min": 0.01,
+      "max": 100000,
+      "help": "Height over which excess extinction falls to about 37 percent."
+    },
+    {
+      "id": "fogAlbedo",
+      "label": "Fog albedo",
+      "type": "number",
+      "default": 1,
+      "unit": "",
+      "min": 0,
+      "max": 1,
+      "help": "Fraction scattered by height and local fog. Zero gives pure absorption."
+    },
+    {
+      "id": "localFog",
+      "label": "Local extinction",
+      "type": "number",
+      "default": 0,
+      "unit": "/m",
+      "min": 0,
+      "max": 1,
+      "help": "Extra extinction inside the local box. Set Fog volume to a Transform with positive scale."
+    },
+    {
+      "id": "fogVolume",
+      "label": "Fog volume",
+      "type": "entity",
+      "default": "",
+      "unit": "",
+      "help": "Local fog box. Transform position is the centre and scale gives full World XYZ sizes in metres. Rotation is ignored."
+    },
+    {
+      "id": "fogShelter",
+      "label": "Fog shelter",
+      "type": "entity",
+      "default": "",
+      "unit": "",
+      "help": "Interior that excludes both fog components. Transform position is the centre and scale gives full World XYZ sizes in metres. Rotation is ignored."
+    },
+    {
+      "id": "fogLight",
+      "label": "Fog light",
+      "type": "entity",
+      "default": "",
+      "unit": "",
+      "help": "Optional point light illuminating the local box."
+    },
+    {
+      "id": "fogBlocker",
+      "label": "Fog blocker",
+      "type": "entity",
+      "default": "",
+      "unit": "",
+      "help": "Opaque shadow box for the fog light. Transform position is the centre and scale gives full World XYZ sizes in metres. Rotation is ignored."
+    },
+    {
+      "id": "fogSecondBlocker",
+      "label": "Second fog blocker",
+      "type": "entity",
+      "default": "",
+      "unit": "",
+      "help": "Additional opaque shadow box for the fog light. Transform position is the centre and scale gives full World XYZ sizes in metres. Rotation is ignored."
+    },
+    {
       "id": "clouds",
       "label": "Cloud layer",
       "type": "boolean",

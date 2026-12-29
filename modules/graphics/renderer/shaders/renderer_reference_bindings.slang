@@ -9,6 +9,7 @@
 // Slang resolves in any order.
 #pragma once
 
+#include "aperture.slang"
 #include "coated_diffuse.slang"
 #include "dielectric.slang"
 #include "lighting_layout.h"
@@ -37,6 +38,7 @@ LUDUS_SHADER_BINDING(LUDUS_REFERENCE_PARAMETERS_BINDING) cbuffer Parameters
     uint4 SurfaceLayout; // surface stride, analytic light offset, profile version, environment offset + 1
     uint4 Tile;          // directional prefix, medium offset/count (strand scene/material offsets), sky offset + 1
     uint4 Band;
+    uint4 LensLayout; // one-based start of the thin-lens words, reserved
 };
 LUDUS_SHADER_BINDING(LUDUS_REFERENCE_SCENE_BINDING) StructuredBuffer<uint4> sceneWords;
 LUDUS_SHADER_BINDING(LUDUS_REFERENCE_ACCUMULATION_BINDING) RWStructuredBuffer<float4> accumulation;

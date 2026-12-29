@@ -536,7 +536,7 @@ void RecordLeg(Journey& inoutJourney,
     details.insert(QStringLiteral("unintendedModeSwitches"), CountUnintendedModeSwitches(inoutJourney));
     details.insert(QStringLiteral("eyeWorld"), ToJson(GetEye(inoutJourney)));
     details.insert(QStringLiteral("rollDegrees"), ToJson(GetRollDegrees(sample.Pose.Orientation)));
-    details.insert(QStringLiteral("focusDistance"), ToJson(inoutJourney.Preview.GetFocusDistance()));
+    details.insert(QStringLiteral("focusDistance"), ToJson(inoutJourney.Preview.GetOrbitDistance()));
     inoutJourney.Legs.append(details);
     inoutJourney.InputEvents = 0;
 }
@@ -711,12 +711,12 @@ void FlyThroughDoorway(Journey& inoutJourney, float32 directionZ, bool shouldInt
     CHECK(aimSteps >= 0);
     // The wheel sets flight speed while the button is held; it does not dolly.
     const float32 flySpeed = inoutJourney.Preview.GetFlySpeed();
-    const float32 focusDistance = inoutJourney.Preview.GetFocusDistance();
+    const float32 focusDistance = inoutJourney.Preview.GetOrbitDistance();
     const int32 notches = directionZ < 0 ? 1 : -1;
     Scroll(inoutJourney, pointer, notches, Qt::RightButton);
     CHECK(inoutJourney.Preview.GetFlySpeed() ==
           Catch::Approx(notches > 0 ? flySpeed * FLY_NOTCH_FACTOR : flySpeed / FLY_NOTCH_FACTOR));
-    CHECK(inoutJourney.Preview.GetFocusDistance() == focusDistance);
+    CHECK(inoutJourney.Preview.GetOrbitDistance() == focusDistance);
 
     inoutJourney.FlightEyes = {GetEye(inoutJourney)};
     const QMetaObject::Connection sampling =
@@ -781,17 +781,17 @@ void InspectObject(Journey& inoutJourney,
           Catch::Approx(authoredRoll).margin(ROLL_TOLERANCE_DEGREES));
     if (shouldDolly == true)
     {
-        const float32 distance = inoutJourney.Preview.GetFocusDistance();
+        const float32 distance = inoutJourney.Preview.GetOrbitDistance();
         Scroll(inoutJourney, framePixel.center(), 1, Qt::NoButton);
-        CHECK(inoutJourney.Preview.GetFocusDistance() < distance);
+        CHECK(inoutJourney.Preview.GetOrbitDistance() < distance);
     }
     const math::Vector3 pivotWorld = GetPivot(inoutJourney);
-    const float32 distance = inoutJourney.Preview.GetFocusDistance();
+    const float32 distance = inoutJourney.Preview.GetOrbitDistance();
     const int32 orbitSteps = OrbitUntilMarkVisible(inoutJourney, markId, markWorld, id, objectWorld);
     CHECK(orbitSteps > 0);
     // Orbit keeps the framed pivot and distance.
     CHECK(math::Length(GetPivot(inoutJourney) - pivotWorld) < PIVOT_TOLERANCE_METRES);
-    CHECK(inoutJourney.Preview.GetFocusDistance() == Catch::Approx(distance));
+    CHECK(inoutJourney.Preview.GetOrbitDistance() == Catch::Approx(distance));
     CHECK(GetRollDegrees(inoutJourney.Preview.GetVisibleCameraSample().Pose.Orientation) ==
           Catch::Approx(authoredRoll).margin(ROLL_TOLERANCE_DEGREES));
     RecordLeg(inoutJourney,
@@ -923,7 +923,7 @@ TEST_CASE("Orbit and fly journey inspects two marked objects through a doorway w
     CHECK(QApplication::focusWidget() == viewportOrNull);
 
     // The first nonzero gesture orbits about the authored camera's own focus, without a jump.
-    const float32 attachedDistance = preview.GetFocusDistance();
+    const float32 attachedDistance = preview.GetOrbitDistance();
     SendMouse(journey, QEvent::MouseButtonPress, framePixel.center(), Qt::LeftButton, Qt::LeftButton, Qt::AltModifier);
     SendMouse(journey,
               QEvent::MouseMove,

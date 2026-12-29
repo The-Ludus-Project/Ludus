@@ -160,6 +160,11 @@ void AssignTracks(const SequenceDefinition& definition, uint64 bindingId, Target
             case SequenceChannel::CameraPosition:
             case SequenceChannel::CameraRotation:
             case SequenceChannel::CameraLens:
+            case SequenceChannel::CameraFocalLength:
+            case SequenceChannel::CameraFNumber:
+            case SequenceChannel::CameraExposureTime:
+            case SequenceChannel::CameraIso:
+            case SequenceChannel::CameraFocusDistance:
                 break;
         }
     }

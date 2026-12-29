@@ -99,6 +99,7 @@ WeatherSimulationStatus TrySampleRain(const WeatherSimulation& simulation,
 // Thanks to Square Enix, "How to Build a Fantasy World based on Reality", SIGGRAPH Asia 2017, Part I,
 // Wet Materials, https://sa2017.siggraph.org/attendees/courses/session/14.htm, for the moving shelter case.
 // The fixed-point rates here are Ludus policy. A moving receiver carries its own value across the boundary.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): stored value, rate, clock, duration
 uint32 AdvanceWetness(uint32 wetness, uint32 exposedRate, uint32 ticksPerSecond, uint64 tickCount) noexcept
 {
     // A thin film fills in one second at 25 mm/h and drains in eight seconds after interception or cessation.

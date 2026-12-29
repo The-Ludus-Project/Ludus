@@ -3,6 +3,8 @@
 #include "reference_trace_session.h"
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/projection.hpp>
+#include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
@@ -220,7 +222,7 @@ TEST_CASE("LUHDR01 flags name both explicit traversals and reject unknown bits",
     // Native queries have no optical transport, and one file has one traversal.
     CHECK(internal::AreReferenceHdrFlagsValid(native) == false);
     CHECK(internal::AreReferenceHdrFlagsValid(cpu | gpu) == false);
-    CHECK(internal::AreReferenceHdrFlagsValid(cpu | (internal::HDR_CONDUCTING_EDGE_FLAG << 1)) == false);
+    CHECK(internal::AreReferenceHdrFlagsValid(cpu | (internal::HDR_THIN_LENS_FLAG << 1)) == false);
     // Optical captures and resampled light sampling exclude each other.
     description.LightSampling = rr::ReferenceLightSampling::ResampledFormFactor;
     CHECK(fixture.CheckAdmission(description, "resampled optical") == false);
@@ -230,4 +232,33 @@ TEST_CASE("LUHDR01 flags name both explicit traversals and reject unknown bits",
     // An infinite far plane belongs to a reverse-Z perspective camera.
     description.InfiniteFar = true;
     CHECK(fixture.CheckAdmission(description, "infinite orthographic") == false);
+}
+
+TEST_CASE("LUHDR01 files record a thin lens and refuse it on an orthographic camera", "[renderer][rt1][reference-hdr]")
+{
+    HdrFixture fixture;
+    constexpr float32 APERTURE_WORLD = 0.3F;
+    constexpr float32 FOCUS_WORLD = 1.25F;
+    rr::ReferenceCaptureDescription description = fixture.MakeDescription(false);
+    description.Lens = { .ApertureDiameterWorld = APERTURE_WORLD };
+    CHECK(fixture.CheckAdmission(description, "lens orthographic") == false);
+    description.OrthographicCamera = false;
+    description.ReverseZ = true;
+    description.CameraPosition = {0, 0, -1};
+    math::Matrix4 view;
+    math::Matrix4 projection;
+    REQUIRE(math::TryLookAt(description.CameraPosition, {0, 0, 0}, {0, 1, 0}, view) == math::MathStatus::Success);
+    REQUIRE(math::TryPerspectiveReverseZ(1, float32(WIDTH) / float32(HEIGHT), .1F, 20, projection) ==
+            math::MathStatus::Success);
+    description.WorldToClip = projection * view;
+    CHECK(fixture.CheckAdmission(description, "lens infinity") == true);
+    description.Lens =
+    {
+        .ApertureDiameterWorld = APERTURE_WORLD,
+        .IsFocusedAtInfinity = false,
+        .FocusDistanceWorld = FOCUS_WORLD,
+        .BladeCount = 5,
+        .BladeRotationRadians = 0.4F,
+    };
+    CHECK(fixture.CheckAdmission(description, "lens blades") == true);
 }
