@@ -459,6 +459,21 @@ rejected draft revision. Fix the source before saving.
    ring ratios before accepting. This aid does not enforce a general color
    policy. **Save and publish** atomically replaces the file after validation
    and a disk revision check. Reopen it to inspect the same binding.
+4. Read the message for the views you are not looking at. It names a contrast
+   failure in the other variant and a translation that no longer fits the
+   preview width, so you do not have to try each choice from memory. It also
+   checks the title, prompt and headings against the panel `surface`. Each
+   entry says which scope to repair or which `themes` field to edit. These
+   are warnings. You can still save.
+
+![UI Settings previewing the authored default in the source language. The message under the preview reports the high contrast focus fill at text 1.00 and a German prompt that needs 794 px of a 620 px viewport.](../assets/editor/ui-settings-hidden-views.png)
+
+Thanks to **Alan Dalton**,
+[*Good designers, bad websites: a proposal*](https://alistapart.com/article/good-designers-bad-websites-a-proposal/)
+(A List Apart, April 23, 2026), section "Recognizing accessibility issues while
+designing", for applying Jakob Nielsen's "Recognition rather than Recall" to the
+person making the design. Step 4 adapts that idea as measured checks on the
+document. It does not use the article's personas.
 
 ### Source and publication contract
 
