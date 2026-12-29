@@ -127,6 +127,11 @@ QString DescribeRenderLogicState(RenderLogicState state)
     return {};
 }
 
+QString GetRenderLogicStateName(RenderLogicState state)
+{
+    return state == RenderLogicState::Unset ? QStringLiteral("Unset") : DescribeRenderLogicState(state);
+}
+
 RenderLogicSession::RenderLogicSession(QObject* parentOrNull) : QObject(parentOrNull) {}
 
 RenderLogicSession::~RenderLogicSession()
@@ -1622,6 +1627,24 @@ RenderLogicValue RenderLogicSession::GetVariable(const QString& id) const
     RenderLogicValue missing;
     missing.Id = id;
     return missing;
+}
+
+QByteArray RenderLogicSession::GetPackedValue(const QString& id) const
+{
+    if (mLive.Get() == nullptr)
+    {
+        return {};
+    }
+    for (qsizetype index = 0; index < mLive->Slots.size(); ++index)
+    {
+        if (mLive->Slots.at(index).Id == id)
+        {
+            const BorrowedView<const uint8> bytes = mLive->Session.GetValue(static_cast<uint32>(index));
+            return QByteArray(reinterpret_cast<const char*>(bytes.GetDataOrNull()),
+                              static_cast<qsizetype>(bytes.GetSize()));
+        }
+    }
+    return {};
 }
 
 QVector<RenderLogicReport> RenderLogicSession::GetEvents() const

@@ -76,6 +76,7 @@
 #    include "internal/ray_path_inspection.h"
 #    include "internal/render_graph_capture_profile.h"
 #    include "internal/render_graph_preview.h"
+#    include "internal/rendering_experiment.h"
 #    include "internal/texture_viewer.h"
 #    include "internal/viewport_debug_panel.h"
 #    include "internal/viewport_graph_binding.h"
@@ -7392,6 +7393,58 @@ public:
     void Wake() override
     {
         mWorkspace.mPreviewPump.Wake();
+    }
+
+    [[nodiscard]] RenderResultSource DescribeResult() const override
+    {
+        RenderResultSource result;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        const RenderPreview* sourceOrNull = mWorkspace.mPreviewSourceOrNull;
+        if (sourceOrNull == nullptr || mWorkspace.isDrawingShownGraph() == false || mWorkspace.mPreviewRevision == 0 ||
+            mWorkspace.mPreviewSceneIdentity.isEmpty() == true)
+        {
+            result.Problem = QStringLiteral("The viewport has not drawn this graph yet. Show the viewport, select this "
+                                            "graph there and wait for its first render.");
+            return result;
+        }
+        if (mWorkspace.mExtractionProblem.isEmpty() == false)
+        {
+            result.Problem = mWorkspace.mExtractionProblem;
+            return result;
+        }
+        const RenderGraphPreviewSource& drawn = mWorkspace.mPreviewOrNull->GetActiveSource();
+        if (mWorkspace.IsBuildPending() == true || mWorkspace.mBindingOrNull->IsPending() == true ||
+            drawn.InputIdentity !=
+                ComputeRenderGraphBuildIdentity(mWorkspace.mDocument, drawn.Configuration, RenderGraphSource::Draft))
+        {
+            result.Problem = QStringLiteral("The viewport still draws an earlier version of this graph. Choose Build & "
+                                            "Preview, or save the graph, and wait for the new image.");
+            return result;
+        }
+        if (mWorkspace.mArePreviewInputsDirty == true)
+        {
+            result.Problem = QStringLiteral("The World or the camera changed after the last render. Show the viewport "
+                                            "and wait for the new image.");
+            return result;
+        }
+        QJsonArray matrix;
+        for (const foundation::math::Vector4& column : mWorkspace.mScriptView.WorldToClip.Columns)
+        {
+            matrix.append(static_cast<float64>(column.X));
+            matrix.append(static_cast<float64>(column.Y));
+            matrix.append(static_cast<float64>(column.Z));
+            matrix.append(static_cast<float64>(column.W));
+        }
+        result.View = {{QStringLiteral("width"), static_cast<qint64>(mWorkspace.mScriptView.LodWidth)},
+                       {QStringLiteral("height"), static_cast<qint64>(mWorkspace.mScriptView.LodHeight)},
+                       { QStringLiteral("world_to_clip"),
+                         matrix }};
+        result.Assets = QString::fromLatin1(sourceOrNull->Scene().AssetsIdentity.toHex());
+        result.Environment = CaptureExperimentEnvironmentProvenance(sourceOrNull->GetDevice());
+#else
+        result.Problem = QStringLiteral("This Editor has no live graph preview. Save a baseline in a desktop Editor.");
+#endif
+        return result;
     }
 
 private:

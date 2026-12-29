@@ -1374,6 +1374,15 @@ A changed sampling domain requires fresh inputs.
 
 #### Save an accepted reference
 
+[Delivered](../development/render-graph-authoring.md#save-and-compare-a-baseline)
+for the desktop Editor and the command line. One comparator,
+`ludus_tools/render_results.py`, owns the `ludus.render-result` version 1 record,
+its checks and the verdict. The Editor only freezes the live values and shows the
+report. Scene, unit, fixed input and fixed view changes reject a comparison;
+graph, shader, event and free input changes need consent; samples and machine
+are evidence. The host exposes no seed of its own, so a seed is compared as the
+Graph setting or variable that holds it.
+
 Use **Save as baseline** on a completed result. Reuse the
 [render comparison workflow](../development/editor-workspace.md#capture-the-render-graph)
 and its frozen capture identity. Add a versioned project result record
@@ -1568,7 +1577,7 @@ a blocking wait in a percentile. Use the
 | [RV2 · Dependency scheduling](https://github.com/The-Ludus-Project/Ludus/issues/3918) | First use, coalesced changes, phase ordering, publication and stale work |
 | [RV3 · Editor authoring](https://github.com/The-Ludus-Project/Ludus/issues/3919) | Variables and Events, field picking, reusable operations and inspection. [Delivered](../development/render-graph-authoring.md#author-variables-and-events) for Luau events in the desktop Editor |
 | [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor. [Delivered](../development/render-graph-authoring.md#write-a-render-callback-in-c) for variable callbacks |
-| [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results |
+| [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results. [Delivered](../development/render-graph-authoring.md#save-and-compare-a-baseline) in the desktop Editor and the command line |
 | [RS1 · Resource contracts](https://github.com/The-Ludus-Project/Ludus/issues/3889) | Resolver matrix, typed permissions, invalid ranges and deterministic installed tooling |
 | [RS2 · Callback host](https://github.com/The-Ludus-Project/Ludus/issues/3890) | Native and Luau traces agree through two views, pause, rejection and reload |
 | [RS3 · Readback](https://github.com/The-Ludus-Project/Ludus/issues/3891) | Exact snapshot, bounded overload, delayed completion, cancellation and resize |

@@ -10582,9 +10582,9 @@ values. Vectors, records and arrays belong to
 **View > Logic** edits and runs. A World field variable follows the World that
 the viewport draws, including Inspector edits that you have not applied yet. [A built game](#run-render-scripts-in-a-player) keeps the value the World
 was saved with. A value that the next render reads causes one more render, never
-a loop. Saving named baselines is
-[RV5](https://github.com/The-Ludus-Project/Ludus/issues/3921). The browser Editor
-edits variables but cannot run events.
+a loop. [Save a value as a baseline](#save-and-compare-a-baseline) to check a
+later implementation against it. The browser Editor edits variables but cannot
+run events.
 
 **Evidence.** Two automated journeys, `[.render-logic-journey]`, start from a
 clean project. A test drives the forms, menus and keys above with Properties
@@ -10620,6 +10620,93 @@ author returned to the Editor. Nobody has typed with a live input method. The
 journeys need a display session: run them with `QT_QPA_PLATFORM=cocoa` and
 `LUDUS_RENDER_SCRIPT_WORKER`. Set `LUDUS_SETUP_TEST_SDK` to an installed SDK prefix
 to use it; without it they take the shader helper from the build tree.
+
+
+### Save and compare a baseline
+
+A **baseline** keeps an accepted value in the project with its unit, scene,
+view, inputs, method, sample evidence and tolerance. Later you compare the live
+value, or another saved one, with it. Saving is always your action: no render,
+replay or comparison writes a baseline.
+
+**Save one**
+
+1. Draw the graph in the viewport and wait until the value is **Current**.
+2. In **Rendering → Variables**, select the variable and choose **Save as
+   Baseline…**. The row's menu key and the canvas menu **Variables** offer the
+   same command. The values freeze when the form opens.
+3. Name it and tick the values to keep. Set their uncertainty and the allowed
+   difference, in the value's unit, as a percentage, or both. The larger limit
+   applies.
+4. Under **Must stay the same**, tick the Graph settings and input variables
+   that define the problem, such as a wavelength or a receiver width. Leave
+   sampling choices clear. Clear **Depends on the camera and viewport size** when
+   no saved value uses the view.
+5. Choose **Save**. The file is `render-baselines/<name>.json`. Commit it with
+   the project.
+
+A name that exists asks before it is replaced and names what would be lost;
+Cancel is the default. If the file cannot be written, the form stays open with
+the reason and the earlier file is unchanged.
+
+**Choose the uncertainty**
+
+| Choice | Use it for |
+| --- | --- |
+| None | A value without noise, such as a setting or a deterministic render |
+| Unknown | A sampled value whose noise you have not measured. Its difference is shown, but it never passes |
+| Enter a standard deviation | A noise level you measured |
+| Standard deviation in … | Another variable with the same unit that estimates the noise |
+
+A value that a completed render produces starts as **Unknown**, because the
+Editor cannot tell whether that render is deterministic.
+
+**Compare with it.** Choose **Compare with Baseline…** in the same places. The
+window lists the value, its signed and absolute difference, the limit, the
+uncertainty and every changed input. **Copy Report** copies it as text.
+
+| Verdict | Meaning |
+| --- | --- |
+| Passed | The difference and its uncertainty are within the limit |
+| Failed | The difference exceeds the limit by more than its uncertainty |
+| Unresolved | The uncertainty is unknown or too large to decide, or a percentage has no meaning because the baseline is zero or lost in its noise |
+| Not comparable | An input that defines the problem changed, or a value is missing, stale, not finite or in another unit. The message names the repair |
+
+The uncertainty of a difference is twice the root of the summed squares of both
+standard deviations. Set an absolute limit for a baseline near zero.
+
+**Compare another method.** A changed graph, shader, event, or an input you left
+clear stops the comparison until you tick **Allow a method change**. Use it to
+check a sampled estimate against an exhaustive one. The World, its asset files,
+the fixed view, fixed inputs and units must still match. Samples, the device and
+tool versions are listed and never stop a comparison. A seed is an ordinary Graph
+setting or variable, so it is listed under its own name. A changed quadrature
+convention is a changed event or shader: check that it still estimates the same
+quantity before you allow it.
+
+**Without the Editor.** The command reads the same files with the same
+comparator, and needs no GPU. `--check` exits with an error unless the verdict is
+Passed. Paths inside a record are relative, so a moved or cloned project works.
+
+```bash
+ludus render-graph list-results --project .
+ludus render-graph compare-results render-baselines/exhaustive.json render-baselines/slice.json --allow-method-change --check
+```
+
+To check a new implementation, save its value under a second name and compare the
+two records. `save-result` and `compare-result` read a frozen capture from
+standard input; the Editor uses them.
+
+**Link the picture.** **Capture record** accepts the `comparison.json` of a
+[render capture](editor-workspace.md#capture-the-render-graph) inside the
+project. The baseline stores its path and digest, and comparing reports a missing
+or changed capture. The baseline itself holds no image.
+
+**Limits.** Each value is compared on its own, up to the declared
+[variable limits](#declare-project-render-variables). A record holds typed values
+and descriptions, never a script, a live context or a device handle. Its digest
+detects an edited or damaged file; it is not a signature. Save again instead of
+editing it. The browser Editor has no live graph, so it cannot save one.
 
 ### Run a scalar callback in a source build
 

@@ -5927,6 +5927,8 @@ the frozen camera, and saves the linear mean as a `.lurgcap` file with a PNG
 beside it. The preview and PNG use the captured ray pass's ToneMap curve and
 exposure multiplier when it has a ToneMap. It needs a project graph in the
 viewport. Maximum depth, traversal and comparison describe RT1 and are disabled.
+To check a number instead of an image, [save a baseline](render-graph-authoring.md#save-and-compare-a-baseline);
+it can link this capture's `comparison.json`.
 
 The **Graph** list chooses what the capture renders. **Viewport output**, the
 default, is what the viewport currently draws, and the line below names it, for
