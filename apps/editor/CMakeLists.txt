@@ -222,8 +222,6 @@ set(editor_viewport_sources
     src/render_graph_extraction.cpp
     src/internal/viewport_device_description.h
     src/viewport_device_description.cpp
-    src/internal/viewport_frame_source.h
-    src/viewport_frame_source.cpp
     src/internal/empty_world_view.h
     src/empty_world_view.cpp
     src/internal/viewport_size.h
@@ -302,7 +300,6 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/saved_graph_comparison_view.h src/saved_graph_comparison_view.cpp
         src/internal/render_graph_capture_profile.h src/render_graph_capture_profile.cpp
         src/internal/render_graph_library_capture.h src/render_graph_library_capture.cpp
-        src/internal/graph_display_frames.h src/graph_display_frames.cpp
         src/internal/world_graph_view.h src/world_graph_view.cpp
         src/internal/viewport_graph_binding.h src/viewport_graph_binding.cpp
         src/internal/rendering_workspace_status.h src/rendering_workspace_status.cpp
@@ -625,6 +622,22 @@ target_link_libraries(ludus_editor_core
 )
 ludus_apply_project_defaults(ludus_editor_core)
 
+
+# The display images a viewport presents, and the graph's snapshots of them. They need only the RHI and
+# renderer, so their tests drive them on the reference backend, which can refuse a submission.
+add_library(ludus_editor_display_frames STATIC src/internal/viewport_frame_source.h src/viewport_frame_source.cpp)
+set_target_properties(ludus_editor_display_frames PROPERTIES AUTOMOC ON)
+target_include_directories(ludus_editor_display_frames PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_definitions(ludus_editor_display_frames PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+target_link_libraries(ludus_editor_display_frames PUBLIC Qt6::Core Ludus::GraphicsRenderer Ludus::GraphicsRhi
+    Ludus::FoundationContainers Ludus::FoundationMath)
+ludus_apply_project_defaults(ludus_editor_display_frames)
+if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
+    target_sources(ludus_editor_display_frames PRIVATE
+        src/internal/graph_display_frames.h src/graph_display_frames.cpp)
+    ludus_compile_renderer_shaders(TARGET ludus_editor_display_frames SHADERS
+        renderer_selection_mask renderer_selection_outline)
+endif()
 
 # Bounded wall-clock viewport span recording. The application's profiling
 # objects and every editor test executable's Catch2 entry point link it, so a
@@ -1362,6 +1375,7 @@ target_link_libraries(ludus_editor_application
         ludus_editor_render_graph_authoring
         ludus_editor_world_data
         ludus_editor_content
+        ludus_editor_display_frames
         ludus_editor_project_explorer
         ludus_editor_document_well
         Ludus::RenderGraphFormat
@@ -1491,8 +1505,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     endif()
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
         renderer_flat renderer_composite renderer_material renderer_lit renderer_output renderer_shadow
-        renderer_overlay renderer_grid renderer_selection_mask renderer_selection_outline
-        renderer_light_transformer_encoder)
+        renderer_overlay renderer_grid renderer_light_transformer_encoder)
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
         renderer_lit_shadow renderer_clustered renderer_clustered_shadow
         renderer_clustered_authored renderer_clustered_authored_shadow renderer_clustered_clear_coat_trial
@@ -1940,6 +1953,20 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         add_test(NAME ludus_animation_editor_tests COMMAND ludus_animation_editor_tests)
         set_tests_properties(ludus_animation_editor_tests PROPERTIES LABELS "unit;editor;animation" TIMEOUT 60
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+    if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
+        # Outline composition and its frame retry on the reference backend. Needs no GPU.
+        add_executable(ludus_editor_graph_display_tests tests/graph_display_frames_tests.cpp)
+        target_include_directories(ludus_editor_graph_display_tests PRIVATE src
+            "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src" "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/tests")
+        target_compile_definitions(ludus_editor_graph_display_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+        target_link_libraries(ludus_editor_graph_display_tests PRIVATE ludus_editor_display_frames Ludus::GraphicsRhi
+            ludus_rhi_reference_backend ludus_rhi_reference_device Catch2::Catch2WithMain)
+        ludus_compile_renderer_shaders(TARGET ludus_editor_graph_display_tests SHADERS renderer_composite)
+        ludus_apply_project_defaults(ludus_editor_graph_display_tests)
+        ludus_enable_test_exceptions(ludus_editor_graph_display_tests)
+        add_test(NAME ludus_editor_graph_display_tests COMMAND ludus_editor_graph_display_tests)
+        set_tests_properties(ludus_editor_graph_display_tests PROPERTIES LABELS "unit;editor;renderer" TIMEOUT 60)
     endif()
     add_executable(ludus_document_well_tests tests/document_pair_tests.cpp tests/rendering_layout_tests.cpp)
     set_target_properties(ludus_document_well_tests PROPERTIES AUTOMOC ON)

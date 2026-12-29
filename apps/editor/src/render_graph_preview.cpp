@@ -2342,7 +2342,7 @@ bool RenderGraphPreview::WasExtractionRejected(uint64 revision) const noexcept
 }
 bool RenderGraphPreview::HasOpenSubmission() const noexcept
 {
-    return mState->HasOpenSubmission;
+    return mState->HasOpenSubmission == true || mState->Display.HasOpenFrame() == true;
 }
 void RenderGraphPreview::SetPaused(bool isPaused)
 {
@@ -2482,7 +2482,8 @@ void RenderGraphPreview::Tick(float64 preparationMilliseconds, RenderGraphPrevie
     QElapsedTimer timer;
     timer.start();
     state.HasCompletedStatisticsFrame = false;
-    if (state.IsAttached == true)
+    // An open graph frame belongs to the graph, which closes it in tick() before other device work.
+    if (state.IsAttached == true && state.HasOpenSubmission == false)
     {
         // Moves the selection outline over the shown image without waiting for a new graph frame.
         static_cast<void>(state.Display.PollSelectionOutline());
@@ -2531,6 +2532,16 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
     State& state = *mState;
     if (state.IsAttached == false)
     {
+        return;
+    }
+    if (state.Display.HasOpenFrame() == true)
+    {
+        // Its owner closes the frame before other device work. PollSelectionOutline has already retried a
+        // recomposition in this Tick; a graph copy's composition is retried with the copy.
+        if (state.IsCopyingDisplay == true)
+        {
+            finishDisplayCopy();
+        }
         return;
     }
     serviceResults();
@@ -3346,9 +3357,8 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
     rhi::SubmissionToken completion;
     const rhi::RasterStatus rendered =
         inoutGraph.Render(state.Surface, state.Active.Width, state.Active.Height, completion);
-    rhi::FrameInfo frame;
-    state.HasOpenSubmission = (rendered == rhi::RasterStatus::Pending || rendered == rhi::RasterStatus::NotReady) &&
-                              rhi::GetFrameInfo(state.Device, state.Surface, frame) == rhi::DeviceStatus::Ready;
+    // A refused close reports its own status, such as CapacityExceeded, so ask the graph whether it owns a frame.
+    state.HasOpenSubmission = inoutGraph.HasOpenFrame();
     if (state.HasOpenSubmission == true)
     {
         state.OpenSubmissionGeneration = generation;
