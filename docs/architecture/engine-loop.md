@@ -375,14 +375,18 @@ The loop keeps pumping control, submitting a snapshot that was already
 admitted, processing frame notices and releasing leases. The last drawable
 stays visible. Stop drains submitted frames while the script is suspended.
 Editor Pause is different: its non-advancing updates complete, so their
-World is still extracted.
+World is still extracted. If a `Step` under Editor Pause stops at a script
+breakpoint, extraction waits the same way until the debugger finishes that
+tick; see [hosted update timing](../development/project-live-reload.md#hosted-update-timing)
+and [#4395](https://github.com/The-Ludus-Project/Ludus/issues/4395).
 
 The `[script-suspension]` [regressions](../../modules/runtime/game_host/tests/script_suspension_tests.cpp)
 run the real loop headless with a provider that advertises both capabilities.
-They cover suspension before any completed World, after two, and inside a
-fast-forward batch, then resume, a full slot pool, Stop, Editor Pause and
-Step, and a session without a World. The pool case injects the viewport's
-notices, so it does not show pixels or GPU completion on a device. The
+They cover suspension before any completed World, after two, inside a
+fast-forward batch, and during an Editor-paused `Step`, then resume, a full
+slot pool, Stop, Editor Pause and Step, and a session without a World. The pool
+case injects the viewport's notices, so it does not show pixels or GPU
+completion on a device. The
 [SDK pause fixture](../../tests/sdk_consumer/game_frame/game.cpp) covers the
 retained clear colour. See [#4262](https://github.com/The-Ludus-Project/Ludus/issues/4262).
 
