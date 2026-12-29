@@ -86,6 +86,7 @@ ENGINE_PIN_MAX_BYTES = 8 * 1024        # one engine_pin control frame
 CI_PIN_OFFER_MAX_BYTES = 8 * 1024      # one ci_pin_offer control frame (ToolProcess admits the same bound)
 CHILD_READ_CHUNK = 4 * 1024             # raw bytes per child read
 MAX_PROTOCOL_LINE = 256 * 1024          # inbound control line cap (framing)
+MAX_PLAYABLE_MANIFEST_BYTES = 8 * 1024 * 1024  # content::scene_format::MAX_PLAYABLE_MANIFEST_BYTES
 STDERR_CAP = 64 * 1024                  # adapter stderr per operation
 # Seconds to receive the one request. The editor sends it from its GUI thread, which can stall for seconds while it
 # opens a large World; a closed stdin still ends the wait at once when the editor exits.
@@ -1554,34 +1555,98 @@ class Operation:
         env.pop(HOSTED_CAPTURE_VARIABLE, None)
         world = self._options["world"]
         spawn = self._options["spawn"]
+        world_draft = self._options.get("world_draft")
+        snapshot_output = self._options.get("snapshot_output")
+        reuse_snapshot = self._options.get("reuse_snapshot", False)
+        prepare_only = self._options.get("prepare_only", False)
         with tempfile.TemporaryDirectory(prefix="ludus-play-") as directory:
-            snapshot = str(Path(directory) / "world.luplay")
-            self._stage = "configuring"
-            self._writer.phase(self._stage)
-            prepare = [str(editor), "--prepare-world", str(root), world, "raster", snapshot]
+            snapshot = snapshot_output if snapshot_output else str(Path(directory) / "world.luplay")
+            launch_sidecar = Path(snapshot_output + ".launch.json") if snapshot_output else None
             player_arguments = [snapshot, spawn]
-            from ludus_tools.behavior_workspace import arguments, cooked_package, has_world_bindings, load
-            if (self._project_path.parent / "ludus.scripts.json").is_file() and has_world_bindings(root, world):
-                project = self._project_path.parent
-                try:
-                    if descriptor.version == 2 and descriptor.provider == "cmake":
-                        from ludus_tools.operations import resolve_project
-                        from ludus_tools.sdkstore import SdkStore, default_store_root
+            if reuse_snapshot:
+                snapshot_path = Path(snapshot)
+                if snapshot_path.is_symlink() or not snapshot_path.is_file():
+                    raise _StageFailed("configuring", "RuntimeFailed", None,
+                                       message="The accepted Play snapshot is no longer available. Stop Play and try again.")
+                extra_arguments: list[str] = []
+                if launch_sidecar is not None and launch_sidecar.is_file() and not launch_sidecar.is_symlink():
+                    try:
+                        saved = json.loads(launch_sidecar.read_text(encoding="utf-8"))
+                    except (OSError, ValueError) as error:
+                        raise _StageFailed("configuring", "RuntimeFailed", None,
+                                           message="The accepted Play launch settings could not be read.") from error
+                    raw_args = saved.get("extra_args")
+                    if (isinstance(raw_args, list) and all(isinstance(item, str)
+                            and not any(ord(c) < 32 for c in item) for item in raw_args)):
+                        extra_arguments = raw_args
+                else:
+                    try:
+                        with snapshot_path.open("rb") as handle:
+                            header = json.loads(handle.readline(MAX_PLAYABLE_MANIFEST_BYTES + 1))
+                        if header.get("behaviorPackage") is not None:
+                            extra_arguments.append("--project-behavior")
+                    except (OSError, ValueError):
+                        pass
+                player_arguments += extra_arguments
+            else:
+                self._stage = "configuring"
+                self._writer.phase(self._stage)
+                prepare = [str(editor), "--prepare-world", str(root), world, "raster", snapshot]
+                extra_arguments = []
+                draft_path = None
+                if world_draft:
+                    draft_path = Path(world_draft)
+                    if draft_path.is_symlink() or not draft_path.is_file():
+                        raise _StageFailed("configuring", "RuntimeFailed", None,
+                                           message="The applied World draft could not be read. Try Play again.")
+                from ludus_tools.behavior_workspace import arguments, cooked_package, has_world_bindings, load
+                if ((self._project_path.parent / "ludus.scripts.json").is_file()
+                        and has_world_bindings(root, world, world_file=draft_path)):
+                    project = self._project_path.parent
+                    try:
+                        if descriptor.version == 2 and descriptor.provider == "cmake":
+                            from ludus_tools.operations import resolve_project
+                            from ludus_tools.sdkstore import SdkStore, default_store_root
 
-                        resolved = resolve_project(self._project_path, store=SdkStore(default_store_root()),
-                                                   enforce_host_toolchain=False)
-                        sdk = resolved.resolution.prefix
-                    else:
-                        sdk = self._context.tooling_root / "out" / "install" / descriptor.preset
-                    cook_root = Path(directory)
-                    cook_name = load(project)["name"]
-                    argv = arguments(project, cook_root, sdk)
-                    self._run_stage("configuring", [sys.executable, str(sdk / "share/Ludus/behavior/behavior_cook.py"), *argv],
-                                    root, env, "BuildFailed", timeout=60)
-                    prepare.append(str(cooked_package(cook_root / cook_name)))
-                    player_arguments.append("--project-behavior")
-                except (ValueError, OSError) as error:
-                    raise _StageFailed("configuring", "InvalidProject", None, str(error)) from error
+                            resolved = resolve_project(self._project_path, store=SdkStore(default_store_root()),
+                                                       enforce_host_toolchain=False)
+                            sdk = resolved.resolution.prefix
+                        else:
+                            sdk = self._context.tooling_root / "out" / "install" / descriptor.preset
+                        cook_root = Path(directory)
+                        cook_name = load(project)["name"]
+                        argv = arguments(project, cook_root, sdk)
+                        self._run_stage("configuring", [sys.executable, str(sdk / "share/Ludus/behavior/behavior_cook.py"), *argv],
+                                        root, env, "BuildFailed", timeout=60)
+                        prepare.append(str(cooked_package(cook_root / cook_name)))
+                        extra_arguments.append("--project-behavior")
+                    except (ValueError, OSError) as error:
+                        raise _StageFailed("configuring", "InvalidProject", None, str(error)) from error
+                if draft_path is not None:
+                    prepare += ["--draft", str(draft_path)]
+                self._writer.command(self._stage, prepare, str(root))
+                self._check_cancel()
+                report = self._supervisor.run_command(self._stage, OwnedProcess(prepare, str(root), env))
+                if not report.confirmed:
+                    raise _CleanupUnknown(self._stage, report)
+                if report.exit_code != 0 or report.signal is not None:
+                    raise _StageFailed(self._stage, "RuntimeFailed", report, message=(
+                        f"Could not prepare {world}. See the preparation error in Output, repair the World and try Play again."))
+                graph_arguments = self._bound_graph_arguments(root, world, env, player)
+                if graph_arguments:
+                    # Explain an unavailable choice before launch: the player admits it without a window or device.
+                    self._run_graph_check(player, Path(directory), [snapshot, spawn, *graph_arguments], env, world)
+                    extra_arguments += graph_arguments
+                if launch_sidecar is not None:
+                    try:
+                        launch_sidecar.write_text(json.dumps({"extra_args": extra_arguments}), encoding="utf-8")
+                    except OSError as error:
+                        raise _StageFailed("configuring", "RuntimeFailed", None,
+                                           message=f"Could not save the Play launch settings: {error.strerror or error}.") from error
+                if prepare_only:
+                    return OperationResult("success", "configuring", "Ok", "World snapshot prepared.",
+                                           cleanup_confirmed=True)
+                player_arguments += extra_arguments
             sky_control = self._options.get("sky_control")
             if sky_control:
                 player_arguments += ["--sky-control", sky_control]
@@ -1590,19 +1655,6 @@ class Operation:
                 # The request follows the player's own arguments; Metal's capture layer must be on at launch.
                 player_arguments += [CAPTURE_NEXT_FRAME_OPTION, capture]
                 env[METAL_CAPTURE_VARIABLE] = "1"
-            self._writer.command(self._stage, prepare, str(root))
-            self._check_cancel()
-            report = self._supervisor.run_command(self._stage, OwnedProcess(prepare, str(root), env))
-            if not report.confirmed:
-                raise _CleanupUnknown(self._stage, report)
-            if report.exit_code != 0 or report.signal is not None:
-                raise _StageFailed(self._stage, "RuntimeFailed", report, message=(
-                    f"Could not prepare {world}. See the preparation error in Output, repair the World and try Play again."))
-            graph_arguments = self._bound_graph_arguments(root, world, env, player)
-            if graph_arguments:
-                # Explain an unavailable choice before launch: the player admits it without a window or device.
-                self._run_graph_check(player, Path(directory), [snapshot, spawn, *graph_arguments], env, world)
-                player_arguments += graph_arguments
             return self._run_runtime(player, Path(directory), player_arguments, env, is_builtin=True)
 
     @staticmethod
@@ -1939,6 +1991,27 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
                 or not isinstance(spawn, str) or not spawn or len(spawn.encode()) > 256
                 or any(ord(c) < 32 for c in world + spawn)):
             raise ProtocolError("play_world needs a project-relative World and a spawn entity")
+    for key in ("world_draft", "snapshot_output"):
+        if key in message:
+            value = message.get(key)
+            if (operation != "play_world" or not isinstance(value, str) or not value
+                    or not Path(value).is_absolute() or len(value.encode()) > MAX_CAPTURE_DIRECTORY_BYTES
+                    or any(ord(c) < 32 for c in value)):
+                raise ProtocolError(key + " must be an absolute path for play_world")
+            if key == "snapshot_output" and not value.endswith(".luplay"):
+                raise ProtocolError("snapshot_output must end in .luplay")
+    if "reuse_snapshot" in message:
+        if (operation != "play_world" or not isinstance(message.get("reuse_snapshot"), bool)
+                or (message.get("reuse_snapshot") is True and "snapshot_output" not in message)):
+            raise ProtocolError("reuse_snapshot must be a boolean beside snapshot_output for play_world")
+    if "prepare_only" in message:
+        if (operation != "play_world" or not isinstance(message.get("prepare_only"), bool)
+                or (message.get("prepare_only") is True and (
+                    "snapshot_output" not in message
+                    or message.get("reuse_snapshot") is True
+                    or "hosted_window" in message
+                    or "capture_next_frame" in message))):
+            raise ProtocolError("prepare_only must be a boolean beside snapshot_output for play_world")
     if operation == "build_render_callbacks":
         target = message.get("target")
         if (message.get("kind") not in ("world", "scene") or not isinstance(target, str) or not target

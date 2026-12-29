@@ -505,6 +505,9 @@ Q_SIGNALS:
     void EditFinished();
     void EditBoundary();
     void FormatRequested();
+    /// A real keystroke completed a potential shader unit. The shader parser verifies the target.
+    void ShaderTerminatorTyped(QChar typed);
+    void ShaderCompositionStarted();
     /// Format Selection or Statement ran on the current cursors.
     void FormatSelectionRequested();
     void ChooseFormatterRequested();
@@ -726,6 +729,7 @@ private:
     bool mShouldUseDocumentHistory = false;
     bool mCanUndo = false;
     bool mCanRedo = false;
+    bool mIsComposing = false;
     QAction* mFormatAction;
     QAction* mFormatSelectionAction;
     QTextCursor mProposedRange;

@@ -185,6 +185,36 @@ even if another root has drawable geometry. If the report says a node is
 unreachable from any root, fix the cyclic parenting in the source scene and
 re-export the asset.
 
+When an optional material extension is skipped, the World Import Report names
+the material by its position in the source file's `materials` array. For
+example, this warning is about the second material:
+
+```text
+materials[1]: Re-export with core metallic-roughness inputs. KHR_materials_pbrSpecularGlossiness was skipped. The imported material uses the base metallic-roughness inputs.
+```
+
+The code is `TRANSMISSION_DROPPED` for `KHR_materials_transmission`,
+`KHR_materials_volume` and `KHR_materials_diffuse_transmission`, and
+`MATERIAL_APPROXIMATED` for the others. To repair the material:
+
+1. Find that entry in the `materials` array. Counting starts at zero. Its
+   `name` usually matches the material in your source tool.
+2. Set the look with base colour, metalness and roughness in the source tool.
+   Those inputs cannot store transmission or a clear coat, so choose an opaque
+   look that works without them.
+3. Re-export and preview the import again.
+
+[`KHR_materials_pbrSpecularGlossiness`](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Archived/KHR_materials_pbrSpecularGlossiness)
+stores a specular tint and gloss separately from the core inputs. Ludus does not
+convert them. If the material has no `pbrMetallicRoughness` values, it imports
+with the glTF defaults: white, fully metallic and fully rough. The viewport and
+games that load the cooked scene show the same core inputs, so correct the
+source before packaging.
+
+A report lists up to 16 different messages for each code. Any more only add to
+the `count` of the first message with that code. If you see 16 messages for one
+code, fix the listed materials and preview again to find the rest.
+
 If a material uses optional [`KHR_materials_iridescence`](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_iridescence),
 the World Import Report shows `MATERIAL_APPROXIMATED`. The cooked scene
 retains the base metallic-roughness material, so both the viewport and a game

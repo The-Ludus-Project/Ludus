@@ -23,6 +23,24 @@ compare work across engine milestones. When adding a backlog item, look for an
 existing issue, link the owning roadmap and acceptance criteria, and use
 GitHub's **Blocked by** relationship for actual prerequisites.
 
+### Current outcomes
+
+Two outcomes come first, chosen on 2026-12-29 from the
+[production and research readiness review](../../architecture/production-research-readiness.md#what-remains).
+They are the next committed milestone that the rules below refer to.
+
+| Outcome | Why it matters | What proves it |
+| --- | --- | --- |
+| **A new author gets from New Project to a standalone app** | The steps work on macOS with Metal, but no trial with someone new to Ludus has been run. | People complete the starter trials in [#1609](https://github.com/The-Ludus-Project/Ludus/issues/1609). |
+| **Another engineer can trust or reject a rendering comparison** | Earlier timings of the opacity layout disagree, so the shipped default is unproven. | Two independent runs on a physical GPU settle [#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632). |
+
+Progress is in the [board's status updates](https://github.com/orgs/The-Ludus-Project/projects/1).
+Other work can continue. When two cards share a priority, take the one that
+advances an outcome. The maintainer chooses the outcomes. Replace one here
+when its proof is recorded or the maintainer picks another.
+
+### Set priority and dependencies
+
 The board answers two separate questions. **Priority** says how much an
 outcome matters. **Blocked by** says what must finish first. Do not use
 Priority to express order inside a dependency chain.
@@ -46,6 +64,13 @@ them. Apply the same rule to new issues and reused cards.
 
 Keep P1 for the current focus, at most a few milestones at once. When most
 of the backlog shares one priority, Priority no longer distinguishes work.
+
+Keep optional ideas open. When a **Backlog** card has no current need, add the
+[`implement when required`](https://github.com/The-Ludus-Project/Ludus/labels/implement%20when%20required)
+label instead of closing it. Start a labeled card only when a game, a milestone
+or a measured problem needs it. Then remove the label, reassess **Priority**
+and name that need in the rationale. Do not label a card that another open
+issue waits on.
 
 Two derived fields show what can start. The
 [Kanban dependency fields](https://github.com/The-Ludus-Project/Ludus/blob/develop/.github/workflows/kanban-dependencies.yml)

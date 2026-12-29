@@ -289,7 +289,11 @@ Status PackGpuScene(const ReferenceJob& job,
     const uint64 environmentWide = luminairesWide + LUDUS_GPU_PREVIEW_LUMINAIRE_HEADER_WORDS +
                                    uint64(job.LuminaireCount) * LUDUS_GPU_PREVIEW_LUMINAIRE_WORDS;
     const uint64 programsWide =
-        environmentWide + (job.EnvironmentOrNull != nullptr ? 1 + job.EnvironmentOrNull->Pixels.GetSize() : 0);
+        environmentWide +
+        (job.EnvironmentOrNull != nullptr
+             ? LUDUS_GPU_PREVIEW_ENVIRONMENT_HEADER_WORDS + job.EnvironmentOrNull->Pixels.GetSize() +
+                   uint64(job.EnvironmentOrNull->SamplingRows.GetSize()) * LUDUS_GPU_PREVIEW_ENVIRONMENT_ROW_WORDS
+             : 0);
     uint64 programWords = 0;
     for (usize i = 0; i < scene.InstanceCount; ++i)
     {
@@ -667,14 +671,31 @@ Status PackGpuScene(const ReferenceJob& job,
     {
         const internal::EnvironmentData& environment = *job.EnvironmentOrNull;
         const usize start = static_cast<usize>(environmentWide);
-        data[start] = {GpuBits(environment.Width), GpuBits(environment.Height), 0, 0};
+        const usize rowCount = environment.SamplingRows.GetSize();
+        data[start] = {GpuBits(environment.Width),
+                       GpuBits(environment.Height),
+                       GpuBits(static_cast<uint32>(rowCount)),
+                       0};
+        const usize firstTexel = start + LUDUS_GPU_PREVIEW_ENVIRONMENT_HEADER_WORDS;
         for (usize pixel = 0; pixel < environment.Pixels.GetSize(); ++pixel)
         {
-            data[start + 1 + pixel] = environment.Pixels[pixel];
-            data[start + 1 + pixel].W =
-                environment.Weight > 0
-                    ? static_cast<float32>(environment.Distribution[pixel] / environment.Weight)
-                    : static_cast<float32>(pixel + 1) / static_cast<float32>(environment.Pixels.GetSize());
+            data[firstTexel + pixel] = environment.Pixels[pixel];
+            if (rowCount == 0)
+            {
+                data[firstTexel + pixel].W =
+                    environment.Weight > 0
+                        ? static_cast<float32>(environment.Distribution[pixel] / environment.Weight)
+                        : static_cast<float32>(pixel + 1) / static_cast<float32>(environment.Pixels.GetSize());
+            }
+        }
+        const usize firstRow = firstTexel + environment.Pixels.GetSize();
+        for (usize row = 0; row < rowCount; ++row)
+        {
+            const internal::EnvironmentSamplingRow& source = environment.SamplingRows[row];
+            data[firstRow + row * LUDUS_GPU_PREVIEW_ENVIRONMENT_ROW_WORDS] = {source.TexelSolidAngle,
+                                                                              0,
+                                                                              0,
+                                                                              static_cast<float32>(source.EndTicket)};
         }
         outUniform.SurfaceLayout[FOURTH_COMPONENT] =
             static_cast<uint32>(environmentWide) + 1; // Zero denotes absent; offset zero remains representable.
