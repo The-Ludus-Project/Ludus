@@ -646,7 +646,7 @@ def prepare_resource_headers(snapshot, programs, contracts, compiler, cancel, bu
                     setter = f' void Store(in uint32 index, in {element} record);' if field['writable'] else ''
                     byte_access = ''
                     if record:
-                        active_count = ' uint32 GetActiveCount();' if buffers.is_external_input(record) else ''
+                        active_count = ' uint32 GetActiveCount(); bool HasProvider();' if buffers.is_external_input(record) else ''
                         byte_access = f'{active_count} uint32 GetByteSize(); uint32 LoadWord(in uint32 byteOffset);'
                         if field['writable']:
                             byte_access += ' void StoreWord(in uint32 byteOffset, in uint32 word);'

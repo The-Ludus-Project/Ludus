@@ -34,10 +34,12 @@ public:
     /// Whether records that a live generation could still read have not been offered to it. A changed World waits for
     /// them, so its image never combines new geometry with old records.
     [[nodiscard]] bool IsAwaitingOffer() const noexcept;
-    /// Unbind every refused input before a changed World is drawn: the records that the graph still holds describe the
-    /// previous one. The input reads an empty set until its problem is repaired. The next Advance applies it.
-    /// @return Whether an input was withdrawn.
-    [[nodiscard]] bool WithdrawRefused() noexcept;
+    /// Whether a changed World can be drawn with its records. False while an upload is pending, and while the drawn
+    /// graph refuses the records of an input until it is built again.
+    [[nodiscard]] bool CanUpdate() const noexcept;
+    /// Whether the drawn graph still reads the previous records of an input, because only a graph that is built again
+    /// can read the newest.
+    [[nodiscard]] bool IsRefusedByDrawnGraph() const noexcept;
     /// Note what an accepted Update of the drawing generation bound for a scene revision.
     void AcceptUpdate(const graphics::renderer::RenderGraph& graph, foundation::uint64 sceneRevision);
     /// Note that a frame of a scene revision is on screen.
@@ -59,9 +61,9 @@ private:
         foundation::uint64 Revision = 0;
         bool IsPublished = false;
         bool IsOffered = false;
-        bool IsWithdrawn = false;
         QString Problem;
         bool ShouldBuild = false;
+        bool IsRefused = false;
     };
     using Uploads = QHash<QString, Upload>;
 

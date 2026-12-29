@@ -18,6 +18,8 @@
 namespace ludus::editor
 {
 struct RenderScene;
+/// Drawn half-length of an infinite screen guide in local units.
+inline constexpr foundation::float32 SCREEN_EDGE_LOCAL = 3;
 
 /// The non-mesh surface selected in a ray graph.
 struct AnalyticSurfacePick final

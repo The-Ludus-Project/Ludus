@@ -19,6 +19,7 @@
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/render_graph_preview.h"
 #    include "internal/render_preview.h"
+#    include "internal/render_scene.h"
 #endif
 
 // World Data on the graph canvas (WD6): the menus and node notes, the context that the World Data window reads, and
@@ -298,6 +299,33 @@ void RendererWorkspace::addWorldDataNotes(const QString& prefix, QMap<QString, R
     }
 }
 
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+void RendererWorkspace::syncWorldDataPoses(const RenderScene& scene)
+{
+    if (mWorldDataHostOrNull == nullptr)
+    {
+        return;
+    }
+    WorldDataPoses poses;
+    for (const PreviewAnalyticSurface& surface : scene.AnalyticSurfaces)
+    {
+        if (surface.Kind == graphics::renderer::AnalyticSurfaceKind::HalfPlane)
+        {
+            // Pose columns expose the Transform. Only the covered-direction field applies a reflection.
+            math::Affine3 pose = surface.ShapeToWorld;
+            if (surface.IsCoveredSideFlipped == true)
+            {
+                pose.Columns[0] = pose.Columns[0] * -1.0F;
+            }
+            poses.insert(surface.Id, pose);
+        }
+    }
+    mWorldDataHostOrNull->SetPoses(poses);
+    // Join the edit and this sequence tick before the preview can offer the visibility scene.
+    mWorldDataLiveOrNull->Flush();
+}
+#endif
+
 void RendererWorkspace::publishWorldData()
 {
     refreshScriptNotes();
@@ -317,8 +345,9 @@ void RendererWorkspace::publishWorldData()
 #endif
 }
 
-QVector<WorldDataRecordSet> RendererWorkspace::makeWorldDataRecords()
+QVector<WorldDataRecordSet> RendererWorkspace::makeWorldDataRecords(bool& outHasFailedReplacement)
 {
+    outHasFailedReplacement = false;
     QVector<WorldDataRecordSet> records;
     for (const WorldDataPublication& publication : mWorldDataLiveOrNull->GetPublications())
     {
@@ -327,12 +356,13 @@ QVector<WorldDataRecordSet> RendererWorkspace::makeWorldDataRecords()
         {
             mWorldDataStates.insert(publication.Input, mWorldDataState);
         }
-        // A problem keeps the last valid records only while the World that they describe is unchanged.
-        if (snapshot.HasRecords == false || mWorldDataHostOrNull->GetWorldOrNull() == nullptr ||
-            mWorldDataStates.value(publication.Input) != mWorldDataState)
+        if (snapshot.HasRecords == false || mWorldDataHostOrNull->GetWorldOrNull() == nullptr)
         {
             continue;
         }
+        // A problem keeps the last valid records, which describe the drawn World until it changes.
+        outHasFailedReplacement =
+            outHasFailedReplacement == true || mWorldDataStates.value(publication.Input) != mWorldDataState;
         records.append(
         {
             .Input = publication.Input,
@@ -355,11 +385,13 @@ void RendererWorkspace::sendWorldData()
     {
         return;
     }
-    const QVector<WorldDataRecordSet> records = makeWorldDataRecords();
-    if (records != mSentWorldData)
+    bool hasFailedReplacement = false;
+    const QVector<WorldDataRecordSet> records = makeWorldDataRecords(hasFailedReplacement);
+    if (records != mSentWorldData || hasFailedReplacement != mHasSentFailedWorldData)
     {
         mSentWorldData = records;
-        mPreviewOrNull->SetWorldData(records);
+        mHasSentFailedWorldData = hasFailedReplacement;
+        mPreviewOrNull->SetWorldData(records, hasFailedReplacement);
         refreshWorldDataStates();
     }
 #endif

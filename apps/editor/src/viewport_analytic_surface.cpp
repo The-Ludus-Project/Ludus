@@ -18,8 +18,6 @@ constexpr usize CIRCLE_SEGMENTS = 48;
 constexpr usize PLANE_CORNERS = 4;
 constexpr StaticArray<math::Vector3, PLANE_CORNERS> PLANE_CORNERS_LOCAL{
     {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}};
-/// Transform units that the outline of a screen's endless edge extends to each side.
-constexpr float32 SCREEN_EDGE_LOCAL = 3;
 constexpr int32 READOUT_DECIMALS = 3;
 constexpr int32 HEXADECIMAL = 16;
 constexpr int32 IDENTITY_DIGITS = 16;

@@ -13,6 +13,7 @@
 #include <ludus/foundation/math/transform.hpp>
 
 #include <ludus/content/content.h>
+#include <ludus/content/scene_format/planar_mask.h>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/runtime/world_data/elements.hpp>
 #include <ludus/runtime/world_data/session.hpp>
@@ -35,10 +36,14 @@ inline constexpr std::string_view BOUNDARY_DIRECTION_FIELD = "Direction";
 inline constexpr std::string_view BOUNDARY_COVERED_DIRECTION_FIELD = "CoveredDirection";
 /// One UInt32 lane with a WorldBoundaryDomain.
 inline constexpr std::string_view BOUNDARY_DOMAIN_FIELD = "Domain";
-/// Two UInt32 lanes, low word first: AnalyticSurface::SourceId of the screen.
+/// Two UInt32 lanes, low word first: AnalyticSurface::SourceId of the surface that has the boundary.
 inline constexpr std::string_view BOUNDARY_SURFACE_FIELD = "Surface";
 /// One UInt32 lane: AnalyticEdge::BoundaryId in that surface. An edit can renumber it, so never save it.
 inline constexpr std::string_view BOUNDARY_INDEX_FIELD = "BoundaryId";
+
+/// Most boundaries of one screen: both ends of every opaque interval that a scene can hold.
+inline constexpr foundation::uint32 MAX_WORLD_SCREEN_BOUNDARIES =
+    MAX_ANALYTIC_SURFACES * content::scene_format::PLANAR_MASK_OPENING_ENDS;
 
 /// Extent of a boundary, as BOUNDARY_DOMAIN_FIELD stores it.
 // NOLINTNEXTLINE(performance-enum-size): 32-bit record value.
@@ -58,13 +63,15 @@ enum class WorldScreenKind : foundation::uint8
     Construction, ///< The expression in WorldScreen::Nodes.
 };
 
-/// Authored screen of one entity, in its local space.
+/// Authored screen of one entity, in the local space of the screen.
 struct WorldScreen final
 {
     /// Selects the fields that are read.
     WorldScreenKind Kind = WorldScreenKind::Unsupported;
     /// AnalyticSurface::SourceId that the scene uses for this entity.
     foundation::uint64 SourceId = 0;
+    /// Rigid pose of the screen in its entity, such as the common angle of its lines.
+    foundation::math::Affine3 ScreenToEntity{};
     /// Whether the host mirrors local X, so that a HalfPlane covers x <= 0. Ignored for every other kind.
     bool IsCoveredSideFlipped = false;
     /// Openings of a PlanarMask.
@@ -79,6 +86,10 @@ struct WorldScreen final
     foundation::usize MaxInstances = foundation::geometry::MAX_PLANAR_INSTANCES;
     /// Memory budget, PlanarConstruction::MaxBytes. Set it for a Construction.
     foundation::usize MaxBytes = 0;
+    /// AnalyticSurface::SourceId of each opaque interval, by ascending local x, for a Construction that needs more
+    /// openings than one mask holds. Every interval is then a surface of its own. Such a construction is refused with
+    /// CapacityExceeded when the list is shorter than its intervals.
+    foundation::Array<foundation::uint64> IntervalSourceIds;
 };
 
 /// Copy of an array that a boundary came through.
@@ -109,7 +120,9 @@ struct WorldBoundary final
 {
     /// Persistent identity within the entity. Coincident operand sides share one boundary with a combined key.
     content::Digest Key{};
-    /// Identity for visibility queries, as AnalyticEdge::BoundaryId.
+    /// AnalyticSurface::SourceId of the surface that has this boundary.
+    foundation::uint64 SourceId = 0;
+    /// Identity in that surface for visibility queries, as AnalyticEdge::BoundaryId.
     foundation::uint32 BoundaryId = 0;
     /// Local x, the exact value that visibility compares with.
     foundation::float32 BoundaryLocal = 0;
@@ -134,14 +147,26 @@ struct EvaluatedWorldScreen final
 {
     /// Covered part of the plane.
     WorldScreenCoverage Coverage = WorldScreenCoverage::Empty;
-    /// Openings of a PlanarMask or Construction with boundaries, otherwise empty.
+    /// Openings of a PlanarMask or Construction that one mask holds, otherwise empty.
     PlanarMask Mask{};
+    /// One mask per opaque interval, by ascending local x, when one mask cannot hold the openings. Otherwise empty.
+    foundation::Array<PlanarMask> IntervalMasks;
     /// Boundaries by ascending local x. Seams inside the opaque part or inside an opening are absent.
     foundation::Array<WorldBoundary> Boundaries;
     /// Generating sides, grouped by boundary.
     foundation::Array<WorldBoundarySource> Sources;
     /// Array copies, grouped by generating side.
     foundation::Array<WorldBoundaryCopy> Copies;
+
+    /// Number of surfaces that TryMakeWorldScreenSurface can make. Zero for an empty screen.
+    [[nodiscard]] LUDUS_INLINE foundation::usize GetSurfaceCount() const noexcept
+    {
+        if (Coverage == WorldScreenCoverage::Empty)
+        {
+            return 0;
+        }
+        return IntervalMasks.IsEmpty() == true ? 1 : IntervalMasks.GetSize();
+    }
 };
 
 /// Evaluate an authored screen once.
@@ -155,17 +180,19 @@ TryEvaluateWorldScreen(const WorldScreen& screen,
                        EvaluatedWorldScreen& outEvaluation,
                        foundation::geometry::GeometryDiagnostic* diagnosticOrNull = nullptr) noexcept;
 
-/// Make the visibility surface of an evaluated screen.
+/// Make one visibility surface of an evaluated screen. Pass all of them to the scene together.
 /// @param screen Screen that was evaluated.
 /// @param evaluation Its evaluation.
 /// @param entityToWorld Presented pose of the entity.
 /// @param outSurface Receives identity, kind, pose and mask. Its material index stays the default. Unchanged on
 /// failure.
-/// @return False when nothing is opaque, or when the pose is not finite and invertible.
+/// @param index Surface below EvaluatedWorldScreen::GetSurfaceCount.
+/// @return False when there is no such surface, or when the pose is not finite and invertible.
 [[nodiscard]] bool TryMakeWorldScreenSurface(const WorldScreen& screen,
                                              const EvaluatedWorldScreen& evaluation,
                                              const foundation::math::Affine3& entityToWorld,
-                                             AnalyticSurface& outSurface) noexcept;
+                                             AnalyticSurface& outSurface,
+                                             foundation::usize index = 0) noexcept;
 
 /// Host adapter that supplies authored screens.
 class WorldScreenSource
@@ -202,7 +229,7 @@ struct WorldBoundaryOwner final
     content::Digest Key{};
     /// Evaluation that the remaining fields describe. Never zero after a successful lookup.
     foundation::uint64 Generation = 0;
-    /// AnalyticSurface::SourceId of the screen.
+    /// AnalyticSurface::SourceId of the surface that has the boundary.
     foundation::uint64 SourceId = 0;
     /// AnalyticEdge::BoundaryId in that surface.
     foundation::uint32 BoundaryId = 0;
@@ -277,12 +304,12 @@ private:
     /// One reused evaluation. It stays valid while Revision equals the revision that the source reports.
     struct Entry final
     {
-        content::ResourceId Entity{};      ///< World entity that owns the screen.
-        content::Digest Revision{};        ///< Shape revision that Evaluation was made from.
-        foundation::uint64 Generation = 0; ///< Changes with every evaluation of this entity.
-        foundation::uint64 SourceId = 0;   ///< Renderer source ID of the screen.
-        EvaluatedWorldScreen Evaluation;   ///< Boundaries in the screen's local frame.
-        bool IsCoveredSideFlipped = false; ///< Whether a half-plane covers its negative side.
+        content::ResourceId Entity{};               ///< World entity that owns the screen.
+        content::Digest Revision{};                 ///< Shape revision that Evaluation was made from.
+        foundation::uint64 Generation = 0;          ///< Changes with every evaluation of this entity.
+        EvaluatedWorldScreen Evaluation;            ///< Boundaries in the screen's local frame.
+        foundation::math::Affine3 ScreenToEntity{}; ///< Pose of that frame in the entity.
+        bool IsCoveredSideFlipped = false;          ///< Whether a half-plane covers its negative side.
     };
 
     [[nodiscard]] foundation::usize findEntry(std::string_view entity) const noexcept;

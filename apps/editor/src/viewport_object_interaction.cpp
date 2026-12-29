@@ -259,7 +259,20 @@ ViewportHandleFill::Corners GrowQuad(const ViewportHandleFill::Corners& cornersP
     }
     return grown;
 }
-float64 ComputeDistanceSquared(QPointF point, const QLineF& line) noexcept
+} // namespace
+bool TryGetScreenU(const math::Matrix4& clipToScreen, const QRectF& framePixel, QPointF positionPixel, float64& outU)
+{
+    math::Ray3 ray;
+    math::Vector3 hit;
+    if (TryMakePixelRay(clipToScreen, framePixel, positionPixel, ray) == false ||
+        TryIntersectPlane(ray, {}, {0, 0, 1}, hit) == false)
+    {
+        return false;
+    }
+    outU = static_cast<float64>(hit.X);
+    return true;
+}
+float64 ComputeViewportDistanceSquared(QPointF point, const QLineF& line) noexcept
 {
     const QPointF direction = line.p2() - line.p1();
     const float64 lengthSquared = QPointF::dotProduct(direction, direction);
@@ -269,7 +282,6 @@ float64 ComputeDistanceSquared(QPointF point, const QLineF& line) noexcept
     const QPointF difference = point - line.p1() - direction * t;
     return QPointF::dotProduct(difference, difference);
 }
-} // namespace
 ViewportObjectInteraction::ViewportObjectInteraction(RenderPreview& inoutPreview, QObject* parentOrNull)
     : QObject(parentOrNull), mPreviewOrNull(&inoutPreview)
 {
@@ -283,6 +295,7 @@ ViewportObjectInteraction::ViewportObjectInteraction(RenderPreview& inoutPreview
 void ViewportObjectInteraction::SetWorld(const WorldDocument& world, const QString& selected, bool canEdit)
 {
     Cancel();
+    mStrip.Set({}, {}, {});
     mBasePlacement = {};
     if (mPreviewOrNull.isNull() == true)
     {
@@ -600,6 +613,24 @@ void ViewportObjectInteraction::SetTerrainPointDragging(bool isDraggingPoint)
         Cancel();
         mIsDraggingTerrainPoint = isDraggingPoint;
     }
+}
+void ViewportObjectInteraction::SetStrip(const QJsonObject& screen,
+                                         const StripSelection& selection,
+                                         const ScreenGuides& guides)
+{
+    Cancel();
+    mStrip.Set(screen, selection, guides);
+    Q_EMIT Changed();
+}
+bool ViewportObjectInteraction::NudgeStrip(int32 key)
+{
+    QJsonObject candidate;
+    if (mIsActive == false || mCanEdit == false || mStrip.Nudge(key, candidate) == false)
+    {
+        return false;
+    }
+    Q_EMIT StripCommitted(mSelected, candidate);
+    return true;
 }
 void ViewportObjectInteraction::SetTool(Tool tool)
 {
@@ -927,7 +958,7 @@ QString ViewportObjectInteraction::pickOpticalGuide(QPointF positionPixel)
         QLineF linePixel;
         if (projectSegment(segment, linePixel) == true)
         {
-            const float64 squared = ComputeDistanceSquared(positionPixel, linePixel);
+            const float64 squared = ComputeViewportDistanceSquared(positionPixel, linePixel);
             if (squared < bestSquared)
             {
                 bestSquared = squared;
@@ -938,6 +969,19 @@ QString ViewportObjectInteraction::pickOpticalGuide(QPointF positionPixel)
     const RenderScene& scene = mPreviewOrNull->Scene();
     for (const PreviewAnalyticSurface& surface : scene.AnalyticSurfaces)
     {
+        if (mAreAnalyticSurfacesShown == true && surface.Kind == rr::AnalyticSurfaceKind::PlanarMask)
+        {
+            const content::scene_format::PlanarMaskBoundaries boundaries =
+                content::scene_format::GetPlanarMaskBoundaries(surface.Mask);
+            const math::Matrix4 screenToClip = mWorldToClip * math::ToMatrix4(surface.ShapeToWorld);
+            for (uint32 index = 0; index < boundaries.Count; ++index)
+            {
+                const float32 u = boundaries.ValuesLocal[index];
+                consider(surface.Id,
+                         {screenToClip * math::Vector4{u, -SCREEN_EDGE_LOCAL, 0, 1},
+                          screenToClip * math::Vector4{u, SCREEN_EDGE_LOCAL, 0, 1}});
+            }
+        }
         if (mAreAnalyticSurfacesShown == true && surface.Kind == graphics::renderer::AnalyticSurfaceKind::HalfPlane)
         {
             mOutlineSegments.Clear();
@@ -1213,7 +1257,7 @@ void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverl
         }
         mOutlineSegments.Clear();
         // Only a half-plane has a covered side to flip.
-        math::Affine3 shapeToWorld = placementToWorld;
+        math::Affine3 shapeToWorld = math::Compose(placementToWorld, mStrip.GetScreenToEntity());
         if (surface.IsCoveredSideFlipped == true)
         {
             shapeToWorld.Columns[0] = shapeToWorld.Columns[0] * -1.0F;
@@ -1335,7 +1379,8 @@ void ViewportObjectInteraction::buildHandles()
     // A probe volume never rotates; its counts layout scales spacing through its own centre handle instead.
     const bool isProbeToolHidden = mIsStandaloneProbeVolume == true &&
                                    (mTool == Tool::Rotate || (mTool == Tool::Scale && isProbeVolumeLayout() == false));
-    if (mCanEdit == false || mTool == Tool::Select || mTerrainBrushKey.isEmpty() == false || isProbeToolHidden == true)
+    if (mStrip.IsActive() == true || mCanEdit == false || mTool == Tool::Select ||
+        mTerrainBrushKey.isEmpty() == false || isProbeToolHidden == true)
     {
         return;
     }
@@ -1948,7 +1993,7 @@ ViewportObjectInteraction::HandleTarget ViewportObjectInteraction::pickHandle(QP
     QPointF axisDirectionPixel;
     for (const HandleLine& handle : mHandles)
     {
-        const float64 distance = ComputeDistanceSquared(positionPixel, handle.Line);
+        const float64 distance = ComputeViewportDistanceSquared(positionPixel, handle.Line);
         if (distance < nearest)
         {
             nearest = distance;
@@ -2136,6 +2181,16 @@ bool ViewportObjectInteraction::Press(QPointF positionPixel, const QRectF& outer
     if (describe(framePixel, mWorldToClip) == false)
     {
         return false;
+    }
+    QString boundary;
+    if (mCanEdit == true && mStrip.IsActive() == true && mStrip.Press(*this, positionPixel, boundary) == true)
+    {
+        if (boundary.isEmpty() == false)
+        {
+            Q_EMIT BoundarySelected(boundary);
+        }
+        Q_EMIT Changed();
+        return true;
     }
     buildHandles();
     const HandleTarget target = pickHandle(positionPixel);
@@ -2346,6 +2401,12 @@ bool ViewportObjectInteraction::dragUniform(QPointF deltaPixel, bool shouldSnap,
 }
 bool ViewportObjectInteraction::Move(QPointF positionPixel, bool shouldSnap)
 {
+    if (mStrip.IsDragging() == true)
+    {
+        mStrip.Move(positionPixel);
+        Q_EMIT Changed();
+        return true;
+    }
     if (mTerrainStroke.isEmpty() == false)
     {
         const bool hasHit = updateTerrainBrush(positionPixel, mTerrainStrokeFramePixel);
@@ -2410,6 +2471,14 @@ bool ViewportObjectInteraction::Move(QPointF positionPixel, bool shouldSnap)
 }
 bool ViewportObjectInteraction::Release()
 {
+    if (mStrip.IsDragging() == true)
+    {
+        const QJsonObject screen = mStrip.GetCandidate();
+        mStrip.Cancel();
+        Q_EMIT StripCommitted(mSelected, screen);
+        Q_EMIT Changed();
+        return true;
+    }
     if (mTerrainStroke.isEmpty() == false)
     {
         const QJsonArray points = foundation::Move(mTerrainStroke);
@@ -2476,6 +2545,11 @@ bool ViewportObjectInteraction::Release()
 }
 void ViewportObjectInteraction::Cancel()
 {
+    if (mStrip.IsDragging() == true)
+    {
+        mStrip.Cancel();
+        Q_EMIT Changed();
+    }
     ClearHover();
     if (IsDragging() == true)
     {
@@ -2576,6 +2650,11 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     if (mLightPickTargets.isEmpty() == false)
     {
         appendLightPickMarkers(outOverlay);
+        return;
+    }
+    if (mStrip.IsActive() == true && mPlacement.isEmpty() == false)
+    {
+        mStrip.Build(*this, outOverlay);
         return;
     }
     if (IsDragging() == true)

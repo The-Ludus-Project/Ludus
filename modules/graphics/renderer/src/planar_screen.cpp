@@ -96,6 +96,22 @@ geometry::GeometryStatus TryEvaluatePlanarScreen(const geometry::PlanarConstruct
     return Status::Success;
 }
 
+PlanarMask MakePlanarIntervalMask(const geometry::PlanarInterval& interval) noexcept
+{
+    PlanarMask mask;
+    if (interval.Lower.IsInfinite == false)
+    {
+        mask.Flags |= format::PLANAR_MASK_OPEN_BELOW;
+        mask.Openings[mask.OpeningCount++].EndLocal = static_cast<float32>(interval.Lower.U);
+    }
+    if (interval.Upper.IsInfinite == false)
+    {
+        mask.Flags |= format::PLANAR_MASK_OPEN_ABOVE;
+        mask.Openings[mask.OpeningCount++].BeginLocal = static_cast<float32>(interval.Upper.U);
+    }
+    return mask;
+}
+
 geometry::GeometryStatus TryBuildPlanarMask(const geometry::PlanarConstruction& construction,
                                             PlanarMask& outMask,
                                             geometry::GeometryDiagnostic* diagnosticOrNull) noexcept

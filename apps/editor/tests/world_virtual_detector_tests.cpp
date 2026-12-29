@@ -572,6 +572,7 @@ TEST_CASE("A detector measurement file keeps its values, units, frame and cohere
         .PositionWorld = measurement.Cells[1].PositionWorld,
         .HasBlockedPath = true,
     };
+    measurement.Cells[0].HasOmittedEdges = true;
     const QByteArray bytes = EncodeDetectorMeasurement(measurement);
     DetectorMeasurement reopened;
     REQUIRE(DecodeDetectorMeasurement(bytes, reopened) == QString());
@@ -581,6 +582,7 @@ TEST_CASE("A detector measurement file keeps its values, units, frame and cohere
     CHECK(reopened.SourceName == QStringLiteral("Point Light"));
     CHECK(reopened.Name == QStringLiteral("Virtual Detector"));
     RequireEqualCells(measurement, reopened);
+    CHECK(reopened.Cells[0].HasOmittedEdges == true);
     CHECK(EncodeDetectorMeasurement(reopened) == bytes);
     const DetectorDifference difference = CompareDetectors(measurement, reopened);
     CHECK(difference.Compared == measurement.Cells.size() - 1);

@@ -818,6 +818,7 @@ struct RenderGraphPreview::State final
     rhi::RasterShaderDescription CompositeFragment{};
     renderer::RenderGraphActivation Activation;
     WorldDataRenderFeed WorldData;
+    bool HasFailedWorldData = false;
     RenderTargetReader Reader;
     GraphDisplayFrames Display;
     bool ShouldPresentDirectly = false;
@@ -937,6 +938,8 @@ struct RenderGraphPreview::State final
     uint64 UpdatedRevision = 0;
     /// RenderGraphExtraction::ContentRevision of the latest Update that a generation answered.
     uint64 UpdatedContentRevision = 0;
+    /// The drawn graph accepted a changed World for a candidate, but still reads the records of an earlier one.
+    bool HasMismatchedWorldData = false;
     rhi::RasterStatus ExtractionUpdateStatus = rhi::RasterStatus::NotReady;
     /// The candidate that refused UpdatedRevision while no generation drew. A candidate waiting for a scene keeps
     /// asking for one (NeedsUpdate); offering it the extraction it refused would only repeat the refusal, after
@@ -1102,10 +1105,12 @@ struct RenderGraphPreview::State final
     /// World Data supplied while frozen. It belongs to the World of PendingExtraction.
     QVector<WorldDataRecordSet> PendingWorldData;
     bool HasPendingWorldData = false;
+    bool HasPendingFailedWorldData = false;
     void ApplyDeferredWorldData()
     {
         if (HasPendingWorldData == true)
         {
+            HasFailedWorldData = HasPendingFailedWorldData;
             WorldData.SetRecords(PendingWorldData);
             PendingWorldData.clear();
             HasPendingWorldData = false;
@@ -1116,6 +1121,13 @@ struct RenderGraphPreview::State final
     {
         return HasExtraction == true && Extraction.ContentRevision != UpdatedContentRevision &&
                WorldData.IsAwaitingOffer() == true;
+    }
+    /// The next Update binds a World and its records together. Until they are ready and accepted, the previous pair
+    /// stays. Another view of the drawn World needs no new records.
+    [[nodiscard]] bool CanDrawExtraction() const noexcept
+    {
+        return Extraction.ContentRevision == UpdatedContentRevision ||
+               (HasFailedWorldData == false && WorldData.CanUpdate() == true);
     }
     /// A step and a ray-path inspection are exclusive. Both keep later World edits for the next live frame.
     void ApplyDeferredInputs()
@@ -1292,6 +1304,7 @@ void RenderGraphPreview::BeginTargetSession(const QString& choice)
     state.HasExtraction = false;
     state.UpdatedRevision = 0;
     state.UpdatedContentRevision = 0;
+    state.HasMismatchedWorldData = false;
     state.FailedOutputGeneration = 0;
     state.FailedOutputRevision = 0;
     state.IsInspectionRequested = false;
@@ -2088,16 +2101,18 @@ void RenderGraphPreview::SetCamera(const renderer::ViewDescription& view, uint64
     state.Extraction.View = view;
     state.Extraction.Revision = revision;
 }
-void RenderGraphPreview::SetWorldData(const QVector<WorldDataRecordSet>& records)
+void RenderGraphPreview::SetWorldData(const QVector<WorldDataRecordSet>& records, bool hasFailedReplacement)
 {
     State& state = *mState;
     if (state.IsFrozen == true || state.HasStepRequest == true)
     {
         // The live graph keeps the frozen World with its records.
         state.PendingWorldData = records;
+        state.HasPendingFailedWorldData = hasFailedReplacement;
         state.HasPendingWorldData = true;
         return;
     }
+    state.HasFailedWorldData = hasFailedReplacement;
     state.WorldData.SetRecords(records);
     const renderer::RenderGraphActivationReport report = state.Activation.GetReport();
     if (report.Candidate == renderer::RenderGraphCandidateState::Failed &&
@@ -2434,7 +2449,7 @@ bool RenderGraphPreview::HasPendingWork() const noexcept
            state.DetectorCells.IsBusy() == true ||
            (canPrepare == true &&
             (state.HasPendingPreparation == true ||
-             (state.IsAttached == true &&
+             (state.IsAttached == true && state.IsFrozen == false && state.HasFailedWorldData == false &&
               (state.WorldData.HasPendingWork() == true || state.IsAwaitingWorldData() == true)) ||
              candidate == renderer::RenderGraphCandidateState::Preparing ||
              (candidate == renderer::RenderGraphCandidateState::NeedsUpdate && state.HasExtraction == true)));
@@ -3034,24 +3049,18 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         hasActivated == true && activatedOrNull != nullptr)
     {
         state.WorldData.AcceptUpdate(*activatedOrNull, state.UpdatedRevision);
+        state.HasMismatchedWorldData = false;
     }
-    bool hasOfferedWorldData = state.WorldData.Advance(state.Device, state.Activation);
-    if (state.HasExtraction == true && state.Extraction.ContentRevision != state.UpdatedContentRevision &&
-        state.WorldData.WithdrawRefused() == true)
-    {
-        hasOfferedWorldData =
-            state.WorldData.Advance(state.Device, state.Activation) == true || hasOfferedWorldData == true;
-    }
-    if (hasOfferedWorldData == true)
+    // Do not let edits rebind a held capture or pair the next scene with an older record array.
+    if (state.IsFrozen == false && state.HasFailedWorldData == false &&
+        state.WorldData.Advance(state.Device, state.Activation) == true)
     {
         Q_EMIT WorldDataReady();
     }
-    // The next Update binds a World and its records together. Until the records are ready, the previous pair stays.
-    const bool isAwaitingWorldData = state.IsAwaitingWorldData();
     const bool hasCandidateRefused = state.Extraction.Revision == state.UpdatedRevision &&
                                      state.RefusingCandidateSerial != 0 &&
                                      state.RefusingCandidateSerial == state.Candidate.Serial;
-    if (state.HasExtraction == true && isAwaitingWorldData == false &&
+    if (state.HasExtraction == true && state.CanDrawExtraction() == true &&
         (state.Extraction.Revision != state.UpdatedRevision ||
          (report.Candidate == renderer::RenderGraphCandidateState::NeedsUpdate && hasCandidateRefused == false)))
     {
@@ -3129,6 +3138,9 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
             if (activeOrNull != nullptr)
             {
                 state.WorldData.AcceptUpdate(*activeOrNull, state.Extraction.Revision);
+                const bool hasChanged = state.Extraction.ContentRevision != state.UpdatedContentRevision;
+                state.HasMismatchedWorldData = (hasChanged == true || state.HasMismatchedWorldData == true) &&
+                                               state.WorldData.IsRefusedByDrawnGraph() == true;
             }
             state.MaterialStatusRevision = state.Extraction.Revision;
             state.MaterialStatus =
@@ -3279,6 +3291,11 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
                                          "directly."));
             }
         }
+    }
+    if (state.HasMismatchedWorldData == true)
+    {
+        // The last complete image stays until the replacement draws this World with its records.
+        return;
     }
     const uint64 drawable = activeOrNull->GetDrawableSceneRevision();
     // While frozen the inspection view is rasterized from the free camera; the live graph waits.

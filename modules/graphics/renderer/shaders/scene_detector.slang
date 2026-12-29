@@ -283,33 +283,92 @@ SceneDetectorSample MakeUnresolvedSceneDetectorSample(SceneDetectorStatus status
     result.Header.x = PackSceneDetectorHeader(status, 0u);
     return result;
 }
-#line 358 "scene_detector.lusl"
-SceneDetectorSample MeasureSceneDetectorPoint(SceneContext scene, inout RayQueryContext inoutQueries, SceneDetector detector, float3 receiverWorld)
+#line 355 "scene_detector.lusl"
+bool HasOmittedDetectorEdges(uint header)
 {
-#line 363 "scene_detector.lusl"
+    return (header & 524288u) != 0u;
+}
+#line 361 "scene_detector.lusl"
+bool TrySelectDetectorKnife(SceneContext scene, float3 originWorld, float3 directionWorld, float3 coveredDirectionWorld, inout uint inoutEdgeMask)
+{
+#line 365 "scene_detector.lusl"
+    float axisTolerance = 0.00001f;
+    uint offset = 0u;
+    uint selected = 0u;
+    for (uint index = 0u; index < GetAnalyticSurfaceCount(scene); index++)
+    {
+        SceneAnalyticSurface surface = GetAnalyticSurface(scene, index);
+        if ((offset + surface.Mask.BoundaryCount) > 4u)
+        {
+            return false;
+        }
+        if (surface.Kind == SceneAnalyticKind::HalfPlane)
+        {
+            SceneScreenEdge edge = MakeSceneScreenEdge(surface, index, 0u);
+            if ((((edge.IsValid == true) && (all(edge.PointWorld == originWorld) == true)) && (length(edge.TangentWorld - directionWorld) <= axisTolerance)) && (length(edge.OpaqueSideWorld - coveredDirectionWorld) <= axisTolerance))
+            {
+#line 382 "scene_detector.lusl"
+                if (selected != 0u)
+                {
+                    return false;
+                }
+                selected = 1u << (offset & 31u);
+            }
+        }
+        offset += surface.Mask.BoundaryCount;
+    }
+    if ((selected == 0u) || ((inoutEdgeMask & selected) != 0u))
+    {
+        return false;
+    }
+    inoutEdgeMask |= selected;
+    return true;
+}
+#line 403 "scene_detector.lusl"
+SceneDetectorSample MeasureSelectedDetectorPoint(SceneContext scene, inout RayQueryContext inoutQueries, SceneDetector detector, float3 receiverWorld, uint edgeMask)
+{
+#line 409 "scene_detector.lusl"
     if (detector.Status != SceneDetectorStatus::Measured)
     {
         return MakeUnresolvedSceneDetectorSample(detector.Status);
     }
     float coordinateScaleWorld = max(MeasureCoordinateScale(receiverWorld), (detector.IsPlaneWave == true) ? 0.0f : MeasureCoordinateScale(detector.LightWorld));
-#line 369 "scene_detector.lusl"
+#line 415 "scene_detector.lusl"
     float2 diffracted = float2(0.0f);
     bool isDirectVisible = true;
     uint flags = 0u;
+    uint remaining = edgeMask;
     uint count = GetAnalyticSurfaceCount(scene);
     for (uint index = 0u; index < count; index++)
     {
         SceneAnalyticSurface surface = GetAnalyticSurface(scene, index);
-#line 377 "scene_detector.lusl"
+#line 424 "scene_detector.lusl"
         bool isPastLowerEdge = true;
         for (uint edgeIndex = 0u; edgeIndex < surface.Mask.BoundaryCount; edgeIndex++)
         {
             SceneScreenEdge screenEdge = MakeSceneScreenEdge(surface, index, edgeIndex);
             UtdUnboundedEdgeField edge = EvaluateUtdUnboundedEdgeField(MakeSceneUtdEdge(screenEdge), detector.LightWorld, detector.LightWorld, detector.IsPlaneWave, receiverWorld, detector.WavelengthWorld);
-#line 387 "scene_detector.lusl"
+#line 434 "scene_detector.lusl"
             if (edge.IsValid == false)
             {
                 return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::EdgePlane);
+            }
+#line 440 "scene_detector.lusl"
+            bool isStripBegin = (screenEdge.BoundaryId & 1u) != 0u;
+            bool isStripComplete = (isStripBegin == false) || ((edgeIndex + 1u) == surface.Mask.BoundaryCount);
+            if (((isStripComplete == true) && (edge.IsDirectVisible == false)) && ((isStripBegin == true) || (isPastLowerEdge == true)))
+            {
+#line 445 "scene_detector.lusl"
+                isDirectVisible = false;
+            }
+            isPastLowerEdge = (isStripBegin == true) && (edge.IsDirectVisible == false);
+#line 449 "scene_detector.lusl"
+            bool isSelected = (remaining & 1u) != 0u;
+            remaining = remaining >> 1u;
+            if (isSelected == false)
+            {
+                flags |= 524288u;
+                continue;
             }
             if ((detector.IsPlaneWave == false) && (edge.DistanceWavenumber < 10.0f))
             {
@@ -318,24 +377,15 @@ SceneDetectorSample MeasureSceneDetectorPoint(SceneContext scene, inout RayQuery
             float edgeScaleWorld = max(coordinateScaleWorld, MeasureCoordinateScale(edge.PointWorld));
             if (BoundSceneDetectorPhaseError(edge, edgeScaleWorld, detector.WavelengthWorld) > 0.005f)
             {
-#line 399 "scene_detector.lusl"
+#line 464 "scene_detector.lusl"
                 return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::PhasePrecision);
             }
-#line 403 "scene_detector.lusl"
-            bool isStripBegin = (screenEdge.BoundaryId & 1u) != 0u;
-            bool isStripComplete = (isStripBegin == false) || ((edgeIndex + 1u) == surface.Mask.BoundaryCount);
-            if (((isStripComplete == true) && (edge.IsDirectVisible == false)) && ((isStripBegin == true) || (isPastLowerEdge == true)))
-            {
-#line 408 "scene_detector.lusl"
-                isDirectVisible = false;
-            }
-            isPastLowerEdge = (isStripBegin == true) && (edge.IsDirectVisible == false);
             float marginWorld = 0.00001f * edgeScaleWorld;
             Ray sourceLeg = MakeSceneDetectorSourceSegment(detector, edge.PointWorld, marginWorld);
             Ray receiverLeg = MakeSceneDetectorSegment(edge.PointWorld, receiverWorld, marginWorld);
             if ((IsSceneScreenSegmentBlocked(scene, sourceLeg, screenEdge) == true) || (IsSceneScreenSegmentBlocked(scene, receiverLeg, screenEdge) == true))
             {
-#line 417 "scene_detector.lusl"
+#line 472 "scene_detector.lusl"
                 return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::MultipleDiffraction);
             }
             SceneQuery blocked = TestSceneDetectorGeometry(scene, inoutQueries, sourceLeg);
@@ -388,7 +438,21 @@ SceneDetectorSample MeasureSceneDetectorPoint(SceneContext scene, inout RayQuery
     result.Header.x = PackSceneDetectorHeader(SceneDetectorStatus::Measured, flags);
     return result;
 }
-#line 472 "scene_detector.lusl"
+SceneDetectorSample MeasureSceneDetectorPoint(SceneContext scene, inout RayQueryContext inoutQueries, SceneDetector detector, float3 receiverWorld)
+{
+#line 529 "scene_detector.lusl"
+    return MeasureSelectedDetectorPoint(scene, inoutQueries, detector, receiverWorld, 4294967295u);
+}
+#line 532 "scene_detector.lusl"
+void ApplySceneDetectorResponse(SceneDetector detector, uint cellIndex, uint cellSample, inout SceneDetectorSample inoutSample)
+{
+    if (detector.HasLinearXV1 == true)
+    {
+        inoutSample.Header.x |= 262144u;
+        inoutSample.Header.y = asuint(GetSceneDetectorSensitivity(detector, cellIndex, cellSample));
+    }
+}
+#line 543 "scene_detector.lusl"
 SceneDetectorSample MeasureSceneDetectorSample(SceneContext scene, inout RayQueryContext inoutQueries, uint sampleIndex)
 {
     SceneDetector detector;
@@ -406,14 +470,10 @@ SceneDetectorSample MeasureSceneDetectorSample(SceneContext scene, inout RayQuer
     uint cellSample = sampleIndex % cellSamples;
     float3 receiverWorld = GetSceneDetectorSamplePosition(detector, cellIndex, cellSample);
     result = MeasureSceneDetectorPoint(scene, inoutQueries, detector, receiverWorld);
-    if (detector.HasLinearXV1 == true)
-    {
-        result.Header.x |= 262144u;
-        result.Header.y = asuint(GetSceneDetectorSensitivity(detector, cellIndex, cellSample));
-    }
+    ApplySceneDetectorResponse(detector, cellIndex, cellSample, result);
     return result;
 }
-#line 497 "scene_detector.lusl"
+#line 564 "scene_detector.lusl"
 struct SceneDetectorCellSum
 {
     float4 CenterFields;
@@ -443,10 +503,10 @@ void AddSceneDetectorSample(inout SceneDetectorCellSum inoutSum, SceneDetectorSa
         inoutSum.Sensitivity += weight;
         inoutSum.PowerSamples++;
     }
-    inoutSum.Flags |= sample.Header.x & 131072u;
+    inoutSum.Flags |= sample.Header.x & 655360u;
     inoutSum.Samples++;
 }
-#line 531 "scene_detector.lusl"
+#line 598 "scene_detector.lusl"
 SceneDetectorCell FinishSceneDetectorCell(SceneContext scene, SceneDetector detector, uint cellIndex, SceneDetectorCellSum sum)
 {
     SceneDetectorCell cell = LudusSceneDetectorZero4();
@@ -458,14 +518,14 @@ SceneDetectorCell FinishSceneDetectorCell(SceneContext scene, SceneDetector dete
         cell.Field.w = PackSceneDetectorHeader(sum.Status, sum.Flags & 262144u);
         return cell;
     }
-#line 543 "scene_detector.lusl"
+#line 610 "scene_detector.lusl"
     float weight = ((sum.Flags & 262144u) != 0u) ? sum.Sensitivity : float(sum.PowerSamples);
     float power = (sum.PowerSamples > 0u) ? (sum.Power / weight) : dot(sum.CenterFields.xy, sum.CenterFields.xy);
     cell.Field = uint4(asuint(sum.CenterFields.xy), asuint(power), PackSceneDetectorHeader(sum.Status, sum.Flags));
     cell.Diffracted.xy = asuint(sum.CenterFields.zw);
     return cell;
 }
-#line 550 "scene_detector.lusl"
+#line 617 "scene_detector.lusl"
 struct SceneDetectorFootprint
 {
     float3 CenterWorld;
@@ -473,7 +533,7 @@ struct SceneDetectorFootprint
     float3 HalfAxisYWorld;
     float AreaWorld;
 };
-#line 558 "scene_detector.lusl"
+#line 625 "scene_detector.lusl"
 SceneDetectorFootprint GetSceneDetectorCellFootprint(SceneDetector detector, uint cellIndex)
 {
     SceneDetectorFootprint result = LudusSceneDetectorZero5();
@@ -484,13 +544,13 @@ SceneDetectorFootprint GetSceneDetectorCellFootprint(SceneDetector detector, uin
     result.AreaWorld = sizeWorld.x * sizeWorld.y;
     return result;
 }
-#line 570 "scene_detector.lusl"
+#line 637 "scene_detector.lusl"
 float2 GetSceneDetectorWindowPosition(SceneDetector detector, float3 positionWorld)
 {
     float3 offsetWorld = positionWorld - detector.CenterWorld;
     return (float2(dot(offsetWorld, detector.AxisXWorld), dot(offsetWorld, detector.AxisYWorld)) / detector.SizeWorld) + 0.5f;
 }
-#line 577 "scene_detector.lusl"
+#line 644 "scene_detector.lusl"
 bool TryFindSceneDetectorCell(SceneDetector detector, float2 window, out uint outCellIndex)
 {
     outCellIndex = 0u;
@@ -502,7 +562,7 @@ bool TryFindSceneDetectorCell(SceneDetector detector, float2 window, out uint ou
     outCellIndex = (cell.y * detector.Cells.x) + cell.x;
     return true;
 }
-#line 590 "scene_detector.lusl"
+#line 657 "scene_detector.lusl"
 bool TryIntersectSceneDetectorPlane(SceneDetector detector, Ray ray, out float outDistanceWorld, out float2 outWindow)
 {
     outDistanceWorld = 0.0f;
@@ -522,7 +582,7 @@ bool TryIntersectSceneDetectorPlane(SceneDetector detector, Ray ray, out float o
     outWindow = GetSceneDetectorWindowPosition(detector, ray.OriginWorld + (ray.DirectionWorld * alongWorld));
     return true;
 }
-#line 611 "scene_detector.lusl"
+#line 678 "scene_detector.lusl"
 bool TryIntersectSceneDetector(SceneDetector detector, Ray ray, out float outDistanceWorld, out uint outCellIndex)
 {
     outDistanceWorld = 0.0f;
@@ -531,7 +591,7 @@ bool TryIntersectSceneDetector(SceneDetector detector, Ray ray, out float outDis
     float2 window;
     if ((TryIntersectSceneDetectorPlane(detector, ray, alongWorld, window) == false) || (TryFindSceneDetectorCell(detector, window, outCellIndex) == false))
     {
-#line 620 "scene_detector.lusl"
+#line 687 "scene_detector.lusl"
         return false;
     }
     outDistanceWorld = alongWorld;

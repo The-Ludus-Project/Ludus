@@ -36,6 +36,7 @@
 #include "internal/world_probe_volume.h"
 #include "internal/world_property_editor.h"
 #include "internal/world_renderable.h"
+#include "internal/world_strip_panel.h"
 #include "internal/world_voxel_panel.h"
 #include <ludus/content/voxel_format/limits.h>
 #include <ludus/content/voxel_format/luvox.h>
@@ -5734,13 +5735,21 @@ void WorldWorkspace::RenderInspector()
         }
         QJsonObject values = attached.value(cid).toObject();
         const bool hasConstruction = HasScreenConstruction(Document_, cid, values);
-        if (hasConstruction == true)
+        if (Document_.HasBuiltInSchema() == true && cid == GetAnalyticSurfaceComponentId() &&
+            (hasConstruction == true || IsWorldPlanarMask(values) == true ||
+             values.value(QStringLiteral("shape")).toString() == QStringLiteral("plane")))
         {
-            QLabel* description = new QLabel(tr("Planar Mask uses a construction. Edit its nodes in the World file "
-                                                "and use Transform to place the screen."),
-                                             group);
-            description->setWordWrap(true);
-            rows->addRow(description);
+            if (mStripEntity != Selected_)
+            {
+                mStripEntity = Selected_;
+                mStripSelection = {};
+            }
+            WorldStripPanel* panel = new WorldStripPanel(*group,
+                                                         values.value(WORLD_PLANAR_SCREEN).toObject(),
+                                                         mStripSelection,
+                                                         Document_.GetHistory().Revision());
+            rows->addRow(panel);
+            bindStripPanel(*panel);
         }
         if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light"))
         {

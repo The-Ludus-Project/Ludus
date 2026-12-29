@@ -1182,6 +1182,60 @@ limit, water policy and costs of each class. The fields are described in
 places and routes. Routes follow the terrain's samples and its current ground
 and water, so a later sculpt stroke or river can move them.
 
+#### Lay out a settlement
+
+Select an anchor under **Plan roads and trails** and enable **Plan settlement
+at this gate**. Start on dry, nearly level ground. Connect the anchor to
+another place with **Add route** or **Propose network**. The gate must have a
+solved route and its snapped endpoint must lie on the street. Planning leaves
+the ground unchanged. A proposed bridge still needs construction and physical
+verification.
+
+- **Centre X** and **Centre Z** position the rectangular boundary and its
+  east–west street. The anchor's own **X** and **Z** move just the gate.
+  **Block pairs** adds 12 m at each end per pair, with a 12 m deep district
+  on either side. **Street half-width** reserves 2–8 m on each side of the
+  centre line. Moving the boundary or changing the width moves its local lots.
+- Choose **Cottage**, **Terrace**, **Farm**, **Green** or **Vacant** for
+  each district. Cottages have pitched roofs and a 6 m frontage on the
+  building. Terraces have flat roofs and an 8 m frontage. Parallel rows mark
+  fields and an inset square marks public space. The first north-west lot
+  starts as a public green.
+- **Target homes** fills available residential lots from the centre outward.
+  Select a **Parcel** to trace access from the gate. Its address combines the
+  anchor ID, quadrant and distance along the street. **NE 1** is the first lot
+  north of the street and east of the centre. **Pin use** reserves a particular
+  use before filling demand, even when the housing target falls. Choose
+  **Automatic** to release the pin.
+- An X marks a refused parcel. Select it to see the reason in the viewport.
+  Move overlapping boundaries apart, move a disconnected gate onto the street
+  or fix the route. Extend the boundary to recover an outlying pin. Change
+  district use or add a block pair for unfilled housing demand.
+
+![The World viewport shows two settlements joined by one route. Farms and a protected landmark occupy the south side of the western street.](../assets/terrain/settlements.png)
+
+*The Mill on the left has cottages, three farm plots and a protected circle.
+The Port on the right has five terrace homes. Both reserve a public green.*
+
+Every lot has 12 m of frontage. The planner checks the whole street and
+each lot against the terrain triangles (maximum 20% grade), protected
+circles, reserved banks and crossings. It keeps a 2 m buffer around cells
+with wet corners and reserves the width of every solved route. Checks are
+conservative on coarse grids. Houses leave at least 2 m on each side, a
+2 m front yard and a 4 m rear yard. The modular planner checks a 2 m wide
+entrance lane through the front room to the rear room and places window
+bays around the opening. The wireframes are proposals. They do not add
+collision, navigation, buildings or graded roads to the exported World.
+
+![Two lines lead from the street to a cottage entrance. Four window bays flank the opening.](../assets/terrain/settlement-street.png)
+
+*Mill NE 1 seen from 1.7 m above the street. Follow the two edges of the
+reserved lane through the doorway.*
+
+Use **Apply Source Changes** to save the settings with the anchor as one
+undoable edit. Reopening the terrain rebuilds the plan. Removing an anchor
+also removes its settlement.
+
 **Show cooked pages** inspects the terrain as a game reads it. The Editor cooks
 the ready view's final heights, after rivers and sculpt strokes, into a
 versioned revision of height pages. It then reads every page back from its own
@@ -1422,17 +1476,77 @@ open unchanged. Changing an Analytic Surface's **Shape** to **Planar Mask** star
 the 50 mm slit. A project with its own `render.preview.json` reads masks after you add
 the mask fields of the default file; until then a World with a mask names that file.
 
+#### Edit strips in the viewport
+
+1. In a default World, add **Analytic Plane**. This preset starts as a
+   floor. Set Transform rotation X to 0°, apply it and look from the front
+   to work across X. In **Analytic Surface**, choose **Subtract infinite
+   strip** for a 50 mm opening or **Create opaque strip** for material
+   between the two edges. Both commands also work on **Analytic Planar
+   Mask**. Its direct interval fields stay in the file while the new
+   construction takes over.
+2. In **Edit operands**, drag the white diamond to move the centre.
+   The two amber squares control the first copy's edges. **Symmetric
+   width** holds the centre fixed. **Independent edges** holds the opposite
+   edge fixed. **Draw strip width** lets you drag between two points on
+   the plane to replace the width and centre together. Release to commit
+   once or press Escape to cancel. With the viewport focused, Left and
+   Right move the centre by 1 mm. Up and Down move the upper edge by 1 mm.
+3. Enter **40** in **Width (mm)** and press Enter or **Apply strip edit**.
+   Select the strip and choose **Linear array**. The two centred cuts have
+   **Spacing (mm)** 200 and a 160 mm opaque gap. Drag the accent square on
+   the last copy to change spacing. Set **Count** to 3 and apply for six
+   boundaries. Clear **Centred** to start at the original centre and step
+   toward +U. **Frame (°)** rotates all the strips together about local Z.
+   Choose **Root transform** to use the ordinary World gizmos.
+4. Choose **Inspect boundaries**. The arrows point into opaque material.
+   Pick a line to read its local coordinate, generating nodes, copy
+   (numbered from 1) and original edge. Click between the two sides of an
+   opaque strip to highlight both. Click repeatedly to cycle coincident
+   projections edge-on, or select a line in the boundary list. If the
+   topology changes, rebind an unresolved selection there. Guide ends are
+   drawing aids. Only the evaluated result participates in ray queries.
+   Raster views show the selection guides even when the graph omits
+   analytic surfaces.
+5. Select a node by its saved ID. **Disable** bypasses a modifier and
+   **Enable** restores it. Disabling the difference restores an opaque
+   plane. Disabling the surface removes the entire result from the scene.
+   **Duplicate** makes an independent strip or array and joins it by
+   union. **Move up** and **Move down** exchange strip inputs or adjacent
+   modifiers. **Remove…** shows a confirmation. Undo and redo apply to
+   each accepted edit. Save World and reopen it to keep editing.
+
+In this example, dragging the upper edge changed the symmetric width
+from 40 to 50 mm. Dragging the spacing handle reduced the centre spacing
+from 200 to 180 mm.
+
+![Two slits with the lower and upper width handles, centre and spacing handle labelled](../assets/editor/strip-handles.png)
+
+Undo both drags, then set a count of 3 and a spacing of 180 mm. Each
+40 mm opening now leaves a 140 mm opaque gap to its neighbour. The
+selected upper edge of copy 2 lies at +20 mm. Its arrow points right
+into the highlighted gap.
+
+![Six evaluated boundaries and arrows pointing into the opaque regions, with the source of the selected edge](../assets/editor/strip-boundaries.png)
+
+A rejected edit keeps the accepted revision. In **Strict slits**, increase
+spacing above width or reduce width below spacing and apply again. Clear
+**Strict slits** to merge touching cuts. A separate rotation would break
+parallelism. Confirm **Rotate all and apply** to commit the common angle
+and dimensions in one undoable edit, or cancel. Use finite values and
+reduce the array count when the message names an exceeded budget.
+
 #### Save a planar construction
 
-To keep the cuts editable, save a World with the **Analytic Planar Mask** preset.
-Close the World, add the following `construction` member to the entity's
-`components.analyticSurface` object and reopen the file. Keep `shape` set to
-`planarMask`. The example cuts the double slit in the table above.
+The [strip tools](#edit-strips-in-the-viewport) store a `construction`
+member in `components.analyticSurface`, with `shape` set to `planarMask`.
+This example cuts the double slit in the table above.
 
 ```json
 {
   "construction": {
-    "version": 1,
+    "version": 2,
+    "angleDegrees": 0,
     "strictSlits": true,
     "root": 40,
     "nodes": [
@@ -1446,13 +1560,15 @@ Close the World, add the following `construction` member to the entity's
 }
 ```
 
-Transform stores the common frame. The screen lies at local Z = 0, faces +Z
-and extends along Y. U measures metres along local X before scaling. Moving or
+The screen lies at local Z = 0 and faces +Z. Version 2 rotates U (local X)
+and the infinite edges (local Y) by `angleDegrees` before applying Transform.
+Dimensions are local metres before scaling. Moving or
 rotating the entity reuses the local mask. The inspector hides the preset's
 intervals while the construction supplies the shape. Remove `construction` to
 use those intervals again. Older Worlds need no changes.
 
-Version 1 preserves node order. Give each node a unique positive signed 32-bit
+Version 1 has no angle and keeps the single-mask limit. Editing the
+construction in Properties upgrades it to version 2. Both preserve node order. Give each node a unique positive signed 32-bit
 `id`. Set `root` to the result ID. Operands refer to earlier IDs, independent
 of their positions in the list. Each row requires exactly the fields below
 in addition to `id` and `operation`.
@@ -1472,8 +1588,12 @@ touching cuts to merge. For a [screen assembled from opaque pieces](../architect
 use false and join the pieces with `union`.
 
 The World allows 256 nodes, 32 levels, 4,096 expanded node visits and 4 MiB
-for evaluation scratch and result arrays per construction. The result must
-fit the [mask provider](render-graph-authoring.md#read-a-planar-mask-in-a-graph).
+for evaluation scratch and result arrays per construction. The [mask provider](render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+holds up to two openings in one record. Version 2 packs larger results as
+one record per disjoint opaque interval. Three separated cuts use four
+records. The World shares a budget of 256 analytic surfaces, so a screen
+on its own can have up to 255 separated slits. Graphs and measurements
+can impose smaller budgets.
 Even a disabled surface must have a valid construction. A rejected edit or
 reload leaves the accepted World and its mask intact.
 
@@ -6047,6 +6167,12 @@ its repair. **Save…** writes a `.ludetector` file: JSON with the quantity, uni
 phase convention, boundary condition, light and coherence group, detector frame,
 footprint, response and every cell. Version 1 files reopen with uniform sensitivity. Version 2 records the response explicitly. **Open…** reads such a file and compares it with the current
 measurement of the same detector. An edited World makes the shown measurement stale.
+
+For the [tagged knife example](../architecture/rendering-workflows.md#send-tagged-knife-edges-to-lusl),
+the graph can intentionally omit diffracted terms. Its report counts partial
+cells. The saved cell flags keep bit 0 for direct visibility, bit 1 for blocked
+geometry and bit 2 for omitted edges. The CPU control always includes every
+screen edge. Compare full fields with all edges selected.
 
 [What a cell holds](render-graph-authoring.md#what-a-cell-holds) defines the values,
 and [Virtual detector limits](render-graph-authoring.md#virtual-detector-limits) lists what is not measured.

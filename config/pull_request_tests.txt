@@ -10,6 +10,7 @@ ludus_animation_allocation_tests
 ludus_animation_codec_qualification_tests
 ludus_animation_editor_tests
 ludus_animation_tests
+ludus_assembly_tests
 ludus_audio_alloc_tests
 ludus_audio_configuration_tests
 ludus_audio_content_tests
@@ -169,6 +170,7 @@ ludus_procedural_character_tests
 ludus_procedural_climate_tests
 ludus_procedural_core_tests
 ludus_procedural_environment_tests
+ludus_procedural_spatial_tests
 ludus_procedural_storage_tests
 ludus_project_explorer_tests
 ludus_reference_fiber_tests

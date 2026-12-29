@@ -175,15 +175,17 @@ public:
             {
                 return false;
             }
-            if (evaluationOrNull->Coverage == renderer::WorldScreenCoverage::Empty)
+            for (usize i = 0; i < evaluationOrNull->GetSurfaceCount(); ++i)
             {
-                continue;
-            }
-            if (renderer::TryMakeWorldScreenSurface(entity.Screen, *evaluationOrNull, GetPose(entity), surface) ==
-                    false ||
-                outSurfaces.TryAdd(surface) == false)
-            {
-                return false;
+                if (renderer::TryMakeWorldScreenSurface(entity.Screen,
+                                                        *evaluationOrNull,
+                                                        GetPose(entity),
+                                                        surface,
+                                                        i) == false ||
+                    outSurfaces.TryAdd(surface) == false)
+                {
+                    return false;
+                }
             }
         }
         return true;

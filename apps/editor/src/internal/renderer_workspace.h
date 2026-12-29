@@ -896,8 +896,10 @@ private:
     /// Mark the canvas nodes whose input starts with prefix.
     void addWorldDataNotes(const QString& prefix, QMap<QString, RenderGraphScriptNote>& inoutNotes) const;
     void publishWorldData();
-    /// Packed records of the shown World, without those that a problem left at an earlier one.
-    [[nodiscard]] QVector<WorldDataRecordSet> makeWorldDataRecords();
+    void syncWorldDataPoses(const RenderScene& scene);
+    /// Packed records of the shown World.
+    /// @param outHasFailedReplacement Whether a problem left an input at the records of an earlier World.
+    [[nodiscard]] QVector<WorldDataRecordSet> makeWorldDataRecords(bool& outHasFailedReplacement);
     /// Hand the records of the shown World to the preview, when they changed.
     void sendWorldData();
     void refreshWorldDataStates();
@@ -1383,6 +1385,7 @@ private:
     /// World state of the last valid records of each input.
     QHash<QString, foundation::uint64> mWorldDataStates;
     QVector<WorldDataRecordSet> mSentWorldData;
+    bool mHasSentFailedWorldData = false;
     QSize mPreviewTargetSize;
     QByteArray mPreviewSceneIdentity;
     /// World revision whose extraction reported mExtractionProblem.

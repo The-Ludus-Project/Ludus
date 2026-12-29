@@ -96,7 +96,6 @@ void WorldDataRenderFeed::Release()
         input.Publication.Reset();
         input.IsPublished = false;
         input.IsOffered = false;
-        input.IsWithdrawn = false;
         input.Problem.clear();
         input.ShouldBuild = false;
     }
@@ -154,6 +153,7 @@ bool WorldDataRenderFeed::offer(Input& inoutInput, renderer::RenderGraphActivati
                               candidate == renderer::RenderGraphCandidateState::NeedsUpdate;
     inoutInput.Problem.clear();
     inoutInput.ShouldBuild = false;
+    inoutInput.IsRefused = false;
     if (activeOrNull != nullptr)
     {
         uint32 index = 0;
@@ -176,6 +176,7 @@ bool WorldDataRenderFeed::offer(Input& inoutInput, renderer::RenderGraphActivati
             if (bound != rhi::RasterStatus::Ready)
             {
                 // Offering it to the activation would refuse every later scene of the drawn graph.
+                inoutInput.IsRefused = true;
                 const renderer::RenderGraphExternalInputError error =
                     activeOrNull->GetLastExternalInputRejection().Error;
                 inoutInput.ShouldBuild = true;
@@ -204,13 +205,31 @@ bool WorldDataRenderFeed::offer(Input& inoutInput, renderer::RenderGraphActivati
         return false;
     }
     inoutInput.IsOffered = true;
-    // A candidate can accept what the drawn graph refuses. Withdraw it from the drawn graph only once.
-    inoutInput.IsWithdrawn = inoutInput.IsWithdrawn == true && inoutInput.Problem.isEmpty() == false;
     return true;
 }
 
 bool WorldDataRenderFeed::Advance(rhi::DeviceHandle device, renderer::RenderGraphActivation& inoutActivation)
 {
+    // Stage all inputs before changing any bindings. A slow upload holds the whole extraction.
+    bool isPending = false;
+    for (Input& input : mInputs)
+    {
+        if (input.IsPublished == false)
+        {
+            publish(input, device);
+        }
+        const rhi::RasterStatus status = input.Publication.GetStatus();
+        isPending = isPending == true || status == rhi::RasterStatus::Pending;
+        if (status != rhi::RasterStatus::Ready && status != rhi::RasterStatus::Pending &&
+            input.Problem.isEmpty() == true)
+        {
+            input.Problem = DescribePublishFailure(status, input.Records);
+        }
+    }
+    if (isPending == true)
+    {
+        return false;
+    }
     bool hasOffered = false;
     if (mHasRemovedInput == true)
     {
@@ -227,22 +246,14 @@ bool WorldDataRenderFeed::Advance(rhi::DeviceHandle device, renderer::RenderGrap
     mGeneration = generation;
     for (Input& input : mInputs)
     {
-        if (input.IsPublished == false)
+        if (input.Publication.GetStatus() != rhi::RasterStatus::Ready)
         {
-            publish(input, device);
-        }
-        const rhi::RasterStatus status = input.Publication.GetStatus();
-        if (status != rhi::RasterStatus::Ready)
-        {
-            if (status != rhi::RasterStatus::Pending && input.Problem.isEmpty() == true)
-            {
-                input.Problem = DescribePublishFailure(status, input.Records);
-            }
             continue;
         }
         // A new drawing generation can read, or refuse, what the previous one did not.
         if (input.IsOffered == false || hasNewGeneration == true)
         {
+            input.IsOffered = false;
             hasOffered = offer(input, inoutActivation) == true || hasOffered == true;
         }
     }
@@ -275,19 +286,28 @@ bool WorldDataRenderFeed::IsAwaitingOffer() const noexcept
     return false;
 }
 
-bool WorldDataRenderFeed::WithdrawRefused() noexcept
+bool WorldDataRenderFeed::CanUpdate() const noexcept
 {
-    bool hasWithdrawn = false;
-    for (Input& input : mInputs)
+    for (const Input& input : mInputs)
     {
-        if (input.Problem.isEmpty() == false && input.IsWithdrawn == false)
+        if (input.IsOffered == false)
         {
-            input.IsWithdrawn = true;
-            hasWithdrawn = true;
+            return false;
         }
     }
-    mHasRemovedInput = mHasRemovedInput == true || hasWithdrawn == true;
-    return hasWithdrawn;
+    return mHasRemovedInput == false;
+}
+
+bool WorldDataRenderFeed::IsRefusedByDrawnGraph() const noexcept
+{
+    for (const Input& input : mInputs)
+    {
+        if (input.IsRefused == true)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 void WorldDataRenderFeed::AcceptUpdate(const renderer::RenderGraph& graph, uint64 sceneRevision)

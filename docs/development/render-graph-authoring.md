@@ -2521,7 +2521,7 @@ with these choices:
 
 **In a host.** Link `Ludus::WorldBoundaries` and implement `WorldScreenSource`
 from `<ludus/graphics/renderer/world_boundaries.hpp>`. `ReadScreen` returns the
-authored shape of one entity. Then select the operation:
+authored shape of one entity. Set `ScreenToEntity` for a common angle of its lines. Then select the operation:
 
 ```cpp
 namespace renderer = ludus::graphics::renderer;
@@ -2540,8 +2540,8 @@ declaration.Elements.MaxElements = MAX_BOUNDARIES;
 Build the visibility of the same World state from the provider's evaluations:
 
 1. After `WorldDataSession::Present`, call `GetEvaluationOrNull` for each screen.
-2. Skip a screen whose `Coverage` is Empty. Pass every other one to
-   `TryMakeWorldScreenSurface` with its presented pose.
+2. Call `TryMakeWorldScreenSurface` with the presented pose for every index below
+   `GetSurfaceCount`. The count is zero for a screen without opaque parts.
 3. When the records are uploaded, call `SetExternalInput` and then
    `RenderGraphActivation::Update` with the new `SceneShaderInputs::AnalyticSurfaces`.
    One update binds both. Until then keep drawing the previous pair. A capture
@@ -2567,8 +2567,10 @@ Limits:
 
 - Edges are infinite lines on parallel strips. Finite segments and corners are
   [#4223](https://github.com/The-Ludus-Project/Ludus/issues/4223).
-- A scene surface holds two openings. A construction with more is refused when
-  it is evaluated.
+- A scene surface holds two openings. The Editor gives every opaque interval of a
+  larger version 2 construction its own surface, and `Surface` names the one that
+  has the edge. A host does the same by filling `WorldScreen::IntervalSourceIds`.
+  Without those IDs the construction is refused.
 - Directions need a pose without shear or uneven scale. A mirrored pose is
   refused. Turn the entity instead.
 - The Editor uses authored poses. A playing Sequence does not move analytic
@@ -2734,7 +2736,10 @@ for (uint32 index = 0; index < resources.Edges.GetActiveCount(); ++index)
 }
 ```
 
-`GetActiveCount()` is the number of published records. `GetCount()` is the
+`HasProvider()` is false for a placeholder supplied by `UseEmpty` and true for a
+publication, including one with zero matches. A placeholder reserves revision
+zero in the GPU header. Rebuild the graph and update the runtime together
+before using this distinction. `GetActiveCount()` is the number of published records. `GetCount()` is the
 declared capacity, 16 here, and never a loop bound over the records. `Load`,
 `LoadWord` and the element accessors return zero at or beyond the active count,
 so unused records stay unreachable. **Shader API** and completion after
@@ -3031,8 +3036,8 @@ failed mapping edit the window and the drawn graph keep the last valid version.
 
 The viewport draws a World and its records together. After a World edit it keeps
 the previous image until the new scene and its records are both ready. If the
-edited World has no valid records, the input reads an empty set until you repair
-the problem, because the last valid records describe another World.
+mapping fails for the edited World, or the graph must be built again to read its
+records, the viewport keeps the last complete image until you repair that.
 
 ![The Extraction tab with a test provider's operation, target space, coverage and one element condition, which keeps three of the six elements from two sources](images/world-data-extraction.png)
 
@@ -3062,13 +3067,15 @@ renamed field. The confirmation lists what changes and
   sources on a second entity need [host packing](#pack-world-data-from-typed-host-values).
 - A vector field needs a vector source. The window does not combine three number
   properties into one vector.
-- The World axes are those of the Transform. A half-plane with **Flip Covered
-  Side** covers the opposite of its **World X axis**, so map `flipCoveredSide`
-  as well and negate the axis in the shader.
+- The World axes follow the Transform. Select **Analytic Surface** with
+  **Kind or shape → halfPlane** to map **World covered direction**. This
+  unit vector follows visibility through **Flip Covered Side**. Keep **World
+  X axis** for the unflipped axis. **World Y axis** gives the tangent.
 - **Evaluated Geometry** is the only provider. It lists the
   [boundaries of planar screens](#enumerate-the-boundaries-of-a-screen).
-- An installed player does not read `ludus.world-data.json`. The host publishes
-  its own records until [#4209](https://github.com/The-Ludus-Project/Ludus/issues/4209).
+- The [moving knife host](../architecture/rendering-workflows.md#reproduce-the-knife-in-an-installed-project)
+  declares the same mapping in C++. Loading the Editor's `ludus.world-data.json`
+  automatically in a player remains outside this workflow.
 - The browser Editor cannot reflect a struct, so it neither packs nor draws
   records.
 
@@ -7836,8 +7843,15 @@ one surface per screen with its entity identity and a new scene revision.
 Closest hit, direct visibility, both legs of an edge path and oriented edges
 then read the same evaluated openings. Cutters add no blockers.
 
-World composition cooks this evaluated surface into the existing LUSCN mask
-record. Installed hosts can consume that record or build the mask directly.
+World composition uses the existing LUSCN records. An uncut root uses
+an analytic plane. When a version 2 construction exceeds one mask, the
+Editor partitions the evaluated material into disjoint opaque intervals,
+one mask per interval. Each one is open outside its occupied interval.
+The whole list is published together. The first record keeps the entity
+identity. Further records use distinct IDs derived from the entity and
+interval ordinal. Use the construction paths for editing across topology
+changes. Installed hosts can consume all these records. The single-mask
+C++ function above still reports capacity when given more than two openings.
 The editable nodes stay in the World. Neither `.luscene.json` v1 nor finite
 mesh apertures change.
 
@@ -7940,6 +7954,10 @@ whose providers include `Analytic`:
 | `MeasureSceneDetectorSample(scene, inout queries, sampleIndex)` | Measure one sample. Launch a buffer-only pass of `LUDUS_DETECTOR_MAX_SAMPLES` work items |
 | `AddSceneDetectorSample(inout sum, sample)`, `FinishSceneDetectorCell(scene, detector, cellIndex, sum)` | Resolve a cell's samples into its record |
 | `GetSceneDetectorStatus(header)` | Whether a record holds a measurement, or why not |
+| `TrySelectDetectorKnife` | Match one three-vector record to a unique half-plane and set its bit in a mask initially zero. Rebuild the mask for every scene. |
+| `MeasureSelectedDetectorPoint` | As `MeasureSceneDetectorPoint`, with a final `edgeMask` argument. Bits count boundaries in surface order then local boundary order. All screens still block. |
+| `ApplySceneDetectorResponse` | After a custom point estimate, pass the detector, cell index, sample index within the cell and the sample by `inout` before accumulating. This preserves the calibrated response, including for unresolved cells. |
+| `HasOmittedDetectorEdges(header)` | Whether a measured result left out diffraction terms. The CPU cell and decoded GPU record expose `HasOmittedEdges`. |
 | `TryIntersectSceneDetector(detector, ray, out distanceWorld, out cellIndex)` | Find the cell under an inspection ray, for display |
 
 #### What a cell holds

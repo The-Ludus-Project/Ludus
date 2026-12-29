@@ -960,9 +960,10 @@ remains the only lifetime ledger.
 The Editor viewport applies the same rule to a scene and its records. Each
 extracted scene names the World state that it came from, and World Data packs
 that state. The next graph update binds both. While records upload, the
-viewport keeps the previous image with its own records. If the drawn graph
-refuses the new records, the changed World is drawn with an empty set, because
-the old records describe another World.
+viewport keeps the previous image with its own records. It also keeps that
+image while a mapping fails for the changed World, or until a graph that
+refuses the new records is built again, because the old records describe
+another World.
 
 | State | Held | Ends when |
 | --- | --- | --- |
@@ -1030,7 +1031,7 @@ is the first one.
 | [Snapshot imports](https://github.com/The-Ludus-Project/Ludus/issues/4408) | Two graphs, short buffers, activation changes, capture replay and upload bytes during motion |
 | [WD6 · Editor](https://github.com/The-Ludus-Project/Ludus/issues/4207) | Author, inspect, repair and reopen with Properties hidden |
 | [WD7 · Optical geometry](https://github.com/The-Ludus-Project/Ludus/issues/4208) | [Oriented half-plane, source and passive frame](../development/render-graph-authoring.md#resolve-world-optical-geometry) in the SDK and [Editor](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector) |
-| [WD8 · Moving knife](https://github.com/The-Ludus-Project/Ludus/issues/4209) | Editor and installed SDK controls with paired CPU and GPU evidence |
+| [WD8 · Moving knife](https://github.com/The-Ludus-Project/Ludus/issues/4209) | [Tagged half-planes and a passive detector](rendering-workflows.md#send-tagged-knife-edges-to-lusl) in the native Editor and [installed SDK](rendering-workflows.md#reproduce-the-knife-in-an-installed-project), with raw CPU and GPU comparisons |
 | [WD9 · Custom extraction](https://github.com/The-Ludus-Project/Ludus/issues/4210) | Replace a field mapping without changing consumers |
 | [WD10 · GPU preparation](https://github.com/The-Ludus-Project/Ludus/issues/4211) | [Share a prepared array across graphs and measure its cost](../development/render-graph-authoring.md#prepare-world-collections-on-the-gpu) |
 | [WD11 · Element extraction](https://github.com/The-Ludus-Project/Ludus/issues/4221) | Expand, transform and filter several elements per source while preserving ownership |

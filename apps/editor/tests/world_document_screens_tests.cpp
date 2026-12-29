@@ -2,13 +2,20 @@
 #include "internal/world_document_screens.h"
 #include "internal/world_planar_screen.h"
 #include "planar_screen_fixture.h"
+#include "virtual_detector_world.h"
 #include "world_data_fixture.h"
 
+#include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/world_boundaries.hpp>
 
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QSet>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <cstring>
 
 // Boundaries of authored screens as World Data rows (issue 4217).
 
@@ -17,6 +24,8 @@ namespace
 using namespace ludus::editor;
 using namespace ludus::editor::tests;
 using namespace Qt::StringLiterals;
+namespace renderer = ludus::graphics::renderer;
+using ludus::foundation::float32;
 using ludus::foundation::int32;
 using ludus::foundation::int64;
 using ludus::foundation::uint64;
@@ -138,6 +147,62 @@ TEST_CASE("A saved construction gives World Data its surviving edges", "[editor]
     fixture.SetSurface(fixture.World.Left, u"enabled"_s, false);
     fixture.RequireRefresh();
     CHECK(snapshot.ActiveCount == 0);
+}
+
+TEST_CASE("A turned screen with three slits lists the edges of its scene surfaces", "[editor][world-data][planar-csg]")
+{
+    constexpr int32 SLITS = 3;
+    constexpr float32 TOLERANCE_METRES = 0.000001F;
+    ScreenFixture fixture;
+    QJsonObject screen = MakeSlitConstruction();
+    screen.insert(u"version"_s, SCREEN_ARRAY_VERSION);
+    screen.insert(u"angleDegrees"_s, 30);
+    QJsonArray nodes = screen.value(u"nodes"_s).toArray();
+    for (qsizetype index = 0; index < nodes.size(); ++index)
+    {
+        QJsonObject node = nodes.at(index).toObject();
+        if (node.value(u"operation"_s) == u"linearArray"_s)
+        {
+            node.insert(u"count"_s, SLITS);
+            nodes.replace(index, node);
+        }
+    }
+    screen.insert(u"nodes"_s, nodes);
+    fixture.SetSurface(fixture.World.Left, WORLD_PLANAR_SCREEN, screen);
+    fixture.SetSurface(fixture.World.Right, u"enabled"_s, false);
+    fixture.RequireRefresh();
+    const WorldDataSnapshot& snapshot = fixture.Preview.GetSnapshot();
+    REQUIRE(snapshot.ActiveCount == 2 * SLITS);
+
+    const RenderScene scene = LoadScene(fixture.World.Document);
+    REQUIRE(scene.AnalyticSurfaces.size() == SLITS + 1);
+    const QByteArray entity = fixture.World.Left.toUtf8();
+    const renderer::EvaluatedWorldScreen* evaluationOrNull = fixture.Screens.GetProvider().GetEvaluationOrNull(
+        {entity.constData(), static_cast<ludus::foundation::usize>(entity.size())});
+    REQUIRE(evaluationOrNull != nullptr);
+    int64 row = 0;
+    for (const PreviewAnalyticSurface& shown : scene.AnalyticSurfaces)
+    {
+        renderer::AnalyticSurface surface;
+        surface.SourceId = shown.SourceId;
+        surface.Kind = shown.Kind;
+        surface.Mask = shown.Mask;
+        surface.ShapeToWorld = shown.ShapeToWorld;
+        for (ludus::foundation::uint32 index = 0; index < renderer::GetAnalyticEdgeCount(surface); ++index, ++row)
+        {
+            renderer::AnalyticEdge edge;
+            REQUIRE(renderer::TryGetAnalyticEdge({&surface, 1}, 0, index, edge) == true);
+            const renderer::WorldBoundary& boundary =
+                evaluationOrNull->Boundaries[static_cast<ludus::foundation::usize>(row)];
+            CHECK(boundary.SourceId == shown.SourceId);
+            CHECK(boundary.BoundaryId == edge.BoundaryId);
+            std::array<float32, 2> origin{};
+            std::memcpy(origin.data(), snapshot.Bytes.constData() + row * snapshot.Stride, sizeof(origin));
+            CHECK(qAbs(origin[0] - static_cast<float32>(edge.PointWorld.X)) < TOLERANCE_METRES);
+            CHECK(qAbs(origin[1] - static_cast<float32>(edge.PointWorld.Y)) < TOLERANCE_METRES);
+        }
+    }
+    CHECK(row == snapshot.ActiveCount);
 }
 
 TEST_CASE("Half-planes and unbounded planes give one edge and none", "[editor][world-data][analytic-surface]")

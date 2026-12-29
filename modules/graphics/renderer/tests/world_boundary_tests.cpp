@@ -170,6 +170,10 @@ void RequireVisibilityEdges(const Fixture& fixture, const data::WorldDataRecords
     for (usize row = 0; row < owners.GetSize(); ++row)
     {
         CHECK(fixture.World.Boundaries.CheckOwner(owners[row]) == WorldBoundaryLookup::Found);
+        const renderer::EvaluatedWorldScreen* evaluationOrNull =
+            fixture.World.Boundaries.GetEvaluationOrNull(owners[row].Entity.View());
+        REQUIRE(evaluationOrNull != nullptr);
+        CHECK(evaluationOrNull->Boundaries[owners[row].Boundary].Key == owners[row].Key);
         bool isFound = false;
         for (uint32 surface = 0; surface < surfaces.GetSize(); ++surface)
         {
@@ -185,7 +189,6 @@ void RequireVisibilityEdges(const Fixture& fixture, const data::WorldDataRecords
                     RequireNear(packed.OriginWorld, edge.PointWorld);
                     RequireNear(packed.DirectionWorld, edge.TangentWorld);
                     RequireNear(packed.CoveredDirectionWorld, edge.OpaqueSideWorld);
-                    CHECK(owners[row].Boundary == i);
                     isFound = true;
                 }
             }
@@ -372,7 +375,7 @@ TEST_CASE("Count, width and spacing edits change lines without changing membersh
     CHECK(single.GetActiveCount() == EDGE_CAPACITY - 2);
     RequireVisibilityEdges(fixture, single);
 
-    // Visibility cannot hold more openings, so neither may the records.
+    // One surface cannot hold more openings, so neither may the records of a host that supplies no further IDs.
     entity.Screen.Nodes[COPIES].Count = 3;
     fixture.Commit("screen", data::WorldChangeKind::Component);
     CHECK(fixture.PresentFailure().Status == data::WorldDataStatus::Limit);
@@ -384,6 +387,80 @@ TEST_CASE("Count, width and spacing edits change lines without changing membersh
     fixture.Declaration.Elements.MaxElements = EDGE_CAPACITY - 1;
     data::WorldDataError error;
     REQUIRE(fixture.Session.Replace(0, fixture.Declaration, error) == data::WorldDataStatus::Ready);
+    CHECK(fixture.PresentFailure().Status == data::WorldDataStatus::Limit);
+}
+
+TEST_CASE("A screen with more openings than one mask lists every edge of its surfaces", "[renderer][world-boundaries]")
+{
+    constexpr usize COPIES = 2;
+    constexpr usize SLITS = 3;
+    constexpr usize INTERVALS = SLITS + 1;
+    constexpr uint64 FIRST_INTERVAL_ID = 100;
+    constexpr float32 ANGLE = 0.5F;
+    Fixture fixture;
+    ScreenEntity& entity = fixture.World.Add("screen");
+    SetDoubleSlit(entity);
+    entity.Position = {0.5F, 0.25F, 2};
+    entity.Angle = 1;
+    for (usize i = 0; i < INTERVALS; ++i)
+    {
+        entity.Screen.IntervalSourceIds.Add(FIRST_INTERVAL_ID + i);
+    }
+    const auto edit = [&fixture]() {
+        fixture.Commit("screen", data::WorldChangeKind::Component);
+        return fixture.Present();
+    };
+    fixture.Activate();
+    data::WorldDataCapture pair;
+    REQUIRE(pair.TryCopy(fixture.Present()) == true);
+    REQUIRE(pair.GetRecords().GetActiveCount() == renderer::MAX_ANALYTIC_EDGES);
+    CHECK(fixture.MakeSurfaces().GetSize() == 1);
+
+    // Two openings fit one surface. The third gives each opaque interval its own, and the first copies keep their keys.
+    entity.Screen.Nodes[COPIES].Count = SLITS;
+    const data::WorldDataRecords split = edit();
+    REQUIRE(split.GetActiveCount() == 2 * SLITS);
+    CHECK(split.Elements[0].Key == pair.GetRecords().Elements[0].Key);
+    RequireVisibilityEdges(fixture, split);
+    Array<renderer::AnalyticSurface> surfaces = fixture.MakeSurfaces();
+    REQUIRE(surfaces.GetSize() == INTERVALS);
+    for (usize i = 0; i < INTERVALS; ++i)
+    {
+        CHECK(surfaces[i].SourceId == FIRST_INTERVAL_ID + i);
+    }
+
+    // Visibility opens exactly between the listed edges.
+    entity.Position = {0, 0, 0};
+    entity.Angle = 0;
+    fixture.Commit("screen", data::WorldChangeKind::Placement);
+    const data::WorldDataRecords placed = fixture.Present();
+    surfaces = fixture.MakeSurfaces();
+    constexpr float64 STEP = 0.001;
+    for (usize row = 0; row < placed.GetActiveCount(); ++row)
+    {
+        const Edge edge = ReadEdge(placed, row);
+        const float64 x = static_cast<float64>(edge.OriginWorld.X);
+        const float64 covered = static_cast<float64>(edge.CoveredDirectionWorld.X);
+        CHECK(IsBlocked(surfaces, x + STEP * covered) == true);
+        CHECK(IsBlocked(surfaces, x - STEP * covered) == false);
+    }
+
+    // A common angle turns the edges and the surfaces together, inside the entity's pose.
+    entity.Position = {0.5F, 0.25F, 2};
+    entity.Angle = 1;
+    const float32 cosine = math::Cos(ANGLE);
+    const float32 sine = math::Sin(ANGLE);
+    entity.Screen.ScreenToEntity.Columns[0] = {cosine, sine, 0};
+    entity.Screen.ScreenToEntity.Columns[1] = {-sine, cosine, 0};
+    const data::WorldDataRecords turned = edit();
+    REQUIRE(turned.GetActiveCount() == 2 * SLITS);
+    const float64 angle = static_cast<float64>(entity.Angle + ANGLE);
+    RequireNear(ReadEdge(turned, 0).DirectionWorld, {-math::Sin(angle), math::Cos(angle), 0});
+    RequireVisibilityEdges(fixture, turned);
+
+    // Every interval needs an ID.
+    entity.Screen.IntervalSourceIds.Resize(INTERVALS - 1);
+    fixture.Commit("screen", data::WorldChangeKind::Component);
     CHECK(fixture.PresentFailure().Status == data::WorldDataStatus::Limit);
 }
 

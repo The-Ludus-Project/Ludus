@@ -160,6 +160,7 @@ VirtualDetectorStatus AddEdgeField(const DetectorScene& scene,
                                    const AnalyticEdge& edge,
                                    math::Vector3d receiverWorld,
                                    DetectorSample& inoutSample,
+                                   bool isSelected,
                                    bool& outIsStraightPathClear,
                                    DetectorPaths* pathsOrNull) noexcept
 {
@@ -175,11 +176,16 @@ VirtualDetectorStatus AddEdgeField(const DetectorScene& scene,
     {
         return VirtualDetectorStatus::EdgePlane;
     }
+    outIsStraightPathClear = math::Abs(field.AngleDifference) <= math::kPi;
+    if (isSelected == false)
+    {
+        inoutSample.HasOmittedEdges = true;
+        return VirtualDetectorStatus::Measured;
+    }
     if (source.IsPlaneWave == false && field.DistanceWavenumber < LUDUS_DETECTOR_MINIMUM_DISTANCE_WAVENUMBER)
     {
         return VirtualDetectorStatus::NearEdge;
     }
-    outIsStraightPathClear = math::Abs(field.AngleDifference) <= math::kPi;
     const float64 scaleWorld =
         math::Max(math::Max(MeasureCoordinateScale(receiverWorld), MeasureCoordinateScale(field.PointWorld)),
                   source.IsPlaneWave == true ? 0 : MeasureCoordinateScale(sourceWorld));
@@ -241,6 +247,7 @@ MeasurePoint(const DetectorScene& scene, math::Vector3d receiverWorld, DetectorP
                   source.IsPlaneWave == true ? 0 : MeasureCoordinateScale(GetSourceVector(source)));
     DetectorSample result;
     result.IsDirectVisible = true;
+    uint32 edgeMask = scene.EdgeMask;
     for (uint32 index = 0; index < scene.Surfaces.GetSize(); ++index)
     {
         const uint32 edgeCount = GetAnalyticEdgeCount(scene.Surfaces[index]);
@@ -254,7 +261,9 @@ MeasurePoint(const DetectorScene& scene, math::Vector3d receiverWorld, DetectorP
                 return MakeUnresolved(VirtualDetectorStatus::EdgePlane);
             }
             bool isClear = false;
-            const VirtualDetectorStatus status = AddEdgeField(scene, edge, receiverWorld, result, isClear, pathsOrNull);
+            const VirtualDetectorStatus status =
+                AddEdgeField(scene, edge, receiverWorld, result, (edgeMask & 1U) != 0, isClear, pathsOrNull);
+            edgeMask >>= 1U;
             if (status != VirtualDetectorStatus::Measured)
             {
                 return MakeUnresolved(status);
@@ -352,6 +361,7 @@ VirtualDetectorCell MeasureCell(const DetectorScene& scene, uint32 cellIndex, De
     cell.RelativePower = samples > 1 ? power / sensitivity : MeasurePower(center.Field);
     cell.IsDirectVisible = center.IsDirectVisible;
     cell.HasBlockedPath = hasBlockedPath;
+    cell.HasOmittedEdges = center.HasOmittedEdges;
     return cell;
 }
 uint32 ReadWord(BorrowedView<const uint8> bytes, usize word) noexcept
@@ -649,10 +659,13 @@ Status MeasureVirtualDetector(const RenderGraphSceneDescription& scene,
 {
     return MeasureVirtualDetectorPaths(scene, byteBudget, outCells, {});
 }
-Status MeasureVirtualDetectorPaths(const RenderGraphSceneDescription& scene,
-                                   usize byteBudget,
-                                   BorrowedView<VirtualDetectorCell> outCells,
-                                   BorrowedView<DetectorPaths> outPaths) noexcept
+namespace
+{
+Status MeasureCells(const RenderGraphSceneDescription& scene,
+                    usize byteBudget,
+                    BorrowedView<VirtualDetectorCell> outCells,
+                    BorrowedView<DetectorPaths> outPaths,
+                    uint32 edgeMask) noexcept
 {
     if (outPaths.IsValid() == false || (outPaths.IsEmpty() == false && outPaths.GetSize() != outCells.GetSize()) ||
         scene.Inputs.DetectorOrNull == nullptr ||
@@ -678,6 +691,7 @@ Status MeasureVirtualDetectorPaths(const RenderGraphSceneDescription& scene,
         .Surfaces = scene.Inputs.AnalyticSurfaces,
         .Detector = *scene.Inputs.DetectorOrNull,
         .Source = ResolveVirtualDetectorSource(scene.Inputs),
+        .EdgeMask = edgeMask,
     };
     for (usize index = 0; index < outCells.GetSize(); ++index)
     {
@@ -689,6 +703,21 @@ Status MeasureVirtualDetectorPaths(const RenderGraphSceneDescription& scene,
         outCells[index] = MeasureCell(frozen, static_cast<uint32>(index), pathsOrNull);
     }
     return Status::Ready;
+}
+} // namespace
+Status MeasureVirtualDetectorPaths(const RenderGraphSceneDescription& scene,
+                                   usize byteBudget,
+                                   BorrowedView<VirtualDetectorCell> outCells,
+                                   BorrowedView<DetectorPaths> outPaths) noexcept
+{
+    return MeasureCells(scene, byteBudget, outCells, outPaths, ~uint32{0});
+}
+Status MeasureSelectedDetectorEdges(const RenderGraphSceneDescription& scene,
+                                    usize byteBudget,
+                                    uint32 edgeMask,
+                                    BorrowedView<VirtualDetectorCell> outCells) noexcept
+{
+    return MeasureCells(scene, byteBudget, outCells, {}, edgeMask);
 }
 bool TryDecodeVirtualDetectorRecord(BorrowedView<const uint8> bytes, VirtualDetectorRecord& outRecord) noexcept
 {
@@ -725,6 +754,7 @@ bool TryDecodeVirtualDetectorRecord(BorrowedView<const uint8> bytes, VirtualDete
                                  ReadFloat(bytes, POSITION + 2)};
     record.Cell.DiffractedField = {ReadFloat(bytes, DIFFRACTED), ReadFloat(bytes, DIFFRACTED + 1)};
     record.Cell.IsDirectVisible = (header & LUDUS_DETECTOR_HEADER_DIRECT) != 0;
+    record.Cell.HasOmittedEdges = (header & LUDUS_DETECTOR_HEADER_OMITTED) != 0;
     record.Cell.HasBlockedPath = (header & LUDUS_DETECTOR_HEADER_BLOCKED) != 0;
     const uint32 extent = ReadWord(bytes, POSITION + HEADER_LANE);
     record.Columns = extent & LUDUS_DETECTOR_EXTENT_MASK;

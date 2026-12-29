@@ -27,8 +27,11 @@ constexpr StaticArray<std::string_view, 1> SCREEN_COMPONENTS{{"analyticSurface"}
 }
 
 /// Read the shape of enabled Analytic Surface values.
-[[nodiscard]] WorldDataStatus
-ReadShape(const QJsonObject& values, const QJsonValue& construction, renderer::WorldScreen& inoutScreen)
+[[nodiscard]] WorldDataStatus ReadShape(const QString& key,
+                                        const QJsonObject& values,
+                                        const QJsonValue& construction,
+                                        const WorldPlanarScreens& accepted,
+                                        renderer::WorldScreen& inoutScreen)
 {
     const QString shape = values.value(QStringLiteral("shape")).toString();
     QString error;
@@ -48,17 +51,30 @@ ReadShape(const QJsonObject& values, const QJsonValue& construction, renderer::W
     }
     else if (IsWorldPlanarMask(values) == true)
     {
-        WorldPlanarConstruction authored;
-        if (ReadWorldPlanarConstruction(construction.toObject(), authored, error) == false)
+        const QJsonObject screen = construction.toObject();
+        geometry::PlanarConstruction authored;
+        if (ReadWorldPlanarConstruction(screen, inoutScreen.Nodes, authored, error) == false)
         {
             return WorldDataStatus::InvalidValue;
         }
         inoutScreen.Kind = renderer::WorldScreenKind::Construction;
-        inoutScreen.Nodes = Move(authored.Nodes);
+        inoutScreen.ScreenToEntity = GetScreenToEntity(screen);
         inoutScreen.Root = authored.Root;
         inoutScreen.IsStrictSlitScreen = authored.IsStrictSlitScreen;
-        inoutScreen.MaxInstances = WORLD_PLANAR_SCREEN_INSTANCES;
-        inoutScreen.MaxBytes = WORLD_PLANAR_SCREEN_BYTES;
+        inoutScreen.MaxInstances = authored.MaxInstances;
+        inoutScreen.MaxBytes = authored.MaxBytes;
+        // The scene draws one surface per opaque interval when one mask cannot hold the openings.
+        WorldScreenMasks masks;
+        if (ReadWorldPlanarScreen(construction, accepted, masks, error) == true && masks.size() > 1)
+        {
+            for (qsizetype interval = 0; interval < masks.size(); ++interval)
+            {
+                if (inoutScreen.IntervalSourceIds.TryAdd(ComputeScreenIntervalSourceId(key, interval)) == false)
+                {
+                    return WorldDataStatus::OutOfMemory;
+                }
+            }
+        }
     }
     return WorldDataStatus::Ready;
 }
@@ -102,7 +118,7 @@ WorldDataStatus WorldDocumentScreens::ReadScreen(std::string_view entity, render
             return WorldDataStatus::Ready;
         }
         outScreen.IsCoveredSideFlipped = values.value(QStringLiteral("flipCoveredSide")).toBool();
-        return ReadShape(values, values.value(WORLD_PLANAR_SCREEN), outScreen);
+        return ReadShape(key, values, values.value(WORLD_PLANAR_SCREEN), document.GetPlanarScreens(), outScreen);
     }
     // A project schema names its component and properties in the preview descriptor.
     const QJsonObject binding = mWorld.GetAnalyticSurfaceBinding();
@@ -122,7 +138,7 @@ WorldDataStatus WorldDocumentScreens::ReadScreen(std::string_view entity, render
         outScreen.Kind = renderer::WorldScreenKind::Absent;
         return WorldDataStatus::Ready;
     }
-    return ReadShape(values, QJsonValue(QJsonValue::Undefined), outScreen);
+    return ReadShape(key, values, QJsonValue(QJsonValue::Undefined), document.GetPlanarScreens(), outScreen);
 }
 
 void WorldDocumentScreens::Reset()

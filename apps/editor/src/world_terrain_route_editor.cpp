@@ -1,5 +1,8 @@
 #include "internal/world_terrain_route_editor.h"
 
+#include "internal/world_settlement_editor.h"
+#include "internal/world_settlements.h"
+
 #include <ludus/foundation/math/scalar.hpp>
 
 #include <QAction>
@@ -229,7 +232,8 @@ WorldTerrainRouteEditor::WorldTerrainRouteEditor(QWidget* parent)
       mClass(MakeClassChoice(mRows, QStringLiteral("worldTerrainRouteClass"), QStringLiteral("Class"))),
       mLocked(new QCheckBox(QStringLiteral("Keep when proposing"), mRows)), mRemove(new QPushButton(mRows)),
       mReport(new QLabel(mRows)), mRepair(new QPushButton(QStringLiteral("Change a rule…"), mRows)),
-      mRepairMenu(new QMenu(this)), mShowRules(new QCheckBox(QStringLiteral("Edit road and trail rules"), mRows)),
+      mRepairMenu(new QMenu(this)), mSettlement(new WorldSettlementEditor(mRows)),
+      mShowRules(new QCheckBox(QStringLiteral("Edit road and trail rules"), mRows)),
       mRulesClass(MakeClassChoice(mRows, QStringLiteral("worldTerrainRouteRulesClass"), QStringLiteral("Rules for"))),
       mCrossing(new QComboBox(mRows)), mRestoreRules(new QPushButton(QStringLiteral("Restore default rules"), mRows))
 {
@@ -276,6 +280,16 @@ WorldTerrainRouteEditor::WorldTerrainRouteEditor(QWidget* parent)
     mLocked->setObjectName(QStringLiteral("worldTerrainRouteLocked"));
     mForm->addRow(mLocked);
     mRemove->setObjectName(QStringLiteral("worldTerrainRouteRemove"));
+    mForm->addRow(mSettlement);
+    connect(mSettlement, &WorldSettlementEditor::SelectionChanged, this, &WorldTerrainRouteEditor::LinesChanged);
+    connect(mSettlement, &WorldSettlementEditor::Edited, this, [this](const SettlementSettings& settings) {
+        const Entry selected = getSelected();
+        if (selected.Kind == EntryKind::Place)
+        {
+            mSettings.Places[selected.Index].Settlement = settings;
+            markEdited(selected);
+        }
+    });
     mForm->addRow(mRemove);
     mShowRules->setObjectName(QStringLiteral("worldTerrainRouteShowRules"));
     mForm->addRow(mShowRules);
@@ -446,9 +460,45 @@ QList<QList<math::Vector3>> WorldTerrainRouteEditor::CollectLines() const
         if (report.Id == getSelectedId())
         {
             linesMesh.append(report.SelectedLinesMesh);
+            for (const SettlementParcel& parcel : report.Settlement.Parcels)
+            {
+                if (parcel.Number == mSettlement->GetParcelNumber() && parcel.LinesMesh.isEmpty() == false)
+                {
+                    QList<math::Vector3> highlight = parcel.LinesMesh.first();
+                    for (math::Vector3& positionMesh : highlight)
+                    {
+                        positionMesh.Y += 0.5F;
+                    }
+                    linesMesh.append(highlight);
+                    if (parcel.PathMesh.isEmpty() == false)
+                    {
+                        linesMesh.append(parcel.PathMesh);
+                    }
+                }
+            }
         }
     }
     return linesMesh;
+}
+
+QString WorldTerrainRouteEditor::DescribeSettlement() const
+{
+    const TerrainRouteReport* reportOrNull = findReport(getSelectedId());
+    if (IsPlanning() == false || reportOrNull == nullptr || mPendingMessage.isEmpty() == false ||
+        reportOrNull->Settlement.Parcels.isEmpty() == true)
+    {
+        return {};
+    }
+    const SettlementPlan& plan = reportOrNull->Settlement;
+    for (const SettlementParcel& parcel : plan.Parcels)
+    {
+        if (parcel.Number == mSettlement->GetParcelNumber())
+        {
+            const QString state = parcel.Conflict.isEmpty() == true ? DescribeUse(parcel.Use) : parcel.Conflict;
+            return QStringLiteral("%1 · %2 · %3").arg(DescribeParcel(parcel.Number), state, plan.Summary);
+        }
+    }
+    return plan.Summary;
 }
 
 bool WorldTerrainRouteEditor::IsPlacing() const
@@ -692,8 +742,10 @@ void WorldTerrainRouteEditor::rebuildList(const Entry& selected)
         const terrain::TerrainRouteNode& nodeMesh = mSettings.Places[index].NodeMesh;
         const bool isKeptJunction =
             nodeMesh.Kind == terrain::TerrainRouteNodeKind::Junction && nodeMesh.IsLocked == true;
-        mList->addItem(DescribeTerrainRoutePlace(mSettings, nodeMesh.Id) +
-                       (isKeptJunction == true ? QStringLiteral(" · kept") : QString{}));
+        mList->addItem(
+            DescribeTerrainRoutePlace(mSettings, nodeMesh.Id) +
+            (mSettings.Places[index].Settlement.IsEnabled == true ? QStringLiteral(" · settlement") : QString{}) +
+            (isKeptJunction == true ? QStringLiteral(" · kept") : QString{}));
         mEntries.append({ .Kind = EntryKind::Place, .Index = index });
     }
     for (qsizetype index = 0; index < mSettings.Routes.size(); ++index)
@@ -735,6 +787,22 @@ void WorldTerrainRouteEditor::updateFields()
     const bool isJunction =
         isPlace == true && mSettings.Places[selected.Index].NodeMesh.Kind == terrain::TerrainRouteNodeKind::Junction;
     const math::Vector2* positionOrNull = findPosition(selected);
+    mForm->setRowVisible(mSettlement, isPlace == true && isJunction == false);
+    if (isPlace == true && isJunction == false)
+    {
+        const TerrainRoutePlace& place = mSettings.Places[selected.Index];
+        SettlementSettings settings = place.Settlement;
+        if (settings.IsEnabled == false)
+        {
+            settings.CentreMesh = place.NodeMesh.PositionMetres;
+        }
+        const TerrainRouteReport* reportOrNull = findReport(place.NodeMesh.Id);
+        mSettlement->ShowAnchor(place.NodeMesh.Id,
+                                settings,
+                                reportOrNull == nullptr || mPendingMessage.isEmpty() == false
+                                    ? SettlementPlan{}
+                                    : reportOrNull->Settlement);
+    }
     mForm->setRowVisible(mName, isPlace);
     mForm->setRowVisible(mPositionX, positionOrNull != nullptr);
     mForm->setRowVisible(mPositionZ, positionOrNull != nullptr);
@@ -794,6 +862,10 @@ void WorldTerrainRouteEditor::updateFields()
     mRemove->setText(attached == 0   ? QStringLiteral("Remove")
                      : attached == 1 ? QStringLiteral("Remove with its route")
                                      : QStringLiteral("Remove with its %1 routes").arg(attached));
+    if (isPlace == true && mSettings.Places[selected.Index].Settlement.IsEnabled == true)
+    {
+        mRemove->setText(QStringLiteral("Remove gate, settlement and %1 routes").arg(attached));
+    }
     const QSignalBlocker lockBlocker(mLocked);
     if (isRoute == true)
     {

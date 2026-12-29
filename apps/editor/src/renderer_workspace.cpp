@@ -7590,6 +7590,7 @@ void RendererWorkspace::ServicePreview()
                         setExtractionProblem({});
                         extraction.ContentRevision = mPreviewRevision;
                         extraction.SequenceRevision = sequenceRevision;
+                        syncWorldDataPoses(extraction.Scene);
                         sendWorldData();
                         preview.SetExtraction(extraction);
                         hasUpdatedInputs = true;

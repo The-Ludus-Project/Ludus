@@ -521,6 +521,8 @@ struct RenderScene final
 /// The stable nonzero source identity RenderScene::Load gives the light, luminaire or object of World entity key
 /// entityKey (WorldDocument::GetEntityKey).
 [[nodiscard]] foundation::uint64 ComputeRenderSceneSourceId(const QString& entityKey);
+/// Source identity of one surface of a screen that needs several. The first keeps ComputeRenderSceneSourceId.
+[[nodiscard]] foundation::uint64 ComputeScreenIntervalSourceId(const QString& entityKey, qsizetype interval);
 /// Mesh-local positions of scene mesh meshIndex, from the cooked Definition when the scene has one and from the
 /// authored PreviewMesh otherwise. meshIndex must index scene.Meshes; the view borrows the scene's storage.
 [[nodiscard]] foundation::BorrowedView<const foundation::math::Vector3>

@@ -5,6 +5,8 @@
 
 #include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/transform.hpp>
 
 #include <ludus/content/identity_records/world_query.h>
 #include <ludus/content/scene_format/planar_mask.h>
@@ -89,6 +91,13 @@ public:
         Add(std::bit_cast<uint64>(number));
     }
 
+    void Add(math::Vector3 value) noexcept
+    {
+        Add(static_cast<float64>(value.X));
+        Add(static_cast<float64>(value.Y));
+        Add(static_cast<float64>(value.Z));
+    }
+
     void Add(const Digest& digest) noexcept
     {
         (void)mHasher.Add(digest.Data);
@@ -120,6 +129,11 @@ private:
     WordHasher hasher(DigestKind::Revision);
     hasher.Add(static_cast<uint64>(screen.Kind));
     hasher.Add(screen.SourceId);
+    for (const math::Vector3 column : screen.ScreenToEntity.Columns)
+    {
+        hasher.Add(column);
+    }
+    hasher.Add(screen.ScreenToEntity.Translation);
     if (screen.Kind == WorldScreenKind::HalfPlane)
     {
         hasher.Add(uint64{screen.IsCoveredSideFlipped == true ? 1U : 0U});
@@ -140,6 +154,11 @@ private:
         hasher.Add(uint64{screen.IsStrictSlitScreen == true ? 1U : 0U});
         hasher.Add(uint64{screen.MaxInstances});
         hasher.Add(uint64{screen.MaxBytes});
+        hasher.Add(uint64{screen.IntervalSourceIds.GetSize()});
+        for (const uint64 id : screen.IntervalSourceIds)
+        {
+            hasher.Add(id);
+        }
         for (const geometry::PlanarNode& node : screen.Nodes)
         {
             hasher.Add(node.Id);
@@ -236,12 +255,90 @@ private:
     return true;
 }
 
+/// Append the lines of one mask with their provenance.
+/// @param inoutLine Next boundary of the region, in the order of the masks.
+[[nodiscard]] bool TryAddBoundaries(const WorldScreen& screen,
+                                    const geometry::PlanarRegion& region,
+                                    const PlanarMask& mask,
+                                    uint64 sourceId,
+                                    usize& inoutLine,
+                                    EvaluatedWorldScreen& inoutEvaluation) noexcept
+{
+    const format::PlanarMaskBoundaries packed = format::GetPlanarMaskBoundaries(mask);
+    LUDUS_ASSERT(inoutLine + packed.Count <= region.Boundaries.GetSize());
+    for (uint32 index = 0; index < packed.Count; ++index)
+    {
+        const geometry::PlanarBoundary& line = region.Boundaries[inoutLine];
+        ++inoutLine;
+        WorldBoundary boundary;
+        boundary.SourceId = sourceId;
+        boundary.BoundaryId = index + (packed.IsOpenBelow == true ? 1U : 0U);
+        boundary.BoundaryLocal = packed.ValuesLocal[index];
+        boundary.IsOpaqueAbove = line.OccupiedSide == PlanarSide::Positive;
+        boundary.FirstSource = inoutEvaluation.Sources.GetSize();
+        bool hasMemory = true;
+        for (usize i = 0; hasMemory == true && i < line.SourceCount; ++i)
+        {
+            hasMemory = TryAddSource(screen, region, region.Sources[line.FirstSource + i], inoutEvaluation);
+        }
+        if (hasMemory == false || TryCombineKeys(inoutEvaluation, boundary) == false ||
+            inoutEvaluation.Boundaries.TryAdd(boundary) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Give every opaque interval a mask of its own.
+[[nodiscard]] GeometryStatus SplitIntervals(const WorldScreen& screen,
+                                            const geometry::PlanarRegion& region,
+                                            EvaluatedWorldScreen& outEvaluation,
+                                            geometry::GeometryDiagnostic& outDiagnostic) noexcept
+{
+    const usize count = region.Intervals.GetSize();
+    if (count > screen.IntervalSourceIds.GetSize() || count > MAX_ANALYTIC_SURFACES)
+    {
+        const usize limit = math::Min(screen.IntervalSourceIds.GetSize(), usize{MAX_ANALYTIC_SURFACES});
+        outDiagnostic =
+        {
+            .Code = GeometryStatus::CapacityExceeded,
+            .SourceElement = screen.Root,
+            .Property = "Intervals",
+            .RangeStart = static_cast<float64>(count),
+            .RangeEnd = static_cast<float64>(limit),
+        };
+        return outDiagnostic.Code;
+    }
+    for (const geometry::PlanarInterval& interval : region.Intervals)
+    {
+        const PlanarMask mask = MakePlanarIntervalMask(interval);
+        if (format::FindPlanarMaskProblem(mask).Error != PlanarMaskError::None)
+        {
+            outDiagnostic =
+            {
+                .Code = GeometryStatus::OutOfRange,
+                .SourceElement = screen.Root,
+                .Property = "Coordinate",
+                .RangeStart = interval.Lower.U,
+                .RangeEnd = interval.Upper.U,
+            };
+            return outDiagnostic.Code;
+        }
+        if (outEvaluation.IntervalMasks.TryAdd(mask) == false)
+        {
+            return GeometryStatus::OutOfMemory;
+        }
+    }
+    return GeometryStatus::Success;
+}
+
 [[nodiscard]] GeometryStatus EvaluateConstruction(const WorldScreen& screen,
                                                   EvaluatedWorldScreen& outEvaluation,
-                                                  geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+                                                  geometry::GeometryDiagnostic& outDiagnostic) noexcept
 {
     geometry::PlanarRegion region;
-    const geometry::PlanarConstruction construction =
+    geometry::PlanarConstruction construction =
     {
         .Nodes = {screen.Nodes.GetData(), screen.Nodes.GetSize()},
         .Root = screen.Root,
@@ -249,7 +346,18 @@ private:
         .MaxBytes = screen.MaxBytes,
         .IsStrictSlitScreen = screen.IsStrictSlitScreen,
     };
-    const GeometryStatus status = TryEvaluatePlanarScreen(construction, outEvaluation.Mask, region, diagnosticOrNull);
+    GeometryStatus status = TryEvaluatePlanarScreen(construction, outEvaluation.Mask, region, &outDiagnostic);
+    if (status == GeometryStatus::CapacityExceeded && screen.IntervalSourceIds.IsEmpty() == false)
+    {
+        // One mask cannot hold the openings. Any other exceeded budget fails here again.
+        outDiagnostic = {};
+        construction.ShouldCheckFloat32 = true;
+        status = geometry::TryEvaluatePlanarRegion(construction, region, &outDiagnostic);
+        if (status == GeometryStatus::Success)
+        {
+            status = SplitIntervals(screen, region, outEvaluation, outDiagnostic);
+        }
+    }
     if (status != GeometryStatus::Success)
     {
         return status;
@@ -260,37 +368,34 @@ private:
             region.Intervals.IsEmpty() == true ? WorldScreenCoverage::Empty : WorldScreenCoverage::Full;
         return GeometryStatus::Success;
     }
-    const format::PlanarMaskBoundaries packed = format::GetPlanarMaskBoundaries(outEvaluation.Mask);
-    LUDUS_ASSERT(packed.Count == region.Boundaries.GetSize());
-    for (uint32 index = 0; index < packed.Count; ++index)
+    usize line = 0;
+    bool hasMemory = true;
+    if (outEvaluation.IntervalMasks.IsEmpty() == true)
     {
-        const geometry::PlanarBoundary& line = region.Boundaries[index];
-        WorldBoundary boundary;
-        boundary.BoundaryId = index + (packed.IsOpenBelow == true ? 1U : 0U);
-        boundary.BoundaryLocal = packed.ValuesLocal[index];
-        boundary.IsOpaqueAbove = line.OccupiedSide == PlanarSide::Positive;
-        boundary.FirstSource = outEvaluation.Sources.GetSize();
-        bool hasMemory = true;
-        for (usize i = 0; hasMemory == true && i < line.SourceCount; ++i)
-        {
-            hasMemory = TryAddSource(screen, region, region.Sources[line.FirstSource + i], outEvaluation);
-        }
-        if (hasMemory == false || TryCombineKeys(outEvaluation, boundary) == false ||
-            outEvaluation.Boundaries.TryAdd(boundary) == false)
-        {
-            return GeometryStatus::OutOfMemory;
-        }
+        hasMemory = TryAddBoundaries(screen, region, outEvaluation.Mask, screen.SourceId, line, outEvaluation);
     }
+    for (usize i = 0; hasMemory == true && i < outEvaluation.IntervalMasks.GetSize(); ++i)
+    {
+        const PlanarMask mask = outEvaluation.IntervalMasks[i];
+        hasMemory = TryAddBoundaries(screen, region, mask, screen.IntervalSourceIds[i], line, outEvaluation);
+    }
+    if (hasMemory == false)
+    {
+        return GeometryStatus::OutOfMemory;
+    }
+    LUDUS_ASSERT(line == region.Boundaries.GetSize());
     outEvaluation.Coverage = WorldScreenCoverage::Partial;
     return GeometryStatus::Success;
 }
 
-[[nodiscard]] GeometryStatus EvaluateMask(const PlanarMask& mask, EvaluatedWorldScreen& outEvaluation) noexcept
+[[nodiscard]] GeometryStatus
+EvaluateMask(const PlanarMask& mask, uint64 sourceId, EvaluatedWorldScreen& outEvaluation) noexcept
 {
     const format::PlanarMaskBoundaries packed = format::GetPlanarMaskBoundaries(mask);
     for (uint32 index = 0; index < packed.Count; ++index)
     {
         WorldBoundary boundary;
+        boundary.SourceId = sourceId;
         boundary.BoundaryId = index + (packed.IsOpenBelow == true ? 1U : 0U);
         boundary.BoundaryLocal = packed.ValuesLocal[index];
         boundary.IsOpaqueAbove = boundary.BoundaryId % format::PLANAR_MASK_OPENING_ENDS != 0;
@@ -327,27 +432,27 @@ private:
 
 /// Write every lane in BOUNDARY_FIELDS order.
 [[nodiscard]] bool TryWriteBoundary(const WorldBoundary& boundary,
-                                    uint64 sourceId,
+                                    const math::Affine3& screenToEntity,
                                     bool isCoveredSideFlipped,
                                     world_data::WorldElementWriter& inoutWriter) noexcept
 {
     StaticArray<HostValue, BOUNDARY_LANES> lanes{};
     usize next = 0;
-    const auto addVector = [&lanes, &next](float64 x, float64 y) noexcept {
-        lanes[next++] = { .Type = HostType::Float32, .Number = x };
-        lanes[next++] = { .Type = HostType::Float32, .Number = y };
-        lanes[next++] = { .Type = HostType::Float32, .Number = 0 };
+    const auto addVector = [&lanes, &next](math::Vector3 value) noexcept {
+        lanes[next++] = { .Type = HostType::Float32, .Number = static_cast<float64>(value.X) };
+        lanes[next++] = { .Type = HostType::Float32, .Number = static_cast<float64>(value.Y) };
+        lanes[next++] = { .Type = HostType::Float32, .Number = static_cast<float64>(value.Z) };
     };
     const auto addWord = [&lanes, &next](uint32 word) noexcept {
         lanes[next++] = { .Type = HostType::UInt32, .Number = static_cast<float64>(word) };
     };
     const bool isCoveredAbove = boundary.IsOpaqueAbove != isCoveredSideFlipped;
-    addVector(static_cast<float64>(boundary.BoundaryLocal), 0);
-    addVector(0, 1);
-    addVector(isCoveredAbove == true ? 1 : -1, 0);
+    addVector(math::TransformPoint(screenToEntity, {boundary.BoundaryLocal, 0, 0}));
+    addVector(math::TransformVector(screenToEntity, {0, 1, 0}));
+    addVector(math::TransformVector(screenToEntity, {isCoveredAbove == true ? 1.0F : -1.0F, 0, 0}));
     addWord(static_cast<uint32>(WorldBoundaryDomain::InfiniteLine));
-    addWord(static_cast<uint32>(sourceId));
-    addWord(static_cast<uint32>(sourceId >> WORD_BITS));
+    addWord(static_cast<uint32>(boundary.SourceId));
+    addWord(static_cast<uint32>(boundary.SourceId >> WORD_BITS));
     addWord(boundary.BoundaryId);
     return inoutWriter.TryAdd(boundary.Key, {lanes.GetData(), lanes.GetSize()});
 }
@@ -381,6 +486,7 @@ GeometryStatus TryEvaluateWorldScreen(const WorldScreen& screen,
             WorldBoundary edge;
             edge.Key = WordHasher(DigestKind::HalfPlaneEdge).Finish();
             // A half-plane's only opening is x < 0, and this is its upper end.
+            edge.SourceId = screen.SourceId;
             edge.BoundaryId = 1;
             edge.IsOpaqueAbove = true;
             status = evaluation.Boundaries.TryAdd(edge) == true ? GeometryStatus::Success : GeometryStatus::OutOfMemory;
@@ -389,12 +495,12 @@ GeometryStatus TryEvaluateWorldScreen(const WorldScreen& screen,
             break;
         }
         case WorldScreenKind::PlanarMask:
-            status = EvaluateMask(screen.Mask, evaluation);
+            status = EvaluateMask(screen.Mask, screen.SourceId, evaluation);
             property = "Openings";
             break;
         case WorldScreenKind::Construction: {
             geometry::GeometryDiagnostic diagnostic;
-            status = EvaluateConstruction(screen, evaluation, &diagnostic);
+            status = EvaluateConstruction(screen, evaluation, diagnostic);
             if (status != GeometryStatus::Success && diagnostic.Code == status)
             {
                 if (diagnosticOrNull != nullptr)
@@ -422,15 +528,16 @@ GeometryStatus TryEvaluateWorldScreen(const WorldScreen& screen,
 bool TryMakeWorldScreenSurface(const WorldScreen& screen,
                                const EvaluatedWorldScreen& evaluation,
                                const math::Affine3& entityToWorld,
-                               AnalyticSurface& outSurface) noexcept
+                               AnalyticSurface& outSurface,
+                               usize index) noexcept
 {
-    if (evaluation.Coverage == WorldScreenCoverage::Empty)
+    if (index >= evaluation.GetSurfaceCount())
     {
         return false;
     }
     AnalyticSurface surface;
     surface.SourceId = screen.SourceId;
-    surface.ShapeToWorld = entityToWorld;
+    surface.ShapeToWorld = math::Compose(entityToWorld, screen.ScreenToEntity);
     if (evaluation.Coverage == WorldScreenCoverage::Full)
     {
         surface.Kind = AnalyticSurfaceKind::Plane;
@@ -447,6 +554,11 @@ bool TryMakeWorldScreenSurface(const WorldScreen& screen,
     {
         surface.Kind = AnalyticSurfaceKind::PlanarMask;
         surface.Mask = evaluation.Mask;
+        if (evaluation.IntervalMasks.IsEmpty() == false)
+        {
+            surface.SourceId = screen.IntervalSourceIds[index];
+            surface.Mask = evaluation.IntervalMasks[index];
+        }
     }
     if (IsAnalyticSurfaceValid(surface) == false)
     {
@@ -469,7 +581,7 @@ WorldBoundaryProvider::WorldBoundaryProvider(WorldScreenSource& inoutSource,
         .ElementType = BOUNDARY_ELEMENT,
         .Fields = BOUNDARY_FIELDS,
         .Components = {components.GetDataOrNull(), count},
-        .MaxElements = MAX_ANALYTIC_EDGES,
+        .MaxElements = MAX_WORLD_SCREEN_BOUNDARIES,
         .CanProveCoverage = true,
     };
 }
@@ -522,7 +634,7 @@ WorldDataStatus WorldBoundaryProvider::Inspect(usize operation,
         }
         entry.Revision = revision;
         entry.Generation = mGeneration;
-        entry.SourceId = screen.SourceId;
+        entry.ScreenToEntity = screen.ScreenToEntity;
         entry.IsCoveredSideFlipped = screen.Kind == WorldScreenKind::HalfPlane && screen.IsCoveredSideFlipped == true;
         if (index != mEntries.GetSize())
         {
@@ -550,7 +662,7 @@ WorldDataStatus WorldBoundaryProvider::Extract(usize operation,
     const Entry& entry = mEntries[index];
     for (const WorldBoundary& boundary : entry.Evaluation.Boundaries)
     {
-        bool isAccepted = TryWriteBoundary(boundary, entry.SourceId, entry.IsCoveredSideFlipped, inoutWriter);
+        bool isAccepted = TryWriteBoundary(boundary, entry.ScreenToEntity, entry.IsCoveredSideFlipped, inoutWriter);
         const usize mergedCount = IsCombined(entry.Evaluation, boundary) == true ? boundary.SourceCount : 0;
         for (usize i = 0; isAccepted == true && i < mergedCount; ++i)
         {
@@ -590,7 +702,7 @@ WorldBoundaryLookup WorldBoundaryProvider::FindBoundary(const world_data::WorldE
                 .Entity = entry.Entity,
                 .Key = boundary.Key,
                 .Generation = entry.Generation,
-                .SourceId = entry.SourceId,
+                .SourceId = boundary.SourceId,
                 .BoundaryId = boundary.BoundaryId,
                 .Boundary = i,
             };

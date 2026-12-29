@@ -21,6 +21,14 @@ TryEvaluatePlanarScreen(const foundation::geometry::PlanarConstruction& construc
                         foundation::geometry::PlanarRegion& outRegion,
                         foundation::geometry::GeometryDiagnostic* diagnosticOrNull = nullptr) noexcept;
 
+/// Pack one opaque interval of an evaluated region as a mask that is open everywhere else.
+///
+/// Use one mask per interval for a region that needs more openings than one mask holds.
+/// @param interval Interval with at least one finite end.
+/// @return The mask. Check it with content::scene_format::FindPlanarMaskProblem, which rejects an end beyond
+/// MAX_PLANAR_MASK_COORDINATE and an interval without ends.
+[[nodiscard]] PlanarMask MakePlanarIntervalMask(const foundation::geometry::PlanarInterval& interval) noexcept;
+
 /// Evaluate the selected parallel expression and pack its complement as open intervals in local metres.
 /// The caller owns the node table for the call and supplies the geometry work and byte budgets. The frame is
 /// validated but never baked into the mask. Apply it once through AnalyticSurface::ShapeToWorld at placement.
