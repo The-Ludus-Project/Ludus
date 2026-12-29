@@ -1833,8 +1833,30 @@ void CodeEditor::EndEditOperation()
     Q_EMIT EditFinished();
 }
 
+// A menu opened at the pointer acts on the text there. Qt leaves the caret alone on a right click, so Go to
+// Definition, Rename Symbol or Toggle Breakpoint would act on a place the author is not looking at.
+// Thanks to Nick Moore, "PopClip User Guide: Basics" (https://www.popclip.app/guide/basics), whose actions
+// always apply to the text the pointer just chose. Ludus keeps the menu on right click instead of showing a bar
+// on every selection.
+void CodeEditor::placeCaretForMenu(const QContextMenuEvent& event)
+{
+    if (event.reason() != QContextMenuEvent::Mouse)
+    {
+        return;
+    }
+    const QTextCursor pointed = cursorForPosition(event.pos());
+    const QTextCursor current = textCursor();
+    if (current.hasSelection() == true && pointed.position() >= current.selectionStart() &&
+        pointed.position() <= current.selectionEnd())
+    {
+        return;
+    }
+    RevealTextCursor(pointed);
+}
+
 void CodeEditor::contextMenuEvent(QContextMenuEvent* event)
 {
+    placeCaretForMenu(*event);
     updatePickColorAction();
     if (mShouldUseDocumentHistory == false)
     {
