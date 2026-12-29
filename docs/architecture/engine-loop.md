@@ -450,7 +450,10 @@ now provides three pieces of that contract.
   retry when a close cannot reserve its submission.
   [RenderGraph](../../modules/graphics/renderer/src/render_graph.cpp) and the
   [editor browser graph](../../apps/editor/src/internal/browser_render_graph.h)
-  own recordings.
+  own recordings. So do the Editor's
+  [graph display frames](../../apps/editor/src/internal/graph_display_frames.h),
+  for the frame that composes the selection outline. They keep their own five
+  image slots, because Qt can hold more images than `FrameProducer` has slots.
 - `FrameProducer` adds two output slots, generation leases and a producer
   token for each slot. [RasterViewport](../../modules/graphics/renderer/src/viewport.cpp)
   uses it to publish an output only after a successful frame.

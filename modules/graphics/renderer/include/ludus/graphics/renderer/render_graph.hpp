@@ -1502,6 +1502,10 @@ public:
                                            foundation::uint32 surfaceWidth,
                                            foundation::uint32 surfaceHeight,
                                            rhi::SubmissionToken& outCompletion) noexcept;
+    /// Whether Render left its frame open because the frame's submission could not be reserved. The graph then owns
+    /// the device's open frame: call Render again before any other frame, setup or reset call on the device.
+    /// Owner-thread query; false for a caller-owned frame that Encode records into.
+    [[nodiscard]] bool HasOpenFrame() const noexcept;
     /// Prepare per-frame ray dispatch graphs between frames, after the preceding producer completes.
     /// Render calls this automatically. Call before acquiring a frame when using Encode with ray
     /// passes; preparation allocates graph records but never shades or submits GPU commands.
