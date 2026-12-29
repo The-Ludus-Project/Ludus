@@ -658,12 +658,14 @@ TEST_CASE("Replacing several collider groups keeps the walk, never covers the pl
     constexpr uint32 FLOOR_GROUP = 1;
     constexpr uint32 WALL_GROUP = 2;
     constexpr uint32 NEW_GROUP = 3;
+    constexpr uint32 DEPTH_GROUP = 4;
     StaticColliderInstance floor = MakeFloor();
     floor.Group = FLOOR_GROUP;
     StaticColliderInstance wall = MakeWall();
     wall.Group = WALL_GROUP;
     // A deep floor keeps the fall limit far below, as the bottom of a grid does.
     StaticColliderInstance depth = MakeFloor();
+    depth.Group = DEPTH_GROUP;
     constexpr float32 DEPTH_METRES = -20;
     depth.MeshToWorld.Translation = {0, DEPTH_METRES, 0};
     const StaticColliderInstance room[]{floor, wall, depth};
@@ -720,4 +722,18 @@ TEST_CASE("Replacing several collider groups keeps the walk, never covers the pl
     }
     CHECK(eyeWorld.Y < 1);
     CHECK(eyeWorld.X == Catch::Approx(NEW_WALL_METRES - BODY_RADIUS_METRES).margin(CONTACT_MARGIN_METRES));
+
+    // A World that lost its last surface can be rebuilt, and the player lands on the new floor.
+    const uint32 every[]{FLOOR_GROUP, WALL_GROUP, NEW_GROUP, DEPTH_GROUP};
+    REQUIRE(walk.ReplaceGroups(every, {}) == StartStatus::Ready);
+    StaticColliderInstance lower = floor;
+    constexpr float64 LOWER_METRES = -10;
+    lower.MeshToWorld.Translation = {0, static_cast<float32>(LOWER_METRES), 0};
+    const StaticColliderInstance rebuilt[]{lower};
+    REQUIRE(walk.ReplaceGroups(floorOnly, rebuilt) == StartStatus::Ready);
+    for (usize frame = 0; frame < WALK_FRAME_COUNT; ++frame)
+    {
+        eyeWorld = walk.Advance({}, FRAME_SECONDS, false);
+    }
+    CHECK(eyeWorld.Y == Catch::Approx(LOWER_METRES + EYE_HEIGHT_METRES).margin(CONTACT_MARGIN_METRES));
 }

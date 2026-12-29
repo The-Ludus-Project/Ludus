@@ -461,6 +461,13 @@ TEST_CASE("Collider rays agree with the cell oracle before and after edits", "[p
         REQUIRE(simulation.GetRevision() > 20);
         RequireRaysMatchOracle(simulation, objectToWorld);
         RequireSurfacesMatchFreshBuild(simulation, settings);
+        // Painting regroups the drawn triangles by material and keeps the colliders.
+        const VoxelEditOutcome painted =
+            simulation.TryEdit(MakeEdit(Operation::Paint, {}, {SIZE_X / 2, SIZE_Y - 1, SIZE_Z / 2}, 1));
+        REQUIRE(painted.Status == Status::Success);
+        REQUIRE(painted.RebuiltMeshCount > 0);
+        REQUIRE(painted.RebuiltColliderCount == 0);
+        RequireRaysMatchOracle(simulation, objectToWorld);
     }
 }
 

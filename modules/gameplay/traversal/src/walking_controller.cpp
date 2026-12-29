@@ -721,7 +721,8 @@ WalkingController::StartStatus
 WalkingController::ReplaceGroups(BorrowedView<const uint32> groups,
                                  BorrowedView<const StaticColliderInstance> instances) noexcept
 {
-    if (hasGeometry() == false)
+    // Groups remain after a replacement empties them, so a World that lost its last surface accepts new ones.
+    if (mColliders.IsEmpty() == true)
     {
         return StartStatus::NoGeometry;
     }

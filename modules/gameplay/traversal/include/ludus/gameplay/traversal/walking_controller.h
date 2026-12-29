@@ -255,9 +255,9 @@ public:
     /// Replace the geometry of several collider groups at once, for example the chunks of an edited voxel grid.
     ///
     /// Every listed group receives the instances that name it; a listed group without instances loses its geometry.
-    /// Unknown groups are added. Other groups, group poses, enabled states, the body's pose, velocity and pending
-    /// input stay. The height below which a fall returns to the spawn never rises, so removing low geometry lets the
-    /// body fall instead of moving it.
+    /// Unknown groups are added, also after every group has lost its geometry. Other groups, group poses, enabled
+    /// states, the body's pose, velocity and pending input stay. The height below which a fall returns to the spawn
+    /// never rises, so removing low geometry lets the body fall instead of moving it.
     /// @param groups Nonzero groups to replace, each listed once.
     /// @param instances Geometry of those groups, borrowed for this call.
     /// @return Ready; BodyObstructed when a new surface would overlap the placed body; NoGeometry before a successful

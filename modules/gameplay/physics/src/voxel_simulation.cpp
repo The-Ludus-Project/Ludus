@@ -198,6 +198,7 @@ struct VoxelSimulation::State final
     {
         usize Chunk = 0;
         collision::TriangleMesh Mesh;
+        Array<uint32> TriangleVertices; ///< Becomes the chunk's entry in ColliderTriangles.
     };
 
     /// Everything one edit prepared.
@@ -225,7 +226,10 @@ struct VoxelSimulation::State final
     collision::GeometryStore Store;
     rigid::RigidWorld World;
     Array<rigid::BodyHandle> ChunkBodies; ///< Static body per chunk; a null handle for a chunk without faces.
-    Array<rigid::BodyHandle> Bodies;      ///< Dynamic bodies in creation order.
+    /// Per chunk, the chunk mesh's indices when its collider was cooked. Painting groups the drawn triangles by their
+    /// new materials but keeps the vertices and the collider, so a ray hit reads its triangle here.
+    Array<Array<uint32>> ColliderTriangles;
+    Array<rigid::BodyHandle> Bodies; ///< Dynamic bodies in creation order.
     uint32 MaxBodies = 0;
     uint64 Revision = 0;
     uint64 Tick = 0;
@@ -239,7 +243,9 @@ struct VoxelSimulation::State final
     [[nodiscard]] Status BuildSurface(usize chunk, VoxelChunkSurface& outSurface) const noexcept;
     [[nodiscard]] static Status CookSurface(const VoxelChunkSurface& surface,
                                             collision::TriangleMesh& outMesh) noexcept;
-    [[nodiscard]] Status PublishCollider(usize chunk, collision::TriangleMesh&& mesh) noexcept;
+    /// Build and cook the collider of inoutCollider.Chunk from the current or staged cells.
+    [[nodiscard]] Status PrepareCollider(StagedCollider& inoutCollider, VoxelChunkSurface& outSurface) const noexcept;
+    [[nodiscard]] Status PublishCollider(StagedCollider& inoutCollider) noexcept;
     [[nodiscard]] Status CollectColliderChunks(Array<usize>& outChunks) const noexcept;
     [[nodiscard]] Status PrepareEdit(VoxelEditOutcome& inoutOutcome) noexcept;
     [[nodiscard]] Status FindOccupant(const content_voxel::VoxelEditRequest& request,
@@ -448,10 +454,28 @@ Status VoxelSimulation::State::CookSurface(const VoxelChunkSurface& surface, col
     return cooked.Result == collision::Status::AllocationFailure ? Status::AllocationFailed : Status::CollisionFailed;
 }
 
-// The chunk's old collider is removed first, so its body, collider and shape slots are free for the new one.
-Status VoxelSimulation::State::PublishCollider(usize chunk, collision::TriangleMesh&& mesh) noexcept
+Status VoxelSimulation::State::PrepareCollider(StagedCollider& inoutCollider,
+                                               VoxelChunkSurface& outSurface) const noexcept
 {
+    const Status built = BuildSurface(inoutCollider.Chunk, outSurface);
+    if (built != Status::Success || outSurface.Indices.IsEmpty() == true)
+    {
+        return built;
+    }
+    if (inoutCollider.TriangleVertices.TryAddRange(GetMesh(GetCoordinate(inoutCollider.Chunk)).Indices.AsView()) ==
+        false)
+    {
+        return Status::AllocationFailed;
+    }
+    return CookSurface(outSurface, inoutCollider.Mesh);
+}
+
+// The chunk's old collider is removed first, so its body, collider and shape slots are free for the new one.
+Status VoxelSimulation::State::PublishCollider(StagedCollider& inoutCollider) noexcept
+{
+    const usize chunk = inoutCollider.Chunk;
     rigid::BodyHandle& body = ChunkBodies[chunk];
+    ColliderTriangles[chunk].Swap(inoutCollider.TriangleVertices);
     if (body != rigid::BodyHandle{})
     {
         const rigid::Status destroyed = World.TryDestroyBody(body);
@@ -461,12 +485,12 @@ Status VoxelSimulation::State::PublishCollider(usize chunk, collision::TriangleM
         }
         body = {};
     }
-    if (mesh.IsCooked() == false)
+    if (inoutCollider.Mesh.IsCooked() == false)
     {
         return Status::Success;
     }
     collision::ShapeHandle shape;
-    const collision::Status added = Store.TryAddTriangleMesh(Move(mesh), shape);
+    const collision::Status added = Store.TryAddTriangleMesh(Move(inoutCollider.Mesh), shape);
     if (added != collision::Status::Success)
     {
         return ConvertStatus(added);
@@ -560,11 +584,7 @@ Status VoxelSimulation::State::PrepareEdit(VoxelEditOutcome& inoutOutcome) noexc
     {
         VoxelChunkSurface& surface = Staged.Surfaces[index];
         Staged.Colliders[index].Chunk = chunks[index];
-        Status status = BuildSurface(chunks[index], surface);
-        if (status == Status::Success && surface.Indices.IsEmpty() == false)
-        {
-            status = CookSurface(surface, Staged.Colliders[index].Mesh);
-        }
+        const Status status = PrepareCollider(Staged.Colliders[index], surface);
         if (status != Status::Success)
         {
             return status;
@@ -814,7 +834,7 @@ Status VoxelSimulation::TryInitialize(VoxelGrid&& grid, const VoxelSimulationSet
     const uint32 slotCount = static_cast<uint32>(chunkCount) + settings.MaxBodies + 1;
     const uint32 pairCount = settings.MaxBodies * INITIAL_PAIRS_PER_BODY;
     const uint32 pointCount = pairCount * INITIAL_POINTS_PER_PAIR;
-    if (state.ChunkBodies.TryResize(chunkCount) == false ||
+    if (state.ChunkBodies.TryResize(chunkCount) == false || state.ColliderTriangles.TryResize(chunkCount) == false ||
         state.StagedMeshSlots.TryResize(chunkCount, NO_STAGED_MESH) == false ||
         state.Bodies.TryEnsureCapacity(settings.MaxBodies) == false)
     {
@@ -845,15 +865,12 @@ Status VoxelSimulation::TryInitialize(VoxelGrid&& grid, const VoxelSimulationSet
     for (usize chunk = 0; chunk < chunkCount; ++chunk)
     {
         VoxelChunkSurface surface;
-        collision::TriangleMesh mesh;
-        Status status = state.BuildSurface(chunk, surface);
-        if (status == Status::Success && surface.Indices.IsEmpty() == false)
-        {
-            status = State::CookSurface(surface, mesh);
-        }
+        State::StagedCollider collider;
+        collider.Chunk = chunk;
+        Status status = state.PrepareCollider(collider, surface);
         if (status == Status::Success)
         {
-            status = state.PublishCollider(chunk, Move(mesh));
+            status = state.PublishCollider(collider);
         }
         if (status != Status::Success)
         {
@@ -925,7 +942,7 @@ Status VoxelSimulation::PublishEdit() noexcept
     // unusable world can refuse here. Colliders would then disagree with the cells, so the simulation stops.
     for (State::StagedCollider& collider : state.Staged.Colliders)
     {
-        if (state.PublishCollider(collider.Chunk, Move(collider.Mesh)) != Status::Success)
+        if (state.PublishCollider(collider) != Status::Success)
         {
             state.IsFaulted = true;
         }
@@ -1160,13 +1177,15 @@ Status VoxelSimulation::Raycast(math::Vector3d originWorld,
     VoxelSurfaceHit hit;
     if (result.HasHit == true)
     {
-        const VoxelChunkMesh& mesh = state.GetMesh(state.GetCoordinate(static_cast<usize>(result.Binding)));
+        const usize chunk = static_cast<usize>(result.Binding);
+        const VoxelChunkMesh& mesh = state.GetMesh(state.GetCoordinate(chunk));
+        const Array<uint32>& triangles = state.ColliderTriangles[chunk];
         const usize first = usize{result.TriangleIndex} * TRIANGLE_CORNER_COUNT;
-        const math::Vector3 normalGrid = mesh.Vertices[mesh.Indices[first]].NormalGrid;
-        LatticeCorner minimum = GetLatticeCorner(mesh.Vertices[mesh.Indices[first]].PositionGrid);
+        const math::Vector3 normalGrid = mesh.Vertices[triangles[first]].NormalGrid;
+        LatticeCorner minimum = GetLatticeCorner(mesh.Vertices[triangles[first]].PositionGrid);
         for (uint32 corner = 1; corner < TRIANGLE_CORNER_COUNT; ++corner)
         {
-            const LatticeCorner other = GetLatticeCorner(mesh.Vertices[mesh.Indices[first + corner]].PositionGrid);
+            const LatticeCorner other = GetLatticeCorner(mesh.Vertices[triangles[first + corner]].PositionGrid);
             minimum =
             {
                 .X = math::Min(minimum.X, other.X),
