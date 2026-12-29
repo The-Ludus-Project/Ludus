@@ -1665,10 +1665,12 @@ both generators. The Development SDK also runs the project create, repair and
 launch journey. See the [D7 record](../architecture/windows-direct3d12.md#d7-qualify-the-windows-profiles)
 for physical and desktop acceptance. The required Editor and Editor ASan matrix
 entries each run the core and graph-authoring shards, the code, content, layout
-and geometry suites, and the native authoring, fractional-DPI and hosted Play tests.
+and geometry suites, and the native authoring, fractional-DPI and hosted Play tests,
+except that Editor ASan leaves the graph configuration shards to the Editor entry and
+to ASan on Linux and macOS.
 Editor ASan has a 120-minute job limit. Its eight core shards use Catch2's
 name-hash order with seed 3 to spread the slow window layout cases across shards.
-Its four graph configuration shards keep declaration order. Both suites allow
+The graph configuration shards keep declaration order. Both suites allow
 600 seconds per shard. The Windows qualification runner reads all shard indices
 from CTest and requires each suite's commands to match except for the index.
 A manual `editor_only` dispatch targets both entries during editor-port iteration.

@@ -681,8 +681,9 @@ TEST_CASE("A light off the axis moves the direct bands and the field still follo
 TEST_CASE("Refining the double slit's footprint converges to the cell's exact mean power",
           "[editor][world][virtual-detector][diffraction-worlds][planar-mask]")
 {
-    // Two by two cells with four samples each hold the samples of one cell with sixteen.
-    constexpr usize WHOLE_CELLS = 50;
+    // Two by two cells with four samples each hold the samples of one cell with sixteen. The identity holds in every
+    // cell of any grid, so a coarse one is enough.
+    constexpr usize WHOLE_CELLS = 20;
     WorldDocument world = OpenWorld(GetWorldPath(Experiment::DoubleSlit));
     const DetectorMeasurement parts = MeasureGrid(world, { .Cells = 2 * WHOLE_CELLS, .Footprint = 2 });
     const DetectorMeasurement wholes = MeasureGrid(world, { .Cells = WHOLE_CELLS, .Footprint = 4 });
