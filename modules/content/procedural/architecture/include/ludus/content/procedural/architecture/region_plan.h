@@ -8,11 +8,12 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/content/plan_format/region_tile_format.h>
 #include <ludus/content/procedural/architecture/building_plan.h>
-#include <ludus/content/procedural/architecture/modular_assembly.h>
 #include <ludus/content/procedural/core/generation_cache.h>
 #include <ludus/content/procedural/core/generation_executor.h>
 #include <ludus/content/procedural/core/generation_trace.h>
+#include <ludus/content/region_tiles/region_tile.h>
 #include <ludus/content/terrain/terrain_tile.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -20,20 +21,27 @@
 
 namespace ludus::content::procedural
 {
-/// Most tiles in one region. They form a strip along +X.
-inline constexpr usize MAX_REGION_TILES = 4;
+// The cooked tile belongs to Ludus::PlanFormat and Ludus::RegionTiles, so a game reads it without this header.
+using plan_format::MAX_REGION_LOTS;
+using plan_format::MAX_REGION_TILES;
+using plan_format::REGION_LINK_EAST;
+using plan_format::REGION_LINK_NORTH;
+using plan_format::REGION_LINK_SOUTH;
+using plan_format::REGION_LINK_WEST;
+using plan_format::RegionLotUse;
+using region_tiles::RegionLot;
+using region_tiles::RegionRoad;
+using region_tiles::RegionTile;
+using region_tiles::TryDecodeRegionTile;
+
 /// Most interfaces authored for one boundary.
 inline constexpr usize MAX_REGION_INTERFACES = 8;
-/// Most lots and interior parcels of one block.
-inline constexpr usize MAX_REGION_LOTS = 64;
 /// Most assignments in one region.
 inline constexpr usize MAX_REGION_ASSIGNMENTS = 16;
 /// Largest climb between neighboring cells, and largest cost of one climbed height code.
 inline constexpr uint16 MAX_REGION_CLIMB = 255;
 /// Default search states one unit of work may settle.
 inline constexpr uint32 DEFAULT_REGION_SEARCH_STATES = 16384;
-/// Schema of an encoded RegionTile.
-inline constexpr uint32 REGION_TILE_SCHEMA = 1;
 
 /// @brief A place on a tile boundary where the through road may cross, joining the last column of one tile to the first
 ///        column of the next on the same row.
@@ -80,8 +88,7 @@ struct RegionLotRule final
     uint16 MaximumDepth = 1;
 };
 
-/// @brief A rectangle of an authored lot. Repeating a lot joins its rectangles into one
-/// connected parcel.
+/// @brief A rectangle of an authored lot. Repeating a lot joins its rectangles into one connected parcel.
 struct RegionManualLot final
 {
     /// Nonzero name of the lot within the partition. Published identities come from the cells instead.
@@ -173,88 +180,6 @@ struct RegionInput final
     uint32 SearchBudget = DEFAULT_REGION_SEARCH_STATES;
 };
 
-/// Road link flag: the road or street continues along +X.
-inline constexpr uint8 REGION_LINK_EAST = 1;
-/// Road link flag: the road or street continues along +Z.
-inline constexpr uint8 REGION_LINK_SOUTH = 2;
-/// Road link flag: the road or street continues along -X.
-inline constexpr uint8 REGION_LINK_WEST = 4;
-/// Road link flag: the road or street continues along -Z.
-inline constexpr uint8 REGION_LINK_NORTH = 8;
-
-/// @brief One road cell.
-struct RegionRoad final
-{
-    /// Region, span zero, and slot MAX_BUILDING_AXIS * Z + X. Independent of tiles and of the path's order.
-    AssemblyIdentity Identity;
-    /// The cell, relative to the region's first cell.
-    PlanPoint At;
-    /// REGION_LINK_* flags.
-    uint8 Links = 0;
-    /// Whether the through road uses the cell.
-    bool IsThrough = false;
-    /// Whether the cell belongs to the authored street.
-    bool IsStreet = false;
-    /// Field-wise equality.
-    [[nodiscard]] bool operator==(const RegionRoad&) const noexcept = default;
-};
-
-/// @brief What a parcel is for.
-enum class RegionLotUse : uint8
-{
-    /// A lot with enough street frontage to build on.
-    Buildable,
-    /// Land without the required frontage that the author admitted as an interior.
-    Interior,
-};
-
-/// @brief One parcel of the block. The tile that owns its identity cell publishes all of it.
-struct RegionLot final
-{
-    /// Region, block, and the slot of the lot's first frontage cell, or of its first cell for an interior.
-    AssemblyIdentity Identity;
-    /// Building land or an admitted interior.
-    RegionLotUse Use = RegionLotUse::Buildable;
-    /// The street it fronts; zero for an interior.
-    uint16 Street = 0;
-    /// Cell edges shared with the street.
-    uint16 Frontage = 0;
-    /// The assignment bound to the lot, or zero.
-    uint16 Assignment = 0;
-    /// The assigned style, or zero.
-    uint16 Style = 0;
-    /// Cells in row order. They may lie in a neighboring tile.
-    foundation::Array<PlanPoint> Cells;
-};
-
-/// @brief The accepted content one tile publishes.
-struct RegionTile final
-{
-    /// Region the tile belongs to.
-    uint32 Region = 0;
-    /// Position in the strip, counted from the west.
-    uint16 Tile = 0;
-    /// Tile edge in cells.
-    uint16 CellsPerSide = 0;
-    /// Interface on the western boundary, or zero for the first tile.
-    uint16 EntryInterface = 0;
-    /// Interface on the eastern boundary, or zero for the last tile.
-    uint16 ExitInterface = 0;
-    /// Cells of the through road from west to east, in travel order. A detour to a stop can visit a cell twice.
-    foundation::Array<PlanPoint> Route;
-    /// Road cells of the tile in row order.
-    foundation::Array<RegionRoad> Roads;
-    /// Parcels whose identity cell lies in the tile.
-    foundation::Array<RegionLot> Lots;
-};
-
-/// @brief Decode and verify the bytes of one tile product.
-/// @param bytes A complete product, including its trailing digest.
-/// @param outTile Replaced only on success.
-/// @return False for another schema, truncated or trailing bytes, a digest mismatch, a cell outside the region, a
-///         broken route, or an allocation failure.
-[[nodiscard]] bool TryDecodeRegionTile(foundation::BorrowedView<const uint8> bytes, RegionTile& outTile) noexcept;
-
 /// @brief The rule a region breaks first.
 enum class RegionFailure : uint8
 {
@@ -310,7 +235,7 @@ struct RegionWork final
     uint32 PeakUnitStates = 0;
     /// Stages that ran.
     uint32 Executed = 0;
-    /// Stages read from the cache that this plan had not run itself.
+    /// Stages read from the cache.
     uint32 Reused = 0;
     /// Interfaces that one side of a boundary could use and the other could not.
     uint32 RejectedInterfaces = 0;
@@ -415,8 +340,7 @@ public:
     /// @brief Make a ready candidate the accepted plan.
     /// @param revision GetRevision of the candidate the caller inspected.
     /// @return Success; StaleCandidate for another revision; NotReady; or OutOfMemory. The accepted plan is unchanged
-    /// on
-    ///         failure.
+    ///         on failure.
     [[nodiscard]] GenerationStatus TryPublish(uint64 revision) noexcept;
 
     /// Drop the candidate and keep the accepted plan. The revision advances.
@@ -468,8 +392,10 @@ private:
         terrain::TerrainTileDescription Description;
         /// Whether TryArrive accepted the tile.
         bool HasArrived = false;
-        /// Whether the tile's interface costs are in the cache.
+        /// Whether Survey is ready.
         bool IsSurveyed = false;
+        /// The tile's interface costs. The full candidate adopts them, so they never depend on the cache.
+        GenerationProduct Survey;
     };
 
     [[nodiscard]] GenerationStatus tryAddStage(uint32 scope,

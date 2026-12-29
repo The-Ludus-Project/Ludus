@@ -7,63 +7,95 @@ namespace ludus::world_demo::region
 {
 namespace
 {
+using foundation::int32;
+using foundation::StaticArray;
+
 constexpr uint32 MANIFEST_VERSION = 1;
+constexpr usize DIGEST_BYTES = sizeof(content::Digest::Data);
+
+/// Followed by one digest per tile and the digest of everything before it.
+struct ManifestHeader final
+{
+    uint32 Version = 0;
+    uint32 Region = 0;
+    uint16 TileCount = 0;
+
+    template <typename SelfType, typename VisitorType>
+    static constexpr void VisitFields(SelfType& inoutSelf, const VisitorType& visit) noexcept
+    {
+        visit(inoutSelf.Version);
+        visit(inoutSelf.Region);
+        visit(inoutSelf.TileCount);
+    }
+};
+constexpr usize HEADER_BYTES = GetRecordBytes<ManifestHeader>();
+
+[[nodiscard]] content::Digest Hash(foundation::BorrowedView<const uint8> bytes) noexcept
+{
+    return content::Hash({bytes.GetDataOrNull(), bytes.GetSize()});
+}
+
 constexpr usize DIRECTIONS = 4;
-constexpr foundation::StaticArray<uint8, DIRECTIONS> LINKS{
+constexpr StaticArray<uint8, DIRECTIONS> LINKS{
     {REGION_LINK_EAST, REGION_LINK_SOUTH, REGION_LINK_WEST, REGION_LINK_NORTH}};
-constexpr foundation::StaticArray<int32, DIRECTIONS> STEP_X{{1, 0, -1, 0}};
-constexpr foundation::StaticArray<int32, DIRECTIONS> STEP_Z{{0, 1, 0, -1}};
+constexpr StaticArray<int32, DIRECTIONS> STEP_X{{1, 0, -1, 0}};
+constexpr StaticArray<int32, DIRECTIONS> STEP_Z{{0, 1, 0, -1}};
 } // namespace
 
-Manifest MakeManifest(const RegionPlan& plan) noexcept
+Manifest MakeManifest(uint32 region, foundation::BorrowedView<const foundation::Array<uint8>> products) noexcept
 {
     Manifest manifest;
-    if (plan.Tiles.IsEmpty() == true)
+    if (products.IsEmpty() == true || products.GetSize() > MAX_REGION_TILES)
     {
         return manifest;
     }
-    manifest.Region = plan.Tiles[0].Region;
-    manifest.TileCount = static_cast<uint16>(plan.Products.GetSize());
-    for (usize i = 0; i < plan.Products.GetSize(); ++i)
+    manifest.Region = region;
+    manifest.TileCount = static_cast<uint16>(products.GetSize());
+    for (usize i = 0; i < products.GetSize(); ++i)
     {
-        manifest.Tiles[i] = ComputeGenerationDigest(plan.Products[i]);
+        manifest.Tiles[i] = Hash({products[i].GetData(), products[i].GetSize()});
     }
     return manifest;
 }
 
-void WriteManifest(const Manifest& manifest, GenerationByteWriter& outWriter) noexcept
+bool TryWriteManifest(const Manifest& manifest, foundation::Array<uint8>& outBytes) noexcept
 {
-    outWriter.WriteUInt32(MANIFEST_VERSION);
-    outWriter.WriteUInt32(manifest.Region);
-    outWriter.WriteUInt16(manifest.TileCount);
+    StaticArray<uint8, HEADER_BYTES> header{};
+    const ManifestHeader record{MANIFEST_VERSION, manifest.Region, manifest.TileCount};
+    bool isOk = TryEncodeRecord(record, header) == true && outBytes.TryAddRange(header) == true;
     for (usize i = 0; i < manifest.TileCount; ++i)
     {
-        outWriter.WriteDigest(manifest.Tiles[i]);
+        isOk = isOk == true && outBytes.TryAddRange({manifest.Tiles[i].Data, DIGEST_BYTES}) == true;
     }
-    outWriter.WriteDigest(outWriter.ComputeDigest());
+    const content::Digest digest = Hash({outBytes.GetData(), outBytes.GetSize()});
+    return isOk == true && outBytes.TryAddRange({digest.Data, DIGEST_BYTES}) == true;
 }
 
 bool TryReadManifest(foundation::BorrowedView<const uint8> bytes, Manifest& outManifest) noexcept
 {
-    GenerationByteReader reader(bytes);
-    Manifest manifest;
-    const uint32 version = reader.ReadUInt32();
-    manifest.Region = reader.ReadUInt32();
-    manifest.TileCount = reader.ReadUInt16();
-    if (reader.HasFailed() == true || version != MANIFEST_VERSION || manifest.Region == 0 || manifest.TileCount == 0 ||
-        manifest.TileCount > MAX_REGION_TILES ||
-        reader.GetRemainingSize() != (manifest.TileCount + usize{1}) * GENERATION_DIGEST_BYTES)
+    ManifestHeader header;
+    if (TryDecodeRecord(bytes, header) == false || header.Version != MANIFEST_VERSION || header.Region == 0 ||
+        header.TileCount == 0 || header.TileCount > MAX_REGION_TILES ||
+        bytes.GetSize() != HEADER_BYTES + (header.TileCount + usize{1}) * DIGEST_BYTES)
     {
         return false;
     }
-    for (usize i = 0; i < manifest.TileCount; ++i)
-    {
-        manifest.Tiles[i] = reader.ReadDigest();
-    }
-    const usize size = bytes.GetSize() - GENERATION_DIGEST_BYTES;
-    if (reader.ReadDigest() != ComputeGenerationDigest({bytes.GetDataOrNull(), size}) || reader.IsAtEnd() == false)
+    const auto readDigest = [&](usize index) noexcept {
+        content::Digest digest;
+        for (usize i = 0; i < DIGEST_BYTES; ++i)
+        {
+            digest.Data[i] = bytes[HEADER_BYTES + index * DIGEST_BYTES + i];
+        }
+        return digest;
+    };
+    if (readDigest(header.TileCount) != Hash({bytes.GetDataOrNull(), bytes.GetSize() - DIGEST_BYTES}))
     {
         return false;
+    }
+    Manifest manifest{header.Region, header.TileCount};
+    for (usize i = 0; i < header.TileCount; ++i)
+    {
+        manifest.Tiles[i] = readDigest(i);
     }
     outManifest = manifest;
     return true;
@@ -102,9 +134,8 @@ bool RegionWorld::tryAdd(const Placement& placement) noexcept
 bool RegionWorld::TryLoadTile(foundation::BorrowedView<const uint8> bytes) noexcept
 {
     RegionTile tile;
-    if (bytes.GetSize() > MAX_TILE_BYTES || TryDecodeRegionTile(bytes, tile) == false ||
-        tile.Region != mManifest.Region || tile.Tile >= mManifest.TileCount || mIsLoaded[tile.Tile] == true ||
-        ComputeGenerationDigest(bytes) != mManifest.Tiles[tile.Tile] ||
+    if (TryDecodeRegionTile(bytes, tile) == false || tile.Region != mManifest.Region ||
+        tile.Tile >= mManifest.TileCount || mIsLoaded[tile.Tile] == true || Hash(bytes) != mManifest.Tiles[tile.Tile] ||
         tile.Roads.GetSize() + tile.Lots.GetSize() > mRegistry.GetAvailable())
     {
         return false;
@@ -129,8 +160,7 @@ bool RegionWorld::TryLoadTile(foundation::BorrowedView<const uint8> bytes) noexc
             .Identity = lot.Identity,
             .Kind = isBuildable == true ? PlacementKind::Lot : PlacementKind::Interior,
             .Tile = tile.Tile,
-            .At = {static_cast<uint16>(lot.Identity.Slot % MAX_BUILDING_AXIS),
-                   static_cast<uint16>(lot.Identity.Slot / MAX_BUILDING_AXIS)},
+            .At = GetPlanPoint(lot.Identity.Slot),
             .IsStreet = lot.Street != 0,
             .Frontage = lot.Frontage,
             .Assignment = lot.Assignment,

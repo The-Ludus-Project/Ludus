@@ -44,6 +44,11 @@ constexpr usize FIRST_NOTCHED = 3;
 constexpr PlanArea OVER_NOTCH{{18, 2}, 4, 5};
 } // namespace
 
+Manifest MakeManifest(const RegionPlan& plan) noexcept
+{
+    return MakeManifest(plan.Tiles.IsEmpty() == true ? 0 : plan.Tiles[0].Region, plan.Products);
+}
+
 bool Crossing::Prepare() noexcept
 {
     constexpr terrain::TerrainFieldGrid GRID{ .Columns = SAMPLE_AXIS, .Rows = SAMPLE_AXIS };

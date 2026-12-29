@@ -14,7 +14,7 @@ target_sources(ludus_procedural_architecture PUBLIC FILE_SET public_headers TYPE
         include/ludus/content/procedural/architecture/modular_assembly.h
         include/ludus/content/procedural/architecture/region_plan.h)
 target_link_libraries(ludus_procedural_architecture
-    PUBLIC Ludus::FoundationBase Ludus::FoundationContainers Ludus::ProceduralCore Ludus::ContentTerrain Ludus::FoundationMath)
+    PUBLIC Ludus::PlanFormat Ludus::RegionTiles Ludus::FoundationBase Ludus::FoundationContainers Ludus::ProceduralCore Ludus::ContentTerrain Ludus::FoundationMath)
 ludus_apply_project_defaults(ludus_procedural_architecture)
 
 install(TARGETS ludus_procedural_architecture EXPORT LudusTargets

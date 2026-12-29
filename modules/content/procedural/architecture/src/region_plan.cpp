@@ -35,8 +35,8 @@ constexpr uint32 COOK_STAGE = 3;
 
 /// Units before the first tile: the agreement, the lots and the assignments.
 constexpr usize SHARED_UNITS = 3;
-/// A plan records two surveys per tile, one before and one after every tile arrived, and three stages per tile.
-constexpr usize TRACE_RECORDS = 5 * MAX_REGION_TILES + SHARED_UNITS;
+/// A plan evaluates each stage once: a survey, ports, a route and a product per tile, and the shared units.
+constexpr usize TRACE_RECORDS = 4 * MAX_REGION_TILES + SHARED_UNITS;
 
 // Copy the agreement's outcome into a plan.
 [[nodiscard]] bool ReadAgreement(BorrowedView<const uint8> product,
@@ -89,7 +89,7 @@ constexpr usize TRACE_RECORDS = 5 * MAX_REGION_TILES + SHARED_UNITS;
     }
     for (RegionLot& lot : inoutPlan.Lots)
     {
-        lot.Identity.Scope = region;
+        lot.Identity.Region = region;
     }
     return true;
 }
@@ -546,13 +546,13 @@ GenerationStatus RegionPlanner::tryAddStage(uint32 scope,
     stageOrNull->Stage = stage;
     stageOrNull->Operator = operation;
     stageOrNull->OperatorVersion = REGION_PLAN_VERSION;
-    stageOrNull->Schema = operation == COOK_OPERATOR ? REGION_TILE_SCHEMA : REGION_PRODUCT_SCHEMA;
+    stageOrNull->Schema = operation == COOK_OPERATOR ? plan_format::REGION_TILE_SCHEMA : REGION_PRODUCT_SCHEMA;
     stageOrNull->KernelOrNull = &mKernel;
     return GenerationStatus::Success;
 }
 
-// The survey is a plan of its own, so it can run and enter the cache while other tiles are absent. The full plan finds
-// it there by its key.
+// The survey is a plan of its own, so it can run while other tiles are absent. The tile keeps the product for the full
+// plan, because the cache may refuse to store it.
 GenerationStatus RegionPlanner::trySurvey(usize tile) noexcept
 {
     const uint32 scope = FIRST_SURVEY_SCOPE + static_cast<uint32>(tile);
@@ -569,7 +569,11 @@ GenerationStatus RegionPlanner::trySurvey(usize tile) noexcept
         status = mCoordinator.TryRequestScope(mStages, scope, mTrace, mCandidate);
         countWork(firstRecord);
     }
-    mGrounds[tile].IsSurveyed = status == GenerationStatus::Success;
+    if (status == GenerationStatus::Success)
+    {
+        mGrounds[tile].Survey = foundation::Move(mCandidate.Products[0]);
+        mGrounds[tile].IsSurveyed = true;
+    }
     return status;
 }
 
@@ -633,6 +637,11 @@ GenerationStatus RegionPlanner::tryBuildPlan() noexcept
         status = mCoordinator.TryBeginCandidate(mStages, mCandidate);
     }
     mHasPlan = status == GenerationStatus::Success;
+    // A survey has no inputs, so its key and bytes are the same in both plans.
+    for (usize i = 0; i < count && mHasPlan == true; ++i)
+    {
+        mCandidate.Products[i] = foundation::Move(mGrounds[i].Survey);
+    }
     return status;
 }
 
@@ -700,12 +709,7 @@ void RegionPlanner::countWork(usize firstRecord) noexcept
         const GenerationStageRecord& record = records[i];
         if (record.Outcome == GenerationStageOutcome::CacheHit)
         {
-            bool isOwn = false;
-            for (usize j = 0; j < i; ++j)
-            {
-                isOwn = isOwn == true || records[j].Key == record.Key;
-            }
-            mPreview.Work.Reused += isOwn == true ? 0 : 1;
+            ++mPreview.Work.Reused;
             continue;
         }
         ++mPreview.Work.Executed;

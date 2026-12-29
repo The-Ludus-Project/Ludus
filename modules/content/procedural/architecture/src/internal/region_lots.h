@@ -11,18 +11,14 @@
 
 namespace ludus::content::procedural::internal
 {
+using plan_format::GetPlanSlot;
+
 /// Cell flag of the lot parameters: the cell belongs to the block.
 inline constexpr uint8 REGION_CELL_BLOCK = 1;
 /// Cell flag of the lot parameters: the cell may stay without street access.
 inline constexpr uint8 REGION_CELL_INTERIOR = 2;
 /// Cell flag of the lot parameters: the cell is street.
 inline constexpr uint8 REGION_CELL_STREET = 4;
-
-/// The persistent slot of a cell.
-[[nodiscard]] LUDUS_INLINE constexpr uint16 GetRegionSlot(PlanPoint point) noexcept
-{
-    return static_cast<uint16>(point.Z * MAX_BUILDING_AXIS + point.X);
-}
 
 /// Stage kernels. Each reads its stage's parameters and appends its canonical product.
 [[nodiscard]] GenerationStatus SplitRegionBlock(foundation::BorrowedView<const uint8> parameters,

@@ -56,7 +56,7 @@ struct Storage final
         using ludus::foundation::StringStatus;
         ludus::foundation::StaticString<content::MAX_ROOT_BYTES> path;
         return path.TryAssign(root) == StringStatus::Ok && path.TryAppend(name) == StringStatus::Ok &&
-               outStore.TryOpen(path.GetView(), MAX_TILE_BYTES) == true;
+               outStore.TryOpen(path.GetView(), MAX_REGION_TILE_BYTES) == true;
     }
     [[nodiscard]] bool TryOpen(std::string_view root) noexcept
     {
@@ -161,9 +161,8 @@ bool TryPublish(Storage& inoutStorage, const RegionPlan& plan) noexcept
             return false;
         }
     }
-    GenerationByteWriter writer;
-    WriteManifest(manifest, writer);
-    return writer.HasFailed() == false && TrySaveFile(inoutStorage.Root, PUBLISHED, writer.GetBytes()) == true;
+    Array<uint8> bytes;
+    return TryWriteManifest(manifest, bytes) == true && TrySaveFile(inoutStorage.Root, PUBLISHED, bytes) == true;
 }
 
 bool TryLoadPublished(Storage& inoutStorage,
@@ -254,9 +253,9 @@ bool CookSerial(Storage& inoutStorage) noexcept
     {
         return false;
     }
-    GenerationByteWriter writer;
-    WriteManifest(MakeManifest(plan), writer);
-    return writer.HasFailed() == false && TrySaveFile(inoutStorage.Root, REFERENCE, writer.GetBytes()) == true;
+    Array<uint8> bytes;
+    return TryWriteManifest(MakeManifest(plan), bytes) == true &&
+           TrySaveFile(inoutStorage.Root, REFERENCE, bytes) == true;
 }
 
 bool CookFirst(Storage& inoutStorage) noexcept

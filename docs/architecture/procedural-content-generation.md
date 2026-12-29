@@ -143,6 +143,8 @@ targets exist:
 | `modules/content/procedural/spatial`, `Ludus::ProceduralSpatial` | Reusable sampled fields, spatial indices, candidates and socket assembly; Core and Math |
 | `modules/content/procedural/environment` | Terrain provider adapters, biome plans, ecology, scatter and regional road products; terrain keeps its own generation/cooking contract |
 | `modules/content/procedural/architecture`, `Ludus::ProceduralArchitecture` | [Regional roads, parcels and assignments](#p5-regional-planning-and-streamed-execution), building/interior plans and module assembly |
+| `modules/content/plan_format`, `Ludus::PlanFormat` | Plan cells and the cooked regional tile layout, shared by planner and game |
+| `modules/content/region_tiles`, `Ludus::RegionTiles` | [Runtime reader of cooked regional tiles](#read-published-tiles-in-a-game) |
 | `modules/content/procedural/character`, `Ludus::ProceduralCharacter` | [Neutral human inspection](human-character-generation.md#inspect-the-neutral-adult), [body shapes](human-character-generation.md#shape-a-body), [facial identities](human-character-generation.md#shape-a-face) and [adapted rigs](human-character-generation.md#rig-a-body), then appearance and wardrobe selection |
 | `modules/content/procedural/garment` | Pattern assets, fitting and cooked garment bindings |
 | `modules/content/procedural/vehicle` | Chassis families, sockets, assembly and physical descriptors |
@@ -1577,7 +1579,8 @@ and call `TryPlanRegionSerial` for the baseline, or use `RegionPlanner`:
    plan. A failed or superseded candidate cannot be published.
 
 Each arriving tile is surveyed at once. The survey records the road cost between
-every pair of its western and eastern interfaces. When all surveys exist, one
+every pair of its western and eastern interfaces. The planner keeps that survey, so
+a cache that refuses to store it never causes a second search. When all surveys exist, one
 stage chooses the cheapest legal interface for every boundary. Only then are
 tile roads refined. No tile is refined twice, so there is no backtracking.
 Equal costs resolve to the lowest interface ID, then to the first of east,
@@ -1611,6 +1614,15 @@ and is not checked for climb. Each tile holds at most one stop. A plan uses no
 random seed, so equal inputs always give equal bytes. Stages run on the calling
 thread. There are no parallel jobs or GPU stages: the measurements below give
 no reason for them.
+
+#### Read published tiles in a game
+
+Link `Ludus::RegionTiles` and call `TryDecodeRegionTile` from
+`<ludus/content/region_tiles/region_tile.h>`. It links no planner, cache or terrain
+code. `Ludus::PlanFormat` owns the byte layout, limits and flags in
+`region_tile_format.h`. The planner writes through the same records. The reader checks
+the digest, the limits, the road's continuity and every parcel, and keeps the
+caller's tile on failure. A changed record needs a new `REGION_TILE_SCHEMA`.
 
 #### Resume an interrupted cook
 

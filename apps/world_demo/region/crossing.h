@@ -1,6 +1,9 @@
 #pragma once
 
+#include "region/region_world.h"
+
 #include <ludus/content/procedural/architecture/region_plan.h>
+#include <ludus/content/procedural/core/generation_cache.h>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/static_array.hpp>
 
@@ -9,6 +12,7 @@ namespace ludus::world_demo::region
 using namespace content::procedural;
 namespace terrain = content::terrain;
 
+inline constexpr GenerationCacheLimits CACHE_LIMITS{256, usize{1024} * 1024};
 inline constexpr uint16 TILE_EDGE = 16;
 inline constexpr uint16 TILE_COUNT = 2;
 inline constexpr uint16 COLUMNS = TILE_EDGE * TILE_COUNT;
@@ -36,6 +40,9 @@ inline constexpr PlanPoint EAST_STOP{24, STREET_ROW};
 inline constexpr uint16 CORNER_LOT = 6 * MAX_BUILDING_AXIS + 22;
 /// Slot of the lot that takes its place under WIDE_FRONTAGE.
 inline constexpr uint16 WIDE_CORNER_LOT = 6 * MAX_BUILDING_AXIS + 21;
+
+/// Describe a plan for the game.
+[[nodiscard]] Manifest MakeManifest(const RegionPlan& plan) noexcept;
 
 /// Fixture-owned authored region on two terrain tiles that meet at world column zero. Every edit starts from
 /// Prepare. Borrow Input only while this object is stationary.

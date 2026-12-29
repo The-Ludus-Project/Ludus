@@ -328,7 +328,7 @@ void WriteCook(const RegionInput& input,
         usize position = count++;
         for (; position != 0 && (lots[position - 1].Lot > lot.Lot ||
                                  (lots[position - 1].Lot == lot.Lot &&
-                                  GetRegionSlot(lots[position - 1].Area.Start) > GetRegionSlot(lot.Area.Start)));
+                                  GetPlanSlot(lots[position - 1].Area.Start) > GetPlanSlot(lot.Area.Start)));
              --position)
         {
             lots[position] = lots[position - 1];
@@ -470,7 +470,7 @@ TryEncodeRegion(const RegionInput& input, Array<Array<uint8>>& outParameters, Re
     RegionStreet street;
     if (input.Street.Id != 0)
     {
-        const bool isReversed = GetRegionSlot(input.Street.From) > GetRegionSlot(input.Street.To);
+        const bool isReversed = GetPlanSlot(input.Street.From) > GetPlanSlot(input.Street.To);
         street = {input.Street.Id,
                   isReversed == true ? input.Street.To : input.Street.From,
                   isReversed == true ? input.Street.From : input.Street.To};

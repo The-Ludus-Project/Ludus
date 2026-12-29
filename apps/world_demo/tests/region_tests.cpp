@@ -369,6 +369,37 @@ TEST_CASE("Neighbors agree on the only crossing that suits both")
     }
 }
 
+TEST_CASE("Each step runs one unit when the cache stores nothing")
+{
+    Crossing draft;
+    REQUIRE(draft.Prepare() == true);
+    MemoryGenerationCacheStore cache(GenerationCacheLimits{0, 0});
+    RegionPlanner planner(cache);
+    REQUIRE(planner.TryBegin(draft.Input) == GenerationStatus::Success);
+    for (const terrain::TerrainTile& tile : draft.Tiles)
+    {
+        REQUIRE(planner.TryArrive(tile) == GenerationStatus::Success);
+    }
+    // Only the refinement of a tile has more than one stage: its ports, route and product.
+    constexpr usize SINGLE_STAGE_STEPS = 5;
+    constexpr usize TILE_STAGES = 3;
+    usize steps = 0;
+    while (planner.GetProgress() == RegionProgress::Working)
+    {
+        const usize before = planner.GetTrace().GetRecords().GetSize();
+        (void)planner.Step();
+        const usize stages = planner.GetTrace().GetRecords().GetSize() - before;
+        CHECK(stages == (steps < SINGLE_STAGE_STEPS ? 1 : TILE_STAGES));
+        ++steps;
+    }
+    REQUIRE(planner.GetProgress() == RegionProgress::Ready);
+    CHECK(cache.GetEntryCount() == 0);
+    CHECK(steps == SINGLE_STAGE_STEPS + TILE_COUNT);
+    CHECK(planner.GetPreview().Work.Executed == SINGLE_STAGE_STEPS + TILE_COUNT * TILE_STAGES);
+    CHECK(planner.GetPreview().Work.Reused == 0);
+    CHECK(HaveEqualProducts(planner.GetPreview(), PlanSerial(draft)) == true);
+}
+
 TEST_CASE("A boundary without a common crossing is named and keeps the accepted region")
 {
     Crossing draft;
@@ -752,10 +783,8 @@ TEST_CASE("Damaged tiles and manifests are refused")
     Crossing draft;
     REQUIRE(draft.Prepare() == true);
     RegionPlan plan = PlanSerial(draft);
-    GenerationByteWriter writer;
-    WriteManifest(MakeManifest(plan), writer);
     Array<uint8> manifestBytes;
-    REQUIRE(manifestBytes.TryAddRange(writer.GetBytes()) == true);
+    REQUIRE(TryWriteManifest(MakeManifest(plan), manifestBytes) == true);
     Array<uint8>& tileBytes = plan.Products[0];
     constexpr usize STRIDE = 7;
     for (usize i = 0; i < tileBytes.GetSize(); i += STRIDE)

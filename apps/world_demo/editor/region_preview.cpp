@@ -58,7 +58,8 @@ QString JoinInterfaces(const RegionInterfaceIds& ids)
 
 QString DescribeSlot(uint16 slot)
 {
-    return QStringLiteral("(%1, %2)").arg(slot % MAX_BUILDING_AXIS).arg(slot / MAX_BUILDING_AXIS);
+    const PlanPoint point = GetPlanPoint(slot);
+    return QStringLiteral("(%1, %2)").arg(point.X).arg(point.Z);
 }
 
 /// The broken rule, the authored input behind it and the next step.
@@ -357,7 +358,7 @@ private:
                 inoutGrid.item(cell.Z, cell.X)
                     ->setToolTip(QStringLiteral("Lot %1 of block %2, %3 street edges")
                                      .arg(lot.Identity.Slot)
-                                     .arg(lot.Identity.Span)
+                                     .arg(lot.Identity.Block)
                                      .arg(lot.Frontage));
             }
         }

@@ -26,7 +26,7 @@ target_compile_definitions(ludus_editor_world_demo PRIVATE QT_NO_KEYWORDS QT_NO_
 target_link_libraries(ludus_editor_world_demo
     PUBLIC
         ludus_building_world
-        ludus_region_world
+        ludus_region_crossing
         ludus_world_demo_model
         ludus_world_render_items
         # The Scatter tab stages room scatter on the generation executor (Generation P1).

@@ -1,8 +1,13 @@
 #pragma once
 
-#include <ludus/content/procedural/architecture/region_plan.h>
-#include <ludus/content/procedural/core/generation_bytes.h>
+// The game side of the regional trial. It reads published tiles and never links the planner.
+
+#include <ludus/content/content.h>
+#include <ludus/content/plan_format/plan_cell.h>
+#include <ludus/content/plan_format/region_tile_format.h>
+#include <ludus/content/region_tiles/region_tile.h>
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/gameplay/world/component_pool.hpp>
@@ -10,24 +15,25 @@
 
 namespace ludus::world_demo::region
 {
-using namespace content::procedural;
+using namespace content::plan_format;
+using namespace content::region_tiles;
 namespace world = gameplay::world;
 
-inline constexpr usize MAX_PLACEMENTS = MAX_BUILDING_CELLS + MAX_REGION_LOTS;
-inline constexpr usize MAX_TILE_BYTES = usize{64} * 1024;
-inline constexpr GenerationCacheLimits CACHE_LIMITS{256, usize{1024} * 1024};
+inline constexpr usize MAX_PLACEMENTS = MAX_PLAN_CELLS + MAX_REGION_LOTS;
 
 /// The accepted products of one region revision. Every tile a World loads must match it.
 struct Manifest final
 {
     uint32 Region = 0;
     uint16 TileCount = 0;
-    foundation::StaticArray<GenerationDigest, MAX_REGION_TILES> Tiles{};
+    foundation::StaticArray<content::Digest, MAX_REGION_TILES> Tiles{};
 };
 
-/// Describe an accepted plan. The digest covers each complete product.
-[[nodiscard]] Manifest MakeManifest(const RegionPlan& plan) noexcept;
-void WriteManifest(const Manifest& manifest, GenerationByteWriter& outWriter) noexcept;
+/// Name the complete products of one revision, in strip order.
+[[nodiscard]] Manifest MakeManifest(uint32 region,
+                                    foundation::BorrowedView<const foundation::Array<uint8>> products) noexcept;
+/// Append the encoded manifest. False when an allocation fails.
+[[nodiscard]] bool TryWriteManifest(const Manifest& manifest, foundation::Array<uint8>& outBytes) noexcept;
 [[nodiscard]] bool TryReadManifest(foundation::BorrowedView<const uint8> bytes, Manifest& outManifest) noexcept;
 
 enum class PlacementKind : uint8
@@ -40,7 +46,7 @@ enum class PlacementKind : uint8
 /// One entity of the streamed region.
 struct Placement final
 {
-    AssemblyIdentity Identity;
+    RegionIdentity Identity;
     PlacementKind Kind = PlacementKind::Road;
     uint16 Tile = 0;
     PlanPoint At;

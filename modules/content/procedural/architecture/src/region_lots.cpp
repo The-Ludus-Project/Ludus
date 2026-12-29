@@ -239,7 +239,7 @@ struct Split final
             {
                 if (inoutSplit.GetOwner(x, z) == owner)
                 {
-                    inoutSplit.Reject(RegionFailure::Frontage, {x, z}, GetRegionSlot({x, z}), 0);
+                    inoutSplit.Reject(RegionFailure::Frontage, {x, z}, GetPlanSlot({x, z}), 0);
                 }
                 if (inoutSplit.GetOwner(x, z) == VISITED)
                 {
@@ -278,7 +278,7 @@ struct Split final
                 if (inoutSplit.HasFlag(x, z, REGION_CELL_BLOCK) == false || inoutSplit.GetOwner(x, z) != NO_LOT)
                 {
                     const PlanPoint cell{static_cast<uint16>(x), static_cast<uint16>(z)};
-                    inoutSplit.Reject(RegionFailure::Overlap, cell, GetRegionSlot(start), 0);
+                    inoutSplit.Reject(RegionFailure::Overlap, cell, GetPlanSlot(start), 0);
                     continue;
                 }
                 inoutSplit.GetOwner(x, z) = index;
@@ -291,7 +291,7 @@ struct Split final
         {
             if (inoutSplit.HasFlag(x, z, REGION_CELL_BLOCK) == true && inoutSplit.GetOwner(x, z) == NO_LOT)
             {
-                inoutSplit.Reject(RegionFailure::Coverage, {x, z}, GetRegionSlot({x, z}), 0);
+                inoutSplit.Reject(RegionFailure::Coverage, {x, z}, GetPlanSlot({x, z}), 0);
             }
         }
     }
@@ -341,7 +341,7 @@ void MeasureParcels(Split& inoutSplit) noexcept
         parcel.Key = isBuildable == true ? firstFrontage : first;
         if (isBuildable == false && isInterior == false && hasCell == true)
         {
-            inoutSplit.Reject(RegionFailure::Frontage, firstClosed, GetRegionSlot(first), parcel.Frontage);
+            inoutSplit.Reject(RegionFailure::Frontage, firstClosed, GetPlanSlot(first), parcel.Frontage);
         }
     }
 }
@@ -352,9 +352,9 @@ void SortParcels(Split& inoutSplit) noexcept
     StaticArray<uint8, MAX_REGION_LOTS> order{};
     for (usize i = 0; i < inoutSplit.Parcels.GetSize(); ++i)
     {
-        const uint16 slot = GetRegionSlot(inoutSplit.Parcels[i].Key);
+        const uint16 slot = GetPlanSlot(inoutSplit.Parcels[i].Key);
         usize position = i;
-        for (; position != 0 && GetRegionSlot(inoutSplit.Parcels[order[position - 1]].Key) > slot; --position)
+        for (; position != 0 && GetPlanSlot(inoutSplit.Parcels[order[position - 1]].Key) > slot; --position)
         {
             order[position] = order[position - 1];
         }
@@ -609,7 +609,7 @@ GenerationStatus ResolveRegionAssignments(BorrowedView<const uint8> parameters,
             const Parcel& candidate = split.Parcels[parcel];
             ++result.Comparisons;
             const bool isMatch = candidate.Use == RegionLotUse::Buildable &&
-                                 (isExplicit == true ? GetRegionSlot(candidate.Key) == slot
+                                 (isExplicit == true ? GetPlanSlot(candidate.Key) == slot
                                                      : candidate.Frontage >= frontage &&
                                                            MeasureReach(split, parcel, anchor, from, to) <= reach);
             if (isMatch == false)
@@ -619,11 +619,11 @@ GenerationStatus ResolveRegionAssignments(BorrowedView<const uint8> parameters,
             if (result.Candidates == 0)
             {
                 bound = parcel;
-                result.Lot = GetRegionSlot(candidate.Key);
+                result.Lot = GetPlanSlot(candidate.Key);
             }
             else if (result.Candidates == 1)
             {
-                result.Other = GetRegionSlot(candidate.Key);
+                result.Other = GetPlanSlot(candidate.Key);
             }
             ++result.Candidates;
         }
@@ -667,7 +667,7 @@ bool TryReadRegionLots(BorrowedView<const uint8> product, RegionPlan& inoutPlan)
     {
         const Parcel& parcel = split.Parcels[i];
         RegionLot lot;
-        lot.Identity = {0, split.Block, GetRegionSlot(parcel.Key)};
+        lot.Identity = {0, split.Block, GetPlanSlot(parcel.Key)};
         lot.Use = parcel.Use;
         lot.Street = parcel.Use == RegionLotUse::Buildable ? split.Street : uint16{0};
         lot.Frontage = parcel.Frontage;
