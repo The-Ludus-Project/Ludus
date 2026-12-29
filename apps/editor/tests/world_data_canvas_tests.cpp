@@ -5,14 +5,23 @@
 #include "internal/world_data_editor.h"
 #include "internal/world_data_graph_host.h"
 #include "internal/world_data_pages.h"
+#include "internal/world_document_screens.h"
+#include "internal/world_planar_screen.h"
+#include "internal/world_workspace.h"
+#include "planar_screen_fixture.h"
 #include "world_data_fixture.h"
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -24,7 +33,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #if defined(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_SOURCE)
+#    include "internal/preview_viewport.h"
 #    include "internal/render_graph_preview.h"
+#    include "internal/render_preview.h"
 
 #    include <ludus/graphics/rhi/rhi.h>
 #endif
@@ -265,7 +276,96 @@ void CopyFiles(const QString& from, const QString& to)
         REQUIRE(QFile::copy(source.filePath(file), QDir(to).filePath(file)) == true);
     }
 }
+
+/// Copy the graph that paints each active edge's direction, and the shader helper that builds it.
+/// @return The graph package.
+QString CopyDirectionGraph(const QString& root)
+{
+    const QString package = QDir(root).filePath(QStringLiteral("graphs/room"));
+    const QString source = QStringLiteral(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_SOURCE);
+    CopyFiles(source, package);
+    CopyFiles(QDir(source).filePath(QStringLiteral("main_shaders")),
+              QDir(package).filePath(QStringLiteral("main_shaders")));
+    CopyFiles(QDir(QFileInfo(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)).absolutePath())
+                  .filePath(QStringLiteral("helper")),
+              QDir(root).filePath(QStringLiteral("shader-helper")));
+    return package;
+}
+
+/// Let the graph's rays intersect screens, which the triangle-only fixture does not declare.
+void AddAnalyticQueries(const QString& package)
+{
+    QFile file(QDir(package).filePath(QStringLiteral("main.lushader.json")));
+    REQUIRE(file.open(QIODevice::ReadOnly) == true);
+    QJsonObject manifest = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    QJsonArray techniques = manifest.value(QStringLiteral("techniques")).toArray();
+    for (qsizetype index = 0; index < techniques.size(); ++index)
+    {
+        QJsonObject technique = techniques[index].toObject();
+        QJsonObject scene = technique.value(QStringLiteral("scene_interface")).toObject();
+        if (scene.isEmpty() == false)
+        {
+            scene.insert(QStringLiteral("scene_query_providers"),
+                         QJsonArray{QStringLiteral("TriangleBvh"), QStringLiteral("Analytic")});
+            technique.insert(QStringLiteral("scene_interface"), scene);
+            techniques[index] = technique;
+        }
+    }
+    manifest.insert(QStringLiteral("techniques"), techniques);
+    REQUIRE(file.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+    REQUIRE(file.write(QJsonDocument(manifest).toJson()) > 0);
+}
+
+void SetBuildTools(RendererWorkspace& inoutWorkspace, const QString& root)
+{
+    RenderGraphBuildSettings settings = inoutWorkspace.GetBuildSettings();
+    settings.ShouldOverrideTools = true;
+    settings.WorkerSocket.clear();
+    settings.Tools.Helper = QDir(root).filePath(QStringLiteral("shader-helper"));
+    settings.Tools.Compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
+#    if defined(Q_OS_MACOS)
+    settings.Tools.SpirvCross = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_CROSS);
+#    else
+    settings.Tools.Validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
+#    endif
+    inoutWorkspace.SetBuildSettings(settings);
+}
 } // namespace
+
+TEST_CASE("A tool change during layout reflection still reads the layout", "[editor][world-data]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString root = QDir(project.path()).canonicalPath();
+    const QString package = CopyDirectionGraph(root);
+    WorldDataDocument document;
+    document.SetProject(root);
+    RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.SetWorldData(document);
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+    workspace.SetLivePreview(false);
+    SetBuildTools(workspace, root);
+    WorldDataGraphHost& host = *workspace.GetWorldDataHostOrNull();
+    const WorldDataInput input = host.ListInputs().first();
+    CHECK(host.GetLayout(input).Fields.isEmpty() == true);
+    QApplication::processEvents();
+
+    // The same helper under another path. Its job starts while the cancelled one still exits.
+    const QString helper = QDir(root).filePath(QStringLiteral("other-helper"));
+    REQUIRE(QFile::link(QDir(root).filePath(QStringLiteral("shader-helper")), helper) == true);
+    RenderGraphBuildSettings settings = workspace.GetBuildSettings();
+    settings.Tools.Helper = helper;
+    workspace.SetBuildSettings(settings);
+    // One request, as World Data makes. Asking again would hide a request that was dropped.
+    QSignalSpy changed(&host, &WorldDataHost::LayoutChanged);
+    CHECK(host.GetLayout(input).Fields.isEmpty() == true);
+    REQUIRE((changed.isEmpty() == false || changed.wait(BUILD_WAIT_MILLISECONDS) == true));
+    const WorldDataLayout layout = host.GetLayout(input);
+    INFO(layout.Problem.toStdString());
+    CHECK(layout.Fields.size() == 3);
+}
 
 TEST_CASE("Mapped World records are drawn by the graph, follow the World and wait for an incompatible build",
           "[editor][render-graph][preview][external-inputs][world-data]")
@@ -278,15 +378,7 @@ TEST_CASE("Mapped World records are drawn by the graph, follow the World and wai
     QTemporaryDir project;
     REQUIRE(project.isValid() == true);
     const QString root = QDir(project.path()).canonicalPath();
-    const QString package = QDir(root).filePath(QStringLiteral("graphs/room"));
-    const QString source = QStringLiteral(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_SOURCE);
-    CopyFiles(source, package);
-    CopyFiles(QDir(source).filePath(QStringLiteral("main_shaders")),
-              QDir(package).filePath(QStringLiteral("main_shaders")));
-    const QString helper = QDir(root).filePath(QStringLiteral("shader-helper"));
-    CopyFiles(QDir(QFileInfo(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)).absolutePath())
-                  .filePath(QStringLiteral("helper")),
-              helper);
+    const QString package = CopyDirectionGraph(root);
 
     WorldDataTestWorld world(QStringLiteral("Cube"));
     WorldDataDocument document;
@@ -299,17 +391,7 @@ TEST_CASE("Mapped World records are drawn by the graph, follow the World and wai
     workspace.SetProject(root, 1);
     REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
     workspace.SetLivePreview(false);
-    RenderGraphBuildSettings settings = workspace.GetBuildSettings();
-    settings.ShouldOverrideTools = true;
-    settings.WorkerSocket.clear();
-    settings.Tools.Helper = helper;
-    settings.Tools.Compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
-#    if defined(Q_OS_MACOS)
-    settings.Tools.SpirvCross = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_CROSS);
-#    else
-    settings.Tools.Validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
-#    endif
-    workspace.SetBuildSettings(settings);
+    SetBuildTools(workspace, root);
     workspace.show();
     HideProperties(workspace);
     QApplication::processEvents();
@@ -447,4 +529,146 @@ TEST_CASE("Mapped World records are drawn by the graph, follow the World and wai
     CHECK(getColumn(0) == QColor(Qt::black));
     preview.Detach();
 }
+
+#    if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+// Ordinary offscreen shards have no native presentation; the macOS batch runs this with the Cocoa platform.
+TEST_CASE("The World viewport sends the edges of a screen together with its scene",
+          "[.render-native][editor][world-data][planar-csg]")
+{
+    if (PreviewViewport::CanPresent() == false)
+    {
+        SKIP("Requires a native rendered World viewport.");
+    }
+    constexpr int32 CAPACITY = 4;
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString root = QDir(project.path()).canonicalPath();
+    const QString package = CopyDirectionGraph(root);
+    AddAnalyticQueries(package);
+    WorldDataTestWorld authored(QStringLiteral("Analytic Planar Mask"));
+    const QString surface = GetAnalyticSurfaceComponentId();
+    authored.SetProperty(authored.Left, surface, WORLD_PLANAR_SCREEN, MakeSlitConstruction());
+    authored.SetProperty(authored.Right, surface, QStringLiteral("enabled"), false);
+    static_cast<void>(authored.Create(QStringLiteral("Cube"), 0));
+    const QString path = QDir(root).filePath(QStringLiteral("screen.world.json"));
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(QJsonDocument(authored.Document.Draft()).toJson()) > 0);
+    file.close();
+
+    // The main window connects the same parts in setupWorldData.
+    WorldDataDocument document;
+    document.SetProject(root);
+    RendererWorkspace renderer({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    WorldWorkspace world;
+    renderer.SetWorldData(document);
+    WorldDocumentData data(world.Document());
+    WorldDocumentScreens screens(data);
+    REQUIRE(renderer.GetWorldDataHostOrNull()->AddProvider(
+    {
+        .Id = QStringLiteral("evaluatedGeometry"),
+        .Label = QStringLiteral("Evaluated Geometry"),
+        .ProviderOrNull = &screens.GetProvider(),
+    }) == true);
+    const auto followWorld = [&]() {
+        renderer.SetWorldDataWorld(world.Document().Loaded() == true ? &data : nullptr,
+                                   world.Path(),
+                                   world.GetSelectedEntities(),
+                                   data.IsShownBy(world.GetRenderPreview().Scene().SourceWorld));
+    };
+    QObject::connect(&world, &WorldWorkspace::DocumentChanged, &renderer, [&]() {
+        data.FollowDocument();
+        followWorld();
+    });
+    QObject::connect(&renderer, &RendererWorkspace::PreviewWorldChanged, &renderer, [&]() {
+        data.FollowScene(world.GetRenderPreview().Scene().SourceWorld);
+        followWorld();
+    });
+    world.UseProjectGraph(renderer);
+    renderer.SetPreviewSource(&world.GetRenderPreview());
+    renderer.EnableWorldRendering();
+    renderer.SetProject(root, 1);
+    world.SetProject(root, 1);
+    world.resize(WORKSPACE_WIDTH, WORKSPACE_HEIGHT);
+    world.show();
+    REQUIRE(world.Open(path) == true);
+    REQUIRE(world.SelectEntity(authored.Left) == true);
+
+    REQUIRE(renderer.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+    renderer.SetLivePreview(false);
+    SetBuildTools(renderer, root);
+    WorldDataEntry entry = MakeSurfaceEntry();
+    entry.Selection.Capacity = CAPACITY;
+    entry.Extraction =
+    {
+        .Provider = QStringLiteral("evaluatedGeometry"),
+        .Operation = QStringLiteral("Enumerate Boundaries"),
+        .InputDomain = QStringLiteral("Evaluated Geometry"),
+        .ElementType = QStringLiteral("Boundary"),
+        .MaxElements = CAPACITY,
+        .Predicates = {},
+    };
+    const QString space = QStringLiteral("World");
+    entry.Mappings = {
+        {QStringLiteral("OriginWorld"), QStringLiteral("element.Origin"), {}, QStringLiteral("m"), space},
+        {QStringLiteral("DirectionWorld"), QStringLiteral("element.Direction"), {}, {}, space},
+        {QStringLiteral("CoveredDirectionWorld"), QStringLiteral("element.CoveredDirection"), {}, {}, space},
+    };
+    WorldDataProject declared;
+    declared.Entries = {entry};
+    QString error;
+    REQUIRE(document.Edit(declared, "Add World Data", error) == true);
+
+    RenderGraphPreview& preview = *renderer.GetPreviewOrNull();
+    const auto getState = [&]() { return preview.GetWorldDataState(entry.Input); };
+    const auto waitFor = [&](const auto& isReady, int32 timeout) {
+        const bool hasPassed = QTest::qWaitFor(
+            [&]() {
+                renderer.ServicePreview();
+                return isReady();
+            },
+            timeout);
+        INFO(preview.GetStatus().toStdString());
+        INFO(preview.GetDisplayStatus().toStdString());
+        INFO(renderer.GetScenePreparationProblem().toStdString());
+        INFO(getState().Problem.toStdString());
+        CAPTURE(getState().IsAdmitted, getState().ActiveCount, getState().Version);
+        REQUIRE(hasPassed == true);
+    };
+    QSignalSpy finished(&renderer, &RendererWorkspace::JobFinished);
+    REQUIRE(renderer.BuildAndPreview() == true);
+    REQUIRE((finished.isEmpty() == false || finished.wait(BUILD_WAIT_MILLISECONDS) == true));
+    INFO(renderer.GetLastResult().Message.toStdString());
+    REQUIRE(renderer.GetLastResult().IsSuccessful == true);
+    waitFor([&]() { return getState().IsAdmitted == true && getState().ActiveCount == CAPACITY; },
+            BUILD_WAIT_MILLISECONDS);
+
+    // A typed move reaches the drawn graph with its scene, without a build.
+    const uint64 generation = preview.GetPresentedGeneration();
+    const uint64 version = getState().Version;
+    const uint64 evaluations = screens.GetProvider().GetEvaluationCount();
+    QLineEdit* positionOrNull = world.findChild<QLineEdit*>(QStringLiteral("worldField:transform/x"));
+    REQUIRE(positionOrNull != nullptr);
+    positionOrNull->selectAll();
+    QTest::keyClicks(positionOrNull, QStringLiteral("0.25"));
+    REQUIRE(world.Apply() == true);
+    waitFor([&]() { return getState().Version != version; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(getState().ActiveCount == CAPACITY);
+    CHECK(screens.GetProvider().GetEvaluationCount() == evaluations);
+
+    // Switching the screen off leaves an empty set, and Undo restores every edge.
+    QCheckBox* enabledOrNull = world.findChild<QCheckBox*>(QStringLiteral("worldField:analyticSurface/enabled"));
+    REQUIRE(enabledOrNull != nullptr);
+    enabledOrNull->click();
+    REQUIRE(world.Apply() == true);
+    waitFor([&]() { return getState().ActiveCount == 0; }, DRAW_WAIT_MILLISECONDS);
+    world.Undo();
+    waitFor([&]() { return getState().ActiveCount == CAPACITY; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(preview.GetPresentedGeneration() == generation);
+    CHECK(getState().Problem.isEmpty() == true);
+
+    world.StopPreview();
+    renderer.SetPreviewSource(nullptr);
+}
+#    endif
 #endif
