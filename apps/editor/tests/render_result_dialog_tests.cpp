@@ -130,6 +130,13 @@ void Compare(ResultProject& inoutProject, Look look)
     OnNextModal<RenderResultCompareDialog>(
         inoutProject.Panel,
         [&look, &hasLooked](RenderResultCompareDialog& inoutDialog) {
+            // Allowing a method change waits for the list, so an early click cannot cancel it.
+            QCheckBox& method = Find<QCheckBox>(inoutDialog, "renderBaselineMethod");
+            CHECK(method.isEnabled() == Find<QComboBox>(inoutDialog, "renderBaselineChoice").isEnabled());
+            if (method.isEnabled() == false)
+            {
+                method.click();
+            }
             CHECK(QTest::qWaitFor([&inoutDialog]() { return inoutDialog.GetReport().isEmpty() == false; },
                                   CHECK_TIMEOUT_MILLISECONDS) == true);
             INFO(Find<QLabel>(inoutDialog, "renderBaselineMessage").text().toStdString());

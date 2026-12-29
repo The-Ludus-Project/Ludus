@@ -179,6 +179,13 @@ def _flatten(kind, value, path=""):
             yield from _flatten(kind.get("vector") or kind["array"], item, f"{path}[{index}]")
 
 
+def _covers(kind, value, spread):
+    """One number covers every component. Another shape needs one uncertainty for each populated component."""
+    if type(spread) in (int, float):
+        return True
+    return [path for path, _, _ in _flatten(kind, value)] == [path for path, _, _ in _flatten(kind, spread)]
+
+
 def _is_finite(kind, value):
     return all(type(item) is not float or math.isfinite(item) for _, _, item in _flatten(kind, value))
 
@@ -489,6 +496,11 @@ def _field(row, slots, values, problems):
             problems.append(_problem("Nonfinite", row["id"], f"{source['name']} is negative, so it is no uncertainty.",
                                      "Correct the event that estimates it."))
             return None
+        if not _covers(slot["type"], value, spread):
+            problems.append(_problem("Incompatible", row["id"], f"{source['name']} covers another number of elements than "
+                                     f"{slot['name']}.", "Write one uncertainty for each element, or choose a variable "
+                                     "that is one number."))
+            return None
         uncertainty.update(value=spread)
     captured = values[row["id"]]
     return {"id": slot["id"], "name": slot["name"], "type": slot["type"], "unit": slot["unit"], "scope": slot["scope"],
@@ -586,6 +598,9 @@ def _validate(record):
         spread = row["uncertainty"].get("value", 0)
         for _, _, item in _flatten("Float64" if type(spread) in (int, float) else row["type"], spread):
             _number(item, field + ".uncertainty.value", 0)
+        if not _covers(row["type"], row["value"], spread):
+            reject(field + ".uncertainty.value", "it covers another number of elements than the value",
+                   "Restore the file from version control.")
         _tolerance(row["tolerance"], field + ".tolerance")
         _source_render(row["source"], field + ".source")
     inputs = record["inputs"]
@@ -662,11 +677,15 @@ def _summary(record):
             "fields": [{key: row[key] for key in ("id", "name", "unit")} for row in record["fields"]]}
 
 
+def _names(folder):
+    return sorted(path.name for path in folder.iterdir() if path.name.endswith(SUFFIX)) if folder else []
+
+
 def list_records(project):
     """Every baseline of a project. A damaged one keeps its row with the repair."""
     project = Path(project).resolve()
     folder = _folder(project)
-    names = sorted(path.name for path in folder.iterdir() if path.name.endswith(SUFFIX)) if folder else []
+    names = _names(folder)
     if len(names) > MAX_BASELINES:
         reject(DIRECTORY, f"{len(names)} baselines", f"Keep at most {MAX_BASELINES} in {DIRECTORY}.")
     rows = []
@@ -705,6 +724,9 @@ def save(project, graph, data, *, root=None, replace=None):
     elif replace is not None:
         reject("name", f"{path} was removed since you confirmed its replacement", "Save it as a new baseline.",
                code="RenderResultExists", path=path, sha256="")
+    elif len(_names(folder)) >= MAX_BASELINES:
+        reject(DIRECTORY, f"the project already has {MAX_BASELINES} baselines",
+               "Delete a baseline file you no longer need, or replace one by using its name.")
     encoded = encode(record)
     if len(encoded) > MAX_RECORD_BYTES:
         reject("result", "the baseline exceeds 4 MiB", "Select fewer values.")

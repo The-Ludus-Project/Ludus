@@ -724,7 +724,9 @@ RenderResultCompareDialog::RenderResultCompareDialog(const ToolingPaths& tooling
         QGuiApplication::clipboard()->setText(mReport.value(QStringLiteral("text")).toString());
     });
     connect(&mTool, &RenderResultTool::Finished, this, &RenderResultCompareDialog::acceptTool);
+    // A comparison cancels an unfinished listing, so nothing can start one before a baseline is selected.
     mBaseline->setEnabled(false);
+    mMethod->setEnabled(false);
     showMessage(QStringLiteral("Reading the baselines"), {}, false);
     mTool.List(mCapture->ProjectRoot);
 }
@@ -773,6 +775,10 @@ void RenderResultCompareDialog::fillBaselines(const QJsonArray& baselines)
 
 void RenderResultCompareDialog::compare()
 {
+    if (mBaseline->currentIndex() < 0)
+    {
+        return;
+    }
     const QJsonObject baseline = mBaselines.at(mBaseline->currentIndex()).toObject();
     const QString problem = baseline.value(PROBLEM).toString();
     if (problem.isEmpty() == false)
@@ -797,13 +803,13 @@ void RenderResultCompareDialog::acceptTool(const RenderGraphJobResult& result)
             result.Payload.value(QStringLiteral("results")).toObject().value(QStringLiteral("baselines")).toArray();
         if (baselines.isEmpty() == true)
         {
-            mMethod->setEnabled(false);
             showMessage(QStringLiteral("No baseline yet"),
                         QStringLiteral("Select a value in the Variables view and choose Save as Baseline first."),
                         false);
             return;
         }
         mBaseline->setEnabled(true);
+        mMethod->setEnabled(true);
         fillBaselines(baselines);
         compare();
         return;

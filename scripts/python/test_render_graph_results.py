@@ -299,6 +299,32 @@ class RenderResultTests(unittest.TestCase):
         self.values["Clipped"], self.values["Hits"] = False, 2 ** 63 + 1
         self.assertEqual(self.compare(self.save("Empty")["path"])["verdict"], "Passed")
 
+    def test_an_uncertainty_covers_every_element_of_its_value(self):
+        self.variables.append(variable("ProfileError", PROFILE, unit="W/m"))
+        self.values["ProfileError"] = [{"x": 0.0, "flux": 0.01}]
+        self.fields = [self.field("Profile", {"kind": "Variable", "variable": "ProfileError"}, absolute=0.1)]
+        self.reject("RenderResult", "another number of elements", self.save)
+        self.assertEqual(results.list_records(self.project)["baselines"], [])
+        self.values["ProfileError"].append({"x": 0.0, "flux": 0.01})
+        saved = self.save()
+        self.assertEqual(self.compare(saved["path"])["verdict"], "Passed")
+        # The live estimate can lose an element later, and a file can be edited.
+        self.values["ProfileError"].pop()
+        self.assert_rejected(self.compare(saved["path"]), "Incompatible", "another number of elements")
+        file = self.project / saved["path"]
+        record, _ = results.read(self.project, saved["path"])
+        record["fields"][0]["uncertainty"]["value"].pop()
+        file.write_bytes(results.encode(record))
+        self.reject("RenderResultInvalid", "another number of elements", results.read, self.project, saved["path"])
+
+    def test_a_full_project_replaces_but_adds_no_baseline(self):
+        with mock.patch.object(results, "MAX_BASELINES", 2):
+            first = self.save("First")
+            self.save("Second")
+            self.reject("RenderResult", "already has 2 baselines", self.save, "Third")
+            self.save("First", replace=first["sha256"])
+            self.assertEqual(len(results.list_records(self.project)["baselines"]), 2)
+
     def test_replacement_names_the_confirmed_bytes(self):
         saved = self.save()
         file = self.project / saved["path"]
