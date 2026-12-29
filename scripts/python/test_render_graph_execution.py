@@ -511,6 +511,24 @@ class ExecutionTests(unittest.TestCase):
         records = 40 + identities + execution.RESOURCE_RECORD_BYTES * 2 + 4 + execution.PASS_RECORD_BYTES
         self.assertEqual(struct.unpack('<5I', data[records:records + 20]), (0, 0, 2, 0, 4))
 
+    def test_player_profile_selects_uniform_layouts_before_computing_identity(self):
+        self.edit(self.bind_material)
+        self.run_build()
+        destination = self.root / 'player.lurgrt'
+        player = execution.cook_runtime(self.output, destination, runtime_profile='metal')
+        payload = destination.read_bytes()
+        with self.assertRaisesRegex(ToolingError, 'Add "spirv"'):
+            execution.cook_runtime(self.output, destination, runtime_profile='spirv')
+        self.assertEqual(payload, destination.read_bytes())
+        portable = execution.cook_runtime(self.output, self.root / 'portable.lurgrt')
+        self.assertEqual(portable['profiles'], ['metal', 'wgsl'])
+        self.assertNotEqual(portable['interface_identity'], player['interface_identity'])
+        self.edit(lambda manifest: manifest.update(profiles=['metal']))
+        self.run_build()
+        control = execution.cook_runtime(self.output, self.root / 'control.lurgrt')
+        self.assertEqual(player['interface_identity'], control['interface_identity'])
+        self.assertEqual(player['bytes'], control['bytes'])
+
     def test_runtime_package_names_its_resources_in_record_order(self):
         self.run_build()
         destination = self.root / 'named.lurgrt'
