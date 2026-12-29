@@ -2,6 +2,7 @@
 
 #include <ludus/content/scene_format/planar_mask.h>
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/geometry/planar_contour.hpp>
 #include <ludus/foundation/geometry/status.hpp>
 
 namespace ludus::graphics::renderer
@@ -78,6 +79,62 @@ geometry::GeometryStatus TryBuildPlanarMask(const geometry::PlanarConstruction& 
     if (format::FindPlanarMaskProblem(candidate).Error != PlanarMaskError::None)
     {
         return reject(Status::UnsupportedPrecision, "Openings");
+    }
+    outMask = candidate;
+    return Status::Success;
+}
+
+geometry::GeometryStatus TryBuildContourMask(const geometry::PlanarConstruction& construction,
+                                             PlanarMask& outMask,
+                                             geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+{
+    using Status = geometry::GeometryStatus;
+    geometry::PlanarConstruction input = construction;
+    input.ShouldCheckFloat32 = true;
+    geometry::PlanarContours contours;
+    const Status status = geometry::TryEvaluatePlanarContours(input, contours, diagnosticOrNull);
+    if (status != Status::Success)
+    {
+        return status;
+    }
+    const usize count = contours.Segments.GetSize();
+    const auto reject = [&](Status reason, const char* property) noexcept {
+        if (diagnosticOrNull != nullptr)
+        {
+            *diagnosticOrNull =
+            {
+                .Code = reason,
+                .SourceElement = input.Root,
+                .Property = property,
+                .RangeStart = static_cast<float64>(count),
+                .RangeEnd = format::MAX_PLANAR_SEGMENTS,
+            };
+        }
+        return reason;
+    };
+    if (count == 0)
+    {
+        return reject(Status::UnsupportedRepresentation,
+                      contours.IsOccupiedAtInfinity == true ? "FullPlane" : "EmptyScreen");
+    }
+    if (count > format::MAX_PLANAR_SEGMENTS)
+    {
+        return reject(Status::CapacityExceeded, "Segments");
+    }
+    PlanarMask candidate;
+    candidate.IsOccupiedAtInfinity = contours.IsOccupiedAtInfinity;
+    for (const geometry::PlanarSegment& edge : contours.Segments)
+    {
+        const math::Vector2d begin = contours.Vertices[edge.BeginVertex].Position;
+        const math::Vector2d end = contours.Vertices[edge.EndVertex].Position;
+        candidate.Segments[candidate.SegmentCount++] = {static_cast<float32>(begin.X),
+                                                        static_cast<float32>(begin.Y),
+                                                        static_cast<float32>(end.X),
+                                                        static_cast<float32>(end.Y)};
+    }
+    if (format::FindPlanarMaskProblem(candidate).Error != PlanarMaskError::None)
+    {
+        return reject(Status::OutOfRange, "Coordinate");
     }
     outMask = candidate;
     return Status::Success;

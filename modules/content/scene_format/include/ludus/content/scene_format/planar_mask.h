@@ -31,24 +31,39 @@ struct PlanarMaskOpening final
     float32 BeginLocal = 0; ///< Lower end in local units.
     float32 EndLocal = 0;   ///< Upper end in local units.
 };
-/// An opaque screen with one or more openings, in ascending order without contact. An opening's index is its stable
-/// identity, and boundary 2 * index + end (0 lower, 1 upper) the identity of each of its finite ends.
+/// Maximum directed sides per evaluated screen, including the finite plate.
+inline constexpr uint32 MAX_PLANAR_SEGMENTS = 32;
+/// One directed side of a closed loop in local metres, with material on the right.
+struct PlanarMaskSegment final
+{
+    float32 BeginU = 0; ///< First vertex along the local U axis.
+    float32 BeginV = 0; ///< First vertex along the local V axis.
+    float32 EndU = 0;   ///< Following vertex along U.
+    float32 EndV = 0;   ///< Following vertex along V.
+};
+/// A screen represented by directed loops or ordered open intervals. The rim belongs to the material.
+/// For intervals, boundary 2 * index + end (0 lower, 1 upper) identifies each finite end.
 struct PlanarMask final
 {
-    uint32 OpeningCount = 0; ///< 1..MAX_PLANAR_MASK_OPENINGS in a valid mask; zero for a surface without a mask.
+    uint32 OpeningCount = 0; ///< Interval count. Zero for contours and unmasked surfaces.
     uint32 Flags = 0;        ///< PLANAR_MASK_OPEN_BELOW and PLANAR_MASK_OPEN_ABOVE.
     PlanarMaskOpening Openings[MAX_PLANAR_MASK_OPENINGS]{}; ///< The first OpeningCount entries; others are ignored.
+    uint32 SegmentCount =
+        0; ///< Nonzero selects finite loops instead of intervals. OpeningCount and Flags must be zero.
+    bool IsOccupiedAtInfinity = false; ///< For loops only, true for a perforated infinite plane, false for a plate.
+    PlanarMaskSegment Segments[MAX_PLANAR_SEGMENTS]{}; ///< Consecutive directed loops. Each closes at its first vertex.
 };
 /// Why a mask was refused.
 enum class PlanarMaskError : uint8
 {
-    None,         ///< The mask is valid.
-    OpeningCount, ///< OpeningCount is outside [1, MAX_PLANAR_MASK_OPENINGS], or Flags has an unknown bit.
-    Coordinate,   ///< An end is not finite or exceeds MAX_PLANAR_MASK_COORDINATE.
-    Inverted,     ///< An opening's upper end is not above its lower end.
-    Overlapping,  ///< An opening begins below the end of the one before it, so the list overlaps or is out of order.
-    Touching,     ///< An opening begins exactly at the end of the one before it: no opaque strip separates them.
-    NoBoundary,   ///< One opening without ends leaves no screen.
+    None,           ///< The mask is valid.
+    OpeningCount,   ///< OpeningCount is outside [1, MAX_PLANAR_MASK_OPENINGS], or Flags has an unknown bit.
+    Coordinate,     ///< An end is not finite or exceeds MAX_PLANAR_MASK_COORDINATE.
+    Inverted,       ///< An opening's upper end is not above its lower end.
+    Overlapping,    ///< An opening begins below the end of the one before it, so the list overlaps or is out of order.
+    Touching,       ///< An opening begins exactly at the end of the one before it: no opaque strip separates them.
+    NoBoundary,     ///< One opening without ends leaves no screen.
+    InvalidContour, ///< The finite record has an invalid count, disconnected sides or a collapsed loop.
 };
 /// The first problem of a mask and the opening that has it.
 struct PlanarMaskProblem final
@@ -77,6 +92,40 @@ struct PlanarMaskBoundaries final
 /// @return The first problem in opening order; Error is None for a valid mask.
 [[nodiscard]] constexpr PlanarMaskProblem FindPlanarMaskProblem(const PlanarMask& mask) noexcept
 {
+    if (mask.SegmentCount != 0)
+    {
+        if (mask.SegmentCount > MAX_PLANAR_SEGMENTS || mask.OpeningCount != 0 || mask.Flags != 0)
+        {
+            return {PlanarMaskError::InvalidContour, 0};
+        }
+        uint32 first = 0;
+        for (uint32 index = 0; index < mask.SegmentCount; ++index)
+        {
+            const PlanarMaskSegment& edge = mask.Segments[index];
+            const PlanarMaskSegment& start = mask.Segments[first];
+            if ((edge.BeginU >= -MAX_PLANAR_MASK_COORDINATE && edge.BeginU <= MAX_PLANAR_MASK_COORDINATE &&
+                 edge.BeginV >= -MAX_PLANAR_MASK_COORDINATE && edge.BeginV <= MAX_PLANAR_MASK_COORDINATE) == false)
+            {
+                return {PlanarMaskError::Coordinate, index};
+            }
+            if ((edge.BeginU == edge.EndU && edge.BeginV == edge.EndV) ||
+                (index != first &&
+                 (mask.Segments[index - 1].EndU != edge.BeginU || mask.Segments[index - 1].EndV != edge.BeginV)))
+            {
+                return {PlanarMaskError::InvalidContour, index};
+            }
+            if (edge.EndU == start.BeginU && edge.EndV == start.BeginV)
+            {
+                if (index - first < 2)
+                {
+                    return {PlanarMaskError::InvalidContour, index};
+                }
+                first = index + 1;
+            }
+        }
+        return first == mask.SegmentCount ? PlanarMaskProblem{}
+                                          : PlanarMaskProblem{PlanarMaskError::InvalidContour, first};
+    }
     if (mask.OpeningCount == 0 || mask.OpeningCount > MAX_PLANAR_MASK_OPENINGS ||
         (mask.Flags & ~(PLANAR_MASK_OPEN_BELOW | PLANAR_MASK_OPEN_ABOVE)) != 0)
     {
@@ -117,7 +166,7 @@ struct PlanarMaskBoundaries final
 [[nodiscard]] constexpr PlanarMaskBoundaries GetPlanarMaskBoundaries(const PlanarMask& mask) noexcept
 {
     PlanarMaskBoundaries result;
-    if (FindPlanarMaskProblem(mask).Error != PlanarMaskError::None)
+    if (mask.SegmentCount != 0 || FindPlanarMaskProblem(mask).Error != PlanarMaskError::None)
     {
         return result;
     }

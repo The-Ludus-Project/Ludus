@@ -597,3 +597,124 @@ TEST_CASE("Screen packing rejects unrepresentable generations and retains the la
     CHECK(mask.Openings[0].EndLocal == -0.02F);
     CHECK(mask.Openings[1].BeginLocal == 0.02F);
 }
+
+TEST_CASE("A rectangular opening has finite opaque rims and no hidden operands", "[renderer][planar-mask][contour]")
+{
+    constexpr usize SURFACE_COUNT = 2;
+    StaticArray<renderer::AnalyticSurface, SURFACE_COUNT> surfaces{};
+    renderer::AnalyticSurface& screen = surfaces[0];
+    screen.Kind = AnalyticSurfaceKind::PlanarMask;
+    screen.SourceId = 1;
+    const BorrowedView<const renderer::AnalyticSurface> single{surfaces.GetData(), 1};
+    const auto probe = [&](float64 x, float64 y, bool isBlocked) {
+        CAPTURE(x, y);
+        const renderer::AnalyticScreenSegment ray =
+        {
+            .OriginWorld = {x, y, -1},
+            .DirectionWorld = {0, 0, 1},
+            .MaxDistanceWorld = 2,
+        };
+        renderer::AnalyticSurfaceHit hit;
+        CHECK(renderer::TryTraceAnalyticSurfaces(single, ray.OriginWorld, ray.DirectionWorld, 0, 2, hit) == isBlocked);
+        CHECK(renderer::IsAnalyticScreenSegmentBlocked(single, ray) == isBlocked);
+        if (isBlocked == true)
+        {
+            CHECK(hit.SourceId == screen.SourceId);
+            CHECK(hit.DistanceWorld == 1);
+            CHECK(hit.IsFrontFace == (screen.ShapeToWorld.Columns[2].Z < 0));
+        }
+    };
+    for (const bool isPlate : {false, true})
+    {
+        REQUIRE(ludus::testing::screens::BuildRectangle(isPlate, screen.Mask) == true);
+        REQUIRE(screen.Mask.SegmentCount == (isPlate == true ? 8 : 4));
+        CHECK(renderer::GetAnalyticEdgeCount(screen) == 0);
+        for (const float32 normal : {-1.0F, 1.0F})
+        {
+            screen.ShapeToWorld.Columns[2].Z = normal;
+            for (const float64 u : {-1.0, 1.0})
+            {
+                for (const float64 v : {-1.0, 1.0})
+                {
+                    const float64 rimU = u * static_cast<float64>(0.05F);
+                    const float64 rimV = v * static_cast<float64>(0.03F);
+                    probe(0, 0, false);
+                    probe(u * 149 / 3000, v * 89 / 3000, false);
+                    probe(rimU, 0, true);
+                    probe(0, rimV, true);
+                    probe(rimU, rimV, true);
+                    probe(u * 151 / 3000, 0, true);
+                    probe(0, v * 91 / 3000, true);
+                    probe(u * 0.11, 0, isPlate == false);
+                    probe(0, v * 0.08, isPlate == false);
+                }
+            }
+        }
+    }
+    // A finite edge only owns its own span. An unrelated screen on the leg still blocks.
+    REQUIRE(ludus::testing::screens::BuildRectangle(false, screen.Mask) == true);
+    renderer::AnalyticEdge edge;
+    REQUIRE(renderer::TryGetContourEdge(single, 0, 0, edge) == true);
+    REQUIRE(edge.LengthWorld > 0);
+    renderer::AnalyticScreenSegment leg =
+    {
+        .OriginWorld = edge.PointWorld,
+        .DirectionWorld = {0, 0, 1},
+        .MaxDistanceWorld = 1,
+    };
+    CHECK(renderer::IsAnalyticScreenSegmentBlocked(single, leg) == true);
+    CHECK(renderer::IsAnalyticScreenSegmentBlocked(single, leg, &edge) == false);
+    surfaces[1] = screen;
+    surfaces[1].SourceId = 2;
+    surfaces[1].ShapeToWorld.Translation.Z = 0.5F;
+    CHECK(renderer::IsAnalyticScreenSegmentBlocked({surfaces.GetData(), SURFACE_COUNT}, leg, &edge) == true);
+    leg.OriginWorld = edge.PointWorld - edge.TangentWorld * edge.LengthWorld;
+    CHECK(renderer::IsAnalyticScreenSegmentBlocked(single, leg, &edge) == true);
+}
+
+TEST_CASE("Rotating a cutter exchanges extents and overlapping cuts expose only surviving sides",
+          "[renderer][planar-mask][contour]")
+{
+    using Operation = geometry::PlanarOperation;
+    constexpr usize NODE_COUNT = 5;
+    StaticArray<geometry::PlanarNode, NODE_COUNT> nodes = {{
+        { .Id = 1, .Operation = Operation::Plane },
+        { .Id = 2, .Operation = Operation::Rectangle, .Width = 0.1, .Height = 0.06 },
+        { .Id = 3, .Operation = Operation::Difference, .First = 0, .Second = 1 },
+        { .Id = 4, .Operation = Operation::Rectangle, .CentreU = 0.05, .Width = 0.04, .Height = 0.02 },
+        { .Id = 5, .Operation = Operation::Difference, .First = 2, .Second = 3 },
+    }};
+    geometry::PlanarConstruction input =
+    {
+        .Nodes = {nodes.GetData(), NODE_COUNT},
+        .Root = NODE_COUNT - 1,
+        .MaxBytes = REGION_BYTES,
+    };
+    renderer::AnalyticSurface screen;
+    screen.Kind = AnalyticSurfaceKind::PlanarMask;
+    screen.SourceId = 1;
+    const auto isBlocked = [&](float64 x, float64 y) {
+        const renderer::AnalyticScreenSegment segment =
+        {
+            .OriginWorld = {x, y, -1},
+            .DirectionWorld = {0, 0, 1},
+            .MaxDistanceWorld = 2,
+        };
+        return renderer::IsAnalyticScreenSegmentBlocked({&screen, 1}, segment);
+    };
+    REQUIRE(renderer::TryBuildContourMask(input, screen.Mask) == geometry::GeometryStatus::Success);
+    CHECK(screen.Mask.SegmentCount == 8);
+    CHECK(isBlocked(0.05, 0) == false);
+    CHECK(isBlocked(0.06, 0) == false);
+    CHECK(isBlocked(0.06, 0.02) == true);
+    nodes[3].CentreU = 0.07;
+    nodes[3].CentreV = 0.04;
+    CHECK(renderer::TryBuildContourMask(input, screen.Mask) != geometry::GeometryStatus::Success);
+    CHECK(screen.Mask.SegmentCount == 8);
+    input.Nodes = {nodes.GetData(), 3};
+    input.Root = 2;
+    nodes[1].RotationRadians = math::DegreesToRadians(90.0);
+    REQUIRE(renderer::TryBuildContourMask(input, screen.Mask) == geometry::GeometryStatus::Success);
+    CHECK(isBlocked(0.04, 0) == true);
+    CHECK(isBlocked(0, 0.04) == false);
+}

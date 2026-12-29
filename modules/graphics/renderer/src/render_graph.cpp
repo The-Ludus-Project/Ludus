@@ -5055,13 +5055,16 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             outReport = state.Report;
             return Status::Unsupported;
         }
-        if ((state.Programs.HasHalfPlaneQueries == false || state.Programs.HasPlanarMaskQueries == false) &&
+        if ((state.Programs.HasHalfPlaneQueries == false || state.Programs.HasPlanarMaskQueries == false ||
+             state.Programs.HasContourQueries == false) &&
             isAnalyticExcluded == false)
         {
             for (const AnalyticSurface& surface : sceneInputsOrNull->AnalyticSurfaces)
             {
                 if ((surface.Kind == AnalyticSurfaceKind::HalfPlane && state.Programs.HasHalfPlaneQueries == false) ||
-                    (surface.Kind == AnalyticSurfaceKind::PlanarMask && state.Programs.HasPlanarMaskQueries == false))
+                    (surface.Kind == AnalyticSurfaceKind::PlanarMask &&
+                     (state.Programs.HasPlanarMaskQueries == false ||
+                      (surface.Mask.SegmentCount != 0 && state.Programs.HasContourQueries == false))))
                 {
                     state.LastRejection = RenderGraphSceneRejection::AnalyticSurfaceProvider;
                     state.Report.SceneDiagnostics.AnalyticError = AnalyticSurfaceError::StaleProvider;

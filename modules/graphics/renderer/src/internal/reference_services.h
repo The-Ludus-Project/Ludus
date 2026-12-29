@@ -70,6 +70,9 @@ constexpr usize FINGERPRINT_LUMINAIRE_BYTES = sizeof(uint64) + 15 * sizeof(float
 constexpr usize FINGERPRINT_ANALYTIC_COLUMNS = 4;
 constexpr usize FINGERPRINT_ANALYTIC_BYTES =
     sizeof(uint64) + 2 * sizeof(uint32) + FINGERPRINT_ANALYTIC_COLUMNS * FINGERPRINT_VECTOR_BYTES;
+// The existing interval masks use 0 and 1 for opaque and open below the first boundary.
+constexpr uint32 FINGERPRINT_PERFORATED_PLANE = 2;
+constexpr uint32 FINGERPRINT_FINITE_PLATE = 3;
 // A planar mask appends its canonical boundaries: their count, whether it is open below them, and their positions.
 [[nodiscard]] usize GetMaskFingerprintBytes(const Array<internal::ReferenceAnalyticSurface>& surfaces) noexcept
 {
@@ -78,8 +81,12 @@ constexpr usize FINGERPRINT_ANALYTIC_BYTES =
     {
         if (analytic.Surface.Kind == AnalyticSurfaceKind::PlanarMask)
         {
-            bytes += 2 * sizeof(uint32) +
-                     content::scene_format::GetPlanarMaskBoundaries(analytic.Surface.Mask).Count * sizeof(float32);
+            const PlanarMask& mask = analytic.Surface.Mask;
+            constexpr usize SEGMENT_BYTES = 2 * 2 * sizeof(float32);
+            bytes +=
+                2 * sizeof(uint32) +
+                (mask.SegmentCount != 0 ? mask.SegmentCount * SEGMENT_BYTES
+                                        : content::scene_format::GetPlanarMaskBoundaries(mask).Count * sizeof(float32));
         }
     }
     return bytes;
@@ -1033,6 +1040,21 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         vector(analytic.Surface.ShapeToWorld.Translation);
         if (analytic.Surface.Kind == AnalyticSurfaceKind::PlanarMask)
         {
+            const PlanarMask& mask = analytic.Surface.Mask;
+            if (mask.SegmentCount != 0)
+            {
+                word(mask.SegmentCount);
+                word(mask.IsOccupiedAtInfinity == true ? FINGERPRINT_PERFORATED_PLANE : FINGERPRINT_FINITE_PLATE);
+                for (uint32 index = 0; index < mask.SegmentCount; ++index)
+                {
+                    const content::scene_format::PlanarMaskSegment& edge = mask.Segments[index];
+                    scalar(edge.BeginU);
+                    scalar(edge.BeginV);
+                    scalar(edge.EndU);
+                    scalar(edge.EndV);
+                }
+                continue;
+            }
             const content::scene_format::PlanarMaskBoundaries boundaries =
                 content::scene_format::GetPlanarMaskBoundaries(analytic.Surface.Mask);
             word(boundaries.Count);

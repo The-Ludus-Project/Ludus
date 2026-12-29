@@ -38,6 +38,8 @@
 // A planar mask uses the lanes that are zero above, so kernels that predate it still read every other kind: the first
 // three ascending boundaries in W of the world-to-shape rows, the fourth in the material word, and beside the kind in
 // the identity word the boundary count and whether the mask is open below the first one.
+// A planar mask with zero interval boundaries requires the contour query capability. The three inverse W lanes
+// carry first word and count as bits, then occupancy at infinity. Each appended word holds begin.xy and end.xy.
 #define LUDUS_GPU_PREVIEW_ANALYTIC_WORDS 8
 #define LUDUS_GPU_PREVIEW_ANALYTIC_KIND_MASK 0xffU
 #define LUDUS_GPU_PREVIEW_ANALYTIC_BOUNDARY_SHIFT 8U

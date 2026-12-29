@@ -35,7 +35,8 @@ using Status = rhi::RasterStatus;
 using Package = core::UniquePtr<renderer::RenderGraphPackage>;
 constexpr logging::LogCategory LOG_MASK{"PlanarMask"};
 constexpr uint32 EXTENT = 64;
-constexpr uint64 TIMEOUT = 120 * time::NANOSECONDS_PER_SECOND;
+// Software Vulkan can compile the contour query pipelines on first submission. Give the worker time to finish.
+constexpr uint64 TIMEOUT = 300 * time::NANOSECONDS_PER_SECOND;
 constexpr int SKIPPED = 77;
 
 // The bench: a mask in z = 0 with openings between INNER_WORLD and OUTER_WORLD on both sides, a point light in front
@@ -105,7 +106,7 @@ bool WaitUntilReady(std::string_view operation, Status status, Poll poll) noexce
     const uint64 start = time::NowTicks();
     while (status == Status::Pending && time::NowTicks() - start < TIMEOUT)
     {
-        threading::YieldThread();
+        threading::SleepFor(time::Milliseconds(1));
         status = poll();
     }
     if (status != Status::Ready)
@@ -272,6 +273,126 @@ bool CheckCells(const StaticArray<CellRecord, CELL_COUNT>& records, const render
     return openCells > 0 && openCells < CELL_COUNT && records[CELL_COUNT / 2].Closest.X == QUERY_SURFACE;
 }
 
+bool CheckContourEdges(const StaticArray<EdgeRecord, EDGE_RECORD_COUNT>& edges,
+                       BorrowedView<const renderer::AnalyticSurface> surfaces) noexcept
+{
+    const uint32 count = surfaces[0].Mask.SegmentCount;
+    if (count != EDGE_COUNT && count != EDGE_RECORD_COUNT)
+    {
+        return false;
+    }
+    for (uint32 index = 0; index < EDGE_RECORD_COUNT; ++index)
+    {
+        const EdgeRecord& record = edges[index];
+        if (index >= count)
+        {
+            if (record.Identity.W != 0)
+            {
+                return false;
+            }
+            continue;
+        }
+        renderer::AnalyticEdge owner;
+        if (renderer::TryGetContourEdge(surfaces, 0, index, owner) == false)
+        {
+            return false;
+        }
+        const renderer::AnalyticScreenSegment leg =
+        {
+            .OriginWorld = owner.PointWorld,
+            .DirectionWorld = {0, 0, 1},
+            .MaxDistanceWorld = 1,
+        };
+        const auto matches = [](math::Vector4 actual, math::Vector3d expected) noexcept {
+            return IsNear(actual.X, static_cast<float32>(expected.X)) == true &&
+                   IsNear(actual.Y, static_cast<float32>(expected.Y)) == true &&
+                   IsNear(actual.Z, static_cast<float32>(expected.Z)) == true;
+        };
+        if (record.Identity.W != 1 || record.Identity.X != 0 || record.Identity.Y != index ||
+            record.Identity.Z != MASK_SOURCE_ID || record.TangentAndCountWorld.W != static_cast<float32>(count) ||
+            matches(record.PointAndBoundaryLocal, owner.PointWorld) == false ||
+            IsNear(record.PointAndBoundaryLocal.W, static_cast<float32>(owner.LengthWorld)) == false ||
+            matches(record.TangentAndCountWorld, owner.TangentWorld) == false ||
+            matches(record.OpaqueSideWorld, owner.OpaqueSideWorld) == false || record.OpaqueSideWorld.W != 0 ||
+            renderer::IsAnalyticScreenSegmentBlocked(surfaces, leg, &owner) == true)
+        {
+            LUDUS_LOG_ERROR(LOG_MASK,
+                            "Invalid contour side {} of {}, owned leg {}",
+                            index,
+                            count,
+                            record.OpaqueSideWorld.W);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool CheckContours(const StaticArray<CellRecord, CELL_COUNT>& cells,
+                   BorrowedView<const renderer::AnalyticSurface> surfaces,
+                   bool isPlate) noexcept
+{
+    constexpr usize GRID = 4;
+    constexpr StaticArray<float32, GRID> U{{0, 0.05F, 0.05F + 0.001F, 0.11F}};
+    constexpr StaticArray<float32, GRID> V{{0, 0.03F, 0.03F + 0.001F, 0.03F - 0.001F}};
+    constexpr usize RIM = 1;
+    constexpr usize OUTSIDE_V = 2;
+    constexpr usize OUTSIDE_PLATE = GRID - 1;
+    for (uint32 index = 0; index < CELL_COUNT; ++index)
+    {
+        const CellRecord& record = cells[index];
+        const usize column = index % GRID;
+        const usize row = (index / GRID) % GRID;
+        const usize quadrant = index / (GRID * GRID);
+        const float32 x = quadrant % 2 == 0 ? U[column] : -U[column];
+        const float32 y = quadrant < 2 ? V[row] : -V[row];
+        const bool isOpening = column == 0 && row != RIM && row != OUTSIDE_V;
+        const bool isClear = isOpening == true || (isPlate == true && column == OUTSIDE_PLATE);
+        const bool hasBlocker = surfaces.GetSize() == 2 && x >= 0;
+        const bool isBlocked = isClear == false || hasBlocker == true;
+        const uint32 expected = isBlocked == true ? QUERY_SURFACE : QUERY_MISS;
+        const renderer::AnalyticScreenSegment ray =
+        {
+            .OriginWorld = {static_cast<float64>(x), static_cast<float64>(y), -1},
+            .DirectionWorld = {0, 0, 1},
+            .MaxDistanceWorld = 2,
+        };
+        renderer::AnalyticSurfaceHit hit;
+        const bool isHit = renderer::TryTraceAnalyticSurfaces(surfaces, ray.OriginWorld, ray.DirectionWorld, 0, 2, hit);
+        const uint64 source = hasBlocker == true ? surfaces[1].SourceId : surfaces[0].SourceId;
+        const float32 distance = hasBlocker == true ? 0.5F : 1.0F;
+        if (record.OriginAndMinimumWorld.X != x || record.OriginAndMinimumWorld.Y != y || isHit != isBlocked ||
+            renderer::IsAnalyticScreenSegmentBlocked(surfaces, ray) != isBlocked || record.Closest.X != expected ||
+            record.Blocked.X != expected || record.Blocked.Y != expected ||
+            record.Mapping.W != (isClear == true ? 1U : 0U) || record.Mapping.Z != 0 ||
+            (isBlocked == true &&
+             (hit.SourceId != source || record.Closest.Z != source || record.Blocked.W != 1 ||
+              hit.DistanceWorld != static_cast<float64>(distance) || record.LocalAndSweep.Z != distance ||
+              record.Closest.W != (hit.IsFrontFace == true ? 1U : 0U))))
+        {
+            LUDUS_LOG_ERROR(LOG_MASK,
+                            "Contour probe {} failed at ({}, {}): hit {}, source {}, visibility {}, screen {}, owned "
+                            "{}, membership {}, decode {}",
+                            index,
+                            x,
+                            y,
+                            record.Closest.X,
+                            record.Closest.Z,
+                            record.Blocked.X,
+                            record.Blocked.Y,
+                            record.Mapping.Z,
+                            record.Mapping.W,
+                            record.Blocked.W);
+            return false;
+        }
+    }
+    LUDUS_LOG_INFO(LOG_MASK,
+                   "{} contour probes passed, plate {}, surfaces {}",
+                   CELL_COUNT,
+                   isPlate,
+                   surfaces.GetSize());
+    return true;
+}
+
 bool RunGraph(rhi::DeviceHandle device, rhi::SurfaceHandle surface, Package package) noexcept
 {
     const uint32 resourceCount = static_cast<uint32>(package->GetPlan().Resources.GetSize());
@@ -284,7 +405,9 @@ bool RunGraph(rhi::DeviceHandle device, rhi::SurfaceHandle surface, Package pack
     {
         return false;
     }
-    renderer::AnalyticSurface mask;
+    constexpr usize MAX_SURFACES = 2;
+    StaticArray<renderer::AnalyticSurface, MAX_SURFACES> surfaces{};
+    renderer::AnalyticSurface& mask = surfaces[0];
     mask.SourceId = MASK_SOURCE_ID;
     mask.Kind = renderer::AnalyticSurfaceKind::PlanarMask;
     renderer::DirectLight light;
@@ -308,9 +431,29 @@ bool RunGraph(rhi::DeviceHandle device, rhi::SurfaceHandle surface, Package pack
     renderer::RenderGraphReport report;
     const BorrowedView<const renderer::RenderGraphItem> noItems{};
     uint64 revision = 0;
-    for (const bool isCut : {false, true})
+    enum class Fixture : uint8
     {
-        if (ludus::testing::screens::BuildDoubleSlit(isCut, mask.Mask) == false)
+        Strips,
+        Slits,
+        Plane,
+        Plate,
+        Reversed,
+        Blocker
+    };
+    for (const Fixture fixture :
+         {Fixture::Strips, Fixture::Slits, Fixture::Plane, Fixture::Plate, Fixture::Reversed, Fixture::Blocker})
+    {
+        const bool isContour = fixture != Fixture::Strips && fixture != Fixture::Slits;
+        const bool isPlate = fixture != Fixture::Plane;
+        mask.ShapeToWorld.Columns[2].Z = fixture == Fixture::Reversed ? -1.0F : 1.0F;
+        surfaces[1].SourceId = MASK_SOURCE_ID + 1;
+        surfaces[1].Kind = renderer::AnalyticSurfaceKind::HalfPlane;
+        surfaces[1].ShapeToWorld.Translation.Z = -0.5F;
+        scene.AnalyticSurfaces = {surfaces.GetData(), fixture == Fixture::Blocker ? 2U : 1U};
+        const bool isBuilt = isContour == true
+                                 ? ludus::testing::screens::BuildRectangle(isPlate, mask.Mask)
+                                 : ludus::testing::screens::BuildDoubleSlit(fixture == Fixture::Slits, mask.Mask);
+        if (isBuilt == false)
         {
             return false;
         }
@@ -337,6 +480,17 @@ bool RunGraph(rhi::DeviceHandle device, rhi::SurfaceHandle surface, Package pack
         }
         StaticArray<EdgeRecord, EDGE_RECORD_COUNT> edges{};
         StaticArray<CellRecord, CELL_COUNT> cells{};
+        if (isContour == true)
+        {
+            if (ReadRecords(device, *graphOrNull, resourceCount, edges) == false ||
+                CheckContourEdges(edges, scene.AnalyticSurfaces) == false ||
+                ReadRecords(device, *graphOrNull, resourceCount, cells) == false ||
+                CheckContours(cells, scene.AnalyticSurfaces, isPlate) == false)
+            {
+                return false;
+            }
+            continue;
+        }
         if (ReadRecords(device, *graphOrNull, resourceCount, edges) == false ||
             ReadRecords(device, *graphOrNull, resourceCount, cells) == false || CheckEdges(edges, mask) == false ||
             CheckCells(cells, mask) == false)

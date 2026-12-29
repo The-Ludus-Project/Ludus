@@ -39,8 +39,7 @@ enum class AnalyticSurfaceKind : foundation::uint32
     /// The half x >= 0 of the plane z = 0; its +Z side is the front. Its only edge is the local Y axis, which has no
     /// ends: an opaque knife edge for wave measurements (virtual_detector.hpp).
     HalfPlane = LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE,
-    /// The plane z = 0 outside the openings of AnalyticSurface::Mask; its +Z side is the front. Each finite end of an
-    /// opening is an edge parallel to the local Y axis, without ends.
+    /// AnalyticSurface::Mask selects the occupied region of z = 0. The +Z side is the front.
     PlanarMask = LUDUS_SCENE_PRIMITIVE_KIND_PLANAR_MASK,
 };
 /// One analytic surface of a scene. SceneShaderInputs::AnalyticSurfaces borrows a table of these.
@@ -54,7 +53,7 @@ struct AnalyticSurface final
     foundation::math::Affine3 ShapeToWorld{};
     /// Index into SceneShaderInputs::Materials, or DEFAULT_SCENE_MATERIAL for the neutral material.
     foundation::uint32 MaterialIndex = ~foundation::uint32{0};
-    /// Openings of a PlanarMask, along local X; every other kind ignores them.
+    /// Interval openings or finite contours in local XY. Ignored for other shapes.
     // Keep partial aggregate callers warning-clean when this optional field is omitted.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     PlanarMask Mask{};
@@ -86,17 +85,18 @@ struct AnalyticSurfaceHit final
     foundation::math::Vector3d NormalWorld{};            ///< Unit normal of the front side, whichever side was hit.
     bool IsFrontFace = false;                            ///< The ray arrived from the front side.
 };
-/// One straight diffraction edge of an analytic screen, without ends: a half-plane's edge or a planar mask's boundary.
+/// One analytic screen edge. A contour side is finite and cannot drive an infinite-line estimator.
 struct AnalyticEdge final
 {
     foundation::uint64 SourceId = 0;                     ///< Identity of the surface.
     foundation::uint32 Index = INVALID_ANALYTIC_SURFACE; ///< Surface table index.
     /// Identity of the edge within its surface: 2 * opening + end, with end 0 for the opening's lower and 1 for its
-    /// upper end. A half-plane's only opening is x < 0, so its edge is boundary 1.
+    /// upper end. A half-plane has boundary 1. Contours use the zero-based side index.
     foundation::uint32 BoundaryId = 0;
+    foundation::float64 LengthWorld = 0;          ///< Positive for a contour side, zero for an unbounded edge.
     foundation::float32 BoundaryLocal = 0;        ///< Local x of the edge.
-    foundation::math::Vector3d PointWorld{};      ///< The edge at local y = 0, in metres.
-    foundation::math::Vector3d TangentWorld{};    ///< Unit direction of the edge, along local +Y.
+    foundation::math::Vector3d PointWorld{};      ///< First endpoint or point at local y = 0, in metres.
+    foundation::math::Vector3d TangentWorld{};    ///< Unit direction toward the next vertex or along local +Y.
     foundation::math::Vector3d OpaqueSideWorld{}; ///< Unit direction in the screen from the edge into its opaque side.
 };
 /// A straight segment, tested over the closed interval [MinDistanceWorld, MaxDistanceWorld] from OriginWorld.
@@ -141,11 +141,17 @@ struct AnalyticScreenSegment final
                                       foundation::uint32 surfaceIndex,
                                       foundation::uint32 edgeIndex,
                                       AnalyticEdge& outEdge) noexcept;
+/// Retrieve a directed side for endpoint ownership. PointWorld is the beginning and LengthWorld bounds the tangent.
+/// The surface table is borrowed for the call. Invalid indices, surfaces and unbounded edges leave outEdge unchanged.
+[[nodiscard]] bool TryGetContourEdge(foundation::BorrowedView<const AnalyticSurface> surfaces,
+                                     foundation::uint32 surfaceIndex,
+                                     foundation::uint32 segmentIndex,
+                                     AnalyticEdge& outEdge) noexcept;
 /// Whether an opaque part of a screen crosses a segment: the CPU mirror of IsSceneScreenSegmentBlocked
 /// (scene_analytic.slang). Spheres and planes are not screens and do not count.
 ///
 /// A leg to a diffraction edge starts or ends on the screen that owns it. Pass that edge as ownedOrNull: its screen is
-/// then ignored, but only when an end of the segment lies on the edge's line within MinDistanceWorld, because a line
+/// then ignored, but only when an end of the segment lies on the edge within MinDistanceWorld, because a line
 /// through a point of a plane meets the plane nowhere else. Any other segment is tested against the whole screen, and
 /// every other screen always counts.
 /// @param surfaces Surfaces to test; invalid ones are skipped. Borrowed for the call.
