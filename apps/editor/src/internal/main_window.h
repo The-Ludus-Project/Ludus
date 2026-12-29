@@ -32,6 +32,7 @@
 #include <QString>
 #include <QStringList>
 #include <QStringView>
+#include <QTemporaryDir>
 #include <QTimer>
 
 QT_BEGIN_NAMESPACE
@@ -175,6 +176,21 @@ private:
                             const ToolLaunch& worldLaunch = {});
     /// Stop: a game playing in the viewport first gets a window close, then the supervisor's stop.
     void stopRun();
+    /// Send the viewport close / supervisor stop request for the currently active Play session without touching
+    /// pending Restart or Play With Latest Edits transitions.
+    void stopActivePlaySession();
+    /// Restart the active built-in Play session from the exact accepted snapshot.
+    void restartBuiltInPlay();
+    /// Prepare a replacement snapshot from the latest applied World edits without stopping the active session.
+    void playWithLatestEdits();
+    /// Cancel any in-flight Play With Latest Edits replacement preparation and discard its candidate snapshot.
+    void cancelPlayReplacement();
+    /// Wait for the active Play session to finish stopping, then launch mAcceptedPlay with reuse_snapshot.
+    void transitionToAcceptedPlay(foundation::uint64 generation);
+    /// Launch the already-prepared mAcceptedPlay snapshot with reuse_snapshot.
+    void launchAcceptedPlaySnapshot();
+    /// Prompt for a save path for a never-saved World, then save and start built-in Play.
+    void promptSavePathAndPlay(PlayMode mode, const QString& spawn, bool shouldWaitForViewport);
     /// True when the project has a custom GameHost game (`ludus.play.json`); its Live Play keeps the Play action.
     [[nodiscard]] bool hasCustomGamePlay() const;
     /// True when this editor can start the built-in first-person player for the open project now.
@@ -729,9 +745,44 @@ private:
     QAction* const mPlaySettingsAction;
     /// Play > Play From Selected Spawn: play the open World from its selected spawn once, leaving the saved start.
     QAction* const mPlaySelectedSpawnAction;
+    /// A prepared built-in Play snapshot retained so Restart replays the accepted state unchanged.
+    struct AcceptedPlaySnapshot final
+    {
+        foundation::UniquePtr<QTemporaryDir> Directory;
+        QString SnapshotPath;
+        QString WorldPath;
+        QString SpawnEntity;
+        PlayMode Mode{};
+        QString WorldName;
+        QString SpawnName;
+        QString RasterNote;
+        QString WorldGraph;
+        bool IsUnsaved = false;
+        bool HasSkyControls = false;
+        bool HasClimateControls = false;
+        bool HasHostedAmbienceControls = false;
+    };
     /// Identifies the newest project Play waiting before its job starts (World save, World viewport, spawn check,
     /// audio shutdown); a newer request, Stop or Cancel retires older ones.
     uint64 mPlayWaitGeneration = 0;
+    /// Snapshot accepted by the current (or starting) built-in Play session.
+    AcceptedPlaySnapshot mAcceptedPlay;
+    /// Candidate replacement snapshot being prepared by Play With Latest Edits.
+    AcceptedPlaySnapshot mCandidatePlay;
+    /// Prepared replacement promoted once the previous session reaches Idle.
+    AcceptedPlaySnapshot mPromotedPlay;
+    /// Separate tool process preparing a replacement snapshot while the accepted Play session stays live.
+    ToolProcess* mCandidatePlayToolOrNull = nullptr;
+    uint64 mCandidatePlayGeneration = 0;
+    bool mHasCandidatePlayResult = false;
+    bool mIsCandidatePlaySucceeded = false;
+    QString mCandidatePlayMessage;
+    /// Whether the active built-in Play session started from applied unsaved edits.
+    bool mIsPlayUnsaved = false;
+    /// True while Restart or Play With Latest Edits waits for the old session to stop before relaunching.
+    bool mIsPlayTransitioning = false;
+    /// Failure or guidance from the latest Play With Latest Edits attempt, shown until cleared or Stop.
+    QString mPlayReplacementNote;
     /// A standalone capture's request directory, carried by the next built-in Play launch.
     QString mStandaloneCaptureDirectory;
     /// The PlayWorld job that carries a standalone capture; zero without one.

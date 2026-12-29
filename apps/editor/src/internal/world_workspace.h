@@ -173,6 +173,21 @@ public:
     [[nodiscard]] bool Save();
     [[nodiscard]] bool ConfirmDiscard();
     [[nodiscard]] bool Dirty() const noexcept;
+    /// Whether the inspector holds unapplied or incomplete field edits that must be applied or corrected before Play.
+    [[nodiscard]] LUDUS_INLINE bool HasPendingInspectorEdits() const noexcept
+    {
+        return Pending_;
+    }
+    /// Whether the applied World draft differs from its saved file on disk.
+    [[nodiscard]] bool HasUnsavedAppliedEdits() const noexcept;
+    /// Whether the open World has never been saved to a regular file yet and needs a save path before Play.
+    [[nodiscard]] bool NeedsSavePath() const noexcept;
+    /// Focus the pending or invalid inspector edit without changing the applied World document.
+    /// @return The explanation shown to the author; empty when no inspector edit is pending.
+    [[nodiscard]] QString FocusPendingInspectorEdit();
+    /// Choose the project-relative save path for a never-saved World before saving it for Play.
+    /// @return False with outError when the World already has a saved file or path is invalid.
+    [[nodiscard]] bool SetNewWorldSavePath(const QString& path, QString& outError);
     /// Whether a save accepted by Save() still waits for the imported scene's asset validation before it writes the
     /// World. Dirty() turns false once the deferred save writes; it stays true if that save fails.
     [[nodiscard]] LUDUS_INLINE bool IsSavePending() const noexcept
@@ -212,7 +227,8 @@ public:
     [[nodiscard]] QString GetPlayUnavailableText() const;
     /// Save the World and emit PlayRequested when the saved document is ready for its configured game.
     void SaveAndRequestPlay(PlayMode mode);
-    /// Check that the open built-in World is saved inside the project and has the First Person Player spawn.
+    /// Check that the open built-in World has a saved path inside the project, has no pending inspector edits,
+    /// and has the First Person Player spawn. Applied unsaved edits are allowed.
     /// @param spawn Entity key of the spawn the project's Play start names.
     /// @param outWorld The World's project-relative path; set only on success.
     /// @param outError How to repair the World or the Play start; set only on failure.
