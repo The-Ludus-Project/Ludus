@@ -916,31 +916,63 @@ bool PreviewShaderBuilder::validateSpirv(const QList<uint32>& words, QString& ou
         return true;
     }
     QTemporaryFile file;
-    if (file.open() == false || file.write(reinterpret_cast<const char*>(words.constData()),
-                                           words.size() * static_cast<qsizetype>(sizeof(uint32))) !=
-                                    words.size() * static_cast<qsizetype>(sizeof(uint32)))
+    const qsizetype bytes = words.size() * static_cast<qsizetype>(sizeof(uint32));
+    if (file.open() == false || file.write(reinterpret_cast<const char*>(words.constData()), bytes) != bytes ||
+        file.flush() == false || file.fileName().isEmpty() == true)
     {
-        outError = QStringLiteral("Cannot stage SPIR-V for validation.");
+        outError = QStringLiteral("Cannot stage SPIR-V for validation.\n"
+                                  "Check free space and write access in the temporary directory, "
+                                  "then save the shader again.\n%1")
+                       .arg(file.errorString());
         return false;
     }
     file.close();
     QProcess validator;
     validator.setProcessChannelMode(QProcess::MergedChannels);
     validator.start(mValidatorPath, {QStringLiteral("--target-env"), QStringLiteral("vulkan1.1"), file.fileName()});
-    if (validator.waitForFinished(VALIDATOR_TIMEOUT_MILLISECONDS) == false)
+    const bool hasFinished = validator.waitForFinished(VALIDATOR_TIMEOUT_MILLISECONDS);
+    if (hasFinished == true && validator.exitStatus() == QProcess::NormalExit && validator.exitCode() == 0)
     {
-        validator.kill();
-        static_cast<void>(validator.waitForFinished());
-        outError = QStringLiteral("spirv-val did not finish: %1").arg(validator.errorString());
-        return false;
+        return true;
     }
-    if (validator.exitStatus() != QProcess::NormalExit || validator.exitCode() != 0)
+    const QString path = QDir::toNativeSeparators(mValidatorPath);
+    if (hasFinished == false || validator.exitStatus() != QProcess::NormalExit)
     {
-        outError = QStringLiteral("spirv-val rejected the compiled shader: %1")
-                       .arg(QString::fromUtf8(validator.readAll()).trimmed());
-        return false;
+        // Killing a timed-out process can replace the original error with "Process crashed".
+        const bool hasTimedOut = validator.error() == QProcess::Timedout;
+        const QString reason = validator.errorString();
+        if (hasFinished == false)
+        {
+            validator.kill();
+            static_cast<void>(validator.waitForFinished());
+        }
+        if (hasTimedOut == true)
+        {
+            outError = QStringLiteral("spirv-val timed out at %1.\n"
+                                      "Check the system load, then save the shader again.\n%2")
+                           .arg(path, reason);
+        }
+        else
+        {
+            outError = QStringLiteral("Cannot run spirv-val at %1.\n"
+                                      "Run ./scripts/shader-probe bootstrap from the Ludus root to restore "
+                                      "the executable, then save the shader again.\n%2")
+                           .arg(path, reason);
+        }
     }
-    return true;
+    else
+    {
+        outError = QStringLiteral("spirv-val rejected the compiled shader (exit %1).\n"
+                                  "Fix the shader error reported below for Vulkan 1.1, then save the shader again.\n%2")
+                       .arg(validator.exitCode())
+                       .arg(path);
+    }
+    const QString details = QString::fromUtf8(validator.readAll()).trimmed();
+    if (details.isEmpty() == false)
+    {
+        outError += QLatin1Char('\n') + details;
+    }
+    return false;
 }
 
 bool PreviewShaderBuilder::compileStage(Stage& inoutStage,

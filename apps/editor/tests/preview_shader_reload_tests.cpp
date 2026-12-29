@@ -19,6 +19,7 @@
 #include <QByteArray>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QImage>
 #include <QRegularExpression>
@@ -42,7 +43,8 @@ constexpr const char* ERROR_MARKER = "LUDUS_TEST_ERROR";
 constexpr const char* TINT_MARKER = "LUDUS_TEST_TINT";
 /// Marker that makes FakeCompiler return changed fragment code using an undeclared binding.
 constexpr const char* INTERFACE_MARKER = "LUDUS_TEST_INTERFACE";
-/// SPIR-V OpNop, appended to built-in SPIR-V to make it differ without changing behaviour.
+/// Append an instruction outside a block. The entry is still readable but spirv-val must reject it.
+constexpr const char* INVALID_SPIRV_MARKER = "LUDUS_TEST_INVALID_SPIRV";
 constexpr uint32 SPIRV_NOP = 0x00010000U;
 /// Metal comment, appended to built-in Metal source to make it differ without changing behaviour.
 constexpr const char* METAL_NOP = "\n// LUDUS_TEST_NOP\n";
@@ -151,7 +153,9 @@ PreviewShaderArtifact MakeChangedBuiltInArtifact(PreviewShaderProgram program, P
     else
     {
         artifact.Spirv = QList<uint32>(builtIn.Artifact.Spirv.begin(), builtIn.Artifact.Spirv.end());
-        artifact.Spirv.append(SPIRV_NOP);
+        // Change only the generator version so the modified module still passes spirv-val.
+        constexpr qsizetype GENERATOR_WORD = 2;
+        artifact.Spirv[GENERATOR_WORD] ^= 1U;
     }
     return artifact;
 }
@@ -213,6 +217,7 @@ public:
                 break;
             }
         }
+        bool hasInvalidSpirv = false;
         bool isTinted = false;
         bool isInterfaceChanged = false;
         for (usize i = 0; i < request.Files.GetSize(); ++i)
@@ -233,6 +238,7 @@ public:
                 outResult.Outcome = compiler::Status::CompileFailed;
                 return outResult.Outcome;
             }
+            hasInvalidSpirv = hasInvalidSpirv || text.contains(INVALID_SPIRV_MARKER);
             isTinted = isTinted || text.contains(TINT_MARKER);
             isInterfaceChanged = isInterfaceChanged || text.contains(INTERFACE_MARKER);
         }
@@ -258,6 +264,10 @@ public:
                            : GetCode(GetBuiltInPreviewShader(match, stage));
                 break;
             }
+        }
+        if (hasInvalidSpirv == true)
+        {
+            code.append(reinterpret_cast<const char*>(&SPIRV_NOP), sizeof(SPIRV_NOP));
         }
         QByteArray reflection = QByteArrayLiteral("{}");
         if (stage == PreviewShaderStage::Fragment && isInterfaceChanged == true)
@@ -719,6 +729,71 @@ TEST_CASE("Live shaders debounce edits, report errors and recover", "[editor][sh
     CHECK(reload.GetWatchedPaths().isEmpty() == true);
     CHECK(reload.SetSources(sources) == true);
 }
+
+#if defined(Q_OS_LINUX)
+TEST_CASE("Live shaders keep the last good set until the restored validator accepts the edit",
+          "[editor][shader-reload]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const PreviewShaderSources sources = tests::CopySources(tests::GetCheckoutSources(), directory.path());
+    const QString lit = QDir(sources.RecipeDirectory).filePath(QStringLiteral("renderer_lit.lusl"));
+    const QByteArray original = tests::ReadText(lit);
+    AppendLine(lit, QByteArrayLiteral("// ") + TINT_MARKER);
+
+    // Only the private link disappears. The checkout, build and other tests keep their validator.
+    const QString tool = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
+    const QString validator = directory.filePath(QStringLiteral("private spirv-val"));
+    REQUIRE(QFileInfo(tool).isExecutable() == true);
+    REQUIRE(QFile::link(tool, validator) == true);
+    RenderPreview preview;
+    PreviewShaderCompiler* compilerOrNull = new (std::nothrow) FakeCompiler(sources);
+    REQUIRE(compilerOrNull != nullptr);
+    PreviewShaderReload reload(preview,
+                               sources,
+                               UniquePtr<PreviewShaderCompiler>(compilerOrNull),
+                               compiler::Target::Spirv,
+                               validator);
+    reload.SetEnabled(true);
+    REQUIRE(WaitForSettled(reload, FAKE_TIMEOUT_MILLISECONDS) == true);
+    INFO(reload.GetStatusText().toStdString());
+    REQUIRE(reload.GetState() == PreviewShaderReloadState::Idle);
+    REQUIRE(preview.GetShaders().HasArtifact(PreviewShaderProgram::Lit, PreviewShaderStage::Fragment) == true);
+    const QByteArray accepted = preview.GetShaders().ComputeDigest();
+
+    REQUIRE(QFile::remove(validator) == true);
+    tests::WriteText(lit, original + "\n// " + INVALID_SPIRV_MARKER + "\n");
+    REQUIRE(QTest::qWaitFor([&reload]() { return reload.HasError() == true; }, FAKE_TIMEOUT_MILLISECONDS) == true);
+    REQUIRE(reload.GetState() == PreviewShaderReloadState::Failed);
+    const QString missing = reload.GetStatusText();
+    INFO(missing.toStdString());
+    CHECK(missing.contains(lit) == true);
+    CHECK(missing.contains(validator) == true);
+    CHECK(missing.contains(QStringLiteral("last good shader kept")) == true);
+    CHECK(missing.contains(QStringLiteral("./scripts/shader-probe bootstrap")) == true);
+    CHECK(missing.contains(QStringLiteral("save the shader again")) == true);
+    CHECK(preview.GetShaders().ComputeDigest() == accepted);
+
+    // Retrying the identical input must run the restored tool, even after a failed build.
+    REQUIRE(QFile::link(tool, validator) == true);
+    reload.NotifyChanged(lit);
+    REQUIRE(
+        QTest::qWaitFor([&reload]() { return reload.GetStatusText().contains(QStringLiteral("spirv-val rejected")); },
+                        FAKE_TIMEOUT_MILLISECONDS) == true);
+    const QString rejected = reload.GetStatusText();
+    INFO(rejected.toStdString());
+    CHECK(rejected.contains(lit) == true);
+    CHECK(rejected.contains(QStringLiteral("OpNop")) == true);
+    CHECK(rejected.contains(QStringLiteral("Fix the shader")) == true);
+    CHECK(preview.GetShaders().ComputeDigest() == accepted);
+
+    tests::WriteText(lit, original);
+    REQUIRE(QTest::qWaitFor([&reload]() { return reload.GetState() == PreviewShaderReloadState::Idle; },
+                            FAKE_TIMEOUT_MILLISECONDS) == true);
+    CHECK(reload.GetStatusText().contains(QStringLiteral("spirv-val")) == false);
+    CHECK(preview.GetShaders().HasArtifacts() == false);
+}
+#endif
 
 TEST_CASE("Live shaders without a compiler explain how to get one", "[editor][shader-reload]")
 {
