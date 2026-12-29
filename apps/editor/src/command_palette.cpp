@@ -60,9 +60,21 @@ QString StripMnemonic(QString text)
     return text;
 }
 
+bool HasEnabledEntry(const QList<PaletteEntry>& entries, const QString& label)
+{
+    for (const PaletteEntry& entry : entries)
+    {
+        if (entry.IsEnabled == true && entry.Label == label)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void CollectFromMenu(const QMenu& menu,
                      const QString& group,
-                     QList<PaletteEntry>& outEntries,
+                     QList<PaletteEntry>& inoutEntries,
                      QSet<const QAction*>& inoutSeen)
 {
     for (QAction* action : menu.actions())
@@ -79,7 +91,7 @@ void CollectFromMenu(const QMenu& menu,
                             group.isEmpty() == true
                                 ? name
                                 : group + QStringLiteral(" ") + GROUP_SEPARATOR + QStringLiteral(" ") + name,
-                            outEntries,
+                            inoutEntries,
                             inoutSeen);
             continue;
         }
@@ -100,9 +112,7 @@ void CollectFromMenu(const QMenu& menu,
         {
             const bool isOpen = action->isChecked();
             if (isOpen == false && action->shortcut().isEmpty() == true &&
-                std::any_of(outEntries.cbegin(), outEntries.cend(), [&entry](const PaletteEntry& prior) {
-                    return prior.Label == entry.Label && prior.IsEnabled == true;
-                }) == true)
+                HasEnabledEntry(inoutEntries, entry.Label) == true)
             {
                 continue;
             }
@@ -112,7 +122,7 @@ void CollectFromMenu(const QMenu& menu,
         entry.Shortcut = action->shortcut().toString(QKeySequence::NativeText);
         entry.IsEnabled = action->isEnabled();
         entry.Action = action;
-        outEntries.append(entry);
+        inoutEntries.append(entry);
     }
 }
 

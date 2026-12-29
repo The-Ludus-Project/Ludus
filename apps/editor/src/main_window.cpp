@@ -1051,23 +1051,24 @@ void MainWindow::BuildMenus()
     viewMenu->addSeparator();
     addToolWindowCommand(VIEW_RENDER_PREVIEW_COMMAND, mRenderPreviewDock);
     QMenu* shaders = viewMenu->addMenu(QStringLiteral("Shader Tools"));
-    const auto addShaderTool = [this, shaders](const QString& label, const QString& name, QDockWidget* dockOrNull) {
+    const auto addShaderTool = [this,
+                                shaders](QLatin1StringView objectName, QDockWidget* dockOrNull, const QString& label) {
         if (dockOrNull != nullptr)
         {
             QAction* action = shaders->addAction(label, this, [this, dockOrNull]() { showToolWindow(dockOrNull); });
-            action->setObjectName(name);
+            action->setObjectName(objectName);
         }
     };
-    addShaderTool(QStringLiteral("Shader E&xplorer"),
-                  QStringLiteral("viewShaderExplorerToolWindow"),
-                  mShaderExplorerDockOrNull);
-    addShaderTool(QStringLiteral("Al&gorithm Library"),
-                  QStringLiteral("viewAlgorithmLibraryToolWindow"),
-                  mProviderLibraryDockOrNull);
-    addShaderTool(QStringLiteral("&Used By"), QStringLiteral("viewShaderUsagesToolWindow"), mShaderUsagesDockOrNull);
-    addShaderTool(QStringLiteral("Tar&get Code"),
-                  QStringLiteral("viewShaderTargetToolWindow"),
-                  mShaderTargetDockOrNull);
+    addShaderTool(QLatin1StringView("viewShaderExplorerToolWindow"),
+                  mShaderExplorerDockOrNull,
+                  QStringLiteral("Shader E&xplorer"));
+    addShaderTool(QLatin1StringView("viewAlgorithmLibraryToolWindow"),
+                  mProviderLibraryDockOrNull,
+                  QStringLiteral("Al&gorithm Library"));
+    addShaderTool(QLatin1StringView("viewShaderUsagesToolWindow"), mShaderUsagesDockOrNull, QStringLiteral("&Used By"));
+    addShaderTool(QLatin1StringView("viewShaderTargetToolWindow"),
+                  mShaderTargetDockOrNull,
+                  QStringLiteral("Tar&get Code"));
     shaders->menuAction()->setVisible(shaders->isEmpty() == false);
     viewMenu->addSeparator();
     QMenu* toolbars = viewMenu->addMenu(QStringLiteral("&Toolbars"));
