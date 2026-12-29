@@ -62,9 +62,10 @@ OTHER_TESTS = (
 )
 # Unchanged render graphs on the CPU executor and on Direct3D 12. The sanitized lane leaves them out: the CPU builder's
 # stage libraries carry no instrumentation, and Linux and macOS cover the executor under ASan.
-CPU_GRAPH_TARGETS = ("ludus_render_graph_cpu_compiled_tests", "ludus_renderer_cpu_ray_tests",
-                     "ludus_render_graph_cpu_parity_tests")
+CPU_GRAPH_TARGETS = ("ludus_render_graph_cpu_tests", "ludus_render_graph_cpu_compiled_tests",
+                     "ludus_renderer_cpu_ray_tests", "ludus_render_graph_cpu_parity_tests")
 CPU_GRAPH_TESTS = (
+    "ludus_render_graph_cpu_tests",
     "ludus_render_graph_cpu_kernels", "ludus_render_graph_cpu_compiled_tests",
     "ludus_renderer_cpu_ray_kernels", "ludus_renderer_cpu_ray_tests",
     "ludus_render_graph_cpu_parity_captures", "ludus_render_graph_cpu_parity_host",
