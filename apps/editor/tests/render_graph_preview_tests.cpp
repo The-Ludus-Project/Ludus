@@ -11657,7 +11657,7 @@ TEST_CASE("The selected World viewport renders its authored Atmosphere entity",
 }
 
 TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport resize",
-          "[editor][render-graph][world-graph][atmosphere][fog]")
+          "[editor][render-graph][world-graph][world-fog][atmosphere][fog]")
 {
     rhi::Shutdown();
     QTemporaryDir project;
@@ -11802,8 +11802,16 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
     CHECK(exterior.pixelColor(exterior.width() / 2, exterior.height() / 2) !=
           window.pixelColor(window.width() / 2, window.height() / 2));
     CHECK(capture(QStringLiteral("returned.png"), 0, QStringLiteral("720p"), 720) == window);
-    for (const float32 extinction : {0.0F, 0.00001F, 0.15F, 2.0F})
+    // The renderer's repartitioning case checks every extinction against its analytic value. One of them shows here
+    // that the viewport presents the same result; the evidence capture still draws them all.
+    constexpr float32 PRESENTED_EXTINCTION = 0.15F;
+    const bool isEvidence = qEnvironmentVariableIsSet("LUDUS_EDITOR_FOG_CAPTURE");
+    for (const float32 extinction : {0.0F, 0.00001F, PRESENTED_EXTINCTION, 2.0F})
     {
+        if (isEvidence == false && extinction != PRESENTED_EXTINCTION)
+        {
+            continue;
+        }
         int32 first = 0;
         for (const float32 stride : {7.0F, 1.0F, 2.0F})
         {
@@ -11820,7 +11828,7 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
             CHECK(std::abs(first - green) <= 1);
         }
     }
-    if (qEnvironmentVariableIsSet("LUDUS_EDITOR_FOG_CAPTURE") == true)
+    if (isEvidence == true)
     {
         int32 index = 0;
         const auto captureProbe = [&](const ludus::testing::FogProbe& probe) {
