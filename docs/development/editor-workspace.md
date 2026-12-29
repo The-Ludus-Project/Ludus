@@ -58,6 +58,8 @@ central document well, and **tool windows** dock around it (see
 
 The Project Explorer's top row is one search field (it matches whole file names
 and folders) with two icon buttons beside it: **Add** (plus) and **Refresh**.
+A refresh, including the one after a file is added, renamed or removed, keeps the
+selection, the expanded categories, the keyboard's row and the rows in view.
 Right-click a Project Explorer category, file, or empty area to open its context
 menu. The **Add** button also offers **New World**, **New Render Graph**,
 **New Shader**, **New Script**, **New Sound**, **New Music**, and the audio/content

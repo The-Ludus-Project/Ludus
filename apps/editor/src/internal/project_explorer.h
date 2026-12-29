@@ -70,7 +70,8 @@ public:
     /// shows only the project-independent items. Rescans immediately.
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the root path and display name are distinct.
     void SetProject(const QString& root, const QString& name);
-    /// Rescan the current project folder.
+    /// Rescan the current project folder. Selection, expansion, the current row and the scrolled place stay with
+    /// their files; when the top row's file is gone, the next visible row that remains takes its place.
     void Refresh();
     /// Expand a resource category and give its project search field keyboard focus.
     void RevealCategory(ProjectItemKind kind);
