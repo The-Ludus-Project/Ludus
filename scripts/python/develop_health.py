@@ -61,6 +61,8 @@ BROWSER_TESTS_JOB = "Packaged browser tests (software GPU)"
 PENDING_PROMOTION_SUCCESSORS: dict[tuple[str, str], str] = {
     ("native", "Clang static analysis (0)"): "Clang static analysis",
     ("native", "Clang static analysis (1)"): "Clang static analysis",
+    # Half of the renderer suite; main's job still runs all of it.
+    ("native", "Vulkan pixels with validation layers"): "Vulkan renderer programs with validation layers",
 }
 WORKFLOW_DIRECTORY = Path(".github/workflows")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
