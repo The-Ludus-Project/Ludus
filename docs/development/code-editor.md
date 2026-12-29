@@ -567,6 +567,28 @@ the selected target. With explicit tools, supply `--validator` and
 `--spirv-cross` for GLSL ES or `--dxc-path` for DXIL alongside `--helper`
 and `--compiler`.
 
+To compare a result with a teammate's build, save the JSON report. For
+example, from a raster package with a Metal profile, run
+
+```sh
+ludus --json render-graph shader-target main.lushader.json ../target-work \
+  --source main_shaders/color.slang --context Color --target metal \
+  --project "$PROJECT" > ../color-target.json
+```
+
+Use your project's path and the source and program IDs in its manifest.
+The report records the selected package-relative `source` and its
+`source_sha256` even if no line from that file survives compilation.
+Compare `artifact_sha256` with `sha256` in the matching build's `stage.json`.
+For assembly views this identifies the binary. Check `compiler_options` for
+the stage's optimization and debug settings. An older helper that omits
+these settings produces `null`.
+
+The source hash covers only the selected file. To repeat the compile, use
+the same package revision, including any draft edits, and matching SDK and
+shader tools. Review the generated text and file names before sharing the
+report. The command does not upload them.
+
 The package must build the chosen target. Otherwise the window names the
 targets it builds and says which profile to add to the build manifest.
 
