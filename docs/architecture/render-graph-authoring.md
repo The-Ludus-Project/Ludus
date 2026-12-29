@@ -86,8 +86,9 @@ headless jobs and debugging. This section is the execution contract. The offline
 builder and [`Ludus::RenderGraphCpu`](../modules/graphics/render-graph-cpu.md), which runs
 ordered compute and raster passes over host memory, are available today. So are
 [scene compute passes](../modules/graphics/render-graph-cpu.md#run-scene-compute-passes) with
-ComputeBvh or TriangleLoop queries. Whole configurations are not, and there is no CPU device
-selector in the shipping player, CLI or Editor yet.
+ComputeBvh or TriangleLoop queries. The CLI and installed SDK can
+[run complete offscreen configurations](../modules/graphics/render-graph-cpu.md#capture-a-configuration-on-the-cpu)
+with one explicitly selected CPU executor. Player and Editor selection remain separate work.
 
 ### One graph across devices
 
@@ -972,14 +973,20 @@ keys so a removed output cannot hide a later source change. Both use the usual
 checked packing plan and publish atomically. Only World columns can be inputs.
 Luau, visual producers and related multi-buffer writes remain future work.
 
-For expensive dynamic data, compare CPU packing with a GPU preparation
-subgraph that reads static local geometry and changing transforms. Schedule
-the producer at a declared boundary and persist only its explicit outputs.
-Keep transient passes inside the subgraph. A later texture producer needs
-its own format, extent, access and initialization checks. Use
-[ordered readback](#resource-access-and-ownership) for requested host results
-and explicit later-render feedback. Reading the array in LUSL causes no
-host transfer.
+WD10 adds an optional [GPU preparation subgraph](../development/render-graph-authoring.md#prepare-world-collections-on-the-gpu).
+One World activation owns the producer. It joins two streams of a frozen
+snapshot by row after checking their ordered owners. First use or a changed
+stream version creates a new persistent output. Views, resize and camera
+motion do not trigger work. The RHI ordered graph imports both streams for
+reading and exports a new version of the output after one compute pass.
+Only a completed submission can replace the shared named input. Each graph
+and capture retains its own copy of the publication. A declared asynchronous
+readback is the only path back to the host.
+
+This boundary admits a single writer and no feedback from a consuming graph.
+A future texture producer needs its own format, extent, access and
+initialization checks. Use [ordered readback](#resource-access-and-ownership)
+for explicit later-render feedback.
 
 ### World Data delivery
 
@@ -1001,7 +1008,7 @@ is the first planned one.
 | [WD7 · Optical geometry](https://github.com/The-Ludus-Project/Ludus/issues/4208) | [Oriented half-plane, source and passive frame](../development/render-graph-authoring.md#resolve-world-optical-geometry) in the SDK and [Editor](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector) |
 | [WD8 · Moving knife](https://github.com/The-Ludus-Project/Ludus/issues/4209) | Editor and installed SDK controls with paired CPU and GPU evidence |
 | [WD9 · Custom extraction](https://github.com/The-Ludus-Project/Ludus/issues/4210) | Replace a field mapping without changing consumers |
-| [WD10 · GPU preparation](https://github.com/The-Ludus-Project/Ludus/issues/4211) | Share prepared results and compare measured costs |
+| [WD10 · GPU preparation](https://github.com/The-Ludus-Project/Ludus/issues/4211) | [Share a prepared array across graphs and measure its cost](../development/render-graph-authoring.md#prepare-world-collections-on-the-gpu) |
 | [WD11 · Element extraction](https://github.com/The-Ludus-Project/Ludus/issues/4221) | Expand, transform and filter several elements per source while preserving ownership |
 
 ## Project render scripts and debug text

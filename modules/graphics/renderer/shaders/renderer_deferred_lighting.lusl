@@ -262,6 +262,8 @@ struct DeferredRadiance
 // https://deepspacebanana.github.io/blog/shader/art/unreal%20engine/Rainy-Surface-Shader-Part-2
 // for orientation blending. Analytic World-space rings and falling streaks replace texture pans.
 // Water's normal-incidence linear reflectance, independent of the dry material.
+static const float32x4 SNOW_ALBEDO = float32x4(0.82, 0.87, 0.92, 1);
+static const float32 SNOW_ROUGHNESS = 0.85;
 static const float32 WATER_ROUGHNESS = 0.1;
 static const float32 WATER_F0 = 0.02;
 static const float32 RING_CELLS_PER_METRE = 3;
@@ -284,7 +286,8 @@ float32x3 ComputeRainSlope(float32x3 positionWorld, float32 upWeight, float32 se
     return lerp(streaks, ripples, upWeight) * WAVE_SLOPE;
 }
 
-float32 GetSurfaceWetness(float32x3 positionWorld, out float32 exposedIntensity, out float32x4 response)
+float32 GetSurfaceWetness(float32x3 positionWorld, out float32 exposedIntensity, out float32x4 response,
+                          out float32 snowCover)
 {
     float32x4 roof = deferredView.RoofBoundsWorld;
     float32x4 low = deferredView.ReceiverMinimumWorld;
@@ -293,6 +296,8 @@ float32 GetSurfaceWetness(float32x3 positionWorld, out float32 exposedIntensity,
         all(positionWorld.xz >= roof.xy) == true && all(positionWorld.xz < roof.zw) == true;
     exposedIntensity = isSheltered == true ? 0 : deferredView.RainFilm.z;
     bool isCarried = high.x > low.x && all(positionWorld >= low.xyz) == true && all(positionWorld <= high.xyz) == true;
+    // The stationary ground history does not belong to a moving receiver.
+    snowCover = isSheltered == true || isCarried == true ? 0 : deferredView.RainFilm.y;
     response = isCarried == true ? deferredView.ReceiverResponse : deferredView.GroundResponse;
     return isCarried == true ? high.w : (isSheltered == true ? 0 : deferredView.RainFilm.x);
 }
@@ -352,20 +357,22 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
     // The G-buffer keeps no strand: a hair card resolves with its facing normal and the ordinary lobes.
     surface.StrandWorld = float32x3(0);
     float32 dielectricF0 = DRY_DIELECTRIC_F0;
-    if (deferredView.RainFilm.x > 0 || deferredView.ReceiverMaximumWorld.w > 0)
+    if (deferredView.RainFilm.x > 0 || deferredView.RainFilm.y > 0 || deferredView.ReceiverMaximumWorld.w > 0)
     {
         float32x3 faceWorld = NormalizeOrZero(cross(ddx(input.PositionWorld), ddy(input.PositionWorld)));
         float32 intensity;
         float32x4 response;
-        float32 wetness = GetSurfaceWetness(positionWorld = input.PositionWorld, exposedIntensity => intensity, response => response);
+        float32 snowCover;
+        float32 wetness = GetSurfaceWetness(positionWorld = input.PositionWorld, exposedIntensity => intensity,
+                                            response      => response, snowCover => snowCover);
+        float32 alignment = dot(faceWorld, surface.NormalWorld);
+        faceWorld = abs(alignment) < 0.5 ? surface.NormalWorld : (alignment < 0 ? -faceWorld : faceWorld);
+        float32 upWeight = saturate(faceWorld.y);
         if (wetness > 0)
         {
             surface.BaseColor = lerp(surface.BaseColor, surface.BaseColor * surface.BaseColor, response.x);
             surface.Roughness = lerp(surface.Roughness, WATER_ROUGHNESS, response.y);
             dielectricF0 = lerp(DRY_DIELECTRIC_F0, WATER_F0, response.z);
-            float32 alignment = dot(faceWorld, surface.NormalWorld);
-            faceWorld = abs(alignment) < 0.5 ? surface.NormalWorld : (alignment < 0 ? -faceWorld : faceWorld);
-            float32 upWeight = saturate(faceWorld.y);
             float32 fade = saturate(response.w);
             float32 puddle = saturate(response.w - 1) * smoothstep(0.5, 1, upWeight);
             float32x3 normalWorld = lerp(lerp(surface.NormalWorld, faceWorld, fade), float32x3(0, 1, 0), puddle);
@@ -374,6 +381,14 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
                 normalWorld += ComputeRainSlope(input.PositionWorld, upWeight, deferredView.RainFilm.w) * (intensity * wetness);
             }
             surface.NormalWorld = NormalizeOrZero(normalWorld);
+        }
+        if (snowCover > 0)
+        {
+            float32 coverage = snowCover * upWeight;
+            surface.BaseColor = lerp(surface.BaseColor, SNOW_ALBEDO, coverage);
+            surface.Roughness = lerp(surface.Roughness, SNOW_ROUGHNESS, coverage);
+            surface.Metallic = lerp(surface.Metallic, 0, coverage);
+            dielectricF0 = lerp(dielectricF0, DRY_DIELECTRIC_F0, coverage);
         }
     }
     input.NormalWorld = surface.NormalWorld;

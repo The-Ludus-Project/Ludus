@@ -3,6 +3,7 @@
 #include "edge_directions.h"
 #include "edge_pair.h"
 #include "edge_probe.h"
+#include "preparation.hpp"
 #include "renderer_composite.h"
 
 #include <ludus/foundation/base/byte_order.hpp>
@@ -45,7 +46,7 @@ using RasterStatus = rhi::RasterStatus;
 using Error = renderer::RenderGraphExternalInputError;
 
 constexpr logging::LogCategory LOG_INPUTS{"ExternalInputs"};
-constexpr uint64 TIMEOUT = 120 * time::NANOSECONDS_PER_SECOND;
+using preparation::TIMEOUT;
 constexpr int SKIPPED = 77;
 // Values prepare.py authors.
 constexpr uint32 WIDTH = 8;
@@ -437,6 +438,10 @@ math::Vector3 GetDirectionColor(usize column, EdgePattern expected) noexcept
 /// Every word the probe stored: declared capacity and stride, then the active records and zeros after them.
 bool CheckProbe(Consumer& inoutProbe, BorrowedView<const uint8> records, usize activeCount) noexcept
 {
+    if (records.IsValid() == false || activeCount > CAPACITY || records.GetSize() < activeCount * EDGE_BYTES)
+    {
+        return false;
+    }
     rhi::BufferHandle buffer;
     usize bytes = 0;
     ProbeWords words{};
@@ -451,10 +456,6 @@ bool CheckProbe(Consumer& inoutProbe, BorrowedView<const uint8> records, usize a
                    bytes >= sizeof(words),
                "probe buffer") == false ||
         inoutProbe.Read(buffer, words) == false)
-    {
-        return false;
-    }
-    if (records.GetSize() < activeCount * EDGE_BYTES)
     {
         return false;
     }
@@ -625,6 +626,39 @@ struct GraphPaths final
     std::string_view Probe;
     std::string_view Pair;
 };
+
+/// Compare both views after retiring the producer, including a frozen capture replayed after the edit.
+bool CheckPreparation(rhi::DeviceHandle device,
+                      rhi::SurfaceHandle surface,
+                      const WorldRecordLayout& layout,
+                      Consumer& inoutDirections,
+                      Consumer& inoutProbe) noexcept
+{
+    preparation::Sample capture;
+    preparation::Sample replacement;
+    if (preparation::Run(device, surface, layout, capture, replacement) == false ||
+        rhi::SetFrameTarget(device, surface, { .Width = WIDTH, .Height = HEIGHT }) != rhi::DeviceStatus::Ready)
+    {
+        return false;
+    }
+    for (const preparation::Sample* sample : {&capture, &replacement, &capture})
+    {
+        const renderer::RenderGraphExternalInput& input = sample->Publication;
+        const uint64 revision = input.GetRevision();
+        if (inoutDirections.Activation.SetExternalInput(layout.Resource, input, revision) != RasterStatus::Ready ||
+            inoutProbe.Activation.SetExternalInput(layout.Resource, input, revision) != RasterStatus::Ready ||
+            inoutDirections.Draw(1) == false || inoutProbe.Draw(1) == false ||
+            CheckProbe(inoutProbe, {sample->Expected.GetData(), sample->Expected.GetSize()}, CAPACITY) == false ||
+            inoutDirections.CheckPixels([&](usize column) {
+                const bool isTurned = sample == &replacement && column * CAPACITY / WIDTH == 1;
+                return isTurned == true ? math::Vector3{0.5F, 1, 0.5F} : math::Vector3{1, 0.5F, 0.5F};
+            }) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 
 using Progress = ludus::runtime::variables::Progress;
 
@@ -873,7 +907,8 @@ bool RunSharedPublications(rhi::DeviceHandle device,
     {
         return false;
     }
-    return CheckReplacement(device, directions, target, paths.Pair);
+    return Expect(CheckPreparation(device, surface, *layoutOrNull, directions, probe), "GPU preparation") == true &&
+           CheckReplacement(device, directions, target, paths.Pair) == true;
 }
 /// One pass reads two arrays with separate counts.
 bool RunPair(rhi::DeviceHandle device,
@@ -927,6 +962,7 @@ int Run(const GraphPaths& paths) noexcept
 {
     rhi::DeviceDescription description;
     description.Required.PortableRaster = true;
+    description.EnableGpuTiming = true;
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
     rhi::StartupInfo failure;
@@ -935,7 +971,7 @@ int Run(const GraphPaths& paths) noexcept
     {
         if (failure.Error == rhi::StartupError::AdapterUnavailable)
         {
-            LUDUS_LOG_INFO(LOG_INPUTS, "[capability-unavailable:portable-raster] No graphics adapter");
+            LUDUS_LOG_INFO(LOG_INPUTS, "[capability-unavailable:compute-storage] No graphics adapter");
             return SKIPPED;
         }
         return 1;

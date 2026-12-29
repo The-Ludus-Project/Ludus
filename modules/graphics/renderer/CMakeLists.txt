@@ -66,7 +66,7 @@ target_sources(ludus_graphics_renderer PRIVATE src/external_input.cpp src/render
 target_sources(ludus_graphics_renderer PRIVATE src/rain.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/world_optics.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/planar_screen.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/cpu_geometry.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
@@ -131,6 +131,7 @@ endif()
 set_target_properties(ludus_graphics_renderer PROPERTIES EXPORT_NAME GraphicsRenderer)
 target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
     include/ludus/graphics/renderer/cpu_ray.hpp
+    include/ludus/graphics/renderer/cpu_graph.hpp
     include/ludus/graphics/renderer/static_cluster_view.hpp
     include/ludus/graphics/renderer/foliage.hpp
     include/ludus/graphics/renderer/dynamic_ray_scene.hpp
@@ -202,6 +203,17 @@ if(EMSCRIPTEN)
     # tens-of-KiB RenderGraphPrograms temporaries during compilation, as Resources does.
     set_source_files_properties(src/render_graph_activation.cpp PROPERTIES COMPILE_OPTIONS -Wframe-larger-than=16384)
 endif()
+# Keep the World session, extraction and publication dependencies local to hosts that prepare collections.
+add_library(ludus_world_preparation STATIC src/world_preparation.cpp)
+add_library(Ludus::WorldPreparation ALIAS ludus_world_preparation)
+set_target_properties(ludus_world_preparation PROPERTIES EXPORT_NAME WorldPreparation)
+target_sources(ludus_world_preparation PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
+    FILES include/ludus/graphics/renderer/world_preparation.hpp)
+target_link_libraries(ludus_world_preparation PUBLIC Ludus::GraphicsRenderer Ludus::WorldDataPublication)
+ludus_apply_project_defaults(ludus_world_preparation)
+install(TARGETS ludus_world_preparation EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+
 install(TARGETS ludus_graphics_renderer EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 # Source is cooked by the existing installed shader helper; no runtime compiler dependency.

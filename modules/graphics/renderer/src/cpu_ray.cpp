@@ -139,7 +139,8 @@ struct CpuRayScene::State final
 CpuRayScene::CpuRayScene() noexcept = default;
 CpuRayScene::~CpuRayScene() noexcept = default;
 
-rhi::RasterStatus CpuRayScene::Prepare(const RenderGraphSceneDescription& scene, usize byteBudget) noexcept
+rhi::RasterStatus
+CpuRayScene::Prepare(const RenderGraphSceneDescription& scene, usize byteBudget, bool shouldPackVisibility) noexcept
 {
     if (mState.Get() != nullptr)
     {
@@ -171,6 +172,7 @@ rhi::RasterStatus CpuRayScene::Prepare(const RenderGraphSceneDescription& scene,
     preparation->Capture = capture;
     preparation->IsSourcePending = true;
     preparation->IsGraphScene = true;
+    preparation->ShouldPackVisibility = shouldPackVisibility;
     preparation->CpuRemaining = byteBudget;
     internal::RunGpuPreviewScenePreparation(*preparation);
     if (scene.DiagnosticsOrNull != nullptr)
@@ -324,6 +326,10 @@ CpuGraphStatus CpuRayPass::createResources(const CpuRayPassDescription& descript
         },
         uniform);
 
+    if (description.ShouldUsePbrNeutral == true)
+    {
+        uniform.Sampling[2] |= LUDUS_GPU_PREVIEW_PBR_NEUTRAL_FLAG;
+    }
     const uint32 width =
         isImage == true ? description.Width : internal::GetSceneWorkRowWidth(description.WorkItemCount);
     const uint32 height =
@@ -418,7 +424,7 @@ CpuGraphStatus CpuRayPass::createOwnedBuffers(usize pixelCount) noexcept
     return CpuGraphStatus::Success;
 }
 
-void CpuRayPass::bindOwned(BoundFlags& inoutIsBound) noexcept
+void CpuRayPass::bindOwned(BoundFlags& inoutIsBound, bool shouldReset) noexcept
 {
     for (const ConstantInput& input : mConstantInputs)
     {
@@ -442,6 +448,10 @@ void CpuRayPass::bindOwned(BoundFlags& inoutIsBound) noexcept
         {
             buffer.EncodedVersion = mStoreOrNull->GetLatestVersion(buffer.Resource) + 1;
             binding.WriteVersion = buffer.EncodedVersion;
+            if (shouldReset == true && index < OUTPUT_COUNT)
+            {
+                binding.ReadVersion = CPU_NO_VERSION;
+            }
         }
         mBindings[buffer.Parameter] = binding;
         inoutIsBound[buffer.Parameter] = true;
@@ -454,7 +464,8 @@ void CpuRayPass::bindOwned(BoundFlags& inoutIsBound) noexcept
 }
 
 CpuGraphStatus CpuRayPass::Encode(BorrowedView<const CpuRayBinding> bindings,
-                                  render_graph_cpu::CpuPass& outPass) noexcept
+                                  render_graph_cpu::CpuPass& outPass,
+                                  bool shouldReset) noexcept
 {
     mFailedParameterOrNull = nullptr;
     if (mStoreOrNull == nullptr)
@@ -479,7 +490,7 @@ CpuGraphStatus CpuRayPass::Encode(BorrowedView<const CpuRayBinding> bindings,
         mBindings[index] = binding.Binding;
         isBound[index] = true;
     }
-    bindOwned(isBound);
+    bindOwned(isBound, shouldReset);
     const BorrowedView<const format::CpuParameterRecord> parameters = mKernelOrNull->GetParameters();
     for (usize index = 0; index < parameters.GetSize(); ++index)
     {
@@ -527,6 +538,12 @@ bool CpuRayPass::isRendererOwned(uint32 parameter) const noexcept
 BorrowedView<const CpuResourceVersion> CpuRayPass::GetOutputs() const noexcept
 {
     return {mOutputs.GetData(), mOutputCount};
+}
+
+CpuResourceVersion CpuRayPass::GetEncodedColors() const noexcept
+{
+    const OwnedBuffer& colors = mBuffers[COLOR_BUFFER];
+    return mOutputCount == 0 ? CpuResourceVersion{} : CpuResourceVersion{colors.Resource, colors.EncodedVersion};
 }
 
 CpuGraphStatus CpuRayPass::Commit() noexcept

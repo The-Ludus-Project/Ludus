@@ -26,12 +26,13 @@ constexpr uint32 HOLD_TICKS = TICKS_PER_SECOND;
 constexpr float64 WIND_METRES_PER_SECOND = 10;
 constexpr float64 ANCHOR_DEPTH_METRES = 1000;
 
-weather::Climate MakeReversingClimate(float64 domainMinimumMetres, bool hasEasternRegion = false)
+weather::Climate
+MakeReversingClimate(float64 domainMinimumMetres, bool hasEasternRegion = false, float64 startCelsius = 20)
 {
     const StaticArray<cook::WeatherPresetSource, 2> presets{{
         {
             .Id = 1,
-            .TemperatureCelsius = 20,
+            .TemperatureCelsius = startCelsius,
             .RelativeHumidity = 0.5,
             .CloudWindWorld = {WIND_METRES_PER_SECOND, 0, 0},
             .CloudCoverage = 0.3,
@@ -300,4 +301,78 @@ TEST_CASE("Play publishes regional clouds and retains the accepted map when a re
     clouds.Apply(replay);
     CHECK(replay.Clouds.Weather.Map == accepted);
     CHECK(replay.Clouds.Weather.DisplacementXMetres == view.Clouds.Weather.DisplacementXMetres);
+}
+
+TEST_CASE("Play restores mixed and frozen precipitation at the eave and thaws on fixed ticks",
+          "[player][weather][snow]")
+{
+    using Status = weather::WeatherSimulationStatus;
+    constexpr weather::RainShelter CANOPY{true, -2, -2, 0, 2, 3};
+    for (const float64 celsius : {0.0, -4.0})
+    {
+        const weather::Climate climate = MakeReversingClimate(-1000, false, celsius);
+        first_person::PlayerSimulation play;
+        play.Weather = Mount(climate);
+        REQUIRE(play.Start({}) == true);
+        const uint32 snowRate = celsius == 0 ? 12500U : 25000U;
+        weather::RainSample sample;
+        for (const math::Vector3d point : {math::Vector3d{-2, 0, -2}, math::Vector3d{-1, 2.999, 1.999}})
+        {
+            REQUIRE(weather::TrySampleRain(play.Weather, CANOPY, point, sample) == Status::Success);
+            CHECK(sample.OutdoorSnowRate == snowRate);
+            CHECK(sample.Exposed.Snow == 0);
+            CHECK(sample.ExposedRate == 0);
+        }
+        for (const math::Vector3d point : {math::Vector3d{0, 1, 0}, math::Vector3d{-1, 0, 2}, math::Vector3d{-1, 3, 0}})
+        {
+            REQUIRE(weather::TrySampleRain(play.Weather, CANOPY, point, sample) == Status::Success);
+            CHECK(sample.Exposed.Snow == snowRate);
+            CHECK(sample.ExposedRate == 25000 - snowRate);
+        }
+        constexpr uint32 SPLIT = 37;
+        for (uint32 i = 0; i < SPLIT; ++i)
+        {
+            REQUIRE(play.AdvanceScriptedTick() == true);
+        }
+        CHECK(play.Weather.GetState().Snow == SPLIT * snowRate);
+        CHECK(play.Weather.GetState().Wetness ==
+              weather::AdvanceWetness(0, sample.ExposedRate, TICKS_PER_SECOND, SPLIT));
+        Array<uint8> save;
+        REQUIRE(play.Weather.TrySaveState(save) == Status::Success);
+        first_person::PlayerSimulation resumed;
+        resumed.Weather = Mount(climate);
+        REQUIRE(resumed.Weather.TryLoadState(save.AsView()) == Status::Success);
+        REQUIRE(resumed.Start({}) == true);
+        REQUIRE(resumed.GetTick() == SPLIT);
+        constexpr usize SNOW_HIGH_BYTE = 95;
+        save[SNOW_HIGH_BYTE] = 255;
+        CHECK(resumed.Weather.TryLoadState(save.AsView()) == Status::InvalidState);
+        CHECK(resumed.Weather.GetState().Snow == SPLIT * snowRate);
+        for (uint32 tick = SPLIT; tick < HOLD_TICKS + 10; ++tick)
+        {
+            REQUIRE(play.AdvanceScriptedTick() == true);
+            REQUIRE(resumed.AdvanceScriptedTick() == true);
+            REQUIRE(play.Weather.GetState().Snow == resumed.Weather.GetState().Snow);
+            if (tick + 1 == HOLD_TICKS)
+            {
+                CHECK(play.Weather.GetState().Snow == HOLD_TICKS * snowRate);
+                REQUIRE(weather::TrySampleRain(play.Weather, CANOPY, {-1, 1, 0}, sample) == Status::Success);
+                CHECK(sample.Exposed.Melt == 190000);
+            }
+            weather::WeatherSimulation restart;
+            REQUIRE(weather::WeatherSimulation::TryMountAt(climate,
+                                                           TICKS_PER_SECOND,
+                                                           0,
+                                                           {
+                                                               .Tick = tick + 1,
+                                                           },
+                                                           restart) == Status::Success);
+            Array<uint8> expected;
+            Array<uint8> actual;
+            REQUIRE(restart.TrySaveState(expected) == Status::Success);
+            REQUIRE(resumed.Weather.TrySaveState(actual) == Status::Success);
+            REQUIRE(expected == actual);
+        }
+        CHECK(play.Weather.GetState().Snow == 0);
+    }
 }

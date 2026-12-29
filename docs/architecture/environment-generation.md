@@ -400,7 +400,9 @@ recipes. The fixture `modules/content/procedural/biome/tests/data/valley.habitat
 holds two contrasting species.
 
 Coordinated dressing (EG3), override-preserving regeneration of the other stages
-(EG6, EG8 and EG9) and geographic evidence (EG10) remain proposed below.
+(EG6 and EG8) and geographic evidence (EG10) remain proposed below.
+[Winter precipitation and snow cover](../modules/gameplay/weather.md#winter-precipitation-and-snow-cover)
+(EG9) consume the resolved climate at runtime without rewriting generated terrain or foliage.
 
 ## Geographic evidence
 
